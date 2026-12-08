@@ -192,15 +192,19 @@ def suggest(
             rows = cli_commands(runner, folder)
             if surface == "agent":
                 # Print mode has no ``/btw``; Dodaios answers it (``aside``).
-                # ``/clear`` is the thread's own too (``thread_clear``): its
-                # row says what the thread does with it.
-                from dodaios.agent_chat import aside, thread_clear
+                # ``/clear`` and ``/handover`` are thread-owned across all CLIs.
+                from dodaios.agent_chat import aside, thread_clear, thread_commands
 
                 rows = [
                     thread_clear.suggestion() if r.value == thread_clear.COMMAND else r
                     for r in rows
                 ]
-                rows = [aside.suggestion()] + [r for r in rows if r.value != aside.COMMAND]
+                handover_row = thread_commands.handover_suggestion()
+                rows = [
+                    aside.suggestion(),
+                    handover_row,
+                    *[r for r in rows if r.value not in {aside.COMMAND, handover_row.value}],
+                ]
         else:
             rows = _provider_slash(runner, folder, surface=surface)
         if society:

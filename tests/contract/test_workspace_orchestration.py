@@ -565,9 +565,13 @@ async def test_an_unmatched_reference_lists_every_open_workspace(rig):
 
 @pytest.fixture
 def runnable(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from dodaios.agent_chat import launch_models
     from dodaios.agentic_ide import session as session_mod
 
     monkeypatch.setattr(session_mod, "agent_argv", lambda name: (f"/usr/bin/{name}",))
+    monkeypatch.setattr(launch_models, "live_catalog", AsyncMock(return_value={}))
 
 
 async def test_new_agents_open_in_the_named_background_workspace(rig, runnable):
@@ -687,6 +691,84 @@ async def test_open_workspace_without_a_folder_lists_known_projects(rig):
     result = await rig[0].run({"action": "open_workspace"})
     assert result["status"] == "needs_clarification" and result["kind"] == "folder"
     assert {c["project"] for c in result["candidates"]} == {"Personal Jarvis", "Other project"}
+
+
+async def test_grid_model_only_selects_the_runner_and_reports_its_model(rig, runnable, monkeypatch):
+    from dodaios.agent_chat import model_lists
+
+    def cached(runner, **kwargs):
+        if runner == "agy-cli":
+            return [{"id": "gemini-4-neon", "label": "Gemini 4 Neon"}]
+        return []
+
+    monkeypatch.setattr(model_lists, "recall", cached)
+    result = await rig[0].run({"action": "create", "mode": "grid", "model": "Gemini Neon"})
+
+    assert result["status"] == "created", result
+    [receipt] = result["agents"]
+    pane = rig[1].get(result["workspace_id"]).terminals[-1]
+    assert (pane.agent, pane.model) == ("antigravity", "gemini-4-neon")
+    assert (receipt["cli"], receipt["model"]) == (pane.agent, pane.model)
+
+
+async def test_remote_grid_checks_the_executable_on_the_target_before_allocating(
+    rig, runnable, monkeypatch,
+):
+    from dodaios.agentic_ide import remote
+    from dodaios.computers import remote_terminal
+
+    pool = object()
+    monkeypatch.setattr(remote_terminal, "pool_for", lambda computer: pool)
+
+    async def preflight(selected, commands, where):
+        assert selected is pool and "codex" in commands.values()
+        raise remote.MoveError("The coding runner is missing on the other computer.")
+
+    monkeypatch.setattr(remote, "preflight", preflight)
+    owner = rig[1].session
+    owner.terminals[0].computer_id = "other"
+    before = len(owner.terminals)
+    result = await rig[0].run({"action": "create", "mode": "grid", "cli": "Codex"})
+
+    assert result["status"] == "not_accepted" and "missing" in result["reason"]
+    assert len(owner.terminals) == before and not rig[2].calls
+
+
+def test_grid_launch_uses_the_panes_catalog_and_refuses_a_removed_model(tmp_path, monkeypatch):
+    from dodaios.agent_chat import model_lists
+    from dodaios.agent_chat.runner_cli import base
+    from dodaios.agentic_ide import pane_launch
+    from dodaios.agentic_ide.session import SessionError
+
+    model = "gemini-preview-for-this-seat"
+    available = [{"id": model, "label": "Preview"}]
+
+    def cached(runner, **kwargs):
+        if runner == "agy-cli" and base._catalog_cwd() == tmp_path:
+            return available
+        return []
+
+    monkeypatch.setattr(model_lists, "recall", cached)
+    pane = Terminal("t1", "T1", "antigravity", "Antigravity", 0, model=model)
+    assert model in pane_launch.argv(pane, str(tmp_path))
+    available.clear()
+    with pytest.raises(SessionError, match="Select a model"):
+        pane_launch.argv(pane, str(tmp_path))
+
+
+@pytest.mark.parametrize("action", ["create", "open_workspace"])
+async def test_grid_rejects_an_invalid_pair_before_opening_any_group(rig, runnable, action):
+    orchestrator, registry, sessions = rig
+    before = [(s.id, len(s.terminals)) for s in registry.sessions]
+    result = await orchestrator.run({
+        "action": action, "mode": "grid", "folder": registry.session.folder,
+        "agents": [{"cli": "Claude Code"}, {"cli": "Codex", "model": "Gemini Neon"}],
+    })
+
+    assert result.get("success") is False
+    assert "Gemini Neon" in result["reason"]
+    assert [(s.id, len(s.terminals)) for s in registry.sessions] == before
+    assert not sessions.calls
 
 
 async def test_respond_answers_the_question_a_pane_shows(rig):

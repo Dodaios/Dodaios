@@ -123,7 +123,7 @@ def test_a_package_move_publishes_a_contract_this_reader_follows() -> None:
 
 def test_the_contract_agrees_with_every_other_copy_of_these_names() -> None:
     from dodaios.autostart.command import LAUNCHER_MODULE as autostart_launcher
-    from dodaios.ui import relauncher
+    from dodaios.desktop_shell import relauncher
 
     # Legacy name first: an existing jarvis.toml stays the configuration, and
     # an updater from before ``config_files`` reads the one name it knows.

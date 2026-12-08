@@ -1,17 +1,24 @@
 /**
- * A project's settings, said in one line above its work: how far the assistant
- * may go there (one choice of three, each with its sentence in the menu), what
- * it has shown it can carry (the level, with the counts behind it), and why
- * nothing can run when something stands in the way.
+ * A project's settings, on the line of its tab: how far the assistant may go
+ * there (three choices side by side, each with an icon; the sentence of each
+ * is its tooltip) and what it has shown it can carry (the level as four pips,
+ * the counts behind it in the tooltip). Why nothing can run, when something
+ * stands in the way, is one line under it.
  */
+import type { ReactNode } from "react";
+import { GitMerge, GitPullRequest, Hand } from "lucide-react";
 import { fill, useT } from "@/i18n";
-import { BrandedSelect } from "@/components/ui/select";
 import type { FolioActions } from "@/hooks/useFolio";
 import type { FolioMode, FolioProject } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
+import { CharterLink } from "./Charter";
 import { ErrorLine } from "./parts";
 
-const MODES: readonly FolioMode[] = [1, 2, 3];
+const MODES: readonly { mode: FolioMode; icon: ReactNode }[] = [
+  { mode: 1, icon: <Hand aria-hidden="true" /> },
+  { mode: 2, icon: <GitPullRequest aria-hidden="true" /> },
+  { mode: 3, icon: <GitMerge aria-hidden="true" /> },
+];
 
 /** The mode's one sentence; a project that is not on GitHub is reviewed on a local branch. */
 export function modeText(t: (key: string) => string, mode: FolioMode, project: FolioProject): string {
@@ -19,52 +26,68 @@ export function modeText(t: (key: string) => string, mode: FolioMode, project: F
   return t(`folio.mode.${mode}.text`);
 }
 
-/** The mode as one menu: the name on the control, each mode's sentence under its name in the list. */
-export function ModeSelect({
-  project,
-  actions,
-  className,
-}: {
-  project: FolioProject;
-  actions: FolioActions;
-  className?: string;
-}) {
+/** The three modes as one switch: icon and name on each choice, its sentence as the tooltip. */
+export function ModeSwitch({ project, actions }: { project: FolioProject; actions: FolioActions }) {
   const t = useT();
   const busy = actions.busy(`project:${project.key}`);
   return (
-    <BrandedSelect
-      value={String(project.mode)}
-      ariaLabel={t("folio.mode.title")}
-      disabled={busy}
-      testId="folio-mode"
-      className={cn("w-auto min-w-56", className)}
-      options={MODES.map((mode) => ({
-        value: String(mode),
-        label: t(`folio.mode.${mode}.name`),
-        description: modeText(t, mode, project),
-      }))}
-      onValueChange={(value) => {
-        const mode = Number(value) as FolioMode;
-        if (mode !== project.mode) void actions.setProject(project.key, { mode });
-      }}
-    />
+    <div
+      role="radiogroup"
+      aria-label={t("folio.mode.title")}
+      data-testid="folio-modes"
+      className="inline-flex items-center gap-0.5 rounded-lg bg-secondary p-0.5"
+    >
+      {MODES.map(({ mode, icon }) => {
+        const on = project.mode === mode;
+        return (
+          <button
+            key={mode}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            disabled={busy}
+            title={modeText(t, mode, project)}
+            data-testid={`folio-mode-${mode}`}
+            data-on={on ? "true" : "false"}
+            onClick={() => {
+              if (!on) void actions.setProject(project.key, { mode });
+            }}
+            className={cn(
+              "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-body font-medium transition-colors [&>svg]:h-4 [&>svg]:w-4",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+              on ? "bg-card text-foreground-strong shadow-rim" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {icon}
+            <span>{t(`folio.mode.${mode}.name`)}</span>
+            {/* The sentence for screen readers; sighted people read it as the tooltip. */}
+            <span className="sr-only">{modeText(t, mode, project)}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
-/** "Level 2 of 4 · 7 of 9 merged, 5 unchanged"; the rule behind it is the tooltip. Never a percentage. */
+/** "Level 2 of 4" with four pips; the counts that earned it are the tooltip. Never a percentage. */
 export function LevelLine({ project }: { project: FolioProject }) {
   const t = useT();
   const { now, settled, merged, clean } = project.level;
+  const numbers = settled > 0 ? fill(t("folio.level.numbers"), { merged, settled, clean }) : t("folio.level.none");
   return (
-    <p className="flex items-center gap-2 text-body text-muted-foreground" data-testid="folio-level" title={t("folio.level.about")}>
+    <p
+      className="inline-flex items-center gap-2 text-body text-foreground"
+      data-testid="folio-level"
+      title={`${numbers}. ${t("folio.level.about")}`}
+    >
       <span className="flex gap-0.5" aria-hidden="true">
         {[1, 2, 3, 4].map((step) => (
-          <span key={step} className={cn("h-2.5 w-1 rounded-full", step <= now ? "bg-foreground" : "bg-border-strong")} />
+          <span key={step} className={cn("h-3 w-1.5 rounded-full", step <= now ? "bg-foreground" : "bg-border-strong")} />
         ))}
       </span>
-      <span className="font-medium text-foreground">{fill(t("folio.level.now"), { now })}</span>
-      <span data-testid="folio-level-numbers">
-        {settled > 0 ? fill(t("folio.level.numbers"), { merged, settled, clean }) : t("folio.level.none")}
+      <span className="font-medium">{fill(t("folio.level.now"), { now })}</span>
+      <span className="sr-only" data-testid="folio-level-numbers">
+        {numbers}
       </span>
     </p>
   );
@@ -85,20 +108,26 @@ export function Blocked({ reason, title, ...rest }: { reason: string; title: str
   );
 }
 
-/** The line above a project's list: the mode on the left, the level on the right. */
-export function ProjectHead({ project, actions }: { project: FolioProject; actions: FolioActions }) {
-  const t = useT();
+/** The mode switch and the level, for the right end of the project's tab line; with `onCharter`, the way to the charter. */
+export function ProjectHead({
+  project,
+  actions,
+  charterOpen = false,
+  onCharter,
+}: {
+  project: FolioProject;
+  actions: FolioActions;
+  charterOpen?: boolean;
+  onCharter?: () => void;
+}) {
   const error = actions.error(`project:${project.key}`);
   return (
-    <div className="flex flex-col gap-2 py-4" data-testid="folio-project-head" data-project={project.key}>
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <div className="flex flex-wrap items-center gap-3 text-body font-medium text-foreground">
-          <span>{t("folio.mode.title")}</span>
-          <ModeSelect project={project} actions={actions} />
-        </div>
+    <div className="flex flex-col items-end gap-1" data-testid="folio-project-head" data-project={project.key}>
+      <div className="flex flex-wrap items-center justify-end gap-x-5 gap-y-2">
+        {onCharter && <CharterLink project={project} open={charterOpen} onOpen={onCharter} />}
         <LevelLine project={project} />
+        <ModeSwitch project={project} actions={actions} />
       </div>
-      {project.blocked && <Blocked data-testid="folio-blocked" title={t("folio.blocked.title")} reason={project.blocked} />}
       {error && <ErrorLine>{error}</ErrorLine>}
     </div>
   );

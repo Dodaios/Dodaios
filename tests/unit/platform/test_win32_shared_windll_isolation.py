@@ -92,7 +92,7 @@ def test_icon_utils_leaves_shared_user32_and_kernel32_untouched(tmp_path) -> Non
     configuring code path without needing a real HWND. The file only needs
     to exist; FindWindowW returns 0 for the missing title before any icon
     bytes are ever read."""
-    from dodaios.ui import icon_utils
+    from dodaios.desktop_shell import icon_utils
 
     fake_ico = tmp_path / "fake.ico"
     fake_ico.write_bytes(b"")
@@ -103,7 +103,7 @@ def test_icon_utils_leaves_shared_user32_and_kernel32_untouched(tmp_path) -> Non
 def test_msix_redirection_leaves_shared_kernel32_untouched(monkeypatch) -> None:
     """dodaios.ui.msix_redirection binds GetCurrentPackageFamilyName on a
     private DLL. Reset the module's one-shot cache so the probe actually runs."""
-    from dodaios.ui import msix_redirection
+    from dodaios.desktop_shell import msix_redirection
 
     monkeypatch.setattr(msix_redirection, "_FAMILY_PROBED", False)
     msix_redirection.package_family_name()

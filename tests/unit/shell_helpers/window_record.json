@@ -1,0 +1,2536 @@
+{
+ "window.apply_icon_to_hwnd": {
+  "calls": [
+   [
+    "CoInitialize"
+   ],
+   [
+    "SHGetPropertyStoreForWindow",
+    5,
+    "IID_IPropertyStore"
+   ],
+   [
+    "store.SetValue",
+    5,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     5
+    ],
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.SetValue",
+    5,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     3
+    ],
+    "<tmp>/assets/dodaios.ico,0"
+   ],
+   [
+    "store.SetValue",
+    5,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     4
+    ],
+    "Dodaios"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "store.SetValue",
+    5,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     2
+    ],
+    "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher"
+   ],
+   [
+    "store.Commit",
+    5
+   ],
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.LoadImageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SendMessageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "restype"
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<tmp>/assets/dodaios.ico",
+    1,
+    32,
+    32,
+    80
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<tmp>/assets/dodaios.ico",
+    1,
+    16,
+    16,
+    80
+   ],
+   [
+    "dll",
+    "user32.SendMessageW",
+    5,
+    128,
+    1,
+    1
+   ],
+   [
+    "dll",
+    "user32.SendMessageW",
+    5,
+    128,
+    0,
+    1
+   ],
+   [
+    "dll",
+    "user32.SetClassLongPtrW",
+    5,
+    -14,
+    1
+   ],
+   [
+    "dll",
+    "user32.SetClassLongPtrW",
+    5,
+    -34,
+    1
+   ],
+   [
+    "CoInitialize"
+   ],
+   [
+    "SHGetPropertyStoreForWindow",
+    6,
+    "IID_IPropertyStore"
+   ],
+   [
+    "store.SetValue",
+    6,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     5
+    ],
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.SetValue",
+    6,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     3
+    ],
+    "<tmp>/assets/dodaios.ico,0"
+   ],
+   [
+    "store.SetValue",
+    6,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     4
+    ],
+    "Dodaios"
+   ],
+   [
+    "store.SetValue",
+    6,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     2
+    ],
+    "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher"
+   ],
+   [
+    "store.Commit",
+    6
+   ],
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.LoadImageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SendMessageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "restype"
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<tmp>/assets/dodaios.ico",
+    1,
+    32,
+    32,
+    80
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<tmp>/assets/dodaios.ico",
+    1,
+    16,
+    16,
+    80
+   ],
+   [
+    "dll",
+    "user32.SendMessageW",
+    6,
+    128,
+    1,
+    1
+   ],
+   [
+    "dll",
+    "user32.SendMessageW",
+    6,
+    128,
+    0,
+    1
+   ],
+   [
+    "dll",
+    "user32.SetClassLongPtrW",
+    6,
+    -14,
+    1
+   ],
+   [
+    "dll",
+    "user32.SetClassLongPtrW",
+    6,
+    -34,
+    1
+   ],
+   [
+    "CoInitialize"
+   ],
+   [
+    "SHGetPropertyStoreForWindow",
+    7,
+    "IID_IPropertyStore"
+   ],
+   [
+    "store.SetValue",
+    7,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     5
+    ],
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.SetValue",
+    7,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     3
+    ],
+    "<tmp>/assets/dodaios.ico,0"
+   ],
+   [
+    "store.SetValue",
+    7,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     4
+    ],
+    "Dodaios"
+   ],
+   [
+    "store.SetValue",
+    7,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     2
+    ],
+    "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher"
+   ],
+   [
+    "store.Commit",
+    7
+   ],
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.LoadImageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SendMessageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "restype"
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<tmp>/assets/dodaios.ico",
+    1,
+    32,
+    32,
+    80
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<tmp>/assets/dodaios.ico",
+    1,
+    16,
+    16,
+    80
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "WARNING",
+    "Icon file missing: <tmp>/none.ico"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Relaunch properties stamped on hwnd=5"
+   ],
+   [
+    "DEBUG",
+    "Icon set (window+class): hwnd=5 path=<tmp>/assets/dodaios.ico"
+   ],
+   [
+    "DEBUG",
+    "Relaunch properties stamped on hwnd=6"
+   ],
+   [
+    "DEBUG",
+    "Icon set (window+class): hwnd=6 path=<tmp>/assets/dodaios.ico"
+   ],
+   [
+    "DEBUG",
+    "Relaunch properties stamped on hwnd=7"
+   ],
+   [
+    "WARNING",
+    "LoadImageW failed for <tmp>/assets/dodaios.ico"
+   ]
+  ],
+  "result": {
+   "image_not_loaded": false,
+   "linux": false,
+   "no_file": false,
+   "no_hwnd": false,
+   "ok": true,
+   "public_alias": true
+  }
+ },
+ "window.icon_by_title": {
+  "calls": [
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.FindWindowW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.GetWindowThreadProcessId",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "user32.FindWindowW",
+    null,
+    "T"
+   ],
+   [
+    "dll",
+    "user32.GetWindowThreadProcessId",
+    1,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.FindWindowW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.GetWindowThreadProcessId",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "user32.FindWindowW",
+    null,
+    "T"
+   ],
+   [
+    "dll",
+    "user32.GetWindowThreadProcessId",
+    1,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.FindWindowW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.GetWindowThreadProcessId",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "user32.FindWindowW",
+    null,
+    "T"
+   ],
+   [
+    "dll",
+    "user32.GetWindowThreadProcessId",
+    99,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.FindWindowW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.GetWindowThreadProcessId",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "user32.FindWindowW",
+    null,
+    "T"
+   ],
+   [
+    "dll",
+    "user32.GetWindowThreadProcessId",
+    99,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "CoInitialize"
+   ],
+   [
+    "SHGetPropertyStoreForWindow",
+    99,
+    "IID_IPropertyStore"
+   ],
+   [
+    "store.SetValue",
+    99,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     5
+    ],
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.SetValue",
+    99,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     3
+    ],
+    "<tmp>/assets/dodaios.ico,0"
+   ],
+   [
+    "store.SetValue",
+    99,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     4
+    ],
+    "Dodaios"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "store.SetValue",
+    99,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     2
+    ],
+    "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher"
+   ],
+   [
+    "store.Commit",
+    99
+   ],
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.LoadImageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SendMessageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "restype"
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<tmp>/assets/dodaios.ico",
+    1,
+    32,
+    32,
+    80
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<tmp>/assets/dodaios.ico",
+    1,
+    16,
+    16,
+    80
+   ],
+   [
+    "dll",
+    "user32.SendMessageW",
+    99,
+    128,
+    1,
+    1
+   ],
+   [
+    "dll",
+    "user32.SendMessageW",
+    99,
+    128,
+    0,
+    1
+   ],
+   [
+    "dll",
+    "user32.SetClassLongPtrW",
+    99,
+    -14,
+    1
+   ],
+   [
+    "dll",
+    "user32.SetClassLongPtrW",
+    99,
+    -34,
+    1
+   ],
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.FindWindowW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.GetWindowThreadProcessId",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "user32.FindWindowW",
+    null,
+    "T"
+   ],
+   [
+    "dll",
+    "user32.GetWindowThreadProcessId",
+    99,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.LoadImageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SendMessageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "restype"
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<tmp>/assets/dodaios.ico",
+    1,
+    32,
+    32,
+    80
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<tmp>/assets/dodaios.ico",
+    1,
+    16,
+    16,
+    80
+   ],
+   [
+    "dll",
+    "user32.SendMessageW",
+    99,
+    128,
+    1,
+    1
+   ],
+   [
+    "dll",
+    "user32.SendMessageW",
+    99,
+    128,
+    0,
+    1
+   ],
+   [
+    "dll",
+    "user32.SetClassLongPtrW",
+    99,
+    -14,
+    1
+   ],
+   [
+    "dll",
+    "user32.SetClassLongPtrW",
+    99,
+    -34,
+    1
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "WARNING",
+    "Icon file missing: <tmp>/none.ico"
+   ],
+   [
+    "DEBUG",
+    "Window 'T' belongs to pid=4242, not pid=5151; icon not set"
+   ],
+   [
+    "DEBUG",
+    "Window 'T' belongs to pid=4242, not pid=5151; icon not set"
+   ],
+   [
+    "DEBUG",
+    "Window 'T' belongs to pid=1, not pid=5151; icon not set"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Relaunch properties stamped on hwnd=99"
+   ],
+   [
+    "DEBUG",
+    "Icon set (window+class): hwnd=99 path=<tmp>/assets/dodaios.ico"
+   ],
+   [
+    "DEBUG",
+    "Icon set (window+class): hwnd=99 path=<tmp>/assets/dodaios.ico"
+   ]
+  ],
+  "result": {
+   "expected_pid": true,
+   "linux": false,
+   "no_file": false,
+   "not_found": false,
+   "not_found_quiet": false,
+   "other_owner": false,
+   "own_window": true
+  }
+ },
+ "window.icon_for_pid": {
+  "calls": [
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.GetWindowThreadProcessId",
+    "argtypes"
+   ],
+   [
+    "set",
+    "user32.IsWindowVisible",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "user32.EnumWindows",
+    "'function'",
+    0
+   ],
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.GetWindowThreadProcessId",
+    "argtypes"
+   ],
+   [
+    "set",
+    "user32.IsWindowVisible",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "user32.EnumWindows",
+    "'function'",
+    0
+   ],
+   [
+    "dll",
+    "user32.GetWindowThreadProcessId",
+    101,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "dll",
+    "user32.IsWindowVisible",
+    101
+   ],
+   [
+    "dll",
+    "user32.GetWindowRect",
+    101,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "dll",
+    "user32.GetWindowThreadProcessId",
+    102,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "dll",
+    "user32.IsWindowVisible",
+    102
+   ],
+   [
+    "dll",
+    "user32.GetWindowRect",
+    102,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "dll",
+    "user32.GetWindowThreadProcessId",
+    103,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "dll",
+    "user32.IsWindowVisible",
+    103
+   ],
+   [
+    "dll",
+    "user32.GetWindowThreadProcessId",
+    104,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "dll",
+    "user32.IsWindowVisible",
+    104
+   ],
+   [
+    "dll",
+    "user32.GetWindowRect",
+    104,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "CoInitialize"
+   ],
+   [
+    "SHGetPropertyStoreForWindow",
+    102,
+    "IID_IPropertyStore"
+   ],
+   [
+    "store.SetValue",
+    102,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     5
+    ],
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.SetValue",
+    102,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     3
+    ],
+    "<tmp>/assets/dodaios.ico,0"
+   ],
+   [
+    "store.SetValue",
+    102,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     4
+    ],
+    "Dodaios"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "store.SetValue",
+    102,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     2
+    ],
+    "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher"
+   ],
+   [
+    "store.Commit",
+    102
+   ],
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.LoadImageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SendMessageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "restype"
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<tmp>/assets/dodaios.ico",
+    1,
+    32,
+    32,
+    80
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<tmp>/assets/dodaios.ico",
+    1,
+    16,
+    16,
+    80
+   ],
+   [
+    "dll",
+    "user32.SendMessageW",
+    102,
+    128,
+    1,
+    1
+   ],
+   [
+    "dll",
+    "user32.SendMessageW",
+    102,
+    128,
+    0,
+    1
+   ],
+   [
+    "dll",
+    "user32.SetClassLongPtrW",
+    102,
+    -14,
+    1
+   ],
+   [
+    "dll",
+    "user32.SetClassLongPtrW",
+    102,
+    -34,
+    1
+   ],
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.GetWindowThreadProcessId",
+    "argtypes"
+   ],
+   [
+    "set",
+    "user32.IsWindowVisible",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "user32.EnumWindows",
+    "'function'",
+    0
+   ],
+   [
+    "dll",
+    "user32.GetWindowThreadProcessId",
+    101,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "dll",
+    "user32.GetWindowThreadProcessId",
+    102,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "dll",
+    "user32.GetWindowThreadProcessId",
+    103,
+    [
+     "byref"
+    ]
+   ],
+   [
+    "dll",
+    "user32.GetWindowThreadProcessId",
+    104,
+    [
+     "byref"
+    ]
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Relaunch properties stamped on hwnd=102"
+   ],
+   [
+    "DEBUG",
+    "Icon set (window+class): hwnd=102 path=<tmp>/assets/dodaios.ico"
+   ]
+  ],
+  "result": {
+   "applied_to": [
+    102,
+    102
+   ],
+   "largest_visible": true,
+   "linux": false,
+   "no_file": false,
+   "no_windows": false,
+   "other_pid": false
+  }
+ },
+ "window.relaunch_properties": {
+  "calls": [
+   [
+    "CoInitialize"
+   ],
+   [
+    "SHGetPropertyStoreForWindow",
+    10,
+    "IID_IPropertyStore"
+   ],
+   [
+    "store.SetValue",
+    10,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     5
+    ],
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.SetValue",
+    10,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     3
+    ],
+    "<tmp>/assets/dodaios.ico,0"
+   ],
+   [
+    "store.SetValue",
+    10,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     4
+    ],
+    "Dodaios"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "store.SetValue",
+    10,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     2
+    ],
+    "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher"
+   ],
+   [
+    "store.Commit",
+    10
+   ],
+   [
+    "---",
+    "other window"
+   ],
+   [
+    "CoInitialize"
+   ],
+   [
+    "SHGetPropertyStoreForWindow",
+    11,
+    "IID_IPropertyStore"
+   ],
+   [
+    "store.SetValue",
+    11,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     5
+    ],
+    "Other.Id"
+   ],
+   [
+    "store.SetValue",
+    11,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     4
+    ],
+    "Other"
+   ],
+   [
+    "store.SetValue",
+    11,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     2
+    ],
+    "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher"
+   ],
+   [
+    "store.Commit",
+    11
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Relaunch properties stamped on hwnd=10"
+   ],
+   [
+    "DEBUG",
+    "Relaunch properties stamped on hwnd=11"
+   ]
+  ],
+  "result": {
+   "cached": true,
+   "linux": false,
+   "no_hwnd": false,
+   "stamped": true,
+   "stamped_set": [
+    10
+   ],
+   "values": {
+    "10": {
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 2]": "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher",
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 3]": "<tmp>/assets/dodaios.ico,0",
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 4]": "Dodaios",
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 5]": "PersonalJarvis.PersonalJarvis"
+    },
+    "11": {
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 2]": "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher",
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 4]": "Other",
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 5]": "Other.Id"
+    }
+   },
+   "values_after": {
+    "10": {
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 2]": "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher",
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 3]": "<tmp>/assets/dodaios.ico,0",
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 4]": "Dodaios",
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 5]": "PersonalJarvis.PersonalJarvis"
+    },
+    "11": {
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 2]": "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher",
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 4]": "Other",
+     "[[\"IID\", \"{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}\"], 5]": "Other.Id"
+    }
+   },
+   "with_arguments": true
+  }
+ },
+ "window.relaunch_properties.failures": {
+  "calls": [
+   [
+    "CoInitialize"
+   ],
+   [
+    "SHGetPropertyStoreForWindow",
+    20,
+    "IID_IPropertyStore"
+   ],
+   [
+    "store.SetValue",
+    20,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     5
+    ],
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.SetValue",
+    20,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     3
+    ],
+    "<tmp>/assets/dodaios.ico,0"
+   ],
+   [
+    "store.SetValue",
+    20,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     4
+    ],
+    "Dodaios"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "store.SetValue",
+    20,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     2
+    ],
+    "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher"
+   ],
+   [
+    "store.Commit",
+    20
+   ],
+   [
+    "CoInitialize"
+   ],
+   [
+    "SHGetPropertyStoreForWindow",
+    21,
+    "IID_IPropertyStore"
+   ],
+   [
+    "CoInitialize"
+   ],
+   [
+    "SHGetPropertyStoreForWindow",
+    22,
+    "IID_IPropertyStore"
+   ],
+   [
+    "store.SetValue",
+    22,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     5
+    ],
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.SetValue",
+    22,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     3
+    ],
+    "<tmp>/assets/dodaios.ico,0"
+   ],
+   [
+    "store.SetValue",
+    22,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     4
+    ],
+    "Dodaios"
+   ],
+   [
+    "store.SetValue",
+    22,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     2
+    ],
+    "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher"
+   ],
+   [
+    "store.Commit",
+    22
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Relaunch properties stamped on hwnd=20"
+   ],
+   [
+    "DEBUG",
+    "relaunch properties could not be stamped: no store"
+   ],
+   [
+    "DEBUG",
+    "relaunch properties could not be stamped: no commit"
+   ],
+   [
+    "DEBUG",
+    "relaunch properties could not be stamped: import of win32com.propsys halted; None in sys.modules"
+   ]
+  ],
+  "result": {
+   "apartment_already_there": true,
+   "commit_fails": false,
+   "no_pywin32": false,
+   "no_store": false,
+   "stamped": [
+    20
+   ]
+  }
+ },
+ "window.tk_icon.linux_and_mac": {
+  "calls": [],
+  "files": {
+   "assets/dodaios.png": "png"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Tk iconphoto could not be applied: iconphoto refused"
+   ],
+   [
+    "DEBUG",
+    "Tk iconphoto could not be applied: no display"
+   ],
+   [
+    "DEBUG",
+    "bundled PNG icon lookup failed: no assets"
+   ]
+  ],
+  "result": {
+   "darwin_without_png": [
+    [],
+    false
+   ],
+   "iconphoto_fails": [
+    [
+     [
+      "PhotoImage",
+      "<tmp>/assets/dodaios.png",
+      "FakeRoot"
+     ],
+     [
+      "root.iconphoto",
+      true,
+      "<tmp>/assets/dodaios.png"
+     ]
+    ],
+    false
+   ],
+   "image_fails": [
+    [
+     "PhotoImage",
+     "<tmp>/assets/dodaios.png",
+     "FakeRoot"
+    ]
+   ],
+   "linux_without_png": [
+    [],
+    false
+   ],
+   "lookup_fails": [],
+   "with_png": [
+    [
+     [
+      "PhotoImage",
+      "<tmp>/assets/dodaios.png",
+      "FakeRoot"
+     ],
+     [
+      "root.iconphoto",
+      true,
+      "<tmp>/assets/dodaios.png"
+     ]
+    ],
+    true
+   ]
+  }
+ },
+ "window.tk_icon.windows": {
+  "calls": [
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<repo>/assets/icons/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ],
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Classes\\AppUserModelId\\PersonalJarvis.PersonalJarvis",
+    0,
+    2
+   ],
+   [
+    "SetValueEx",
+    "DisplayName",
+    0,
+    1,
+    "Dodaios"
+   ],
+   [
+    "SetValueEx",
+    "IconResource",
+    0,
+    2,
+    "<repo>/assets/icons/dodaios.ico,0"
+   ],
+   [
+    "dll",
+    "windll.shell32.SetCurrentProcessExplicitAppUserModelID",
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "root.iconbitmap",
+    "<repo>/assets/icons/dodaios.ico"
+   ],
+   [
+    "root.winfo_id"
+   ],
+   [
+    "CoInitialize"
+   ],
+   [
+    "SHGetPropertyStoreForWindow",
+    777,
+    "IID_IPropertyStore"
+   ],
+   [
+    "store.SetValue",
+    777,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     5
+    ],
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.SetValue",
+    777,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     3
+    ],
+    "<repo>/assets/icons/dodaios.ico,0"
+   ],
+   [
+    "store.SetValue",
+    777,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     4
+    ],
+    "Dodaios"
+   ],
+   [
+    "store.SetValue",
+    777,
+    [
+     [
+      "IID",
+      "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+     ],
+     2
+    ],
+    "\"<tmp>/venv/Scripts/DodaiosApp.exe\" -m dodaios.ui.web.launcher"
+   ],
+   [
+    "store.Commit",
+    777
+   ],
+   [
+    "WinDLL",
+    "user32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "user32.LoadImageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SendMessageW",
+    "restype"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "user32.SetClassLongPtrW",
+    "restype"
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<repo>/assets/icons/dodaios.ico",
+    1,
+    32,
+    32,
+    80
+   ],
+   [
+    "dll",
+    "user32.LoadImageW",
+    null,
+    "<repo>/assets/icons/dodaios.ico",
+    1,
+    16,
+    16,
+    80
+   ],
+   [
+    "dll",
+    "user32.SendMessageW",
+    777,
+    128,
+    1,
+    1
+   ],
+   [
+    "dll",
+    "user32.SendMessageW",
+    777,
+    128,
+    0,
+    1
+   ],
+   [
+    "dll",
+    "user32.SetClassLongPtrW",
+    777,
+    -14,
+    1
+   ],
+   [
+    "dll",
+    "user32.SetClassLongPtrW",
+    777,
+    -34,
+    1
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Dodaios\", \"IconLocation\": \"<repo>/assets/icons/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Relaunch properties stamped on hwnd=777"
+   ],
+   [
+    "DEBUG",
+    "Icon set (window+class): hwnd=777 path=<tmp>/assets/dodaios.ico"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Tk iconbitmap could not be applied: iconbitmap refused"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Relaunch properties stamped on hwnd=777"
+   ],
+   [
+    "DEBUG",
+    "Icon set (window+class): hwnd=777 path=<tmp>/assets/dodaios.ico"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Tk winfo_id() unavailable; class icon not set: no window id"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "stale/broken Start-Menu shortcut, rewriting: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Relaunch properties stamped on hwnd=777"
+   ],
+   [
+    "DEBUG",
+    "Icon set (window+class): hwnd=777 path=<repo>/assets/icons/dodaios.ico"
+   ]
+  ],
+  "result": {
+   "all_call_kinds": [
+    "CoInitialize",
+    "CreateKeyEx",
+    "CreateShortcut",
+    "Dispatch",
+    "SHGetPropertyStoreForWindow",
+    "SHGetPropertyStoreFromParsingName",
+    "Save",
+    "SetValueEx",
+    "WinDLL",
+    "dll",
+    "root.iconbitmap",
+    "root.winfo_id",
+    "run",
+    "set",
+    "store.Commit",
+    "store.SetValue"
+   ],
+   "iconbitmap_fails": [
+    "root.iconbitmap",
+    "root.winfo_id"
+   ],
+   "no_icon_file": [
+    "root.iconbitmap",
+    "root.winfo_id"
+   ],
+   "no_window_id": [
+    "root.iconbitmap",
+    "root.winfo_id"
+   ],
+   "ok": [
+    [
+     "root.iconbitmap",
+     "<tmp>/assets/dodaios.ico"
+    ],
+    [
+     "root.winfo_id"
+    ],
+    [
+     "set",
+     "user32.SendMessageW",
+     "restype"
+    ],
+    [
+     "set",
+     "user32.SetClassLongPtrW",
+     "argtypes"
+    ],
+    [
+     "set",
+     "user32.SetClassLongPtrW",
+     "restype"
+    ],
+    [
+     "dll",
+     "user32.SendMessageW",
+     777,
+     128,
+     1,
+     1
+    ],
+    [
+     "dll",
+     "user32.SendMessageW",
+     777,
+     128,
+     0,
+     1
+    ],
+    [
+     "dll",
+     "user32.SetClassLongPtrW",
+     777,
+     -14,
+     1
+    ],
+    [
+     "dll",
+     "user32.SetClassLongPtrW",
+     777,
+     -34,
+     1
+    ]
+   ]
+  }
+ }
+}

@@ -31,6 +31,8 @@ KEPT = [
     "/api/self-build/settings",  # its limits
     "/api/control/restart",  # the raw control plane
     "/api/secrets/openai",  # credentials
+    "/api/self-improvement/locks",  # the person's locks on what the assistant learned
+    "/api/self-improvement/locks/remove",
 ]
 
 

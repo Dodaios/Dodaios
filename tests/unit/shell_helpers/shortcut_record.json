@@ -1,0 +1,4840 @@
+{
+ "shortcut.app_identity": {
+  "calls": [
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Classes\\AppUserModelId\\Test.App.Id",
+    0,
+    2
+   ],
+   [
+    "SetValueEx",
+    "DisplayName",
+    0,
+    1,
+    "Dodaios"
+   ],
+   [
+    "SetValueEx",
+    "IconResource",
+    0,
+    2,
+    "<tmp>/assets/dodaios.ico,0"
+   ],
+   [
+    "dll",
+    "windll.shell32.SetCurrentProcessExplicitAppUserModelID",
+    "Test.App.Id"
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Dodaios\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "AppUserModelID could not be set: no"
+   ]
+  ],
+  "result": {
+   "calls_on_linux": 0,
+   "calls_without_shortcut": [
+    "CreateKeyEx",
+    "SetValueEx",
+    "SetValueEx",
+    "dll"
+   ],
+   "identity_call": [
+    [
+     "dll",
+     "windll.shell32.SetCurrentProcessExplicitAppUserModelID",
+     "Test.App.Id"
+    ]
+   ],
+   "identity_refused": false,
+   "linux": false,
+   "registry_calls": [
+    [
+     "CreateKeyEx",
+     "HKCU",
+     "Software\\Classes\\AppUserModelId\\Test.App.Id",
+     0,
+     2
+    ],
+    [
+     "SetValueEx",
+     "DisplayName",
+     0,
+     1,
+     "Dodaios"
+    ],
+    [
+     "SetValueEx",
+     "IconResource",
+     0,
+     2,
+     "<tmp>/assets/dodaios.ico,0"
+    ]
+   ],
+   "start_menu_entry": true,
+   "with_shortcut": true,
+   "without_shortcut": true
+  }
+ },
+ "shortcut.app_identity.icon_missing": {
+  "calls": [
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Classes\\AppUserModelId\\Test.App.Id",
+    0,
+    2
+   ],
+   [
+    "SetValueEx",
+    "DisplayName",
+    0,
+    1,
+    "Dodaios"
+   ],
+   [
+    "SetValueEx",
+    "IconResource",
+    0,
+    2,
+    "<repo>/assets/icons/dodaios.ico,0"
+   ],
+   [
+    "dll",
+    "windll.shell32.SetCurrentProcessExplicitAppUserModelID",
+    "Test.App.Id"
+   ]
+  ],
+  "files": {
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [],
+  "result": [
+   true,
+   [
+    [
+     "SetValueEx",
+     "DisplayName",
+     0,
+     1,
+     "Dodaios"
+    ],
+    [
+     "SetValueEx",
+     "IconResource",
+     0,
+     2,
+     "<repo>/assets/icons/dodaios.ico,0"
+    ]
+   ]
+  ]
+ },
+ "shortcut.default_dirs": {
+  "calls": [],
+  "files": {},
+  "log": [],
+  "result": {
+   "desktop": "<tmp>/home/Desktop",
+   "pins": "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar",
+   "programs": "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+   "without_env": [
+    null,
+    null,
+    null
+   ]
+  }
+ },
+ "shortcut.desktop": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/home/Desktop/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/home/Desktop/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/home/Desktop",
+    null
+   ],
+   [
+    "---",
+    "again"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/home/Desktop/Dodaios.lnk"
+   ],
+   [
+    "---",
+    "repaired"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/home/Desktop/Dodaios.lnk"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/home/Desktop/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/home/Desktop/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/home/Desktop",
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/home/Desktop/Dodaios.lnk"
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "home/Desktop/Dodaios.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Dodaios\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Desktop shortcut ensured: <tmp>/home/Desktop/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Desktop shortcut ensured: <tmp>/home/Desktop/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ]
+  ],
+  "result": {
+   "again": true,
+   "aumid": "Test.App.Id",
+   "created": true,
+   "default_dir": true,
+   "fields": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Dodaios\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "not_resurrected": false,
+   "repaired_when_present": true
+  }
+ },
+ "shortcut.desktop.refusals": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "home/Desktop/Dodaios.lnk": "pretend",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Desktop shortcut not written: this is a native-installer build and the installer owns the shell registration."
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ]
+  ],
+  "result": {
+   "frozen": false,
+   "linux": false,
+   "no_desktop_dir_on_disk": false,
+   "no_profile": false,
+   "not_the_owner_empty": false,
+   "not_the_owner_present": true
+  }
+ },
+ "shortcut.desktop.write_fails": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/home/Desktop/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "shortcut could not be written at <tmp>/home/Desktop/Dodaios.lnk: full"
+   ]
+  ],
+  "result": false
+ },
+ "shortcut.launch_target": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/base/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/base/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {
+      "__PYVENV_LAUNCHER__": "<tmp>/venv/Scripts/pythonw.exe"
+     },
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {
+      "__PYVENV_LAUNCHER__": "<tmp>/venv/Scripts/pythonw.exe"
+     },
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/base/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/base/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {
+      "__PYVENV_LAUNCHER__": "<tmp>/venv/Scripts/pythonw.exe"
+     },
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Local/DodaiosApp/bin/python311.dll": "d1",
+   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
+   "AppData/Local/DodaiosApp/bin/vcruntime140.dll": "d2",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/DodaiosApp.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "branded copy does not boot, discarding: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "branded copy does not boot, discarding: <tmp>/base/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "branded copy does not boot, discarding: <tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/base/DodaiosApp.exe"
+   ]
+  ],
+  "result": {
+   "branded_does_not_boot": "<tmp>/venv/Scripts/pythonw.exe",
+   "branded_in_venv": "<tmp>/venv/Scripts/DodaiosApp.exe",
+   "not_a_venv": "<tmp>/venv/Scripts/pythonw.exe"
+  }
+ },
+ "shortcut.matches_install": {
+  "calls": [
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "N",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/python.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/none.lnk"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk": "{\"TargetPath\": \"<tmp>/venv/Scripts/python.exe\", \"IconLocation\": \"/\"<tmp>/assets/dodaios.ico/\",0\", \"Arguments\": \" -m dodaios.ui.web.launcher \"}",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "assets/dodaios.png": "png",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "could not read shortcut target/icon, treating as stale: no shell"
+   ]
+  ],
+  "result": {
+   "empty_icon_location": false,
+   "linux": false,
+   "other_arguments": false,
+   "other_icon": false,
+   "other_target": false,
+   "quoted_and_padded": true,
+   "same": true,
+   "shell_fails": false,
+   "unreadable": false
+  }
+ },
+ "shortcut.matches_install.no_pywin32": {
+  "calls": [],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "pywin32 unavailable; cannot verify shortcut paths: import of win32com.client halted; None in sys.modules"
+   ]
+  ],
+  "result": false
+ },
+ "shortcut.notify_shell": {
+  "calls": [
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/B.lnk",
+    null
+   ]
+  ],
+  "files": {},
+  "log": [
+   [
+    "DEBUG",
+    "shell change notification skipped: refused"
+   ]
+  ],
+  "result": {
+   "calls_on_linux": 0
+  }
+ },
+ "shortcut.read_aumid": {
+  "calls": [
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/none.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk": "x",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "could not read AUMID of <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/none.lnk: no such shortcut"
+   ]
+  ],
+  "result": {
+   "missing_file": null,
+   "not_text": null,
+   "tagged": "Some.Id",
+   "untagged": null
+  }
+ },
+ "shortcut.same_file_path": {
+  "calls": [],
+  "files": {
+   "a/x.exe": "x"
+  },
+  "log": [],
+  "result": [
+   true,
+   true,
+   false,
+   false
+  ]
+ },
+ "shortcut.same_file_path.case": {
+  "calls": [],
+  "files": {
+   "a/x.exe": "x"
+  },
+  "log": [],
+  "result": true
+ },
+ "shortcut.start_menu.defaults": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Dodaios\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ]
+  ],
+  "result": {
+   "default_dir": true,
+   "no_appdata": false
+  }
+ },
+ "shortcut.start_menu.explicit_icon_and_name": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Chosen",
+     "IconLocation": "<tmp>/other.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Chosen\", \"IconLocation\": \"<tmp>/other.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "other.ico": "\u0000\u0000\u0001\u0000\u0001\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000\u0016\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ]
+  ],
+  "result": true
+ },
+ "shortcut.start_menu.fresh": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ],
+   [
+    "---"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Dodaios\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ]
+  ],
+  "result": {
+   "aumid": "Test.App.Id",
+   "first": true,
+   "second_is_left_alone": true
+  }
+ },
+ "shortcut.start_menu.interpreter_may_not_own": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk": "pretend",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut left untouched: <tmp>/venv/Scripts/DodaiosApp.exe cannot open the window or cannot run the configured on-device recognizer, and would be a degraded launch target"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut left untouched: <tmp>/venv/Scripts/DodaiosApp.exe cannot open the window or cannot run the configured on-device recognizer, and would be a degraded launch target"
+   ]
+  ],
+  "result": {
+   "nothing_there": false,
+   "something_there": true,
+   "untouched": "pretend"
+  }
+ },
+ "shortcut.start_menu.refusals": {
+  "calls": [],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Start-Menu shortcut not written: this is a native-installer build and the installer owns the shell registration."
+   ],
+   [
+    "DEBUG",
+    "pywin32 unavailable; Start-Menu shortcut not ensured: import of win32com.propsys halted; None in sys.modules"
+   ],
+   [
+    "DEBUG",
+    "pywin32 unavailable; Start-Menu shortcut not ensured: import of pywintypes halted; None in sys.modules"
+   ]
+  ],
+  "result": {
+   "files": [
+    "assets/dodaios.ico",
+    "base/python311.dll",
+    "base/pythonw.exe",
+    "base/vcruntime140.dll",
+    "venv/Scripts/python.exe",
+    "venv/Scripts/pythonw.exe",
+    "venv/pyvenv.cfg"
+   ],
+   "frozen": false,
+   "linux": false,
+   "no_interpreter": false,
+   "no_pywin32": false,
+   "no_pywintypes": false
+  }
+ },
+ "shortcut.start_menu.removes_a_trapped_copy_first": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 15
+    }
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Dodaios\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "running inside MSIX package family Vendor.App_abc"
+   ],
+   [
+    "DEBUG",
+    "cleared stale MSIX container copy: <tmp>/AppData/Local/Packages/Vendor.App_abc/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ]
+  ],
+  "result": [
+   true,
+   false
+  ]
+ },
+ "shortcut.start_menu.retires_the_earlier_name": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Personal Jarvis.lnk"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "Another.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Personal Jarvis.lnk"
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Dodaios\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Personal Jarvis.lnk": "{\"TargetPath\": \"<tmp>/elsewhere/x.exe\"}",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "stale/broken Start-Menu shortcut, rewriting: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ]
+  ],
+  "result": [
+   true,
+   true,
+   true,
+   true,
+   [
+    "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Personal Jarvis.lnk",
+    "assets/dodaios.ico",
+    "base/python311.dll",
+    "base/pythonw.exe",
+    "base/vcruntime140.dll",
+    "venv/Scripts/DodaiosApp.exe",
+    "venv/Scripts/python.exe",
+    "venv/Scripts/pythonw.exe",
+    "venv/pyvenv.cfg"
+   ]
+  ]
+ },
+ "shortcut.start_menu.stale_entry_is_rewritten": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ],
+   [
+    "---",
+    "other aumid"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "Another.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ],
+   [
+    "---",
+    "stale target"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "Another.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ],
+   [
+    "---",
+    "unreadable store"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "Another.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Dodaios\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "stale/broken Start-Menu shortcut, rewriting: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "stale/broken Start-Menu shortcut, rewriting: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "could not read existing shortcut AUMID, rewriting: no store"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ]
+  ],
+  "result": {
+   "other_aumid": true,
+   "stale_target": true,
+   "unreadable_store": true
+  }
+ },
+ "shortcut.start_menu.write_fails": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "shortcut could not be written at <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk: full"
+   ]
+  ],
+  "result": [
+   false,
+   [
+    "assets/dodaios.ico",
+    "base/python311.dll",
+    "base/pythonw.exe",
+    "base/vcruntime140.dll",
+    "venv/Scripts/DodaiosApp.exe",
+    "venv/Scripts/python.exe",
+    "venv/Scripts/pythonw.exe",
+    "venv/pyvenv.cfg"
+   ]
+  ]
+ },
+ "shortcut.taskbar_pins": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar",
+    null
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Theirs.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Theirs.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Untagged.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Untagged.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "---",
+    "again"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Theirs.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Theirs.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Untagged.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Untagged.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Theirs.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Theirs.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Untagged.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Untagged.lnk",
+    "PKEY_AppUserModel_ID"
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Dodaios\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Theirs.lnk": "{\"TargetPath\": \"old\"}",
+   "AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Untagged.lnk": "{\"TargetPath\": \"old\"}",
+   "AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/note.txt": "x",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "INFO",
+    "taskbar pin re-aimed at this install: <tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ]
+  ],
+  "result": {
+   "again": 0,
+   "default_dir": 0,
+   "mine": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Dodaios\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "no_appdata": 0,
+   "no_folder": 0,
+   "repaired": 1,
+   "theirs": "{\"TargetPath\": \"old\"}",
+   "untagged": "{\"TargetPath\": \"old\"}"
+  }
+ },
+ "shortcut.taskbar_pins.refusals": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk",
+    null,
+    0,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.GetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk",
+    "PKEY_AppUserModel_ID"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk": "{\"TargetPath\": \"old\"}",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "taskbar pin not written: this is a native-installer build and the installer owns the shell registration."
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "shortcut could not be written at <tmp>/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar/Mine.lnk: full"
+   ]
+  ],
+  "result": {
+   "frozen": 0,
+   "linux": 0,
+   "not_the_owner": 0,
+   "unchanged": "{\"TargetPath\": \"old\"}",
+   "write_fails": 0
+  }
+ },
+ "shortcut.write_branded": {
+  "calls": [
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Sub/A.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Sub/A.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Shown Name",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/python.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Sub/A.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Sub/A.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Sub/A.lnk"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Sub/A.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Sub",
+    null
+   ],
+   [
+    "---"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/B.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/B.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "N",
+     "IconLocation": "",
+     "TargetPath": "<tmp>/venv/Scripts/python.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/B.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/B.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/B.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/B.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ],
+   [
+    "---"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/C.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/C.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "N",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/python.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/B.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"N\", \"IconLocation\": \"\", \"TargetPath\": \"<tmp>/venv/Scripts/python.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Sub/A.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Shown Name\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/python.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "shortcut could not be written at <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/C.lnk: disk full"
+   ]
+  ],
+  "result": {
+   "aumid": "Test.App.Id",
+   "no_icon_file": true,
+   "save_fails": false,
+   "written": true
+  }
+ },
+ "shortcut.write_branded.failures": {
+  "calls": [
+   [
+    "---",
+    "Dispatch"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "---",
+    "SHGetPropertyStoreFromParsingName"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "N",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/python.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "---",
+    "store.Commit"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "N",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/python.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "---",
+    "trapped"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "N",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/python.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 15
+    }
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"N\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/python.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "shortcut could not be written at <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk: Dispatch"
+   ],
+   [
+    "DEBUG",
+    "shortcut could not be written at <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk: SHGetPropertyStoreFromParsingName"
+   ],
+   [
+    "DEBUG",
+    "shortcut could not be written at <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk: store.Commit"
+   ],
+   [
+    "DEBUG",
+    "running inside MSIX package family Vendor.App_abc"
+   ]
+  ],
+  "result": {
+   "Dispatch": false,
+   "SHGetPropertyStoreFromParsingName": false,
+   "store.Commit": false,
+   "trapped_in_container": true
+  }
+ },
+ "shortcut.write_branded.published_from_container": {
+  "calls": [
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "N",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/python.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 15
+    }
+   ],
+   [
+    "run",
+    [
+     "powershell.exe",
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-Command",
+     "$ErrorActionPreference = 'Stop'; $src = $env:JARVIS_MSIX_SRC; $dst = $env:JARVIS_MSIX_DST; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null; Copy-Item -LiteralPath $src -Destination $dst -Force; if (Test-Path -LiteralPath $dst) { exit 0 } else { exit 1 }"
+    ],
+    {
+     "capture_output": true,
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "encoding": "utf-8",
+     "env": {
+      "JARVIS_MSIX_DST": "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+      "JARVIS_MSIX_SRC": "<tmp>/AppData/Local/Packages/Vendor.App_abc/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+     },
+     "errors": "replace",
+     "stdin": -3,
+     "text": true,
+     "timeout": 60
+    }
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"N\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/python.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Vendor.App_abc"
+   ],
+   [
+    "DEBUG",
+    "published out of the MSIX container: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ]
+  ],
+  "result": [
+   true,
+   false
+  ]
+ }
+}

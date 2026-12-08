@@ -40,7 +40,7 @@ terminal ids and an opaque ``meta`` dict the client attached at spawn.
 The kill-on-close containers (a Job Object on Windows, the process group on
 POSIX) belong to THIS process, so the agents live exactly as long as the host
 does. The host itself therefore has to outlive the app — it is spawned
-detached (``dodaios.ui.relauncher.spawn_detached``) — and it has to go away
+detached (``dodaios.desktop_shell.relauncher.spawn_detached``) — and it has to go away
 on its own when nobody needs it, or every app start would leave one behind:
 with no terminal alive and no client connected for :data:`IDLE_EXIT_S`, it
 exits.

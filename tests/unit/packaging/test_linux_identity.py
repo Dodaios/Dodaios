@@ -29,7 +29,7 @@ from dodaios.autostart.protocol import LaunchSpec
 from dodaios.core import branding
 from dodaios.core.desktop_entry import read_field
 from dodaios.core.installer_update import INSTALLER_ASSET_NAMES
-from dodaios.ui import icon_utils
+from dodaios.desktop_shell import icon_utils
 
 _ROOT = Path(__file__).resolve().parents[3]
 _BUILD_SH = _ROOT / "packaging" / "linux" / "build.sh"

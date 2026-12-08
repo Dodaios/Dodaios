@@ -576,11 +576,14 @@ class NightService:
     what the service did when it opens again.
     """
 
-    #: How often the app looks whether a night is due.
-    LOOK_EVERY_S: Final[float] = 10 * 60
+    #: How often the app looks whether a night is due. Once a minute, so a pause of
+    #: just over IDLE_AFTER_S is enough: with ten minutes between looks a pause had
+    #: to last 25 minutes to be sure of a round (2026-12-07: away 24 minutes, none).
+    #: A look reads a few small values; only a due night asks how long the person is away.
+    LOOK_EVERY_S: Final[float] = 60
     #: How long after a start it looks first. An app that follows main may restart
-    #: again within minutes, and with the full wait it would never look at all.
-    FIRST_LOOK_S: Final[float] = 2 * 60
+    #: again within minutes; it still looks before that.
+    FIRST_LOOK_S: Final[float] = 60
     #: How long a running night holds back a restart the app makes by itself. Longer
     #: than an honest night takes; a night that hangs must not keep the app on old code.
     HOLD_RESTART_S: Final[float] = 3 * 3600
@@ -982,6 +985,8 @@ def _lead(
         return made
     if built.world is not None:
         tonight[lead_replay.WORLD] = built.world
+        if built.stand_in:  # the report says the replays ran on another CLI, and which
+            made["lead_replay"] = built.stand_in
     else:
         made["lead_replay"] = built.reason
     if built.brief is not None:

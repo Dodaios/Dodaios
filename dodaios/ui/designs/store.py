@@ -32,6 +32,9 @@ FORMAT_VERSION = 1
 #: The app's own look. Not a design in the list; picking it switches designs off.
 STANDARD_ID = "standard"
 
+#: The design active out of the box until the person picks another or Standard.
+DEFAULT_ACTIVE_ID = "winter"
+
 #: Colours a design may set, per appearance. Values are ``#rrggbb``.
 COLOR_KEYS: tuple[str, ...] = (
     "background",  # the room: every full-window region
@@ -56,7 +59,7 @@ COLOR_KEYS: tuple[str, ...] = (
 REQUIRED_KEYS: tuple[str, ...] = ("background", "foreground", "accent")
 
 #: Animated backgrounds the app can draw.
-BACKGROUND_STYLES: tuple[str, ...] = ("none", "glow", "waves", "stars", "gradient")
+BACKGROUND_STYLES: tuple[str, ...] = ("none", "glow", "waves", "stars", "snow", "gradient")
 SPEEDS: tuple[str, ...] = ("slow", "medium", "fast")
 
 MAX_NAME = 40
@@ -194,8 +197,8 @@ def designs_path(data_dir: Path | None = None) -> Path:
 def _read_file(path: Path) -> dict[str, Any]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:  # no designs yet: the standard look, nothing to report
-        return {"active": STANDARD_ID, "designs": []}
+    except FileNotFoundError:  # no saved choice yet: start on the default design
+        return {"active": DEFAULT_ACTIVE_ID, "designs": []}
     except (OSError, ValueError) as exc:
         log.warning("designs file %s unreadable, starting from the standard look: %s", path, exc)
         return {"active": STANDARD_ID, "designs": []}

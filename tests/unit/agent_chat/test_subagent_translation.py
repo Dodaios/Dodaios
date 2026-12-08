@@ -149,14 +149,14 @@ def test_claude_background_shell_task_gets_no_agent_card() -> None:
         "description": "sleep 8",
         "task_type": "local_bash",
     }
-    assert translate_claude_line(line, st) == []
+    assert [ev["kind"] for ev in translate_claude_line(line, st)] == ["background_tasks"]
     done = {
         "type": "system",
         "subtype": "task_notification",
         "task_id": "b1",
         "status": "completed",
     }
-    assert translate_claude_line(done, st) == []
+    assert [ev["kind"] for ev in translate_claude_line(done, st)] == ["background_tasks"]
 
 
 def test_subagent_progress_is_live_only() -> None:

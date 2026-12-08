@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { DiffInlay } from "./DiffInlay";
 import { Block, DetailHead, ErrorLine, PANE, TEXT_LINK, TextLink, joinFacts } from "./parts";
+import { AgentBadge, PrBadge } from "./visual";
 import { inkTime, word } from "./words";
 
 const STEP_ICONS: Record<LoopStep, ReactNode> = {
@@ -110,6 +111,34 @@ function ThreadLink({ thread }: { thread: string }) {
   );
 }
 
+/**
+ * Who built a run and where it went, in one line: the coding agent's mark and
+ * name, the pull request with its state, and the checks GitHub reported.
+ */
+export function RunWho({ run }: { run: FolioRun }) {
+  const t = useT();
+  const checks = run.pr?.checks ? fill(t("folio.pr.checks"), { checks: word(t, "pr.check", run.pr.checks) }) : "";
+  // The check run itself, when GitHub named one: the failing or running run first.
+  const checksLink = run.pr?.checks_url && /^https?:\/\//.test(run.pr.checks_url) ? run.pr.checks_url : "";
+  return (
+    <p className="flex flex-wrap items-center gap-x-5 gap-y-2" data-testid="folio-run-who">
+      <AgentBadge run={run} />
+      <PrBadge run={run} />
+      {checks &&
+        (checksLink ? (
+          <a href={checksLink} target="_blank" rel="noreferrer" className={TEXT_LINK} data-testid="folio-pr-checks">
+            {checks}
+            <ArrowUpRight aria-hidden="true" />
+          </a>
+        ) : (
+          <span className="text-body text-muted-foreground" data-testid="folio-pr-checks">
+            {checks}
+          </span>
+        ))}
+    </p>
+  );
+}
+
 export function WorkDetail({ run, title, actions, locale }: { run: FolioRun; title: string; actions: FolioActions; locale: string }) {
   const t = useT();
   const stopKey = `stop:${run.id}`;
@@ -117,12 +146,10 @@ export function WorkDetail({ run, title, actions, locale }: { run: FolioRun; tit
   return (
     <article className={PANE} data-testid="folio-run-building" data-run={run.id} data-stage={run.stage}>
       <DetailHead
-        facts={joinFacts([
-          run.provider && fill(t("folio.run.provider"), { provider: run.provider }),
-          run.started_ms > 0 && fill(t("folio.run.started"), { when: relativeTime(run.started_ms, locale) }),
-        ])}
+        facts={joinFacts([run.started_ms > 0 && fill(t("folio.run.started"), { when: relativeTime(run.started_ms, locale) })])}
         title={title || run.branch}
       >
+        <RunWho run={run} />
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Button
             type="button"
@@ -172,7 +199,6 @@ export function ReviewDetail({ run, title, actions, locale }: { run: FolioRun; t
   const busy = actions.busy(keys.approve) || actions.busy(keys.changes) || actions.busy(keys.reject);
   const error = actions.error(keys.approve) || actions.error(keys.changes) || actions.error(keys.reject);
   const local = run.host === "local";
-  const link = run.pr && /^https?:\/\//.test(run.pr.url) ? run.pr.url : "";
   const objects = run.critic.verdict === "object";
 
   const sendChanges = async () => {
@@ -188,24 +214,18 @@ export function ReviewDetail({ run, title, actions, locale }: { run: FolioRun; t
     <article className={PANE} data-testid="folio-run-review" data-run={run.id} data-host={run.host}>
       <DetailHead title={title || run.branch}>
         {run.pr ? (
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body text-muted-foreground" data-testid="folio-pr">
-            {link ? (
-              <a href={link} target="_blank" rel="noreferrer" className={TEXT_LINK}>
-                {fill(t("folio.pr.link"), { number: run.pr.number })}
-                <ArrowUpRight aria-hidden="true" />
-              </a>
-            ) : (
-              <span className="font-medium text-foreground">{fill(t("folio.pr.link"), { number: run.pr.number })}</span>
-            )}
-            <span data-testid="folio-pr-draft">{t(run.pr.draft ? "folio.pr.draft" : "folio.pr.ready")}</span>
-            {run.pr.checks && <span>{fill(t("folio.pr.checks"), { checks: word(t, "pr.check", run.pr.checks) })}</span>}
-          </p>
+          <div data-testid="folio-pr">
+            <RunWho run={run} />
+          </div>
         ) : (
-          local && (
-            <p className="text-body text-muted-foreground" data-testid="folio-local-note">
-              {t("folio.local.note")} <span className="font-mono text-sm text-foreground-secondary">{run.branch}</span>
-            </p>
-          )
+          <>
+            <RunWho run={run} />
+            {local && (
+              <p className="text-body text-muted-foreground" data-testid="folio-local-note">
+                {t("folio.local.note")} <span className="font-mono text-sm text-foreground-secondary">{run.branch}</span>
+              </p>
+            )}
+          </>
         )}
         <div className="flex flex-wrap items-center gap-2">
           <Button

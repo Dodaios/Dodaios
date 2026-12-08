@@ -145,6 +145,72 @@
   50% { opacity: 1; }
 }
 
+/* --- snow: three parallax depth layers of repeating radial-gradient tiles ---
+   Each layer sits one tile taller than the viewport and translates downward by
+   exactly `--snow-tile`, so frame 100% aligns pixel-for-pixel with frame 0%.
+   The 8-step sine-sampled horizontal drift keeps descent speed constant while
+   swaying gently in opposite phases across layers. */
+.design-backdrop > .design-snow {
+  top: calc(-1 * var(--snow-tile));
+  right: -40px;
+  bottom: 0;
+  left: -40px;
+  background-repeat: repeat;
+  background-size: var(--snow-tile) var(--snow-tile);
+  animation-name: design-snow-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+.design-snow-0 {
+  --snow-tile: 240px;
+  --snow-sway: 10px;
+  opacity: 0.5;
+  animation-duration: calc(24s * var(--design-speed, 1));
+}
+.design-snow-1 {
+  --snow-tile: 310px;
+  --snow-sway: -18px;
+  opacity: 0.74;
+  animation-duration: calc(17s * var(--design-speed, 1));
+  animation-delay: calc(-6s * var(--design-speed, 1));
+}
+.design-snow-2 {
+  --snow-tile: 410px;
+  --snow-sway: 26px;
+  opacity: 0.9;
+  animation-duration: calc(11.5s * var(--design-speed, 1));
+  animation-delay: calc(-3.5s * var(--design-speed, 1));
+}
+
+.design-backdrop--contained > .design-snow {
+  right: -20px;
+  left: -20px;
+}
+.design-backdrop--contained > .design-snow-0 {
+  --snow-tile: 120px;
+  --snow-sway: 5px;
+}
+.design-backdrop--contained > .design-snow-1 {
+  --snow-tile: 155px;
+  --snow-sway: -8px;
+}
+.design-backdrop--contained > .design-snow-2 {
+  --snow-tile: 205px;
+  --snow-sway: 11px;
+}
+
+@keyframes design-snow-fall {
+  0% { transform: translate3d(0, 0, 0); }
+  12.5% { transform: translate3d(calc(var(--snow-sway) * 0.707), calc(var(--snow-tile) * 0.125), 0); }
+  25% { transform: translate3d(var(--snow-sway), calc(var(--snow-tile) * 0.25), 0); }
+  37.5% { transform: translate3d(calc(var(--snow-sway) * 0.707), calc(var(--snow-tile) * 0.375), 0); }
+  50% { transform: translate3d(0, calc(var(--snow-tile) * 0.5), 0); }
+  62.5% { transform: translate3d(calc(var(--snow-sway) * -0.707), calc(var(--snow-tile) * 0.625), 0); }
+  75% { transform: translate3d(calc(var(--snow-sway) * -1), calc(var(--snow-tile) * 0.75), 0); }
+  87.5% { transform: translate3d(calc(var(--snow-sway) * -0.707), calc(var(--snow-tile) * 0.875), 0); }
+  100% { transform: translate3d(0, var(--snow-tile), 0); }
+}
+
 .design-backdrop[data-still="true"] > span {
   animation-play-state: paused;
 }

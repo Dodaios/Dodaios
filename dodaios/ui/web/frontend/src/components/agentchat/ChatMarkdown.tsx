@@ -1,7 +1,7 @@
 import { Children, createContext, lazy, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { translate } from "@/i18n";
+import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { openExternalUrl } from "@/lib/openExternal";
 import { openLocalPath } from "@/lib/openLocalPath";
@@ -17,7 +17,7 @@ import { CodeBlock } from "@/components/docs/CodeBlock";
 import { MediaPreview, mediaKind, safeMediaUrl } from "./MediaPreview";
 import { ChatPathOpener, fileRefInCode, splitLocation } from "./chatPaths";
 import { FileRefChip } from "./FileRefChip";
-import { fileRefKey, fileRefsInMarkdown, fileRefSuffixes } from "./fileRefs";
+import { fileRefKey, fileRefsInMarkdown, fileRefSuffixes, namedFolders } from "./fileRefs";
 
 export { MediaPreview, mediaKind, safeMediaUrl } from "./MediaPreview";
 export type { MediaKind } from "./MediaPreview";
@@ -160,11 +160,12 @@ const MARKDOWN_COMPONENTS: Components = {
       && mediaKind(String(child.properties?.src ?? "")) === "page");
     return page ? <div {...props}>{children}</div> : <p {...props}>{children}</p>;
   },
-  img: function ChatImage({ src = "", alt = translate("chat_media.image_fallback") }) {
+  img: function ChatImage({ src = "", alt = "" }) {
+    const t = useT();
     const openBeside = useContext(ChatPathOpener);
     const local = localPathFromChatHref(src);
     if (local) return <a href={src} title={local} onClick={event => openLocal(event, src, alt || local, openBeside)}>{alt || local}</a>;
-    return <MediaPreview src={src} label={alt || translate("chat_media.image_fallback")} kind={mediaKind(src) ?? "image"} />;
+    return <MediaPreview src={src} label={alt || t("chat_media.image_fallback")} kind={mediaKind(src) ?? "image"} />;
   },
   a: function MediaLink({ href = "", children }) {
     const imageKeys = useContext(ImageKeysContext);
@@ -233,17 +234,24 @@ const MARKDOWN_COMPONENTS: Components = {
 export function ChatMarkdown({ text, className }: { text: string; className?: string }) {
   const body = useMemo(() => normalizeMediaMarkup(text), [text]);
   // Only a thread draws file references, so only a thread needs their labels.
-  const referencing = useContext(ChatPathOpener) !== null;
+  const opener = useContext(ChatPathOpener);
+  const referencing = opener !== null;
+  // A name the answer writes without its folder is also looked for in the folders it names.
+  const openFromAnswer = useMemo(() => {
+    const folders = opener ? namedFolders(body) : [];
+    if (!opener || !folders.length) return opener;
+    return (path: string, line?: number) => opener(path, line, folders);
+  }, [opener, body]);
   const suffixes = useMemo(() => (referencing ? fileRefSuffixes(fileRefsInMarkdown(body)) : new Map<string, string>()), [referencing, body]);
   const imageKeys = useMemo(() => new Set(Array.from(body.matchAll(/!\[[^\]]*\]\(<?([^)>]+)>?\)/g), match => assetKey(match[1]))), [body]);
   const openFrom = useMemo(() => /```|~~~/.test(body) && endsInOpenFence(body) ? body.trimEnd().length : -1, [body]);
   return <div className={cn("min-w-0 [overflow-wrap:anywhere]", className)}>
-    <ImageKeysContext.Provider value={imageKeys}>
+    <ChatPathOpener.Provider value={openFromAnswer}><ImageKeysContext.Provider value={imageKeys}>
       <OpenFenceContext.Provider value={openFrom}>
         <FileRefSuffixContext.Provider value={suffixes}>
           <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={url => url.startsWith("data:") ? safeMediaUrl(url) ?? "" : chatUrlTransform(url)} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown>
         </FileRefSuffixContext.Provider>
       </OpenFenceContext.Provider>
-    </ImageKeysContext.Provider>
+    </ImageKeysContext.Provider></ChatPathOpener.Provider>
   </div>;
 }

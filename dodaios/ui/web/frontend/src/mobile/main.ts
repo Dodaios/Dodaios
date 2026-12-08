@@ -20,7 +20,9 @@ async function registerWorker(): Promise<ServiceWorkerRegistration | null> {
 }
 
 async function boot(): Promise<void> {
-  setLanguage(pickLanguage(navigator.languages?.length ? navigator.languages : [navigator.language]));
+  const lang = pickLanguage(navigator.languages?.length ? navigator.languages : [navigator.language]);
+  setLanguage(lang);
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : lang === "pt" ? "pt-PT" : lang;
   const code = pairingCodeFromHash(window.location.hash);
   if (code) history.replaceState(null, "", window.location.pathname);
   const root = document.getElementById("app");

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.ui import icon_utils
+from dodaios.desktop_shell import icon_utils
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "win32", reason="taskbar pins are Windows-only"

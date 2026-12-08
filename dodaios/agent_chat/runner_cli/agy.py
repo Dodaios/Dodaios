@@ -249,13 +249,15 @@ def plan_agy(
     permission_mode: str,
     resume: str | None,
     identity: dodaios_harness.Identity | None = None,
+    cloud: bool = False,
+    cloud_env: str = "",
 ) -> CliPlan:
     mode = normalize_permission("agy-cli", permission_mode)
     # agy has no system-prompt flag: the identity rides in front of the prompt
     # on stdin, on a fresh conversation (a resumed one already knows).
     prompt = _identity_message("agy-cli", prompt, identity, resume)
     work = _resolved_cwd(cwd)
-    if identity is not None:
+    if identity is not None and not cloud:
         # agy has no --mcp-config; a workspace plugin is how print-mode
         # actually sees Jarvis' tools (gmail, linear, the rest of the gateway).
         dodaios_harness.install_agy_jarvis_plugin(work, identity.session_id)
@@ -263,8 +265,14 @@ def plan_agy(
         *_rc.agy_argv_prefix(),
         "--output-format",
         "stream-json",
-        "--add-dir",
-        str(work),
+    ]
+    if cloud:
+        argv.append("--remote-agent")
+        if cloud_env:
+            argv += ["--project", cloud_env]
+    else:
+        argv += ["--add-dir", str(work)]
+    argv += [
         # agy's own print timeout is 5 min; a turn here has no limit.
         "--print-timeout",
         _AGY_PRINT_TIMEOUT,
@@ -272,11 +280,12 @@ def plan_agy(
     if mode == "plan":
         argv += ["--mode", "plan"]
     else:
-        # Print-mode agy 1.1.26: a tool that still wants a confirmation is
-        # soft-denied and the process exits. ``accept-edits`` still asks for
-        # RunCommand, so without this flag the turn dies after the first
-        # shell call (live 2026-09-04, society:test / society:gamil-agent).
-        argv += ["--dangerously-skip-permissions"]
+        if not cloud:
+            # Print-mode agy 1.1.26: a tool that still wants a confirmation is
+            # soft-denied and the process exits. ``accept-edits`` still asks for
+            # RunCommand, so without this flag the turn dies after the first
+            # shell call (live 2026-09-04, society:test / society:gamil-agent).
+            argv += ["--dangerously-skip-permissions"]
         if mode == "accept-edits":
             argv += ["--mode", "accept-edits"]
     argv += agy_model_args(model, effort, _rc._agy_catalog_cached(), live=_agy_catalog_is_live())

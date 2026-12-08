@@ -21,6 +21,8 @@ interface NavSidebarStore {
   widenNonce: number;
   /** Fold the list away, or bring it back however it was folded. */
   toggle: () => void;
+  /** Bring the list back if it is currently collapsed or dragged shut. */
+  expand: () => void;
 }
 
 /**
@@ -38,6 +40,11 @@ export const useNavSidebarStore = create<NavSidebarStore>((set, get) => ({
       setCollapsed(true);
       return;
     }
+    if (collapsed) setCollapsed(false);
+    if (narrow) set((state) => ({ widenNonce: state.widenNonce + 1 }));
+  },
+  expand: () => {
+    const { collapsed, narrow, setCollapsed } = get();
     if (collapsed) setCollapsed(false);
     if (narrow) set((state) => ({ widenNonce: state.widenNonce + 1 }));
   },

@@ -427,6 +427,7 @@ class GoogleCliWorker:
         yield ClaudeResult(
             subtype="success" if not is_error else "error_during_execution",
             is_error=is_error,
+            timed_out=result.timed_out,
             cost_usd=None,
             num_turns=None,
             session_id=session_id,

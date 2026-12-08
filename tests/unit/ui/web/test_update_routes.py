@@ -551,7 +551,7 @@ def test_windows_managed_update_reports_post_restart_failure(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
     stage: str, restored: bool,
 ) -> None:
-    from dodaios.ui import relauncher
+    from dodaios.desktop_shell import relauncher
 
     _patch_managed(monkeypatch, tmp_path)
     monkeypatch.setattr(u, "_running_version", lambda: "4.0.1")

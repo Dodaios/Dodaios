@@ -213,7 +213,7 @@
         "retry": "Erneut versuchen"
       },
       "conflict": {
-        "message": "{assistant} hat diesen Node geändert, während du bearbeitet hast. Welche Version möchtest du behalten?",
+        "message": "{name} hat diesen Node geändert, während du bearbeitet hast. Welche Version möchtest du behalten?",
         "theirs": "Ihre übernehmen",
         "mine": "Meine behalten"
       },
@@ -968,7 +968,7 @@
           "toggle": "Sprechernotizen"
         },
         "live": {
-          "working_on": "{name} arbeitet an Folie {n}"
+          "working_on": "{author} arbeitet an Folie {n}"
         },
         "strip": {
           "label": "Folien",

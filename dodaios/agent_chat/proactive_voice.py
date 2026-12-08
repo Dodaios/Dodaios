@@ -38,6 +38,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final
 
+from dodaios.i18n.locales import LANGUAGE_NAMES as _LANGUAGE_NAMES
+
 log = logging.getLogger(__name__)
 
 #: Notice kinds the assistant says in its own words.
@@ -54,13 +56,6 @@ WRITE_TIMEOUT_S: Final[float] = 40.0
 CONTEXT_KEY: Final[str] = "_voice_context"
 #: The longest message the desk keeps from the model.
 MAX_CHARS: Final[int] = 700
-
-_LANGUAGE_NAMES: Final[dict[str, str]] = {
-    "de": "German",
-    "en": "English",
-    "es": "Spanish",
-    "pt": "Portuguese",
-}
 
 Writer = Callable[[str], Awaitable[str | None]]
 
@@ -332,15 +327,16 @@ def _language(events: list[dict[str, Any]]) -> str:
         from dodaios.core.config import load_config
         from dodaios.core.turn_language import (
             conversation_language_from_history,
-            resolve_output_language,
+            resolve_conversation_language,
         )
         from dodaios.notify.reminders import _ui_language
 
         pin = getattr(getattr(load_config(), "brain", None), "reply_language", "auto")
         spoken = conversation_language_from_history(person_words(events), reply_language=pin)
-        return resolve_output_language(
-            pin, None, "", default=_ui_language(), conversation_language=spoken
+        resolved = resolve_conversation_language(
+            pin, None, "", conversation_language=spoken
         )
+        return _ui_language() if resolved == "unknown" else resolved
     except Exception:  # noqa: BLE001 - English is the catalog's safety net
         log.debug("proactive voice: language unresolved", exc_info=True)
         return "en"

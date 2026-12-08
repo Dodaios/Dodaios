@@ -17,6 +17,10 @@ if TYPE_CHECKING:
 else:
     _HostBase = object
 
+#: How far back the person's language is read: the same window the assistant's
+#: own unprompted messages use (``proactive_voice.situation_of``).
+_LANGUAGE_EVENTS = 400
+
 
 class VoiceMixin(_HostBase):
     """Voice-call chats: binding, history and turn import."""
@@ -111,10 +115,44 @@ class VoiceMixin(_HostBase):
             session_id = current.session_id if current is not None else None
         if not session_id:
             return []
-        events = self.store.list_events(session_id)
+        fast_read = getattr(self.store, "list_events_for_voice_history", None)
         if lead.is_lead(self, session_id):
-            return lead.voice_history(session_id, events)
+            through, summary = lead.checkpoint_for(session_id)
+            if callable(fast_read):
+                events = fast_read(session_id, after_seq=through, tail=800)
+            else:
+                events = self.store.list_events(session_id, after_seq=through, tail=800)
+            return lead.voice_history(session_id, events, checkpoint=(through, summary))
+        if callable(fast_read):
+            events = fast_read(session_id, tail=600)
+        else:
+            events = self.store.list_events(session_id, tail=600)
         return _s.brain_history_from_events(events)
+
+    def voice_chat_language(self, reply_language: object = None) -> str:
+        """The language the person last used in the chat a call continues; ``""`` if unknown.
+
+        For a call that has to say something before the person has spoken. Only
+        their own newest sentences count (``events.person_words``): a prompt
+        with files or an agent's result says nothing about the language they
+        speak. Reads, and never creates the lead's conversation.
+        """
+        from dodaios.agent_chat import lead
+        from dodaios.agent_chat.events import person_words
+        from dodaios.core.turn_language import conversation_language_from_history
+
+        archive = self._voice_archive_history
+        if archive is not None and self.voice_session_continued:
+            return conversation_language_from_history(archive(), reply_language=reply_language)
+        session_id = self._voice_chat_id
+        if not session_id or self.store.get_session(session_id) is None:
+            session_id = lead.lead_session_id(self)
+        if not session_id:
+            return ""
+        events = self.store.list_events(session_id, tail=_LANGUAGE_EVENTS)
+        return conversation_language_from_history(
+            person_words(events), reply_language=reply_language
+        )
 
     def lead_session(self) -> AgentChatSession | None:
         """The lead's one endless conversation (see ``agent_chat/lead.py``)."""

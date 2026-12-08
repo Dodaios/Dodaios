@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Folio",
+    "title": "Ideen & Umsetzung",
     "subtitle": "Was {name} in deinen Coding-Projekten vorschlägt und baut. Hier entscheidest du, was laufen darf und was zusammengeführt wird.",
-    "loading": "Folio wird geladen",
+    "loading": "Ideen & Umsetzung wird geladen",
     "error": {
-      "unavailable": "Folio läuft in dieser App noch nicht. Starte die App neu. Bleibt diese Meldung, steht der Grund im App-Protokoll.",
-      "load": "Folio konnte nicht geladen werden ({detail}). Prüfe, ob die App läuft, und versuche es dann erneut.",
+      "unavailable": "Ideen & Umsetzung läuft in dieser App noch nicht. Starte die App neu. Bleibt diese Meldung, steht der Grund im App-Protokoll.",
+      "load": "Ideen & Umsetzung konnte nicht geladen werden ({detail}). Prüfe, ob die App läuft, und versuche es dann erneut.",
       "retry": "Erneut versuchen"
     },
     "status": {
@@ -116,7 +116,7 @@
     "pr": {
       "link": "Pull-Request #{number}",
       "draft": "Entwurf",
-      "ready": "bereit zum Zusammenführen",
+      "ready": "offen zur Prüfung",
       "checks": "Prüfungen: {checks}",
       "check": {
         "success": "bestanden",
@@ -256,11 +256,127 @@
         "review": "Prüfung"
       }
     },
+    "charter": {
+      "open": "Leitbild",
+      "title": "Leitbild",
+      "back": "Zurück zur Arbeit",
+      "loading": "Das Leitbild wird gelesen",
+      "working": "Wird bearbeitet",
+      "state": {
+        "none": "Noch kein Leitbild",
+        "draft": "Ein Entwurf wartet auf dich",
+        "confirmed": "In Kraft",
+        "amendment": "Änderungen warten auf dich"
+      },
+      "lead": {
+        "none": "Dieses Projekt hat noch kein Leitbild. {name} kann eines aus den eigenen Dateien des Projekts entwerfen, oder du schreibst die Zeilen selbst. Ein Leitbild sagt, für wen das Projekt da ist, wofür es steht und welche Grenzen kein Vorschlag überschreiten darf.",
+        "draft": "Das ist ein Entwurf. Nichts davon gilt, bevor du es bestätigst. Du kannst jede Zeile umformulieren, entfernen und eigene hinzufügen.",
+        "confirmed": "Du hast dieses Leitbild {when} bestätigt. Es bleibt, wie es ist, bis du eine Änderung bestätigst.",
+        "amendment": "Diese Änderungen warten auf dich. Das Leitbild, das du bestätigt hast, gilt weiter, bis du sie bestätigst."
+      },
+      "draft": "Aus den Dateien des Projekts entwerfen",
+      "redraft": "Die Dateien erneut lesen",
+      "confirm": "Leitbild bestätigen",
+      "confirm_changes": "Änderungen bestätigen",
+      "discard": "Entwurf verwerfen",
+      "discard_changes": "Änderungen verwerfen",
+      "kept": "{n} von {total} entworfenen Zeilen wurden behalten. Eine Zeile fällt weg, wenn die zitierte Stelle nicht in der genannten Datei steht.",
+      "missing": "In diesem Projekt nicht gefunden: {what}.",
+      "missing_kind": {
+        "readme": "eine README",
+        "docs_index": "ein Verzeichnis der Dokumentation",
+        "decisions": "Entscheidungsprotokolle",
+        "instructions": "Anweisungsdateien für Coding-Agenten"
+      },
+      "section": {
+        "audience": {
+          "title": "Für wen es da ist",
+          "hint": "Die Menschen, für die dieses Projekt gemacht ist."
+        },
+        "jobs": {
+          "title": "Aufgaben, die es Menschen abnimmt",
+          "hint": "Was jemand damit erledigt, in den eigenen Worten."
+        },
+        "principles": {
+          "title": "Wofür es steht",
+          "hint": "Woran sich das Projekt hält, wenn eine Entscheidung schwer ist."
+        },
+        "limits": {
+          "title": "Harte Grenzen",
+          "hint": "Je ein Satz, an dem sich ein Vorschlag messen lässt. Kein Vorschlag darf eine überschreiten."
+        },
+        "not": {
+          "title": "Was es bewusst nicht ist",
+          "hint": "Was das Projekt mit Absicht weglässt."
+        }
+      },
+      "empty": "Noch keine Zeile.",
+      "yours": "Deine Zeile",
+      "change": {
+        "new": "Neu",
+        "changed": "Geändert"
+      },
+      "removed": "Würde entfernt",
+      "edit": "Umformulieren",
+      "edit_label": "Eine Zeile umformulieren in: {what}",
+      "remove": "Entfernen",
+      "save": "Speichern",
+      "cancel": "Abbrechen",
+      "add": "Zeile hinzufügen",
+      "add_label": "Eine eigene Zeile für: {what}",
+      "add_placeholder": "Eine eigene Zeile",
+      "error": {
+        "load": "Das Leitbild konnte nicht gelesen werden. {detail}",
+        "charter_changed": "Das Leitbild hat sich geändert, seit du es gelesen hast. Sieh es dir noch einmal an und entscheide dann.",
+        "charter_no_model": "Gerade ist dafür kein Abo und kein lokales Modell frei. Es wurde nichts berechnet. Versuch es später noch einmal oder schreib die Zeilen selbst.",
+        "charter_no_answer": "Das Modell hat keine brauchbare Antwort gegeben. Versuch es noch einmal oder schreib die Zeilen selbst.",
+        "charter_empty": "Ein Leitbild braucht mindestens eine Zeile.",
+        "charter_nothing_waits": "Es wartet nichts auf deine Bestätigung.",
+        "charter_first_visit": "Bestätige zuerst, um welche Projekte sich {name} kümmert.",
+        "charter_no_revision": "Dieses Projekt hat keinen Commit, der gelesen werden könnte.",
+        "charter_no_project": "Dieses Projekt ist nicht mehr in der Bibliothek."
+      }
+    },
     "chronicle": {
       "title": "Verlauf",
       "empty": "Abgeschlossene und aufgegebene Arbeit wird hier vermerkt, die neueste zuerst.",
       "more": "{n} ältere Einträge zeigen",
       "declined": "Der Agent hat nichts geändert und gesagt, warum:"
+    },
+    "visual": {
+      "agent": "Der Coding-Agent, der es gebaut hat",
+      "kind": "Art der Arbeit",
+      "effort": "Aufwand",
+      "level": "Risiko",
+      "level_ok": "Innerhalb der Projektstufe {now}",
+      "level_above": "Über der Projektstufe {now}: fragt dich immer zuerst",
+      "source": "Idee von",
+      "experiment": "Das Experiment",
+      "holds": "Wenn es stimmt",
+      "holds_text": "Dann lohnt sich ein Fix, und der nächste Vorschlag sagt, welcher.",
+      "refuted": "Wenn es nicht stimmt",
+      "refuted_text": "Dann wird nichts geändert; was dabei gelernt wurde, bleibt als Lehre.",
+      "path": "Was passiert, wenn du es bauen lässt",
+      "step_copy": "Eine saubere Kopie des Projekts wird angelegt",
+      "step_code": "{agent} schreibt die Änderung",
+      "step_code_any": "Ein Coding-Agent schreibt die Änderung",
+      "step_check": "Tests und Prüfungen laufen",
+      "step_critic": "Ein Kritiker prüft die Änderung gegen den Auftrag",
+      "step_pr": "Ein Pull Request wartet auf dich",
+      "step_branch": "Ein lokaler Branch wartet auf dich",
+      "step_main": "Es wird von selbst in main zusammengeführt",
+      "path_waits": "Nichts kommt in main, bevor du es freigegeben hast.",
+      "path_main": "In diesem Modus geht fertige Arbeit von selbst nach main. Du siehst es im Verlauf.",
+      "watching": "Beobachtet deine Projekte",
+      "paused": "Pausiert",
+      "open_pr": "Auf GitHub öffnen",
+      "status_title": "Was Ideen & Umsetzung zuletzt getan hat",
+      "pr": {
+        "draft": "Entwurf",
+        "open": "offen",
+        "merged": "zusammengeführt",
+        "closed": "geschlossen"
+      }
     },
     "inbox": {
       "label": "Arbeit in {project}",
@@ -310,7 +426,10 @@
       "state": {
         "open": "offen",
         "met": "erreicht",
-        "missed": "verfehlt"
+        "missed": "verfehlt",
+        "met_at_a_cost": "erreicht, mit Einbußen",
+        "given_up": "aufgegeben",
+        "superseded": "ersetzt"
       },
       "level": {
         "name": "Stufe {next} erreichen",
@@ -366,6 +485,23 @@
         "merged": "zusammengeführt: {n}"
       },
       "rest": "Ruht seit {since}: Ihre letzten {n} Vorschläge wurden abgelehnt oder verworfen (abgelehnt: {declined}, verworfen: {discarded}). Bis {until} beginnt {name} keinen ihrer Vorschläge von selbst. Du kannst sie trotzdem freigeben."
+    },
+    "research": {
+      "scope": "Fragestellung eingrenzen",
+      "title": "Untersuchungen",
+      "inspect": "Projektstand prüfen",
+      "sources": "Quellen lesen",
+      "compare": "Ansätze vergleichen",
+      "verify": "Belege gegenprüfen",
+      "ready": "Wartet auf einen Bauplatz",
+      "building": "Umsetzung verfolgen",
+      "closed": "Untersuchung abgeschlossen",
+      "measured": "Wirkung gemessen",
+      "unknown": "Belege reichen noch nicht aus",
+      "references": "Belege",
+      "unread": "Nicht lesbare Quellen",
+      "capacity": "Die Recherche wartet auf freie Kapazität.",
+      "retry": "Die Recherche versucht es später erneut."
     }
   }
 }

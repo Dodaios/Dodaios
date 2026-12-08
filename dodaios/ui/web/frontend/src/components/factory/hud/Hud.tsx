@@ -1,34 +1,39 @@
-import { LogOut, RadioTower } from "lucide-react";
+import { useState } from "react";
+import { Camera, Construction, Crosshair, Eye, Footprints, LogOut, RadioTower, TramFront, Volume2, VolumeX, X } from "lucide-react";
 
 import { AgentMark } from "@/components/agentic/AgentMark";
+import { cn } from "@/lib/utils";
 
 import type { FactoryOrder } from "../data/orders";
+import { WORKSHOP_IDS, type WorkshopId } from "../data/workshopRouter";
 import type { Say } from "../line/plateArt";
-import { hashUnit } from "../world/textures";
+import type { CameraMode } from "../world/cameraRig";
 import type { HudState, Prompt } from "../world/engine";
-
-/**
- * What lies over the world: where the person is, whose order the line in
- * front of them works on, what a key does right now, and the handheld's
- * button with the number of agents that wait for an answer.
- */
+import { hashUnit } from "../world/textures";
 
 export interface HudProps {
   say: Say;
   hud: HudState | null;
   orders: FactoryOrder[];
-  /** Sample orders are shown, not the app's own threads. */
   fixture: boolean;
-  /** The last reading of the orders failed. */
   offline: boolean;
-  /** The newest question nobody has looked at yet. */
   asking: FactoryOrder | null;
   onHandheld: () => void;
   onAnswer: (sessionId: string) => void;
   onExit: () => void;
+  onCameraMode?: (mode: CameraMode) => void;
+  onFocusWorkshop?: (id: WorkshopId) => void;
+  onToggleSound?: () => void;
 }
 
 const LEVEL_KEY = ["hud.level.first", "hud.level.inspection", "hud.level.bench"] as const;
+
+const CAMERA_MODES: readonly { id: CameraMode; icon: typeof Eye }[] = [
+  { id: "overview", icon: Eye },
+  { id: "walk", icon: Footprints },
+  { id: "tram", icon: TramFront },
+  { id: "follow", icon: Crosshair },
+];
 
 function promptText(prompt: Prompt, say: Say, orders: FactoryOrder[], hud: HudState): string {
   const order = prompt.sessionId ? orders.find((entry) => entry.session_id === prompt.sessionId) : undefined;
@@ -44,17 +49,26 @@ function promptText(prompt: Prompt, say: Say, orders: FactoryOrder[], hud: HudSt
   }
 }
 
-export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, onAnswer, onExit }: HudProps) {
+export function Hud({
+  say, hud, orders, fixture, offline, asking,
+  onHandheld, onAnswer, onExit, onCameraMode, onFocusWorkshop, onToggleSound,
+}: HudProps) {
+  const [betaBannerOpen, setBetaBannerOpen] = useState(true);
   const here = hud?.sessionId ? orders.find((order) => order.session_id === hud.sessionId) ?? null : null;
   const waiting = orders.filter((order) => order.question !== null).length;
+  const activeSet = new Set(hud?.activeWorkshops ?? []);
+
   let place = "";
   if (hud) {
     if (hud.aboard) {
       place = hud.tram.atStop !== null ? say("hud.tram_at", { n: hud.tram.atStop + 1 }) : say("hud.tram_to", { n: hud.tram.next + 1 });
+    } else if (hud.activeWorkshop) {
+      place = say(`workshops.${hud.activeWorkshop}`);
     } else if (hud.stop !== null) {
       place = `${say("stop.name", { n: hud.stop + 1 })} · ${say(LEVEL_KEY[hud.level])}`;
     }
   }
+
   return (
     <div className="factory-hud" data-testid="factory-hud">
       <div className="factory-hud-top">
@@ -62,7 +76,10 @@ export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, on
           <LogOut className="h-3.5 w-3.5" />{say("hud.exit")}
         </button>
         <div className="factory-place" data-testid="factory-place">
-          <p className="text-[13px] font-semibold">{place || say("hud.title")}</p>
+          <p className="flex items-center gap-2 text-[13px] font-semibold">
+            <span className="truncate">{place || say("hud.title")}</span>
+            <span className="factory-beta-badge" data-testid="factory-beta-badge">{say("hud.beta_badge")}</span>
+          </p>
           {here && (
             <p className="flex items-center gap-1.5 text-[12px] opacity-80" style={{ ["--factory-hue" as string]: String(Math.round(hashUnit(here.session_id) * 360)) }}>
               <span className="factory-dot" aria-hidden />
@@ -72,9 +89,104 @@ export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, on
           )}
         </div>
         <span className="flex-1" />
+
+        {hud && onCameraMode && (
+          <div className="factory-cam-bar" role="group" aria-label={say("hud.title")} data-testid="factory-camera-bar">
+            <Camera className="h-3.5 w-3.5 opacity-70" aria-hidden />
+            {CAMERA_MODES.map(({ id, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                data-testid={`factory-cam-${id}`}
+                className={cn("factory-cam-btn", hud.cameraMode === id && "is-on")}
+                onClick={() => onCameraMode(id)}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{say(`camera.${id}`)}</span>
+              </button>
+            ))}
+            <kbd className="factory-key">V</kbd>
+          </div>
+        )}
+
+        {hud && onToggleSound && (
+          <button
+            type="button"
+            className={cn("factory-button", hud.soundEnabled && "is-primary")}
+            data-testid="factory-sound-toggle"
+            aria-label={say(hud.soundEnabled ? "hud.sound_on" : "hud.sound_off")}
+            onClick={onToggleSound}
+          >
+            {hud.soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+          </button>
+        )}
+
         {fixture && <span className="factory-chip" data-tone="ask" data-testid="factory-fixture-badge">{say("hud.fixture")}</span>}
         {offline && <span className="factory-chip" data-tone="bad">{say("hud.offline")}</span>}
       </div>
+
+      {betaBannerOpen && (
+        <div className="factory-beta-banner-wrap">
+          <div className="factory-beta-banner" role="status" data-testid="factory-beta-banner">
+            <div className="factory-beta-stripe" aria-hidden />
+            <div className="factory-beta-banner-body">
+              <div className="factory-beta-stamp" aria-hidden>
+                <Construction className="h-5 w-5" />
+                <span>{say("hud.beta_badge")}</span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="factory-beta-title">{say("hud.beta_title")}</p>
+                <p className="factory-beta-text">{say("hud.beta_body")}</p>
+              </div>
+              <button
+                type="button"
+                className="factory-button is-primary shrink-0"
+                data-testid="factory-beta-dismiss"
+                onClick={() => {
+                  setBetaBannerOpen(false);
+                  document.querySelector<HTMLElement>("[data-testid=factory-world]")?.focus({ preventScroll: true });
+                }}
+              >
+                {say("hud.beta_dismiss")}
+              </button>
+              <button
+                type="button"
+                className="factory-icon-button shrink-0"
+                aria-label={say("hud.beta_dismiss")}
+                onClick={() => {
+                  setBetaBannerOpen(false);
+                  document.querySelector<HTMLElement>("[data-testid=factory-world]")?.focus({ preventScroll: true });
+                }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {hud && onFocusWorkshop && (
+        <nav className="factory-workshop-dock" aria-label={say("hud.workshops_nav")} data-testid="factory-workshop-dock">
+          {WORKSHOP_IDS.map((id, idx) => {
+            const num = String(idx + 1).padStart(2, "0");
+            const active = activeSet.has(id);
+            const focused = hud.activeWorkshop === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                data-testid={`factory-jump-${id}`}
+                title={say(`workshops.${id}`)}
+                className={cn("factory-ws-pill", focused && "is-focused", active && "is-active")}
+                onClick={() => onFocusWorkshop(id)}
+              >
+                <span className="factory-ws-dot" aria-hidden />
+                <span>{num}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       <div className="factory-device-dock">
         <button type="button" className="factory-button is-device" data-testid="factory-handheld-button" onClick={onHandheld}>
@@ -112,7 +224,7 @@ export function Hud({ say, hud, orders, fixture, offline, asking, onHandheld, on
         </div>
         <p className="factory-hint">
           {hud?.aboard ? say("hud.hint_aboard") : hud?.looking ? say("hud.hint_looking") : say("hud.hint")}
-          {hud ? ` · ${say(hud.view === "first" ? "hud.view_first" : "hud.view_third")}` : ""}
+          {hud ? ` · ${say(`camera.${hud.cameraMode}`)}` : ""}
         </p>
       </div>
     </div>

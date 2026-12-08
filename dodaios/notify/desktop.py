@@ -53,7 +53,7 @@ def _trim(text: str, limit: int) -> str:
 def app_icon() -> Path | None:
     """The app's ``.ico`` for the toast, when the repo or bundle ships one."""
     try:
-        from dodaios.ui.icon_utils import project_icon_path
+        from dodaios.desktop_shell.icon_utils import project_icon_path
 
         path = Path(project_icon_path())
         return path if path.is_file() and path.suffix.lower() == ".ico" else None

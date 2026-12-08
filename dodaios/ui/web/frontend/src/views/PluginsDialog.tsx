@@ -95,17 +95,29 @@ export function PluginsDialog({ onClose, area = "plugins", onAreaChange, standal
             if (needsTabIndex) target.removeAttribute("tabindex");
           }}
           onPointerDownOutside={(event) => {
-            if (isComboboxPanelEvent(event) || content.current?.querySelector('[aria-modal="true"]')) {
+            if (
+              isComboboxPanelEvent(event) ||
+              (event.target instanceof Element && event.target.closest('[data-testid="window-caption"]') != null) ||
+              content.current?.querySelector('[aria-modal="true"]')
+            ) {
               event.preventDefault();
             }
           }}
           onFocusOutside={(event) => {
-            if (isComboboxPanelEvent(event) || content.current?.querySelector('[aria-modal="true"]')) {
+            if (
+              isComboboxPanelEvent(event) ||
+              (event.target instanceof Element && event.target.closest('[data-testid="window-caption"]') != null) ||
+              content.current?.querySelector('[aria-modal="true"]')
+            ) {
               event.preventDefault();
             }
           }}
           onInteractOutside={(event) => {
-            if (isComboboxPanelEvent(event) || content.current?.querySelector('[aria-modal="true"]')) {
+            if (
+              isComboboxPanelEvent(event) ||
+              (event.target instanceof Element && event.target.closest('[data-testid="window-caption"]') != null) ||
+              content.current?.querySelector('[aria-modal="true"]')
+            ) {
               event.preventDefault();
             }
           }}

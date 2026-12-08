@@ -28,6 +28,7 @@ Rows = list[dict[str, Any]]
 _PLATFORMS: Final[dict[str, str]] = {
     "agy-cli": "antigravity",
     "codex-cli": "codex",
+    "grok-cli": "grok-build",
     "opencode-cli": "opencode",
 }
 #: Runners whose models come from the project folder's own config too.

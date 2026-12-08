@@ -8,7 +8,7 @@ order: 6
 diataxis: tutorial
 status: active
 owner: maintainers
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-03
 phase: "-"
 audience: end-user
 tags: [voice, microphone, wake-word, keyboard-shortcut, realtime, dictation, tutorial]
@@ -71,8 +71,9 @@ or HTTPS, use **Start Realtime Voice** when offered and allow the microphone.
 
 ### 3. Ask a short question
 
-Wait for **Listening**, then ask a short question at normal volume. Activation
-feedback is visual; there is no required chime or spoken greeting.
+Wait for **Listening**, then ask a short question at normal volume. A call you
+start with the shortcut, the button or the bar rings softly while it
+connects, unless **Sound effects** is off. There is no spoken greeting.
 
 ### 4. Follow the conversation states
 
@@ -100,7 +101,7 @@ Live calls**; the status at the top of that tab shows what this call uses.
 |---|---|
 | **OpenAI GPT-Live** | An OpenAI API key |
 | **OpenAI GPT-Live (ChatGPT subscription)** | A ChatGPT sign-in (experimental) |
-| **Gemini Live** or **Vertex AI Live** | A Gemini or Vertex AI key |
+| **Gemini Live** or **Vertex AI Live** | A Gemini API key or personal Google AI subscription (Gemini Live), or a Vertex AI credential |
 | **xAI Grok Live** | Your xAI API key, the same one the xAI Grok Brain uses; billed per minute on your xAI account |
 
 Wake detection stays local and separate. Some tools remain unavailable in a

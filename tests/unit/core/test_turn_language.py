@@ -634,3 +634,85 @@ def test_output_language_validator_flags_portuguese_under_es_pin() -> None:
 
     assert result.status == "mismatch"
     assert result.detected_language == "pt"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # French must never be misclassified as Portuguese or Spanish
+        ("Bonjour, comment ça va aujourd'hui ?", "fr"),
+        ("Je ne peux pas ouvrir ce fichier, c'est cassé.", "fr"),
+        ("Qu'est-ce que tu penses de cette idée ?", "fr"),
+        # Turkish / Hungarian / Polish / Czech / Vietnamese must not be vetoed by shared diacritics
+        ("Merhaba, nasılsın? Saat kaç?", "tr"),
+        ("Güzel bir gün, lütfen yardım et.", "tr"),
+        ("Szia, köszönöm szépen a segítséget!", "hu"),
+        # Spanish vs Portuguese disambiguation (no false PT from shared words/diacritics)
+        ("Creo que está mal, vamos a revisar todo hoy.", "es"),
+        ("Fala das regras de segurança para abrir o ficheiro.", "pt"),
+        # NFD decomposed Unicode (macOS clipboard/filesystem)
+        ("C\u0327a va tre\u0300s bien, je voudrais un cafe\u0301.", "fr"),
+        ("Na\u0303o consigo abrir o ficheiro agora.", "pt"),
+        # Mixed CJK + Latin technical queries
+        ("请帮我修复这个 bug in main.py please", "zh"),
+        ("この TypeError in utils.py を直してください", "ja"),
+        # Code fences / URLs / paths stripped before detection
+        (
+            "Bitte schau dir https://example.com/the/and/for/with an:\n"  # i18n-allow
+            "```python\ndef foo(): return True\n```",
+            "de",
+        ),
+    ],
+)
+def test_detect_conversation_language_edge_cases(text: str, expected: str) -> None:
+    from dodaios.core.turn_language import detect_conversation_language
+
+    assert detect_conversation_language(text) == expected
+
+
+def test_resolve_conversation_language_honors_french_and_bcp47_pins() -> None:
+    from dodaios.core.turn_language import resolve_conversation_language
+
+    assert resolve_conversation_language("fr", "auto", "ok") == "fr"
+    assert resolve_conversation_language("fr-FR", "auto", "ok") == "fr"
+    assert resolve_conversation_language("pt-PT", "auto", "ok") == "pt"
+    assert resolve_conversation_language("de_DE", "auto", "ok") == "de"
+    # Output language still narrows non-catalog pins like 'fr' to DEFAULT_LOCALE ('en')
+    assert resolve_output_language("fr", "auto", "ok") == "en"
+    assert resolve_output_language("pt-PT", "auto", "ok") == "pt"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("¿Puedes responder en español?", "es"),
+        ("¿Puedes hablar en alemán por favor?", "de"),
+        ("Parle en français s'il te plaît", "fr"),
+        ("请用中文回答", "zh"),
+        # Must NOT false-trigger on English noun phrases ("a German", "a French")
+        ("Tell me a German joke", ""),
+        ("I watched a French movie yesterday", ""),
+        ("He is a Spanish engineer", ""),
+    ],
+)
+def test_detect_language_request_expanded_and_guarded(text: str, expected: str) -> None:
+    assert detect_language_request(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_detected"),
+    [
+        ("Привет, вот ответ на твой вопрос про проект.", "ru"),
+        ("こんにちは、プロジェクトについての回答です。", "ja"),
+        ("안녕하세요, 프로젝트에 대한 답변입니다.", "ko"),
+        ("Bonjour, voici la réponse complète à votre question sur le projet.", "fr"),
+    ],
+)
+def test_output_language_validator_catches_non_catalog_language_under_supported_pin(
+    text: str, expected_detected: str
+) -> None:
+    result = validate_output_language(text, resolved_language="en")
+    assert result.status == "mismatch"
+    assert result.detected_language == expected_detected
+    assert result.should_block is True
+

@@ -90,12 +90,20 @@ def transcribe_samples(samples: Any, language: str | None = None) -> dict[str, A
     mono = samples[0] if getattr(samples, "ndim", 1) == 2 else samples
     if mono.shape[0] < _RATE // 4:
         return {"language": language or "", "text": "", "words": []}
+    from dodaios.core.turn_language import normalize_any_language_tag
+
+    raw_lang = str(language or "").strip().lower()
+    if not raw_lang or raw_lang in ("auto", "automatic", "unknown"):
+        whisper_lang: str | None = None
+    else:
+        norm = normalize_any_language_tag(raw_lang)
+        whisper_lang = norm if norm != "unknown" else raw_lang.replace("_", "-").split("-", 1)[0]
     with _lock:
         model = _recognizer()
         try:
             segments, info = model.transcribe(
                 mono,
-                language=(language or None),
+                language=whisper_lang,
                 word_timestamps=True,
                 vad_filter=True,
                 beam_size=5,

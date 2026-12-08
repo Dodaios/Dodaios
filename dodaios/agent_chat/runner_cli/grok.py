@@ -162,15 +162,20 @@ def read_grok_models() -> list[dict[str, Any]] | None:
     The unified CLI (2.x) is asked for its list; 1.x publishes a file. Names
     and effort levels of models the file also knows are taken from there.
     """
+    from dodaios.agent_chat import model_lists
     from dodaios.grok_build_auth import UNIFIED_MAJOR, installed_grok_major
 
     cached = _read_grok_models_file()
     major = installed_grok_major()
     if major is None or major < UNIFIED_MAJOR:
-        return cached
-    known = {row["id"]: row for row in cached or []}
-    listed = _read_unified_models()
-    return [known.get(row["id"], row) for row in listed] if listed else None
+        models = cached
+    else:
+        known = {row["id"]: row for row in cached or []}
+        listed = _read_unified_models()
+        models = [known.get(row["id"], row) for row in listed] if listed else None
+    if models:
+        model_lists.remember("grok-cli", models)
+    return models
 
 
 def _effort_choices(levels: Any) -> list[str]:

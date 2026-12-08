@@ -20,6 +20,8 @@ import { Button } from "@/components/ui/button";
 import { switchBrainProvider, useProviders, type ProviderDescriptor } from "@/hooks/useProviders";
 import { applyStarterPlan, getStarterPlans, selectStarterPlan, type StarterPlan } from "@/hooks/useStarterPlans";
 import { fill, useT } from "@/i18n";
+import { subscriptionConnected } from "@/lib/providerFamilies";
+import { SUBSCRIPTION_CLI } from "@/lib/subscriptionLogin";
 import { cn } from "@/lib/utils";
 import { planKeysComplete, primarySlot, slotConfigured, slotEffective, startableProviders } from "../brainPlans";
 import { LocalModelQuickstart } from "../localModel/LocalModelQuickstart";
@@ -30,7 +32,6 @@ export interface SubscriptionSpec {
   loginUrl: string;
   /** The plans that sign in here — product names, the same in every language. */
   plans: string;
-  isReady: (status: CliStatus) => boolean;
 }
 
 export interface CliStatus {
@@ -61,7 +62,6 @@ export const PROVIDER_ROWS: readonly ProviderRowSpec[] = [
       statusUrl: "/api/claude/status",
       loginUrl: "/api/claude/login",
       plans: "Claude Pro · Max",
-      isReady: (s) => Boolean(s.connected && s.mode === "subscription"),
     },
   },
   {
@@ -73,7 +73,6 @@ export const PROVIDER_ROWS: readonly ProviderRowSpec[] = [
       statusUrl: "/api/codex/status",
       loginUrl: "/api/codex/login",
       plans: "ChatGPT Plus · Pro",
-      isReady: (s) => Boolean(s.connected),
     },
   },
   {
@@ -85,7 +84,6 @@ export const PROVIDER_ROWS: readonly ProviderRowSpec[] = [
       statusUrl: "/api/antigravity/status",
       loginUrl: "/api/antigravity/login",
       plans: "Google AI Pro · Ultra",
-      isReady: (s) => Boolean(s.connected && s.mode !== "api_key"),
     },
   },
   {
@@ -97,7 +95,17 @@ export const PROVIDER_ROWS: readonly ProviderRowSpec[] = [
       statusUrl: "/api/grok-build/status",
       loginUrl: "/api/grok-build/login",
       plans: "Grok · Cursor",
-      isReady: (s) => Boolean(s.connected && s.mode === "subscription"),
+    },
+  },
+  {
+    id: "devin",
+    label: SUBSCRIPTION_CLI.devin.name,
+    logoId: "devin-cli",
+    keyFamily: "devin",
+    subscription: {
+      statusUrl: "/api/devin/status",
+      loginUrl: "/api/devin/login",
+      plans: SUBSCRIPTION_CLI.devin.name,
     },
   },
 ];
@@ -109,7 +117,7 @@ const LOGIN_POLL_MAX_MS = 180_000;
 
 async function readStatus(url: string): Promise<CliStatus | null> {
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) return null;
     return (await res.json()) as CliStatus;
   } catch {
@@ -141,9 +149,9 @@ function useSubscription(spec: SubscriptionSpec): SubscriptionState {
     (next: CliStatus | null) => {
       if (!alive.current) return false;
       setStatus(next);
-      return Boolean(next && spec.isReady(next));
+      return subscriptionConnected(next);
     },
-    [spec],
+    [],
   );
 
   useEffect(() => {
@@ -159,6 +167,12 @@ function useSubscription(spec: SubscriptionSpec): SubscriptionState {
 
   const connect = useCallback(async () => {
     setError(null);
+    setPhase("checking");
+    if (apply(await readStatus(spec.statusUrl))) {
+      setPhase("ready");
+      return;
+    }
+    if (!alive.current) return;
     setPhase("starting");
     try {
       const res = await fetch(spec.loginUrl, { method: "POST" });
@@ -237,11 +251,11 @@ function KeyPanel({ provider, onChanged }: { provider: ProviderDescriptor; onCha
   );
 }
 
-function KeyToggle({ open, onClick, testId }: { open: boolean; onClick: () => void; testId: string }) {
+function KeyToggle({ open, saved, onClick, testId }: { saved: boolean; open: boolean; onClick: () => void; testId: string }) {
   const t = useT();
   return (
     <Button size="sm" variant="ghost" onClick={onClick} aria-expanded={open} data-testid={testId} className="text-muted-foreground">
-      {t("first_run.connect.api_key")}
+      {t(saved ? "first_run.connect.manage_key" : "first_run.connect.api_key")}
       <ChevronRight aria-hidden className={cn("transition-transform", open && "rotate-90")} />
     </Button>
   );
@@ -297,7 +311,7 @@ function ProviderRow({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {keyProvider && (
-            <KeyToggle open={keyOpen} onClick={() => setKeyOpen((o) => !o)} testId={`setup-sub-${spec.id}-key`} />
+            <KeyToggle saved={keySaved} open={keyOpen} onClick={() => setKeyOpen((o) => !o)} testId={`setup-sub-${spec.id}-key`} />
           )}
           {signedIn ? (
             <ReadyMark />
@@ -353,7 +367,7 @@ function KeyOnlyRow({ provider, onKeyChanged }: { provider: ProviderDescriptor; 
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <KeyToggle open={open} onClick={() => setOpen((o) => !o)} testId={`setup-key-row-${provider.id}-key`} />
+          <KeyToggle saved={saved} open={open} onClick={() => setOpen((o) => !o)} testId={`setup-key-row-${provider.id}-key`} />
           {saved && <ReadyMark />}
         </div>
       </div>

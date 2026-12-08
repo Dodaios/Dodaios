@@ -8,19 +8,30 @@ from dodaios.core.agent_brief import AGENT_BRIEF_RULE
 from dodaios.core.brief_wishes import wishes_rule
 from dodaios.cu.direct import COMPUTER_CONTROL_RULES
 from dodaios.live.coordination import (
-    LANGUAGE_RULE_AUTO,
     ON_SCREEN_RULE,
     SPOKEN_RESULT_RULE,
     TEAM_TALK_RULE,
     WORK_STATUS_RULE,
     WORKSPACE_INSPECTION_RULE,
     conversation_rules,
+    spoken_language_rule,
 )
 from dodaios.live.product import PRODUCT_BRIEF
 from dodaios.live.recovery import HISTORY_CONTEXT_RULE
 
 if TYPE_CHECKING:
     from dodaios.core.live_config import LiveConfig
+
+
+def validate_live_config(cfg: LiveConfig) -> None:
+    """Validate LiveConfig without constructing the full prompt payload."""
+    effective = (
+        cfg.for_session().model_copy(update={"auth_mode": "api_key"})
+        if cfg.auth_mode == "chatgpt_subscription"
+        else cfg
+    )
+    if not effective.configured or not effective.backend_model.strip():
+        raise ValueError("Choose a GPT-Live thinking model in API Keys before starting voice.")
 
 
 def build_session_config(
@@ -46,6 +57,7 @@ def build_session_config(
     # (``live.tools._DIRECT_TOOLS``); with Computer Use switched off its
     # rules would send the model to a tool it does not have.
     computer = any(isinstance(t, dict) and t.get("name") == "computer" for t in tools)
+    language_rule = spoken_language_rule(language)
     backend: dict = {
         "model": cfg.backend_model,
         "instructions": (
@@ -91,17 +103,14 @@ def build_session_config(
                 else ""
             )
             + cfg.backend_instructions
+            + " "
+            + language_rule
         ),
         "tools": [*tools, *([{"type": "web_search"}] if cfg.web_search else [])],
         "parallel_tool_calls": False,
     }
     if cfg.reasoning_effort:
         backend["reasoning"] = {"effort": cfg.reasoning_effort, "summary": "auto"}
-    language_rule = (
-        LANGUAGE_RULE_AUTO
-        if language == "auto"
-        else f"Speak {language}. "
-    )
     return {
         "model": cfg.model,
         "store": False,
@@ -110,7 +119,6 @@ def build_session_config(
             + "\n\n"
             + PRODUCT_BRIEF
             + " "
-            + language_rule
             + HISTORY_CONTEXT_RULE
             + conversation_rules("the backend")
             + "Backchannel policy: moderate. Interruption policy: listen; stopping speech "
@@ -119,6 +127,8 @@ def build_session_config(
             "conversation and what Dodaios is yourself. Report an action as done only when "
             "the backend confirms it. Delegate a hang-up request; Dodaios confirms. "
             + cfg.instructions
+            + " "
+            + language_rule
         ),
         "audio": {"output": {"voice": cfg.voice}},
         "delegation": {"type": "responses", "responses": backend},

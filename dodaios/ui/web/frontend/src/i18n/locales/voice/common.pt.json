@@ -1,9 +1,9 @@
 {
   "voiceui": {
     "common": {
-      "save": "Salvar",
+      "save": "Guardar",
       "cancel": "Cancelar",
-      "delete": "Excluir",
+      "delete": "Eliminar",
       "edit": "Editar",
       "add": "Adicionar",
       "copy": "Copiar",

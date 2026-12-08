@@ -318,12 +318,27 @@ class TelegramApprovalBridge:
         """
         from dodaios.core.turn_language import detect_text_language
 
+        try:
+            from dodaios.core.config import load_config
+
+            pin = str(getattr(load_config().brain, "reply_language", "") or "").strip().lower()
+            pin_primary = pin.replace("_", "-").split("-", 1)[0]
+            if pin_primary in _LANGS:
+                return pin_primary
+        except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
+            log.debug("telegram approvals: reply_language lookup failed", exc_info=True)
         typed = self._owner_words(session_id)
         if typed:
             code = detect_text_language(typed)
             if code in _LANGS:
                 return code
-        told = str(getattr(channel, "owner_language", "") or "").lower().split("-")[0]
+        told = (
+            str(getattr(channel, "owner_language", "") or "")
+            .strip()
+            .lower()
+            .replace("_", "-")
+            .split("-", 1)[0]
+        )
         if told in _LANGS:
             return told
         code = notification_language("")

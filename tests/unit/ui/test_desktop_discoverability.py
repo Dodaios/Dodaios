@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from dodaios.setup import macos_app_bundle, macos_search_index
-from dodaios.ui import icon_utils
+from dodaios.desktop_shell import icon_utils
 
 
 def _entry(applications_dir: Path) -> Path:

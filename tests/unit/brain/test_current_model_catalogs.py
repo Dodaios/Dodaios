@@ -164,9 +164,8 @@ def test_current_realtime_models_and_voices() -> None:
         "cedar",
     }
     assert {
-        "gemini-3.1-flash-live-preview",
-        "gemini-2.5-flash-native-audio-latest",
-        "gemini-2.5-flash-native-audio-preview-12-2025",
+        "gemini-4-live",
+        "gemini-3.8-live",
     } == _ids(REALTIME_MODELS["gemini-live"])
     assert len(_ids(REALTIME_VOICES["gemini-live"])) == 30
     assert _ids(REALTIME_MODELS["vertex-live"]) == {

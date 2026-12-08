@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { AlertCircle, Check, ChevronDown, Loader2 } from "lucide-react";
 import {
   fetchRealtimeVoicePreview,
@@ -211,6 +211,92 @@ export function RealtimeOptionsControl({
   );
 }
 
+function useDismissOnOutsideOrEscape(
+  open: boolean,
+  rootRef: RefObject<HTMLDivElement | null>,
+  onClose: () => void,
+) {
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: MouseEvent) {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        onClose();
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, rootRef, onClose]);
+}
+
+function RealtimePickerTrigger({
+  label,
+  open,
+  panelId,
+  saving,
+  value,
+  currentLabel,
+  onToggle,
+  trailing,
+}: {
+  label: string;
+  open: boolean;
+  panelId: string;
+  saving: boolean;
+  value: string;
+  currentLabel?: string;
+  onToggle: () => void;
+  trailing?: ReactNode;
+}) {
+  const t = useT();
+  const displayText = value
+    ? currentLabel || value
+    : t("apikeys_view.realtime_provider_default");
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-14 shrink-0 text-xs uppercase tracking-wide text-muted-foreground">
+        {label}
+      </span>
+      <button
+        type="button"
+        aria-label={label}
+        aria-expanded={open}
+        aria-controls={panelId}
+        disabled={saving}
+        onClick={onToggle}
+        className={cn(
+          "flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border bg-background px-2.5 py-1.5 text-left text-xs transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+          open
+            ? "border-primary/50 ring-1 ring-primary/20"
+            : "border-input hover:border-primary/40",
+        )}
+      >
+        <span className={cn("truncate", !value && "text-muted-foreground")}>
+          {displayText}
+        </span>
+        {saving ? (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" aria-hidden="true" />
+        ) : (
+          <ChevronDown
+            className={cn(
+              "h-3 w-3 shrink-0 text-muted-foreground transition-transform",
+              open && "rotate-180",
+            )}
+            aria-hidden="true"
+          />
+        )}
+      </button>
+      {trailing}
+    </div>
+  );
+}
+
 function RealtimeModelRow({
   label,
   value,
@@ -231,23 +317,7 @@ function RealtimeModelRow({
   const managed = options.length === 1 && options[0].id === "auto";
   const currentEntry = options.find((option) => option.id === value);
 
-  useEffect(() => {
-    if (!open) return;
-    function onPointerDown(event: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-    }
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
+  useDismissOnOutsideOrEscape(open, rootRef, () => setOpen(false));
 
   if (managed) {
     return (
@@ -281,45 +351,22 @@ function RealtimeModelRow({
   }
 
   return (
-    <div ref={rootRef} className="relative flex items-center gap-2">
-      <span className="w-14 shrink-0 text-xs uppercase tracking-wide text-muted-foreground">
-        {label}
-      </span>
-      <button
-        type="button"
-        aria-label={label}
-        aria-expanded={open}
-        aria-controls={panelId}
-        disabled={saving}
-        onClick={() => setOpen((current) => !current)}
-        className={cn(
-          "flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border bg-background px-2.5 py-1.5 text-left text-xs disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
-          open
-            ? "border-primary/50 ring-1 ring-primary/20"
-            : "border-input hover:border-primary/40",
-        )}
-      >
-        <span className={cn("truncate", !value && "text-muted-foreground")}>
-          {value
-            ? currentEntry?.label || value
-            : t("apikeys_view.realtime_provider_default")}
-        </span>
-        {saving ? (
-          <Loader2 className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />
-        ) : (
-          <ChevronDown
-            className={cn(
-              "h-3 w-3 shrink-0 text-muted-foreground transition-transform",
-              open && "rotate-180",
-            )}
-            aria-hidden="true"
-          />
-        )}
-      </button>
+    <div ref={rootRef} className="space-y-1.5">
+      <RealtimePickerTrigger
+        label={label}
+        open={open}
+        panelId={panelId}
+        saving={saving}
+        value={value}
+        currentLabel={currentEntry?.label}
+        onToggle={() => setOpen((current) => !current)}
+      />
+      {/* Inline-expanding model list so ancestor cards with overflow-hidden
+          (such as SettingsGroup) never clip options below the first row. */}
       {open && (
         <ul
           id={panelId}
-          className="absolute left-16 right-0 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-md border border-border bg-popover p-1 scrollbar-jarvis"
+          className="max-h-56 overflow-y-auto rounded-md border border-border bg-popover p-1 scrollbar-jarvis"
         >
           <ModelOption
             label={t("apikeys_view.realtime_provider_default")}
@@ -428,23 +475,7 @@ function RealtimeVoiceRow({
   useEffect(() => stopPreview, []);
 
   // Close the panel on an outside click or Escape.
-  useEffect(() => {
-    if (!open) return;
-    function onDown(e: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    }
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
-    }
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
+  useDismissOnOutsideOrEscape(open, rootRef, () => setOpen(false));
 
   async function preview(voiceId: string) {
     // Toggle: a second click on the currently-playing / loading voice stops it.
@@ -495,52 +526,28 @@ function RealtimeVoiceRow({
 
   return (
     <div ref={rootRef} className="space-y-1.5">
-      <div className="flex items-center gap-2">
-        <span className="w-14 shrink-0 text-xs uppercase tracking-wide text-muted-foreground">
-          {label}
-        </span>
-        <button
-          type="button"
-          aria-label={label}
-          aria-expanded={open}
-          aria-controls={panelId}
-          disabled={saving}
-          onClick={() => setOpen((o) => !o)}
-          className={cn(
-            "flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border bg-background px-2 py-1 text-left text-xs transition-colors disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
-            open
-              ? "border-primary/50 ring-1 ring-primary/20"
-              : "border-input hover:border-primary/40",
-          )}
-        >
-          <span className={cn("truncate", !value && "text-muted-foreground")}>
-            {value
-              ? currentEntry?.label || value
-              : t("apikeys_view.realtime_provider_default")}
-          </span>
-          {saving ? (
-            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />
-          ) : (
-            <ChevronDown
-              className={cn(
-                "h-3 w-3 shrink-0 text-muted-foreground transition-transform",
-                open && "rotate-180",
-              )}
+      <RealtimePickerTrigger
+        label={label}
+        open={open}
+        panelId={panelId}
+        saving={saving}
+        value={value}
+        currentLabel={currentEntry?.label}
+        onToggle={() => setOpen((o) => !o)}
+        trailing={
+          /* The provider-default pick ("") resolves server-side — there is no
+             single voice to honestly sample, so the trigger-row preview only
+             renders for a concrete voice. */
+          previewAvailable && value ? (
+            <PreviewButton
+              active={previewingId === value}
+              loading={loadingId === value}
+              onClick={() => void preview(value)}
+              label={t("apikeys_voice.preview")}
             />
-          )}
-        </button>
-        {/* The provider-default pick ("") resolves server-side — there is no
-            single voice to honestly sample, so the trigger-row preview only
-            renders for a concrete voice. */}
-        {previewAvailable && value && (
-          <PreviewButton
-            active={previewingId === value}
-            loading={loadingId === value}
-            onClick={() => void preview(value)}
-            label={t("apikeys_voice.preview")}
-          />
-        )}
-      </div>
+          ) : null
+        }
+      />
 
       {/* Inline-expanding voice list with per-voice audition. */}
       {open && (

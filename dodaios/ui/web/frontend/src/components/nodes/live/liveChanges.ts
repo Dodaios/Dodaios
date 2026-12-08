@@ -56,6 +56,10 @@ export function parseNodeChange(payload: unknown, now = Date.now()): NodeChange 
     },
     sessionId: text(p.session_id),
     step: text(p.step),
+    progressDone: num(p.progress_done),
+    progressTotal: num(p.progress_total),
+    remainingGaps: num(p.remaining_gaps),
+    nextGap: text(p.next_gap),
     receivedAt: now,
   };
 }

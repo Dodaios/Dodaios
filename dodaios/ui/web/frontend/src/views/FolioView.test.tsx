@@ -128,11 +128,12 @@ function openRow(key: string): HTMLElement {
   return screen.getByTestId("folio-pane");
 }
 
-/** Picks a mode in a mode menu (the trigger is `folio-mode`). */
-function pickMode(trigger: HTMLElement, name: RegExp) {
-  fireEvent.click(trigger);
-  fireEvent.click(screen.getByRole("option", { name }));
-}
+/** The mode that is on in a mode switch (`folio-modes`), as its number. */
+const modeOn = (switcher: HTMLElement) =>
+  within(switcher)
+    .getAllByRole("radio")
+    .find((radio) => radio.getAttribute("aria-checked") === "true")
+    ?.dataset.testid?.replace("folio-mode-", "");
 
 describe("the first visit", () => {
   beforeEach(() => {
@@ -156,9 +157,9 @@ describe("the first visit", () => {
       expect(within(row).getByTestId("folio-choice-switch").getAttribute("aria-checked")).toBe("false");
       expect(within(row).getByTestId("folio-choice-reason").textContent).toContain("Left off by Nova: quiet");
       // A mode is only picked for a project that is switched on.
-      expect(within(row).queryByTestId("folio-mode")).toBeNull();
+      expect(within(row).queryByTestId("folio-modes")).toBeNull();
     }
-    expect(within(rows[0]).getByTestId("folio-mode").textContent).toContain("Proposals wait");
+    expect(modeOn(within(rows[0]).getByTestId("folio-modes"))).toBe("1");
     expect(screen.getByTestId("folio-choice-count").textContent).toBe("Switched on: 1 of 6");
     // Nothing of the working page shows before the choice is confirmed.
     expect(screen.queryByTestId("folio-project")).toBeNull();
@@ -174,8 +175,8 @@ describe("the first visit", () => {
     expect(calls).toContainEqual({ url: "/api/folio/projects/tide-table", method: "PUT", body: { choice: "on" } });
     expect(within(row()).getByTestId("folio-choice-reason").textContent).toContain("Switched on by you");
 
-    pickMode(within(row()).getByTestId("folio-mode"), /Up to a pull request/);
-    await waitFor(() => expect(within(row()).getByTestId("folio-mode").textContent).toContain("Up to a pull request"));
+    fireEvent.click(within(row()).getByTestId("folio-mode-2"));
+    await waitFor(() => expect(modeOn(within(row()).getByTestId("folio-modes"))).toBe("2"));
     expect(calls).toContainEqual({ url: "/api/folio/projects/tide-table", method: "PUT", body: { mode: 2 } });
 
     fireEvent.click(within(row()).getByTestId("folio-choice-auto"));
@@ -263,8 +264,8 @@ describe("a project's page", () => {
     expect(tabs.map((tab) => tab.dataset.project)).toEqual(["harbor-notes", "tide-table"]);
     // Two proposals to approve and one review; the queued proposal waits for nobody.
     expect(within(tabs[0]).getByTestId("folio-tab-waiting").textContent).toBe("3");
-    expect(within(page).getByTestId("folio-mode").textContent).toContain("Proposals wait");
-    const level = within(page).getByTestId("folio-level");
+    expect(modeOn(screen.getByTestId("folio-modes"))).toBe("1");
+    const level = screen.getByTestId("folio-level");
     expect(level.textContent).toContain("Level 2 of 4");
     expect(within(level).getByTestId("folio-level-numbers").textContent).toBe("7 of 9 merged, 5 unchanged");
     expect(level.textContent).not.toContain("%");
@@ -293,13 +294,13 @@ describe("a project's page", () => {
     expect(screen.getAllByTestId("folio-row")[0].getAttribute("aria-current")).toBe("true");
   });
 
-  it("changes the mode in its menu, where every mode says what it means", async () => {
+  it("changes the mode in its switch, where every mode says what it means", async () => {
     renderView();
-    const trigger = await screen.findByTestId("folio-mode");
-    fireEvent.click(trigger);
-    expect(screen.getByRole("option", { name: /Proposals wait/ }).textContent).toContain("Nothing runs until you approve it.");
-    fireEvent.click(screen.getByRole("option", { name: /All the way to main/ }));
-    await waitFor(() => expect(screen.getByTestId("folio-mode").textContent).toContain("All the way to main"));
+    const first = await screen.findByTestId("folio-mode-1");
+    expect(first.getAttribute("title")).toContain("Nothing runs until you approve it.");
+    expect(first.textContent).toContain("Proposals wait");
+    fireEvent.click(screen.getByTestId("folio-mode-3"));
+    await waitFor(() => expect(modeOn(screen.getByTestId("folio-modes"))).toBe("3"));
     expect(calls).toContainEqual({ url: "/api/folio/projects/harbor-notes", method: "PUT", body: { mode: 3 } });
   });
 
@@ -504,8 +505,10 @@ describe("a run in review", () => {
     const pr = within(run).getByTestId("folio-pr");
     expect(pr.querySelector("a")?.getAttribute("href")).toBe("https://github.com/example/harbor-notes/pull/231");
     expect(pr.textContent).toContain("Pull request #231");
-    expect(within(pr).getByTestId("folio-pr-draft").textContent).toBe("draft");
-    expect(pr.textContent).toContain("Checks: passed");
+    expect(within(pr).getByTestId("folio-pr-draft").textContent).toBe("open");
+    const checks = within(pr).getByTestId("folio-pr-checks");
+    expect(checks.textContent).toContain("Checks: passed");
+    expect(checks.getAttribute("href")).toBe("https://github.com/example/harbor-notes/actions/runs/9001");
     // The approval stands before the summary.
     const text = run.textContent ?? "";
     expect(text.indexOf("Approve and merge")).toBeLessThan(text.indexOf("A second picture no longer replaces the first."));
@@ -559,10 +562,8 @@ describe("a run in review", () => {
     fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
     const page = screen.getByTestId("folio-project");
     expect(page.dataset.project).toBe("tide-table");
-    // Mode 2 on a local project stops at a branch, and its menu says so.
-    fireEvent.click(within(page).getByTestId("folio-mode"));
-    expect(screen.getByRole("option", { name: /Up to a pull request/ }).textContent).toContain("stops at a local branch");
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    // Mode 2 on a local project stops at a branch, and its switch says so.
+    expect(screen.getByTestId("folio-mode-2").getAttribute("title")).toContain("stops at a local branch");
     const run = within(screen.getByTestId("folio-pane")).getByTestId("folio-run-review");
     expect(run.dataset.host).toBe("local");
     expect(within(run).getByTestId("folio-local-note").textContent).toContain("folio/height-in-feet");
@@ -805,6 +806,46 @@ describe("the goals it set itself and what it knows about its work", () => {
   });
 });
 
+describe("the pictures that explain the work", () => {
+  it("shows who built a run and its pull request, in the row and in the pane", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    const row = screen.getAllByTestId("folio-row").find((r) => r.dataset.key === "review:r-paste")!;
+    expect(within(row).getByTestId("folio-agent").textContent).toBe("pilot");
+    expect(within(row).getByTestId("folio-pr-badge").textContent).toContain("#231");
+    const pane = openRow("review:r-paste");
+    expect(within(pane).getByTestId("folio-pr-badge").dataset.state).toBe("open");
+    expect(within(pane).getByTestId("folio-agent").textContent).toBe("pilot");
+    // A merged run in the history shows its pull request as merged.
+    const merged = openRow("past:run:r-dates");
+    expect(within(merged).getByTestId("folio-pr-badge").dataset.state).toBe("merged");
+  });
+
+  it("explains a proposal at a glance, its experiment as a path, and what building it does", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    const pane = openRow("proposal:p-sync");
+    const glance = within(pane).getByTestId("folio-glance");
+    expect(glance.textContent).toContain("Exploration");
+    expect(glance.textContent).toContain("Above the project's level 2");
+    const flow = within(pane).getByTestId("folio-hypothesis");
+    expect(flow.textContent).toContain("If it holds");
+    expect(flow.textContent).toContain("If it does not hold");
+    const path = within(pane).getByTestId("folio-build-path");
+    expect(path.dataset.mode).toBe("1");
+    expect(path.textContent).toContain("pilot writes the change");
+    expect(path.textContent).toContain("A pull request waits for you");
+  });
+
+  it("ends the path in main when the project goes all the way", async () => {
+    state.projects[0].mode = 3;
+    renderView();
+    await screen.findByTestId("folio-project");
+    const path = within(openRow("proposal:p-sync")).getByTestId("folio-build-path");
+    expect(path.textContent).toContain("It is merged into main by itself");
+  });
+});
+
 describe("every word on the page is a word", () => {
   /** A catalog key that reached the screen unresolved, in the text or in a label, a title or a placeholder. */
   function rawKeys(): string[] {
@@ -844,9 +885,7 @@ describe("every word on the page is a word", () => {
     fireEvent.click(screen.getByTestId("folio-idea-open"));
     fireEvent.click(screen.getByTestId("folio-idea-send"));
     expect(rawKeys()).toEqual([]);
-    fireEvent.click(screen.getByTestId("folio-mode"));
     expect(rawKeys()).toEqual([]);
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 
     fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
     await screen.findByTestId("folio-diff");
@@ -1007,19 +1046,34 @@ describe("every word on the page is a word", () => {
 });
 
 describe("when the page cannot be read", () => {
-  it("says that Folio is not running when the route is missing", async () => {
+  it("says that Ideas & Implementation is not running when the route is missing", async () => {
     failing = { "/api/folio": [404, "Not found"] };
     renderView();
-    expect((await screen.findByTestId("folio-error")).textContent).toContain("Folio is not running in this app yet.");
+    expect((await screen.findByTestId("folio-error")).textContent).toContain("Ideas & Implementation is not running in this app yet.");
   });
 
   it("shows the backend's sentence and reads again on request", async () => {
     failing = { "/api/folio": [500, "The ledger is locked."] };
     renderView();
     const notice = await screen.findByTestId("folio-error");
-    expect(notice.textContent).toContain("Folio could not be loaded (The ledger is locked.).");
+    expect(notice.textContent).toContain("Ideas & Implementation could not be loaded (The ledger is locked.).");
     failing = {};
     fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
     await screen.findByTestId("folio-project");
   });
+});
+
+it("opens a research question with its checked evidence and competing approaches", async () => {
+  state.investigations = [{
+    id: "export", project: "harbor-notes", question: "Can a thread already be saved?",
+    state: "closed", why: "People save conversations.", finding: "The action exists.",
+    review: "", next: "", revision: "1234567890", proposal: "", options: [],
+    references: [{ ref: "threads.ts:18", quote: "downloadThread()" }], unread: [], result: null,
+  }];
+  renderView();
+  await screen.findByText("Can a thread already be saved?");
+  const pane = openRow("research:export");
+  expect(within(pane).getByText("The action exists.")).toBeTruthy();
+  expect(within(pane).getByText("downloadThread()")).toBeTruthy();
+  expect(within(pane).getByText(/threads.ts:18/)).toBeTruthy();
 });

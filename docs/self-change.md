@@ -93,13 +93,19 @@ the list as `proposed` ("Not applied"). Nothing can apply it any more.
 
 ## Tamper-proof
 
-- The agent's tools get no route into the registry: nothing records a result,
-  approves, grades or edits the audit. The owner routes
-  (`/api/self-change/*`) only keep and roll back what is in effect.
+- The agent's tools get no route that records a change, writes a result,
+  grades one or edits the audit. The routes under `/api/self-change/*` only
+  keep and roll back what is in effect. They are in the app-action catalog, so
+  the assistant can call them too: the route names the person at the window as
+  the owner and the assistant's call as someone else
+  (`request_actor` in `dodaios/ui/web/self_change_routes.py`), and the registry
+  refuses a locked target to the second ("Locks" below).
 - The `evaluations` and `history` tables refuse `UPDATE` and `DELETE` (triggers);
   a recorded change cannot be deleted.
 - Every step is also written to the owner's audit log (`dodaios/trust/audit.py`,
-  hash chained), with the author and, for a keep or roll back, the owner's click.
+  hash chained), with the author. A roll back is written with who asked for
+  it. A keep is always written as the owner's (`promote`), also when the
+  assistant's app action asked for it.
 
 ## Locks
 
@@ -131,7 +137,11 @@ follows a rename. The lock is a row in the table `locks` of `self_changes.db`. I
 table cannot be read, every lockable target counts as locked, and lock and unlock
 are refused until it can be read (no lock is ever dropped by starting afresh). Lock
 and unlock are idempotent, are written to the audit log as an owner click, and send
-the "changed" event and no notice. See docs/self-improvement.md, "Locks".
+the "changed" event and no notice. Both `/api/self-improvement/locks` and
+`/api/self-improvement/locks/remove` are excluded from the app-action catalog
+and refused by `dodaios/cli_ctl/client.py` when invoked via the assistant's CLI
+tool (`DODAIOS_CLI_CALLER=assistant`; see [`docs/dodaios-cli.md`](dodaios-cli.md)).
+See [`docs/self-improvement.md`](self-improvement.md), "Locks".
 
 ## Rollback
 

@@ -18,6 +18,10 @@
  * - Anthropic text editor         — `command: str_replace|create`, `old_str`
  * - Codex / OpenAI `apply_patch`  — a unified-ish patch as ONE string
  * - Notebook edits                — `new_source` against `old_source`
+ * - OpenCode `edit` / `write`      — `filePath`, `oldString` / `newString`
+ * - Grok Build `search_replace`    — `file_path`, `old_string` / `new_string`
+ * - Antigravity `edit_file`, `write_to_file`, `replace_file_content` — the
+ *   file's name only (`Path`, `TargetFile`): a change, but no lines to paint
  *
  * Pure — no React — so the mapping is unit-testable and identical wherever a
  * diff is drawn.
@@ -66,7 +70,8 @@ const MATCH_CAP = 1200;
 export function isDiffTool(name: string): boolean {
   const raw = (name ?? "").trim();
   if (/^(society_wiki_note|society_memory|society_memory_recall|remember)$/i.test(raw)) return true;
-  return /^(edit|multi_?edit|write|create_?file|write_?file|apply_?patch|str_replace(_based_edit_tool)?|notebook_?edit|update_?file|patch_?file)$/i.test(
+  // Each runner's own names, measured on real thread logs (2026-12-07); the twin is `_DIFF_TOOL` in factory_orders.py.
+  return /^(edit|multi_?edit|write|create_?file|write_?file|apply_?patch|str_replace(_based_edit_tool)?|notebook_?edit|update_?file|patch_?file|edit_?file|write_?to_?file|(multi_?)?replace_?file_?content|search_?replace)$/i.test(
     raw,
   );
 }
@@ -330,7 +335,7 @@ export function toolDiff(name: string, input: unknown, output?: unknown): DiffFi
     if (files.length) return files;
   }
 
-  const path = str(obj, "file_path", "path", "notebook_path", "filename", "file") ?? "";
+  const path = str(obj, "file_path", "path", "notebook_path", "filename", "file", "filePath", "TargetFile", "Path", "target_file") ?? "";
 
   // MultiEdit: several before/after pairs against one file, read in order.
   const edits = obj.edits;
@@ -347,8 +352,8 @@ export function toolDiff(name: string, input: unknown, output?: unknown): DiffFi
     if (out.length) return out;
   }
 
-  const before = str(obj, "old_string", "old_str", "old_source", "old_text");
-  const after = str(obj, "new_string", "new_str", "new_source", "new_text");
+  const before = str(obj, "old_string", "old_str", "old_source", "old_text", "oldString");
+  const after = str(obj, "new_string", "new_str", "new_source", "new_text", "newString");
   if (before !== null || after !== null) {
     // An Edit with an empty "before" is a file being started, not a change
     // with nothing on its left.

@@ -147,7 +147,7 @@ def _input(task: Task, world: FirstMoveWorld) -> LeadInput | str:
         if row is None:
             return "the recorded turn is gone"
         if str(row.cli) != world.platform.cli:
-            return f"recorded on {row.cli}; the lead runs on {world.platform.cli}"
+            return f"recorded on {row.cli}; the replays run on {world.platform.cli}"
         system, recorded = instructions(str(row.system), str(row.message))
         if row.cli in IN_MESSAGE and not system:
             return "recorded in a continued conversation, without the lead's instructions"

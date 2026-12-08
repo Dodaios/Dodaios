@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -36,6 +37,38 @@ if TYPE_CHECKING:
 _CONTINUE: Any = object()
 _RINGBACK_DELAY_S = 0.25
 _RINGBACK_GAP_S = 0.9
+
+
+async def ring_until_cancelled(pipe: Any, played: Callable[[int], None] | None = None) -> None:
+    """Play the outgoing ringback while a call connects, until cancelled.
+
+    ``played`` gets the start (ns) of each ring once it has sounded.
+    """
+    from dodaios.audio.ringback import load_ringback
+
+    await asyncio.sleep(_RINGBACK_DELAY_S)
+    try:
+        while (
+            not pipe._hangup_event.is_set()
+            and pipe._earcons_enabled()
+            and not pipe.is_speaker_muted
+            and not pipe._muted
+            and pipe.get_tts_volume() > 0
+        ):
+            pcm, rate = load_ringback()
+            start = _pl.time.time_ns()
+            try:
+                await pipe._player.play_pcm(pcm, sample_rate=rate)
+            except asyncio.CancelledError:
+                # AudioPlayer aborts its native write before cancellation returns.
+                if played is not None:
+                    played(start)
+                raise
+            if played is not None:
+                played(start)
+            await asyncio.sleep(_RINGBACK_GAP_S)
+    except Exception as exc:  # broad-except: audio backends raise device-specific errors
+        _pl.log.debug("Outgoing ringback unavailable: %s", exc)
 
 
 class RealtimeSessionRunner:
@@ -132,6 +165,12 @@ class RealtimeSessionRunner:
     async def run(self) -> str:
         """Run the session; the return value is the hangup reason."""
         pipe = self.pipe
+        from dodaios.core.google_access import subscription_selected
+
+        if subscription_selected(pipe._config):
+            from dodaios.speech.google_subscription_call import run_subscription_call
+
+            return await run_subscription_call(pipe)
         handled, handover_reason = await self._browser_handover()
         if handled:
             return handover_reason or _pl.HANGUP_HOTKEY
@@ -160,6 +199,9 @@ class RealtimeSessionRunner:
 
         pipe = self.pipe
         config = pipe._config
+        cached_browser_audio = getattr(pipe, "_session_browser_audio", None)
+        if cached_browser_audio is False:
+            return False, None
 
         def _browser_handover_budget_s() -> float | None:
             """The hand-over budget when the browser owns this call, else ``None``.
@@ -167,7 +209,7 @@ class RealtimeSessionRunner:
             Both answers can read credentials (an unpinned engine is resolved
             from the keys), so they run off the voice loop together.
             """
-            if not pipe._realtime_browser_audio(config):
+            if cached_browser_audio is None and not pipe._realtime_browser_audio(config):
                 return None
             return realtime_handshake_budget_s(config)
 
@@ -188,6 +230,8 @@ class RealtimeSessionRunner:
                     if self.outgoing and pipe._earcons_enabled() and not pipe.is_speaker_muted
                     else 0.0
                 ),
+                cfg=config,
+                brain=getattr(pipe, "_brain", None),
             )
             if outcome.get("cause") == "timeout":
                 # No window took the call. The window that would show an error
@@ -303,30 +347,7 @@ class RealtimeSessionRunner:
         return await self._serve_until_end()
 
     async def _ring_outgoing(self) -> None:
-        from dodaios.audio.ringback import load_ringback
-
-        pipe = self.pipe
-        await asyncio.sleep(_RINGBACK_DELAY_S)
-        try:
-            while (
-                not pipe._hangup_event.is_set()
-                and pipe._earcons_enabled()
-                and not pipe.is_speaker_muted
-                and not pipe._muted
-                and pipe.get_tts_volume() > 0
-            ):
-                pcm, rate = load_ringback()
-                start = _pl.time.time_ns()
-                try:
-                    await pipe._player.play_pcm(pcm, sample_rate=rate)
-                except asyncio.CancelledError:
-                    # AudioPlayer aborts its native write before cancellation returns.
-                    self._record_ringback_window(start)
-                    raise
-                self._record_ringback_window(start)
-                await asyncio.sleep(_RINGBACK_GAP_S)
-        except Exception as exc:  # broad-except: audio backends raise device-specific errors
-            _pl.log.debug("Outgoing ringback unavailable: %s", exc)
+        await ring_until_cancelled(self.pipe, self._record_ringback_window)
 
     def _record_ringback_window(self, start: int) -> None:
         tail = self._reported_input_latency_s() + _pl._REALTIME_HW_ECHO_TAIL_MARGIN_S

@@ -603,17 +603,27 @@ class SkillRegistry:
         except RuntimeError:  # pragma: no cover
             pass
 
-    async def _debounced_reload(self) -> None:
-        await asyncio.sleep(self._debounce_ms / 1000.0)
+    def _remaining_debounce_s(self) -> float | None:
+        """Seconds until the pending reload is due, 0.0 when claimed, or None if idle."""
         with self._thread_lock:
             deadline = self._pending_reload
-            self._pending_reload = None
-        if deadline is None:
-            return
-        # If a newer reload was scheduled in the meantime, skip
-        if time.monotonic() + 0.001 < deadline:
-            return
+            if deadline is None:
+                return None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                self._pending_reload = None
+                return 0.0
+            return remaining
+
+    async def _debounced_reload(self) -> None:
+        while True:
+            remaining = self._remaining_debounce_s()
+            if remaining is None:
+                return
+            if remaining == 0.0:
+                break
+            await asyncio.sleep(remaining)
         try:
             await self.reload()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # broad-except: a reload error must not crash the watcher task
             log.exception("skill reload failed: %s", exc)

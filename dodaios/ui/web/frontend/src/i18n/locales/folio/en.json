@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Folio",
+    "title": "Ideas & Implementation",
     "subtitle": "What {name} proposes and builds in your coding projects. You decide here what may run and what is merged.",
-    "loading": "Loading Folio",
+    "loading": "Loading Ideas & Implementation",
     "error": {
-      "unavailable": "Folio is not running in this app yet. Restart the app. If this message stays, the app log says why.",
-      "load": "Folio could not be loaded ({detail}). Check that the app is running, then try again.",
+      "unavailable": "Ideas & Implementation is not running in this app yet. Restart the app. If this message stays, the app log says why.",
+      "load": "Ideas & Implementation could not be loaded ({detail}). Check that the app is running, then try again.",
       "retry": "Try again"
     },
     "status": {
@@ -116,7 +116,7 @@
     "pr": {
       "link": "Pull request #{number}",
       "draft": "draft",
-      "ready": "ready to merge",
+      "ready": "open for review",
       "checks": "Checks: {checks}",
       "check": {
         "success": "passed",
@@ -256,11 +256,127 @@
         "review": "Review"
       }
     },
+    "charter": {
+      "open": "Charter",
+      "title": "Charter",
+      "back": "Back to the work",
+      "loading": "Reading the charter",
+      "working": "Working on it",
+      "state": {
+        "none": "No charter yet",
+        "draft": "A draft waits for you",
+        "confirmed": "In force",
+        "amendment": "Changes wait for you"
+      },
+      "lead": {
+        "none": "This project has no charter yet. {name} can draft one from the project's own files, or you write the lines yourself. A charter says who the project is for, what it stands for and which limits no proposal may cross.",
+        "draft": "This is a draft. Nothing in it is in force until you confirm it. You can reword every line, remove one and add your own.",
+        "confirmed": "You confirmed this charter {when}. It stays as it is until you confirm a change.",
+        "amendment": "These changes wait for you. The charter you confirmed stays in force until you confirm them."
+      },
+      "draft": "Draft it from the project's files",
+      "redraft": "Read the files again",
+      "confirm": "Confirm the charter",
+      "confirm_changes": "Confirm the changes",
+      "discard": "Discard the draft",
+      "discard_changes": "Discard the changes",
+      "kept": "{n} of {total} drafted lines were kept. A line is dropped when the passage it quotes is not in the file it names.",
+      "missing": "Not found in this project: {what}.",
+      "missing_kind": {
+        "readme": "a README",
+        "docs_index": "an index of the docs",
+        "decisions": "decision records",
+        "instructions": "instruction files for coding agents"
+      },
+      "section": {
+        "audience": {
+          "title": "Who it is for",
+          "hint": "The people this project is made for."
+        },
+        "jobs": {
+          "title": "Jobs it takes off people",
+          "hint": "What someone gets done with it, in their own words."
+        },
+        "principles": {
+          "title": "What it stands for",
+          "hint": "What the project holds to when a choice is hard."
+        },
+        "limits": {
+          "title": "Hard limits",
+          "hint": "One sentence each, so that a proposal can be checked against it. No proposal may cross one."
+        },
+        "not": {
+          "title": "What it deliberately is not",
+          "hint": "What the project leaves out on purpose."
+        }
+      },
+      "empty": "No line yet.",
+      "yours": "Your line",
+      "change": {
+        "new": "New",
+        "changed": "Changed"
+      },
+      "removed": "Would be removed",
+      "edit": "Reword",
+      "edit_label": "Reword a line in: {what}",
+      "remove": "Remove",
+      "save": "Save",
+      "cancel": "Cancel",
+      "add": "Add the line",
+      "add_label": "A line of your own for: {what}",
+      "add_placeholder": "A line of your own",
+      "error": {
+        "load": "The charter could not be read. {detail}",
+        "charter_changed": "The charter changed since you read it. Look at it once more, then decide.",
+        "charter_no_model": "No subscription or local model is free for this right now. Nothing was billed. Try again later, or write the lines yourself.",
+        "charter_no_answer": "The model gave no usable answer. Try again, or write the lines yourself.",
+        "charter_empty": "A charter needs at least one line.",
+        "charter_nothing_waits": "Nothing waits for your confirmation.",
+        "charter_first_visit": "Confirm first which projects {name} looks after.",
+        "charter_no_revision": "This project has no commit that could be read.",
+        "charter_no_project": "This project is no longer in the library."
+      }
+    },
     "chronicle": {
       "title": "History",
       "empty": "Finished and abandoned work is recorded here, the newest first.",
       "more": "Show {n} older entries",
       "declined": "The agent changed nothing and said why:"
+    },
+    "visual": {
+      "agent": "The coding agent that built it",
+      "kind": "Kind of work",
+      "effort": "Effort",
+      "level": "Risk",
+      "level_ok": "Within the project's level {now}",
+      "level_above": "Above the project's level {now}: it always asks you first",
+      "source": "Idea from",
+      "experiment": "The experiment",
+      "holds": "If it holds",
+      "holds_text": "Then it is worth building a fix, and the next proposal says which.",
+      "refuted": "If it does not hold",
+      "refuted_text": "Then nothing is changed; what was learned is kept as a lesson.",
+      "path": "What happens when you build it",
+      "step_copy": "A clean copy of the project is set up",
+      "step_code": "{agent} writes the change",
+      "step_code_any": "A coding agent writes the change",
+      "step_check": "Tests and checks run",
+      "step_critic": "A critic reads the change against the order",
+      "step_pr": "A pull request waits for you",
+      "step_branch": "A local branch waits for you",
+      "step_main": "It is merged into main by itself",
+      "path_waits": "Nothing reaches main before you have approved it.",
+      "path_main": "In this mode finished work goes into main by itself. You can follow it in the history.",
+      "watching": "Watching your projects",
+      "paused": "Paused",
+      "open_pr": "Open on GitHub",
+      "status_title": "What Ideas & Implementation did last",
+      "pr": {
+        "draft": "draft",
+        "open": "open",
+        "merged": "merged",
+        "closed": "closed"
+      }
     },
     "inbox": {
       "label": "Work in {project}",
@@ -310,7 +426,10 @@
       "state": {
         "open": "open",
         "met": "met",
-        "missed": "missed"
+        "missed": "missed",
+        "met_at_a_cost": "met at a cost",
+        "given_up": "given up",
+        "superseded": "replaced"
       },
       "level": {
         "name": "Reach level {next}",
@@ -366,6 +485,23 @@
         "merged": "merged: {n}"
       },
       "rest": "Resting since {since}: its last {n} proposals were declined or discarded (declined: {declined}, discarded: {discarded}). Until {until} {name} starts none of its proposals by itself. You can still approve them."
+    },
+    "research": {
+      "scope": "Scoping the question",
+      "title": "Investigations",
+      "inspect": "Checking the project",
+      "sources": "Reading sources",
+      "compare": "Comparing approaches",
+      "verify": "Checking the evidence",
+      "ready": "Ready for a build slot",
+      "building": "Following the build",
+      "closed": "Investigation closed",
+      "measured": "Impact measured",
+      "unknown": "Evidence inconclusive",
+      "references": "Evidence",
+      "unread": "Sources that could not be read",
+      "capacity": "Research is waiting for free capacity.",
+      "retry": "Research will retry when capacity returns."
     }
   }
 }

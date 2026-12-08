@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { diffDecks, elementChange, firstWritten, indexAfterRevision } from "../../editors/slides/deckDiff";
 import type { Deck, Slide } from "../../editors/slides/deckModel";
@@ -13,6 +13,7 @@ const box = (id: string, x: number, extra: Record<string, unknown> = {}): SlideE
 
 afterEach(() => {
   document.body.innerHTML = "";
+  vi.unstubAllGlobals();
 });
 
 describe("what a revision changed in a deck", () => {
@@ -152,5 +153,17 @@ describe("the slides reveal", () => {
     const root = document.createElement("div");
     document.body.appendChild(root);
     expect(slideSteps({ type: "slides", previous: deck(slide("A")), next: deck(slide("B")), ops: null, initial: false, root })).toEqual([]);
+  });
+
+  it("writes slide fields at a live caret and reveals images with a skeleton when Highlights are supported", () => {
+    vi.stubGlobal("CSS", { highlights: new Map() });
+    vi.stubGlobal("Highlight", class {});
+    const before = deck(slide("Old title"));
+    const next = deck(slide("New title", { text: "Body copy", elements: [{ id: "img1", type: "image", src: "a.png", x: 10, y: 10, w: 100, h: 100 } as unknown as SlideElement] }));
+    const root = editorBody(0, { title: "New title", text: "Body copy" }, 1);
+    const units = unitsFor(slideSteps({ type: "slides", previous: before, next, ops: null, initial: false, root }), root, []);
+    expect(units).toHaveLength(3);
+    expect(units.every((u) => u.motion !== undefined)).toBe(true);
+    expect(typeof units[0].motion?.caret).toBe("function");
   });
 });

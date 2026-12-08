@@ -15,6 +15,27 @@ log = logging.getLogger(__name__)
 _RECALL_BUDGET_S = 0.15
 
 
+def identity_parts(config: Any) -> tuple[str, str, str]:
+    """Load identity with memory, identity without memory, and memory in one disk pass."""
+    try:
+        from dodaios.brain.identity import identity_block
+
+        # maintain: the live tool set holds update_soul, so the call itself
+        # keeps SOUL.md current (no separate review call for the character).
+        identity = identity_block(config, maintain=True)
+    except Exception:  # noqa: BLE001  # broad-except: never block a call on the identity block
+        log.warning("live voice: identity block unavailable", exc_info=True)
+        return "", "", _memory()
+    instructions = _instructions(config)
+    memory = _memory()
+    initiative = _initiative(config)
+    return (
+        identity + instructions + memory + initiative,
+        identity + instructions + initiative,
+        memory,
+    )
+
+
 def _identity(config: Any, *, include_memory: bool = True) -> str:
     """Who the assistant is (wake-word name + SOUL.md) and what it remembers.
 
@@ -32,6 +53,9 @@ def _identity(config: Any, *, include_memory: bool = True) -> str:
         return ""
     memory = _memory() if include_memory else ""
     return identity + _instructions(config) + memory + _initiative(config)
+
+
+live_identity = _identity
 
 
 def _initiative(config: Any) -> str:

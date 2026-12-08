@@ -2,13 +2,12 @@ import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { AlertCircle, Mic, MicOff, Phone, Settings2, SlidersHorizontal, Volume2, VolumeX, X } from "lucide-react";
 
 import { useVoiceCall } from "@/components/agentic/useVoiceCall";
-import { CallAurora } from "@/components/home/CallAurora";
 import { useSpokenCursor } from "@/components/home/useSpokenCursor";
-import { LookSlot } from "@/components/looks/LookSlot";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { fill, useT } from "@/i18n";
 import { resolveAgentChatApproval } from "@/lib/agentChatApi";
+import { requestApiKeysTab } from "@/lib/apiKeysTab";
 import type { TranscriptLine } from "@/lib/homeTranscript";
 import { cn } from "@/lib/utils";
 import { useEventStore, type VoiceState } from "@/store/events";
@@ -28,7 +27,7 @@ const STATUS_KEY: Record<VoiceState, string> = {
 };
 
 const WINDOW =
-  "call-window pointer-events-auto mb-2.5 flex flex-col overflow-hidden rounded-[16px] backdrop-blur-xl";
+  "call-window pointer-events-auto mb-2.5 flex flex-col overflow-hidden rounded-[16px] bg-card";
 
 const PILL_ICON_BUTTON =
   "inline-flex h-6 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-surface-raised/90 hover:text-foreground disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -52,6 +51,7 @@ export function formatCallElapsed(seconds: number): string {
 }
 
 export interface FocusedTurnItem {
+  estimatedSpokenChars?: number;
   id: string;
   text: string;
   live: boolean;
@@ -124,6 +124,8 @@ export function selectFocusedTurn({
         id: entry.id,
         text: entry.text,
         live: false,
+        ...(entry.who === "assistant" && entry.estimatedSpokenChars !== undefined
+          ? { estimatedSpokenChars: entry.estimatedSpokenChars } : {}),
         playbackEligible: active && speaker === "assistant" && idx === group.length - 1,
       })),
     };
@@ -148,7 +150,7 @@ function FocusedTranscriptLine({
   item: FocusedTurnItem;
 }) {
   const isUser = speaker === "user";
-  const spoken = useSpokenCursor(item.text, !isUser && item.playbackEligible, item.id);
+  const spoken = useSpokenCursor(item.text, !isUser && item.playbackEligible, item.id) ?? item.estimatedSpokenChars ?? null;
   const reading = !isUser && spoken !== null;
 
   return (
@@ -160,7 +162,7 @@ function FocusedTranscriptLine({
         reading ? "text-foreground" : item.live ? "text-foreground/85" : "text-foreground",
       )}
     >
-      <span className="sr-only">{who}: </span>
+      <span className="mr-2 font-medium text-muted-foreground">{who}:</span>
       {reading ? (
         <>
           <span className="text-foreground" data-testid="spoken-part">
@@ -187,8 +189,8 @@ function FocusedTranscriptLine({
  * The docked voice call card, sitting cleanly in-flow above the composer.
  *
  * It never overlaps the conversation scroll area above it: the chat timeline
- * shrinks to make room while the call runs, and the card and composer sit
- * together inside a warm Dodaios-gold ambient glow.
+ * shrinks to make room while the call runs, and the card docks cleanly right
+ * above the composer without any background glow.
  *
  * The header tracks the active speaker (`You` or the assistant) alongside the
  * elapsed timer and compact controls (mic mute, speaker mute, voice picker,
@@ -196,10 +198,7 @@ function FocusedTranscriptLine({
  * word-by-word karaoke highlighting. After hang-up, the conversation receives
  * the post-call summary recap card (`CallRecap`) with full transcript access.
  */
-export function CallWindow({ inDock = false }: {
-  /** When mounted inside `CallDock`, the dock owns the shared full-bleed `CallAurora`. */
-  inDock?: boolean;
-} = {}) {
+export function CallWindow() {
   const t = useT();
   const assistantName = useEventStore((s) => s.assistantName);
   const voiceState = (useEventStore((s) => s.voiceState) ?? "idle") as VoiceState;
@@ -296,7 +295,10 @@ export function CallWindow({ inDock = false }: {
 
   const name = assistantName || t("agentic_grid.voice_bubble.assistant_fallback");
   const label = fill(t("home.call.label"), { name });
-  const openSettings = () => setActiveSection("voice-api-keys");
+  const openSettings = () => {
+    requestApiKeysTab("voice");
+    setActiveSection("apikeys");
+  };
 
   if (ringing && !live && !pending) {
     const answer = (decision: "allow" | "deny") => {
@@ -313,7 +315,6 @@ export function CallWindow({ inDock = false }: {
         aria-label={t("notify.urgent_ring_title")}
         className={WINDOW}
       >
-        {!inDock && <CallAurora active={false} state="ringing" className="inset-0" />}
         <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-5 text-center">
           <Phone className="call-accent-ink h-6 w-6 animate-pulse" aria-hidden />
           <p className="text-sm font-semibold text-foreground-strong">
@@ -374,7 +375,6 @@ export function CallWindow({ inDock = false }: {
     endedAt.current = 0;
     return (
       <section data-testid="call-window" data-state="failed" role="region" aria-label={label} className={WINDOW}>
-        {!inDock && <CallAurora active={false} state="error" className="inset-0" />}
         <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-5 text-center" role="alert">
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-destructive/15 text-destructive">
             <AlertCircle className="h-4.5 w-4.5" aria-hidden />
@@ -415,6 +415,7 @@ export function CallWindow({ inDock = false }: {
       ? t("home.call.muted")
       : t(STATUS_KEY[shown] ?? STATUS_KEY.idle);
   const elapsedSeconds = effectiveStart ? (now - effectiveStart) / 1000 : 0;
+  const headerSpeaker = shown === "thinking" || shown === "speaking" ? "assistant" : focused.speaker;
   const showTimer = active && !ended;
   const speakerLabel = focused.speaker === "user" ? t("home.transcript_you") : name;
   const barsActive = !ended && (shown === "speaking" || shown === "thinking" || shown === "connecting");
@@ -427,20 +428,14 @@ export function CallWindow({ inDock = false }: {
     <section
       data-testid="call-window"
       data-state={ended ? "ended" : shown}
-      data-speaker={focused.speaker}
+      data-speaker={headerSpeaker}
       role="region"
       aria-label={label}
       className={WINDOW}
     >
-      {/* When docked, the shared CallAurora behind CallDock shines through the
-          translucent card; standalone renders host their own aurora inside LookSlot. */}
-      <LookSlot state={shown} className="pointer-events-none absolute inset-x-0 bottom-0 h-[68%] w-full">
-        {!inDock ? <CallAurora active={active} state={shown} className="inset-0" /> : null}
-      </LookSlot>
-
       <header className="relative flex items-center justify-between gap-3 px-4 pb-1.5 pt-3">
         <div className="flex min-w-0 items-center gap-2">
-          {focused.speaker === "user" ? (
+          {headerSpeaker === "user" ? (
             <Mic
               className={cn(
                 "h-3.5 w-3.5 shrink-0",
@@ -456,7 +451,7 @@ export function CallWindow({ inDock = false }: {
             </span>
           )}
           <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground-strong" data-testid="call-speaker-name">
-            {speakerLabel}
+            {headerSpeaker === "user" ? t("home.transcript_you") : name}
           </span>
           {showTimer && (
             <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground/80" data-testid="call-timer">

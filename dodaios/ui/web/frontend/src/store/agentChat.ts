@@ -1,4 +1,5 @@
 import { create, type StoreApi, type UseBoundStore } from "zustand";
+import { clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
 import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
@@ -60,6 +61,8 @@ import { bestModelId } from "@/lib/modelRanking";
 import { onLadder } from "@/lib/effortLadder";
 import { catalogRereads } from "@/lib/catalogRereads";
 
+export { draftKey, type ComposerDraft } from "./agentChatDraft";
+
 /**
  * The agent chat's store — one per SURFACE (`createAgentChatStore`).
  *
@@ -85,19 +88,6 @@ import { catalogRereads } from "@/lib/catalogRereads";
  * otherwise. The one marked active on the Agents tab is the draft's default.
  */
 
-/**
- * Where the composer's draft survives a reload. The front page keeps the key
- * it has always had, so picks made before the surface split still load; an
- * IDE store gets its own so the two never overwrite each other's picks.
- */
-export function draftKey(surface: AgentChatSurface): string {
-  // v2 for the front page (2026-08-25): the v1 draft was written while the
-  // IDE's chat and the front page shared one store, so it carried the IDE's
-  // last folder and a vendor permission mode the Jarvis ladder does not know.
-  // A new key starts the Jarvis chat clean — the active brain, the home
-  // folder, the ladder's default — instead of on a coding session's picks.
-  return surface === "jarvis" ? "jarvis.agentChat.draft.v2" : `jarvis.agentChat.draft.${surface}.v1`;
-}
 /** First retry delay; each further failure doubles it under full jitter. */
 const RECONNECT_MS = 1500;
 /** Ceiling on the retry wait — a flat 1.5 s forever is a spin, not a retry. */
@@ -126,21 +116,6 @@ const LIST_RETRY_MS = 750;
 const OUTBOX_GIVE_UP_MS = 30_000;
 /** Focus and visibility events closer together than this resync only once. */
 const WAKE_RESYNC_MIN_MS = 3_000;
-
-export interface ComposerDraft {
-  provider: string;
-  accountId?: string;
-  model: string;
-  effort: string;
-  /** The coding CLI's speed tier (fast mode); empty or absent = standard. */
-  speed?: string;
-  permissionMode: string;
-  /** The permission mode to go back to when Plan is switched off. */
-  buildMode: string;
-  cwd: string;
-  /** The connected computer a new thread runs on; empty or absent = this computer. */
-  computerId?: string;
-}
 
 export interface ProviderOption extends AgentChatProvider {
   /** Usable right now: credential present (or keyless) and, for a CLI, installed. */
@@ -288,33 +263,6 @@ export interface AgentChatStore {
   disconnect: () => void;
 }
 
-function readDraft(key: string): ComposerDraft {
-  const empty: ComposerDraft = {
-    provider: "",
-    model: "",
-    effort: "",
-    permissionMode: "",
-    buildMode: "",
-    cwd: "",
-  };
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return empty;
-    const parsed = JSON.parse(raw) as Partial<ComposerDraft>;
-    return { ...empty, ...parsed };
-  } catch {
-    return empty;
-  }
-}
-
-function writeDraft(key: string, draft: ComposerDraft): void {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(draft));
-  } catch {
-    /* storage blocked — the draft just does not survive a reload */
-  }
-}
-
 /**
  * Where the id of the lead's one conversation is kept between starts, so the
  * front page opens it at once instead of waiting for `/api/agent-chat/lead`,
@@ -424,25 +372,6 @@ export function joinProviderOptions(
       agentMark: p.agent || undefined,
     };
   });
-}
-
-/** A session patch the composer's draft must mirror. */
-function draftFromSession(session: AgentChatSession): ComposerDraft {
-  const plan = session.permission_mode === "plan";
-  return {
-    provider: session.provider,
-    accountId: session.account_id ?? "",
-    model: session.model,
-    effort: session.effort,
-    speed: session.speed ?? "",
-    permissionMode: session.permission_mode,
-    // In Plan the session itself says where Build returns to. One that kept
-    // none (a fork, a thread from a grid pane) shows the ladder's ask rung
-    // (`planReturnMode`), never another thread's mode.
-    buildMode: plan ? session.build_mode || "" : session.permission_mode,
-    cwd: session.cwd,
-    computerId: session.computer_id ?? "",
-  };
 }
 
 /**
@@ -751,7 +680,10 @@ export function createAgentChatStore(
           const base = afterSeq > 0 ? prev.timeline : EMPTY_TIMELINE;
           const tl = reduceEvents(base, frame.events ?? []);
           const session = aligned(frame.session, tl);
-          const sessions = prev.sessions.map((row) => row.session_id === session.session_id ? aligned(row, tl) : row);
+          const sessions = prev.sessions.map((row) => {
+            if (row.session_id !== session.session_id) return row;
+            return surface === "agent" ? { ...row, ...session } : aligned(row, tl);
+          });
           set({
             activeSession: session,
             sessions: sessions.some((row, index) => row !== prev.sessions[index]) ? sessions : prev.sessions,
@@ -869,7 +801,9 @@ export function createAgentChatStore(
         const revision = selectionRevision;
         const sessionId = get().activeSessionId;
         try {
-          if (surface === "jarvis" && !sessionId) await selectionWrite;
+          // Wait for a pick still on its way, not for its outcome: a refused
+          // one already said so in `lastError`.
+          if (surface === "jarvis" && !sessionId) await selectionWrite.catch(() => undefined);
           const [raw, connections] = await Promise.all([
             fetchAgentChatCatalog(surface, { sessionId: sessionId ?? undefined, cwd: get().draft.cwd || undefined }),
             fetchAgentConnections().catch(() => [] as AgentConnectionRow[]),
@@ -916,9 +850,12 @@ export function createAgentChatStore(
             draft = { ...draft, provider: catalog.selection.provider, model: catalog.selection.model, effort: catalog.selection.effort, accountId: catalog.selection.account_id ?? "" };
           }
           const known = options.find((o) => o.id === draft.provider);
+          // An open coding thread's snapshot owns its runner and model, even
+          // when the runner disappears or has not yet reported a model.
+          const keepThreadSeat = surface === "agent" && Boolean(sessionId);
           if (!known) {
             const pick = options.find((o) => o.active && o.connected) ?? options.find((o) => o.connected) ?? options[0];
-            if (pick) {
+            if (pick && !keepThreadSeat) {
               draft = {
                 provider: pick.id,
                 model: pick.default_model,
@@ -934,7 +871,7 @@ export function createAgentChatStore(
               // A pick saved before models were chosen by name ("" = the
               // provider's default) settles on the row's model. The brain's own
               // selection is the person's and stays as saved.
-              model: draft.model || catalog.selection ? draft.model : known.default_model, // (model set) or (brain selection) keeps the pick
+              model: keepThreadSeat || catalog.selection ? draft.model : draft.model || known.default_model,
               effort: onLadder(draft.effort, known.effort_levels, known.default_effort),
               // A stored mode the row's ladder does not offer (a vendor word
               // from before the unified ladder, a pick made on another
@@ -1003,6 +940,11 @@ export function createAgentChatStore(
               ? sessions.map((row) => row.session_id === sid ? align(row) : row)
               : sessions;
             const shared = reuseHistoryRows(state.sessions, next, (row) => row.session_id);
+            // A linked thread can open before either its list row or its
+            // socket snapshot arrives. The first row supplies its own seat.
+            const opening = surface === "agent" && sid && !state.activeSession
+              ? shared.find((row) => row.session_id === sid) : undefined;
+            if (opening) return { sessions: shared, activeSession: opening, draft: draftFromSession(opening) };
             const active = state.activeSession && state.activeSession.session_id === sid
               ? align(state.activeSession)
               : state.activeSession;
@@ -1078,6 +1020,7 @@ export function createAgentChatStore(
               speed: patch.speed ?? "",
               permissionMode: patch.permissionMode ?? p.default_permission_mode,
               buildMode: patch.permissionMode ?? p.default_permission_mode,
+              ...clearUnsupportedCloud(draft, Boolean(p.cloud)),
             };
           }
           void get().loadModels(patch.provider);
@@ -1109,11 +1052,10 @@ export function createAgentChatStore(
           if (patch.provider !== undefined || patch.model !== undefined) body.model = draft.model;
           if (patch.provider !== undefined || patch.effort !== undefined) body.effort = draft.effort;
           if (patch.provider !== undefined || patch.speed !== undefined) body.speed = draft.speed ?? "";
-          if (patch.provider !== undefined || patch.permissionMode !== undefined) {
-            body.permission_mode = draft.permissionMode;
-          }
+          if (patch.provider !== undefined || patch.permissionMode !== undefined) body.permission_mode = draft.permissionMode;
           if (patch.cwd !== undefined) body.cwd = draft.cwd;
           if (patch.computerId !== undefined) body.computer_id = patch.computerId;
+          if (patch.cloudRepo !== undefined) body.cloud_repo = patch.cloudRepo; if (patch.cloudBranch !== undefined) body.cloud_branch = patch.cloudBranch;
           const revision = (patchRevisions.get(sid) ?? 0) + 1;
           patchRevisions.set(sid, revision);
           const previous = surface === "jarvis"
@@ -1140,7 +1082,9 @@ export function createAgentChatStore(
             if (reconciledDraft) writeDraft(DRAFT_KEY, reconciledDraft);
           } catch (err) {
             if (get().activeSessionId === sid && patchRevisions.get(sid) === revision) {
-              set({ lastError: errorText(err) });
+              const back = get().activeSession?.session_id === sid ? draftFromSession(get().activeSession!) : null;
+              set({ lastError: errorText(err), ...(back ? { draft: back } : {}) });
+              if (back) writeDraft(DRAFT_KEY, back);
             }
           } finally {
             if (patchRevisions.get(sid) === revision) {
@@ -1159,6 +1103,10 @@ export function createAgentChatStore(
           // The mode the pill shows. One the ladder no longer offers (an old
           // thread's acceptEdits) would be refused by the session route.
           const back = planReturnMode(st.draft, st.providerById(st.draft.provider));
+          // Before the catalog has arrived there is no ladder to read and no
+          // pick to go back to: an empty mode would be refused as well, so
+          // Plan stays on until the ladder is known.
+          if (!back) return;
           await st.setDraft({ permissionMode: back });
         }
       },
@@ -1219,6 +1167,11 @@ export function createAgentChatStore(
           activeSessionId: sessionId,
           // The list row may be from before the cached turn ended (or began).
           activeSession: row ? aligned(row, timeline) : null,
+          // A thread opened from the list already has a runner and model
+          // before its transcript arrives. Never paint the previous seat.
+          ...(surface === "agent" && {
+            draft: row ? draftFromSession(row) : { ...prev.draft, provider: "", model: "" },
+          }),
           timeline,
           opening: known === null,
           busy: (sendLanes.get(sessionId)?.pending ?? 0) > 0,
@@ -1304,7 +1257,10 @@ export function createAgentChatStore(
         // shares an unfinished session creation and reaches the server in order.
         const submission = previous.catch(() => undefined).then(async () => {
         try {
-          await selectionWrite;
+          // A pick still on its way lands first. One the server refused was
+          // already reported and must not fail this message too: it used to
+          // fail every send after it with the same error, until a reload.
+          await selectionWrite.catch(() => undefined);
           if (!lane.sessionId) {
             const d = st.draft;
             const session = await createAgentChatSession({
@@ -1317,7 +1273,7 @@ export function createAgentChatStore(
               permission_mode: d.permissionMode,
               // A thread that starts in Plan: the pill's mode is where Build returns to.
               ...(d.permissionMode === "plan" && d.buildMode && d.buildMode !== "plan" ? { build_mode: d.buildMode } : {}),
-              ...(d.computerId ? { computer_id: d.computerId } : {}),
+              ...cloudFieldsForCreate(d),
               surface,
             });
             const visible = isVisible();
@@ -1339,9 +1295,7 @@ export function createAgentChatStore(
             }
           }
           const sid = lane.sessionId;
-          // A turn stopped on screen may still be unwinding in the backend;
-          // a message sent right after Stop waits for that instead of
-          // bouncing off the busy session.
+          await (patchQueues.get(sid) ?? Promise.resolve()).catch(() => undefined);
           await stopping.get(sid);
           const sent = await sendAgentChatMessage(sid, content, attachments, toolChoices, delivery);
           // A message steered into the running turn, answered beside it or
@@ -1541,7 +1495,11 @@ export function createAgentChatStore(
             const next = aligned(session, tl);
             if (next !== session) patch.activeSession = next;
           }
-          const sessions = st.sessions.map((row) => row.session_id === sid ? aligned(row, tl) : row);
+          const sessions = st.sessions.map((row) => {
+            if (row.session_id !== sid) return row;
+            const updated = surface === "agent" && tl.sessionPatch ? { ...row, ...tl.sessionPatch } : row;
+            return aligned(updated, tl);
+          });
           if (sessions.some((row, index) => row !== st.sessions[index])) patch.sessions = sessions;
         }
         if (Object.keys(patch).length === 0) return;

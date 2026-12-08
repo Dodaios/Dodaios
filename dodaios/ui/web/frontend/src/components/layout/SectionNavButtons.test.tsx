@@ -76,6 +76,7 @@ describe("SectionNavButtons", () => {
   });
 
   it("is Home in a section that fills the window, which has no sidebar", () => {
+    useNavSidebarStore.setState({ collapsed: true, narrow: false, widenNonce: 0 });
     useEventStore.setState({ activeSection: "docs" });
     render(<SectionNavButtons />);
     expect(screen.queryByTestId("section-nav-sidebar")).toBeNull();
@@ -85,7 +86,23 @@ describe("SectionNavButtons", () => {
     expect(home.getAttribute("title")).toBe(home.getAttribute("aria-label"));
     fireEvent.click(home);
     expect(useEventStore.getState().activeSection).toBe("chats");
+    expect(useNavSidebarStore.getState().collapsed).toBe(false);
   });
+
+  it.each(["plugins", "mcps", "skills", "settings", "profile"] as const)(
+    "is Home in full-window overlay section %s so the sidebar cannot be collapsed behind it",
+    (section) => {
+      useNavSidebarStore.setState({ collapsed: false, narrow: false, widenNonce: 0 });
+      useEventStore.setState({ activeSection: section });
+      render(<SectionNavButtons />);
+      expect(screen.queryByTestId("section-nav-sidebar")).toBeNull();
+      const home = screen.getByTestId("section-nav-home") as HTMLButtonElement;
+      expect(home.disabled).toBe(false);
+      fireEvent.click(home);
+      expect(useEventStore.getState().activeSection).toBe("chats");
+      expect(useNavSidebarStore.getState().collapsed).toBe(false);
+    },
+  );
 
   it("walks back to the last visited section on every section", () => {
     render(<SectionNavButtons />);
@@ -98,6 +115,21 @@ describe("SectionNavButtons", () => {
     expect(backButton().disabled).toBe(false);
     fireEvent.click(backButton());
     expect(useEventStore.getState().activeSection).toBe("profile");
+  });
+
+  it("leaves Settings in one click after switching tabs and reopens the last tab on forward", () => {
+    useEventStore.setState({ activeSection: "dictation" });
+    render(<SectionNavButtons />);
+
+    act(() => useEventStore.getState().setActiveSection("profile"));
+    act(() => useEventStore.getState().setActiveSection("languages"));
+    act(() => useEventStore.getState().setActiveSection("costs"));
+
+    fireEvent.click(backButton());
+    expect(useEventStore.getState().activeSection).toBe("dictation");
+
+    fireEvent.click(forwardButton());
+    expect(useEventStore.getState().activeSection).toBe("costs");
   });
 
   it("enables forward only after going back, and only for visited sections", () => {

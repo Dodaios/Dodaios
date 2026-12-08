@@ -1,6 +1,7 @@
 import type { WorkspacePaneRow } from "@/lib/agenticIdeApi";
 import { pullRequestsOf, type ThreadPullRequest } from "../threads/ThreadPullRequests";
 import type { SessionCiState, SessionGitHubStatus } from "../useSessionGitHub";
+import { PULL_REQUEST_TONE } from "../pullRequestTone";
 
 /**
  * The pure half of the Agents board: where a coding agent's card stands and
@@ -46,6 +47,17 @@ export type BoardActivity = "working" | "waiting" | "attention" | "failed" | "id
 
 /** The colour of a card's footer: its column's, or one that asks for a look. */
 export type BoardTone = BoardColumn | "danger" | "merged" | "quiet";
+
+/** The status tokens, and the board's own colour for Waiting (light and dark). */
+export const BOARD_TONE_TEXT: Record<BoardTone, string> = {
+  building: "text-accent",
+  waiting: "text-[#bf3989] dark:text-[#f778ba]",
+  needs: "text-warning",
+  ready: "text-success",
+  danger: "text-destructive",
+  merged: PULL_REQUEST_TONE.merged,
+  quiet: "text-muted-foreground",
+};
 
 /** How long settled work stays in view before it folds into Finished. */
 export const REST_MS = 24 * 60 * 60 * 1000;
@@ -126,6 +138,18 @@ function requestStand(request: ThreadPullRequest, row: SessionGitHubStatus | und
     return { place: "ready", label: "status.mergeable", tone: "ready" };
   }
   return { place: "ready", label: "status.open", tone: "ready" };
+}
+
+/**
+ * What one pull request's own line says, whatever its state: an open one by
+ * its checks, its review and its merge, a settled one by how it ended.
+ * `label` is an i18n key under `ide_side_panel.agents`.
+ */
+export function pullRequestStand(request: ThreadPullRequest, status: SessionGitHubStatus | null): Pick<BoardVerdict, "label" | "tone"> {
+  if (!LIVE.has(request.state)) return { label: `status.${request.state}`, tone: request.state === "merged" ? "merged" : "quiet" };
+  const rows = status ? [status, ...(status.others ?? [])] : [];
+  const { label, tone } = requestStand(request, rows.find((row) => row.number === request.number && row.repo === request.repo));
+  return { label, tone };
 }
 
 /** Of several open pull requests, the one that asks for most decides. */
