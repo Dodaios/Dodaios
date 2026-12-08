@@ -101,11 +101,19 @@ class SeenBody(BaseModel):
     seen: int = 0
 
 
+#: The most a request may carry for an entry of the capability map; the map keeps the
+#: first ``capabilities.JOB_LIMIT`` and ``AREA_LIMIT`` characters of it.
+CAPABILITY_JOB_SENT = 1_000
+CAPABILITY_AREA_SENT = 200
+#: The longest text the entries nearest to it are asked for (a bet's title, a candidate).
+NEAREST_TEXT_SENT = 2_000
+
+
 class CapabilityBody(BaseModel):
     """The person's words for an entry of the capability map; a field left out stays."""
 
-    job: str | None = Field(default=None, max_length=1_000)
-    area: str | None = Field(default=None, max_length=200)
+    job: str | None = Field(default=None, max_length=CAPABILITY_JOB_SENT)
+    area: str | None = Field(default=None, max_length=CAPABILITY_AREA_SENT)
 
 
 def _folio(request: Request) -> Folio:
@@ -251,7 +259,7 @@ def _listed(cmap: CapabilityMap, entry_id: str) -> Entry:
 
 @router.get("/projects/{key}/capabilities/nearest")
 async def capability_nearest(
-    request: Request, key: str, text: str = Query(default="", max_length=2_000)
+    request: Request, key: str, text: str = Query(default="", max_length=NEAREST_TEXT_SENT)
 ) -> dict[str, Any]:
     """What the map holds nearest to ``text`` (``CapabilityMap.nearest``): the entries,
     the closest first, current and stale ones. Their scores stay here: the page shows
