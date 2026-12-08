@@ -8,7 +8,7 @@ import { SPECIALIST_WORKSHOP_IDS, type SpecialistWorkshopId } from "../data/work
 import type { GlbKit } from "./glbKit";
 import { addInstanced, composeMat, mergeBucket, pushBox } from "./meshBuildUtils";
 import {
-  buildViaductCurve, HUB_DOCK_RADIUS, HUB_DOCK_Y, TRUNK_ANGLES_DEG, WORKSHOP_SITES, type TrunkIndex,
+  BRIDGE_DEPTH_M, LEVEL_CROSSING_OUTER_R, buildViaductCurve, HUB_DOCK_RADIUS, HUB_DOCK_Y, TRUNK_ANGLES_DEG, WORKSHOP_SITES, type TrunkIndex, walkwayAbove,
 } from "./topology";
 
 /**
@@ -40,6 +40,8 @@ const VIADUCT_RAIL_TOP_Y = 1.462;
 const TRUNK_BRANCH_STEP_Y = 0.018;
 const DOCK_APRON_RADIUS = HUB_DOCK_RADIUS + 0.2;
 const ABYSS_FLOOR_Y = -52.5;
+/** Half the pier footprint's diagonal plus a shoulder: how close to a walkway a pier may stand. */
+const PIER_WALK_PAD_M = 1.6;
 const DEG_TO_RAD = Math.PI / 180;
 const TRUNK_INDICES: readonly TrunkIndex[] = [0, 1, 2, 3];
 
@@ -72,6 +74,9 @@ function pushTrestlePier(
   origin: Vector3, yaw: number, ironParts: BufferGeometry[], brassParts: BufferGeometry[],
 ): void {
   const pierTopY = origin.y - 0.04; // >= 0.04 m clearance below rail_viaduct underside brackets
+  // A pier never stands through a walkway: the span carries itself across instead.
+  const walkY = walkwayAbove(origin.x, origin.z, PIER_WALK_PAD_M);
+  if (walkY !== null && pierTopY > walkY - BRIDGE_DEPTH_M) return;
   const pierH = Math.max(4.0, pierTopY - ABYSS_FLOOR_Y);
   pushBox(ironParts, 0.92, pierH, 2.2, origin.x, ABYSS_FLOOR_Y + pierH * 0.5, origin.z, yaw);
   pushBox(brassParts, 1.36, 0.42, 2.68, origin.x, pierTopY - 0.24, origin.z, yaw);
@@ -186,12 +191,31 @@ export function buildConvergingRailNetwork(kit: GlbKit, detail: 0 | 1 | 2): Rail
       pt.y -= branchOffsetY;
       pts.push(pt);
     }
+    // A joint exactly where the level crossing begins, so no span reaches onto the walkway.
+    const inside = pts.findIndex((p) => Math.hypot(p.x, p.z) < LEVEL_CROSSING_OUTER_R);
+    if (inside > 0) {
+      let lo = (inside - 1) / segCount;
+      let hi = inside / segCount;
+      for (let k = 0; k < 24; k += 1) {
+        const mid = (lo + hi) / 2;
+        const p = curve.getPointAt(mid);
+        if (Math.hypot(p.x, p.z) < LEVEL_CROSSING_OUTER_R) hi = mid;
+        else lo = mid;
+      }
+      const joint = curve.getPointAt(hi);
+      joint.y -= branchOffsetY;
+      pts.splice(inside, 0, joint);
+    }
 
-    for (let i = 0; i < segCount; i += 1) {
+    for (let i = 0; i < pts.length - 1; i += 1) {
       const p0 = pts[i];
       const p1 = pts[i + 1];
       const segLen = p0.distanceTo(p1);
       if (segLen < 0.05) continue;
+      // On the level crossing the rails lie in a flush plate (built with the walkway), not on a viaduct.
+      const mx = (p0.x + p1.x) / 2;
+      const mz = (p0.z + p1.z) / 2;
+      if (Math.hypot(mx, mz) < LEVEL_CROSSING_OUTER_R) continue;
       const dir = p1.clone().sub(p0).divideScalar(segLen);
       const mid = p0.clone().add(p1).multiplyScalar(0.5);
 
@@ -199,10 +223,10 @@ export function buildConvergingRailNetwork(kit: GlbKit, detail: 0 | 1 | 2): Rail
       viaductMatrices.push(span.matrix);
 
       const yaw = Math.atan2(-dir.z, dir.x);
-      if (i > 0 && i < segCount - 1 && i % 2 === 1) {
+      if (i > 0 && i < pts.length - 2 && i % 2 === 1) {
         pushTrestlePier(span.undersideOrigin, yaw, ironParts, brassParts);
       }
-      if (i === 0 || i === Math.floor(segCount * 0.5)) {
+      if (i === 0 || i === Math.floor(pts.length * 0.5)) {
         lampSpots.push(mid.clone().add(new Vector3(0, 1.15, 0)));
       }
       if (i === 0) {

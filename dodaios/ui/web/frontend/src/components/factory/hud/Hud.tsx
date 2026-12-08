@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Camera, Construction, Crosshair, Eye, Footprints, LogOut, RadioTower, TramFront, Volume2, VolumeX, X } from "lucide-react";
+import { Construction, Eye, Footprints, LogOut, RadioTower, TramFront, UserRound, Volume2, VolumeX, X } from "lucide-react";
 
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { cn } from "@/lib/utils";
@@ -24,15 +24,15 @@ export interface HudProps {
   onCameraMode?: (mode: CameraMode) => void;
   onFocusWorkshop?: (id: WorkshopId) => void;
   onToggleSound?: () => void;
+  onToggleView?: () => void;
 }
 
 const LEVEL_KEY = ["hud.level.first", "hud.level.inspection", "hud.level.bench"] as const;
 
+/** The person is always somebody in the works: on foot, or riding the tram. */
 const CAMERA_MODES: readonly { id: CameraMode; icon: typeof Eye }[] = [
-  { id: "overview", icon: Eye },
   { id: "walk", icon: Footprints },
   { id: "tram", icon: TramFront },
-  { id: "follow", icon: Crosshair },
 ];
 
 function promptText(prompt: Prompt, say: Say, orders: FactoryOrder[], hud: HudState): string {
@@ -51,7 +51,7 @@ function promptText(prompt: Prompt, say: Say, orders: FactoryOrder[], hud: HudSt
 
 export function Hud({
   say, hud, orders, fixture, offline, asking,
-  onHandheld, onAnswer, onExit, onCameraMode, onFocusWorkshop, onToggleSound,
+  onHandheld, onAnswer, onExit, onCameraMode, onFocusWorkshop, onToggleSound, onToggleView,
 }: HudProps) {
   const [betaBannerOpen, setBetaBannerOpen] = useState(true);
   const here = hud?.sessionId ? orders.find((order) => order.session_id === hud.sessionId) ?? null : null;
@@ -92,7 +92,6 @@ export function Hud({
 
         {hud && onCameraMode && (
           <div className="factory-cam-bar" role="group" aria-label={say("hud.title")} data-testid="factory-camera-bar">
-            <Camera className="h-3.5 w-3.5 opacity-70" aria-hidden />
             {CAMERA_MODES.map(({ id, icon: Icon }) => (
               <button
                 key={id}
@@ -105,7 +104,13 @@ export function Hud({
                 <span>{say(`camera.${id}`)}</span>
               </button>
             ))}
-            <kbd className="factory-key">V</kbd>
+            {onToggleView && hud.cameraMode === "walk" && (
+              <button type="button" data-testid="factory-view-toggle" className="factory-cam-btn" onClick={onToggleView}>
+                {hud.view === "third" ? <UserRound className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                <span>{say(hud.view === "third" ? "hud.view_third" : "hud.view_first")}</span>
+                <kbd className="factory-key">V</kbd>
+              </button>
+            )}
           </div>
         )}
 

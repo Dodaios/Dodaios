@@ -76,8 +76,20 @@ function heightOn(patch: Patch, x: number, z: number): number | null {
   return patch.frame.y + patch.y0 + (patch.y1 - patch.y0) * along + (patch.lift?.() ?? 0);
 }
 
+/** Whether a point lies on a patch's area (any height), with a margin around it. */
+export function overPatch(patch: Patch, x: number, z: number, margin = 0): boolean {
+  toLocal(patch.frame, x, z);
+  if (patch.radius !== undefined) return Math.hypot(local.x - patch.x0, local.z - patch.z0) <= patch.radius + margin;
+  return local.x >= patch.x0 - margin && local.x <= patch.x1 + margin && local.z >= patch.z0 - margin && local.z <= patch.z1 + margin;
+}
+
 export class Walk {
   private readonly patches: Patch[] = [];
+
+  /** Every patch, for building what depends on where a person can be. */
+  all(): readonly Patch[] {
+    return this.patches;
+  }
 
   add(patch: Patch): Patch {
     this.patches.push(patch);
@@ -94,13 +106,17 @@ export class Walk {
     return this.add({ frame, x0, x1, z0, z1, y0, y1, tag });
   }
 
-  /** The footing under a point for a person whose feet are at `y`, or null over the void. */
+  /**
+   * The footing under a point for a person whose feet are at `y`, or null over the void.
+   * Of the surfaces within reach the highest wins, as with a real step: a stair that starts
+   * on a floor is climbed from its first tread, not walked under.
+   */
   footing(x: number, y: number, z: number, reach = STEP_M): Footing | null {
     let best: Footing | null = null;
     for (const patch of this.patches) {
       const height = heightOn(patch, x, z);
       if (height === null || Math.abs(height - y) > reach) continue;
-      if (!best || Math.abs(height - y) < Math.abs(best.y - y)) best = { y: height, patch };
+      if (!best || height > best.y + 1e-4) best = { y: height, patch };
     }
     return best;
   }
