@@ -14,6 +14,7 @@
  * page works neither out by itself. Every number is a count, "x of n", never
  * a percentage.
  */
+import type { ReactNode } from "react";
 import { fill, useT } from "@/i18n";
 import type { CellOutcome, FolioCell, FolioCellRun } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
@@ -199,6 +200,8 @@ export function CellDetail({
   locale,
   runs,
   onOpenRun,
+  worth = "",
+  children,
 }: {
   cell: FolioCell;
   /** Another source has the same kind and level, so the title names this one's source. */
@@ -207,6 +210,10 @@ export function CellDetail({
   /** The settled runs the page holds, by id, with the title of their work. */
   runs: OpenableRuns;
   onOpenRun: (id: string) => void;
+  /** The person's answers on this kind of work ("worth it: 2 of 3 answers"), beside its outcomes. */
+  worth?: string;
+  /** What follows from them (`Worth.tsx`). */
+  children?: ReactNode;
 }) {
   const t = useT();
   const state = cellState(cell);
@@ -224,6 +231,7 @@ export function CellDetail({
         <div className="flex flex-col gap-1.5">
           <p className="text-foreground" data-testid="folio-cell-counts">
             {cellCounts(t, cell)}
+            {worth && <span data-testid="folio-cell-worth"> · {worth}</span>}
           </p>
           <p className="text-body text-muted-foreground">
             <span data-testid="folio-cell-progress" data-verdict={cell.progress.verdict}>
@@ -243,6 +251,7 @@ export function CellDetail({
           </ol>
         </Block>
       )}
+      {children}
     </article>
   );
 }

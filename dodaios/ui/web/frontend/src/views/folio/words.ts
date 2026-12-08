@@ -14,6 +14,8 @@ import {
   type FolioRecord,
   type FolioRun,
   type FolioSourceRecord,
+  type FolioWorth,
+  type FolioWorthQuestion,
 } from "@/lib/folioApi";
 
 export type Translate = (key: string) => string;
@@ -75,6 +77,10 @@ export interface ProjectPage {
   goals: FolioGoal[];
   /** What it knows about its own work here; undefined when the backend sent none. */
   record: FolioRecord | undefined;
+  /** The weekly question about worth when it is about this project's work; null otherwise. */
+  worth: FolioWorthQuestion | null;
+  /** Whether the question is on, and how many days a kind of goal rests (all projects share it). */
+  asking: Pick<FolioWorth, "asking" | "rest_days">;
 }
 
 export function projectPage(data: FolioOverview, project: FolioProject): ProjectPage {
@@ -101,6 +107,8 @@ export function projectPage(data: FolioOverview, project: FolioProject): Project
     lessons: data.lessons.filter((lesson) => lesson.project === project.key),
     goals: data.goals.filter((goal) => goal.project === project.key),
     record: data.record.find((known) => known.project === project.key),
+    worth: data.worth?.question?.project === project.key ? data.worth.question : null,
+    asking: { asking: data.worth?.asking ?? true, rest_days: data.worth?.rest_days ?? 0 },
   };
 }
 
@@ -123,7 +131,9 @@ export type InboxItem =
   | { key: string; type: "cell"; cell: FolioCell; shared: boolean }
   | { key: string; type: "source"; source: FolioSourceRecord }
   | { key: string; type: "check"; check: FolioCheck }
-  | { key: string; type: "lesson"; lesson: FolioLesson };
+  | { key: string; type: "lesson"; lesson: FolioLesson }
+  /** The weekly question: was a finished piece of work worth it? */
+  | { key: string; type: "worth"; question: FolioWorthQuestion };
 
 export type InboxGroup = "needs" | "work" | "ideas" | "past" | "learned";
 
@@ -150,6 +160,8 @@ export function kindOf(item: InboxItem, page: ProjectPage): string {
       return item.proposal?.kind ?? (item.run ? (page.kinds.get(item.run.proposal) ?? "") : "");
     case "cell":
       return item.cell.kind;
+    case "worth":
+      return item.question.about === "run" ? item.question.facts.kind : "";
     default:
       return "";
   }
@@ -176,6 +188,8 @@ export function timeOf(item: InboxItem): number {
       return item.source.at_ms || item.source.rest?.since_ms || 0;
     case "lesson":
       return item.lesson.ts_ms;
+    case "worth":
+      return item.question.asked_ms;
     case "research":
     case "check":
       return 0;
@@ -186,8 +200,8 @@ export function timeOf(item: InboxItem): number {
 const newestFirst = (items: InboxItem[]) => [...items].sort((a, b) => timeOf(b) - timeOf(a));
 
 /**
- * The page's list: what needs the person first (work to review, proposals to
- * approve), then the pull requests in work, the ideas (research and proposals
+ * The page's list: what needs the person first (work to review, the weekly
+ * question about worth, proposals to approve), then the pull requests in work, the ideas (research and proposals
  * that come next), what is done, and what the assistant learned: its goals,
  * what it knows about each kind of work, where its proposals come from, its
  * checks and its lessons. With a `kind`, only the rows of that kind of work.
@@ -196,6 +210,8 @@ const newestFirst = (items: InboxItem[]) => [...items].sort((a, b) => timeOf(b) 
 export function inbox(page: ProjectPage, kind = ""): Inbox {
   const needs: InboxItem[] = [
     ...page.review.map((run): InboxItem => ({ key: `review:${run.id}`, type: "review", run })),
+    // The weekly question about worth is an ordinary row; the backend never sends it while work waits for review.
+    ...(page.worth ? [{ key: `worth:${page.worth.id}`, type: "worth", question: page.worth } satisfies InboxItem] : []),
     ...page.proposals
       .filter((p) => waitsForSeal(p, page.project))
       .map((proposal): InboxItem => ({ key: `proposal:${proposal.id}`, type: "proposal", proposal })),

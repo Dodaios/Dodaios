@@ -253,6 +253,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
+| `worth` | the weekly question "was it worth it?": what was asked about, when, until when, and the answer and sentence if the person gave them (`worth.py` owns this table) |
 
 **Reusable checks.** A `CHECK:` command that passed is stored as a candidate
 with the folder its change lived in. When a change it passed is merged, the
@@ -481,6 +482,73 @@ it is opened and loses nothing.
 
 A goal changes nothing by itself. It is a measurement Folio commits to before
 the runs happen.
+
+A kind of goal the person called "not worth it" twice in a row is **rested**
+in its project (see the next section): while it rests, Folio opens no goal of
+that kind. A goal of that kind that is already open stays open; its bet
+stands. While the level kind rests, a level goal is not `superseded` when the
+project falls a level: no goal for the new level takes its place, so it stays
+open.
+
+### Was it worth it? (`worth.py`)
+
+Learnable is not the same as worthwhile, and only the person can say which
+results were worth the effort. So once a week, at most, Folio asks about one
+finished piece of work. It is all counting; no model is asked.
+
+- **What can be asked about**: a goal of a project Folio looks after that
+  ended `met` or `met_at_a_cost`, and a merged run, from the last 14 days. Each
+  is asked about once and never again.
+- **Which one**: each candidate belongs to a *topic* in its project, its kind
+  of goal (`goal:level`) or its cell (`cell:scout/fix/1`). The topic with the
+  fewest answers comes first; among those, the one whose answers are most
+  evenly split between "worth it" and "not worth it"; then the newest piece of
+  work.
+- **When**: at most one question in 7 days, counted from the moment the last
+  one was asked, answered or not. Never while the switch is off. Never while a
+  run waits for the person's review; a question that is already open is not
+  shown then either.
+- **How**: as an ordinary row of "Needs you". Nothing is spoken and no notice
+  is sent. Its detail has two answers, "Worth it" and "Not worth it", and an
+  optional sentence of up to 1,000 characters, kept word for word (a longer one
+  is refused, never cut).
+- **Unanswered**: the question disappears after 3 days. That is no answer, not
+  "no": it is counted nowhere, rests nothing and does not break a run of
+  answers.
+- **What follows**: the answers are counted per kind of goal and per cell, and
+  go into the record (`record[].worth`). The page shows them as "worth it:
+  x of n answers" beside how a goal ended and beside a kind of work's outcomes;
+  with fewer than 3 answers it says too few to say. Two "not worth it" in a row
+  on one kind of goal rest that kind in its project for 28 days, and the goal's
+  detail says until when. A "worth it" on that kind ends the rest at once.
+- **The switch**: "Stop asking" in the question's detail turns the question
+  off; "Ask again" in a goal's or a kind of work's detail turns it back on. Off,
+  nothing is asked and an open question ends unanswered. Nothing else changes:
+  answers, counts and rests stay as they were.
+
+An answer only counts. What a goal or a cell is measured with is not touched by
+it, and nothing the answers say can change how they are counted.
+
+| Constant (`worth.py`) | Value | Why |
+| --- | --- | --- |
+| `WEEK_MS` | 7 days | the most the person is asked |
+| `OPEN_MS` | 3 days | seen on the visits of an ordinary week, never beside the next question |
+| `PERIOD_MS` | 14 days | two weekly questions, so a week in which none could be shown loses nothing |
+| `REST_MS` | 28 days | four weekly questions; longer than a source rests, because the person said it twice |
+| `REST_AFTER` | 2 | "not worth it" this many times in a row rests a kind of goal |
+| `ANSWERS_NEEDED` | 3 | fewer answers than this are too few to say, as for a goal's prediction |
+| `NOTE_CHARS` | 1,000 | the longest sentence; refused rather than cut, because it is kept word for word |
+
+`folio.db` refuses an update of what a question asked, and of a question that
+ended (two triggers on the `worth` table). The switch lives in `meta`
+(`worth.asking`).
+
+`GET /api/folio` carries `worth`: `{"asking", "question", "rest_days"}`, the
+question being the one the page shows or `null`. `POST /api/folio/worth` takes
+either an answer (`{"question", "answer": "worth" | "not_worth", "note"}`) or
+the switch (`{"asking": true | false}`), only from the person at the app's
+window (403 otherwise). An answer to a question that has disappeared or was
+answered already is refused (409).
 
 ### Which run starts next (`choice.py`)
 
@@ -713,6 +781,8 @@ force for nothing.
   4 runs with the 4 before, in one cell; that is too few to rule out chance,
   and nothing is controlled for (harder proposals, another coding agent, a
   changed project).
+- The answers about worth steer nothing but the rest of a kind of goal: the
+  choice of the next run does not read them, and no cell rests for them.
 - The choice of the next run is a fixed order, not a measured learning
   progress: it prefers what has few runs and an uncertain outcome. It does not
   yet prefer the cell where the record is improving fastest.
@@ -725,6 +795,11 @@ The capability map is tested on a small Go service and on real git
 repositories built for each rule (`test_capabilities.py`), its collectors one
 at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
 `map`) are judged by those two files.
+The question about worth is tested on a fake clock (`test_folio_worth.py`):
+nine weeks of passes every three hours ask no more than one question in any
+7 days, an unanswered question counts nowhere, and two "not worth it" in a row
+rest the kind of goal. Its mutants are in the `folio-mutants` gate (area
+`worth`).
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
 verification harness. Folio's own choice, goal, record, lesson, build and judge

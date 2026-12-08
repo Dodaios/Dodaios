@@ -567,6 +567,29 @@
       "collapse_all": "Collapse all",
       "expand_all": "Expand all",
       "viewed": "Viewed"
+    },
+    "worth": {
+      "state": "A question for you",
+      "title": "Was “{what}” worth it?",
+      "asked": "asked {when}",
+      "label": "Was it worth it?",
+      "about_run": "A merged change",
+      "about_goal": "A goal that was reached",
+      "finished_run": "merged {when}",
+      "finished_goal": "ended {when}",
+      "why": "Once a week {name} asks about one piece of work that is done: only you can say whether it was worth the effort. Your answer is counted beside what was reached.",
+      "rest_rule": "Two “not worth it” in a row on one kind of goal, and {name} sets no goal of that kind for {days} days.",
+      "worth": "Worth it",
+      "not_worth": "Not worth it",
+      "note": "A sentence, if you like",
+      "note_hint": "Kept word for word.",
+      "until": "Left alone, the question disappears on {until}: that counts as no answer, not as “no”.",
+      "stop": "Stop asking",
+      "count": "worth it: {n} of {total} answers",
+      "count_few": "worth it: {n} of {total} answers, too few to say",
+      "rest": "Not worth it twice in a row: {name} sets no goal of this kind until {until}.",
+      "off": "You switched off the weekly question about worth.",
+      "on": "Ask again"
     }
   }
 }

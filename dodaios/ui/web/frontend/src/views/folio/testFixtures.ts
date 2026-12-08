@@ -56,6 +56,7 @@ export function readingOverview(): FolioOverview {
     lessons: [],
     record: [],
     goals: [],
+    worth: { asking: true, question: null, rest_days: 0 },
   };
 }
 
@@ -108,6 +109,8 @@ export function firstVisitOverview(): FolioOverview {
     lessons: [],
     record: [],
     goals: [],
+    // Nothing was asked yet: the question is on and the page shows none.
+    worth: { asking: true, question: null, rest_days: 0 },
   };
 }
 
@@ -549,8 +552,9 @@ function record(now: number): FolioRecord[] {
         },
         { source: "scout", proposed: 6, started: 5, declined: 1, discarded: 0, merged: 4, at_ms: now - 4 * MIN, rest: null },
       ],
+      worth: { goals: [], cells: [] },
     },
-    { project: "tide-table", cells: [], sources: [] },
+    { project: "tide-table", cells: [], sources: [], worth: { goals: [], cells: [] } },
   ];
 }
 
@@ -668,7 +672,42 @@ export function workingOverview(now = Date.now()): FolioOverview {
     lessons: lessons(now),
     record: record(now),
     goals: goals(now),
+    worth: { asking: true, question: null, rest_days: 28 },
   };
+}
+
+/**
+ * A week in which no work waits for review: the weekly question about a merged
+ * change of Harbor Notes, and the person's answers so far (a kind of goal they
+ * called not worth it twice in a row rests).
+ */
+export function worthOverview(now = Date.now()): FolioOverview {
+  const data = workingOverview(now);
+  // The backend never asks while a run waits for the person's review.
+  data.runs = data.runs.filter((run) => run.state !== "review");
+  data.record[0].worth = {
+    goals: [
+      { kind: "level", worth: 1, not_worth: 0, answered: 1, too_few: true, needed: 3, rest_until_ms: 0 },
+      { kind: "nudges", worth: 0, not_worth: 2, answered: 2, too_few: true, needed: 3, rest_until_ms: now + 20 * DAY },
+    ],
+    cells: [{ source: "scout", kind: "fix", level: 1, worth: 3, not_worth: 1, answered: 4, too_few: false, needed: 3 }],
+  };
+  data.worth = {
+    asking: true,
+    rest_days: 28,
+    question: {
+      id: "run-r-dates",
+      project: "harbor-notes",
+      about: "run",
+      ref: "r-dates",
+      topic: "cell:scout/fix/1",
+      facts: { kind: "fix", subject: "", target: 0, span: 0, unit: "", state: "", title: "Sort notes by the day they were written", source: "scout", level: 1 },
+      finished_ms: now - 2 * DAY,
+      asked_ms: now - 3 * HOUR,
+      until_ms: now + 2 * DAY + 21 * HOUR,
+    },
+  };
+  return data;
 }
 
 /** The changes of the local run `r-units`. */
