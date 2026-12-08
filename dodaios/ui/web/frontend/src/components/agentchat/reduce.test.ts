@@ -708,3 +708,38 @@ describe("context window", () => {
     expect(same.context).toEqual(tl.context);
   });
 });
+
+describe("turn_resumed", () => {
+  it("reopens a previously failed turn so recovered cloud traces and final result settle cleanly", () => {
+    const restarted = reduceEvents(EMPTY_TIMELINE, [
+      ev("turn_started", { turn_id: "t_cloud" }),
+      ev("turn_finished", {
+        turn_id: "t_cloud",
+        status: "error",
+        duration_ms: 120_000,
+        error: "The app restarted while this turn was running. Send it again.",
+      }),
+    ]);
+    expect(runningTurn(restarted)).toBeNull();
+    expect((restarted.items[0] as TurnItem).status).toBe("error");
+
+    const resumed = reduceEvents(restarted, [
+      ev("turn_resumed", { turn_id: "t_cloud" }, false),
+      ev("reasoning", { turn_id: "t_cloud", message_id: "m1", text: "Cloud reasoning trace", duration_ms: 4_000 }),
+      ev("assistant_text", { turn_id: "t_cloud", message_id: "m1", text: "Done in cloud" }),
+    ]);
+    expect(runningTurn(resumed)?.id).toBe("t_cloud");
+    expect((resumed.items[0] as TurnItem).error).toBeNull();
+
+    const done = reduceEvent(
+      resumed,
+      ev("turn_finished", { turn_id: "t_cloud", status: "done", duration_ms: 180_000, cost_usd: 0.25 }),
+    );
+    const turn = done.items[0] as TurnItem;
+    expect(turn.status).toBe("done");
+    expect(turn.error).toBeNull();
+    expect(turn.costUsd).toBe(0.25);
+    expect(turn.blocks.some((b) => b.kind === "reasoning" && b.text === "Cloud reasoning trace")).toBe(true);
+  });
+});
+

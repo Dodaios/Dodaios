@@ -999,6 +999,9 @@ class SendMixin(_HostBase):
                 _sid, _tid, writer
             ),
             on_conversation=lambda vendor: self._keep_conversation(session, vendor),
+            on_remote_turn=lambda kind, state: self._note_remote_turn(
+                session_id, turn_id, kind, state
+            ),
             history_start=st.history_start,
         )
 
