@@ -6,6 +6,7 @@ A scripted answer stands in for the model; no model is asked.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from dodaios.folio import capabilities, loop, reachable
 from dodaios.folio.capabilities import CapabilityMap, Refused
 from dodaios.folio.reachable import Tree
 from dodaios.folio.store import FolioStore, Project
+from dodaios.self_build.code import gitcmd
 from tests.unit.self_build.code_sandbox import git
 
 from .test_reachable import commit
@@ -108,6 +110,24 @@ async def built(store: FolioStore, project: Project) -> tuple[CapabilityMap, Mod
 
 def jobs(cmap: CapabilityMap, *, states: tuple[str, ...] = capabilities.LISTED) -> dict[str, str]:
     return {entry.job: entry.state for entry in cmap.entries("boards", states=states)}
+
+
+def true_to_the_tree(cmap: CapabilityMap, project: Project) -> None:
+    """Every listed entry is current exactly while some of its evidence is there, keeps
+    at most the limit, and what it calls there exists at its revision: the file, and
+    what the file declares."""
+    for entry in cmap.entries(project.key):
+        live = [item for item in entry.evidence if not item.get("gone")]
+        assert entry.state == ("current" if live else "stale"), entry
+        assert len(entry.evidence) <= capabilities.EVIDENCE_LIMIT, entry
+        if entry.state == "stale":
+            continue
+        tree = Tree(project.folder, entry.revision)
+        declared = reachable.declared_in(tree, {item["path"] for item in live})
+        for item in live:
+            assert tree.has(item["path"]), (entry.job, item)
+            if item["kind"] != "file" and item["text"]:
+                assert f"{item['kind']}|{item['path']}|{item['text']}" in declared, item
 
 
 # ------------------------------------------------------------ evidence must exist
@@ -347,8 +367,9 @@ async def test_the_person_merges_two_entries_and_the_evidence_is_joined(
     gone = cmap.get(entries["export"].id)
     assert gone and gone.state == "merged" and gone.merged_into == merged.id
     assert "export all boards to a file" not in jobs(cmap)
-    assert gone.id not in [e.id for e in cmap.nearest("boards", "export all boards")]
-    assert cmap.nearest("boards", "see the boards of my team")[0].id == merged.id
+    assert gone.id not in [n.entry.id for n in cmap.nearest("boards", "export all boards")]
+    assert cmap.nearest("boards", "see the boards of my team")[0].entry.id == merged.id
+    true_to_the_tree(cmap, project)
     with pytest.raises(Refused, match="no such entry"):
         cmap.correct(gone.id, job="export again")
     with pytest.raises(Refused, match="no such entry"):
@@ -375,28 +396,69 @@ async def test_corrected_evidence_is_checked_like_any_other(
 # ------------------------------------------------------------ nearest
 
 
-@pytest.mark.parametrize("fts", [True, False])
-async def test_nearest_returns_the_expected_entry(
-    store: FolioStore, project: Project, fts: bool
-) -> None:
+async def test_nearest_returns_the_expected_entry(store: FolioStore, project: Project) -> None:
     cmap, _ = await built(store, project)
-    if not fts:
-        cmap._fts = False  # a SQLite build without FTS5 counts shared words instead
-    elif not cmap._fts:
-        pytest.skip("this SQLite has no FTS5")
     found = cmap.nearest("boards", "Let people share one board with a colleague")
-    assert found[0].job == "share a board with someone"
-    assert cmap.nearest("boards", "export everything", limit=1)[0].area == "export"
+    assert found[0].entry.job == "share a board with someone"
+    assert [near.score for near in found] == sorted((n.score for n in found), reverse=True)
+    assert 0 < found[-1].score <= found[0].score <= 1
+    assert cmap.nearest("boards", "export everything", limit=1)[0].entry.area == "export"
     kept = cmap.nearest("boards", "How long is a board kept?")
-    assert kept[0].job == "choose how long boards are kept"
+    assert kept[0].entry.job == "choose how long boards are kept" and kept[0].score > 0.5
     assert cmap.nearest("boards", "play a video") == []
+    # Every entry of this map holds "board": a text that shares only that finds nothing.
+    assert cmap.nearest("boards", "open a board") == []
     assert cmap.nearest("boards", 'a "?" (') == []
     assert cmap.nearest("another-project", "share a board") == []
-    cmap.remove(found[0].id)
+    cmap.remove(found[0].entry.id)
     assert "share a board with someone" not in {
-        e.job for e in cmap.nearest("boards", "share a board")
+        near.entry.job for near in cmap.nearest("boards", "share a board")
     }
-    assert capabilities.nearest(store, "boards", "export everything")[0].area == "export"
+    assert capabilities.nearest(store, "boards", "export everything")[0].entry.area == "export"
+
+
+async def test_nearest_tells_no_match_from_a_match(store: FolioStore, tmp_path: Path) -> None:
+    """Function words and words every entry holds say nothing about a job: a text that
+    shares only those with the map finds nothing, whatever it is about."""
+    routes = "".join(f'mux.HandleFunc("GET /r{n}", h)\n' for n in range(8))
+    commit(tmp_path / "many", {"main.go": routes})
+    project = Project(key="many", folder=str(tmp_path / "many"), name="many")
+    worded = [
+        ("see every board of the team", "boards"),
+        ("share a board with someone", "sharing"),
+        ("export all boards to a file", "export"),
+        ("choose how long boards are kept", "settings"),
+        ("schedule a task to run every morning", "schedule"),
+        ("sign in with a password", "account"),
+        ("keep a copy of a board for later", "backup"),
+    ]
+    cmap, model = CapabilityMap(store), Model()
+    model.script = [
+        {"jobs": [{"job": j, "area": a, "surfaces": [n]} for n, (j, a) in enumerate(worded, 1)]}
+    ]
+    await build(cmap, project, model)
+    assert len(cmap.entries("many")) == len(worded)
+    for unrelated in (
+        "play the video",
+        "print a receipt for the customer",
+        "translate the interface into all languages",
+        "ask a question",
+        "start a party",
+    ):
+        assert cmap.nearest("many", unrelated) == [], unrelated
+    # "board" is held by four of seven entries: alone it is a faint match at best.
+    assert all(near.score < 0.3 for near in cmap.nearest("many", "open a board"))
+    assert cmap.nearest("many", "run a scheduled task each morning")[0].entry.area == "schedule"
+    assert cmap.nearest("many", "Sign-in with passwords")[0].entry.area == "account"
+    assert cmap.nearest("many", "a backup copy")[0].entry.area == "backup"
+
+
+async def test_nearest_reads_scripts_without_spaces(store: FolioStore, project: Project) -> None:
+    tree = head(project)
+    cmap = CapabilityMap(store)
+    cmap.add("boards", "每天早上运行任务", "计划", ["README.md"], tree)
+    cmap.add("boards", "导出所有看板", "导出", ["README.md"], tree)
+    assert [n.entry.job for n in cmap.nearest("boards", "安排任务每天运行")] == ["每天早上运行任务"]
 
 
 # ------------------------------------------------------------ the loop and the page
@@ -462,3 +524,348 @@ def test_the_collected_surfaces_of_the_fixture(project: Project) -> None:
         ("doc", "Boards"),
         ("doc", "Share a board"),
     ]
+
+
+# ------------------------------------------------------------ evidence over time
+
+
+def answer_into(entry_id: str, *needles: str, job: str = "") -> Any:
+    def answer(data: dict[str, Any]) -> dict[str, Any]:
+        return {"jobs": [{"job": job, "into": entry_id, "surfaces": numbers(data, *needles)}]}
+
+    return answer
+
+
+async def test_a_stale_entry_is_current_again_only_with_evidence_that_is_there(
+    store: FolioStore, tmp_path: Path
+) -> None:
+    """An entry whose evidence is gone and full to the limit gets a new route from a
+    round: the route is kept, what is gone makes room for it, and the entry is current
+    because something of it is there, not because a round touched it."""
+    folder = tmp_path / "guide"
+    headings = "".join(f"## Heading {n}\n" for n in range(30))
+    rev = commit(folder, {"docs/a.md": headings})
+    project = Project(key="guide", folder=str(folder), name="guide")
+    cmap = CapabilityMap(store)
+    full = [
+        {"kind": "doc", "path": "docs/a.md", "text": f"Heading {n}"}
+        for n in range(capabilities.EVIDENCE_LIMIT + 6)
+    ]
+    entry = cmap.add("guide", "read the guide", "docs", full, Tree(folder, rev), by_person=False)
+    assert len(entry.evidence) == capabilities.EVIDENCE_LIMIT
+
+    git(folder, "rm", "-q", "docs/a.md")
+    commit(folder, {"main.go": 'mux.HandleFunc("GET /guide", g)\n'})
+    model = Model()
+    model.script = [answer_into(entry.id, "/guide")]
+    await cmap.step(project, model)
+    assert len(model.asked) == 1  # the survey made the entry stale before the round
+    kept = cmap.get(entry.id)
+    assert kept and kept.state == "current"
+    assert len(kept.evidence) == capabilities.EVIDENCE_LIMIT
+    assert kept.evidence[0]["text"] == "GET /guide" and not kept.evidence[0].get("gone")
+    assert all(item.get("gone") for item in kept.evidence[1:])
+    true_to_the_tree(cmap, project)
+
+    # The person merges in an entry whose evidence is there: it comes before what is gone.
+    other = cmap.add("guide", "open the guide", "docs", ["main.go"], head(project))
+    merged = cmap.merge(entry.id, [other.id])
+    assert [i["path"] for i in merged.evidence[:2]] == ["main.go", "main.go"]
+    assert len(merged.evidence) == capabilities.EVIDENCE_LIMIT
+    true_to_the_tree(cmap, project)
+
+
+async def test_a_job_worded_again_joins_its_entry(store: FolioStore, project: Project) -> None:
+    """A round that words a job exactly as an entry is worded, without naming it, adds
+    evidence to that entry instead of a second one, and a stale entry so joined is
+    current again."""
+    cmap, model = await built(store, project)
+    export = next(e for e in cmap.entries("boards") if e.area == "export")
+    folder = Path(project.folder)
+    git(folder, "rm", "-q", "cmd/server/export.go")
+    commit(
+        folder,
+        {"cmd/server/zip.go": 'package main\nfunc init() { mux.HandleFunc("GET /zip", z) }\n'},
+    )
+    model.script = [by_jobs(("Export all boards to a file.", "export", ("/zip",)))]
+    await build(cmap, project, model)
+    assert len(model.asked) == 2
+    assert list(jobs(cmap)).count("export all boards to a file") == 1
+    assert len(cmap.entries("boards")) == 4
+    joined = cmap.get(export.id)
+    assert joined and joined.state == "current"
+    assert {(i["text"], bool(i.get("gone"))) for i in joined.evidence} == {
+        ("GET /export", True),
+        ("GET /zip", False),
+    }
+    true_to_the_tree(cmap, project)
+
+
+async def test_a_wording_the_person_replaced_still_means_their_entry(
+    store: FolioStore, project: Project
+) -> None:
+    cmap, model = await built(store, project)
+    boards = next(e for e in cmap.entries("boards") if e.area == "boards")
+    cmap.correct(boards.id, job="look through all boards")
+    archive = 'package main\nfunc init() { mux.HandleFunc("GET /archive", a) }\n'
+    commit(Path(project.folder), {"cmd/server/archive.go": archive})
+    # The model words the new surface the way it worded the job before the correction.
+    model.script = [by_jobs(("see every board of the team", "boards", ("/archive",)))]
+    await build(cmap, project, model)
+    assert len(model.asked) == 2
+    assert "see every board of the team" not in jobs(cmap) and len(jobs(cmap)) == 4
+    kept = cmap.get(boards.id)
+    assert kept and kept.job == "look through all boards" and kept.edited
+    assert "GET /archive" in {item["text"] for item in kept.evidence}
+    assert kept.aliases == ["see every board of the team"]
+    # Worded back the way it was, the old wording is no longer an earlier one.
+    assert cmap.correct(boards.id, job="See every board of the team").aliases == [
+        "look through all boards"
+    ]
+
+
+async def test_a_round_brings_nothing_back_through_a_merged_or_removed_entry(
+    store: FolioStore, project: Project
+) -> None:
+    cmap, model = await built(store, project)
+    entries = {entry.area: entry for entry in cmap.entries("boards")}
+    cmap.merge(entries["boards"].id, [entries["export"].id])
+    cmap.remove(entries["settings"].id)
+    commit(
+        Path(project.folder),
+        {
+            "cmd/server/more.go": (
+                'package main\nfunc init() {\n\tmux.HandleFunc("GET /csv", c)\n'
+                '\tmux.HandleFunc("GET /keep", k)\n}\n'
+            )
+        },
+    )
+    model.script = [
+        lambda data: {
+            "jobs": [
+                # worded as the merged entry: its evidence goes to the entry it was merged into
+                {"job": "export all boards to a file", "surfaces": numbers(data, "/csv")},
+                # named by the id of the removed entry: the person took that job back
+                {
+                    "job": "decide how long a board stays",
+                    "into": entries["settings"].id,
+                    "surfaces": numbers(data, "/keep"),
+                },
+            ]
+        }
+    ]
+    await build(cmap, project, model)
+    assert len(model.asked) == 2 and len(cmap.entries("boards")) == 2
+    kept = cmap.get(entries["boards"].id)
+    assert kept and "GET /csv" in {item["text"] for item in kept.evidence}
+    assert "GET /keep" not in {i["text"] for e in cmap.entries("boards") for i in e.evidence}
+    removed = cmap.get(entries["settings"].id)
+    assert removed and removed.state == "removed"
+
+
+async def test_an_edit_made_while_the_model_thinks_stands(
+    store: FolioStore, project: Project
+) -> None:
+    cmap, model = await built(store, project)
+    entries = {entry.area: entry for entry in cmap.entries("boards")}
+    commit(
+        Path(project.folder),
+        {
+            "cmd/server/more.go": (
+                'package main\nfunc init() {\n\tmux.HandleFunc("GET /boards/archive", a)\n'
+                '\tmux.HandleFunc("GET /export/csv", c)\n}\n'
+            )
+        },
+    )
+
+    def meanwhile(data: dict[str, Any]) -> dict[str, Any]:
+        # the person edits while the model is thinking
+        cmap.remove(entries["export"].id)
+        cmap.correct(entries["boards"].id, job="look through all boards", area="overview")
+        return {
+            "jobs": [
+                {"job": "export", "into": entries["export"].id, "surfaces": numbers(data, "csv")},
+                {"job": "see", "into": entries["boards"].id, "surfaces": numbers(data, "archive")},
+            ]
+        }
+
+    model.script = [meanwhile]
+    await build(cmap, project, model)
+    assert len(model.asked) == 2 and len(cmap.entries("boards")) == 3
+    removed = cmap.get(entries["export"].id)
+    assert removed and removed.state == "removed" and removed.edited
+    corrected = cmap.get(entries["boards"].id)
+    assert corrected and corrected.state == "current" and corrected.edited
+    assert (corrected.job, corrected.area) == ("look through all boards", "overview")
+    assert "GET /boards/archive" in {item["text"] for item in corrected.evidence}
+    true_to_the_tree(cmap, project)
+
+
+async def test_an_edit_made_while_a_revision_is_checked_stands(
+    store: FolioStore, project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cmap, model = await built(store, project)
+    share = next(e for e in cmap.entries("boards") if e.area == "sharing")
+    reading = CapabilityMap._verdicts
+
+    def verdicts(entries: list[Any], tree: Tree) -> dict[str, tuple[bool, str]]:
+        found = reading(entries, tree)
+        cmap.correct(share.id, job="give a colleague a board", area="people")
+        return found
+
+    monkeypatch.setattr(CapabilityMap, "_verdicts", staticmethod(verdicts))
+    commit(Path(project.folder), {"NOTES.txt": "unrelated\n"})
+    await build(cmap, project, model)
+    kept = cmap.get(share.id)
+    assert kept and (kept.job, kept.area, kept.edited) == (
+        "give a colleague a board",
+        "people",
+        True,
+    )
+    assert kept.state == "current" and kept.revision == head(project).rev
+
+
+async def test_an_unchanged_file_past_what_a_collector_reads_stays_current(
+    store: FolioStore, tmp_path: Path
+) -> None:
+    """A monorepo has more manifests than a collector reads; a new one pushes an old one
+    past the cap. That file did not change, so its entry is still current; a change to
+    it is read on its own, and only what it no longer declares is gone."""
+    folder = tmp_path / "mono"
+    count = reachable.FILES_READ
+    commit(
+        folder,
+        {
+            f"packages/p{n:02d}/package.json": json.dumps({"scripts": {f"build-p{n:02d}": "x"}})
+            for n in range(count)
+        },
+    )
+    project = Project(key="mono", folder=str(folder), name="mono")
+    last = f"packages/p{count - 1:02d}/package.json"
+    script = f"npm run build-p{count - 1:02d}"
+    cmap = CapabilityMap(store)
+    model = Model()
+    model.script = [by_jobs(("build the last package", "build", (script,)))]
+    await build(cmap, project, model)
+    (entry,) = cmap.entries("mono")
+    assert [(i["path"], i["text"]) for i in entry.evidence] == [(last, script)]
+
+    commit(folder, {"packages/a0/package.json": json.dumps({"scripts": {"x": "y"}})})
+    assert script not in {s.text for s in reachable.collect(head(project))}  # past the cap
+    await build(cmap, project, model)
+    assert jobs_of(cmap, "mono") == {"build the last package": "current"}
+
+    # The file changes and still declares the script: read on its own, it is there.
+    commit(folder, {last: json.dumps({"scripts": {"lint": "x", f"build-p{count - 1:02d}": "y"}})})
+    await build(cmap, project, model)
+    assert jobs_of(cmap, "mono") == {"build the last package": "current"}
+    true_to_the_tree(cmap, project)
+
+    # The script is gone from the file: now the entry is stale.
+    commit(folder, {last: json.dumps({"scripts": {"lint": "x"}})})
+    await build(cmap, project, model)
+    assert jobs_of(cmap, "mono") == {"build the last package": "stale"}
+
+
+def jobs_of(cmap: CapabilityMap, key: str) -> dict[str, str]:
+    return {entry.job: entry.state for entry in cmap.entries(key)}
+
+
+def test_a_route_the_file_does_not_declare_is_refused(store: FolioStore, project: Project) -> None:
+    cmap, tree = CapabilityMap(store), head(project)
+    with pytest.raises(
+        Refused, match="not declared at revision .*'GET /import' in cmd/server/main.go"
+    ):
+        cmap.add(
+            "boards",
+            "import boards",
+            "import",
+            [{"kind": "route", "path": "cmd/server/main.go", "text": "GET /import"}],
+            tree,
+        )
+    kept = cmap.add(
+        "boards",
+        "see every board",
+        "boards",
+        [{"kind": "route", "path": "cmd/server/main.go", "text": "GET /boards"}],
+        tree,
+    )
+    assert kept.state == "current" and kept.evidence[0]["oid"] == tree.oid("cmd/server/main.go")
+
+
+# ------------------------------------------------------------ when git or a file fails
+
+
+def failing_grep(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = gitcmd.git
+
+    def git_call(args: list[str], cwd: Any, **kwargs: Any) -> gitcmd.Result:
+        if "grep" in args:
+            return gitcmd.Result(124, "", "git did not finish within 60 s")
+        return real(args, cwd, **kwargs)
+
+    monkeypatch.setattr(gitcmd, "git", git_call)
+
+
+async def test_a_git_failure_changes_nothing_and_is_tried_again(
+    store: FolioStore, project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cmap, model = await built(store, project)
+    first = cmap.status("boards")
+    commit(Path(project.folder), {"NOTES.txt": "unrelated\n"})
+
+    failing_grep(monkeypatch)
+    assert await cmap.step(project, model) is False
+    assert set(jobs(cmap).values()) == {"current"} and cmap.status("boards") == first
+    resting = int(store.meta("capabilities.rest.boards"))
+    assert resting > capabilities.now_ms()
+    monkeypatch.undo()
+
+    # git works again; the map rests until its time is up, then surveys the revision.
+    assert await cmap.step(project, model) is False and cmap.status("boards") == first
+    monkeypatch.setattr(capabilities, "now_ms", lambda: resting + 1)
+    await build(cmap, project, model)
+    assert set(jobs(cmap).values()) == {"current"} and len(model.asked) == 1
+    assert cmap.status("boards") == {"revision": head(project).rev, "sorted": 7, "of": 7}
+    again = CapabilityMap(store)  # a restart reads the same
+    assert {e.job: e.state for e in again.entries("boards")} == jobs(cmap)
+    true_to_the_tree(cmap, project)
+
+
+async def test_a_failing_map_never_holds_up_research_or_the_charter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = make_world(tmp_path, monkeypatch)
+    folder = tmp_path / "work" / "boards"
+    commit(folder, {**GO_SERVICE, "web/package.json": "[" * 200_000 + "]" * 200_000})
+    key = world.add(folder, threads=4)
+    await world.folio.sync()
+    await world.folio.confirm()
+    project = world.store.project(key)
+    assert project
+    done: list[str] = []
+    surveys: list[str] = []
+    survey = world.folio._capabilities.survey
+
+    def broken(project: Project, rev: str) -> Any:
+        surveys.append(rev)
+        survey(project, rev)  # a hostile manifest is read without an error ...
+        raise RuntimeError("a bug in the map")  # ... and a bug in the map is contained
+
+    async def research_step(*args: Any, **kwargs: Any) -> None:
+        done.append("research")
+
+    async def charter_step(*args: Any, **kwargs: Any) -> bool:
+        done.append("charter")
+        return False
+
+    monkeypatch.setattr(world.folio._capabilities, "survey", broken)
+    monkeypatch.setattr(world.folio._research, "ask", Model())
+    monkeypatch.setattr(world.folio._research, "step", research_step)
+    monkeypatch.setattr(loop.charter, "step", charter_step)
+    await world.folio._research_step(project)
+    assert done == ["research", "charter"] and len(surveys) == 1
+    assert world.store.meta(f"research.failures.{key}") == "0"
+    await world.folio._research_step(project)
+    assert done == ["research", "charter"] * 2 and len(surveys) == 1  # the map rests
+    await world.folio.close()

@@ -13,7 +13,9 @@ language no pattern knows yields a shorter list, never an error.
 
 Only the committed tree is read, through ``git ls-tree`` and ``git grep`` at a
 fixed revision: never the person's working tree, and no file is read whole
-unless it is a README or a manifest.
+unless it is a README or a manifest. When git cannot read the tree (a timeout,
+a missing object, no git at all) :class:`Unreadable` is raised: an empty answer
+always means "nothing there", never "could not look".
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import re
 import tomllib
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
@@ -83,38 +86,86 @@ def product_path(path: str) -> bool:
     return not (set(parts[:-1]) & _SKIPPED_DIRS) and not _TEST_FILE.search(parts[-1])
 
 
+class Unreadable(RuntimeError):
+    """git could not read the tree at the revision: nothing may be concluded from it,
+    least of all that a file or a declaration is gone."""
+
+
 class Tree:
     """The committed tree of ``folder`` at ``rev``: its paths and its lines."""
 
     def __init__(self, folder: str | Path, rev: str) -> None:
         self.folder = str(folder)
         self.rev = rev if _SHA.fullmatch(rev) else ""
+        #: Every entry of the tree, tests and all: path -> (object type, object id).
+        self._listing: dict[str, tuple[str, str]] | None = None
         self._paths: list[str] | None = None
-        self._known: frozenset[str] = frozenset()
+        #: A view on some files only (:meth:`within`); ``None`` is the whole tree.
+        self._scope: frozenset[str] | None = None
+
+    def load(self) -> Tree:
+        """List the tree now (one ``git ls-tree``), so later questions cost no git call."""
+        self._list()
+        return self
+
+    def _list(self) -> dict[str, tuple[str, str]]:
+        if self._listing is None:
+            listing: dict[str, tuple[str, str]] = {}
+            if self.rev:
+                result = gitcmd.git(["ls-tree", "-r", "-z", self.rev], self.folder)
+                if not result.ok:
+                    raise Unreadable(f"git ls-tree {self.rev[:12]}: {result.tail(300)}")
+                for row in result.out.split("\0"):
+                    meta, tab, path = row.partition("\t")
+                    parts = meta.split()
+                    if tab and path and len(parts) == 3:
+                        listing[path] = (parts[1], parts[2])
+            self._listing = listing
+        return self._listing
 
     @property
     def paths(self) -> list[str]:
-        """Every product file of the tree, sorted."""
+        """Every product file of the tree (of the view), sorted."""
         if self._paths is None:
-            listed: list[str] = []
-            if self.rev:
-                result = gitcmd.git(["ls-tree", "-r", "--name-only", "-z", self.rev], self.folder)
-                listed = [p for p in result.out.split("\0") if p] if result.ok else []
-            self._known = frozenset(listed)
-            self._paths = sorted(p for p in listed if product_path(p))
+            scope = self._scope
+            self._paths = sorted(
+                path
+                for path, (kind, _) in self._list().items()
+                if kind == "blob" and product_path(path) and (scope is None or path in scope)
+            )
         return self._paths
 
     def has(self, path: str) -> bool:
         """Whether ``path`` is a file of this revision (tests and all)."""
-        _ = self.paths
-        return path in self._known
+        return path in self._list()
+
+    def oid(self, path: str) -> str:
+        """The object id of ``path`` at this revision, ``""`` when it is not there. Equal
+        ids mean equal bytes: what a file declared, it still declares."""
+        return self._list().get(path, ("", ""))[1]
+
+    def within(self, paths: Iterable[str]) -> Tree:
+        """The same revision, seen through ``paths`` only: every collector run on the view
+        reads those files and no others, and no cap of the whole tree applies."""
+        view = Tree(self.folder, self.rev)
+        view._listing = self._list()
+        view._scope = frozenset(paths)
+        return view
 
     def grep(
         self, pattern: str, specs: Sequence[str], *, literal: bool = False
     ) -> list[tuple[str, int, str]]:
         """``(path, line number, line)`` for the lines that match the POSIX extended
         ``pattern`` in the files ``specs`` names: git path patterns, or exact paths
-        when ``literal``."""
+        when ``literal``. :class:`Unreadable` when git failed."""
+        if self._scope is not None:
+            # git's path patterns match ``/`` with ``*``, as fnmatch does.
+            specs = [
+                path
+                for path in sorted(self._scope)
+                if (path in specs if literal else any(fnmatchcase(path, s) for s in specs))
+            ]
+            literal = True
         if not self.rev or not specs:
             return []
         prefix = ["--literal-pathspecs"] if literal else []
@@ -122,8 +173,10 @@ class Tree:
             [*prefix, "grep", "-n", "-I", "-z", "-E", "-e", pattern, self.rev, "--", *specs],
             self.folder,
         )
-        if not result.ok:  # no match, or a pattern this git cannot read: nothing found
+        if result.code == 1 and not result.out:  # git grep's "no line matched"
             return []
+        if not result.ok:
+            raise Unreadable(f"git grep at {self.rev[:12]}: {result.tail(300)}")
         found: list[tuple[str, int, str]] = []
         for row in result.out.splitlines():
             name, _, rest = row.partition("\0")
@@ -234,7 +287,8 @@ def package_scripts(tree: Tree) -> list[Surface]:
     for path, text in sorted(tree.texts(_manifest_names(tree, "package.json")).items()):
         try:
             data = json.loads(text)
-        except ValueError:  # a manifest that does not parse declares no script we can name
+        # A hostile manifest, nested deeper than Python reads, stops nothing.
+        except (ValueError, RecursionError):  # unparsable or too deep: no script to name
             continue
         scripts = data.get("scripts") if isinstance(data, dict) else None
         found += [Surface("command", path, _clip(f"npm run {n}")) for n in _script_names(scripts)]
@@ -247,7 +301,8 @@ def python_scripts(tree: Tree) -> list[Surface]:
     for path, text in sorted(tree.texts(_manifest_names(tree, "pyproject.toml")).items()):
         try:
             data = tomllib.loads(text)
-        except ValueError:  # a manifest that does not parse declares no script we can name
+        # A hostile manifest, nested deeper than Python reads, stops nothing.
+        except (ValueError, RecursionError):  # unparsable or too deep: no script to name
             continue
         project = data.get("project")
         tool = data.get("tool")
@@ -519,6 +574,17 @@ def collect(tree: Tree) -> list[Surface]:
         for surface in collector(tree):
             seen.setdefault(surface.key, surface)
     return list(seen.values())
+
+
+def declared_in(tree: Tree, paths: Iterable[str]) -> frozenset[str]:
+    """The keys of every surface the collectors find in ``paths``, however many of their
+    kind the whole tree has: what checking evidence again reads. A file the whole tree
+    would leave past :data:`FILES_READ` is read here all the same, a few at a time."""
+    wanted = sorted({path for path in paths if tree.has(path)})
+    keys: set[str] = set()
+    for start in range(0, len(wanted), FILES_READ):
+        keys.update(s.key for s in collect(tree.within(wanted[start : start + FILES_READ])))
+    return frozenset(keys)
 
 
 def shortlist(surfaces: Iterable[Surface]) -> list[Surface]:

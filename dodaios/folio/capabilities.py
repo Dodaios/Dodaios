@@ -15,17 +15,20 @@ Built in steps, so that no call reads a whole repository:
    asks (``investigate.answer``): a subscription or a local model, never a
    per-token key, and it yields to the person's own sessions.
 3. Python keeps only what cites surfaces of that round, and refuses an entry
-   whose evidence path is not a file of the revision.
+   whose evidence is not in the revision: a path that is not a file of it, or a
+   route, command, setting or heading its file does not declare.
 
 Each surface is put to a model once. At a new revision the evidence of every
 entry is checked again in Python: an entry none of whose evidence is left is
 marked ``stale`` (and becomes ``current`` again when its evidence returns or a
 later round attaches new evidence to it); only surfaces that are new cost a
-model call.
+model call. When git cannot read the tree, nothing is concluded from it.
 
 What the person changes wins over a rebuild: a corrected wording is never
-rewritten, and a removed or merged entry stays as a tombstone, so that the
-surfaces behind it are not grouped into the same job again.
+rewritten, and the wording it replaced still points at the entry; a removed or
+merged entry stays as a tombstone, so that the surfaces behind it are not
+grouped into the same job again. A round reads the map again after the model
+answered, so an edit made while it waited is not undone.
 
 The tables live in ``folio.db`` and belong to this module (the store only
 lends its connection): ``capabilities`` with one row per entry, and
@@ -37,12 +40,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sqlite3
+import math
+import re
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
 from loguru import logger
+
+from dodaios.core.trigger_context import CapacityDeferred
 
 from . import investigate as inv
 from . import reachable
@@ -61,10 +67,21 @@ KNOWN_SHOWN: Final[int] = 60
 #: Unreadable answers after which a batch of surfaces is left out, so that one
 #: batch a model cannot answer does not hold up the rest of the map for ever.
 ROUND_TRIES: Final[int] = 3
-#: Evidence items one entry keeps: enough to check, short enough to read.
+#: Evidence items one entry keeps: enough to check, short enough to read. What is
+#: there comes before what is gone, so the cap drops what is gone first.
 EVIDENCE_LIMIT: Final[int] = 24
+#: Earlier wordings of an entry the person corrected that still point at it.
+WORDINGS_KEPT: Final[int] = 8
 #: Entries :func:`nearest` returns unless asked otherwise.
 NEAREST: Final[int] = 5
+#: The least similarity :func:`nearest` reports. Two texts that share only words
+#: most entries of the map have stay below it; one shared word that few entries
+#: have, between two short jobs, is well above it (about 0.3).
+NEAREST_FLOOR: Final[float] = 0.15
+#: How long the map of a project rests after its step failed (git could not read
+#: the tree, a hostile file, a model call that broke): research keeps every pass
+#: meanwhile, and a git call that times out costs at most one try an hour.
+FAILED_WAIT_MS: Final[int] = 3_600_000
 JOB_LIMIT: Final[int] = 160
 AREA_LIMIT: Final[int] = 40
 
@@ -86,7 +103,8 @@ CREATE TABLE IF NOT EXISTS capabilities (
     edited      INTEGER NOT NULL DEFAULT 0,
     merged_into TEXT NOT NULL DEFAULT '',
     created_ms  INTEGER NOT NULL,
-    updated_ms  INTEGER NOT NULL
+    updated_ms  INTEGER NOT NULL,
+    aliases     TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS capabilities_project ON capabilities(project, state);
 CREATE TABLE IF NOT EXISTS capability_surfaces (
@@ -95,12 +113,9 @@ CREATE TABLE IF NOT EXISTS capability_surfaces (
     PRIMARY KEY (project, surface)
 );
 """
-_FTS: Final[str] = (
-    "CREATE VIRTUAL TABLE IF NOT EXISTS capabilities_fts"
-    " USING fts5(job, area, project UNINDEXED, tokenize = 'porter unicode61')"
-)
 _COLS: Final[str] = (
-    "id, project, job, area, evidence, revision, state, edited, merged_into, created_ms, updated_ms"
+    "id, project, job, area, evidence, revision, state, edited, merged_into, created_ms,"
+    " updated_ms, aliases"
 )
 
 GROUP: Final[str] = """Group the reachable surfaces of a product into jobs a user can get done
@@ -128,7 +143,8 @@ class Entry:
     project: str
     job: str
     area: str = ""
-    #: ``{"kind", "path", "text"}`` each, with ``"gone": True`` once it left the tree.
+    #: ``{"kind", "path", "text", "oid"}`` each, with ``"gone": True`` once it left the
+    #: tree; ``oid`` is the file's object id when it was last seen to hold the item.
     evidence: list[dict[str, Any]] = field(default_factory=list)
     #: The last revision at which evidence of this entry was seen to exist.
     revision: str = ""
@@ -138,6 +154,8 @@ class Entry:
     merged_into: str = ""
     created_ms: int = 0
     updated_ms: int = 0
+    #: Wordings the person replaced: a round that words the job so again means this entry.
+    aliases: list[str] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -160,8 +178,24 @@ class Entry:
         }
 
 
+@dataclass(frozen=True)
+class Near:
+    """An entry :func:`nearest` found, with how close it is."""
+
+    entry: Entry
+    #: 0 to 1: the weight of the words both texts hold over the mean weight of the words
+    #: of each, a word weighing more the fewer entries of the map hold it.
+    score: float
+
+
 def _item_key(item: dict[str, Any]) -> str:
     return f"{item.get('kind', 'file')}|{item.get('path', '')}|{item.get('text', '')}"
+
+
+def _claims(item: dict[str, Any]) -> bool:
+    """Whether an evidence item says more than "this file exists": a route, a command,
+    a setting or a heading that its file must declare."""
+    return item.get("kind", "file") != "file" and bool(item.get("text"))
 
 
 def _items(evidence: Iterable[Any]) -> list[dict[str, Any]]:
@@ -183,18 +217,110 @@ def _items(evidence: Iterable[Any]) -> list[dict[str, Any]]:
     return list(kept.values())
 
 
+def _ordered(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Evidence as an entry keeps it: each item once (the first of equal ones), what is
+    there before what is gone, at most :data:`EVIDENCE_LIMIT`. So the cap only ever
+    drops what is gone, or else the last of what is there."""
+    kept: dict[str, dict[str, Any]] = {}
+    for item in items:
+        kept.setdefault(_item_key(item), item)
+    there = [item for item in kept.values() if not item.get("gone")]
+    gone = [item for item in kept.values() if item.get("gone")]
+    return [*there, *gone][:EVIDENCE_LIMIT]
+
+
+def _state(evidence: list[dict[str, Any]]) -> str:
+    """``current`` while any evidence is there, else ``stale``."""
+    return "current" if any(not item.get("gone") for item in evidence) else "stale"
+
+
 def _same_words(text: str) -> str:
     return " ".join(_terms(text))
 
 
-def _stem(term: str) -> str:
-    """A word without its plural ending, for the count of shared words without FTS5
-    (whose own stemmer does more)."""
-    return term[:-1] if len(term) > 3 and term.endswith("s") else term
+def _reworded(earlier: list[str], old: str, new: str) -> list[str]:
+    """The wordings that still point at an entry after the person replaced ``old`` by
+    ``new``: ``old`` joins them, ``new`` leaves them, the newest :data:`WORDINGS_KEPT`."""
+    gone = {_same_words(new), ""}
+    kept = [w for w in [*earlier, old] if _same_words(w) not in gone]
+    unique = list({_same_words(w): w for w in kept}.values())
+    return unique[-WORDINGS_KEPT:]
 
 
 def _clean(text: str, limit: int) -> str:
     return " ".join(text.split())[:limit]
+
+
+# ------------------------------------------------------------------ words for nearest
+
+#: Words that carry no job: articles, pronouns, prepositions, auxiliaries,
+#: quantifiers, in the languages the app speaks with spaces between words
+#: (input vocabulary). Only words of three letters or more matter: shorter ones
+#: are never counted.
+_FUNCTION_WORDS: Final[frozenset[str]] = frozenset(
+    (
+        "about above after again all also and any are because been before being below"
+        " between both but can could did does doing down during each every few for from"
+        " further get gets got had has have having her here hers him his how into its"
+        " itself just let lets more most not now off once one ones only other our ours out"
+        " over own same she should some such than that the their theirs them then there"
+        " these they this those through too under until upon very via was were what when"
+        " where which while who whom why will with would you your yours"
+    ).split()
+    + (  # i18n-allow: input vocabulary
+        "alle allem allen aller alles als auch auf aus bei bin bis bist das dass dem den"
+        " der des die dir doch durch ein eine einem einen einer eines für hat hatte habe"
+        " haben ihm ihn ihr ihre im ist jede jedem jeden jeder jedes kann können man mit"
+        " nach nicht noch nur oder sein seine sich sie sind über um und uns unter vom von"
+        " vor war was wenn wer wie wir wird werden zum zur"
+    ).split()
+    + (  # i18n-allow: input vocabulary
+        "algo con cada como cual cuando del donde el ella ellos esa ese eso esta este esto"
+        " está están las les los más mis muy nos para pero por que qué sin sobre son sus"
+        " toda todas todo todos una unas uno unos"
+    ).split()
+    + (  # i18n-allow: input vocabulary
+        "aos com como das dos ela ele eles essa esse isso esta este está estão lhe mais"
+        " mas meu minha nas não onde para pela pelo por que quando seu seus sua suas são"
+        " sem sobre toda todas todo todos uma umas uns"
+    ).split()
+)
+#: Scripts written without spaces between words: read as pairs of characters.
+_UNSPACED = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]+")
+_RUN = re.compile(r"[^\W_]+")
+
+
+def _stem(word: str) -> str:
+    """A word without the endings English adds most, the plural first: ``shares``,
+    ``sharing`` and ``shared`` all read ``shar``, ``mornings`` and ``morning`` read
+    ``morn``. Light on purpose: no dictionary, and a stem is always the start of the
+    word. ``status``, ``class`` and ``analysis`` keep their ``s``."""
+    if not word.endswith(("ss", "us", "is")):
+        for suffix in ("es", "s"):
+            if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+                word = word[: -len(suffix)]
+                break
+    for suffix in ("ing", "ed"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            word = word[: -len(suffix)]
+            break
+    return word[:-1] if len(word) > 3 and word.endswith("e") else word
+
+
+def _words(text: str) -> frozenset[str]:
+    """The words of ``text`` that can name a job, stemmed: no function word, nothing
+    shorter than three letters, no bare number; unspaced scripts as character pairs."""
+    found: set[str] = set()
+    for run in _RUN.findall(text.lower()):
+        for piece in _UNSPACED.split(run):
+            if len(piece) >= 3 and piece not in _FUNCTION_WORDS and not piece.isdigit():
+                found.add(_stem(piece))
+        for chars in _UNSPACED.findall(run):
+            found.update(chars[i : i + 2] for i in range(max(1, len(chars) - 1)))
+    return frozenset(found)
+
+
+# ------------------------------------------------------------------ the map
 
 
 class CapabilityMap:
@@ -203,15 +329,15 @@ class CapabilityMap:
     def __init__(self, store: FolioStore) -> None:
         self.store = store
         self._conn, self._lock = store.database()
-        #: project key -> (revision, tree, the surfaces put to a model, every surface key)
-        self._surveyed: dict[str, tuple[str, Tree, list[Surface], frozenset[str]]] = {}
+        #: project key -> (revision, tree, the surfaces put to a model)
+        self._surveyed: dict[str, tuple[str, Tree, list[Surface]]] = {}
         with self._lock:
             self._conn.executescript(_SCHEMA)
-            try:
-                self._conn.execute(_FTS)
-                self._fts = True
-            except sqlite3.OperationalError:  # this SQLite has no FTS5: words are matched here
-                self._fts = False
+            columns = {row[1] for row in self._conn.execute("PRAGMA table_info(capabilities)")}
+            if "aliases" not in columns:  # a map written before replaced wordings were kept
+                self._conn.execute(
+                    "ALTER TABLE capabilities ADD COLUMN aliases TEXT NOT NULL DEFAULT '[]'"
+                )
             self._conn.commit()
 
     # ------------------------------------------------------------ reading
@@ -230,6 +356,7 @@ class CapabilityMap:
             merged_into=str(row[8]),
             created_ms=int(row[9]),
             updated_ms=int(row[10]),
+            aliases=[str(x) for x in _loads(row[11], []) if isinstance(x, str)],
         )
 
     def entries(self, project: str, *, states: tuple[str, ...] = LISTED) -> list[Entry]:
@@ -251,48 +378,58 @@ class CapabilityMap:
             ).fetchone()
         return self._entry(row) if row else None
 
-    def nearest(self, project: str, text: str, limit: int = NEAREST) -> list[Entry]:
-        """The entries of ``project`` closest to ``text`` by words, the closest first.
+    def nearest(self, project: str, text: str, limit: int = NEAREST) -> list[Near]:
+        """The entries of ``project`` closest to ``text`` by words, the closest first,
+        each with its score; none below :data:`NEAREST_FLOOR`, so an empty list means
+        that no entry shares a word that tells jobs apart.
 
-        Current and stale entries are both returned (``state`` tells them apart):
-        whether a vanished capability still counts is the caller's decision."""
-        terms = [w for w in _terms(text) if len(w) > 2][:16]
-        if not terms:
+        The score is a weighted Dice coefficient over the words of the job and its area
+        (:func:`_words`), a word weighing ``log(1 + (N - n + 0.5) / (n + 0.5))`` when
+        ``n`` of the project's ``N`` entries hold it: a word every entry has says little,
+        one that only this entry has says a lot. Scored in Python over the project's
+        list, so every SQLite build answers the same. Current and stale entries are
+        both returned (``state`` tells them apart): whether a vanished capability still
+        counts is the caller's decision."""
+        query = _words(text)
+        if not query or limit <= 0:
             return []
-        if self._fts:
-            query = " OR ".join(f'"{t}"' for t in terms)
-            columns = ", ".join(f"c.{name.strip()}" for name in _COLS.split(","))
-            try:
-                with self._lock:
-                    rows = self._conn.execute(
-                        f"SELECT {columns} FROM capabilities_fts JOIN capabilities c"  # noqa: S608 - fixed columns, bound values
-                        " ON c.n = capabilities_fts.rowid WHERE capabilities_fts MATCH ?"
-                        " AND c.project = ? ORDER BY bm25(capabilities_fts) LIMIT ?",
-                        (query, project, int(limit)),
-                    ).fetchall()
-                return [self._entry(row) for row in rows]
-            except sqlite3.OperationalError:  # an odd token broke the match query: count words
-                pass
-        scored = []
-        for entry in self.entries(project):
-            words = f"{entry.job} {entry.area}".lower()
-            hits = sum(1 for term in terms if _stem(term) in words)
-            if hits:
-                scored.append((-hits, -entry.updated_ms, entry.id, entry))
-        return [row[3] for row in sorted(scored, key=lambda row: row[:3])[: int(limit)]]
+        bags = [(entry, _words(f"{entry.job} {entry.area}")) for entry in self.entries(project)]
+        held: dict[str, int] = {}
+        for _, bag in bags:
+            for word in bag:
+                held[word] = held.get(word, 0) + 1
+        total = len(bags)
+
+        def weight(word: str) -> float:
+            n = held.get(word, 0)
+            return math.log(1 + (total - n + 0.5) / (n + 0.5))
+
+        asked = sum(weight(word) for word in query)
+        found: list[Near] = []
+        for entry, bag in bags:
+            shared = query & bag
+            if not shared:
+                continue
+            score = 2 * sum(weight(w) for w in shared) / (asked + sum(weight(w) for w in bag))
+            if score >= NEAREST_FLOOR:
+                found.append(Near(entry, round(score, 3)))
+        found.sort(key=lambda near: (-near.score, -near.entry.updated_ms, near.entry.id))
+        return found[: int(limit)]
 
     # ------------------------------------------------------------ writing
 
     def _save(self, entry: Entry, *, commit: bool = True) -> Entry:
+        """Write the whole row: only for a new entry and for what the person changes."""
         entry.updated_ms = now_ms()
         entry.created_ms = entry.created_ms or entry.updated_ms
         with self._lock:
             self._conn.execute(
-                f"INSERT INTO capabilities ({_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"  # noqa: S608 - fixed columns, bound values
+                f"INSERT INTO capabilities ({_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"  # noqa: S608 - fixed columns, bound values
                 " ON CONFLICT(id) DO UPDATE SET job = excluded.job, area = excluded.area,"
                 " evidence = excluded.evidence, revision = excluded.revision,"
                 " state = excluded.state, edited = excluded.edited,"
-                " merged_into = excluded.merged_into, updated_ms = excluded.updated_ms",
+                " merged_into = excluded.merged_into, updated_ms = excluded.updated_ms,"
+                " aliases = excluded.aliases",
                 (
                     entry.id,
                     entry.project,
@@ -305,35 +442,59 @@ class CapabilityMap:
                     entry.merged_into,
                     entry.created_ms,
                     entry.updated_ms,
+                    json.dumps(entry.aliases, ensure_ascii=False),
                 ),
             )
-            if self._fts:
-                row = self._conn.execute(
-                    "SELECT n FROM capabilities WHERE id = ?", (entry.id,)
-                ).fetchone()
-                self._conn.execute("DELETE FROM capabilities_fts WHERE rowid = ?", (row[0],))
-                if entry.state in LISTED:
-                    self._conn.execute(
-                        "INSERT INTO capabilities_fts (rowid, job, area, project)"
-                        " VALUES (?, ?, ?, ?)",
-                        (row[0], entry.job, entry.area, entry.project),
-                    )
             if commit:
                 self._conn.commit()
         return entry
 
+    def _evidence(self, entry: Entry, *, touch: bool = True) -> None:
+        """Write what a rebuild may change of a listed entry, and nothing else: its
+        evidence, its state and the revision. Never the wording, never a tombstone.
+        ``touch``: the entry changed, so it counts as updated now. The caller holds
+        the lock and commits."""
+        if touch:
+            entry.updated_ms = now_ms()
+        self._conn.execute(
+            "UPDATE capabilities SET evidence = ?, state = ?, revision = ?, updated_ms = ?"
+            " WHERE id = ? AND state IN ('current', 'stale')",
+            (
+                json.dumps(entry.evidence, ensure_ascii=False),
+                entry.state,
+                entry.revision,
+                entry.updated_ms,
+                entry.id,
+            ),
+        )
+
     @staticmethod
-    def checked(evidence: Iterable[Any], tree: Tree) -> list[dict[str, Any]]:
+    def checked(
+        evidence: Iterable[Any], tree: Tree, *, declared: frozenset[str] | None = None
+    ) -> list[dict[str, Any]]:
         """The evidence in its stored shape, or :class:`Refused`: an entry needs evidence,
-        and every path of it must be a file of the tree's revision."""
+        every path of it must be a file of the tree's revision, and every route, command,
+        setting or heading must be declared in its file there. ``declared`` are surface
+        keys already collected from this tree; without them the files are read."""
         items = _items(evidence)[:EVIDENCE_LIMIT]
         if not items:
             raise Refused("an entry needs evidence: a file, route, command or doc page")
+        rev = tree.rev[:12] or "unknown"
         missing = [item["path"] for item in items if not tree.has(item["path"])]
         if missing:
-            raise Refused(
-                f"no such file at revision {tree.rev[:12] or 'unknown'}: " + ", ".join(missing[:5])
-            )
+            raise Refused(f"no such file at revision {rev}: " + ", ".join(missing[:5]))
+        claims = [item for item in items if _claims(item)]
+        if claims:
+            if declared is None:
+                declared = reachable.declared_in(tree, {item["path"] for item in claims})
+            absent = [item for item in claims if _item_key(item) not in declared]
+            if absent:
+                raise Refused(
+                    f"not declared at revision {rev}: "
+                    + ", ".join(f"{i['kind']} {i['text']!r} in {i['path']}" for i in absent[:5])
+                )
+        for item in items:
+            item["oid"] = tree.oid(item["path"])
         return items
 
     def add(
@@ -376,94 +537,138 @@ class CapabilityMap:
         evidence: Iterable[Any] | None = None,
         tree: Tree | None = None,
     ) -> Entry:
-        """The person's correction. From now on a rebuild leaves the wording alone."""
-        entry = self._listed(entry_id)
-        if job is not None:
-            entry.job = _clean(job, JOB_LIMIT)
-            if not entry.job:
-                raise Refused("an entry needs a job: one sentence about what a user can get done")
-        if area is not None:
-            entry.area = _clean(area, AREA_LIMIT)
+        """The person's correction. From now on a rebuild leaves the wording alone, and a
+        round that words the job as it was worded before means this entry."""
+        fresh: list[dict[str, Any]] | None = None
         if evidence is not None:
             if tree is None:
                 raise Refused("evidence can only be checked against a revision")
-            entry.evidence = self.checked(evidence, tree)
-            entry.revision = tree.rev
-            entry.state = "current"
-        entry.edited = True
-        return self._save(entry)
+            fresh = self.checked(evidence, tree)  # reads git: before the lock is taken
+        with self._lock:
+            entry = self._listed(entry_id)
+            if job is not None:
+                worded = _clean(job, JOB_LIMIT)
+                if not worded:
+                    raise Refused(
+                        "an entry needs a job: one sentence about what a user can get done"
+                    )
+                entry.aliases = _reworded(entry.aliases, entry.job, worded)
+                entry.job = worded
+            if area is not None:
+                entry.area = _clean(area, AREA_LIMIT)
+            if fresh is not None and tree is not None:
+                entry.evidence = fresh
+                entry.revision = tree.rev
+                entry.state = _state(fresh)
+            entry.edited = True
+            return self._save(entry)
 
     def merge(self, keep_id: str, other_ids: Iterable[str]) -> Entry:
         """Fold ``other_ids`` into ``keep_id``: its wording stays, the evidence is joined."""
-        keep = self._listed(keep_id)
-        others = [self._listed(other) for other in dict.fromkeys(other_ids) if other != keep_id]
-        if any(other.project != keep.project for other in others):
-            raise Refused("entries of different projects cannot be merged")
-        joined = {_item_key(item): item for item in keep.evidence}
-        for other in others:
-            for item in other.evidence:
-                joined.setdefault(_item_key(item), item)
-            other.state = "merged"
-            other.merged_into = keep.id
-            other.edited = True
-            self._save(other, commit=False)
-        keep.evidence = list(joined.values())[:EVIDENCE_LIMIT]
-        if any(not item.get("gone") for item in keep.evidence):
-            keep.state = "current"
-        keep.edited = True
-        return self._save(keep)
+        with self._lock:
+            keep = self._listed(keep_id)
+            others = [self._listed(o) for o in dict.fromkeys(other_ids) if o != keep_id]
+            if any(other.project != keep.project for other in others):
+                raise Refused("entries of different projects cannot be merged")
+            for other in others:
+                other.state = "merged"
+                other.merged_into = keep.id
+                other.edited = True
+                self._save(other, commit=False)
+            keep.evidence = _ordered([*keep.evidence, *(i for o in others for i in o.evidence)])
+            keep.state = _state(keep.evidence)
+            keep.edited = True
+            return self._save(keep)
 
     def remove(self, entry_id: str) -> None:
         """Take an entry off the map. It stays as a tombstone a rebuild does not bring back."""
-        entry = self._listed(entry_id)
-        entry.state = "removed"
-        entry.edited = True
-        self._save(entry)
+        with self._lock:
+            entry = self._listed(entry_id)
+            entry.state = "removed"
+            entry.edited = True
+            self._save(entry)
 
     # ------------------------------------------------------------ a new revision
 
-    def recheck(self, project: str, tree: Tree, surfaces: frozenset[str]) -> int:
+    @staticmethod
+    def _verdicts(entries: list[Entry], tree: Tree) -> dict[str, tuple[bool, str]]:
+        """Item key -> (still there, the file's object id) at the tree's revision.
+
+        A path that is not a file of the revision is gone. A file is there while it is.
+        A route, command, setting or heading is there when its file is byte for byte the
+        one it was last seen in, or else when the collectors still find it in that file,
+        read on its own (:func:`reachable.declared_in`): whether the whole tree has more
+        such files than a collector reads does not matter. Reads git; raises
+        :class:`reachable.Unreadable` rather than guess."""
+        verdicts: dict[str, tuple[bool, str]] = {}
+        unsure: dict[str, str] = {}
+        for entry in entries:
+            for item in entry.evidence:
+                key, path = _item_key(item), str(item.get("path", ""))
+                if key in verdicts or key in unsure:
+                    continue
+                oid = tree.oid(path)
+                if not oid:
+                    verdicts[key] = (False, str(item.get("oid") or ""))
+                elif not _claims(item) or item.get("oid") == oid:
+                    verdicts[key] = (True, oid)
+                else:
+                    unsure[key] = path
+        if unsure:
+            found = reachable.declared_in(tree, unsure.values())
+            for key, path in unsure.items():
+                verdicts[key] = (key in found, tree.oid(path))
+        return verdicts
+
+    def recheck(self, project: str, tree: Tree) -> int:
         """Check every entry's evidence at the tree's revision; the number that went stale.
 
-        An evidence item is still there when its path is a file of the revision and,
-        for a declaration (a route, a command, a setting, a heading), the collectors
-        still find it in that file. An entry with nothing left is ``stale``; one whose
-        evidence is back is ``current`` again."""
+        An entry with nothing left is ``stale``; one whose evidence is back is
+        ``current`` again. The files are read first, without the lock; the entries are
+        then read again and written in one go, so what the person changed meanwhile
+        stays (an item they added since was checked when they added it)."""
+        verdicts = self._verdicts(self.entries(project), tree)
         went = 0
-        for entry in self.entries(project):
-            for item in entry.evidence:
-                declared = item.get("kind", "file") != "file" and item.get("text")
-                alive = tree.has(str(item.get("path", ""))) and (
-                    not declared or _item_key(item) in surfaces
-                )
-                if alive:
-                    item.pop("gone", None)
-                else:
-                    item["gone"] = True
-            left = any(not item.get("gone") for item in entry.evidence)
-            went += int(not left and entry.state == "current")
-            entry.state = "current" if left else "stale"
-            if left:
-                entry.revision = tree.rev
-            self._save(entry, commit=False)
         with self._lock:
+            for entry in self.entries(project):
+                before = (entry.state, [_item_key(i) for i in entry.evidence if i.get("gone")])
+                for item in entry.evidence:
+                    verdict = verdicts.get(_item_key(item))
+                    if verdict is None:
+                        continue
+                    there, oid = verdict
+                    if there:
+                        item.pop("gone", None)
+                    else:
+                        item["gone"] = True
+                    if oid:
+                        item["oid"] = oid
+                entry.evidence = _ordered(entry.evidence)
+                state = _state(entry.evidence)
+                went += int(state == "stale" and entry.state == "current")
+                entry.state = state
+                if state == "current":
+                    entry.revision = tree.rev
+                after = (entry.state, [_item_key(i) for i in entry.evidence if i.get("gone")])
+                self._evidence(entry, touch=after != before)
             self._conn.commit()
         return went
 
     def survey(self, project: Project, rev: str) -> tuple[Tree, list[Surface]]:
         """Collect the project's surfaces at ``rev`` (blocking; once per revision) and
-        check the map against them. Returns the tree and the surfaces put to a model."""
+        check the map against them. Returns the tree and the surfaces put to a model.
+
+        Raises :class:`reachable.Unreadable` when git could not read the tree: then
+        nothing is checked and nothing is noted, and the revision is surveyed again."""
         known = self._surveyed.get(project.key)
         if known and known[0] == rev:
             return known[1], known[2]
         tree = Tree(project.folder, rev)
-        found = reachable.collect(tree)
-        keys = frozenset(surface.key for surface in found)
-        offered = reachable.shortlist(found)
-        stale = self.recheck(project.key, tree, keys)
+        offered = reachable.shortlist(reachable.collect(tree))
+        stale = self.recheck(project.key, tree)
         if stale:
             logger.info("folio: {} capabilities of {} went stale", stale, project.name)
-        self._surveyed[project.key] = (rev, tree, offered, keys)
+        self._surveyed[project.key] = (rev, tree, offered)
         self._note(project.key, rev, offered)
         return tree, offered
 
@@ -477,12 +682,11 @@ class CapabilityMap:
         return [surface for surface in offered if surface.key not in seen]
 
     def _seen(self, project: str, batch: list[Surface]) -> None:
-        with self._lock:
-            self._conn.executemany(
-                "INSERT OR IGNORE INTO capability_surfaces (project, surface) VALUES (?, ?)",
-                [(project, surface.key) for surface in batch],
-            )
-            self._conn.commit()
+        """Mark the batch as put to a model. The caller holds the lock and commits."""
+        self._conn.executemany(
+            "INSERT OR IGNORE INTO capability_surfaces (project, surface) VALUES (?, ?)",
+            [(project, surface.key) for surface in batch],
+        )
 
     def _note(self, project: str, rev: str, offered: list[Surface]) -> None:
         done = len(offered) - len(self.pending(project, offered))
@@ -506,11 +710,35 @@ class CapabilityMap:
         """At most one model call for the map of ``project``. True when one was made.
 
         Every other pass is left to research, so a map that is still being built
-        never keeps a project's investigations waiting."""
+        never keeps a project's investigations waiting. A step that fails for any
+        reason but the person's need of the seat is logged, and the map of the
+        project rests for :data:`FAILED_WAIT_MS`: it never takes research's pass."""
         turn = f"capabilities.turn.{project.key}"
         if self.store.meta(turn) == "1":
             self.store.set_meta(turn, "")
             return False
+        resting = f"capabilities.rest.{project.key}"
+        if now_ms() < int(self.store.meta(resting, "0") or 0):
+            return False
+        try:
+            made = await self._step(project, ask)
+        except CapacityDeferred:  # the seat is the person's: the loop waits, as for research
+            raise
+        except Exception as exc:  # noqa: BLE001  # broad-except: one map must never hold up research
+            self.store.set_meta(resting, str(now_ms() + FAILED_WAIT_MS))
+            logger.warning(
+                "folio: the capability map of {} rests for {} min ({}: {})",
+                project.name,
+                FAILED_WAIT_MS // 60_000,
+                type(exc).__name__,
+                str(exc)[:300],
+            )
+            return False
+        if made:
+            self.store.set_meta(turn, "1")
+        return made
+
+    async def _step(self, project: Project, ask: Ask) -> bool:
         rev = await asyncio.to_thread(inv.revision, project)
         if not rev:
             return False
@@ -523,7 +751,6 @@ class CapabilityMap:
             return False
         await self.round(project.key, tree, waiting, ask)
         self._note(project.key, rev, offered)
-        self.store.set_meta(turn, "1")
         return True
 
     def _related(self, entries: list[Entry], batch: list[Surface]) -> list[Entry]:
@@ -539,19 +766,23 @@ class CapabilityMap:
         return sorted(entries, key=far)[:KNOWN_SHOWN]
 
     async def round(self, project: str, tree: Tree, waiting: list[Surface], ask: Ask) -> int:
-        """Group one batch of surfaces into jobs; the number of entries added or extended."""
+        """Group one batch of surfaces into jobs; the number of entries added or extended.
+
+        The model may take seconds or minutes. Whatever it answers is applied to the map
+        as it is when it answers, read again then, so an edit the person made meanwhile
+        stands."""
+        tree.load()
         batch = sorted(waiting, key=lambda s: (s.path, s.kind, s.text))[:ROUND_SURFACES]
-        entries = self.entries(project)
-        removed = [entry.job for entry in self.entries(project, states=TOMBSTONES)]
+        removed = self.entries(project, states=("removed",))
         reply = await ask(
             GROUP,
             {
                 "surfaces": [{"n": n, **s.to_json()} for n, s in enumerate(batch, start=1)],
                 "known": [
                     {"id": e.id, "job": e.job, "area": e.area, "stale": e.state == "stale"}
-                    for e in self._related(entries, batch)
+                    for e in self._related(self.entries(project), batch)
                 ],
-                "removed": removed[-KNOWN_SHOWN:],
+                "removed": [entry.job for entry in removed][-KNOWN_SHOWN:],
                 "limit": ROUND_JOBS,
             },
         )
@@ -569,48 +800,48 @@ class CapabilityMap:
             )
             jobs = []
         self.store.set_meta(tries_key, "0")
-        by_id = {entry.id: entry for entry in entries}
-        by_words = {_same_words(entry.job): entry for entry in entries}
-        taken_back = {_same_words(job) for job in removed}
+        return self._apply(project, tree, batch, jobs)
+
+    def _apply(self, project: str, tree: Tree, batch: list[Surface], jobs: list[Any]) -> int:
+        """Apply a round's answer in one transaction, on the map as it is now."""
+        declared = frozenset(surface.key for surface in batch)
         changed = 0
-        for raw in jobs[:ROUND_JOBS]:
-            if not isinstance(raw, dict):
-                continue
-            cited = _cited(raw.get("surfaces"), batch)
-            job = inv.text_field(raw, "job", JOB_LIMIT)
-            target = by_id.get(inv.text_field(raw, "into")) or by_words.get(_same_words(job))
-            if not cited or _same_words(job) in taken_back:
-                continue
-            if target is None:
-                try:
-                    target = self.add(
-                        project,
-                        job,
-                        inv.text_field(raw, "area", AREA_LIMIT),
-                        cited,
-                        tree,
-                        by_person=False,
-                    )
-                except Refused as exc:
-                    logger.info("folio: a capability without evidence was refused ({})", exc)
+        with self._lock:
+            index = _Index(self.entries(project, states=(*LISTED, *TOMBSTONES)))
+            for raw in jobs[:ROUND_JOBS]:
+                if not isinstance(raw, dict):
                     continue
-                by_id[target.id] = target
-                by_words[_same_words(target.job)] = target
-            else:
+                cited = _cited(raw.get("surfaces"), batch)
+                job = _clean(inv.text_field(raw, "job", JOB_LIMIT), JOB_LIMIT)
+                target = index.target(inv.text_field(raw, "into"), job)
+                if not cited or (target is not None and target.state not in LISTED):
+                    continue  # nothing shown for it, or the person took this job back
+                if target is None and not job:
+                    continue
                 try:
-                    fresh = self.checked(cited, tree)
+                    fresh = self.checked(cited, tree, declared=declared)
                 except Refused as exc:
                     logger.info("folio: evidence for a capability was refused ({})", exc)
                     continue
-                joined = {_item_key(item): item for item in target.evidence}
-                for item in fresh:
-                    joined[_item_key(item)] = item
-                target.evidence = list(joined.values())[:EVIDENCE_LIMIT]
-                target.state = "current"
-                target.revision = tree.rev
-                self._save(target)
-            changed += 1
-        self._seen(project, batch)
+                if target is None:
+                    entry = Entry(
+                        id=new_id(),
+                        project=project,
+                        job=job,
+                        area=_clean(inv.text_field(raw, "area", AREA_LIMIT), AREA_LIMIT),
+                        evidence=fresh,
+                        revision=tree.rev,
+                    )
+                    self._save(entry, commit=False)
+                    index.add(entry)
+                else:
+                    target.evidence = _ordered([*fresh, *target.evidence])
+                    target.state = _state(target.evidence)
+                    target.revision = tree.rev
+                    self._evidence(target)
+                changed += 1
+            self._seen(project, batch)
+            self._conn.commit()
         return changed
 
     # ------------------------------------------------------------ the page
@@ -632,6 +863,43 @@ class CapabilityMap:
         }
 
 
+class _Index:
+    """Where a job of a round goes: to the entry the model names by id, else to the
+    entry worded the same, now or before the person corrected it; a merged entry
+    stands for the one it was merged into. ``None`` means a new entry; an entry in a
+    state that is not listed means the person removed that job."""
+
+    _RANK: Final[dict[str, int]] = {"removed": 0, "merged": 1, "stale": 2, "current": 3}
+
+    def __init__(self, rows: list[Entry]) -> None:
+        self.by_id = {entry.id: entry for entry in rows}
+        self.by_words: dict[str, str] = {}
+        # A wording the map still lists wins over a tombstone worded the same.
+        for entry in sorted(rows, key=lambda e: self._RANK.get(e.state, 0)):
+            for wording in (*entry.aliases, entry.job):
+                words = _same_words(wording)
+                if words:
+                    self.by_words[words] = entry.id
+
+    def _end(self, entry_id: str) -> Entry | None:
+        entry, seen = self.by_id.get(entry_id), set()
+        while entry is not None and entry.state == "merged" and entry.id not in seen:
+            seen.add(entry.id)
+            entry = self.by_id.get(entry.merged_into)
+        return entry
+
+    def target(self, into: str, job: str) -> Entry | None:
+        named = self._end(into) if into else None
+        if named is not None:
+            return named
+        words = _same_words(job)
+        return self._end(self.by_words[words]) if words in self.by_words else None
+
+    def add(self, entry: Entry) -> None:
+        self.by_id[entry.id] = entry
+        self.by_words[_same_words(entry.job)] = entry.id
+
+
 def _cited(value: Any, batch: list[Surface]) -> list[dict[str, str]]:
     """The surfaces of the batch a job names by number; anything else is not evidence."""
     if not isinstance(value, list):
@@ -641,6 +909,6 @@ def _cited(value: Any, batch: list[Surface]) -> list[dict[str, str]]:
     return [batch[n - 1].to_json() for n in picked]
 
 
-def nearest(store: FolioStore, project: str, text: str, limit: int = NEAREST) -> list[Entry]:
+def nearest(store: FolioStore, project: str, text: str, limit: int = NEAREST) -> list[Near]:
     """The entries of ``project``'s capability map closest to ``text`` by words."""
     return CapabilityMap(store).nearest(project, text, limit)

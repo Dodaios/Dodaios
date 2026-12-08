@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from dodaios.folio import reachable
-from dodaios.folio.reachable import Surface, Tree
+from dodaios.folio.reachable import Surface, Tree, Unreadable
+from dodaios.self_build.code import gitcmd
 from tests.unit.self_build.code_sandbox import git
 
 
@@ -201,7 +204,11 @@ _HOSTILE_NAMES = (
 )
 
 
-@pytest.mark.parametrize("name", _HOSTILE_NAMES)
+#: Short ids: pytest writes a test's id into ``PYTEST_CURRENT_TEST``, and Windows
+#: refuses an environment variable longer than 32767 characters.
+@pytest.mark.parametrize(
+    "name", _HOSTILE_NAMES, ids=["dashes", "underscores-and-dashes", "sixty-thousand-characters"]
+)
 def test_a_hostile_file_name_is_read_at_once(name: str) -> None:
     start = time.perf_counter()
     assert not reachable._SETTINGS_FILE.search(name)
@@ -271,12 +278,95 @@ def test_an_unknown_language_yields_a_shorter_list_never_an_error(tmp_path: Path
 
 def test_a_revision_that_is_not_one_reads_as_an_empty_tree(tmp_path: Path) -> None:
     commit(tmp_path / "repo", {"README.md": "# Boards\n"})
-    for rev in ("HEAD", "", "0" * 40):
+    for rev in ("HEAD", ""):
         tree = Tree(tmp_path / "repo", rev)
         assert reachable.collect(tree) == [] and not tree.has("README.md")
+    # A revision id git does not know is a tree it could not read, not an empty one.
+    with pytest.raises(Unreadable, match="ls-tree"):
+        Tree(tmp_path / "repo", "0" * 40).has("README.md")
+
+
+def _failing(command: str, code: int) -> Any:
+    real = gitcmd.git
+
+    def git_call(args: list[str], cwd: Any, **kwargs: Any) -> gitcmd.Result:
+        if command in args:
+            return gitcmd.Result(code, "", f"git {command} did not finish within 60 s")
+        return real(args, cwd, **kwargs)
+
+    return git_call
+
+
+@pytest.mark.parametrize("code", [124, 128, 127])
+def test_a_git_failure_is_never_read_as_nothing_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    tree = tree_of(tmp_path, {"main.go": 'mux.HandleFunc("GET /boards", b)\n', "a.md": "# A\n"})
+    monkeypatch.setattr(gitcmd, "git", _failing("grep", code))
+    with pytest.raises(Unreadable, match="git grep"):
+        reachable.collect(tree)
+    with pytest.raises(Unreadable):
+        reachable.declared_in(tree, ["main.go"])
+    monkeypatch.setattr(gitcmd, "git", _failing("ls-tree", code))
+    with pytest.raises(Unreadable, match="ls-tree"):
+        Tree(tree.folder, tree.rev).has("main.go")
+    monkeypatch.undo()
+    # No match at all is an answer, and an empty one.
+    assert reachable.routes(Tree(tree.folder, tree.rev).within(["a.md"])) == []
+
+
+def test_a_manifest_nested_too_deep_declares_nothing_and_stops_nothing(tmp_path: Path) -> None:
+    deep = 200_000
+    tree = tree_of(
+        tmp_path,
+        {
+            "package.json": "[" * deep + "]" * deep,
+            "pyproject.toml": "x = " + "[" * deep + "]" * deep + "\n",
+            "web/package.json": '{"scripts": {"dev": "vite"}}',
+            "README.md": "# Boards\n",
+        },
+    )
+    assert reachable.package_scripts(tree) == [
+        Surface("command", "web/package.json", "npm run dev")
+    ]
+    assert reachable.python_scripts(tree) == []
+    assert [s.text for s in reachable.collect(tree)] == ["npm run dev", "Boards"]
 
 
 def test_the_shortlist_caps_each_kind_on_its_own() -> None:
     many = [Surface("doc", "a.md", str(n)) for n in range(reachable.KIND_LIMIT + 30)]
     kept = reachable.shortlist([*many, Surface("route", "a.py", "GET /x")])
     assert len(kept) == reachable.KIND_LIMIT + 1 and kept[-1].kind == "route"
+
+
+def test_the_same_declaration_twice_is_one_surface(tmp_path: Path) -> None:
+    route = 'mux.HandleFunc("GET /boards", listBoards)\n'
+    tree = tree_of(tmp_path, {"main.go": route + "// again\n" + route})
+    assert reachable.collect(tree) == [Surface("route", "main.go", "GET /boards")]
+
+
+def test_a_view_reads_its_files_only_and_every_one_of_them(tmp_path: Path) -> None:
+    """The whole tree reads :data:`reachable.FILES_READ` manifests at most, the
+    shallowest first; a view on some files reads each of them, however deep."""
+    count = reachable.FILES_READ + 5
+    files = {
+        f"packages/p{n:02d}/package.json": json.dumps({"scripts": {f"build-p{n:02d}": "x"}})
+        for n in range(count)
+    }
+    files["packages/p00/main.go"] = 'mux.HandleFunc("GET /p00", h)\n'
+    files["packages/p00/README.md"] = "# P00\n"
+    tree = tree_of(tmp_path, files)
+    last = f"packages/p{count - 1:02d}/package.json"
+    whole = {s.key for s in reachable.collect(tree)}
+    assert f"command|{last}|npm run build-p{count - 1:02d}" not in whole
+    assert "route|packages/p00/main.go|GET /p00" in whole
+
+    view = tree.within([last, "packages/p00/main.go"])
+    assert view.paths == ["packages/p00/main.go", last]
+    assert {s.key for s in reachable.collect(view)} == {
+        f"command|{last}|npm run build-p{count - 1:02d}",
+        "route|packages/p00/main.go|GET /p00",
+    }
+    every = reachable.declared_in(tree, [f"packages/p{n:02d}/package.json" for n in range(count)])
+    assert len(every) == count
+    assert reachable.declared_in(tree, ["packages/none/package.json"]) == frozenset()
