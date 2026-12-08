@@ -1692,11 +1692,10 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       };
     }
 
+    case "turn_resumed":
+      return updateTurn(base, turnId, ({ provisional: _p, ...turn }) => ({ ...turn, status: "running", durationMs: null, error: null, errorDetails: null }));
     case "plan_ready":
-      return updateTurn(base, turnId, (turn) => ({
-        ...turn,
-        plan: { buildMode: str(p.build_mode), decision: null },
-      }));
+      return updateTurn(base, turnId, (turn) => ({ ...turn, plan: { buildMode: str(p.build_mode), decision: null } }));
 
     case "tool_summary": {
       const ids = Array.isArray(p.call_ids) ? p.call_ids.map(String).filter(Boolean) : [];

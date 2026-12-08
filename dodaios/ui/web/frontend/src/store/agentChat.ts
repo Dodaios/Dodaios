@@ -1483,7 +1483,7 @@ export function createAgentChatStore(
         }
         if (Object.keys(patch).length === 0) return;
         set(patch);
-        if (sid && (event.kind === "turn_started" || event.kind === "turn_finished")) {
+        if (sid && (event.kind === "turn_started" || event.kind === "turn_resumed" || event.kind === "turn_finished")) {
           const running = runningForTimeline(tl, true, { sentAtMs: sentAt.get(sid) }) === true;
           announceRunning(sid, running);
         }
