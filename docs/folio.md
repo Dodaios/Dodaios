@@ -573,3 +573,14 @@ force for nothing.
 
 `tests/unit/folio/`: a scripted coding agent and a fake GitHub on real git
 repositories. No model is asked and nothing reaches the network.
+
+`tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
+verification harness. Folio's own choice, goal, record, lesson and goal-judge
+code runs for thousands of steps against a simulated project whose kinds of
+work have a planted nature (learnable, noise, mastered, decaying, impossible),
+on a simulated clock and a seed. One scenario per roadmap property, baselines a
+new choice rule must beat, property tests for the rules of this page, and a
+mutation check (`scripts/ci/folio_mutation_check.py`, the `folio-mutants` gate)
+that plants faults in a copy of `dodaios/folio/` and fails unless the harness
+catches each. How to add a scenario or a mutant, and why the margins are what
+they are: [folio-verification.md](folio-verification.md).
