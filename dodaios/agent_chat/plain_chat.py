@@ -111,6 +111,31 @@ IMAGES_NOTE = (
 #: Runners whose CLI takes a picture natively (stream-json image block / ``--image``).
 NATIVE_IMAGE_RUNNERS = frozenset({"claude-cli", "glm-cli", "codex-cli"})
 
+#: Runners whose pictures travel inside the prompt itself (base64 image blocks
+#: on stdin), so they reach a CLI on a connected computer too. Codex takes a
+#: local file path (``--image=``), which names nothing on another computer.
+_INLINE_IMAGE_RUNNERS = frozenset({"claude-cli", "glm-cli"})
+
+
+def native_images_reach(runner: str, computer_id: str = "") -> bool:
+    """Whether ``runner`` on ``computer_id`` gets attached pictures as images.
+
+    Where it does not, the caller keeps each picture's vision description in
+    the prompt instead of dropping it: a provider cloud turn takes text only
+    (``claude --cloud``, a Codex Cloud task), and a Codex CLI on a connected
+    computer cannot open this computer's file path.
+    """
+    if runner not in NATIVE_IMAGE_RUNNERS:
+        return False
+    target = (computer_id or "").strip()
+    if not target:
+        return True
+    from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+
+    if is_cloud_target(target):
+        return False
+    return runner in _INLINE_IMAGE_RUNNERS
+
 
 def image_paths(
     cwd: str | Path, attachments: list[Any] | None, *, limit: int | None = MAX_IMAGES
@@ -206,6 +231,7 @@ __all__ = [
     "cli_prompt",
     "encoded",
     "image_paths",
+    "native_images_reach",
     "opening",
     "permission_mode",
     "transcript",

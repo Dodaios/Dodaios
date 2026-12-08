@@ -588,10 +588,13 @@ class SendMixin(_HostBase):
             # A coding thread's CLI sees the pictures itself (Claude Code and
             # GLM as image blocks, Codex through ``--image``), so no vision
             # description is needed and the 4-picture cap does not apply. The
-            # file path stays in the text for the CLI's tools.
-            if (
-                st.selected_runner or _s.session_runner(st.session)
-            ) in plain_chat.NATIVE_IMAGE_RUNNERS:
+            # file path stays in the text for the CLI's tools. A turn in a
+            # provider cloud, or Codex on a connected computer, cannot take
+            # this computer's picture: it keeps the description instead.
+            if plain_chat.native_images_reach(
+                st.selected_runner or _s.session_runner(st.session),
+                str(getattr(st.session, "computer_id", "") or ""),
+            ):
                 found = await asyncio.to_thread(
                     plain_chat.image_paths, st.session.cwd, st.attached, limit=None
                 )
