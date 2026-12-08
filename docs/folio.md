@@ -636,14 +636,17 @@ Routes, all under `/api/folio/projects/{key}/charter`: `GET` (the charter),
 **The page** (`views/folio/Charter.tsx`) is the plain list the rest of Folio
 is: one column; the title with one quiet line of facts (whether anything is in
 force, "x of n drafted lines kept", when it changed) and a second one for the
-kinds of file that were not found; the decision (confirm, draft again,
+kinds of file that were not found, both about the last reading of the files and
+said in every state once there was one, also after a confirmation or a
+discard; the decision (confirm, draft again,
 discard); one field for a line of the person's own, with the list it goes to
 picked beside the send button; a row of small buttons that shows one list or
 all five; then the lists, each a quiet label over one container, six rows
 before "View all", the newest line first. A row is a state icon (waits, in
 force, new, changed, would be removed), the line, and where it comes from
 with its time. A click opens the line over the list with the passage and the
-file it rests on, and the person's reword and remove.
+file it rests on, and the person's reword and remove. A refusal is said beside
+the control that caused it: one on a line in that line's detail and no other.
 
 Limits fixed in code (`charter.py`): 6 drafted lines per list, 12 lines per
 list in all, 240 characters per line, 12,000 characters read per file (3,000

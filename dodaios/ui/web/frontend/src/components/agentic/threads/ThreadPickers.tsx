@@ -304,7 +304,8 @@ export function AccessPicker({ provider, draft, onPick, onPlan, separated = fals
   const t = useT();
   const all = provider?.permission_modes ?? [];
   const modes = all.filter((mode) => mode.id !== "plan");
-  if (modes.length === 0) return null;
+  const cloudModeUnsupported = isCloudTarget(draft.computerId) && provider?.cloud?.supports_permission_mode === false;
+  if (cloudModeUnsupported || modes.length === 0) return null;
   const hasPlan = Boolean(onPlan) && all.some((mode) => mode.id === "plan");
   const planOn = draft.permissionMode === "plan";
   const value = planOn ? planReturnMode(draft, provider) : draft.permissionMode;
