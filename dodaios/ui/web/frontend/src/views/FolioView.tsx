@@ -24,7 +24,7 @@ import { FolioIcon } from "@/components/icons/sectionIcons";
 import { useRunLocale } from "@/components/runs/format";
 import { Button } from "@/components/ui/button";
 import { useFolio, useFolioActions, type FolioActions } from "@/hooks/useFolio";
-import { FolioApiError, folioApi, type FolioOverview, type FolioProject } from "@/lib/folioApi";
+import { FolioApiError, folioApi, type FolioOverview, type FolioProject, type FolioProposal } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { IdeaField, InboxList, KindPills } from "./folio/Inbox";
@@ -36,7 +36,7 @@ import { ProjectChoice, ReadingProjects } from "./folio/ProjectChoice";
 import { Blocked, ProjectHead } from "./folio/ProjectHead";
 import { ProposalDetail } from "./folio/Proposals";
 import { CheckDetail, LessonDetail, PastDetail } from "./folio/Records";
-import { ReviewDetail, WorkDetail } from "./folio/Runs";
+import { ReviewDetail, WorkDetail, openRunPr } from "./folio/Runs";
 import { COLUMN, Count, ErrorLine, TextLink } from "./folio/parts";
 import { inbox, projectKinds, projectPage, waitingFor, type InboxItem } from "./folio/words";
 
@@ -276,30 +276,50 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
     setOpened(key);
     scroller.current?.scrollTo?.({ top: 0 });
   };
-  /** A settled run by its id (one of a kind of work's last runs): its entry of the history, over the list. */
+  /** A settled run by its id (one of a kind of work's last runs): its GitHub PR when it has one, else its history entry. */
   const openRun = (id: string) => {
-    if (page.settled.some((known) => known.id === id)) show(`past:run:${id}`);
+    const run = page.settled.find((known) => known.id === id);
+    if (!run) return;
+    if (openRunPr(run)) return;
+    show(`past:run:${id}`);
   };
   /**
-   * What a click on a row does: its own detail opens over the list, whatever
-   * the row is. A run's detail holds the link to its coding thread (and, in
-   * the desktop app, its pull request beside it); the row never leaves the page.
+   * What a click on a row does: a run that already has a GitHub pull request
+   * opens that PR directly in the embedded IDE browser (or externally outside
+   * the desktop app). Proposals, local branches, and runs without a PR open
+   * their own detail over the list.
    */
-  const open = (item: InboxItem) => show(item.key);
+  const open = (item: InboxItem) => {
+    const run = item.type === "review" || item.type === "work" || item.type === "past" ? item.run : undefined;
+    if (run && openRunPr(run)) return;
+    show(item.key);
+  };
   // The settled runs the page holds: a cell's last runs link to them.
   const pastRuns = new Map(page.settled.map((run) => [run.id, page.titles.get(run.proposal) || run.branch]));
+  const proposalsById = new Map(data.proposals.map((p) => [p.id, p]));
+  const wideLocalPr = current?.type === "review" && current.run.host === "local";
 
   return (
     <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" role="tabpanel" data-testid="folio-project" data-project={project.key}>
       {current ? (
         <div data-testid="folio-pane">
-          <div className={cn(COLUMN, "pt-5")}>
+          <div className={cn(wideLocalPr ? "mx-auto w-full max-w-[1180px] px-6" : COLUMN, "pt-5")}>
             <TextLink onClick={() => show(null)} data-testid="folio-back">
               <ArrowLeft aria-hidden="true" />
               {t("folio.inbox.back")}
             </TextLink>
           </div>
-          <Detail item={current} project={project} actions={actions} locale={locale} titles={page.titles} seat={data.status.seat} pastRuns={pastRuns} onOpenRun={openRun} />
+          <Detail
+            item={current}
+            project={project}
+            actions={actions}
+            locale={locale}
+            titles={page.titles}
+            proposalsById={proposalsById}
+            seat={data.status.seat}
+            pastRuns={pastRuns}
+            onOpenRun={openRun}
+          />
         </div>
       ) : (
         <div className={cn(COLUMN, "flex flex-col gap-5 pb-12 pt-6 [container-type:inline-size]")}>
@@ -320,6 +340,7 @@ function Detail({
   actions,
   locale,
   titles,
+  proposalsById,
   seat,
   pastRuns,
   onOpenRun,
@@ -329,6 +350,7 @@ function Detail({
   actions: FolioActions;
   locale: string;
   titles: ReadonlyMap<string, string>;
+  proposalsById: ReadonlyMap<string, FolioProposal>;
   /** The coding agent Folio would start now, as the status names it. */
   seat: string;
   /** The settled runs the list holds, by id, with the title of their work. */
@@ -339,7 +361,16 @@ function Detail({
     case "research":
       return <ResearchDetail item={item.investigation} repo={project.repo} />;
     case "review":
-      return <ReviewDetail key={item.key} run={item.run} title={titles.get(item.run.proposal) ?? ""} actions={actions} locale={locale} />;
+      return (
+        <ReviewDetail
+          key={item.key}
+          run={item.run}
+          title={titles.get(item.run.proposal) ?? ""}
+          proposal={proposalsById.get(item.run.proposal)}
+          actions={actions}
+          locale={locale}
+        />
+      );
     case "work":
       return <WorkDetail key={item.key} run={item.run} title={titles.get(item.run.proposal) ?? ""} actions={actions} locale={locale} />;
     case "proposal":
