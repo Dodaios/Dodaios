@@ -55,6 +55,7 @@ from dodaios.core.protocols import (
     Tool,
     ToolResult,
 )
+from dodaios.core.tool_call_ids import history_tool_call_ids, reserve_tool_call_id
 from dodaios.core.tool_read_only import allows_read
 from dodaios.core.turn_language import TURN_LANGUAGE, resolve_output_language
 from dodaios.i18n.locales import phrase_locale
@@ -1090,6 +1091,7 @@ class ToolUseLoop(_GuardsMixin):
             messages=current_messages,
             tools_payload=tools_payload,
             final_agg=final_agg,
+            used_call_ids=history_tool_call_ids(current_messages),
         )
 
         while True:
@@ -1218,7 +1220,7 @@ class ToolUseLoop(_GuardsMixin):
                     agg.finish_reason = "tool_use"
 
     def _drop_duplicate_calls(self, st: _RunState, agg: StreamingAggregate) -> bool:
-        """Drop calls whose id already ran; True when only repeats were left."""
+        """Drop repeated provider calls and assign each accepted call an internal id."""
         duplicate_only_round = False
         if agg.tool_calls:
             had_tool_calls = True
@@ -1233,6 +1235,7 @@ class ToolUseLoop(_GuardsMixin):
                     continue
                 if call_id:
                     st.seen_call_ids.add(call_id)
+                call["id"] = reserve_tool_call_id(call_id, st.used_call_ids)
                 unique_calls.append(call)
             agg.tool_calls = unique_calls
             duplicate_only_round = had_tool_calls and not unique_calls
@@ -1363,7 +1366,7 @@ class ToolUseLoop(_GuardsMixin):
         for tc in agg.tool_calls:
             tool_use_part: dict[str, Any] = {
                 "type": "tool_use",
-                "id": tc.get("id", f"call_{uuid4().hex[:8]}"),
+                "id": tc["id"],
                 "name": tc.get("name", ""),
                 "input": tc.get("input", {}),
             }
@@ -1492,7 +1495,7 @@ class ToolUseLoop(_GuardsMixin):
             self._start_read_run(st, call_index)
         tool_name = tc.get("name", "")
         tool_args = tc.get("input", {})
-        call_id = tc.get("id", "")
+        call_id = tc["id"]
         st.final_agg.tool_calls.append(dict(tc))
         # Wave 2: reset per tool-call so a guard/refusal branch on a
         # later iteration cannot reuse a stale executor result when we
