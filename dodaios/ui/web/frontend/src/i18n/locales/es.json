@@ -11120,7 +11120,16 @@
     "move_waiting": "Se mueve a {target} cuando termine esta respuesta",
     "move_waiting_hint": "tras esta respuesta",
     "cloud_continue_here": "Continuar aquí",
-    "cloud_continue_here_title": "Trae esta sesión de la nube a este ordenador: tu próximo mensaje hace checkout de su rama aquí y continúa su conversación. Haz commit o stash de los cambios locales antes."
+    "cloud_continue_here_title": "Trae esta sesión de la nube a este ordenador: tu próximo mensaje hace checkout de su rama aquí y continúa su conversación. Haz commit o stash de los cambios locales antes.",
+    "selection": {
+      "actions_aria": "Acciones de selección",
+      "ask_side_chat": "Preguntar en chat lateral",
+      "quote": "Citar",
+      "remove_quote": "Quitar cita",
+      "show_quote": "Mostrar cita completa",
+      "hide_quote": "Contraer cita",
+      "quoted_label": "Texto citado"
+    }
   },
   "plan_review": {
     "open": "Abrir el plan",
