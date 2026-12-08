@@ -198,6 +198,25 @@ export interface FolioProgress {
   before: { clean: number; of: number } | null;
 }
 
+/** How a settled run is counted in the record. */
+export type CellOutcome = "clean" | "corrected" | "closed" | "failed" | "declined";
+
+/** One of a cell's last settled runs: enough to draw it as a mark that opens the run. */
+export interface FolioCellRun {
+  id: string;
+  outcome: CellOutcome;
+  /** When the run came to its end; 0 when the backend does not say. */
+  at_ms: number;
+}
+
+/**
+ * What the backend says about a cell beyond its counts: it is losing ground
+ * (its recent runs went worse than the ones before, under the backend's rule)
+ * or it rests (Folio starts none of this work by itself for a while). Empty
+ * until the backend reports one; the page never works either out itself.
+ */
+export type CellStanding = "" | "losing" | "resting";
+
 /** One kind of work in a project (a source, a kind, a level) and how its runs ended. */
 export interface FolioCell {
   source: ProposalSource;
@@ -218,6 +237,9 @@ export interface FolioCell {
   /** At least four of its last five runs merged unchanged. */
   mastered: boolean;
   progress: FolioProgress;
+  /** Its last settled runs, the newest first, five at most. */
+  last: FolioCellRun[];
+  standing: CellStanding;
 }
 
 /** A source the assistant starts nothing from by itself for a while. */
@@ -652,6 +674,18 @@ function normalizeProgress(raw: Partial<FolioProgress>): FolioProgress {
   };
 }
 
+const CELL_OUTCOMES: readonly CellOutcome[] = ["clean", "corrected", "closed", "failed", "declined"];
+/** How many of a cell's last runs the map draws; the backend sends no more (`record.LAST_RUNS`). */
+export const CELL_LAST_RUNS = 5;
+
+/** A run without an id or with an outcome this build cannot draw is left out, never guessed. */
+function normalizeLast(raw: unknown): FolioCellRun[] {
+  return list<Partial<FolioCellRun>>(raw)
+    .filter((run) => text(run?.id) !== "" && CELL_OUTCOMES.includes(run.outcome as CellOutcome))
+    .slice(0, CELL_LAST_RUNS)
+    .map((run) => ({ id: text(run.id), outcome: run.outcome as CellOutcome, at_ms: count(run.at_ms) }));
+}
+
 function normalizeCell(raw: Partial<FolioCell>): FolioCell {
   return {
     source: (text(raw.source) || "scout") as ProposalSource,
@@ -666,6 +700,8 @@ function normalizeCell(raw: Partial<FolioCell>): FolioCell {
     nudges: count(raw.nudges),
     mastered: Boolean(raw.mastered),
     progress: normalizeProgress((raw.progress ?? {}) as Partial<FolioProgress>),
+    last: normalizeLast(raw.last),
+    standing: raw.standing === "losing" || raw.standing === "resting" ? raw.standing : "",
   };
 }
 

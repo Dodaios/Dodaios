@@ -6,11 +6,10 @@
  */
 import { ArrowUpRight } from "lucide-react";
 import { fill, useT } from "@/i18n";
-import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import type { FolioCheck, FolioLesson, FolioProposal, FolioRun } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { Block, CODE_BOX, DetailHead, PANE, TEXT_LINK, TextLink, joinFacts } from "./parts";
-import { RunWho } from "./Runs";
+import { RunWho, openRunThread } from "./Runs";
 import { inkDay, word } from "./words";
 
 /** The tone of an outcome: merged is the good end, failed the bad one; everything else was a decision. */
@@ -63,7 +62,7 @@ export function PastDetail({
             </a>
           )}
           {run?.thread && (
-            <TextLink onClick={() => openCodingThread(run.thread)}>
+            <TextLink onClick={() => openRunThread(run)}>
               {t("folio.run.thread")}
               <ArrowUpRight aria-hidden="true" />
             </TextLink>

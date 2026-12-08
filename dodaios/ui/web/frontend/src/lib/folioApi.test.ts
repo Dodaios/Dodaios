@@ -160,7 +160,18 @@ describe("normalizeOverview", () => {
       record: [
         {
           project: "kiln",
-          cells: [{ kind: "fix", settled: 3, clean: 2, progress: { verdict: "better" } }],
+          cells: [
+            {
+              kind: "fix",
+              settled: 3,
+              clean: 2,
+              progress: { verdict: "better" },
+              // A run without an id, one with an outcome this build cannot draw, and more than five.
+              last: [{ outcome: "clean" }, { id: "r0", outcome: "vanished" }, ...[1, 2, 3, 4, 5, 6].map((n) => ({ id: `r${n}`, outcome: "clean" }))],
+              standing: "thriving",
+            },
+            { kind: "test", level: 2, settled: 9, standing: "losing" },
+          ],
           sources: [{ source: "scout", declined: 3, rest: { since_ms: 5 } }, { source: "idea" }],
         },
       ],
@@ -171,6 +182,11 @@ describe("normalizeOverview", () => {
     });
     const [cell] = data.record[0].cells;
     expect(cell).toMatchObject({ source: "scout", kind: "fix", level: 1, settled: 3, clean: 2, declined: 0, nudges: 0, mastered: false });
+    // Its last runs: only whole ones, five at most; a standing this build does not know is none.
+    expect(cell.last.map((run) => run.id)).toEqual(["r1", "r2", "r3", "r4", "r5"]);
+    expect(cell.standing).toBe("");
+    // An older backend names no runs; what it reports about a cell is kept.
+    expect(data.record[0].cells[1]).toMatchObject({ last: [], standing: "losing" });
     // A verdict that came without its counts is not shown as a verdict.
     expect(cell.progress).toEqual({ verdict: "too_few", settled: 0, needed: 0, recent: null, before: null });
     expect(data.record[0].sources).toEqual([

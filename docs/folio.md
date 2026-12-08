@@ -329,7 +329,50 @@ unchanged (and it has 5).
 Per **source** of proposals (issue, scout, idea, team talk, the person) the
 record counts what was started, declined by the agent, discarded by the
 person and merged. `GET /api/folio` carries all of it as `record`, per
-project that is switched on.
+project that is switched on. Each cell also names its last 5 settled runs,
+the newest first, as `last` (`id`, `outcome`, `at_ms`: when the run ended).
+
+**The page of a project** (`views/FolioView.tsx`, `views/folio/Inbox.tsx`) is
+one column, at every width. From the top: a field for an idea of the person's
+own (Enter sends it; the first line is the title, the whole text the order), a
+row of pills with the kinds of work that occur in the project (one is on at a
+time and filters every section), then the sections in a fixed order: *Needs
+you* (work to review, proposals to approve), *Pull requests* (runs in work),
+*Ideas* (research, proposals that wait for a coding agent), *History* and
+*Learned* (goals, kinds of work, a source that rests, lessons, checks). A
+section is one bordered list of rows and shows 6 of them; "View all" shows
+the rest.
+
+A row is one button: an icon whose shape and colour say its state, a title on
+one line, and a quiet line of at most three facts that ends with the row's
+time. Inside a section the newest row stands first, by that time. A check
+carries no time in the contract and stands last.
+
+A click on a row opens its detail over the list, with a link back to the
+list. Work that waits for review shows approving, asking for changes and
+rejecting there; work in hand shows its "Stop" there. Neither action, nor the
+link to the coding thread, sits in a row: the link to the thread stands in
+the detail, beside the decision. The one row that leads straight away is a
+run of the history that has a coding thread: it opens that thread in the
+Agentic IDE. Wherever a run's thread opens, in the desktop app its pull
+request opens beside it, in the side panel's browser tab (`openRunThread` in
+`views/folio/Runs.tsx`). Outside the desktop app there is no side browser, so
+only the thread opens.
+
+**What it knows** is a row per cell under *Learned*
+(`views/folio/CellRecord.tsx`): an icon for one of six states, each with its
+own shape and word as well as a colour (no run yet, too few runs for a verdict
+with "x of n", learning, mastered, losing ground, resting), the title ("Fix ·
+level 1 work", with the source where two sources share a kind and a level),
+the number of runs, and at the right its last 5 runs as five small marks, the
+oldest first. The row opens the cell's detail: the counts and the learning
+progress in sentences, the last runs by name with a link to each run the page
+holds, the legend of the shapes, and where the project's proposals come from.
+
+"Losing ground" and "resting" are shown only when the backend reports them
+for a cell, as `standing: "losing"` or `standing: "resting"`. `record.py` does
+not send `standing` yet, so today those two states never appear; the page
+works neither out by itself.
 
 ### A source rests
 

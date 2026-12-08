@@ -470,6 +470,15 @@ function record(now: number): FolioRecord[] {
           nudges: 1,
           mastered: false,
           progress: { verdict: "better", settled: 8, needed: 8, recent: { clean: 3, of: 4 }, before: { clean: 2, of: 4 } },
+          // The newest first; the page holds only the first of them as a run it can open.
+          last: [
+            { id: "r-dates", outcome: "clean", at_ms: now - 2 * DAY },
+            { id: "r-older-7", outcome: "clean", at_ms: now - 5 * DAY },
+            { id: "r-older-6", outcome: "corrected", at_ms: now - 8 * DAY },
+            { id: "r-older-5", outcome: "clean", at_ms: now - 11 * DAY },
+            { id: "r-older-4", outcome: "declined", at_ms: now - 14 * DAY },
+          ],
+          standing: "",
         },
         {
           source: "scout",
@@ -484,6 +493,8 @@ function record(now: number): FolioRecord[] {
           nudges: 3,
           mastered: false,
           progress: { verdict: "too_few", settled: 1, needed: 8, recent: null, before: null },
+          last: [{ id: "r-cache", outcome: "failed", at_ms: now - 4 * DAY }],
+          standing: "",
         },
       ],
       sources: [

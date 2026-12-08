@@ -116,7 +116,6 @@
     "pr": {
       "link": "拉取请求 #{number}",
       "draft": "草稿",
-      "ready": "已开放待审查",
       "checks": "检查：{checks}",
       "check": {
         "success": "已通过",
@@ -203,17 +202,12 @@
       "sent": "{name} 正在阅读这个项目。新的提议会出现在这里。"
     },
     "idea": {
-      "open": "添加我自己的想法",
-      "title_label": "要做什么？",
-      "title_placeholder": "一行字，例如：列表为空时导出按钮没有反应",
-      "prompt_label": "给编码代理的指令",
-      "prompt_placeholder": "说说之后应该有什么不同。用平常的话就够了。",
-      "send": "添加提议",
-      "cancel": "取消",
-      "missing": "请写一行标题，再用几句话写下指令。"
+      "label": "你对这个项目的想法",
+      "placeholder": "描述一个关于这个项目的想法…",
+      "added": "你的想法已在列表中。",
+      "send": "添加这个想法"
     },
     "building": {
-      "title": "进行中",
       "empty": "没有正在构建的工作。已批准的提议会在几分钟内开始。",
       "empty_paused": "没有正在构建的工作。已全部暂停。"
     },
@@ -340,7 +334,6 @@
     "chronicle": {
       "title": "历史记录",
       "empty": "已完成和已放弃的工作记录在这里，最新的在前。",
-      "more": "显示更早的 {n} 条",
       "declined": "代理没有做任何改动，并说明了原因："
     },
     "visual": {
@@ -381,18 +374,17 @@
     "inbox": {
       "label": "{project} 中的工作",
       "needs": "需要你处理",
-      "next": "接下来",
       "learned": "已学到",
-      "learned_row": "检查与教训",
-      "learned_meta": "{checks} 项检查，{lessons} 条教训",
-      "review_meta": "等待你审阅",
       "local_branch": "本地分支",
-      "queued_meta": "已批准，等待编码代理",
       "needs_empty": "目前没有需要你处理的事项。",
-      "select": "在左侧选择一个条目，在这里阅读。",
       "back": "全部条目",
-      "goals_meta": "{open} 个进行中，{done} 个已评定",
-      "record_meta": "已统计 {n} 次完成的运行"
+      "work": "拉取请求",
+      "ideas": "想法",
+      "kinds": "工作类型",
+      "all_kinds": "全部",
+      "view_all": "查看全部",
+      "view_fewer": "收起",
+      "kind_empty": "这里还没有这种类型的工作。"
     },
     "outcome": {
       "merged": "已合并",
@@ -456,8 +448,6 @@
     },
     "record": {
       "title": "它对自己工作的了解",
-      "cells": "按工作类型",
-      "empty": "这里还没有运行结束，所以没有可数的东西。",
       "run_one": "1 次运行",
       "runs": "{n} 次运行",
       "outcome": {
@@ -474,7 +464,6 @@
         "same": "没有变化：最近 {of} 次运行中有 {recent} 次未经改动就被合并，再往前的 {of} 次中有 {before} 次。"
       },
       "nudges": "每次运行的督促次数，中位数：{value}",
-      "mastered": "已掌握",
       "mastered_title": "最近五次运行中至少有四次未经改动就被合并。{name} 会先开始其他类型的工作。",
       "sources": "提议的来源",
       "sources_empty": "这里还没有写下任何提议。",
@@ -484,7 +473,32 @@
         "discarded": "被你丢弃：{n}",
         "merged": "已合并：{n}"
       },
-      "rest": "自 {since} 起休整：它最近的 {n} 项提议都被谢绝或丢弃（谢绝：{declined}，丢弃：{discarded}）。在 {until} 之前，{name} 不会自行开始它的任何提议。你仍然可以批准它们。"
+      "rest": "自 {since} 起休整：它最近的 {n} 项提议都被谢绝或丢弃（谢绝：{declined}，丢弃：{discarded}）。在 {until} 之前，{name} 不会自行开始它的任何提议。你仍然可以批准它们。",
+      "state": {
+        "unknown": "还没有运行",
+        "too_few": "运行太少",
+        "learning": "学习中",
+        "mastered": "已掌握",
+        "losing": "在退步",
+        "resting": "暂停中"
+      },
+      "state_few": "运行太少：{needed} 次中的 {settled} 次",
+      "mark": {
+        "clean": "未经改动就被合并",
+        "corrected": "在你改动后合并",
+        "closed": "被关闭或拒绝",
+        "failed": "失败",
+        "declined": "被代理谢绝"
+      },
+      "marks": "它最近的运行，最早的在前：{what}",
+      "standing": {
+        "losing": "在退步：最近几次运行的结果不如之前。",
+        "resting": "暂停中：{name} 暂时不会自己开始这种工作。"
+      },
+      "last_one": "它最近的一次运行",
+      "last": "它最近的 {n} 次运行，最新的在前",
+      "legend_states": "这些形状表示什么",
+      "legend_marks": "一次运行如何结束"
     },
     "research": {
       "scope": "确定研究问题",
@@ -502,6 +516,23 @@
       "unread": "未能读取的来源",
       "capacity": "研究正在等待空闲资源。",
       "retry": "研究稍后将重试。"
+    },
+    "row": {
+      "pr": "#{number}",
+      "created": "创建于{when}",
+      "updated": "更新于{when}",
+      "state": {
+        "open": "已打开",
+        "pending": "检查仍在运行",
+        "failing": "检查未通过",
+        "building": "进行中",
+        "merged": "已合并",
+        "failed": "失败",
+        "idea": "想法",
+        "queued": "已批准",
+        "check": "检查",
+        "lesson": "经验"
+      }
     }
   }
 }
