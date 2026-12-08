@@ -1,12 +1,14 @@
-"""Live event streaming for Claude Cloud sessions via ``/v1/code/sessions/*``.
+"""Live event streaming and interactive confirmations for Claude Cloud sessions.
 
 ``claude --cloud`` creates or queues a turn on ``claude.ai/code`` and exits
 immediately with a session ID (``session_...``). To give the user a real
 interactive thread (environment setup progress, tool calls, live text deltas,
-usage and final assistant replies), this module observes the session over
-Anthropic's ``/v1/code/sessions/{cse_id}/events/stream`` SSE endpoint using
-the active Claude seat's OAuth credentials, feeding every ``stream-json``
-payload directly into :func:`translate_claude_line`.
+usage, permission approvals, questions, dialogs and final assistant replies),
+this module observes the session over Anthropic's
+``/v1/code/sessions/{cse_id}/events/stream`` SSE endpoint using the active
+Claude seat's OAuth credentials, feeding ``stream-json`` payloads into
+:func:`translate_claude_line` and answering worker ``control_request`` prompts
+directly via ``POST /v1/code/sessions/{cse_id}/events``.
 """
 
 from __future__ import annotations
@@ -28,7 +30,27 @@ from typing import Any, Final
 import httpx
 
 from dodaios.agent_chat.events import make_event
-from dodaios.agent_chat.runner_cli.claude_stream import _ClaudeState, translate_claude_line
+from dodaios.agent_chat.permissions import normalize_permission
+from dodaios.agent_chat.questions import CANCELLED, parse_questions
+from dodaios.agent_chat.runner_cli.claude import (
+    claude_bypass_chosen,
+    claude_question_rows,
+    claude_rules_cover,
+    claude_session_rules,
+)
+from dodaios.agent_chat.runner_cli.claude_stream import (
+    _claude_request_summary,
+    _ClaudeState,
+    translate_claude_line,
+)
+from dodaios.agent_chat.runner_cli.cloud_prompts import (
+    answer_elicitation_prompt,
+    answer_user_dialog_prompt,
+    ask_cloud_approval,
+    ask_cloud_questions,
+    format_question_answer_text,
+    leave_cloud_plan_mode,
+)
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.claude_cloud_stream")
 
@@ -47,6 +69,9 @@ _POLL_MAX_S: Final[float] = 6.0
 _RECONNECT_MAX_S: Final[float] = 30.0
 _MAX_SSE_RETRIES: Final[int] = 4
 _MAX_CATCHUP_PAGES: Final[int] = 200
+_SUPPORTED_CLOUD_MODES: Final[frozenset[str]] = frozenset(
+    {"default", "auto", "plan", "acceptEdits", "bypassPermissions"}
+)
 
 
 @dataclass(frozen=True)
@@ -92,7 +117,7 @@ def to_cse_id(sid: str) -> str:
     """Normalize ``session_<suffix>`` to the ``cse_<suffix>`` API identifier."""
     clean = (sid or "").strip()
     if clean.startswith("session_"):
-        return f"cse_{clean[len('session_'):]}"
+        return f"cse_{clean[len('session_') :]}"
     return clean
 
 
@@ -140,10 +165,9 @@ def load_claude_cloud_auth(env: dict[str, str] | None = None) -> ClaudeCloudAuth
         except (OSError, ImportError) as exc:
             log.debug("claude cloud org_uuid lookup skipped: %s", exc)
 
-    device_token = (
-        (src.get("CLAUDE_TRUSTED_DEVICE_TOKEN") or "").strip()
-        or str(creds_data.get("trustedDeviceToken") or "").strip()
-    )
+    device_token = (src.get("CLAUDE_TRUSTED_DEVICE_TOKEN") or "").strip() or str(
+        creds_data.get("trustedDeviceToken") or ""
+    ).strip()
     return ClaudeCloudAuth(
         access_token=bearer,
         org_uuid=org_uuid,
@@ -173,29 +197,70 @@ async def fetch_latest_sequence_num(sid: str, auth: ClaudeCloudAuth | None) -> i
     return 0 if items == [] else None
 
 
+async def post_claude_cloud_event(
+    client: httpx.AsyncClient,
+    cse_id: str,
+    auth: ClaudeCloudAuth,
+    payload: dict[str, Any],
+) -> tuple[bool, int]:
+    """Post one controller event into ``/v1/code/sessions/{cse_id}/events``."""
+    if not cse_id:
+        return False, 0
+    url = f"{_API_BASE}/{urllib.parse.quote(cse_id, safe='')}/events"
+    event_payload = dict(payload)
+    event_payload.setdefault("uuid", str(uuid.uuid4()))
+    body = {"session_id": cse_id, "events": [{"payload": event_payload}]}
+    try:
+        resp = await client.post(url, headers=auth.headers(client_platform=True), json=body)
+        return resp.status_code in (200, 201, 202), resp.status_code
+    except httpx.HTTPError as exc:
+        log.warning("claude cloud event post failed for %s: %s", cse_id, exc)
+        return False, 0
+
+
 async def send_claude_cloud_interrupt(sid: str, auth: ClaudeCloudAuth) -> None:
     """Best-effort interrupt of an active Claude Cloud turn on cancel."""
     cse = to_cse_id(sid)
     if not cse:
         return
-    url = f"{_API_BASE}/{urllib.parse.quote(cse, safe='')}/events"
-    body = {
-        "session_id": cse,
-        "events": [
-            {
-                "payload": {
-                    "type": "control_request",
-                    "request_id": str(uuid.uuid4()),
-                    "request": {"subtype": "interrupt"},
-                }
-            }
-        ],
+    payload = {
+        "type": "control_request",
+        "request_id": str(uuid.uuid4()),
+        "request": {"subtype": "interrupt"},
     }
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
-            await client.post(url, headers=auth.headers(client_platform=True), json=body)
+            await post_claude_cloud_event(client, cse, auth, payload)
     except httpx.HTTPError as exc:
         log.debug("claude cloud interrupt skipped for %s: %s", cse, exc)
+
+
+def _normalize_claude_cloud_mode(raw_mode: str) -> str:
+    clean = (raw_mode or "").strip()
+    if not clean:
+        return ""
+    try:
+        normalized = normalize_permission("claude-cli", clean)
+    except ValueError as exc:
+        log.debug("claude cloud: unknown permission mode %r (%s)", clean, exc)
+        normalized = clean
+    return normalized if normalized in _SUPPORTED_CLOUD_MODES else ""
+
+
+def _build_control_response_payload(
+    request_id: str,
+    response_body: dict[str, Any],
+    *,
+    tool_use_id: str = "",
+) -> dict[str, Any]:
+    inner: dict[str, Any] = {
+        "subtype": "success",
+        "request_id": request_id,
+        "response": response_body,
+    }
+    if tool_use_id:
+        inner["tool_use_id"] = tool_use_id
+    return {"type": "control_response", "response": inner}
 
 
 def fetch_claude_cloud_status(
@@ -326,8 +391,22 @@ class _EventDedup:
         return False
 
 
+def _extract_settled_request_id(payload: dict[str, Any], source: str) -> str:
+    """Return the prompt ``request_id`` settled by a response or cancel event."""
+    ptype = str(payload.get("type") or "")
+    if ptype == "control_response" and source != "worker":
+        inner = payload.get("response")
+        rid = (inner.get("request_id") if isinstance(inner, dict) else None) or payload.get(
+            "request_id"
+        )
+        return str(rid or "").strip()
+    if ptype == "control_cancel_request" and source != "client":
+        return str(payload.get("request_id") or "").strip()
+    return ""
+
+
 class _CloudStreamSession:
-    """Mutable state while observing one Claude Cloud turn."""
+    """Mutable state while observing and answering one Claude Cloud turn."""
 
     def __init__(
         self,
@@ -342,6 +421,7 @@ class _CloudStreamSession:
         replay_upto: int = 0,
         on_seq: Callable[[int], None] | None = None,
         existing_history: list[dict[str, Any]] | None = None,
+        permission_mode: str = "",
     ) -> None:
         self.handle = handle
         self.sid = sid
@@ -354,6 +434,8 @@ class _CloudStreamSession:
         self.on_seq = on_seq
         self.session_url = session_url
         self.new_session = new_session
+        self.desired_permission_mode = _normalize_claude_cloud_mode(permission_mode)
+        self.sent_permission_mode = ""
         self.seen_seqs: set[int] = set()
         self.emitted_steps: set[str] = set()
         self.notified_action = False
@@ -363,6 +445,82 @@ class _CloudStreamSession:
         self.prev_envelope_ms: int | None = None
         self.dedup = _EventDedup(handle.turn_id, existing_history)
         self.st = _ClaudeState(turn_id=handle.turn_id, vendor_session=sid)
+        self.pending_prompts: dict[str, tuple[asyncio.Task[None], asyncio.Event]] = {}
+        self.settled_request_ids: set[str] = set()
+        self._client: httpx.AsyncClient | None = None
+
+    def bind_client(self, client: httpx.AsyncClient) -> None:
+        self._client = client
+
+    def has_pending_prompts(self) -> bool:
+        return bool(self.pending_prompts)
+
+    def _has_interactive_surface(self) -> bool:
+        if callable(getattr(self.handle, "request_approval", None)):
+            return True
+        svc = getattr(self.handle, "control_service", None)
+        return callable(getattr(svc, "open_questions", None)) or callable(
+            getattr(svc, "ask_questions", None)
+        )
+
+    def _always_rules(self) -> list[dict[str, Any]]:
+        svc = getattr(self.handle, "control_service", None)
+        rules_of = getattr(svc, "cli_session_rules", None)
+        session = getattr(self.handle, "session", None)
+        sid = str(getattr(session, "session_id", "") or "")
+        if callable(rules_of) and sid:
+            return rules_of(sid)
+        return []
+
+    async def _post_event(self, payload: dict[str, Any]) -> bool:
+        client = self._client
+        if client is None or not hasattr(client, "post"):
+            return False
+        ok, status = await post_claude_cloud_event(client, self.cse_id, self.auth, payload)
+        if not ok and status == 401 and self.try_refresh_auth():
+            ok, _ = await post_claude_cloud_event(client, self.cse_id, self.auth, payload)
+        return ok
+
+    async def sync_permission_mode(self, worker_mode: str = "") -> None:
+        """Push the thread's AccessPicker mode to Claude Cloud when needed."""
+        desired = self.desired_permission_mode
+        if not desired or desired == self.sent_permission_mode:
+            return
+        if worker_mode and worker_mode == desired:
+            self.sent_permission_mode = desired
+            return
+        req = {
+            "type": "control_request",
+            "request_id": f"set-mode-{uuid.uuid4()}",
+            "request": {"subtype": "set_permission_mode", "mode": desired},
+        }
+        if await self._post_event(req):
+            self.sent_permission_mode = desired
+
+    def settle_prompt(self, request_id: str) -> None:
+        """Close a pending UI prompt when settled externally or cancelled."""
+        if not request_id:
+            return
+        self.settled_request_ids.add(request_id)
+        entry = self.pending_prompts.get(request_id)
+        if entry is not None:
+            _, cancel_ev = entry
+            cancel_ev.set()
+
+    def settle_all_prompts(self) -> None:
+        for rid, (_, cancel_ev) in list(self.pending_prompts.items()):
+            self.settled_request_ids.add(rid)
+            cancel_ev.set()
+
+    async def close_prompts(self) -> None:
+        """Cancel and await all remaining prompt tasks on turn teardown."""
+        entries = list(self.pending_prompts.values())
+        for _, cancel_ev in entries:
+            cancel_ev.set()
+        tasks = [task for task, _ in entries if not task.done()]
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self.pending_prompts.clear()
 
     async def emit_setup(self, step: str, **extra: str) -> None:
         if not self.new_session or step in self.emitted_steps or self.st.saw_result:
@@ -418,17 +576,26 @@ class _CloudStreamSession:
             return
         self.saw_any_event = True
         self.last_activity = asyncio.get_running_loop().time()
+        source = str(envelope.get("source") or "")
         ptype = str(payload.get("type") or "")
         if ptype == "env_manager_log":
             if not replaying:
                 await self._handle_env_log(payload)
             return
-        if ptype == "control_request" and envelope.get("source") == "worker":
+        settled_id = _extract_settled_request_id(payload, source)
+        if settled_id:
+            self.settle_prompt(settled_id)
+            return
+        if ptype == "control_request" and source == "worker":
             if not replaying:
-                await self._handle_worker_control_request()
+                await self._handle_worker_control_request(payload)
             return
         if ptype == "system" and payload.get("subtype") == "init" and not replaying:
             await self.emit_setup("start", cli="Claude")
+            worker_mode = str(payload.get("permissionMode") or "").strip()
+            await self.sync_permission_mode(worker_mode)
+        if ptype == "result":
+            self.settle_all_prompts()
         events = translate_claude_line(payload, self.st)
         if replaying:
             return
@@ -449,7 +616,28 @@ class _CloudStreamSession:
         else:
             await self.emit_setup("fetch", host="github.com")
 
-    async def _handle_worker_control_request(self) -> None:
+    async def _handle_worker_control_request(self, payload: dict[str, Any]) -> None:
+        request_id = str(payload.get("request_id") or "").strip()
+        raw_req = payload.get("request")
+        req: dict[str, Any] = raw_req if isinstance(raw_req, dict) else {}
+        if not request_id or not self._has_interactive_surface():
+            await self._emit_web_fallback_notice()
+            return
+        if request_id in self.settled_request_ids or request_id in self.pending_prompts:
+            return
+        cancel_ev = asyncio.Event()
+        task = asyncio.create_task(
+            self._answer_worker_control(request_id, req, cancel_ev),
+            name=f"claude-cloud-prompt-{request_id[:8]}",
+        )
+        self.pending_prompts[request_id] = (task, cancel_ev)
+
+        def _cleanup(_done: asyncio.Task[None]) -> None:
+            self.pending_prompts.pop(request_id, None)
+
+        task.add_done_callback(_cleanup)
+
+    async def _emit_web_fallback_notice(self) -> None:
         if self.notified_action:
             return
         self.notified_action = True
@@ -462,6 +650,238 @@ class _CloudStreamSession:
                 {"turn_id": self.handle.turn_id, "message_id": mid, "text": msg},
             )
         )
+
+    async def _answer_worker_control(
+        self, request_id: str, req: dict[str, Any], cancel_ev: asyncio.Event
+    ) -> None:
+        subtype = str(req.get("subtype") or "").strip()
+        try:
+            if subtype == "can_use_tool":
+                response_body, tool_use_id, externally = await self._answer_can_use_tool(
+                    request_id, req, cancel_ev
+                )
+            elif subtype == "request_user_dialog":
+                raw_dialog = req.get("dialog")
+                dialog: dict[str, Any] = raw_dialog if isinstance(raw_dialog, dict) else req
+                response_body, externally = await answer_user_dialog_prompt(
+                    self.handle,
+                    request_id=request_id,
+                    dialog=dialog,
+                    provider_label="Claude Cloud",
+                    cancel_event=cancel_ev,
+                )
+                tool_use_id = ""
+            elif subtype == "elicitation":
+                raw_elicit = req.get("elicitation")
+                elicit: dict[str, Any] = raw_elicit if isinstance(raw_elicit, dict) else req
+                response_body, externally = await answer_elicitation_prompt(
+                    self.handle,
+                    request_id=request_id,
+                    server_name=str(
+                        elicit.get("mcp_server_name") or elicit.get("server_name") or "Claude Cloud"
+                    ),
+                    message=str(elicit.get("message") or ""),
+                    mode=str(elicit.get("mode") or ""),
+                    url=str(elicit.get("url") or ""),
+                    requested_schema=elicit.get("requestedSchema")
+                    or elicit.get("requested_schema"),
+                    cancel_event=cancel_ev,
+                )
+                tool_use_id = ""
+            else:
+                response_body, externally = await self._answer_unknown_control(
+                    request_id, subtype, req, cancel_ev
+                )
+                tool_use_id = ""
+        except asyncio.CancelledError:
+            log.debug("claude cloud: prompt task %s cancelled", request_id)
+            return
+        if externally or response_body is None or request_id in self.settled_request_ids:
+            return
+        self.settled_request_ids.add(request_id)
+        frame = _build_control_response_payload(request_id, response_body, tool_use_id=tool_use_id)
+        await self._post_event(frame)
+
+    async def _answer_can_use_tool(
+        self, request_id: str, req: dict[str, Any], cancel_ev: asyncio.Event
+    ) -> tuple[dict[str, Any] | None, str, bool]:
+        tool_name = str(req.get("tool_name") or req.get("display_name") or "tool")
+        raw_input = req.get("input")
+        tool_input: dict[str, Any] = raw_input if isinstance(raw_input, dict) else {}
+        tool_use_id = str(req.get("tool_use_id") or "")
+        call_id = tool_use_id or f"cloud-tool-{request_id}"
+
+        if tool_name == "AskUserQuestion":
+            body, externally = await self._answer_ask_user_question(
+                tool_input, tool_use_id, cancel_ev
+            )
+            return body, tool_use_id, externally
+
+        always_rules = self._always_rules()
+        if self._auto_allows_tool(tool_name, tool_input, always_rules):
+            return self._allow_tool_body(tool_name, tool_input, tool_use_id), tool_use_id, False
+
+        summary = await self._tool_approval_summary(call_id, tool_name, tool_input, req)
+        decision, feedback, externally = await ask_cloud_approval(
+            self.handle, call_id, tool_name, tool_input, summary, cancel_event=cancel_ev
+        )
+        if externally:
+            return None, tool_use_id, True
+        body = await self._build_tool_decision_body(
+            decision, feedback, tool_name, tool_input, tool_use_id, req, always_rules
+        )
+        return body, tool_use_id, False
+
+    def _auto_allows_tool(
+        self,
+        tool_name: str,
+        tool_input: dict[str, Any],
+        always_rules: list[dict[str, Any]],
+    ) -> bool:
+        if tool_name == "ExitPlanMode":
+            return False
+        session = getattr(self.handle, "session", None)
+        return claude_bypass_chosen("claude-cli", session) or claude_rules_cover(
+            always_rules, tool_name, tool_input
+        )
+
+    async def _tool_approval_summary(
+        self,
+        call_id: str,
+        tool_name: str,
+        tool_input: dict[str, Any],
+        req: dict[str, Any],
+    ) -> str:
+        if tool_name == "ExitPlanMode":
+            return await self._announce_plan_exit_if_needed(call_id, tool_input)
+        return str(req.get("description") or "") or _claude_request_summary(tool_name, tool_input)
+
+    async def _build_tool_decision_body(
+        self,
+        decision: str,
+        feedback: str,
+        tool_name: str,
+        tool_input: dict[str, Any],
+        tool_use_id: str,
+        req: dict[str, Any],
+        always_rules: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        if decision not in ("allow", "allow_always"):
+            deny_msg = (
+                "The turn was stopped."
+                if decision == "cancel"
+                else feedback or "The person declined this action."
+            )
+            return {"behavior": "deny", "message": deny_msg}
+        body = self._allow_tool_body(tool_name, tool_input, tool_use_id)
+        if decision == "allow_always" and tool_name != "ExitPlanMode":
+            perms = claude_session_rules(tool_name, req.get("permission_suggestions"))
+            body["updatedPermissions"] = perms
+            always_rules.extend(perms)
+        if tool_name == "ExitPlanMode":
+            build = await leave_cloud_plan_mode(self.handle, "claude-cli")
+            if build:
+                body["updatedPermissions"] = [
+                    {"type": "setMode", "mode": build, "destination": "session"}
+                ]
+                self.desired_permission_mode = _normalize_claude_cloud_mode(build)
+        return body
+
+    @staticmethod
+    def _allow_tool_body(
+        tool_name: str, tool_input: dict[str, Any], tool_use_id: str
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "behavior": "allow",
+            "updatedInput": tool_input,
+            "tool_name": tool_name,
+        }
+        if tool_use_id:
+            body["toolUseID"] = tool_use_id
+        return body
+
+    async def _announce_plan_exit_if_needed(self, call_id: str, tool_input: dict[str, Any]) -> str:
+        summary = "Plan ready — approve to start building"
+        if call_id not in self.st.emitted_tool_ids:
+            self.st.emitted_tool_ids.add(call_id)
+            await self.handle.emit(
+                make_event(
+                    "tool_call",
+                    {
+                        "turn_id": self.handle.turn_id,
+                        "call_id": call_id,
+                        "name": "ExitPlanMode",
+                        "input": tool_input,
+                        "summary": summary,
+                    },
+                )
+            )
+        return summary
+
+    async def _answer_ask_user_question(
+        self, tool_input: dict[str, Any], tool_use_id: str, cancel_ev: asyncio.Event
+    ) -> tuple[dict[str, Any] | None, bool]:
+        raw = tool_input.get("questions")
+        rows = raw if isinstance(raw, list) else []
+        try:
+            specs = parse_questions({"questions": claude_question_rows(rows)})
+        except ValueError as exc:
+            log.debug("claude cloud AskUserQuestion invalid payload: %s", exc)
+            return (
+                {
+                    "behavior": "deny",
+                    "message": (
+                        f"Invalid questions ({exc}). Ask 1-4 questions with 2-4 options each."
+                    ),
+                },
+                False,
+            )
+        answers, externally = await ask_cloud_questions(
+            self.handle, specs, asker="Claude Cloud", cancel_event=cancel_ev
+        )
+        if externally:
+            return None, True
+        if not answers:
+            return (
+                {
+                    "behavior": "deny",
+                    "message": (
+                        "Nobody can answer here. Decide yourself and state your assumptions."
+                    ),
+                },
+                False,
+            )
+        if any(a.source == CANCELLED for a in answers):
+            return {"behavior": "deny", "message": "The turn was stopped."}, False
+        picked = {
+            str(row.get("question") or ""): format_question_answer_text(a)
+            for row, a in zip(rows, answers, strict=True)
+        }
+        updated = {**tool_input, "answers": picked}
+        return self._allow_tool_body("AskUserQuestion", updated, tool_use_id), False
+
+    async def _answer_unknown_control(
+        self,
+        request_id: str,
+        subtype: str,
+        req: dict[str, Any],
+        cancel_ev: asyncio.Event,
+    ) -> tuple[dict[str, Any] | None, bool]:
+        summary = f"Claude Cloud requested confirmation ({subtype or 'control_request'})"
+        detail = json.dumps(req, ensure_ascii=False, indent=2)[:2000]
+        decision, feedback, externally = await ask_cloud_approval(
+            self.handle,
+            f"cloud-ctrl-{request_id}",
+            "CloudControlRequest",
+            {"detail": detail, "subtype": subtype, "allow_always": False},
+            summary,
+            cancel_event=cancel_ev,
+        )
+        if externally:
+            return None, True
+        if decision in ("allow", "allow_always"):
+            return {"behavior": "allow", "confirmed": True}, False
+        return {"behavior": "deny", "message": feedback or "Declined by the person."}, False
 
     async def handle_session_update(self, data: dict[str, Any]) -> None:
         conn = str(data.get("connection_status") or "").lower()
@@ -690,14 +1110,15 @@ async def _check_session_archived(client: httpx.AsyncClient, ctx: _CloudStreamSe
 
 
 async def _still_working(client: httpx.AsyncClient, ctx: _CloudStreamSession) -> bool:
-    """Whether to keep watching: events came lately, or the cloud says it works.
+    """Whether to keep watching: events came lately, a prompt is open, or the cloud works.
 
-    A quiet stream alone ends nothing: the worker may run a long command. Only
-    a turn that has been silent past :data:`_IDLE_LIMIT_S` and whose session
-    no longer reports work is let go, so the thread never says "done" while
-    the cloud still writes its answer.
+    A quiet stream alone ends nothing: the worker may run a long command or wait
+    for the person to answer an open approval/question card. Only a turn that has
+    been silent past :data:`_IDLE_LIMIT_S` with no open prompt and whose session
+    no longer reports work is let go, so the thread never says "done" while the
+    cloud still writes its answer.
     """
-    if ctx.idle_for() < _IDLE_LIMIT_S:
+    if ctx.has_pending_prompts() or ctx.idle_for() < _IDLE_LIMIT_S:
         return True
     if await _session_status(client, ctx) in ("running", "requires_action"):
         ctx.last_activity = asyncio.get_running_loop().time()
@@ -858,6 +1279,28 @@ async def _wait_backoff(
     return (await _sleep_wait(delay, cancel, wake)) == "cancel"
 
 
+async def _poll_status_done(
+    client: httpx.AsyncClient,
+    ctx: _CloudStreamSession,
+    idle_polls: int,
+) -> tuple[bool, int]:
+    """Check session status during polling; returns ``(done, updated_idle_polls)``."""
+    status_info = await _fetch_session_status(client, ctx)
+    if status_info is None or ctx.has_pending_prompts():
+        return False, idle_polls
+    status = status_info[0]
+    if status == "archived":
+        return True, idle_polls
+    if status == "requires_action":
+        await ctx._emit_web_fallback_notice()
+        return False, idle_polls
+    if status == "idle":
+        idle_polls += 1
+        if idle_polls >= 2 and (ctx.st.saw_result or ctx.saw_any_event):
+            return True, idle_polls
+    return False, idle_polls
+
+
 async def _poll_until_done(
     client: httpx.AsyncClient,
     ctx: _CloudStreamSession,
@@ -886,17 +1329,9 @@ async def _poll_until_done(
         if ctx.last_seq > before_seq:
             idle_polls = 0
             delay = _POLL_INITIAL_S
-        status_info = await _fetch_session_status(client, ctx)
-        if status_info is not None:
-            status = status_info[0]
-            if status == "archived":
-                return True, False
-            if status == "requires_action":
-                await ctx._handle_worker_control_request()
-            if status == "idle":
-                idle_polls += 1
-                if idle_polls >= 2 and (ctx.st.saw_result or ctx.saw_any_event):
-                    return True, False
+        done, idle_polls = await _poll_status_done(client, ctx, idle_polls)
+        if done:
+            return True, False
         if await _wait_backoff(delay, cancel, wake):
             return True, True
         delay = min(delay * 1.3, _POLL_MAX_S)
@@ -940,6 +1375,8 @@ async def _reattach_status_is_done(
     ctx: _CloudStreamSession,
     cancel: asyncio.Event | None,
 ) -> bool:
+    if ctx.has_pending_prompts():
+        return False
     status_info = await _fetch_session_status(client, ctx)
     if status_info is None:
         return False
@@ -947,12 +1384,15 @@ async def _reattach_status_is_done(
     if status == "archived":
         return True
     if status == "requires_action":
-        await ctx._handle_worker_control_request()
+        if not ctx.has_pending_prompts():
+            await ctx._emit_web_fallback_notice()
         return False
     if status != "idle":
         return False
     before = ctx.last_seq
     await _fetch_paged_events(client, ctx, cancel=cancel)
+    if ctx.has_pending_prompts():
+        return False
     return ctx.is_turn_done() or (
         ctx.last_seq == before
         and (ctx.st.saw_result or ctx.saw_any_event or ctx.replay_upto > 0)
@@ -1009,7 +1449,10 @@ async def _stream_sse_loop(
             code, cancelled = await _consume_sse_once(client, ctx, cancel)
         except (httpx.HTTPError, OSError) as exc:
             log.debug("claude cloud SSE reconnect for %s: %s", ctx.cse_id, exc)
-            sse_failures += 1
+            if ctx.has_pending_prompts():
+                ctx.last_activity = asyncio.get_running_loop().time()
+            else:
+                sse_failures += 1
             if sse_failures >= _MAX_SSE_RETRIES:
                 return await _run_poll_fallback(client, ctx, sid, cancel, wake=wake)
             if await _wait_backoff(2.0, cancel, wake):
@@ -1022,7 +1465,7 @@ async def _stream_sse_loop(
         if code in (401, 403, 404, 405, 501):
             return await _run_poll_fallback(client, ctx, sid, cancel, wake=wake)
         if not ctx.is_turn_done():
-            if await _check_session_archived(client, ctx):
+            if not ctx.has_pending_prompts() and await _check_session_archived(client, ctx):
                 break
             if await _wait_backoff(1.5, cancel, wake):
                 return await _cancel_and_interrupt(sid, ctx.auth)
@@ -1044,6 +1487,7 @@ async def stream_claude_cloud_turn(
     existing_history: list[dict[str, Any]] | None = None,
     reattach: bool = False,
     wake: asyncio.Event | None = None,
+    permission_mode: str = "",
 ) -> ClaudeStreamOutcome:
     """Observe a Claude Cloud session until the current turn finishes."""
     ctx = _CloudStreamSession(
@@ -1057,21 +1501,28 @@ async def stream_claude_cloud_turn(
         replay_upto=replay_upto,
         on_seq=on_seq,
         existing_history=existing_history,
+        permission_mode=permission_mode,
     )
     if not reattach:
         await ctx.emit_setup("connect", where="Claude Cloud")
     timeout = httpx.Timeout(connect=15.0, read=_SSE_READ_TIMEOUT_S, write=15.0, pool=15.0)
 
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        if reattach:
-            finished, early = await _catch_up_on_reattach(client, ctx, sid, cancel, wake)
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            ctx.bind_client(client)
+            if not reattach and ctx.desired_permission_mode:
+                await ctx.sync_permission_mode()
+            if reattach:
+                finished, early = await _catch_up_on_reattach(client, ctx, sid, cancel, wake)
+                if early is not None:
+                    return early
+                if finished:
+                    return _build_stream_outcome(ctx)
+            early = await _stream_sse_loop(client, ctx, sid, cancel, wake)
             if early is not None:
                 return early
-            if finished:
-                return _build_stream_outcome(ctx)
-        early = await _stream_sse_loop(client, ctx, sid, cancel, wake)
-        if early is not None:
-            return early
+    finally:
+        await ctx.close_prompts()
 
     if not ctx.saw_any_event and not ctx.st.saw_result and not reattach:
         return ClaudeStreamOutcome(streamed=False)
