@@ -13,11 +13,13 @@
 import { useId, useState, type ReactNode } from "react";
 import { ArrowUpRight, BookOpen, Check, ChevronRight, Eye, FlaskConical, Lightbulb, Scale, ShieldCheck, TriangleAlert } from "lucide-react";
 import { fill, useT } from "@/i18n";
+import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { FolioActions } from "@/hooks/useFolio";
 import { LOOP_STEPS, folioApi, loopDone, loopStep, type FolioJournalLine, type FolioRun, type LoopStep } from "@/lib/folioApi";
+import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { DiffInlay } from "./DiffInlay";
@@ -100,11 +102,24 @@ export function Journal({ lines, locale }: { lines: FolioJournalLine[]; locale: 
   );
 }
 
-function ThreadLink({ thread }: { thread: string }) {
+/**
+ * Go to a run's coding thread, with its pull request beside it: the thread
+ * opens in the coding view and, in the desktop app, the pull request in the
+ * side panel's browser. Outside the desktop app there is no side browser, so
+ * only the thread opens and no window is thrown at the person.
+ */
+export function openRunThread(run: Pick<FolioRun, "thread" | "pr">): void {
+  if (!run.thread) return;
+  openCodingThread(run.thread);
+  const url = run.pr && /^https?:\/\//.test(run.pr.url) ? run.pr.url : "";
+  if (url && hasEmbeddedDesktopBridge()) void openLinkInIdeBrowser(url);
+}
+
+function ThreadLink({ run }: { run: FolioRun }) {
   const t = useT();
-  if (!thread) return null;
+  if (!run.thread) return null;
   return (
-    <TextLink onClick={() => openCodingThread(thread)} title={t("folio.run.thread_title")} data-testid="folio-open-thread">
+    <TextLink onClick={() => openRunThread(run)} title={t("folio.run.thread_title")} data-testid="folio-open-thread">
       {t("folio.run.thread")}
       <ArrowUpRight aria-hidden="true" />
     </TextLink>
@@ -160,7 +175,7 @@ export function WorkDetail({ run, title, actions, locale }: { run: FolioRun; tit
           >
             {t("folio.run.stop")}
           </Button>
-          <ThreadLink thread={run.thread} />
+          <ThreadLink run={run} />
         </div>
         {error && <ErrorLine>{error}</ErrorLine>}
       </DetailHead>
@@ -258,7 +273,7 @@ export function ReviewDetail({ run, title, actions, locale }: { run: FolioRun; t
             {t("folio.review.reject")}
           </Button>
           <span className="ml-auto">
-            <ThreadLink thread={run.thread} />
+            <ThreadLink run={run} />
           </span>
         </div>
 
