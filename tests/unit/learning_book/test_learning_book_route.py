@@ -15,6 +15,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import dodaios.folio as folio_package
+import dodaios.self_build as self_build_package
 from dodaios.core.config import SelfBuildConfig
 from dodaios.folio.context import META_CONFIRMED, META_PAUSED
 from dodaios.folio.store import FolioStore
@@ -24,7 +26,7 @@ from dodaios.memory.vault import runtime as vault_runtime
 from dodaios.memory.vault.store import MemoryVault
 from dodaios.rsi import night as nights
 from dodaios.self_build import Kind, SelfBuild, State
-from dodaios.ui.web import learning_book_routes, soul_routes
+from dodaios.ui.web import folio_routes, learning_book_routes, self_build_routes, soul_routes
 from dodaios.ui.web.folio_routes import router as folio_router
 from dodaios.ui.web.self_build_routes import router as self_build_router
 from dodaios.ui.web.self_improvement_routes import router as self_improvement_router
@@ -61,6 +63,16 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         folio_router,
     ):
         app.include_router(router)
+    # The routes fall back to the process-wide running loop when a state slot is
+    # empty; another test in this process may have left one running, so this
+    # world's app.state is the only place a loop can be found.
+    for module, name in (
+        (self_build_package, "current"),
+        (self_build_routes, "current_service"),
+        (folio_package, "current"),
+        (folio_routes, "current_folio"),
+    ):
+        monkeypatch.setattr(module, name, lambda: None)
 
     vault = MemoryVault(tmp_path / "vault.db")
     vault.remember(
