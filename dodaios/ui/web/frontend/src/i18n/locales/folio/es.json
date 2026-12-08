@@ -545,6 +545,24 @@
         "check": "Comprobación",
         "lesson": "Lección"
       }
+    },
+    "local_pr": {
+      "tabs_label": "Secciones del pull request local",
+      "tab_conversation": "Conversación",
+      "tab_commits": "Commits",
+      "tab_files": "Archivos cambiados",
+      "no_description": "No se escribió ningún resumen para este cambio.",
+      "ready_to_merge": "Listo para fusionar en la rama local.",
+      "view_files": "Ver archivos cambiados",
+      "commits_empty": "Todavía no hay commits listados para esta rama.",
+      "filter_files": "Filtrar archivos...",
+      "viewed_progress": "{done} / {total} revisados",
+      "diff_mode": "Vista del diff",
+      "diff_unified": "Unificado",
+      "diff_split": "Dividido",
+      "collapse_all": "Contraer todo",
+      "expand_all": "Expandir todo",
+      "viewed": "Revisado"
     }
   }
 }
