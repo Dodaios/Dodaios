@@ -110,6 +110,18 @@
       "check": "Correr depois de uma mudança em {trigger}.",
       "check_any": "Correr depois de cada mudança no projeto."
     },
+    "proof": {
+      "better": "melhor do que sem ela, medido em {n} tarefas",
+      "worse": "pior do que sem ela, medido em {n} tarefas",
+      "unclear": "sem uma diferença clara, medido em {n} tarefas",
+      "as_good": "tão bom por menos, medido em {n} tarefas",
+      "pass": "passaram {passed} de {n} pedidos, contra {without} de {m} sem ela",
+      "pass_alone": "passaram {passed} de {n} pedidos",
+      "cost": "menos custo por pedido, medido em {n} pedidos contra {m} sem ela",
+      "p": "menos correções por pedido, medido em {n} pedidos contra {m} sem ela",
+      "requests": "medido em {n} pedidos contra {m} sem ela",
+      "none": "não medido"
+    },
     "seen": {
       "not_measured": "Não medido.",
       "uses_none": "Ainda não usado.",

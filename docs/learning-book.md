@@ -9,7 +9,7 @@ entry of the book links into its own:
 
 | Loop | Its page | What the book reads | Read path |
 | --- | --- | --- | --- |
-| Memory and notes | the assistant's profile (`agent-instructions`) | "Recently learned": the learning ledger and the vault's audit log | `soul_routes._ledger_lines`, `memory.vault.pages.activity` |
+| Memory and notes | the assistant's profile (`agent-instructions`) | "Recently learned": the learning ledger and the vault's audit log | `soul_routes._ledger_lines` and `_activity` (with the book's own limits), `memory.vault.pages.activity` |
 | Ideas & Implementation | `folio` | lessons and checks | `FolioStore.lessons`, `FolioStore.checks` |
 | Built for you | `self-build` | builds that went live | `BuildLedger.list`, `SelfBuild.status` |
 | Self-improvement | `self-improvement` | changes in effect and taken back | `rsi.overview.build`, `SelfChangeRegistry.list` |
@@ -37,12 +37,17 @@ Every entry, whatever loop it comes from (`entries.py`):
   `measured: false` the page says "Not measured" (a memory, a lesson), "Not used
   yet" or "Not run yet". A note shown in fewer requests than the loop's own
   minimum says "too few to say".
-- `at_ms`: when it was learned or went into effect.
+- `at_ms`: when it was learned or went into effect. Taking it back does not
+  change it: a change taken back keeps the time it went into effect (the
+  registry's first move to trial or live), so its row stays where it was.
 - `state`: `on_trial`, `in_effect`, `taken_back`, `archived` or `locked`.
 - `actions`: the loop's own routes for "Take back" and "Lock", or `null`.
 - `facts`: the loop's own row, for wording.
 
-No number on the page is a percentage of the book's own making.
+Every number on the page is a count. What a learned change was expected to do
+is said in tasks or requests ("better than without it, measured on 159 tasks";
+"60 of 65 requests passed, against 42 of 65 without it"); the differences in
+points and the shares stay on the Self-improvement page, one click away.
 
 ## Two tracks, never mixed
 
@@ -53,8 +58,11 @@ No number on the page is a percentage of the book's own making.
 - **Changed** (the slow clock): builds that went on trial or were kept, and
   the self-change registry's learned changes (settings, coding rules, notes the
   assistant wrote for itself). Each went through a record that keeps the earlier
-  state, so each has "Take back" while it is in effect, and "Lock" where the
-  loop keeps locks (a setting and a coding rule).
+  state. "Take back" is offered exactly where the loop's own page offers it: a
+  build on trial or kept, and an archived build that made something ("Built for
+  you" removes that too); a change in effect, but not a coding rule's candidate
+  on trial. "Lock" is offered where the loop keeps locks (a setting and a coding
+  rule).
 
 Left out because nothing was learned or changed by them: a build that is still
 being made or checked, or that failed; a candidate that waits for its
@@ -72,10 +80,16 @@ One calm column, top to bottom:
   could not be read"). The window keeps the time of the last look in its own
   storage and sends it as `since_ms`; the backend stores nothing about it.
 - **A row of pills**: All, then the four places it learns in. One is selected
-  at a time and filters both lists. A pill carries no count.
+  at a time and filters both lists. The backend filters (`loop`), so a loop's
+  rows are all there under its pill however far back they lie. A pill carries
+  no count.
 - **Two lists**, Changed first, then Learned, each newest first. A list shows
   six rows; "View all" opens it in full, and there "Show earlier entries" pages
-  back in time. A row is a state icon (glyph and tone together), a title on one
+  back in time. When a loop changes, the open pages are read again from the
+  newest down, each starting below the last entry of the page above as it reads
+  now (one infinite query per list), so an entry that arrives, leaves or moves
+  while earlier pages are open is never lost and never shown twice. A row is
+  a state icon (glyph and tone together), a title on one
   line, one quiet line of facts ending in the time ("Built for you · Skill · On
   trial · 4 hours ago"), and a dot when it is new since the last look. A row
   has no button of its own.
@@ -108,6 +122,7 @@ navigation row. The page speaks of learning rounds, never of nights.
 | `since_ms` | the person's last look; `since` then counts what is newer per track |
 | `before_ms` | page back in time: entries older than this |
 | `track` | `learned` or `changed`: page only that track (the other is `null`) |
+| `loop` | `memory`, `folio`, `self_build` or `self_improvement`: only that loop's entries, with their totals and `since`; `loops` and `unreadable` still name all four |
 | `limit` | entries per page, 1 to 100 (`PAGE_SIZE`, 20) |
 
 The answer holds `loops` (state, reason, control, how many entries), `unreadable`
@@ -132,9 +147,11 @@ case file in "Built for you"; the other entries open their loop's page.
 
 ## Limits
 
-- The book shows what each read path returns: the newest 200 lines of the
-  vault's audit log, 200 builds, 200 lessons, the registry's newest 200 rows for
-  what was taken back.
+- The book shows what each read path returns, read further back than the
+  loops' own pages: the newest 200 changes of the learning ledger (its current
+  file and the one it last rotated into; the profile shows 12), the newest 200
+  of the vault's audit log, 200 builds, 200 lessons, the registry's newest 200
+  rows for what was taken back.
 - A taken-back setting is named by its title only: the registry's list does not
   carry its values.
 - An entry of Self-improvement or of the memory opens the loop's page, not the
