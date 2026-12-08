@@ -38,7 +38,7 @@ import { folioApi, type FolioProject, type FolioRun } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
 import { StateGlyph, cellMeta, cellState, cellTitle } from "./CellRecord";
-import { framingGoal, goalIcon, goalRow } from "./Goals";
+import { framingGoal, goalCounted, goalIcon, goalRow } from "./Goals";
 import { sourceIcon, sourceStarted } from "./Learning";
 import { ErrorLine, TextLink, joinFacts, tone } from "./parts";
 import { KIND_ICON } from "./visual";
@@ -190,7 +190,10 @@ interface RowLook {
   /** The same state in words, for a screen reader. */
   state: string;
   title: string;
+  /** The quiet line's facts, joined by " · ". */
   meta: string;
+  /** The row's time, which the line ends with; "" when the row has none. It is never cut off. */
+  when: string;
   /** The one small quiet mark at the row's right, with its words for a screen reader. */
   mark?: { icon: ReactNode; label: string };
 }
@@ -221,15 +224,16 @@ function useRowLook(locale: string, page: ProjectPage) {
   /** Every line ends with the row's time, in the words of what happened then. */
   const when = (item: InboxItem, key: "created" | "updated") => {
     const at = timeOf(item);
-    return at > 0 && fill(t(`folio.row.${key}`), { when: relativeTime(at, locale) });
+    return at > 0 ? fill(t(`folio.row.${key}`), { when: relativeTime(at, locale) }) : "";
   };
   /** A run's line: its pull request or branch, its kind of work, its time. */
-  const runMeta = (item: InboxItem, run: FolioRun) =>
-    joinFacts([
+  const runLine = (item: InboxItem, run: FolioRun) => ({
+    meta: joinFacts([
       run.pr ? fill(t("folio.row.pr"), { number: run.pr.number }) : t("folio.inbox.local_branch"),
       word(t, "kind", page.kinds.get(run.proposal) ?? ""),
-      when(item, "updated"),
-    ]);
+    ]),
+    when: when(item, "updated"),
+  });
   return (item: InboxItem): RowLook => {
     switch (item.type) {
       case "research":
@@ -238,10 +242,11 @@ function useRowLook(locale: string, page: ProjectPage) {
           state: t("folio.research.title"),
           title: item.investigation.question,
           meta: t(`folio.research.${item.investigation.state}`),
+          when: "",
         };
       case "review":
       case "work":
-        return { ...runIcon(t, item.run), title: page.titles.get(item.run.proposal) || item.run.branch, meta: runMeta(item, item.run) };
+        return { ...runIcon(t, item.run), title: page.titles.get(item.run.proposal) || item.run.branch, ...runLine(item, item.run) };
       case "proposal": {
         const { proposal } = item;
         const queued = proposal.state === "queued";
@@ -249,27 +254,32 @@ function useRowLook(locale: string, page: ProjectPage) {
           icon: queued ? tone(<CircleCheck aria-hidden="true" />, "text-success") : tone(<Lightbulb aria-hidden="true" />, "text-warning"),
           state: t(queued ? "folio.row.state.queued" : "folio.row.state.idea"),
           title: proposal.title,
-          meta: joinFacts([word(t, "kind", proposal.kind), when(item, "created")]),
+          meta: word(t, "kind", proposal.kind),
+          when: when(item, "created"),
         };
       }
       case "past": {
         const { run, proposal } = item;
-        if (run) return { ...runIcon(t, run), title: page.titles.get(run.proposal) || run.branch, meta: runMeta(item, run) };
+        if (run) return { ...runIcon(t, run), title: page.titles.get(run.proposal) || run.branch, ...runLine(item, run) };
         return {
           icon: tone(<LightbulbOff aria-hidden="true" />, "text-muted-foreground"),
           state: word(t, "outcome", proposal?.state ?? ""),
           title: proposal?.title ?? "",
-          meta: joinFacts([word(t, "kind", proposal?.kind ?? ""), when(item, "updated")]),
+          meta: word(t, "kind", proposal?.kind ?? ""),
+          when: when(item, "updated"),
         };
       }
       case "goal": {
         const { goal } = item;
-        const said = goalRow(t, goal, locale);
+        const open = goal.state === "open";
+        const state = capital(t(`folio.goals.state.${goal.state}`), locale);
         return {
           icon: goalIcon(goal),
-          state: capital(t(`folio.goals.state.${goal.state}`), locale),
-          title: said.title,
-          meta: joinFacts([said.line, when(item, goal.state === "open" ? "created" : "updated")]),
+          state,
+          title: goalRow(t, goal, locale).title,
+          // Facts, not the sentence of its detail: how it ended, how far its window is counted.
+          meta: joinFacts([!open && state, goalCounted(t, goal)]),
+          when: when(item, open ? "created" : "updated"),
           mark: goal.pinned ? { icon: <Pin aria-hidden="true" />, label: t("folio.goals.mark.pinned") } : undefined,
         };
       }
@@ -280,7 +290,8 @@ function useRowLook(locale: string, page: ProjectPage) {
           icon: <StateGlyph state={cellState(item.cell)} />,
           state: "",
           title: cellTitle(t, item.cell, item.shared),
-          meta: joinFacts([cellMeta(t, item.cell), when(item, "updated")]),
+          meta: cellMeta(t, item.cell),
+          when: when(item, "updated"),
           mark: framing
             ? { icon: <Target aria-hidden="true" />, label: fill(t("folio.goals.mark.frames"), { what: goalRow(t, framing, locale).title }) }
             : undefined,
@@ -293,7 +304,8 @@ function useRowLook(locale: string, page: ProjectPage) {
           icon: sourceIcon(source),
           state: resting || t("folio.record.sources"),
           title: capital(word(t, "source", source.source), locale),
-          meta: joinFacts([resting, sourceStarted(t, source), when(item, "updated")]),
+          meta: joinFacts([resting, sourceStarted(t, source)]),
+          when: when(item, "updated"),
         };
       }
       case "check": {
@@ -304,6 +316,7 @@ function useRowLook(locale: string, page: ProjectPage) {
           state: t("folio.row.state.check"),
           title: check.title,
           meta: joinFacts([archived && t("folio.checks.archived"), fill(t("folio.checks.tally"), { passes: check.passes, fails: check.fails })]),
+          when: "",
         };
       }
       case "lesson":
@@ -311,7 +324,8 @@ function useRowLook(locale: string, page: ProjectPage) {
           icon: tone(<BookOpen aria-hidden="true" />, "text-muted-foreground"),
           state: t("folio.row.state.lesson"),
           title: item.lesson.text,
-          meta: joinFacts([when(item, "created")]),
+          meta: "",
+          when: when(item, "created"),
         };
     }
   };
@@ -339,9 +353,19 @@ function Row({ item, look, onOpen }: { item: InboxItem; look: RowLook; onOpen: (
             {look.state && <span className="sr-only">{look.state}: </span>}
             {look.title}
           </span>
-          {look.meta && (
-            <span className="truncate text-meta text-muted-foreground" data-testid="folio-row-meta">
-              {look.meta}
+          {(look.meta || look.when) && (
+            // The facts give way first: the time the line ends with always stands whole.
+            <span className="flex min-w-0 text-meta text-muted-foreground" data-testid="folio-row-meta">
+              {look.meta && (
+                <span className="min-w-0 truncate" data-testid="folio-row-facts">
+                  {look.meta}
+                </span>
+              )}
+              {look.when && (
+                <span className="shrink-0 whitespace-pre" data-testid="folio-row-when">
+                  {look.meta ? ` · ${look.when}` : look.when}
+                </span>
+              )}
             </span>
           )}
         </span>

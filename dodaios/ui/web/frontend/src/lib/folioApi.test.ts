@@ -123,6 +123,8 @@ describe("normalizeOverview", () => {
       projects: [{ key: "kiln" }],
       proposals: [{ id: "p", project: "kiln", title: "T" }],
       runs: [{ id: "r", project: "kiln", proposal: "p", pr: { number: 4 } }],
+      // A settled run older than the window: its entry of the history, without journal and review facts.
+      named_runs: [{ id: "n", project: "kiln", proposal: "q", state: "merged", title: "Sort by the day written" }],
     });
     expect(data.paused).toBe(false);
     expect(data.first_visit).toBe(false);
@@ -153,6 +155,18 @@ describe("normalizeOverview", () => {
       critic: { verdict: "", findings: [] },
       pr: { number: 4, url: "", draft: false, checks: "" },
     });
+    expect(data.named_runs).toHaveLength(1);
+    expect(data.named_runs![0]).toMatchObject({
+      id: "n",
+      state: "merged",
+      title: "Sort by the day written",
+      journal: [],
+      changed: [],
+      tests: "",
+      critic: { verdict: "", findings: [] },
+    });
+    // An older backend sends no named runs.
+    expect(normalizeOverview({}).named_runs).toEqual([]);
   });
 
   it("gives whole records and goals for a record with holes in it", () => {

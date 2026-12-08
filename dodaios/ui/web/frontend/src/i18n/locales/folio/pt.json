@@ -560,6 +560,10 @@
       "mark": {
         "pinned": "Fixada",
         "frames": "Uma meta aberta conta este trabalho: {what}"
+      },
+      "row": {
+        "runs": "{counted} de {span} execuções",
+        "proposals": "{counted} de {span} propostas"
       }
     },
     "record": {

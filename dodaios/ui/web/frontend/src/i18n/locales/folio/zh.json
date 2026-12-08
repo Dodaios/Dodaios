@@ -560,6 +560,10 @@
       "mark": {
         "pinned": "已置顶",
         "frames": "一个开放目标计入这项工作：{what}"
+      },
+      "row": {
+        "runs": "{span} 次中的 {counted} 次运行",
+        "proposals": "{span} 项中的 {counted} 项提议"
       }
     },
     "record": {

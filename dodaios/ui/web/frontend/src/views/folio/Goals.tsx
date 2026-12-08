@@ -106,6 +106,11 @@ export function goalRow(t: Translate, goal: FolioGoal, locale: string): { title:
   return { title: said(t, goal, "name", now) || t("folio.goals.title"), line: said(t, goal, goal.state === "open" ? progressKey : "result", now) };
 }
 
+/** "1 of 4 proposals": how much of a goal's window is counted, for its row. */
+export function goalCounted(t: Translate, goal: FolioGoal): string {
+  return fill(t(`folio.goals.row.${goal.unit === "proposals" ? "proposals" : "runs"}`), { counted: goal.progress.counted, span: goal.span });
+}
+
 /** Would a run of this proposal count toward this open goal? The same rule its window counts by (`goals.py`). */
 export function countsToward(goal: FolioGoal, proposal: Pick<FolioProposal, "level" | "source">): boolean {
   if (goal.state !== "open") return false;
@@ -638,7 +643,7 @@ export function GoalDetail({
                   key: `quote:${index}`,
                   icon: tone(<BookOpen aria-hidden="true" />, "text-muted-foreground"),
                   title: entry.quote || entry.run,
-                  meta: entry.run ? (page.titles.get(page.settled.find((run) => run.id === entry.run)?.proposal ?? "") ?? "") : "",
+                  meta: entry.run ? (page.titles.get([...page.settled, ...page.named].find((run) => run.id === entry.run)?.proposal ?? "") ?? "") : "",
                   opens: entry.run && openable(`past:run:${entry.run}`) ? `past:run:${entry.run}` : undefined,
                   testid: "folio-goal-cause-quote",
                   wrap: true,

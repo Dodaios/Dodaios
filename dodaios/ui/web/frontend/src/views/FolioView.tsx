@@ -39,7 +39,7 @@ import { ProposalDetail } from "./folio/Proposals";
 import { CheckDetail, LessonDetail, PastDetail } from "./folio/Records";
 import { ReviewDetail, WorkDetail, openRunPr } from "./folio/Runs";
 import { COLUMN, Count, ErrorLine, TextLink } from "./folio/parts";
-import { inbox, projectKinds, projectPage, waitingFor, type InboxItem, type ProjectPage as ProjectPageData } from "./folio/words";
+import { inbox, itemOf, projectKinds, projectPage, waitingFor, type InboxItem, type ProjectPage as ProjectPageData } from "./folio/words";
 
 export function FolioView() {
   const ready = useLocaleChunk("folio");
@@ -270,19 +270,21 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
   const [left, setLeft] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   // A detail whose row left the list (approved, merged, discarded) gives way to the list.
-  const everything = inbox(page).all;
-  const current = opened ? (everything.find((item) => item.key === opened) ?? null) : null;
-  // The rows a detail may point at (a goal's runs, its lesson, the goal after it).
-  const keys = new Set(everything.map((item) => item.key));
+  const current = opened ? itemOf(page, opened) : null;
+  // The rows a detail may point at (a goal's runs, its lesson, the goal after it): the list's,
+  // and the settled runs named apart from it.
+  const keys = new Set([...inbox(page).all.map((item) => item.key), ...page.named.map((run) => `past:run:${run.id}`)]);
 
   const show = (key: string | null) => {
     setLeft(key === null ? opened : null);
     setOpened(key);
     scroller.current?.scrollTo?.({ top: 0 });
   };
+  // The settled runs the page holds, in the list or named apart from it: a cell's last runs link to them.
+  const pastOnes = [...page.settled, ...page.named];
   /** A settled run by its id (one of a kind of work's last runs): its GitHub PR when it has one, else its history entry. */
   const openRun = (id: string) => {
-    const run = page.settled.find((known) => known.id === id);
+    const run = pastOnes.find((known) => known.id === id);
     if (!run) return;
     if (openRunPr(run)) return;
     show(`past:run:${id}`);
@@ -303,8 +305,7 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
     if (key.startsWith("past:run:")) openRun(key.slice("past:run:".length));
     else show(key);
   };
-  // The settled runs the page holds: a cell's last runs link to them.
-  const pastRuns = new Map(page.settled.map((run) => [run.id, page.titles.get(run.proposal) || run.branch]));
+  const pastRuns = new Map(pastOnes.map((run) => [run.id, page.titles.get(run.proposal) || run.branch]));
   const proposalsById = new Map(data.proposals.map((p) => [p.id, p]));
   const wideLocalPr = current?.type === "review" && current.run.host === "local";
 

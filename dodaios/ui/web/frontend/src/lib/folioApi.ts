@@ -175,6 +175,11 @@ export interface FolioRun {
   agent_id: string;
   /** How often the assistant had to push the agent on. */
   nudges: number;
+  /**
+   * The review facts and the journal: what the detail of work in hand or in
+   * review shows. A settled run is an entry of the history and comes without
+   * them; `normalizeRun` leaves them empty then.
+   */
   tests: string;
   changed: string[];
   summary: string;
@@ -183,6 +188,11 @@ export interface FolioRun {
   started_ms: number;
   updated_ms: number;
   note: string;
+}
+
+/** A settled run a kind of work or a goal names that the page's window of runs lacks, with the title of its work. */
+export interface FolioNamedRun extends FolioRun {
+  title: string;
 }
 
 export interface FolioCheck {
@@ -375,10 +385,17 @@ export interface FolioOverview {
   syncing: boolean;
   status: FolioStatus;
   projects: FolioProject[];
-  /** The newest proposals, and the proposal of every run below. */
+  /** The newest proposals. */
   proposals: FolioProposal[];
-  /** The newest runs, and every run a kind of work names among its last ones (`FolioCell.last`), however old. */
+  /** The newest runs: the list, its history a whole slice of them. */
   runs: FolioRun[];
+  /**
+   * Apart from `runs`: every run a kind of work names among its last ones
+   * (`FolioCell.last`), or a shown goal names in its window or trigger, that
+   * `runs` lacks, however old. The list does not show them; the detail of that
+   * kind of work or goal opens them. `normalizeOverview` always sets it.
+   */
+  named_runs?: FolioNamedRun[];
   checks: FolioCheck[];
   lessons: FolioLesson[];
   /** Per project that is switched on: what the assistant knows about its own work there. */
@@ -682,6 +699,7 @@ export function normalizeOverview(raw: unknown): FolioOverview {
     projects: list<Partial<FolioProject>>(data.projects).map(normalizeProject),
     proposals: list<Partial<FolioProposal>>(data.proposals).map(normalizeProposal),
     runs: list<Partial<FolioRun>>(data.runs).map(normalizeRun),
+    named_runs: list<Partial<FolioNamedRun>>(data.named_runs).map((run) => ({ ...normalizeRun(run), title: text(run.title) })),
     checks: list<Partial<FolioCheck>>(data.checks).map((check) => ({
       id: text(check.id),
       project: text(check.project),

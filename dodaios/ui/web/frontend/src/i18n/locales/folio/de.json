@@ -560,6 +560,10 @@
       "mark": {
         "pinned": "Angeheftet",
         "frames": "Ein offenes Ziel zählt diese Arbeit: {what}"
+      },
+      "row": {
+        "runs": "{counted} von {span} Läufen",
+        "proposals": "{counted} von {span} Vorschlägen"
       }
     },
     "record": {

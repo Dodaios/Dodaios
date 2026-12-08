@@ -560,6 +560,10 @@
       "mark": {
         "pinned": "Pinned",
         "frames": "An open goal counts this work: {what}"
+      },
+      "row": {
+        "runs": "{counted} of {span} runs",
+        "proposals": "{counted} of {span} proposals"
       }
     },
     "record": {
