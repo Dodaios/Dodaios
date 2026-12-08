@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Final
 
+from dodaios.folio.decisions import STOPPED, Decision, DecisionLog, current, replay
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 
 from . import adapters, oracles
@@ -542,3 +543,68 @@ def checks_archived_by_the_rule(trace: Trace) -> list[str]:
 def worktrees_removed(trace: Trace) -> list[str]:
     """Every run removes the worktree it made once it has ended."""
     return [f"the worktree {path} was never removed" for path in trace.leftovers]
+
+
+# ------------------------------------------------------------------ the decision log (#2347)
+
+
+def log_of(trace: Trace) -> list[Decision]:
+    """Every decision Folio's log holds at the end of the world, the newest first."""
+    return DecisionLog(store_of(trace)).decisions()
+
+
+def decisions_logged(trace: Trace) -> list[str]:
+    """Every run Folio chose by itself left exactly one decision, none the person sealed
+    did; each holds the chosen proposal, its reason and its lot, every proposal Folio
+    admitted at that moment in its order, and how the run ended (a held run as stopped,
+    the run of the world's last step may still be open)."""
+    broken: list[str] = []
+    log = log_of(trace)
+    by_run = {decision.run: decision for decision in log}
+    if len(by_run) != len(log):
+        broken.append(f"{len(log) - len(by_run)} runs have more than one decision")
+    last = trace.plan.steps - 1
+    for start in trace.starts:
+        decision = by_run.pop(start.run, None)
+        if start.sealed:
+            if decision is not None:
+                broken.append(f"run {start.run} was sealed by the person and has a decision")
+            continue
+        if decision is None:
+            broken.append(f"run {start.run}, chosen by Folio at step {start.step}, has none")
+            continue
+        held = (decision.proposal, decision.project, decision.reason, decision.lot)
+        want = (start.proposal, start.project, start.reason, start.explored)
+        if held != want:
+            broken.append(f"the decision of run {start.run} holds {held}, the run was {want}")
+        offered = tuple(item.proposal for item in decision.offered)
+        if offered != trace.offered.get(start.run):
+            broken.append(
+                f"the decision of run {start.run} offers {offered}, Folio admitted "
+                f"{trace.offered.get(start.run)}"
+            )
+        ended = STOPPED if start.outcome == "held" else start.outcome
+        if decision.outcome != ended and not (decision.outcome == "" and start.step == last):
+            broken.append(
+                f"the decision of run {start.run} says it ended {decision.outcome!r}, "
+                f"it ended {ended!r}"
+            )
+    broken.extend(f"run {run} has a decision but the world never started it" for run in by_run)
+    return broken
+
+
+def replay_reproduces(trace: Trace) -> list[str]:
+    """Folio's own rule, given what each decision stored, picks what was picked every time,
+    and the replay counts every decision as agreeing, Folio's and the lot's apart."""
+    log = log_of(trace)
+    broken = [
+        f"replayed, decision {decision.n} picks {picked}; {decision.proposal} was picked"
+        for decision in log
+        if (picked := current(decision)) != decision.proposal
+    ]
+    counted = replay(current, log)
+    lot = sum(1 for decision in log if decision.lot)
+    for part, total in (("rule", len(log) - lot), ("lot", lot)):
+        if (counted[part]["decisions"], counted[part]["agree"]) != (total, total):
+            broken.append(f"the replay counts {counted[part]} for {part}, wanted all {total}")
+    return broken

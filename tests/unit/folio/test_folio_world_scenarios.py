@@ -253,3 +253,26 @@ def test_every_run_removes_its_worktree(name: str) -> None:
     trace = worlds.run(name, worlds.SCENARIO_SEEDS[0])
     assert trace.judged, "the judge never ran: the scenario would be vacuous"
     assert claims.worktrees_removed(trace) == []
+
+
+# ------------------------------------------------------------------ the decision log (#2347)
+
+
+def test_replaying_the_decision_log_reproduces_every_recorded_choice() -> None:
+    """#2347. Every run Folio chose by itself left one decision with everything it could
+    have chosen and how the run ended, none the person sealed did, and Folio's own rule,
+    replayed on what each decision stored, picks what was picked every time."""
+    lives, outages = _seeds("busy_life"), _seeds("outage")
+    for trace in lives:
+        assert any(start.sealed for start in trace.starts), "the person sealed nothing"
+        log = claims.log_of(trace)
+        assert any(len({item.project for item in d.offered}) > 1 for d in log), (
+            "no decision offered work of two projects: the place of a project is never read"
+        )
+        assert sum(1 for d in log if len(d.offered) > 1) >= 100, "too few real alternatives"
+        assert {d.outcome for d in log} >= {"clean", "corrected", "closed", "failed", "declined"}
+    for trace in outages:
+        assert any(d.outcome == "stopped" for d in claims.log_of(trace)), "no run was held"
+    traces = [*lives, *outages]
+    assert _all(claims.decisions_logged, traces) == []
+    assert _all(claims.replay_reproduces, traces) == []

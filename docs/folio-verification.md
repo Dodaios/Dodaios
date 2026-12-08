@@ -62,13 +62,14 @@ One step is one pass of `Folio._tick` with the coding agent's work in between
 (`driver.py` lists the ten parts): the person seals or discards when the plan
 says so, every cell gets an open proposal, `Folio.learn()` brings rests and
 goals up to date (and judges goals), the choice is made (`Folio._next()`, or a
-baseline in its place), `Folio._begin` opens the run, `builder._start` makes
-its worktree and sends the coding agent the prompt Folio composes (the lessons
-`store.recall` picks, what earlier runs established, the checks Folio keeps;
-the world reads them back from that prompt), the planted truth decides what the
-agent leaves, `builder._check` judges it (`checks.judge_change` and the
-critic), and the run ends through `builder.publish` and `review.settle`,
-`builder.fail`, `builder.decline` or `builder.hold`, which remove its worktree.
+baseline in its place), `Folio._begin` opens the run (and a run Folio chose by
+itself goes into its decision log), `builder._start` makes its worktree and
+sends the coding agent the prompt Folio composes (the lessons `store.recall`
+picks, what earlier runs established, the checks Folio keeps; the world reads
+them back from that prompt), the planted truth decides what the agent leaves,
+`builder._check` judges it (`checks.judge_change` and the critic), and the run
+ends through `builder.publish` and `review.settle`, `builder.fail`,
+`builder.decline` or `builder.hold`, which remove its worktree.
 Then 8 hours pass.
 
 **The driver mirrors one part.** The supervisor that holds the conversation
@@ -183,6 +184,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A mistake a check caught once is caught again | — | `reusable_checks` | passes |
 | A check that keeps failing is archived by the rule, and judges nothing after | — | `reusable_checks`, `busy_life`, `outage` | passes |
 | Every run removes its worktree | — | every world | passes |
+| Every run Folio chose leaves a decision, no sealed one does, and replaying the log with Folio's rule reproduces every choice | #2347 | `busy_life`, `outage` | passes |
 
 A scenario that could pass by having nothing to judge first asserts, without
 a mark, that its world produces the case: a rest that ends early, a goal gamed
