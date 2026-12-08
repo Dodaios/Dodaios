@@ -545,6 +545,24 @@
         "check": "检查",
         "lesson": "经验"
       }
+    },
+    "local_pr": {
+      "tabs_label": "本地拉取请求分区",
+      "tab_conversation": "概览",
+      "tab_commits": "提交",
+      "tab_files": "更改的文件",
+      "no_description": "此更改暂无说明。",
+      "ready_to_merge": "已准备好合并到本地分支。",
+      "view_files": "查看更改的文件",
+      "commits_empty": "此分支尚无提交记录。",
+      "filter_files": "筛选文件...",
+      "viewed_progress": "已查看 {done} / {total}",
+      "diff_mode": "差异视图",
+      "diff_unified": "合并视图",
+      "diff_split": "分栏视图",
+      "collapse_all": "全部折叠",
+      "expand_all": "全部展开",
+      "viewed": "已查看"
     }
   }
 }

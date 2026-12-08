@@ -453,38 +453,45 @@ describe("a project's page", () => {
     expect(within(learned()).getByTestId("folio-view-all").getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("every row opens its own detail, a run with a coding thread too; the thread is one click further", async () => {
+  it("opens GitHub PR rows directly in the IDE browser, while proposals and runs without a PR open their Folio detail", async () => {
+    vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
     useIdeThreadsStore.setState({ selection: { projectId: "", sessionId: null } });
-    renderView();
-    await screen.findByTestId("folio-project");
-    // In work, with a thread: its detail over the list, with the stop and the thread one click further.
-    const work = openRow("work:r-search");
-    expect(useEventStore.getState().activeSection).toBe("folio");
-    expect(threadOpen()).toBeNull();
-    expect(within(work).getByTestId("folio-stop")).toBeTruthy();
-    fireEvent.click(within(work).getByTestId("folio-open-thread"));
-    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
-    expect(threadOpen()).toBe("thread-search");
-    useEventStore.setState({ activeSection: "folio" });
-    fireEvent.click(within(work).getByTestId("folio-back"));
-    // A merged run of the history: its entry over the list, though it has a thread.
-    useIdeThreadsStore.setState({ selection: { projectId: "", sessionId: null } });
-    const merged = openRow("past:run:r-dates");
-    expect(useEventStore.getState().activeSection).toBe("folio");
-    expect(threadOpen()).toBeNull();
-    expect(within(merged).getByTestId("folio-chronicle-entry").dataset.run).toBe("r-dates");
-    // Its thread from there. Outside the desktop app there is no side browser, and no window is opened for the pull request.
-    fireEvent.click(within(merged).getByTestId("folio-open-thread"));
-    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
-    expect(threadOpen()).toBe("thread-dates");
-    expect(useIdeBrowserLinkStore.getState().pending).toBeNull();
-    // Work that waits for review opens here, where it is approved; its thread is one click further.
-    useEventStore.setState({ activeSection: "folio" });
-    const review = openRow("review:r-paste");
-    expect(within(review).getByTestId("folio-approve")).toBeTruthy();
-    fireEvent.click(within(review).getByTestId("folio-open-thread"));
-    expect(threadOpen()).toBe("thread-paste");
-    useEventStore.setState({ activeSection: "folio" });
+    useIdeBrowserLinkStore.setState({ pending: null });
+    try {
+      renderView();
+      await screen.findByTestId("folio-project");
+      // In work, without a PR yet: its detail opens in Folio, with stop and the thread link one click further.
+      const work = openRow("work:r-search");
+      expect(useEventStore.getState().activeSection).toBe("folio");
+      expect(threadOpen()).toBeNull();
+      expect(within(work).getByTestId("folio-stop")).toBeTruthy();
+      fireEvent.click(within(work).getByTestId("folio-open-thread"));
+      expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+      expect(threadOpen()).toBe("thread-search");
+      useEventStore.setState({ activeSection: "folio" });
+      fireEvent.click(within(work).getByTestId("folio-back"));
+
+      // A merged run with a GitHub PR: clicking the row opens the PR directly in the embedded IDE browser.
+      useIdeThreadsStore.setState({ selection: { projectId: "", sessionId: null } });
+      fireEvent.click(rowOf("past:run:r-dates"));
+      expect(screen.queryByTestId("folio-pane")).toBeNull();
+      expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+      expect(threadOpen()).toBe("thread-dates");
+      expect(useIdeBrowserLinkStore.getState().pending?.url).toBe(state.runs.find((run) => run.id === "r-dates")!.pr!.url);
+      expect(useIdeSidePanelStore.getState().tabs).toContain("browser");
+
+      // A run waiting for review on GitHub: clicking the row opens its PR directly in the IDE browser too.
+      useEventStore.setState({ activeSection: "folio" });
+      useIdeBrowserLinkStore.setState({ pending: null });
+      fireEvent.click(rowOf("review:r-paste"));
+      expect(screen.queryByTestId("folio-pane")).toBeNull();
+      expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+      expect(threadOpen()).toBe("thread-paste");
+      expect(useIdeBrowserLinkStore.getState().pending?.url).toBe("https://github.com/example/harbor-notes/pull/231");
+    } finally {
+      useIdeBrowserLinkStore.setState({ pending: null });
+      useEventStore.setState({ activeSection: "folio" });
+    }
   });
 
   it("no row holds an action or a link: the stop, the decision and the thread link live in the detail", async () => {
@@ -497,16 +504,17 @@ describe("a project's page", () => {
     }
   });
 
-  it("in the desktop app the run's pull request opens beside its thread, in the side panel's browser", async () => {
+  it("in the desktop app a GitHub PR without a coding thread still switches to the IDE and opens the browser panel", async () => {
     vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
+    state.runs.find((run) => run.id === "r-dates")!.thread = "";
     try {
       renderView();
       await screen.findByTestId("folio-project");
-      fireEvent.click(within(openRow("past:run:r-dates")).getByTestId("folio-open-thread"));
-      expect(threadOpen()).toBe("thread-dates");
+      fireEvent.click(rowOf("past:run:r-dates"));
+      expect(useEventStore.getState().activeSection).toBe("agentic-ide");
       expect(useIdeBrowserLinkStore.getState().pending?.url).toBe(state.runs.find((run) => run.id === "r-dates")!.pr!.url);
       expect(useIdeSidePanelStore.getState().tabs).toContain("browser");
-      // A run on a local branch has no pull request to show: its detail's link opens its thread alone.
+      // A run without a PR opens its Folio detail; its thread link opens its thread alone.
       useIdeBrowserLinkStore.setState({ pending: null });
       useEventStore.setState({ activeSection: "folio" });
       fireEvent.click(within(openRow("work:r-search")).getByTestId("folio-open-thread"));
@@ -754,61 +762,50 @@ describe("work in hand", () => {
 });
 
 describe("a run in review", () => {
-  it("on GitHub shows the decision first, then the summary, the tests, the files, the critic and the pull request", async () => {
-    renderView();
-    await screen.findByTestId("folio-project");
-    const run = within(openRow("review:r-paste")).getByTestId("folio-run-review");
-    expect(run.dataset.host).toBe("github");
-    expect(run.textContent).toContain("Pasting a picture keeps its file name");
-    expect(run.textContent).toContain("A second picture no longer replaces the first.");
-    expect(within(run).getByTestId("folio-tests").textContent).toBe("52 passed, 0 failed (2 new)");
-    expect([...within(run).getByTestId("folio-changed").querySelectorAll("li")].map((li) => li.textContent)).toEqual([
-      "src/editor/paste.ts",
-      "src/editor/paste.test.ts",
-      "src/files/names.ts",
-    ]);
-    expect(within(run).getByTestId("folio-critic").dataset.verdict).toBe("pass");
-    const pr = within(run).getByTestId("folio-pr");
-    expect(pr.querySelector("a")?.getAttribute("href")).toBe("https://github.com/example/harbor-notes/pull/231");
-    expect(pr.textContent).toContain("Pull request #231");
-    expect(within(pr).getByTestId("folio-pr-draft").textContent).toBe("open");
-    const checks = within(pr).getByTestId("folio-pr-checks");
-    expect(checks.textContent).toContain("Checks: passed");
-    expect(checks.getAttribute("href")).toBe("https://github.com/example/harbor-notes/actions/runs/9001");
-    // The approval stands before the summary.
-    const text = run.textContent ?? "";
-    expect(text.indexOf("Approve and merge")).toBeLessThan(text.indexOf("A second picture no longer replaces the first."));
-    // A GitHub review needs no diff here.
-    expect(within(run).queryByTestId("folio-diff")).toBeNull();
-    expect(calls.some((c) => c.url.endsWith("/diff"))).toBe(false);
+  it("on GitHub redirects straight to the pull request in the IDE browser", async () => {
+    vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
+    useIdeBrowserLinkStore.setState({ pending: null });
+    try {
+      renderView();
+      await screen.findByTestId("folio-project");
+      fireEvent.click(rowOf("review:r-paste"));
+      expect(screen.queryByTestId("folio-pane")).toBeNull();
+      expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+      expect(useIdeBrowserLinkStore.getState().pending?.url).toBe("https://github.com/example/harbor-notes/pull/231");
+      expect(useIdeSidePanelStore.getState().tabs).toContain("browser");
+      // A GitHub review needs no local diff fetch.
+      expect(calls.some((c) => c.url.endsWith("/diff"))).toBe(false);
+    } finally {
+      useIdeBrowserLinkStore.setState({ pending: null });
+      useEventStore.setState({ activeSection: "folio" });
+    }
   });
 
-  it("approves, which merges", async () => {
+  it("approves a local PR, which merges the branch", async () => {
     renderView();
     await screen.findByTestId("folio-project");
-    const run = within(openRow("review:r-paste")).getByTestId("folio-run-review");
+    fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
+    const run = within(openRow("review:r-units")).getByTestId("folio-run-review");
     fireEvent.click(within(run).getByTestId("folio-approve"));
-    await waitFor(() => expect(writes()).toEqual(["POST /api/folio/runs/r-paste/approve"]));
+    await waitFor(() => expect(writes()).toEqual(["POST /api/folio/runs/r-units/approve"]));
     // Decided: the detail gives way to the list, and the work stands in the history.
     await waitFor(() => expect(screen.queryByTestId("folio-pane")).toBeNull());
-    expect(groupKeys("past")).toContain("past:run:r-paste");
-    const merged = within(openRow("past:run:r-paste")).getByTestId("folio-chronicle-entry");
-    expect(merged.dataset.outcome).toBe("merged");
-    expect(merged.textContent).toContain("Pasting a picture keeps its file name");
+    expect(groupKeys("past")).toContain("past:run:r-units");
   });
 
   it("sends a request for changes as an order to the coding agent", async () => {
     renderView();
     await screen.findByTestId("folio-project");
-    const run = within(openRow("review:r-paste")).getByTestId("folio-run-review");
+    fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
+    const run = within(openRow("review:r-units")).getByTestId("folio-run-review");
     fireEvent.click(within(run).getByTestId("folio-changes-open"));
-    fireEvent.change(within(run).getByTestId("folio-changes-text"), { target: { value: "Use the date, not a counter." } });
+    fireEvent.change(within(run).getByTestId("folio-changes-text"), { target: { value: "Use the exact conversion factor." } });
     fireEvent.click(within(run).getByTestId("folio-changes-send"));
     await waitFor(() =>
       expect(calls).toContainEqual({
-        url: "/api/folio/runs/r-paste/changes",
+        url: "/api/folio/runs/r-units/changes",
         method: "POST",
-        body: { text: "Use the date, not a counter." },
+        body: { text: "Use the exact conversion factor." },
       }),
     );
     await waitFor(() => expect(screen.queryByTestId("folio-changes-form")).toBeNull());
@@ -817,17 +814,16 @@ describe("a run in review", () => {
   it("rejects only after the person has confirmed it", async () => {
     renderView();
     await screen.findByTestId("folio-project");
-    const run = within(openRow("review:r-paste")).getByTestId("folio-run-review");
+    fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
+    const run = within(openRow("review:r-units")).getByTestId("folio-run-review");
     fireEvent.click(within(run).getByTestId("folio-reject-open"));
-    expect(within(run).getByTestId("folio-reject-confirm").textContent).toContain(
-      "The pull request is closed and its branch is deleted.",
-    );
+    expect(within(run).getByTestId("folio-reject-confirm").textContent).toContain("Reject this work? Its branch is deleted.");
     expect(writes()).toEqual([]);
     fireEvent.click(within(run).getByTestId("folio-reject"));
-    await waitFor(() => expect(writes()).toEqual(["POST /api/folio/runs/r-paste/reject"]));
+    await waitFor(() => expect(writes()).toEqual(["POST /api/folio/runs/r-units/reject"]));
   });
 
-  it("of a project that is not on GitHub shows the diff of its local branch", async () => {
+  it("of a project that is not on GitHub renders a full local PR UI with Conversation, Commits and Files changed", async () => {
     renderView();
     await screen.findByTestId("folio-project");
     fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
@@ -837,32 +833,53 @@ describe("a run in review", () => {
     expect(screen.getByTestId("folio-mode-2").getAttribute("title")).toContain("stops at a local branch");
     const run = within(openRow("review:r-units")).getByTestId("folio-run-review");
     expect(run.dataset.host).toBe("local");
+    expect(within(run).getByTestId("folio-local-pr")).toBeTruthy();
     expect(within(run).getByTestId("folio-local-note").textContent).toContain("folio/height-in-feet");
     expect(within(run).queryByTestId("folio-pr")).toBeNull();
-    // The critic's objection is written out.
+    // Conversation tab: summary, tests and critic objection are visible.
     expect(within(run).getByTestId("folio-critic").dataset.verdict).toBe("object");
     expect(within(run).getByTestId("folio-critic").textContent).toContain("The factor 3.28 is rounded too early.");
+    expect(within(run).getByTestId("folio-approve").textContent).toBe("Approve and merge the branch");
 
+    // Commits tab lists commits from the local branch.
+    fireEvent.click(within(run).getByTestId("folio-local-pr-tab-commits"));
+    const commits = await within(run).findByTestId("folio-local-pr-commits");
+    expect(commits.textContent).toContain("feat(tide): display height in metres and feet");
+    expect(commits.textContent).toContain("9b7e4d1");
+
+    // Files changed tab shows file sidebar, unified & split diff, filter and viewed checkboxes.
+    fireEvent.click(within(run).getByTestId("folio-local-pr-tab-files"));
     const diff = await within(run).findByTestId("folio-diff");
     expect(calls.map((c) => c.url)).toContain("/api/folio/runs/r-units/diff");
     const files = within(diff).getAllByTestId("folio-diff-file");
-    expect(files.map((file) => file.textContent)).toEqual(["tide/format.pychanged+6−2", "tests/test_format.pynew+9−0"]);
-    expect(files[0].getAttribute("aria-pressed")).toBe("true");
-    const lines = [...within(diff).getByTestId("folio-diff-code").querySelectorAll("[data-kind]")] as HTMLElement[];
+    expect(files).toHaveLength(2);
+    expect(files[0].textContent).toContain("tide/format.py");
+    expect(files[1].textContent).toContain("tests/test_format.py");
+
+    const codeBlocks = within(diff).getAllByTestId("folio-diff-code");
+    expect(codeBlocks[0].dataset.diffMode).toBe("unified");
+    const lines = [...codeBlocks[0].querySelectorAll("[data-kind]")] as HTMLElement[];
     expect(lines.filter((line) => line.dataset.kind === "add")).toHaveLength(6);
     expect(lines.filter((line) => line.dataset.kind === "del")).toHaveLength(2);
-    // A removed line carries its old number, an added line its new one.
     const removed = lines.find((line) => line.dataset.kind === "del")!;
     expect([...removed.querySelectorAll('[data-cell="no"]')].map((cell) => cell.textContent)).toEqual(["15", ""]);
     const added = lines.find((line) => line.dataset.kind === "add")!;
     expect([...added.querySelectorAll('[data-cell="no"]')].map((cell) => cell.textContent)).toEqual(["", "15"]);
-    // The second file opens on a click.
-    fireEvent.click(files[1]);
-    expect(within(diff).getByTestId("folio-diff-code").textContent).toContain("def test_height_rounds_to_one_decimal():");
 
-    expect(within(run).getByTestId("folio-approve").textContent).toBe("Approve and merge the branch");
-    fireEvent.click(within(run).getByTestId("folio-reject-open"));
-    expect(within(run).getByTestId("folio-reject-confirm").textContent).toContain("Reject this work? Its branch is deleted.");
+    // Switch to Split side-by-side diff mode.
+    fireEvent.click(within(run).getByTestId("folio-local-pr-diff-split"));
+    expect(within(diff).getAllByTestId("folio-diff-code")[0].dataset.diffMode).toBe("split");
+    expect(within(diff).getAllByTestId("folio-split-row").length).toBeGreaterThan(0);
+
+    // Mark the first file viewed: updates the progress counter.
+    const viewedBoxes = within(diff).getAllByTestId("folio-local-pr-viewed");
+    fireEvent.click(viewedBoxes[0]);
+    expect(within(run).getByTestId("folio-local-pr-viewed-count").textContent).toBe("1 / 2 viewed");
+
+    // Filter files by path substring.
+    fireEvent.change(within(run).getByTestId("folio-local-pr-file-filter"), { target: { value: "test_format" } });
+    expect(within(diff).getAllByTestId("folio-diff-file")).toHaveLength(1);
+    expect(within(diff).getByTestId("folio-diff-file").textContent).toContain("tests/test_format.py");
   });
 });
 
@@ -882,11 +899,7 @@ describe("the history, the checks and the lessons", () => {
     // In the row the state is the icon and a word in the line of facts.
     expect(within(rowOf("past:run:r-cache")).getByTestId("folio-row-title").textContent).toBe("Failed: Cache the rendered preview");
     expect(within(rowOf("past:run:r-dates")).getByTestId("folio-row-title").textContent).toBe("Merged: Sort notes by the day they were written");
-    const merged = within(openRow("past:run:r-dates")).getByTestId("folio-chronicle-entry");
-    expect(merged.dataset.outcome).toBe("merged");
-    expect(merged.querySelector("s")).toBeNull();
-    expect(merged.textContent).toContain("Sort notes by the day they were written");
-    // A run with a coding thread opens its entry here, so Folio's note on why it failed is read.
+    // A run without a PR (failed before PR) opens its entry here, so Folio's note on why it failed is read.
     expect(state.runs.find((run) => run.id === "r-cache")!.thread).not.toBe("");
     const failed = within(openRow("past:run:r-cache")).getByTestId("folio-chronicle-entry");
     expect(useEventStore.getState().activeSection).toBe("folio");
@@ -1119,12 +1132,18 @@ describe("the goals it set itself and what it knows about its work", () => {
       "r-older-4:declined",
     ]);
     expect(lines().map((line) => line.querySelectorAll("button").length)).toEqual([1, 1, 1, 1, 1]);
-    // A run with a coding thread opens its entry here too, never the thread by itself.
-    fireEvent.click(within(lines()[0]).getByRole("button", { name: /Sort notes by the day they were written/ }));
-    expect(useEventStore.getState().activeSection).toBe("folio");
-    expect(threadOpen()).toBeNull();
-    expect(within(screen.getByTestId("folio-pane")).getByTestId("folio-chronicle-entry").dataset.run).toBe("r-dates");
-    // The oldest of them: the agent's reason for declining it is read there.
+    // A run with a GitHub PR opens that PR directly in the IDE browser.
+    vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
+    useIdeBrowserLinkStore.setState({ pending: null });
+    try {
+      fireEvent.click(within(lines()[0]).getByRole("button", { name: /Sort notes by the day they were written/ }));
+      expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+      expect(useIdeBrowserLinkStore.getState().pending?.url).toBe(state.runs.find((run) => run.id === "r-dates")!.pr!.url);
+    } finally {
+      useIdeBrowserLinkStore.setState({ pending: null });
+      useEventStore.setState({ activeSection: "folio" });
+    }
+    // The oldest of them (no PR): the agent's reason for declining it is read in Folio.
     fireEvent.click(within(lines()[4]).getByRole("button", { name: /Remove the unused export helper/ }));
     const declined = within(screen.getByTestId("folio-pane")).getByTestId("folio-chronicle-entry");
     expect(declined.dataset.outcome).toBe("declined");
@@ -1253,7 +1272,7 @@ describe("the goals it set itself and what it knows about its work", () => {
 });
 
 describe("the pictures that explain the work", () => {
-  it("names a run's pull request in the row, and shows who built it in the detail", async () => {
+  it("names a run's pull request in the row, and shows who built it in local or non-PR details", async () => {
     renderView();
     await screen.findByTestId("folio-project");
     const row = rowOf("review:r-paste");
@@ -1262,12 +1281,9 @@ describe("the pictures that explain the work", () => {
     // No badge and no chip in a row.
     expect(within(row).queryByTestId("folio-pr-badge")).toBeNull();
     expect(within(row).queryByTestId("folio-agent")).toBeNull();
-    const pane = openRow("review:r-paste");
-    expect(within(pane).getByTestId("folio-pr-badge").dataset.state).toBe("open");
+    // A building run without a PR opens its detail and shows the coding agent mark.
+    const pane = openRow("work:r-search");
     expect(within(pane).getByTestId("folio-agent").textContent).toBe("pilot");
-    // A merged run in the history shows its pull request as merged.
-    const merged = openRow("past:run:r-dates");
-    expect(within(merged).getByTestId("folio-pr-badge").dataset.state).toBe("merged");
   });
 
   it("explains a proposal at a glance, its experiment as a path, and what building it does", async () => {
@@ -1315,7 +1331,9 @@ describe("every word on the page is a word", () => {
   function readEveryRow(): string[] {
     const found = new Set<string>(rawKeys());
     for (const key of rowKeys()) {
-      const pane = openRow(key!);
+      fireEvent.click(rowOf(key!));
+      const pane = screen.queryByTestId("folio-pane");
+      if (!pane) continue;
       for (const raw of rawKeys()) found.add(raw);
       for (const toggle of within(pane).queryAllByTestId("folio-prompt-toggle")) fireEvent.click(toggle);
       const changes = within(pane).queryByTestId("folio-changes-open");
@@ -1324,11 +1342,23 @@ describe("every word on the page is a word", () => {
       const reject = within(pane).queryByTestId("folio-reject-open");
       if (reject) fireEvent.click(reject);
       for (const raw of rawKeys()) found.add(raw);
+      const commitsTab = within(pane).queryByTestId("folio-local-pr-tab-commits");
+      if (commitsTab) {
+        fireEvent.click(commitsTab);
+        for (const raw of rawKeys()) found.add(raw);
+      }
+      const filesTab = within(pane).queryByTestId("folio-local-pr-tab-files");
+      if (filesTab) {
+        fireEvent.click(filesTab);
+        for (const raw of rawKeys()) found.add(raw);
+      }
+      fireEvent.click(within(pane).getByTestId("folio-back"));
     }
     return [...found];
   }
 
   it("on the working page, with every entry opened, in every project", async () => {
+    vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
     renderView();
     await screen.findByTestId("folio-project");
     expect(readEveryRow()).toEqual([]);
@@ -1342,8 +1372,10 @@ describe("every word on the page is a word", () => {
     expect(rawKeys()).toEqual([]);
 
     fireEvent.click(screen.getAllByTestId("folio-tab").find((tab) => tab.dataset.project === "tide-table")!);
-    openRow("review:r-units");
+    const localPane = openRow("review:r-units");
+    fireEvent.click(within(localPane).getByTestId("folio-local-pr-tab-files"));
     await screen.findByTestId("folio-diff");
+    fireEvent.click(within(localPane).getByTestId("folio-back"));
     expect(readEveryRow()).toEqual([]);
 
     fireEvent.click(screen.getByTestId("folio-projects-open"));
