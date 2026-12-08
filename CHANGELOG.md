@@ -24,7 +24,7 @@ versioning per [SemVer](https://semver.org/).
 - Folio: a charter per project, drafted from its files and in force once confirmed (#2368)
 - Folio: the charter page as one plain list, the newest line first (#2380)
 - Folio: a capability map, what a project can do today, in the user's words, read in bounded time and memory (#2367, #2394)
-- Folio: the project page as one plain list, with what it knows as rows (#2366)
+- Folio: the project page as one plain list, with what it knows as rows, kept to a bounded size (#2366, #2407)
 - Folio: a goal is a bet with trigger, prediction, guardrails, parents and a full lifecycle (#2365)
 - Folio: record what a failed, closed, rejected or declined run still established (#2364)
 - Folio: open review pull requests ready for review, with honest check outcomes (#2198)
@@ -34,11 +34,13 @@ versioning per [SemVer](https://semver.org/).
 
 ### Changed
 
+- Remove the Winter design for everyone; frozen composers stay (#2404)
 - Cut live voice-call connection latency across all providers (#2336)
 - Move a plugin's stored auth state, the bar's placement, the WebSocket wire models, the relauncher and the looks installer out of the UI package (#2371, #2339, #2340, #2330, #2329)
 
 ### Fixed
 
+- Spend & Tokens no longer inflates cumulative CLI costs or counts an index twice, and the legacy agents panel adds up again (#2409)
 - Cloud threads report tokens and cost, keep long turns and keep pictures like local threads (#2383)
 - Keep tool call IDs unique across conversation turns, also when reopening a saved conversation (#2177)
 - A Gemini voice choice survives the drift guard and a restart (#2398)
