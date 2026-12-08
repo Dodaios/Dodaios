@@ -12599,10 +12599,6 @@
       "paper": {
         "name": "Papier",
         "description": "Warmes cremefarbenes Papier mit brauner Tinte, ohne Animation."
-      },
-      "winter": {
-        "name": "Winter",
-        "description": "Frostiges Eisblau und frischer Schnee mit sanft fallenden Flocken."
       }
     }
   },

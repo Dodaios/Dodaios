@@ -12599,10 +12599,6 @@
       "paper": {
         "name": "Papel",
         "description": "Papel creme quente com tinta castanha, sem animação."
-      },
-      "winter": {
-        "name": "Inverno",
-        "description": "Azul ártico gelado e neve fresca com flocos a cair devagar."
       }
     }
   },

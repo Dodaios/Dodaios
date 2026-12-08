@@ -32,8 +32,8 @@ FORMAT_VERSION = 1
 #: The app's own look. Not a design in the list; picking it switches designs off.
 STANDARD_ID = "standard"
 
-#: The design active out of the box until the person picks another or Standard.
-DEFAULT_ACTIVE_ID = "winter"
+#: The design active out of the box until the person picks another.
+DEFAULT_ACTIVE_ID = STANDARD_ID
 
 #: Colours a design may set, per appearance. Values are ``#rrggbb``.
 COLOR_KEYS: tuple[str, ...] = (
