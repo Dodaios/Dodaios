@@ -26,6 +26,8 @@ import { TeamSide, tabKey, type RoomTab } from "./TeamSide";
 import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 import type { RoomNames } from "./TeamStory";
 import { TeamThreadDraft } from "./TeamThreadDraft";
+import { ComposerQuoteStrip } from "../ComposerQuoteStrip";
+import { formatQuotedMessage, NO_QUOTES, openSideChatWithQuote, teamQuoteKey, useComposerQuotesStore } from "../threadQuotes";
 
 // The canvas brings its graph library along; it loads with the first team room opened.
 const TeamCanvas = lazy(() => import("./TeamCanvas"));
@@ -77,8 +79,20 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
   const [edge, setEdge] = useState<string | null>(null);
   const [wide, setWide] = useState(true);
   const room = useRef<HTMLDivElement | null>(null);
+  const messageInput = useRef<HTMLTextAreaElement | null>(null);
+  const quoteKey = teamQuoteKey(teamId);
+  const quotes = useComposerQuotesStore((state) => state.byTarget[quoteKey] ?? NO_QUOTES);
+  const quoteFocusNonce = useComposerQuotesStore((state) => state.focusNonce[quoteKey] ?? 0);
+  const lastQuoteFocus = useRef(quoteFocusNonce);
 
   useEffect(() => { rememberedTabs.set(teamId, { tab, following }); }, [teamId, tab, following]);
+
+  useEffect(() => {
+    if (quoteFocusNonce === lastQuoteFocus.current) return;
+    lastQuoteFocus.current = quoteFocusNonce;
+    const frame = requestAnimationFrame(() => messageInput.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [quoteFocusNonce]);
 
   // The room lays itself out by its own width, not the window's.
   useEffect(() => {
@@ -136,12 +150,16 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
   const command = (name: TeamCommand) => void run(() => commandTeamThread(teamId, name));
   const send = async () => {
     const message = text.trim();
-    if (!message || busy) return;
-    if (await run(() => messageTeamThread(teamId, message))) setText("");
+    if ((!message && quotes.length === 0) || busy) return;
+    const takenQuotes = useComposerQuotesStore.getState().takeQuotes(quoteKey);
+    const outgoing = formatQuotedMessage(takenQuotes, message);
+    if (await run(() => messageTeamThread(teamId, outgoing))) setText("");
+    else useComposerQuotesStore.getState().restoreQuotes(quoteKey, takenQuotes);
   };
   const remove = async () => {
     if (await run(() => deleteTeamThread(teamId))) {
       rememberedTabs.delete(teamId);
+      useComposerQuotesStore.getState().clearTarget(quoteKey);
       useIdeThreadsStore.getState().newThread(project.id);
     }
   };
@@ -217,6 +235,8 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
       <div className={cn("flex min-h-0 min-w-0 flex-col", wide ? "w-[clamp(380px,44%,640px)] shrink-0 border-l border-border" : "flex-1")}>
         <TeamSide thread={thread} graph={graph} names={names} folder={thread.cwd || project.path}
           tab={tab} onTab={pick} following={following} edge={edge} onCloseEdge={closeEdge} onOpenFull={openFull}
+          onQuote={!over ? (selectedText) => { useComposerQuotesStore.getState().addQuote(quoteKey, selectedText); } : undefined}
+          onAskSideChat={(selectedText) => { openSideChatWithQuote(selectedText); }}
           onFollow={() => { setEdge(null); setFollowing(!following); }} />
       </div>
     </div>
@@ -247,22 +267,25 @@ function OpenTeamThread({ teamId, project, onScreen }: { teamId: string; project
         </p>}
         {!over && <form onSubmit={(event) => { event.preventDefault(); void send(); }}
           data-winter-composer="true"
-          className="relative flex items-end gap-1 rounded-[20px] border border-border bg-secondary px-2 py-1 focus-within:border-border-strong">
+          className="relative flex flex-col gap-1.5 rounded-[20px] border border-border bg-secondary px-2 py-1.5 focus-within:border-border-strong">
           <WinterComposerHat size="sm" />
-          <textarea value={text} rows={1} onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                void send();
-              }
-            }}
-            aria-label={t("team_threads.message")} placeholder={t(disagreement ? "team_threads.message_decide" : "team_threads.message")}
-            data-testid="team-thread-message"
-            className="max-h-[160px] min-h-8 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground" />
-          <button type="submit" disabled={busy || !text.trim()} aria-label={t("team_threads.send")} title={t("team_threads.send")}
-            className="mb-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40">
-            <Send className="h-3.5 w-3.5" aria-hidden />
-          </button>
+          {quotes.length > 0 && <ComposerQuoteStrip quotes={quotes} onRemove={(id) => useComposerQuotesStore.getState().removeQuote(quoteKey, id)} className="px-1 pt-0.5" />}
+          <div className="flex items-end gap-1">
+            <textarea ref={messageInput} value={text} rows={1} onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+              aria-label={t("team_threads.message")} placeholder={t(disagreement ? "team_threads.message_decide" : "team_threads.message")}
+              data-testid="team-thread-message"
+              className="max-h-[160px] min-h-8 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground" />
+            <button type="submit" disabled={busy || (!text.trim() && quotes.length === 0)} aria-label={t("team_threads.send")} title={t("team_threads.send")}
+              className="mb-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40">
+              <Send className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          </div>
         </form>}
       </div>
     </footer>

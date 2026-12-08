@@ -21,7 +21,7 @@ import { fill, useLocaleChunk, useT } from "@/i18n";
 import { useRunLocale } from "@/components/runs/format";
 import { cn } from "@/lib/utils";
 import { noteLook, readLastLook, useBookAction, useFreshEntry, useLearningBook, useTrackPages } from "@/hooks/useLearningBook";
-import { LOOPS, joinPages, type BookAction, type BookEntry, type LearningBook, type Track } from "@/lib/learningBookApi";
+import { LOOPS, isNewSince, joinPages, type BookAction, type BookEntry, type LearningBook, type Track } from "@/lib/learningBookApi";
 import { isSectionId, useEventStore } from "@/store/events";
 import { openBuild } from "@/store/selfBuildFocus";
 import { relativeTime } from "./selfBuild/shared";
@@ -317,7 +317,7 @@ function TrackSection({
               entry={entry}
               locale={locale}
               now={now}
-              isNew={lastLook !== null && entry.at_ms > lastLook}
+              isNew={isNewSince(entry, lastLook)}
               onOpen={() => onOpen(entry)}
             />
           ))}

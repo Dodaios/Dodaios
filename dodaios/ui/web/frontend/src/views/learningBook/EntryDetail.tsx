@@ -10,7 +10,7 @@ import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import type { BookAction, BookEntry } from "@/lib/learningBookApi";
 import { StateIcon, metaWords } from "./EntryRow";
-import { evidenceWords, expectedWords, loopName, seenWords, whatWords } from "./words";
+import { endedByWords, evidenceWords, expectedWords, loopName, seenWords, stateWord, whatWords } from "./words";
 
 const BUTTON =
   "inline-flex h-8 items-center gap-1.5 rounded-md border border-border-strong px-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
@@ -80,6 +80,7 @@ function Body({
 }) {
   const loop = loopName(t, entry.loop);
   const evidence = evidenceWords(t, entry);
+  const endedBy = endedByWords(t, entry);
   const { take_back: takeBack, lock } = entry.actions;
   return (
     <>
@@ -127,6 +128,14 @@ function Body({
         >
           {seenWords(t, entry)}
         </dd>
+        {endedBy && (
+          <>
+            <dt className="text-muted-foreground">{stateWord(t, entry.state)}</dt>
+            <dd className="min-w-0 text-foreground" data-testid="lb-ended-by">
+              {endedBy}
+            </dd>
+          </>
+        )}
       </dl>
 
       {error && (

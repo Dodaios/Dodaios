@@ -169,9 +169,9 @@ interface FolderPickerProps {
 
 /** A bare word shorter than this only narrows the list already on screen. */
 const SEARCH_MIN = 2;
-const SEARCH_DEBOUNCE_MS = 250;
+const SEARCH_DEBOUNCE_MS = 180;
 /** How many folders from elsewhere on the machine are offered at once. */
-const HITS_SHOWN = 12;
+const HITS_SHOWN = 20;
 
 interface Listing {
   /** The folder these entries are in; null is the start view's places. */
