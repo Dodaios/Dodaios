@@ -550,7 +550,7 @@ def _effect(texts: Mapping[str, str]) -> tuple[list[Entry], Policy]:
         try:
             value = value_of(texts[name])
             base = json.loads(texts[name]).get("base")
-        except (PolicyError, ValueError, AttributeError) as exc:
+        except (PolicyError, ValueError, AttributeError) as exc:  # rests; the page shows why
             entries.append(Entry(name, None, None, "dormant", str(exc)))
             continue
         base = tuple(base) if isinstance(base, list) else base
@@ -560,7 +560,7 @@ def _effect(texts: Mapping[str, str]) -> tuple[list[Entry], Policy]:
             continue
         try:
             Policy.of({**held, name: value})
-        except PolicyError as exc:
+        except PolicyError as exc:  # cannot stand beside the others: rests, the page says why
             entries.append(Entry(name, value, base, "dormant", str(exc)))
             continue
         held[name] = value
@@ -917,7 +917,7 @@ def _candidate_of(change: Change, in_effect: Policy) -> Policy | None:
             changed.pop(change.target, None)
             return Policy.of(changed)
         return in_effect.with_value(change.target, value_of(change.after))
-    except PolicyError:
+    except PolicyError:  # the gate refuses it and records why ("does not fit the policy")
         return None
 
 

@@ -123,7 +123,7 @@ def _install_folio_policy(data_dir: Path) -> Any:
 
     try:
         return policy.install(data_dir)
-    except Exception:  # noqa: BLE001 — learned values are an improvement, not a requirement
+    except (OSError, ValueError, TypeError):  # a folder it cannot look into: defaults apply
         log.warning(
             "Folio's learned rule values could not be loaded; defaults apply", exc_info=True
         )
