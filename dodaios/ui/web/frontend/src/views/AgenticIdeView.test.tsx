@@ -68,10 +68,7 @@ describe("Agentic IDE project flow", () => {
     render(<AgenticIdeView />);
     fireEvent.click(await screen.findByRole("button", { name: "Connect folder" }));
     expect(api.fetchIdeAgents).toHaveBeenCalledWith(true);
-    fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
     fireEvent.click(screen.getByRole("button", { name: "Pick folder" }));
-    fireEvent.click(screen.getByRole("button", { name: "Use this folder" }));
-    await screen.findByRole("button", { name: "Change" });
     fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
     await waitFor(() => expect(openProject).toHaveBeenCalledWith("/code/app", undefined));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect project" })).toBeNull());

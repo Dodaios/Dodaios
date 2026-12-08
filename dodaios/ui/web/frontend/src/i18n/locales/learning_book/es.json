@@ -91,6 +91,10 @@
       "archived": "Archivado",
       "locked": "Bloqueado"
     },
+    "ended": {
+      "assistant": "Por el propio asistente",
+      "person": "Por ti"
+    },
     "what": {
       "coding_policy": "Una regla sobre cómo se dirige a los agentes de programación"
     },
