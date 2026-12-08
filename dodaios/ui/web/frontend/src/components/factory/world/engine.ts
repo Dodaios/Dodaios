@@ -1,10 +1,16 @@
 import {
-  ACESFilmicToneMapping, AmbientLight, BackSide, BufferAttribute, Color, DirectionalLight,
-  Float32BufferAttribute, FogExp2, HalfFloatType, HemisphereLight, Mesh, MeshBasicMaterial,
-  PerspectiveCamera, PMREMGenerator, PointLight, Scene, SphereGeometry, SRGBColorSpace,
-  Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Object3D, type Texture,
+  ACESFilmicToneMapping,
+  HalfFloatType,
+  PCFSoftShadowMap,
+  PerspectiveCamera,
+  Scene,
+  SRGBColorSpace,
+  Vector2,
+  WebGLRenderer,
+  WebGLRenderTarget,
 } from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
@@ -13,59 +19,75 @@ import { releaseWebglContext } from "@/hooks/useWebglSurface";
 
 import { recall, remember } from "../data/memory";
 import type { FactoryOrder } from "../data/orders";
-import {
-  aggregateWorkshopActivity, routeOrderToWorkshops, WORKSHOP_IDS,
-  type OrderWorkshopRouting, type WorkshopId,
-} from "../data/workshopRouter";
 import type { Say } from "../line/plateArt";
-import { FactoryParticleSystem } from "../vfx/particles";
-import { WeldingSparksSystem } from "../vfx/weldingSparks";
-import type { WorkshopModule } from "../workshops/types";
-import { buildW01SyntaxFoundry } from "../workshops/w01SyntaxFoundry";
-import { buildW02CodeAssembly } from "../workshops/w02CodeAssembly";
-import { buildW03AppSurface } from "../workshops/w03AppSurface";
-import { buildW04GlassDiagram } from "../workshops/w04GlassDiagram";
-import { buildW05SoundMill } from "../workshops/w05SoundMill";
-import { buildW06ImagePrint } from "../workshops/w06ImagePrint";
-import { buildW07FilmWorks } from "../workshops/w07FilmWorks";
-import { buildW08ModelWorks } from "../workshops/w08ModelWorks";
-import { buildW09GameWorld } from "../workshops/w09GameWorld";
-import { buildW10FinalAssembly, type W10FinalAssemblyModule } from "../workshops/w10FinalAssembly";
-import { CameraRig, type CameraMode } from "./cameraRig";
-import { buildCatwalkNetwork, type CatwalkNetwork } from "./catwalks";
-import { buildMegastructureChasm, type ChasmWorld } from "./chasm";
-import { batchStaticSceneMeshes, type StaticBatchResult } from "./drawBatcher";
-import { GlbKit } from "./glbKit";
-import { createMaterials, type FactoryMaterials } from "./materials";
-import { OrderFlowSystem } from "./orderFlow";
+import { CollisionWorld, type SpatialAuditReport } from "../physics/collisionWorld";
+import { buildDirectorAvatar, type DirectorAvatarHandle } from "../render/avatar";
+import { buildGigafactoryHall, type GigafactoryHall } from "../render/hallBuilder";
+import { buildBayMachines, buildOverheadCrane, type BayMachineHandles, type HallCraneHandle } from "../render/machinesBuilder";
+import { createFactoryPbrMaterials, type FactoryPbrMaterials } from "../render/pbrMaterials";
+import { buildRobotFleet, type RobotFleetHandle } from "../render/robotsBuilder";
+import { installStudioLighting, type StudioLightingRig } from "../render/studioEnv";
+import { FactoryWorkpieceRenderer } from "../render/tokenSlabs";
+import { FactoryVfxSystem } from "../render/vfx";
+import { FactorySimulation } from "../sim/factorySim";
+import { BAY_COUNT, BAY_ZS, LINE_X, SUBAGENT_BAY_COUNT } from "../sim/hallLayout";
+import type { LiveFactoryEvent, StationId, Vec3 } from "../sim/types";
+import { FactoryCameraRig, type CameraMode } from "./cameraRig";
 import { FactoryPicker, type PickHit } from "./picking";
-import { Player, type ViewMode } from "./player";
-import { buildConvergingRailNetwork, type RailNetwork } from "./railNetwork";
 import { FactorySoundscape } from "./soundscape";
-import { WORKSHOP_SITES } from "./topology";
-import { buildTenWorksTram, type TenWorksTram } from "./tram10";
-import { Walk } from "./walk";
+
+/**
+ * Dodaios Precision Gigafactory 3D Engine.
+ *
+ * Wires the pure deterministic 60 Hz `FactorySimulation` and exact solid
+ * `CollisionWorld` into a real-time soft-shadowed PBR WebGL2/ACES rendering
+ * pipeline with GTAO ambient occlusion, selective bloom, physics sparks,
+ * articulated 6-axis IK robots, live printed 3D code slabs, and 4 camera modes.
+ */
 
 export type Quality = "high" | "balanced" | "reduced";
+export type ViewMode = "first" | "third";
+
 interface QualitySpec {
-  lines: number; pixelRatio: number; bloom: boolean; lights: number;
-  textures: number; detail: 0 | 1 | 2; antialias: boolean;
+  readonly pixelRatio: number;
+  readonly shadowMap: 0 | 1024 | 2048;
+  readonly gtao: boolean;
+  readonly bloom: boolean;
+  readonly workLights: number;
+  readonly texSize: 256 | 512;
+  readonly detail: 0 | 1 | 2;
+  readonly antialias: boolean;
 }
+
 export const QUALITY: Record<Quality, QualitySpec> = {
-  high: { lines: 10, pixelRatio: 1.5, bloom: true, lights: 10, textures: 512, detail: 2, antialias: true },
-  balanced: { lines: 10, pixelRatio: 1.25, bloom: true, lights: 6, textures: 512, detail: 1, antialias: true },
-  reduced: { lines: 10, pixelRatio: 1, bloom: false, lights: 3, textures: 256, detail: 0, antialias: false },
+  high: { pixelRatio: 1.5, shadowMap: 2048, gtao: true, bloom: true, workLights: 6, texSize: 512, detail: 2, antialias: true },
+  balanced: { pixelRatio: 1.25, shadowMap: 1024, gtao: false, bloom: true, workLights: 4, texSize: 512, detail: 1, antialias: true },
+  reduced: { pixelRatio: 1.0, shadowMap: 0, gtao: false, bloom: false, workLights: 2, texSize: 256, detail: 0, antialias: false },
 };
 
 export type PromptAction = "board" | "alight" | "alightNext" | "rideOn" | "call" | "open" | "talk" | "replay";
 export interface Prompt { action: PromptAction; key: "E" | "R" | "F"; stop?: number; sessionId?: string }
+
 export interface HudState {
-  aboard: boolean; view: ViewMode; cameraMode: CameraMode; activeWorkshop: WorkshopId;
-  activeWorkshops: WorkshopId[]; soundEnabled: boolean; ready: boolean; stop: number | null;
-  level: 0 | 1 | 2; sessionId: string | null; prompts: Prompt[]; gettingOff: boolean;
+  aboard: boolean;
+  view: ViewMode;
+  cameraMode: CameraMode;
+  activeStation: StationId;
+  activeBay: number;
+  tokensPrinted: number;
+  timeScale: number;
+  paused: boolean;
+  soundEnabled: boolean;
+  ready: boolean;
+  stop: number | null;
+  level: 0 | 1 | 2;
+  sessionId: string | null;
+  prompts: Prompt[];
+  gettingOff: boolean;
   tram: { atStop: number | null; next: number; down: boolean; leavesIn: number | null };
   looking: boolean;
 }
+
 export interface EngineCallbacks {
   onHud: (state: HudState) => void;
   onOpen: (sessionId: string) => void;
@@ -73,118 +95,62 @@ export interface EngineCallbacks {
   onAnswer?: (sessionId: string) => void;
   onHandheld: () => void;
 }
-export interface EngineOptions { quality: Quality; say: Say; still: boolean; callbacks: EngineCallbacks }
+
+export interface EngineOptions {
+  quality: Quality;
+  say: Say;
+  still: boolean;
+  callbacks: EngineCallbacks;
+}
+
 export interface PerfReport {
-  frames: number; averageMs: number; p50Ms: number; p95Ms: number; p99Ms: number; maxMs: number;
-  drawCalls: number; triangles: number; pixelRatio: number; width: number; height: number; renderer: string;
+  frames: number;
+  averageMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  p99Ms: number;
+  maxMs: number;
+  drawCalls: number;
+  triangles: number;
+  pixelRatio: number;
+  width: number;
+  height: number;
+  renderer: string;
 }
 
-const FOG = 0x170704;
 const MAX_FPS = 60;
-const FROZEN_HERO_TIME = 12.4;
-const CAMERA_CYCLE: readonly CameraMode[] = ["overview", "walk", "tram", "follow"];
-
-function buildEnvironment(renderer: WebGLRenderer): Texture {
-  const envScene = new Scene();
-  const shell = new Mesh(new SphereGeometry(50, 24, 16), new MeshBasicMaterial({ side: BackSide, vertexColors: true }));
-  const position = shell.geometry.getAttribute("position");
-  const colours = new Float32Array(position.count * 3);
-  const top = new Color(0.14, 0.22, 0.34);
-  const middle = new Color(0.14, 0.055, 0.032);
-  const bottom = new Color(1.25, 0.36, 0.09);
-  const c = new Color();
-  for (let i = 0; i < position.count; i += 1) {
-    const h = position.getY(i) / 50;
-    if (h > 0) c.copy(middle).lerp(top, Math.min(1, h * 1.4));
-    else c.copy(middle).lerp(bottom, Math.min(1, -h * 1.2) ** 1.35);
-    colours.set([c.r, c.g, c.b], i * 3);
-  }
-  shell.geometry.setAttribute("color", new BufferAttribute(colours, 3));
-  envScene.add(shell);
-
-  const lamps: readonly [number, number, number, number, number, number][] = [
-    [10, 28, 22, 2.4, 3.0, 3.8], [-24, 26, -14, 2.4, 3.0, 3.8], [24, 26, -18, 2.4, 3.0, 3.8],
-    [22, 14, 12, 1.75, 1.32, 0.84], [-18, 15, -22, 1.65, 1.24, 0.78],
-    [0, -24, 0, 1.45, 0.44, 0.12],
-  ];
-  for (const [x, y, z, r, g, b] of lamps) {
-    const orb = new Mesh(new SphereGeometry(2.8, 8, 6), new MeshBasicMaterial({ color: new Color(r, g, b) }));
-    orb.position.set(x, y, z);
-    envScene.add(orb);
-  }
-  const gen = new PMREMGenerator(renderer);
-  const target = gen.fromScene(envScene, 0.04);
-  gen.dispose();
-  envScene.traverse((node) => {
-    const mesh = node as Mesh;
-    mesh.geometry?.dispose();
-    if (mesh.material && !Array.isArray(mesh.material)) mesh.material.dispose();
-  });
-  return target.texture;
-}
-
-/**
- * Guarantees every mesh whose material uses `vertexColors: true` (including
- * excluded `OrderFlowSystem` sleds/cargo and custom workshop split meshes) has
- * a matching-count RGB `color` attribute so WebGL2 never reads default black.
- */
-function ensureVertexColorAttributes(root: Object3D): void {
-  root.traverse((obj) => {
-    if (!(obj instanceof Mesh)) return;
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-    if (!mats.some((m) => m && m.vertexColors)) return;
-    const pos = obj.geometry.getAttribute("position");
-    if (!pos || pos.count === 0) return;
-    const col = obj.geometry.getAttribute("color");
-    if (!col || col.count !== pos.count) {
-      const ones = new Float32Array(pos.count * 3);
-      ones.fill(1);
-      obj.geometry.setAttribute("color", new Float32BufferAttribute(ones, 3));
-    }
-  });
-}
+const CAMERA_CYCLE: readonly CameraMode[] = ["walk", "overview", "follow", "tram"];
 
 export class FactoryEngine {
   private readonly renderer: WebGLRenderer;
   private readonly composer: EffectComposer | null;
+  private readonly gtaoPass: GTAOPass | null;
   private readonly bloomPass: UnrealBloomPass | null;
   private readonly scene = new Scene();
-  private readonly camera = new PerspectiveCamera(50, 1, 0.25, 420);
-  private readonly materials: FactoryMaterials;
-  private readonly environment: Texture;
-  private readonly kit = new GlbKit();
-  private readonly walk = new Walk();
-  private readonly player: Player;
+  private readonly camera = new PerspectiveCamera(50, 1, 0.2, 160);
+  private readonly lighting: StudioLightingRig;
+  private readonly materials: FactoryPbrMaterials;
+  private readonly collision = new CollisionWorld();
+  private readonly sim = new FactorySimulation();
+  private readonly hall: GigafactoryHall;
+  private readonly bayMachines: BayMachineHandles[] = [];
+  private readonly crane: HallCraneHandle;
+  private readonly robots: RobotFleetHandle;
+  private readonly workpieces: FactoryWorkpieceRenderer;
+  private readonly avatar: DirectorAvatarHandle;
+  private readonly vfx: FactoryVfxSystem;
+  private readonly cameraRig: FactoryCameraRig;
+  private readonly picker: FactoryPicker;
   private readonly sound = new FactorySoundscape();
-  private readonly lights: PointLight[] = [];
-  private readonly lampSpots: Vector3[] = [];
   private readonly spec: QualitySpec;
   private readonly callbacks: EngineCallbacks;
   private readonly resize: ResizeObserver | null = null;
   private readonly frameTimes: number[] = [];
   private readonly keyHandler: (e: KeyboardEvent) => void;
 
-  private chasm: ChasmWorld | null = null;
-  private rails: RailNetwork | null = null;
-  private catwalks: CatwalkNetwork | null = null;
-  private tram: TenWorksTram | null = null;
-  private orderFlow: OrderFlowSystem | null = null;
-  private sparks: WeldingSparksSystem | null = null;
-  private particles: FactoryParticleSystem | null = null;
-  private cameraRig: CameraRig | null = null;
-  private picker: FactoryPicker | null = null;
-  private staticBatch: StaticBatchResult | null = null;
-  private workshops: WorkshopModule[] = [];
-  private w10Hub: W10FinalAssemblyModule | null = null;
-
-  private orders: FactoryOrder[] = [];
-  private routings: OrderWorkshopRouting[] = [];
-  private say: Say;
   private followed: string | null;
-  private activeWorkshop: WorkshopId = "w10";
-  private ready = false;
-  private renderedOnce = false;
-  private frozen = false;
+  private activeStation: StationId = "printer";
+  private activeBay = 0;
   private frame = 0;
   private last = 0;
   private time = 0;
@@ -194,69 +160,109 @@ export class FactoryEngine {
   private inputEnabled = true;
   private hudKey = "";
   private hudAt = 0;
-  private lightsAt = 0;
   private discard = false;
-  private prevOrderCount = 0;
-  private prevQuestionCount = 0;
-  private pendingOrderBind = false;
-  private ordersBoundOnce = false;
-  rate = 1;
+  private prevTokensPrinted = 0;
+  private prevQuestions = 0;
+  private renderedOnce = false;
   frameCap = MAX_FPS;
 
   constructor(private readonly host: HTMLElement, options: EngineOptions) {
     this.spec = QUALITY[options.quality];
     this.callbacks = options.callbacks;
     this.still = options.still;
-    this.say = options.say;
 
     this.renderer = new WebGLRenderer({ antialias: this.spec.antialias, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.spec.pixelRatio));
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.shadowMap.enabled = this.spec.shadowMap > 0;
+    this.renderer.shadowMap.type = PCFSoftShadowMap;
     this.renderer.info.autoReset = false;
     Object.assign(this.renderer.domElement.style, { display: "block", width: "100%", height: "100%" });
     host.appendChild(this.renderer.domElement);
 
-    this.scene.background = new Color(FOG);
-    this.scene.fog = new FogExp2(FOG, 0.0052);
-    this.environment = buildEnvironment(this.renderer);
-    this.scene.environment = this.environment;
-    this.scene.add(new HemisphereLight(0x7490b5, 0x5c1d09, 0.78));
-    this.scene.add(new AmbientLight(0x28262b, 0.24));
+    this.lighting = installStudioLighting(this.scene, this.renderer, this.spec.shadowMap);
+    this.materials = createFactoryPbrMaterials(this.spec.texSize);
 
-    const abyssUp = new DirectionalLight(0xd94b14, 0.82);
-    abyssUp.position.set(24, -180, 32);
-    const steelRim = new DirectionalLight(0xc8e0ff, 1.48);
-    steelRim.position.set(-45, 160, -35);
-    this.scene.add(abyssUp, steelRim);
+    // Build architectural hall, 3 CAD-aligned production bays, crane, robots, code slabs & avatar
+    this.hall = buildGigafactoryHall(this.materials, this.spec.detail);
+    this.scene.add(this.hall.group);
 
-    this.materials = createMaterials(this.spec.textures);
-    this.player = new Player(this.materials);
-    this.player.figure.visible = false;
-    this.scene.add(this.player.figure);
-
-    for (let i = 0; i < this.spec.lights; i += 1) {
-      const light = new PointLight(0xffd4a0, 0, 18, 2.0);
-      this.lights.push(light);
-      this.scene.add(light);
+    for (let bay = 0; bay < BAY_COUNT; bay += 1) {
+      const m = buildBayMachines(bay, this.materials);
+      this.bayMachines.push(m);
+      this.scene.add(m.group);
     }
 
-    if (this.spec.bloom) {
+    this.crane = buildOverheadCrane(this.materials);
+    this.robots = buildRobotFleet(this.materials);
+    this.workpieces = new FactoryWorkpieceRenderer(this.materials);
+    this.avatar = buildDirectorAvatar(this.materials);
+    this.vfx = new FactoryVfxSystem(this.spec.workLights);
+    this.scene.add(
+      this.crane.group,
+      this.robots.group,
+      this.workpieces.group,
+      this.avatar.root,
+      this.vfx.group,
+    );
+
+    // Post-processing pipeline (MSAA HalfFloat target + GTAO on High + selective HDR Bloom + ACES)
+    if (this.spec.bloom || this.spec.gtao) {
       const size = this.renderer.getDrawingBufferSize(new Vector2());
-      const target = new WebGLRenderTarget(Math.max(1, size.x), Math.max(1, size.y), {
-        type: HalfFloatType, samples: this.spec.antialias ? 4 : 0,
+      const w = Math.max(1, size.x);
+      const h = Math.max(1, size.y);
+      const target = new WebGLRenderTarget(w, h, {
+        type: HalfFloatType,
+        samples: this.spec.antialias ? 4 : 0,
       });
       this.composer = new EffectComposer(this.renderer, target);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
-      const halfRes = new Vector2(Math.max(1, Math.floor(size.x / 2)), Math.max(1, Math.floor(size.y / 2)));
-      this.bloomPass = new UnrealBloomPass(halfRes, 0.18, 0.26, 1.48);
-      this.composer.addPass(this.bloomPass);
+
+      if (this.spec.gtao) {
+        const gtao = new GTAOPass(this.scene, this.camera, w, h);
+        gtao.output = GTAOPass.OUTPUT.Default;
+        gtao.updateGtaoMaterial({ radius: 0.42, distanceExponent: 1.5, thickness: 1.2, samples: 12, scale: 1.0 });
+        this.gtaoPass = gtao;
+        this.composer.addPass(gtao);
+      } else {
+        this.gtaoPass = null;
+      }
+
+      if (this.spec.bloom) {
+        this.bloomPass = new UnrealBloomPass(
+          new Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
+          0.14,
+          0.28,
+          1.65,
+        );
+        this.composer.addPass(this.bloomPass);
+      } else {
+        this.bloomPass = null;
+      }
       this.composer.addPass(new OutputPass());
     } else {
       this.composer = null;
+      this.gtaoPass = null;
       this.bloomPass = null;
     }
+
+    this.cameraRig = new FactoryCameraRig({
+      camera: this.camera,
+      host: this.host,
+      canvas: this.renderer.domElement,
+      collision: this.collision,
+      initialMode: "walk",
+      onModeChange: () => this.emitHud(true),
+    });
+
+    this.picker = new FactoryPicker({
+      canvas: this.renderer.domElement,
+      camera: this.camera,
+      onPick: (hit) => this.handlePick(hit),
+    });
+    this.refreshPickTargets();
 
     this.followed = recall().followed;
     this.keyHandler = (e: KeyboardEvent) => this.onKeyDown(e);
@@ -265,167 +271,83 @@ export class FactoryEngine {
       this.resize = new ResizeObserver(() => this.fit());
       this.resize.observe(host);
     }
+
     this.fit();
+    this.stepAll(0.016);
+    this.emitHud(true);
     this.last = performance.now();
     this.frame = requestAnimationFrame(this.loop);
-    void this.initWorld();
   }
 
-  private async initWorld(): Promise<void> {
-    await this.kit.loadAll();
-    if (this.disposed) return;
+  // -------------------------------------------------------------- public API
 
-    const bgDetail = (this.spec.detail > 0 ? this.spec.detail - 1 : 0) as 0 | 1 | 2;
-    this.chasm = buildMegastructureChasm(this.kit, bgDetail);
-    this.rails = buildConvergingRailNetwork(this.kit, bgDetail);
-    this.catwalks = buildCatwalkNetwork(this.kit, this.walk);
-    this.tram = buildTenWorksTram(this.kit);
-    if (this.still) this.tram.placeAtStop(0);
-    this.scene.add(this.chasm.group, this.rails.group, this.catwalks.group, this.tram.group);
-    this.lampSpots.push(...this.chasm.lampSpots, ...this.rails.lampSpots);
-
-    const w10 = buildW10FinalAssembly(this.kit, WORKSHOP_SITES.w10, this.spec.detail);
-    this.w10Hub = w10;
-    this.workshops = [
-      buildW01SyntaxFoundry(this.kit, WORKSHOP_SITES.w01, this.spec.detail),
-      buildW02CodeAssembly(this.kit, WORKSHOP_SITES.w02, this.spec.detail),
-      buildW03AppSurface(this.kit, WORKSHOP_SITES.w03, this.spec.detail),
-      buildW04GlassDiagram(this.kit, WORKSHOP_SITES.w04, this.spec.detail),
-      buildW05SoundMill(this.kit, WORKSHOP_SITES.w05, this.spec.detail),
-      buildW06ImagePrint(this.kit, WORKSHOP_SITES.w06, this.spec.detail),
-      buildW07FilmWorks(this.kit, WORKSHOP_SITES.w07, this.spec.detail),
-      buildW08ModelWorks(this.kit, WORKSHOP_SITES.w08, this.spec.detail),
-      buildW09GameWorld(this.kit, WORKSHOP_SITES.w09, this.spec.detail),
-      w10,
-    ];
-
-    this.sparks = new WeldingSparksSystem();
-    this.particles = new FactoryParticleSystem();
-    this.scene.add(this.sparks.group, this.particles.group);
-
-    const pickRoots: Object3D[] = [];
-    for (const ws of this.workshops) {
-      this.scene.add(ws.group);
-      this.lampSpots.push(...ws.lampSpots);
-      pickRoots.push(...ws.pickables);
-      if (ws.id === "w04" && ws.sparkSpots?.[0]) this.sparks.setDynamicSite("w04_saw", { position: ws.sparkSpots[0], active: true, intensity: 1.0 });
-      if (ws.id === "w08" && ws.sparkSpots?.[0]) this.sparks.setDynamicSite("w08_stag", { position: ws.sparkSpots[0], active: true, intensity: 1.15 });
-      if (ws.id === "w10" && ws.sparkSpots?.[0]) this.sparks.setDynamicSite("w10_qa_alert", { position: ws.sparkSpots[0], active: false, intensity: 1.2 });
-      if (ws.id === "w06" && ws.tileOrigin) {
-        this.particles.setW06Origin(ws.tileOrigin, WORKSHOP_SITES.w06.yaw);
-        this.particles.setW06Active(true, 1.0);
-      }
-      if (ws.id === "w01" && ws.steamSpots?.[0]) this.particles.setSteamVent("w01_casting_pit", ws.steamSpots[0], 1.35);
-      if (ws.id === "w04" && ws.steamSpots?.[0]) this.particles.setSteamVent("w04_crucibles", ws.steamSpots[1] ?? ws.steamSpots[0], 1.15);
-      if (ws.id === "w05" && ws.steamSpots?.[0]) this.particles.setSteamVent("w05_wave_stamper", ws.steamSpots[0], 1.05);
-    }
-
-    this.orderFlow = new OrderFlowSystem(this.kit);
-    this.scene.add(this.orderFlow.group);
-
-    this.cameraRig = new CameraRig({
-      camera: this.camera, host: this.host, canvas: this.renderer.domElement,
-      walk: this.walk, player: this.player, tram: this.tram, orderFlow: this.orderFlow,
-      initialMode: "overview", onModeChange: () => this.emitHud(true),
-    });
-    this.cameraRig.setEnabled(this.inputEnabled);
-    if (this.followed) this.cameraRig.setFollowedOrder(this.followed);
-
-    this.picker = new FactoryPicker({
-      canvas: this.renderer.domElement, camera: this.camera, onPick: (hit) => this.handlePick(hit),
-    });
-    this.picker.setEnabled(this.inputEnabled);
-    this.picker.setTargets([...pickRoots, ...this.orderFlow.getClickableRoots()]);
-
-    const excludeRoots: Object3D[] = [
-      this.player.figure, this.tram.car, this.orderFlow.group, this.sparks.group, this.particles.group,
-    ];
-    for (const name of [
-      "w10_approval_beacon_bulb", "w10_delivery_energy_ring",
-      "w10_qa_lantern_test", "w10_qa_lantern_types", "w10_qa_lantern_lint", "w10_qa_lantern_build", "w10_qa_lantern_gate",
-    ]) {
-      const node = w10.group.getObjectByName(name);
-      if (node) excludeRoots.push(node);
-    }
-
-    ensureVertexColorAttributes(this.scene);
-    this.staticBatch = batchStaticSceneMeshes(this.scene, (t) => this.stepForBatch(t), excludeRoots);
-    this.scene.add(this.staticBatch.group);
-
-    this.ready = true;
-    this.bindOrdersToScene();
-    const now = performance.now();
-    this.stepScene(0, now);
-    this.placeLights(now, true);
+  setOrders(orders: FactoryOrder[]): void {
+    this.sim.setOrders(orders);
+    if (!this.followed && orders[0]) this.followed = orders[0].session_id;
+    const questions = orders.filter((o) => o.question !== null).length;
+    if (questions > this.prevQuestions) this.sound.playApprovalPulse();
+    this.prevQuestions = questions;
     this.emitHud(true);
-    if (this.frozen) this.auditRenderNow();
   }
 
-  private handlePick(hit: PickHit): void {
-    if (hit.kind === "approval") {
-      const asking = this.orders.find((o) => o.question !== null);
-      if (asking && this.callbacks.onAnswer) this.callbacks.onAnswer(asking.session_id);
-      else this.callbacks.onHandheld();
-      return;
-    }
-    if (hit.kind === "order" && hit.sessionId) { this.callbacks.onOpen(hit.sessionId); return; }
-    if (hit.kind === "hub_cube") {
-      const first = this.orders.find((o) => o.state === "delivered") ?? this.orders[0];
-      if (first) this.callbacks.onOpen(first.session_id);
-      return;
-    }
-    if (hit.workshopId) this.focusWorkshop(hit.workshopId);
+  ingestLiveEvent(event: LiveFactoryEvent): void {
+    this.sim.ingestLiveEvent(event);
   }
 
-  private onKeyDown(e: KeyboardEvent): void {
-    if (!this.inputEnabled || this.disposed) return;
-    const el = e.target as HTMLElement | null;
-    if (el && typeof el.closest === "function" && el.closest("input, textarea, select, [contenteditable]")) return;
-    if (e.code === "Tab") { e.preventDefault(); this.callbacks.onHandheld(); return; }
-    if (e.code === "KeyV" && !e.repeat && this.cameraRig) {
-      e.preventDefault();
-      this.setCameraMode(CAMERA_CYCLE[(CAMERA_CYCLE.indexOf(this.cameraRig.getMode()) + 1) % CAMERA_CYCLE.length]);
-      return;
-    }
-    if (e.code === "KeyM" && !e.repeat) this.setSoundEnabled(!this.sound.enabled);
+  setAwake(awake: boolean): void {
+    this.awake = awake;
+    if (awake) this.last = performance.now();
   }
 
-  setAwake(awake: boolean): void { this.awake = awake; if (awake) this.last = performance.now(); }
-  setStill(still: boolean): void { this.still = still; if (still && this.sound.enabled) this.sound.setEnabled(false); }
-  setSay(say: Say): void { this.say = say; this.bindOrdersToScene(); }
-  followedId(): string | null { return this.followed; }
-  getCameraMode(): CameraMode { return this.cameraRig?.getMode() ?? "overview"; }
-  isSoundEnabled(): boolean { return this.sound.enabled; }
-  callTram(stop: number): void { this.tram?.callTo(stop); }
-  ordersNow(): FactoryOrder[] { return this.orders; }
-  abandon(): void { this.discard = true; }
+  setStill(still: boolean): void {
+    this.still = still;
+    if (still && this.sound.enabled) this.sound.setEnabled(false);
+  }
+
+  setSay(_say: Say): void {
+    // Diegetic console badges use universal engineering tokens; HUD strings update reactively.
+  }
 
   setInputEnabled(enabled: boolean): void {
     this.inputEnabled = enabled;
-    this.cameraRig?.setEnabled(enabled);
-    this.picker?.setEnabled(enabled);
+    this.cameraRig.setEnabled(enabled);
+    this.picker.setEnabled(enabled);
   }
+
+  followedId(): string | null { return this.followed; }
+  getCameraMode(): CameraMode { return this.cameraRig.getMode(); }
+  isSoundEnabled(): boolean { return this.sound.enabled; }
+  abandon(): void { this.discard = true; }
 
   setFollowed(sessionId: string | null): void {
     this.followed = sessionId;
-    this.cameraRig?.setFollowedOrder(sessionId);
-    if (sessionId && this.cameraRig?.getMode() === "follow") this.cameraRig.followOrder(sessionId);
-  }
-
-  setCameraMode(mode: CameraMode): void {
-    if (!this.cameraRig) return;
-    if (mode === "follow" && !this.followed && this.orders[0]) {
-      this.followed = this.orders[0].session_id;
-      this.cameraRig.setFollowedOrder(this.followed);
+    if (sessionId) {
+      const bay = this.sim.getBayOfSession(sessionId);
+      if (bay !== null) this.activeBay = bay;
     }
-    this.cameraRig.setMode(mode);
-    this.tram?.setPassenger(mode === "tram");
     this.emitHud(true);
   }
 
-  focusWorkshop(id: WorkshopId): void {
-    this.activeWorkshop = id;
-    this.cameraRig?.focusWorkshop(id);
+  setCameraMode(mode: CameraMode): void {
+    this.cameraRig.setMode(mode);
+    this.emitHud(true);
+  }
+
+  focusStation(station: StationId, bayIndex = this.activeBay): void {
+    this.activeStation = station;
+    this.activeBay = Math.max(0, Math.min(BAY_COUNT - 1, bayIndex));
+    this.cameraRig.focusStation(this.activeBay, station);
+    this.emitHud(true);
+  }
+
+  setTimeScale(scale: number): void {
+    this.sim.setTimeScale(scale);
+    this.emitHud(true);
+  }
+
+  togglePause(): void {
+    const snap = this.sim.snapshot();
+    this.sim.setPaused(!snap.paused);
     this.emitHud(true);
   }
 
@@ -435,80 +357,132 @@ export class FactoryEngine {
   }
 
   stopOf(sessionId: string): number | null {
-    const routing = this.routings.find((r) => r.sessionId === sessionId);
-    return routing ? WORKSHOP_IDS.indexOf(routing.primaryWorkshop) : null;
+    return this.sim.getBayOfSession(sessionId);
+  }
+
+  callTram(stop: number): void {
+    this.focusStation("printer", stop);
   }
 
   replay(sessionId: string): void {
-    const routing = this.routings.find((r) => r.sessionId === sessionId);
-    if (routing) this.focusWorkshop(routing.primaryWorkshop);
+    if (this.sim.replayOrder(sessionId)) {
+      const bay = this.sim.getBayOfSession(sessionId);
+      if (bay !== null) this.focusStation("printer", bay);
+    }
   }
 
-  setOrders(orders: FactoryOrder[]): void {
-    this.orders = orders;
-    this.routings = orders.map((o) => routeOrderToWorkshops(o));
-    if (!this.followed && orders[0]) {
-      this.followed = orders[0].session_id;
-      this.cameraRig?.setFollowedOrder(this.followed);
+  // ------------------------------------------------ visual & spatial audit API
+
+  auditReady(): boolean { return this.renderedOnce; }
+  auditSpatialReport(): SpatialAuditReport { return this.collision.auditSpatialIntegrity(); }
+  auditSetPreset(presetId: string): boolean {
+    const ok = this.cameraRig.setAuditPreset(presetId);
+    if (ok) {
+      this.stepAll(0);
+      this.renderFrame(0);
     }
-    const questions = orders.filter((o) => o.question !== null).length;
-    if (questions > this.prevQuestionCount) this.sound.playApprovalPulse();
-    else if (orders.length > this.prevOrderCount) this.sound.playForgePour();
-    this.prevOrderCount = orders.length;
-    this.prevQuestionCount = questions;
-    if (this.frozen && this.ordersBoundOnce) {
-      this.pendingOrderBind = true;
-    } else {
-      this.bindOrdersToScene();
-    }
-    if (!this.frozen) this.emitHud(true);
+    return ok;
+  }
+  auditStepSeconds(seconds: number): void {
+    const steps = Math.max(1, Math.round(seconds * 30));
+    for (let i = 0; i < steps; i += 1) this.stepAll(1 / 30);
+    this.renderFrame(0);
   }
 
-  private matchWorkshopOrders(wsId: WorkshopId, byId: Map<string, FactoryOrder>) {
-    const routings = wsId === "w10" ? this.routings : this.routings.filter((r) => r.activeWorkshops.includes(wsId));
-    const orders = routings.map((r) => byId.get(r.sessionId)).filter((o): o is FactoryOrder => o !== undefined);
-    return { orders, routings };
+  perf(reset = false): PerfReport {
+    const sorted = [...this.frameTimes].sort((a, b) => a - b);
+    const at = (share: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0;
+    const sum = sorted.reduce((acc, v) => acc + v, 0);
+    const gl = this.renderer.getContext();
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const report: PerfReport = {
+      frames: sorted.length,
+      averageMs: sorted.length ? sum / sorted.length : 0,
+      p50Ms: at(0.5),
+      p95Ms: at(0.95),
+      p99Ms: at(0.99),
+      maxMs: sorted[sorted.length - 1] ?? 0,
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      pixelRatio: this.renderer.getPixelRatio(),
+      width: this.host.clientWidth,
+      height: this.host.clientHeight,
+      renderer: info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "",
+    };
+    if (reset) this.frameTimes.length = 0;
+    return report;
   }
 
-  private bindOrdersToScene(): void {
-    if (!this.ready) return;
-    if (this.orders.length > 0) this.ordersBoundOnce = true;
-    this.pendingOrderBind = false;
-    this.orderFlow?.setOrders(this.orders);
-    const byId = new Map(this.orders.map((o) => [o.session_id, o]));
-    for (const ws of this.workshops) {
-      const matched = this.matchWorkshopOrders(ws.id, byId);
-      ws.bindOrders(matched.orders, matched.routings, this.say);
+  // --------------------------------------------------------------- internals
+
+  private handlePick(hit: PickHit): void {
+    if (hit.kind === "approval" && hit.sessionId) {
+      if (this.callbacks.onAnswer) this.callbacks.onAnswer(hit.sessionId);
+      else this.callbacks.onHandheld();
+      return;
     }
-    if (this.w10Hub && this.sparks) {
-      const hasFail = Object.values(this.w10Hub.getQaState()).includes("fail");
-      this.sparks.setSiteActive("w10_qa_alert", hasFail, hasFail ? 1.35 : 0);
+    if (hit.kind === "order" && hit.sessionId) {
+      this.setFollowed(hit.sessionId);
+      this.callbacks.onOpen(hit.sessionId);
+      return;
     }
-    if (this.picker && this.orderFlow) {
-      const roots: Object3D[] = [];
-      for (const ws of this.workshops) roots.push(...ws.pickables);
-      roots.push(...this.orderFlow.getClickableRoots());
-      this.picker.setTargets(roots);
+    if (hit.station) {
+      this.focusStation(hit.station, hit.bayIndex ?? this.activeBay);
     }
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    if (!this.inputEnabled || this.disposed) return;
+    const el = e.target as HTMLElement | null;
+    if (el && typeof el.closest === "function" && el.closest("input, textarea, select, [contenteditable]")) return;
+    if (e.code === "Tab") {
+      e.preventDefault();
+      this.callbacks.onHandheld();
+      return;
+    }
+    if (e.code === "KeyV" && !e.repeat) {
+      e.preventDefault();
+      const idx = CAMERA_CYCLE.indexOf(this.cameraRig.getMode());
+      this.setCameraMode(CAMERA_CYCLE[(idx + 1) % CAMERA_CYCLE.length]);
+      return;
+    }
+    if (e.code === "KeyP" && !e.repeat) {
+      e.preventDefault();
+      this.togglePause();
+      return;
+    }
+    if (e.code === "KeyM" && !e.repeat) {
+      this.setSoundEnabled(!this.sound.enabled);
+    }
+  }
+
+  private refreshPickTargets(): void {
+    const roots = [
+      ...this.bayMachines.flatMap((m) => m.pickables),
+      ...this.robots.pickables,
+      ...this.workpieces.getPickables(),
+    ];
+    this.picker.setTargets(roots);
   }
 
   private fit(): void {
-    const width = Math.max(1, this.host.clientWidth);
-    const height = Math.max(1, this.host.clientHeight);
-    this.renderer.setSize(width, height, false);
-    this.composer?.setSize(width, height);
+    const w = Math.max(1, this.host.clientWidth);
+    const h = Math.max(1, this.host.clientHeight);
+    this.renderer.setSize(w, h, false);
+    this.composer?.setSize(w, h);
+    this.gtaoPass?.setSize(w, h);
     if (this.bloomPass) {
       const buf = this.renderer.getDrawingBufferSize(new Vector2());
       this.bloomPass.setSize(Math.max(1, Math.floor(buf.x / 2)), Math.max(1, Math.floor(buf.y / 2)));
     }
-    this.camera.aspect = width / height;
+    this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
 
   private readonly loop = (now: number): void => {
     if (this.disposed) return;
     this.frame = requestAnimationFrame(this.loop);
-    if (!this.awake || this.frozen) {
+    if (!this.awake) {
       this.last = now;
       return;
     }
@@ -516,44 +490,87 @@ export class FactoryEngine {
     if (elapsed < 1000 / this.frameCap - 1.5) return;
     this.last = now;
     const dt = Math.min(0.05, elapsed / 1000);
-    this.time += dt;
     this.frameTimes.push(elapsed);
     if (this.frameTimes.length > 1800) this.frameTimes.shift();
-    this.stepScene(dt, now);
+
+    this.stepAll(dt);
     this.renderFrame(dt);
   };
 
-  private stepForBatch(time: number): void {
-    for (const ws of this.workshops) {
-      ws.update({ time, dt: 0.016, still: false, activity: 0.85, orders: [], routings: [] });
-    }
-  }
+  private stepAll(dt: number): void {
+    this.time += dt;
 
-  private stepScene(dt: number, now: number): void {
-    const simTime = this.frozen ? FROZEN_HERO_TIME : this.time;
-    const isStill = this.still || this.frozen;
-    this.tram?.update(dt, isStill);
-    this.cameraRig?.update(dt, isStill);
-    this.chasm?.update(simTime, isStill);
-    this.orderFlow?.update(simTime, isStill);
-    this.sparks?.update(simTime);
-    this.particles?.update(simTime);
+    // 1. Feed player position into sim (so AGVs yield!) & dynamic robot obstacles into collision
+    const p = this.cameraRig.getPlayerPosition();
+    this.sim.setPlayerPosition(p.x, p.y, p.z);
+    if (!this.still && dt > 0) this.sim.step(dt);
+    this.collision.setDynamicObstacles(this.sim.getDynamicObstacles());
 
-    const activityMap = aggregateWorkshopActivity(this.orders);
-    const byId = new Map(this.orders.map((o) => [o.session_id, o]));
-    for (const ws of this.workshops) {
-      const matched = this.matchWorkshopOrders(ws.id, byId);
-      ws.update({
-        time: simTime, dt: dt * this.rate, still: isStill,
-        activity: Math.max(0.25, activityMap[ws.id].intensity),
-        orders: matched.orders, routings: matched.routings,
-      });
+    const snap = this.sim.snapshot();
+
+    // 2. Sync follow-target (tracks newest live token slab or active assembly chassis!)
+    const followedLine =
+      snap.lines.find((l) => l.sessionId === this.followed) ??
+      snap.lines.find((l) => l.sessionId !== null) ??
+      null;
+    let followTarget: Vec3 | null = null;
+    if (followedLine) {
+      const leadSlab = followedLine.activeSlabs.find((s) => s.stage === "picked") ?? followedLine.activeSlabs[0];
+      const movingCh = followedLine.chassis.find((c) => c.stage !== "assembly");
+      followTarget = leadSlab?.pos ?? movingCh?.pos ?? { x: LINE_X.printerCenter + 3, y: 1.1, z: BAY_ZS[followedLine.bayIndex] };
     }
-    this.staticBatch?.syncDynamic();
-    if (!this.frozen) {
-      this.placeLights(now, false);
-      this.emitHud(false);
+
+    // 3. Step camera rig & sync articulated third-person Director Avatar
+    this.cameraRig.update(dt, this.still, followTarget);
+    const dir = this.cameraRig.getDirectorState();
+    this.avatar.root.visible = dir.showAvatar;
+    if (dir.showAvatar) {
+      this.avatar.update(dir.x, dir.y, dir.z, dir.yaw, dir.stride, dir.moving01, dir.grounded, this.still);
     }
+
+    // 4. Sync Hall Sub-Agent Doors, Bay Machines, Crane, Articulated Robots, and 3D Code Slabs
+    for (let slot = 0; slot < SUBAGENT_BAY_COUNT; slot += 1) {
+      const sub = snap.subAgents.find((s) => s.baySlot === slot);
+      this.hall.setSubAgentDoor(slot, sub?.doorOpen ?? 0);
+    }
+    for (let i = 0; i < BAY_COUNT; i += 1) {
+      this.bayMachines[i].update(snap.lines[i], snap.time);
+    }
+    this.crane.update(snap.crane);
+    this.robots.sync(snap.lines, snap.subAgents, snap.time);
+    this.workpieces.sync(snap.lines, snap.time);
+
+    // 5. Emit real physics welding & laser sparks + position dynamic station PointLights
+    const dynamicLights: { pos: Vec3; color: string; intensity: number; distance: number }[] = [];
+    for (const line of snap.lines) {
+      const z0 = BAY_ZS[line.bayIndex];
+      if (line.arm.welding) {
+        if (!this.still) this.vfx.emitBurst(line.arm.target, 3, false);
+        dynamicLights.push({ pos: { x: line.arm.target.x, y: line.arm.target.y + 0.2, z: line.arm.target.z }, color: "#ff9d3b", intensity: 7.5, distance: 7.5 });
+      }
+      if (line.printer.laserActive && line.sessionId) {
+        const lx = LINE_X.printerCenter + line.printer.x;
+        const lz = z0 + line.printer.z;
+        if (!this.still && Math.sin(this.time * 40 + line.bayIndex) > 0.4) {
+          this.vfx.emitBurst({ x: lx, y: 1.08, z: lz }, 2, true);
+        }
+        dynamicLights.push({ pos: { x: lx, y: 1.35, z: lz }, color: "#22d3ee", intensity: 5.5, distance: 7.0 });
+      }
+      if (line.delivered) {
+        dynamicLights.push({ pos: { x: LINE_X.showcaseCenter, y: 2.8, z: z0 }, color: "#38bdf8", intensity: 4.2, distance: 8.0 });
+      }
+    }
+    this.vfx.setDynamicLights(dynamicLights);
+    this.vfx.update(dt, this.still);
+
+    // Subtle token-print audio feedback when sound is enabled
+    if (snap.totalTokensPrinted > this.prevTokensPrinted) {
+      this.prevTokensPrinted = snap.totalTokensPrinted;
+      this.sound.playForgePour();
+    }
+
+    this.refreshPickTargets();
+    this.emitHud(false);
   }
 
   private renderFrame(dt: number): void {
@@ -563,123 +580,35 @@ export class FactoryEngine {
     this.renderedOnce = true;
   }
 
-  private placeLights(now: number, force: boolean): void {
-    if (!force && now - this.lightsAt < 250) return;
-    this.lightsAt = now;
-    const eye = this.camera.position;
-    const nearest = [...this.lampSpots].sort((a, b) => a.distanceToSquared(eye) - b.distanceToSquared(eye));
-    this.lights.forEach((light, i) => {
-      const spot = nearest[i];
-      if (!spot) { light.intensity = 0; return; }
-      light.position.copy(spot);
-      light.intensity = 12;
-    });
-  }
-
   private emitHud(force: boolean): void {
     const now = performance.now();
     if (!force && now - this.hudAt < 180) return;
     this.hudAt = now;
-    const activity = aggregateWorkshopActivity(this.orders);
-    const activeWorkshops = WORKSHOP_IDS.filter((id) => activity[id].orders.length > 0);
-    const mode = this.getCameraMode();
-    const tramState = this.tram
-      ? {
-          atStop: this.tram.atStop(), next: this.tram.nextStop(), down: this.tram.headingDown(),
-          leavesIn: this.tram.leavesIn() === null ? null : Math.ceil(this.tram.leavesIn() as number),
-        }
-      : { atStop: null, next: 0, down: false, leavesIn: null };
+    const snap = this.sim.snapshot();
+    const dir = this.cameraRig.getDirectorState();
     const state: HudState = {
-      aboard: mode === "tram", view: this.player.view, cameraMode: mode,
-      activeWorkshop: this.activeWorkshop, activeWorkshops, soundEnabled: this.sound.enabled,
-      ready: this.ready, stop: tramState.atStop, level: 0, sessionId: this.followed,
-      prompts: [], gettingOff: false, tram: tramState, looking: false,
+      aboard: this.cameraRig.getMode() === "tram",
+      view: dir.showAvatar ? "third" : "first",
+      cameraMode: this.cameraRig.getMode(),
+      activeStation: this.activeStation,
+      activeBay: this.activeBay,
+      tokensPrinted: snap.totalTokensPrinted,
+      timeScale: snap.timeScale,
+      paused: snap.paused,
+      soundEnabled: this.sound.enabled,
+      ready: true,
+      stop: this.activeBay,
+      level: 0,
+      sessionId: this.followed,
+      prompts: [],
+      gettingOff: false,
+      tram: { atStop: this.activeBay, next: (this.activeBay + 1) % BAY_COUNT, down: false, leavesIn: null },
+      looking: false,
     };
     const key = JSON.stringify(state);
     if (key === this.hudKey) return;
     this.hudKey = key;
     this.callbacks.onHud(state);
-  }
-
-  // === Playwright Audit & Automated Verification API ===
-
-  auditReady(): boolean { return this.ready && this.renderedOnce; }
-  auditNudgeCamera(dYaw: number, dPitch: number): void { this.cameraRig?.auditNudgeCamera(dYaw, dPitch); }
-  auditSetFrozen(frozen: boolean): void {
-    this.frozen = frozen;
-    this.last = performance.now();
-    if (frozen) this.time = FROZEN_HERO_TIME;
-    else if (this.pendingOrderBind) this.bindOrdersToScene();
-    this.stepScene(0, this.last);
-  }
-  auditSetAngle(presetId: string): boolean {
-    if (!this.cameraRig) return false;
-    const ok = this.cameraRig.auditSetAngle(presetId);
-    if (ok) {
-      const now = performance.now();
-      this.stepScene(0, now);
-      this.placeLights(now, true);
-    }
-    return ok;
-  }
-  auditRenderNow(): void { this.stepScene(0, performance.now()); this.renderFrame(0); }
-
-  auditCoplanarCollisions(): number {
-    let collisions = 0;
-    const planes = new Map<string, number>();
-    this.scene.traverse((obj) => {
-      const mesh = obj as Mesh;
-      if (!mesh.isMesh || !mesh.visible || mesh.name.startsWith("instanced")) return;
-      const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-      if (!mat || mat.transparent) return;
-      const geo = mesh.geometry;
-      if (!geo.boundingBox) geo.computeBoundingBox();
-      const bb = geo.boundingBox;
-      if (!bb || (bb.max.y - bb.min.y > 0.01 && bb.max.x - bb.min.x > 0.01 && bb.max.z - bb.min.z > 0.01)) return;
-      const wp = mesh.getWorldPosition(new Vector3());
-      const key = `${Math.round(wp.x * 20)}:${Math.round(wp.y * 200)}:${Math.round(wp.z * 20)}`;
-      const seen = planes.get(key) ?? 0;
-      if (seen > 0) collisions += 1;
-      planes.set(key, seen + 1);
-    });
-    return collisions;
-  }
-
-  auditWalkCheck(): boolean {
-    this.setCameraMode("walk");
-    const footing = this.walk.groundBelow(0, 3.0, 15.2, 6.0);
-    return footing ? this.walk.step(0, footing.y, 15.2, 0.8, 15.2, footing.patch) !== null : false;
-  }
-
-  auditOpenFirstOrder(): boolean {
-    const target = this.orders[0];
-    if (!target) return false;
-    this.callbacks.onOpen(target.session_id);
-    return true;
-  }
-
-  perf(reset = false): PerfReport {
-    const sorted = [...this.frameTimes].sort((a, b) => a - b);
-    const at = (share: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0;
-    const sum = sorted.reduce((total, value) => total + value, 0);
-    const gl = this.renderer.getContext();
-    const info = gl.getExtension("WEBGL_debug_renderer_info");
-    const report: PerfReport = {
-      frames: sorted.length, averageMs: sorted.length ? sum / sorted.length : 0,
-      p50Ms: at(0.5), p95Ms: at(0.95), p99Ms: at(0.99), maxMs: sorted[sorted.length - 1] ?? 0,
-      drawCalls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles,
-      pixelRatio: this.renderer.getPixelRatio(), width: this.host.clientWidth, height: this.host.clientHeight,
-      renderer: info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "",
-    };
-    if (reset) this.frameTimes.length = 0;
-    return report;
-  }
-
-  describe(): { stop: number; sessionId: string | null; node: string | null; operation: string | null }[] {
-    return WORKSHOP_IDS.map((id, index) => {
-      const r = this.routings.find((entry) => entry.primaryWorkshop === id) ?? null;
-      return { stop: index, sessionId: r?.sessionId ?? null, node: id, operation: r?.deliverableKind ?? null };
-    });
   }
 
   dispose(): void {
@@ -689,23 +618,18 @@ export class FactoryEngine {
     cancelAnimationFrame(this.frame);
     window.removeEventListener("keydown", this.keyHandler);
     this.resize?.disconnect();
-    this.picker?.dispose();
-    this.cameraRig?.dispose();
+    this.picker.dispose();
+    this.cameraRig.dispose();
     this.sound.dispose();
-    this.staticBatch?.dispose();
-    this.staticBatch = null;
-    for (const ws of this.workshops) ws.dispose();
-    this.orderFlow?.dispose();
-    this.sparks?.dispose();
-    this.particles?.dispose();
-    this.tram?.dispose();
-    this.catwalks?.dispose();
-    this.rails?.dispose();
-    this.chasm?.dispose();
-    this.player.dispose();
-    this.kit.dispose();
+    this.vfx.dispose();
+    this.avatar.dispose();
+    this.workpieces.dispose();
+    this.robots.dispose();
+    this.crane.dispose();
+    for (const m of this.bayMachines) m.dispose();
+    this.hall.dispose();
     this.materials.dispose();
-    this.environment.dispose();
+    this.lighting.dispose();
     this.composer?.dispose();
     this.renderer.dispose();
     releaseWebglContext(this.renderer.domElement);

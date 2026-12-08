@@ -1,153 +1,115 @@
-import { Group, MathUtils, PerspectiveCamera, Vector3 } from "three";
+import { MathUtils, PerspectiveCamera, Vector3 } from "three";
 
-import type { WorkshopId } from "../data/workshopRouter";
-import type { MoveInput, Player, ViewMode } from "./player";
-import { AUDIT_CAMERA_PRESETS, type AuditCameraPresetId } from "./topology";
-import type { Tram } from "./tram";
-import type { Walk } from "./walk";
+import { CollisionWorld, PLAYER_EYE_Y, PLAYER_RADIUS } from "../physics/collisionWorld";
+import { BAY_ZS, HALL_CAMERA_PRESETS, HALL_HALF_X, HALL_HALF_Z, LINE_X, PLAYER_SPAWN, stationWorldCenter } from "../sim/hallLayout";
+import type { StationId, Vec3 } from "../sim/types";
 
 /**
- * Multi-Mode 3D Camera Rig (F083-F086):
- * - `"overview"`: Abyssal bird's-eye spherical orbit, pan, wheel zoom & smooth `focusWorkshop(id)`.
- * - `"walk"`: Catwalk 1st/3rd person inspector (`Player` + `Walk`) starting on W10 South Overlook.
- * - `"tram"`: Locked inside `TenWorksTram` looking out over the crimson chasm with mouse-look.
- * - `"follow"`: Smooth action chase cam tracking an active order's physical deliverable sled into W10.
- * Plus Playwright deterministic 20-angle & micro-jitter Audit API.
+ * Multi-Mode AAA Factory Camera Rig & Collision-Safe Character Controller.
+ *
+ * - `"walk"` (default): Third-person Factory Director walking freely across the
+ *   hall with exact capsule-vs-AABB collision sliding, jump/gravity, and a
+ *   spring-arm camera raycast that never clips through walls or machines.
+ *   Scroll wheel zooms smoothly into first-person inspection.
+ * - `"overview"`: Tactical RTS/Drone camera orbiting and panning seamlessly from
+ *   full-hall panorama down to a 1 m close-up on individual printed code slabs.
+ * - `"tram"`: Smooth overhead sky-rail inspection tour gliding at Y = 6.2 m
+ *   around the entire Gigafactory perimeter with mouse-look.
+ * - `"follow"`: Smooth action chase camera following an active order's newest
+ *   printed code slab / assembly arm / showcase product through the chain.
  */
 
 export type CameraMode = "overview" | "walk" | "tram" | "follow";
 
-/** Compatible with both `TenWorksTram` (`passengerPose`) and legacy `Tram` (`seat`). */
-export interface TramCameraAnchor {
-  heading(): number;
-  passengerPose?: (target: Vector3) => { x: number; y: number; z: number; yaw: number };
-  seat?: (target: Vector3) => Vector3;
-  car?: Group;
-}
-
-export interface OrderPoseSource {
-  getDeliverablePose(sessionId: string, outPos: Vector3, outDir: Vector3): boolean;
+export interface DirectorState {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly stride: number;
+  readonly moving01: number;
+  readonly grounded: boolean;
+  readonly showAvatar: boolean;
 }
 
 export interface CameraRigOptions {
-  camera: PerspectiveCamera;
-  host: HTMLElement;
-  canvas: HTMLCanvasElement;
-  walk: Walk;
-  player: Player;
-  tram: TramCameraAnchor;
-  orderFlow: OrderPoseSource;
-  initialMode?: CameraMode;
-  onModeChange?: (mode: CameraMode) => void;
+  readonly camera: PerspectiveCamera;
+  readonly host: HTMLElement;
+  readonly canvas: HTMLCanvasElement;
+  readonly collision: CollisionWorld;
+  readonly initialMode?: CameraMode;
+  readonly onModeChange?: (mode: CameraMode) => void;
 }
 
-interface AuditOverride {
-  basePos: Vector3;
-  baseTarget: Vector3;
-  fov: number;
-  nudgeYaw: number;
-  nudgePitch: number;
-}
+const WALK_SPEED = 5.2;
+const RUN_SPEED = 8.6;
+const GRAVITY = 20.0;
+const JUMP_SPEED = 6.6;
+const LOOK_SENS = 0.0044;
+const MOVE_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "Space", "ShiftLeft", "ShiftRight", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 
-const MIN_RADIUS = 14;
-const MAX_RADIUS = 115;
-const MIN_ELEV = MathUtils.degToRad(8);
-const MAX_ELEV = MathUtils.degToRad(82);
-const DEFAULT_RADIUS = 58;
-const DEFAULT_ELEV = MathUtils.degToRad(34);
-const DEFAULT_AZIMUTH = 0.78;
-const PAN_LIMIT = 68;
-const TRAM_EYE_Y = 1.22;
-const LOOK_RAD_PER_PX = 0.0042;
-const KEY_TURN_RAD_S = 1.85;
-const WORLD_UP = new Vector3(0, 1, 0);
-const MOVE_KEYS = new Set([
-  "KeyW", "KeyA", "KeyS", "KeyD", "Space", "ShiftLeft", "ShiftRight",
-  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-]);
-
-function isTextEntry(target: EventTarget | null): boolean {
+function isTextInput(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
-  return Boolean(el && typeof el.closest === "function" && el.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']"));
+  return Boolean(el && typeof el.closest === "function" && el.closest("input, textarea, select, [contenteditable]"));
 }
 
-function shortestAngle(delta: number): number { return Math.atan2(Math.sin(delta), Math.cos(delta)); }
-
-function sampleTramSeat(anchor: TramCameraAnchor, out: Vector3): number {
-  if (anchor.passengerPose) {
-    const pose = anchor.passengerPose(out);
-    out.set(pose.x, pose.y, pose.z);
-    return pose.yaw;
-  }
-  if (anchor.seat) anchor.seat(out);
-  else if (anchor.car) out.copy(anchor.car.position);
-  else out.set(0, 0, 0);
-  return Math.atan2(out.x, out.z);
-}
-
-function wrapTramAnchor(anchor: TramCameraAnchor): Tram {
-  const dummy = new Group();
-  return {
-    group: dummy, car: anchor.car ?? dummy,
-    atStop: () => null, nextStop: () => 0, headingDown: () => true, leavesIn: () => null, speed: () => 0,
-    heading: () => anchor.heading(), seat: (t: Vector3) => { sampleTramSeat(anchor, t); return t; },
-    setPassenger: () => undefined, rideOn: () => undefined, callTo: () => undefined, placeAtStop: () => undefined,
-    snapshot: () => ({ angle: 0, target: 0, down: true, docked: null }), restore: () => undefined,
-    update: () => undefined, dispose: () => undefined,
-  };
-}
-
-export class CameraRig {
+export class FactoryCameraRig {
   private readonly camera: PerspectiveCamera;
   private readonly host: HTMLElement;
   private readonly canvas: HTMLCanvasElement;
-  private readonly walk: Walk;
-  private readonly player: Player;
-  private readonly tram: TramCameraAnchor;
-  private readonly tramAdapter: Tram;
-  private readonly orderFlow: OrderPoseSource;
+  private readonly collision: CollisionWorld;
   private readonly onModeChange?: (mode: CameraMode) => void;
 
   private mode: CameraMode;
   private enabled = true;
   private disposed = false;
-  private walkReady = false;
-  private auditOverride: AuditOverride | null = null;
 
-  private readonly orbit = {
-    target: new Vector3(0, 3, 0), goalTarget: new Vector3(0, 3, 0),
-    radius: DEFAULT_RADIUS, goalRadius: DEFAULT_RADIUS,
-    azimuth: DEFAULT_AZIMUTH, goalAzimuth: DEFAULT_AZIMUTH,
-    elev: DEFAULT_ELEV, goalElev: DEFAULT_ELEV,
-  };
-  private readonly tramView = { yaw: 0, pitch: -0.06, prevHeading: 0, ready: false };
-  private readonly follow = {
-    sessionId: null as string | null, dist: 9.5, yaw: 0, pitch: 0.24, ready: false,
-    pos: new Vector3(), target: new Vector3(),
-  };
-  private readonly ptr = {
-    button: null as number | null, shift: false, lastX: 0, lastY: 0,
-    dragX: 0, dragY: 0, panX: 0, panY: 0, wheel: 0,
-  };
+  // Director character state (for walk mode)
+  private px = PLAYER_SPAWN.x;
+  private py = PLAYER_SPAWN.y;
+  private pz = PLAYER_SPAWN.z;
+  private vx = 0;
+  private vy = 0;
+  private vz = 0;
+  private yaw = PLAYER_SPAWN.yaw;
+  private pitch = -0.14;
+  private grounded = true;
+  private stride = 0;
+  private moving01 = 0;
+  private thirdDist = 4.2;
 
-  private readonly heldKeys = new Set<string>();
-  private readonly tmpA = new Vector3();
-  private readonly tmpB = new Vector3();
-  private readonly tmpC = new Vector3();
-  private readonly tmpD = new Vector3();
-  private readonly moveScratch: MoveInput = { forward: 0, strafe: 0, run: false, jump: false, lookYaw: 0, lookPitch: 0 };
+  // Overview tactical drone orbit state
+  private readonly orbitTarget = new Vector3(0.5, 1.3, 0.0);
+  private readonly orbitGoalTarget = new Vector3(0.5, 1.3, 0.0);
+  private orbitRadius = 26.0;
+  private orbitGoalRadius = 26.0;
+  private orbitAzimuth = -0.26;
+  private orbitGoalAzimuth = -0.26;
+  private orbitElev = 0.44;
+  private orbitGoalElev = 0.44;
+
+  // Overhead sky-rail tour progress
+  private tourAngle = 0.3;
+
+  // Follow-piece smoothed position
+  private readonly followPos = new Vector3(-6, 3.2, 4.5);
+  private readonly followLook = new Vector3(-6, 1.1, 0);
+
+  // Explicit preset lock (for visual verification / audit angles)
+  private presetOverride: { pos: Vector3; target: Vector3; fov: number } | null = null;
+
+  private readonly keys = new Set<string>();
+  private dragBtn: number | null = null;
+  private lastX = 0;
+  private lastY = 0;
 
   constructor(options: CameraRigOptions) {
     this.camera = options.camera;
     this.host = options.host;
     this.canvas = options.canvas;
-    this.walk = options.walk;
-    this.player = options.player;
-    this.tram = options.tram;
-    this.tramAdapter = wrapTramAnchor(options.tram);
-    this.orderFlow = options.orderFlow;
+    this.collision = options.collision;
     this.onModeChange = options.onModeChange;
-    this.mode = options.initialMode ?? "overview";
+    this.mode = options.initialMode ?? "walk";
 
     this.host.addEventListener("keydown", this.onKeyDown);
     this.host.addEventListener("keyup", this.onKeyUp);
@@ -157,129 +119,280 @@ export class CameraRig {
     window.addEventListener("pointerup", this.onPointerUp);
     this.canvas.addEventListener("wheel", this.onWheel, { passive: false });
     this.canvas.addEventListener("contextmenu", this.onContextMenu);
-
-    this.applyOverviewImmediate();
-    if (this.mode !== "overview") this.setMode(this.mode);
   }
 
   getMode(): CameraMode { return this.mode; }
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
-    if (!enabled) { this.heldKeys.clear(); this.ptr.button = null; }
+    if (!enabled) {
+      this.keys.clear();
+      this.dragBtn = null;
+    }
   }
 
   setMode(next: CameraMode): void {
     if (this.disposed) return;
     const changed = next !== this.mode;
     this.mode = next;
-    this.auditOverride = null;
-    this.ptr.button = null;
-    if (next === "walk") {
-      this.ensureWalkSpawn();
-      this.player.aboard = false;
-      this.player.figure.visible = this.player.view === "third";
-    } else {
-      this.player.figure.visible = false;
-    }
-    if (next === "tram") this.initTramView();
-    if (next === "follow") this.follow.ready = false;
+    this.presetOverride = null;
+    this.dragBtn = null;
     if (changed) this.onModeChange?.(next);
   }
 
-  toggleWalkView(): ViewMode {
-    this.player.view = this.player.view === "first" ? "third" : "first";
-    this.player.figure.visible = this.mode === "walk" && this.player.view === "third";
-    return this.player.view;
+  toggleFirstPerson(): void {
+    this.thirdDist = this.thirdDist < 0.8 ? 4.2 : 0.0;
   }
 
-  setWalkView(view: ViewMode): void {
-    this.player.view = view;
-    this.player.figure.visible = this.mode === "walk" && view === "third";
-  }
-
-  setFollowedOrder(sessionId: string | null): void {
-    if (this.follow.sessionId !== sessionId) { this.follow.sessionId = sessionId; this.follow.ready = false; }
-  }
-
-  followOrder(sessionId: string): void { this.setFollowedOrder(sessionId); this.setMode("follow"); }
-
-  /** Smoothly glide overview orbit to frame one of the 10 workshops heroically. */
-  focusWorkshop(id: WorkshopId, immediate = false): void {
-    const preset = AUDIT_CAMERA_PRESETS[id];
-    if (!preset) return;
-    this.auditOverride = null;
+  focusStation(bayIndex: number, station: StationId): void {
+    this.presetOverride = null;
+    const c = stationWorldCenter(bayIndex, station);
+    this.orbitGoalTarget.set(c.x, c.y, c.z);
+    this.orbitGoalRadius = station === "printer" || station === "assembly" ? 6.2 : 8.5;
+    this.orbitGoalElev = 0.42;
+    this.orbitGoalAzimuth = station === "showcase" ? -0.55 : 0.25;
     if (this.mode !== "overview") this.setMode("overview");
-
-    const pos = this.tmpA.set(preset.position[0], preset.position[1], preset.position[2]);
-    const tgt = this.tmpB.set(preset.target[0], preset.target[1], preset.target[2]);
-    const off = this.tmpC.subVectors(pos, tgt);
-    const dist = MathUtils.clamp(off.length(), MIN_RADIUS, MAX_RADIUS);
-    this.orbit.goalTarget.copy(tgt);
-    this.orbit.goalRadius = dist;
-    this.orbit.goalElev = MathUtils.clamp(Math.asin(MathUtils.clamp(off.y / Math.max(dist, 1e-4), -1, 1)), MIN_ELEV, MAX_ELEV);
-    this.orbit.goalAzimuth = this.orbit.azimuth + shortestAngle(Math.atan2(off.x, off.z) - this.orbit.azimuth);
-
-    if (immediate) {
-      this.orbit.target.copy(this.orbit.goalTarget);
-      this.orbit.radius = this.orbit.goalRadius;
-      this.orbit.elev = this.orbit.goalElev;
-      this.orbit.azimuth = this.orbit.goalAzimuth;
-      this.applyOverviewImmediate();
-    }
   }
 
-  /** Playwright Audit API: teleport cleanly to one of the 20 fixed audit presets. */
-  auditSetAngle(presetId: string): boolean {
-    const preset = AUDIT_CAMERA_PRESETS[presetId as AuditCameraPresetId];
+  setAuditPreset(id: string): boolean {
+    const preset = HALL_CAMERA_PRESETS[id];
     if (!preset) return false;
-    this.auditOverride = {
-      basePos: new Vector3(preset.position[0], preset.position[1], preset.position[2]),
-      baseTarget: new Vector3(preset.target[0], preset.target[1], preset.target[2]),
-      fov: preset.fov ?? 46, nudgeYaw: 0, nudgePitch: 0,
+    this.presetOverride = {
+      pos: new Vector3(...preset.pos),
+      target: new Vector3(...preset.target),
+      fov: preset.fov,
     };
-    this.player.figure.visible = false;
-    this.applyAuditOverride();
+    this.applyPreset();
     return true;
   }
 
-  /** Playwright Audit API: apply deterministic sub-degree angular perturbation (radians). */
-  auditNudgeCamera(dYaw: number, dPitch: number): void {
-    if (!this.auditOverride) {
-      const fwd = this.tmpA.set(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
-      this.auditOverride = {
-        basePos: this.camera.position.clone(),
-        baseTarget: this.camera.position.clone().addScaledVector(fwd, 20),
-        fov: this.camera.fov, nudgeYaw: 0, nudgePitch: 0,
-      };
-    }
-    this.auditOverride.nudgeYaw = dYaw;
-    this.auditOverride.nudgePitch = dPitch;
-    this.applyAuditOverride();
+  getDirectorState(): DirectorState {
+    return {
+      x: this.px,
+      y: this.py,
+      z: this.pz,
+      yaw: this.yaw,
+      stride: this.stride,
+      moving01: this.moving01,
+      grounded: this.grounded,
+      showAvatar: this.mode === "walk" && this.thirdDist >= 0.8 && this.presetOverride === null,
+    };
   }
 
-  auditClearOverride(): void {
-    this.auditOverride = null;
-    if (this.mode === "walk") this.player.figure.visible = this.player.view === "third";
+  getPlayerPosition(): Vec3 {
+    return { x: this.px, y: this.py, z: this.pz };
   }
 
-  update(dt: number, still: boolean, externalInput?: MoveInput): void {
-    if (this.disposed) return;
-    const safeDt = Math.min(0.05, Math.max(0, dt));
-    if (this.auditOverride) {
-      this.ptr.dragX = this.ptr.dragY = this.ptr.panX = this.ptr.panY = this.ptr.wheel = 0;
-      this.applyAuditOverride();
+  update(dt: number, still: boolean, followTarget: Readonly<Vec3> | null): void {
+    if (this.presetOverride) {
+      this.applyPreset();
       return;
     }
-    if (this.mode === "overview") this.updateOverview(safeDt, still);
-    else if (this.mode === "walk") this.updateWalk(safeDt, still, externalInput);
-    else if (this.mode === "tram") this.updateTram(safeDt, externalInput);
-    else this.updateFollow(safeDt, still);
-    this.ptr.dragX = this.ptr.dragY = this.ptr.panX = this.ptr.panY = this.ptr.wheel = 0;
+
+    const safeDt = Math.min(0.05, Math.max(0, dt));
+    if (this.mode === "walk") {
+      this.stepWalk(safeDt, still);
+    } else if (this.mode === "overview") {
+      this.stepOverview(safeDt);
+    } else if (this.mode === "tram") {
+      this.stepSkyRailTour(safeDt, still);
+    } else if (this.mode === "follow") {
+      this.stepFollow(safeDt, followTarget);
+    }
   }
 
+  private applyPreset(): void {
+    if (!this.presetOverride) return;
+    this.camera.fov = this.presetOverride.fov;
+    this.camera.updateProjectionMatrix();
+    this.camera.position.copy(this.presetOverride.pos);
+    this.camera.lookAt(this.presetOverride.target);
+  }
+
+  private stepWalk(dt: number, still: boolean): void {
+    const fwd = (this.keys.has("KeyW") ? 1 : 0) - (this.keys.has("KeyS") ? 1 : 0);
+    const strafe = (this.keys.has("KeyD") ? 1 : 0) - (this.keys.has("KeyA") ? 1 : 0);
+    const turn = (this.keys.has("ArrowLeft") ? 1 : 0) - (this.keys.has("ArrowRight") ? 1 : 0);
+    const pitchKey = (this.keys.has("ArrowUp") ? 1 : 0) - (this.keys.has("ArrowDown") ? 1 : 0);
+    const run = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+
+    this.yaw += turn * 1.9 * dt;
+    this.pitch = MathUtils.clamp(this.pitch + pitchKey * 1.3 * dt, -1.2, 1.15);
+
+    const mag = Math.hypot(fwd, strafe);
+    const nf = mag > 1 ? fwd / mag : fwd;
+    const ns = mag > 1 ? strafe / mag : strafe;
+    const speed = run ? RUN_SPEED : WALK_SPEED;
+    const sin = Math.sin(this.yaw);
+    const cos = Math.cos(this.yaw);
+    const tvx = (-sin * nf + cos * ns) * speed;
+    const tvz = (-cos * nf - sin * ns) * speed;
+
+    const blend = 1 - Math.exp(-16 * dt);
+    this.vx += (tvx - this.vx) * blend;
+    this.vz += (tvz - this.vz) * blend;
+
+    if (this.grounded && this.keys.has("Space")) {
+      this.vy = JUMP_SPEED;
+      this.grounded = false;
+    }
+    if (!this.grounded) {
+      this.vy -= GRAVITY * dt;
+      this.py += this.vy * dt;
+      if (this.py <= 0) {
+        this.py = 0;
+        this.vy = 0;
+        this.grounded = true;
+      }
+    }
+
+    const nextX = this.px + this.vx * dt;
+    const nextZ = this.pz + this.vz * dt;
+    const resolved = this.collision.resolveCapsule(nextX, this.py, nextZ, PLAYER_RADIUS);
+    this.px = resolved.x;
+    this.pz = resolved.z;
+
+    const horiz = Math.hypot(this.vx, this.vz);
+    this.moving01 = Math.min(1.4, horiz / WALK_SPEED);
+    if (this.grounded) this.stride += dt * this.moving01 * 8.2;
+
+    const bob = still || !this.grounded ? 0 : Math.abs(Math.sin(this.stride)) * 0.03 * Math.min(1, this.moving01);
+    const anchor: Vec3 = { x: this.px, y: this.py + PLAYER_EYE_Y + bob, z: this.pz };
+    const cosP = Math.cos(this.pitch);
+    const lookDir: Vec3 = { x: -Math.sin(this.yaw) * cosP, y: Math.sin(this.pitch), z: -Math.cos(this.yaw) * cosP };
+
+    this.camera.fov = 56;
+    this.camera.updateProjectionMatrix();
+    if (this.thirdDist < 0.8) {
+      this.camera.position.set(anchor.x, anchor.y, anchor.z);
+      this.camera.lookAt(anchor.x + lookDir.x * 4, anchor.y + lookDir.y * 4, anchor.z + lookDir.z * 4);
+    } else {
+      const desired: Vec3 = {
+        x: anchor.x - lookDir.x * this.thirdDist,
+        y: anchor.y - lookDir.y * this.thirdDist + 0.55,
+        z: anchor.z - lookDir.z * this.thirdDist,
+      };
+      const safeCam = this.collision.clipCameraRay(anchor, desired);
+      this.camera.position.set(safeCam.x, safeCam.y, safeCam.z);
+      this.camera.lookAt(anchor.x + lookDir.x * 2.5, anchor.y + lookDir.y * 1.4, anchor.z + lookDir.z * 2.5);
+    }
+  }
+
+  private stepOverview(dt: number): void {
+    const panSpeed = Math.max(5, this.orbitRadius * 0.65) * dt;
+    const fwd = (this.keys.has("KeyW") ? 1 : 0) - (this.keys.has("KeyS") ? 1 : 0);
+    const right = (this.keys.has("KeyD") ? 1 : 0) - (this.keys.has("KeyA") ? 1 : 0);
+    if (fwd !== 0 || right !== 0) {
+      const sin = Math.sin(this.orbitGoalAzimuth);
+      const cos = Math.cos(this.orbitGoalAzimuth);
+      this.orbitGoalTarget.x = MathUtils.clamp(this.orbitGoalTarget.x + (-sin * fwd + cos * right) * panSpeed, -HALL_HALF_X + 3, HALL_HALF_X - 3);
+      this.orbitGoalTarget.z = MathUtils.clamp(this.orbitGoalTarget.z + (-cos * fwd - sin * right) * panSpeed, -HALL_HALF_Z + 3, HALL_HALF_Z - 3);
+    }
+
+    const k = 1 - Math.exp(-9 * dt);
+    this.orbitTarget.lerp(this.orbitGoalTarget, k);
+    this.orbitRadius += (this.orbitGoalRadius - this.orbitRadius) * k;
+    this.orbitAzimuth += (this.orbitGoalAzimuth - this.orbitAzimuth) * k;
+    this.orbitElev += (this.orbitGoalElev - this.orbitElev) * k;
+
+    const rHoriz = Math.cos(this.orbitElev) * this.orbitRadius;
+    const camX = MathUtils.clamp(this.orbitTarget.x + Math.sin(this.orbitAzimuth) * rHoriz, -HALL_HALF_X + 0.8, HALL_HALF_X - 0.8);
+    const camY = MathUtils.clamp(this.orbitTarget.y + Math.sin(this.orbitElev) * this.orbitRadius, 1.0, 11.8);
+    const camZ = MathUtils.clamp(this.orbitTarget.z + Math.cos(this.orbitAzimuth) * rHoriz, -HALL_HALF_Z + 0.8, HALL_HALF_Z - 0.8);
+
+    this.camera.fov = 46;
+    this.camera.updateProjectionMatrix();
+    this.camera.position.set(camX, camY, camZ);
+    this.camera.lookAt(this.orbitTarget);
+  }
+
+  private stepSkyRailTour(dt: number, still: boolean): void {
+    if (!still) this.tourAngle = (this.tourAngle + dt * 0.14) % (Math.PI * 2);
+    const rx = 22.0;
+    const rz = 13.0;
+    const x = Math.cos(this.tourAngle) * rx;
+    const z = Math.sin(this.tourAngle) * rz;
+    this.camera.fov = 48;
+    this.camera.updateProjectionMatrix();
+    this.camera.position.set(x, 6.2, z);
+    this.camera.lookAt(2.0, 1.4, 0.0);
+  }
+
+  private stepFollow(dt: number, target: Readonly<Vec3> | null): void {
+    const focus = target ?? { x: LINE_X.printerCenter + 4.0, y: 1.1, z: BAY_ZS[1] };
+    const wantPos = new Vector3(
+      MathUtils.clamp(focus.x + 2.8, -HALL_HALF_X + 1.2, HALL_HALF_X - 1.2),
+      MathUtils.clamp(focus.y + 2.2, 1.6, 8.0),
+      MathUtils.clamp(focus.z + 4.2, -HALL_HALF_Z + 1.2, HALL_HALF_Z - 1.2),
+    );
+    const k = 1 - Math.exp(-5.5 * dt);
+    this.followPos.lerp(wantPos, k);
+    this.followLook.lerp(new Vector3(focus.x, focus.y + 0.15, focus.z), k);
+    this.camera.fov = 44;
+    this.camera.updateProjectionMatrix();
+    this.camera.position.copy(this.followPos);
+    this.camera.lookAt(this.followLook);
+  }
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    if (!this.enabled || isTextInput(e.target)) return;
+    if (MOVE_KEYS.has(e.code)) {
+      this.keys.add(e.code);
+      this.presetOverride = null;
+      if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
+    }
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent): void => { this.keys.delete(e.code); };
+  private readonly onBlur = (): void => { this.keys.clear(); this.dragBtn = null; };
+  private readonly onContextMenu = (e: MouseEvent): void => { e.preventDefault(); };
+
+  private readonly onPointerDown = (e: PointerEvent): void => {
+    if (!this.enabled) return;
+    this.dragBtn = e.button;
+    this.lastX = e.clientX;
+    this.lastY = e.clientY;
+    this.presetOverride = null;
+  };
+
+  private readonly onPointerMove = (e: PointerEvent): void => {
+    if (!this.enabled || this.dragBtn === null) return;
+    const dx = e.clientX - this.lastX;
+    const dy = e.clientY - this.lastY;
+    this.lastX = e.clientX;
+    this.lastY = e.clientY;
+
+    if (this.mode === "walk") {
+      this.yaw -= dx * LOOK_SENS;
+      this.pitch = MathUtils.clamp(this.pitch - dy * LOOK_SENS, -1.2, 1.15);
+    } else if (this.mode === "overview") {
+      if (this.dragBtn === 2 || e.shiftKey) {
+        const scale = this.orbitRadius * 0.0018;
+        const sin = Math.sin(this.orbitGoalAzimuth);
+        const cos = Math.cos(this.orbitGoalAzimuth);
+        this.orbitGoalTarget.x = MathUtils.clamp(this.orbitGoalTarget.x + (-cos * dx - sin * dy) * scale, -HALL_HALF_X + 3, HALL_HALF_X - 3);
+        this.orbitGoalTarget.z = MathUtils.clamp(this.orbitGoalTarget.z + (sin * dx - cos * dy) * scale, -HALL_HALF_Z + 3, HALL_HALF_Z - 3);
+      } else {
+        this.orbitGoalAzimuth -= dx * 0.0052;
+        this.orbitGoalElev = MathUtils.clamp(this.orbitGoalElev + dy * 0.0046, 0.14, 1.38);
+      }
+    }
+  };
+
+  private readonly onPointerUp = (): void => { this.dragBtn = null; };
+
+  private readonly onWheel = (e: WheelEvent): void => {
+    if (!this.enabled) return;
+    e.preventDefault();
+    this.presetOverride = null;
+    if (this.mode === "walk") {
+      this.thirdDist = MathUtils.clamp(this.thirdDist + e.deltaY * 0.004, 0, 8.5);
+    } else if (this.mode === "overview") {
+      this.orbitGoalRadius = MathUtils.clamp(this.orbitGoalRadius * (1 + e.deltaY * 0.0012), 3.2, 38.0);
+    }
+  };
+
   dispose(): void {
-    if (this.disposed) return;
     this.disposed = true;
     this.host.removeEventListener("keydown", this.onKeyDown);
     this.host.removeEventListener("keyup", this.onKeyUp);
@@ -289,191 +402,5 @@ export class CameraRig {
     window.removeEventListener("pointerup", this.onPointerUp);
     this.canvas.removeEventListener("wheel", this.onWheel);
     this.canvas.removeEventListener("contextmenu", this.onContextMenu);
-    this.heldKeys.clear();
   }
-
-  private updateOverview(dt: number, still: boolean): void {
-    const o = this.orbit;
-    const p = this.ptr;
-    if (p.dragX !== 0 || p.dragY !== 0) {
-      o.goalAzimuth -= p.dragX * LOOK_RAD_PER_PX;
-      o.goalElev = MathUtils.clamp(o.goalElev + p.dragY * LOOK_RAD_PER_PX, MIN_ELEV, MAX_ELEV);
-    }
-    if (p.wheel !== 0) {
-      o.goalRadius = MathUtils.clamp(o.goalRadius * Math.exp(p.wheel * 0.0012), MIN_RADIUS, MAX_RADIUS);
-    }
-
-    const sinA = Math.sin(o.azimuth);
-    const cosA = Math.cos(o.azimuth);
-    if (p.panX !== 0 || p.panY !== 0) {
-      const s = o.radius * 0.0016;
-      o.goalTarget.x += (-p.panX * cosA - p.panY * sinA) * s;
-      o.goalTarget.z += (p.panX * sinA - p.panY * cosA) * s;
-    }
-    const fwd = (this.isHeld("KeyW", "ArrowUp") ? 1 : 0) - (this.isHeld("KeyS", "ArrowDown") ? 1 : 0);
-    const right = (this.isHeld("KeyD", "ArrowRight") ? 1 : 0) - (this.isHeld("KeyA", "ArrowLeft") ? 1 : 0);
-    if (fwd !== 0 || right !== 0) {
-      const spd = (this.isHeld("ShiftLeft", "ShiftRight") ? 36 : 20) * (o.radius / DEFAULT_RADIUS) * dt;
-      o.goalTarget.x += (-sinA * fwd + cosA * right) * spd;
-      o.goalTarget.z += (-cosA * fwd - sinA * right) * spd;
-    }
-    const rLen = Math.hypot(o.goalTarget.x, o.goalTarget.z);
-    if (rLen > PAN_LIMIT) { o.goalTarget.x *= PAN_LIMIT / rLen; o.goalTarget.z *= PAN_LIMIT / rLen; }
-
-    const alpha = still ? 1 : 1 - Math.exp(-9.5 * dt);
-    o.target.lerp(o.goalTarget, alpha);
-    o.radius += (o.goalRadius - o.radius) * alpha;
-    o.azimuth += (o.goalAzimuth - o.azimuth) * alpha;
-    o.elev += (o.goalElev - o.elev) * alpha;
-    this.setFov(50, still ? 1 : 0.14);
-    this.applyOverviewImmediate();
-  }
-
-  private applyOverviewImmediate(): void {
-    const o = this.orbit;
-    const cosE = Math.cos(o.elev);
-    this.camera.position.set(
-      o.target.x + o.radius * cosE * Math.sin(o.azimuth),
-      o.target.y + o.radius * Math.sin(o.elev),
-      o.target.z + o.radius * cosE * Math.cos(o.azimuth),
-    );
-    this.camera.lookAt(o.target);
-  }
-
-  private ensureWalkSpawn(): void {
-    if (this.walkReady) return;
-    const grounded = this.walk.groundBelow(0, 3.0, 15.2, 6.0);
-    this.player.place(0, grounded ? grounded.y : 0, 15.2, 0);
-    this.player.footing = grounded?.patch ?? null;
-    this.walkReady = true;
-  }
-
-  private updateWalk(dt: number, still: boolean, externalInput?: MoveInput): void {
-    this.ensureWalkSpawn();
-    this.player.update(dt, externalInput ?? this.readMoveInput(dt), this.walk, this.tramAdapter, still);
-    this.player.applyCamera(this.camera, still, (x, y, z) => this.walk.footing(x, y, z, 2.5)?.y ?? null);
-  }
-
-  private initTramView(): void {
-    this.tramView.yaw = sampleTramSeat(this.tram, this.tmpA);
-    this.tramView.prevHeading = this.tram.heading();
-    this.tramView.pitch = -0.08;
-    this.tramView.ready = true;
-  }
-
-  private updateTram(dt: number, externalInput?: MoveInput): void {
-    if (!this.tramView.ready) this.initTramView();
-    const heading = this.tram.heading();
-    this.tramView.yaw += shortestAngle(heading - this.tramView.prevHeading);
-    this.tramView.prevHeading = heading;
-    const move = externalInput ?? this.readMoveInput(dt);
-    this.tramView.yaw -= move.lookYaw;
-    this.tramView.pitch = MathUtils.clamp(this.tramView.pitch - move.lookPitch, -1.1, 1.1);
-    sampleTramSeat(this.tram, this.tmpA);
-    this.camera.rotation.order = "YXZ";
-    this.camera.position.set(this.tmpA.x, this.tmpA.y + TRAM_EYE_Y, this.tmpA.z);
-    this.camera.rotation.set(this.tramView.pitch, this.tramView.yaw, 0);
-    this.setFov(54, 0.2);
-  }
-
-  private updateFollow(dt: number, still: boolean): void {
-    const f = this.follow;
-    if (this.ptr.dragX !== 0 || this.ptr.dragY !== 0) {
-      f.yaw -= this.ptr.dragX * LOOK_RAD_PER_PX;
-      f.pitch = MathUtils.clamp(f.pitch + this.ptr.dragY * LOOK_RAD_PER_PX, 0.06, 1.05);
-    }
-    if (this.ptr.wheel !== 0) f.dist = MathUtils.clamp(f.dist * Math.exp(this.ptr.wheel * 0.0012), 5.0, 22.0);
-
-    const pos = this.tmpA;
-    const dir = this.tmpB;
-    if (f.sessionId === null || !this.orderFlow.getDeliverablePose(f.sessionId, pos, dir)) {
-      const fb = AUDIT_CAMERA_PRESETS.follow_deliverable;
-      this.tmpC.set(fb.position[0], fb.position[1], fb.position[2]);
-      this.tmpD.set(fb.target[0], fb.target[1], fb.target[2]);
-    } else {
-      const az = Math.atan2(-dir.x, -dir.z) + f.yaw;
-      const horiz = Math.cos(f.pitch) * f.dist;
-      const vert = Math.sin(f.pitch) * f.dist + 1.6;
-      this.tmpC.set(pos.x + Math.sin(az) * horiz, pos.y + vert, pos.z + Math.cos(az) * horiz);
-      this.tmpD.copy(pos).addScaledVector(dir, 2.2);
-      this.tmpD.y += 0.35;
-    }
-
-    if (!f.ready || still) { f.pos.copy(this.tmpC); f.target.copy(this.tmpD); f.ready = true; }
-    else { const a = 1 - Math.exp(-7.5 * dt); f.pos.lerp(this.tmpC, a); f.target.lerp(this.tmpD, a); }
-    this.setFov(48, still ? 1 : 0.16);
-    this.camera.position.copy(f.pos);
-    this.camera.lookAt(f.target);
-  }
-
-  private applyAuditOverride(): void {
-    const ov = this.auditOverride;
-    if (!ov) return;
-    if (Math.abs(this.camera.fov - ov.fov) > 0.01) { this.camera.fov = ov.fov; this.camera.updateProjectionMatrix(); }
-    const dir = this.tmpA.subVectors(ov.baseTarget, ov.basePos);
-    const dist = Math.max(0.01, dir.length());
-    dir.divideScalar(dist);
-    if (ov.nudgeYaw !== 0) dir.applyAxisAngle(WORLD_UP, ov.nudgeYaw);
-    if (ov.nudgePitch !== 0) {
-      const right = this.tmpB.crossVectors(dir, WORLD_UP);
-      if (right.lengthSq() < 1e-6) right.set(1, 0, 0); else right.normalize();
-      dir.applyAxisAngle(right, ov.nudgePitch);
-    }
-    this.camera.position.copy(ov.basePos);
-    this.camera.lookAt(this.tmpC.copy(ov.basePos).addScaledVector(dir, dist));
-  }
-
-  private setFov(targetFov: number, alpha: number): void {
-    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
-      this.camera.fov += (targetFov - this.camera.fov) * alpha;
-      this.camera.updateProjectionMatrix();
-    }
-  }
-
-  private readMoveInput(dt: number): MoveInput {
-    const m = this.moveScratch;
-    m.forward = (this.isHeld("KeyW") ? 1 : 0) - (this.isHeld("KeyS") ? 1 : 0);
-    m.strafe = (this.isHeld("KeyD") ? 1 : 0) - (this.isHeld("KeyA") ? 1 : 0);
-    m.run = this.isHeld("ShiftLeft", "ShiftRight");
-    m.jump = this.isHeld("Space");
-    m.lookYaw = this.ptr.dragX * LOOK_RAD_PER_PX + ((this.isHeld("ArrowRight") ? 1 : 0) - (this.isHeld("ArrowLeft") ? 1 : 0)) * KEY_TURN_RAD_S * dt;
-    m.lookPitch = this.ptr.dragY * LOOK_RAD_PER_PX + ((this.isHeld("ArrowDown") ? 1 : 0) - (this.isHeld("ArrowUp") ? 1 : 0)) * KEY_TURN_RAD_S * 0.65 * dt;
-    return m;
-  }
-
-  private isHeld(...codes: string[]): boolean { return codes.some((code) => this.heldKeys.has(code)); }
-
-  private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (!this.enabled || isTextEntry(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.code === "KeyV" && !e.repeat && this.mode === "walk") { e.preventDefault(); this.toggleWalkView(); return; }
-    if (MOVE_KEYS.has(e.code)) { this.heldKeys.add(e.code); e.preventDefault(); }
-  };
-  private readonly onKeyUp = (e: KeyboardEvent): void => { this.heldKeys.delete(e.code); };
-  private readonly onBlur = (): void => { this.heldKeys.clear(); this.ptr.button = null; };
-  private readonly onPointerUp = (): void => { this.ptr.button = null; };
-  private readonly onContextMenu = (e: Event): void => { e.preventDefault(); };
-
-  private readonly onPointerDown = (e: PointerEvent): void => {
-    if (!this.enabled || this.auditOverride) return;
-    this.host.focus({ preventScroll: true });
-    this.ptr.button = e.button; this.ptr.shift = e.shiftKey; this.ptr.lastX = e.clientX; this.ptr.lastY = e.clientY;
-  };
-
-  private readonly onPointerMove = (e: PointerEvent): void => {
-    if (!this.enabled || this.ptr.button === null || this.auditOverride) return;
-    const dx = e.clientX - this.ptr.lastX;
-    const dy = e.clientY - this.ptr.lastY;
-    this.ptr.lastX = e.clientX; this.ptr.lastY = e.clientY;
-    if (this.mode === "overview" && (this.ptr.button === 2 || this.ptr.button === 1 || this.ptr.shift)) {
-      this.ptr.panX += dx; this.ptr.panY += dy;
-    } else if (this.ptr.button === 0) {
-      this.ptr.dragX += dx; this.ptr.dragY += dy;
-    }
-  };
-
-  private readonly onWheel = (e: WheelEvent): void => {
-    if (!this.enabled || this.auditOverride || (this.mode !== "overview" && this.mode !== "follow")) return;
-    e.preventDefault();
-    this.ptr.wheel += MathUtils.clamp(e.deltaY, -240, 240);
-  };
 }
