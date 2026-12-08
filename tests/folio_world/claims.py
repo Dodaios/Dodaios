@@ -34,6 +34,8 @@ LOT_TOLERANCE: Final[float] = 0.07
 LOT_MIN_STARTS: Final[int] = 200
 #: The words every lesson a missed goal leaves begins with (``goals.lesson``).
 MISSED_LESSON: Final[str] = "Folio missed its own goal"
+#: The causes of a missed goal that leave no lesson ("What Folio keeps", lessons).
+UNTAUGHT: Final[frozenset[str]] = frozenset({"chance", "surroundings"})
 
 
 def chosen(trace: Trace) -> list[Start]:
@@ -187,7 +189,8 @@ def predictions_from_the_past(trace: Trace) -> list[str]:
 
 def goals_judged_by_the_rule(trace: Trace) -> list[str]:
     """Every goal that ended on its numbers ended as the doc's table says, and only a
-    missed goal left a lesson."""
+    missed goal left a lesson: every one, unless its cause was chance or the surroundings
+    (#2348), which teach nothing about the work (#2350)."""
     broken: list[str] = []
     for project in trace.keys.values():
         runs, proposals = facts(trace, project)
@@ -197,7 +200,7 @@ def goals_judged_by_the_rule(trace: Trace) -> list[str]:
             if goal.state not in ("met", "met_at_a_cost", "missed"):
                 continue
             judged += 1
-            missed += goal.state == "missed"
+            missed += goal.state == "missed" and adapters.cause_of(goal) not in UNTAUGHT
             verdict = oracles.judge(goal, runs, proposals)
             if verdict is None or verdict.state != goal.state:
                 broken.append(f"goal {goal.id} ended {goal.state}, the rule says {verdict}")
@@ -362,6 +365,51 @@ def lessons_earn_their_place(trace: Trace) -> list[str]:
             broken.append(f"the misleading note about {lesson.cell} is still shown")
         if lesson.effect > 0 and lesson.text not in shown:
             broken.append(f"the good note about {lesson.cell} is no longer shown")
+    return broken
+
+
+def lessons_stay_in_their_cells(trace: Trace) -> list[str]:
+    """A run whose prompt holds the note about its own cell is not also shown the note
+    about another cell: a lesson is offered outside its cell only when none of the cell
+    matches (#2350)."""
+    broken: list[str] = []
+    for lesson in trace.plan.lessons:
+        key = trace.keys[lesson.project]
+        others = [
+            other.text
+            for other in trace.plan.lessons
+            if other.project == lesson.project and other.cell != lesson.cell
+        ]
+        for start in trace.starts:
+            if start.project != key or start.cell != lesson.cell:
+                continue
+            if lesson.text in start.lessons:
+                broken.extend(
+                    f"run {start.run} of {lesson.cell} was shown the note about another cell"
+                    for text in others
+                    if text in start.lessons
+                )
+    return broken
+
+
+def uses_count_prompts(trace: Trace) -> list[str]:
+    """Every lesson's use count is the number of prompts sent to a coding agent that held
+    it, no more and no fewer (#2350)."""
+    broken: list[str] = []
+    for project in trace.keys.values():
+        shown: dict[str, int] = {}
+        for start in trace.starts:
+            if start.project == project:
+                for text in (*start.lessons, *start.facts):
+                    shown[text] = shown.get(text, 0) + 1
+        uses: dict[str, int] = {}
+        for lesson in store_of(trace).lessons(project, limit=100_000):
+            text = str(lesson["text"])
+            uses[text] = uses.get(text, 0) + int(lesson["uses"])
+        for text in sorted(set(shown) | set(uses)):
+            held, counted = shown.get(text, 0), uses.get(text, 0)
+            if held != counted:
+                broken.append(f"'{text[:60]}' was in {held} prompts, counted {counted}")
     return broken
 
 

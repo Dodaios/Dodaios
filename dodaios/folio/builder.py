@@ -41,7 +41,7 @@ from loguru import logger
 from dodaios.self_build.code import builder as code_builder
 from dodaios.self_build.code import commands, gitcmd
 
-from . import checks, critic, established
+from . import checks, critic, established, lesson_worth
 from .context import BRANCH_PREFIX, META_HOLD_UNTIL, BuildError, Declined, Deps, Held
 from .github import CAN_PUSH, Pull
 from .store import Project, Proposal, Run, now_ms
@@ -343,6 +343,11 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
             return ""
     _note(deps, run, "stage", deps.say("journal.worktree", branch=branch))
     tests = list(getattr(brief, "test_commands", []) or [])
+    # The lessons of this kind of work first (``lesson_worth.py``); what they were is
+    # written down once the prompt was sent.
+    cell = lesson_worth.scope_of(proposal)
+    warnings = store.offer(project.key, goal_of(proposal), cell=cell)
+    found = store.offer(project.key, goal_of(proposal), cell=cell, kind=established.KIND)
     prompt = compose_prompt(
         proposal=proposal,
         project=project,
@@ -352,8 +357,8 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
         host=host,
         mode=run.mode,
         brief_text=brief.render(),
-        lessons=store.recall(project.key, goal_of(proposal)),
-        facts=store.recall(project.key, goal_of(proposal), kind=established.KIND),
+        lessons=[lesson.text for lesson in warnings],
+        facts=[fact.text for fact in found],
         known_checks=[c.command for c in store.checks(project.key, states=("active",))[:5]],
         tests=[commands.runnable(cmd) for cmd in tests],
     )
@@ -365,6 +370,7 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
     )
     store.save_run(run, stage="coding", session_id=session_id)
     turn_id = str(await deps.thread.send(session_id, prompt))
+    store.offered(run, [lesson.id for lesson in (*warnings, *found)])
     _note(deps, run, "stage", deps.say("journal.coding", agent=str(run.data["agent"])))
     return turn_id
 

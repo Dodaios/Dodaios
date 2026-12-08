@@ -188,6 +188,8 @@ export interface FolioLesson {
   project: string;
   text: string;
   ts_ms: number;
+  /** An archived lesson ended worse with it than without it and is put in front of no coding agent again. */
+  state: "active" | "archived";
 }
 
 /** How the last runs of one kind of work compare with the ones before, in counts. */
@@ -877,6 +879,7 @@ export function normalizeOverview(raw: unknown): FolioOverview {
       project: text(lesson.project),
       text: text(lesson.text),
       ts_ms: count(lesson.ts_ms),
+      state: lesson.state === "archived" ? "archived" : "active",
     })),
     record: list<Partial<FolioRecord>>(data.record).map((known) => ({
       project: text(known.project),

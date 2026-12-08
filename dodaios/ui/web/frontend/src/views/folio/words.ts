@@ -93,7 +93,8 @@ export function projectPage(data: FolioOverview, project: FolioProject): Project
     kinds: new Map(data.proposals.map((p) => [p.id, p.kind as string])),
     levels: new Map(data.proposals.map((p) => [p.id, p.level as number])),
     checks: data.checks.filter((check) => check.project === project.key),
-    lessons: data.lessons.filter((lesson) => lesson.project === project.key),
+    // An archived lesson no longer reaches a coding agent; the page lists the lessons that do.
+    lessons: data.lessons.filter((lesson) => lesson.project === project.key && lesson.state !== "archived"),
     goals: data.goals.filter((goal) => goal.project === project.key),
     record: data.record.find((known) => known.project === project.key),
   };

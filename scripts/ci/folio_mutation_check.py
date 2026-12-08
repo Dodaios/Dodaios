@@ -69,6 +69,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_lesson_worth.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -85,6 +86,8 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: The rules of a lesson's scope, use count and worth, one at a time (#2350).
+_WORTH = "tests/unit/folio/test_lesson_worth.py"
 
 
 @dataclass(frozen=True)
@@ -298,6 +301,113 @@ MUTANTS: tuple[Mutant, ...] = (
         (f"{_SCENARIOS}::test_every_bad_end_leaves_a_lesson",),
         "a declined run's explanation is kept as a lesson",
     ),
+    Mutant(
+        "lesson-outside-its-cell",
+        "lessons",
+        "store.py",
+        '"lessons.cell = ?" if own else "lessons.cell != ?"',
+        '"(lessons.cell = ? OR 1)" if own else "lessons.cell != ?"',
+        (
+            f"{_WORTH}::test_a_lesson_is_preferred_inside_its_cell",
+            f"{_SCENARIOS}::test_a_lesson_is_preferred_inside_its_cell",
+        ),
+        "a lesson is offered first inside its own cell, outside it only when none of it matches",
+    ),
+    Mutant(
+        "archived-still-offered",
+        "lessons",
+        "store.py",
+        'where = "lessons.kind = ? AND lessons.state = ? AND " + (',
+        "where = \"lessons.kind = ? AND ? != '' AND \" + (",
+        (
+            f"{_WORTH}::test_an_archived_lesson_is_not_offered",
+            f"{_SCENARIOS}::test_a_lesson_that_does_not_predict_outcomes_loses_its_place",
+        ),
+        "an archived lesson is not offered",
+    ),
+    Mutant(
+        "uses-not-counted",
+        "lessons",
+        "store.py",
+        '"UPDATE lessons SET uses = uses + 1 WHERE id = ?"',
+        '"UPDATE lessons SET uses = uses WHERE id = ?"',
+        (f"{_SCENARIOS}::test_a_use_is_counted_for_each_prompt_that_held_the_lesson",),
+        "a lesson's use count is the number of prompts that held it",
+    ),
+    Mutant(
+        "use-counted-before-the-send",
+        "lessons",
+        "builder.py",
+        "    turn_id = str(await deps.thread.send(session_id, prompt))\n"
+        "    store.offered(run, [lesson.id for lesson in (*warnings, *found)])\n",
+        "    store.offered(run, [lesson.id for lesson in (*warnings, *found)])\n"
+        "    turn_id = str(await deps.thread.send(session_id, prompt))\n",
+        (f"{_WORTH}::test_no_use_is_counted_when_the_prompt_never_reached_the_agent",),
+        "a use is counted only once the prompt was sent to the coding agent",
+    ),
+    Mutant(
+        "prompt-not-written-down",
+        "lessons",
+        "store.py",
+        "            self.save_run(run, lessons=held)\n",
+        "            self.save_run(run)\n",
+        (f"{_SCENARIOS}::test_a_lesson_that_does_not_predict_outcomes_loses_its_place",),
+        "a run keeps which lessons its prompt held, so runs with a lesson can be counted",
+    ),
+    Mutant(
+        "worse-is-never-archived",
+        "lessons",
+        "lesson_worth.py",
+        'if found.verdict == "worse":',
+        'if found.verdict == "never":',
+        (f"{_SCENARIOS}::test_a_lesson_that_does_not_predict_outcomes_loses_its_place",),
+        "a lesson whose runs end worse with it than without it is archived",
+    ),
+    Mutant(
+        "worse-by-any-margin",
+        "lessons",
+        "lesson_worth.py",
+        "if x * m < y * n and _lower_tail(x, n, y, m) < CHANCE:",
+        "if x * m < y * n:",
+        (f"{_WORTH}::test_a_worse_record_within_chance_keeps_the_lesson",),
+        "a lesson is archived only when its record is worse by more than chance",
+    ),
+    Mutant(
+        "too-few-decides",
+        "lessons",
+        "lesson_worth.py",
+        "return self.runs_with < MIN_RUNS or self.runs_without < MIN_RUNS",
+        "return False",
+        (f"{_WORTH}::test_with_too_few_runs_nothing_is_archived",),
+        "with too few runs on either side nothing is archived",
+    ),
+    Mutant(
+        "origin-run-counted",
+        "lessons",
+        "lesson_worth.py",
+        "if run.id == lesson.run or run.state not in record.SETTLED:",
+        "if run.state not in record.SETTLED:",
+        (f"{_WORTH}::test_worth_counts_runs_with_it_and_without_it",),
+        "the run a lesson came from is not counted for its worth",
+    ),
+    Mutant(
+        "runs-before-it-not-counted",
+        "lessons",
+        "lesson_worth.py",
+        "elif ids is not None or run.started_ms < lesson.ts_ms:",
+        "elif ids is not None:",
+        (f"{_WORTH}::test_worth_counts_runs_with_it_and_without_it",),
+        "the runs before a lesson existed count as runs without it",
+    ),
+    Mutant(
+        "chance-teaches",
+        "lessons",
+        "lesson_worth.py",
+        'return str(cause or "") not in UNTAUGHT',
+        "return True",
+        (f"{_WORTH}::test_a_goal_missed_by_chance_or_surroundings_teaches_nothing",),
+        "a goal missed by chance or because of its surroundings leaves no lesson",
+    ),
     # ------------------------------------------------------------ map
     Mutant(
         "stale-not-revived",
@@ -429,7 +539,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "prompt-without-lessons",
         "lessons",
         "builder.py",
-        "        lessons=store.recall(project.key, goal_of(proposal)),\n",
+        "        lessons=[lesson.text for lesson in warnings],\n",
         "        lessons=[],\n",
         (f"{_SCENARIOS}::test_a_lesson_reaches_the_cell_it_is_about",),
         "lessons are put in front of the next agent that works on something similar",
