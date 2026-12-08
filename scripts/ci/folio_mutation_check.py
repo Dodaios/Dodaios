@@ -10,7 +10,8 @@ covers one rule of the choice, the record, the goals or the lessons
 
 The capability map (``capabilities.py``, ``reachable.py``) is not part of the
 simulated world; its mutants (area ``map``) are judged by its own tests on real
-git repositories, ``test_capabilities.py`` and ``test_reachable.py``.
+git repositories, ``test_capabilities.py`` and ``test_reachable.py``. The same
+holds for the charter (``charter.py``, area ``charter``, ``test_charter.py``).
 
 Before the mutants it proves two things about the harness itself:
 
@@ -69,6 +70,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_charter.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -85,6 +87,9 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+_CHARTER = "tests/unit/folio/test_charter.py"
+#: Where a charter draft stores what it merged; the draft's own lines got its time just before.
+_DRAFT_STORES = "            merged = merge(charter, fresh, found.files)\n"
 
 
 @dataclass(frozen=True)
@@ -92,7 +97,8 @@ class Mutant:
     """One planted fault: ``find`` (exactly once in ``file``) becomes ``replace``."""
 
     name: str
-    #: ``choice``, ``record``, ``goals``, ``lessons`` or ``map`` (the capability map).
+    #: ``choice``, ``record``, ``goals``, ``lessons``, ``map`` (the capability map) or
+    #: ``charter``.
     area: str
     #: Relative to ``dodaios/folio/``.
     file: str
@@ -424,6 +430,69 @@ MUTANTS: tuple[Mutant, ...] = (
         "    return [s for collector in COLLECTORS for s in collector(tree)]",
         (f"{_REACH}::test_the_same_declaration_twice_is_one_surface",),
         "every surface is collected once",
+    ),
+    # ------------------------------------------------------------ charter
+    Mutant(
+        "redraft-restamps-every-line",
+        "charter",
+        "charter.py",
+        _DRAFT_STORES,
+        _DRAFT_STORES
+        + "            for rows in merged.values():\n"
+        + "                for row in rows:\n"
+        + '                    row["at_ms"] = stamp\n',
+        (
+            f"{_CHARTER}::test_a_new_draft_keeps_the_time_of_the_persons_lines",
+            f"{_CHARTER}::test_an_amendment_keeps_the_time_of_every_confirmed_line_it_keeps",
+        ),
+        "a later draft gives its own time only to the lines it adds",
+    ),
+    Mutant(
+        "redraft-restamps-persons-lines",
+        "charter",
+        "charter.py",
+        _DRAFT_STORES,
+        _DRAFT_STORES
+        + "            for rows in merged.values():\n"
+        + "                for row in rows:\n"
+        + '                    if row["by"] == "person":\n'
+        + '                        row["at_ms"] = stamp\n',
+        (
+            f"{_CHARTER}::test_a_new_draft_keeps_the_time_of_the_persons_lines",
+            f"{_CHARTER}::test_an_amendment_keeps_the_time_of_every_confirmed_line_it_keeps",
+        ),
+        "a line of the person's that a later draft keeps keeps its time",
+    ),
+    Mutant(
+        "amendment-restamps-kept-lines",
+        "charter",
+        "charter.py",
+        _DRAFT_STORES,
+        _DRAFT_STORES
+        + "            for rows in merged.values():\n"
+        + "                for row in rows:\n"
+        + '                    if row["by"] == "folio":\n'
+        + '                        row["at_ms"] = stamp\n',
+        (f"{_CHARTER}::test_an_amendment_keeps_the_time_of_every_confirmed_line_it_keeps",),
+        "a confirmed line an amendment keeps keeps its time",
+    ),
+    Mutant(
+        "edit-restamps-untouched-lines",
+        "charter",
+        "charter.py",
+        'at = when if text != old["text"] else old["at_ms"]',
+        "at = when",
+        (f"{_CHARTER}::test_every_line_carries_the_time_it_got_its_words",),
+        "an edit gives its time only to a line the person wrote or reworded",
+    ),
+    Mutant(
+        "waiting-compares-line-times",
+        "charter",
+        "charter.py",
+        '[(row["id"], row["text"]) for row in lines[s]]',
+        '[(row["id"], row["text"], row["at_ms"]) for row in lines[s]]',
+        (f"{_CHARTER}::test_a_line_reworded_back_to_its_confirmed_words_leaves_nothing_waiting",),
+        "whether a change waits is decided by the words alone",
     ),
 )
 

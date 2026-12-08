@@ -163,6 +163,24 @@ async function openLine(list: HTMLElement, at: number): Promise<HTMLElement> {
   return screen.findByTestId("folio-charter-detail");
 }
 
+async function closeLine(): Promise<void> {
+  fireEvent.click(within(screen.getByTestId("folio-charter-detail")).getByTestId("folio-charter-detail-back"));
+  await waitFor(() => expect(screen.queryByTestId("folio-charter-detail")).toBeNull());
+}
+
+/** Back to the work, then the charter once more: the page is made anew, the actions are not. */
+async function leaveAndOpenAgain(before: HTMLElement): Promise<HTMLElement> {
+  fireEvent.click(screen.getByTestId("folio-charter-back"));
+  await screen.findByTestId("folio-project");
+  fireEvent.click(screen.getByTestId("folio-charter-open"));
+  const page = await screen.findByTestId("folio-charter");
+  await within(page).findByTestId("folio-charter-facts");
+  expect(before.isConnected).toBe(false);
+  return page;
+}
+
+const CHANGED = "The charter changed since you read it. Look at it once more, then decide.";
+
 /** A catalog key that reached the screen unresolved. */
 function rawKeys(): string[] {
   const found = new Set<string>();
@@ -407,6 +425,59 @@ describe("a line opens over the list", () => {
     expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
     expect(within(page).queryByTestId("folio-charter-add-error")).toBeNull();
   });
+
+  it("keeps a line's refusal with that line when the person leaves the charter and opens it again", async () => {
+    failing = { "/charter": [409, "charter_changed"] };
+    const page = await openCharter();
+    const removing = await openLine(section(page, "limits"), 1);
+    expect(removing.dataset.key).toBe("line:l2");
+    fireEvent.click(within(removing).getByTestId("folio-charter-remove"));
+    await within(removing).findByTestId("folio-charter-line-error");
+    await closeLine();
+    expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
+
+    const again = await leaveAndOpenAgain(page);
+    // Nothing was pressed at the head or in the field, so neither says it.
+    expect(within(again).queryByTestId("folio-charter-action-error")).toBeNull();
+    expect(within(again).queryByTestId("folio-charter-add-error")).toBeNull();
+    const other = await openLine(section(again, "limits"), 0);
+    expect(other.dataset.key).toBe("line:l1");
+    expect(within(other).queryByTestId("folio-charter-line-error")).toBeNull();
+    await closeLine();
+    // The line it came from still does, until the next action.
+    const same = await openLine(section(again, "limits"), 1);
+    expect(same.dataset.key).toBe("line:l2");
+    expect(within(same).getByTestId("folio-charter-line-error").textContent).toBe(CHANGED);
+  });
+
+  it("a line's change still under way is not said at the head when the charter is opened again", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const answer = backend();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === "PUT") await held;
+        return answer(input, init);
+      }),
+    );
+    const page = await openCharter();
+    const removing = await openLine(section(page, "limits"), 1);
+    fireEvent.click(within(removing).getByTestId("folio-charter-remove"));
+    const draft = () => within(screen.getByTestId("folio-charter")).getByTestId("folio-charter-draft") as HTMLButtonElement;
+    await waitFor(() => expect(draft().disabled).toBe(true));
+    expect(draft().textContent).toBe("Read the files again");
+    await closeLine();
+
+    const again = await leaveAndOpenAgain(page);
+    // One change at a time still holds, but the head's own button did not start this one.
+    expect(draft().disabled).toBe(true);
+    expect(draft().textContent).toBe("Read the files again");
+    release();
+    await waitFor(() => expect(titles(section(again, "limits"))).toEqual(["No change may need a server of our own."]));
+    await waitFor(() => expect(draft().disabled).toBe(false));
+    expect(within(again).queryByTestId("folio-charter-action-error")).toBeNull();
+  });
 });
 
 describe("the field at the top", () => {
@@ -458,6 +529,20 @@ describe("the field at the top", () => {
     fireEvent.keyDown(within(page).getByTestId("folio-charter-add-text"), { key: "Enter" });
     expect(sent("/charter")).toHaveLength(0);
   });
+
+  it("keeps its refusal beside the field when the person leaves the charter and opens it again", async () => {
+    failing = { "/charter": [409, "charter_changed"] };
+    const page = await openCharter();
+    const field = within(page).getByTestId("folio-charter-add-text");
+    fireEvent.change(field, { target: { value: "No telemetry." } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect((await within(page).findByTestId("folio-charter-add-error")).textContent).toBe(CHANGED);
+    expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
+
+    const again = await leaveAndOpenAgain(page);
+    expect(within(again).queryByTestId("folio-charter-action-error")).toBeNull();
+    expect(within(again).getByTestId("folio-charter-add-error").textContent).toBe(CHANGED);
+  });
 });
 
 describe("the decision", () => {
@@ -490,6 +575,10 @@ describe("the decision", () => {
       expect(within(page).getByTestId("folio-charter-action-error").textContent).toContain("The charter changed since you read it"),
     );
     expect(rawKeys()).toEqual([]);
+    // The head's own refusal is still said at the head once the charter is opened again.
+    const again = await leaveAndOpenAgain(page);
+    expect(within(again).getByTestId("folio-charter-action-error").textContent).toBe(CHANGED);
+    expect(within(again).queryByTestId("folio-charter-add-error")).toBeNull();
   });
 });
 

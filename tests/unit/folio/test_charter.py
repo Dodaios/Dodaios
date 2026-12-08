@@ -336,6 +336,87 @@ async def test_a_line_reworded_back_to_its_confirmed_words_leaves_nothing_waitin
     assert back["confirmed_ms"] == confirmed["confirmed_ms"]
 
 
+async def test_a_new_draft_keeps_the_time_of_the_persons_lines(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reading the files again gives its own time to the lines it drafts, and only to them.
+
+    The person's lines stay in their place with the time they got their words, so the page's
+    newest-first order still says what changed when, and does not call them written now.
+    """
+    project = await looked_after(world, repo(tmp_path))
+    model(monkeypatch, GOOD)
+    page = await charter.draft_now(world.folio, project.key)
+    servers, systems = page["sections"]["limits"]
+    lines = {s: list(page["sections"][s]) for s in charter.SECTIONS}
+    lines["limits"] = [
+        {"id": servers["id"], "text": "Nothing may need a server we run."},  # reworded
+        {"id": systems["id"], "text": systems["text"]},  # untouched
+        {"id": "", "text": "No telemetry."},  # their own
+    ]
+    edited = charter.page(charter.edit(world.store.path, project.key, lines, page["stamp"]))
+    edit_ms = edited["changed_ms"]
+    assert edit_ms > page["changed_ms"]
+
+    again = await charter.draft_now(world.folio, project.key)
+    redraft_ms = again["changed_ms"]
+    assert redraft_ms > edit_ms
+    # Before a first confirmation a drafted line is replaced by the new draft's own line.
+    assert [(r["text"], r["by"], r["at_ms"]) for r in again["sections"]["limits"]] == [
+        ("Nothing may need a server we run.", "person", edit_ms),
+        ("No telemetry.", "person", edit_ms),
+        (systems["text"], "folio", redraft_ms),
+    ]
+    assert [r["at_ms"] for r in again["sections"]["audience"]] == [redraft_ms]
+
+
+async def test_an_amendment_keeps_the_time_of_every_confirmed_line_it_keeps(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the lines an amendment proposes get its time; what stays in force keeps its own."""
+    work = repo(tmp_path)
+    project = await looked_after(world, work)
+    path, config = world.store.path, world.deps.config()
+    model(monkeypatch, GOOD)
+    assert await charter.step(path, project, config) is True
+    first = charter.page(charter.load(path, project.key))
+    drafted_ms = first["changed_ms"]
+    lines = {s: list(first["sections"][s]) for s in charter.SECTIONS}
+    lines["limits"].append({"id": "", "text": "No telemetry."})
+    edited = charter.page(charter.edit(path, project.key, lines, first["stamp"]))
+    edit_ms = edited["changed_ms"]
+    charter.confirm(path, project.key, edited["stamp"])
+
+    (work / "README.md").write_text(
+        README.replace("It works on Windows, macOS and Linux.", "It needs no account."),
+        encoding="utf-8",
+    )
+    git(work, "commit", "-am", "Drop the platform promise")
+    monkeypatch.setattr(charter, "AMEND_EVERY_MS", 0)
+    amending = json.loads(json.dumps(GOOD))
+    amending["limits"][1] = {
+        "text": "No account is needed.",
+        "file": "README.md",
+        "quote": "It needs no account.",
+    }
+    model(monkeypatch, amending)
+    assert await charter.step(path, project, config) is True
+
+    amended = charter.page(charter.load(path, project.key))
+    amend_ms = amended["changed_ms"]
+    assert amended["state"] == "amendment"
+    assert drafted_ms < edit_ms < amend_ms
+    assert [(r["text"], r["change"], r["at_ms"]) for r in amended["sections"]["limits"]] == [
+        ("No change may need a server of our own.", "", drafted_ms),  # drafted, still in force
+        ("No telemetry.", "", edit_ms),  # the person's, still in force
+        ("No account is needed.", "new", amend_ms),
+    ]
+    assert [r["at_ms"] for r in amended["sections"]["audience"]] == [drafted_ms]
+    assert [r["text"] for r in amended["removed"]["limits"]] == [
+        "Every feature works on three operating systems."
+    ]
+
+
 async def test_a_changed_revision_proposes_an_amendment_and_rewrites_nothing(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
