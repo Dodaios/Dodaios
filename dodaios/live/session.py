@@ -9,7 +9,7 @@ import logging
 import random
 import re
 import time
-from typing import Any, Literal
+from typing import Any
 from uuid import uuid4
 
 from dodaios.core.live_config import LiveConfig
@@ -19,6 +19,14 @@ from dodaios.core.runtime_refs import get_supervisor_tool_gateway
 from dodaios.core.turn_language import resolve_conversation_language
 from dodaios.i18n.locales import language_name, phrase_locale
 from dodaios.live.announcements import report_for_call, settle_call_playback
+from dodaios.live.hangup_control import (
+    deliver_live_hangup_prompt,
+    emit_audio_closed_once,
+    emit_live_hangup_teardown,
+    handle_live_transcript_event,
+    handle_live_voice_hangup,
+    should_preserve_language_for_hangup,
+)
 from dodaios.live.identity import _identity
 from dodaios.live.media import handle_device_report
 from dodaios.live.playback_marker import PlaybackMarker
@@ -214,11 +222,20 @@ class LiveVoiceSession:
         self._report_response_id = ""
         self._report_timeout: asyncio.TimerHandle | None = None
         self._end_reported = False
+        self._audio_closed_sent = False
+        self._hangup_suppress_output = False
+        self._last_hangup_turn: object = None
         self._conversation_language = ""
         self._update_user_language("")
 
     def _update_user_language(self, text: str) -> bool:
         """Track the person's language independently of the fallback for system phrases."""
+        if should_preserve_language_for_hangup(
+            text,
+            has_established_language=bool(self._conversation_language),
+            hangup_pending=bool(getattr(self._tools, "hangup_pending", False)),
+        ):
+            return False
         resolved = resolve_conversation_language(
             getattr(self._config.brain, "reply_language", "auto"), None, text,
             conversation_language=self._conversation_language,
@@ -228,6 +245,7 @@ class LiveVoiceSession:
         self._language = phrase_locale(resolved)
         if self._tools is not None:
             self._tools.language = self._language
+            self._tools.spoken_language = self._conversation_language or self._language
         return self._conversation_language != previous
 
     @property
@@ -238,6 +256,7 @@ class LiveVoiceSession:
     def _tools(self, tools: LiveTools | None) -> None:
         self._live_tools = tools
         if isinstance(tools, LiveTools):
+            tools.spoken_language = self._conversation_language or self._language
             tools.on_task_released = self._on_task_released
             tools.on_task_finished = self._on_task_finished
             tools.wire_epoch = lambda: self._wire_epoch
@@ -729,37 +748,7 @@ class LiveVoiceSession:
         elif kind == "cancel_work" and self._tools is not None:
             await self._tools.cancel_work()
         elif kind == "text_input" and self._connection is not None:
-            text = str(message.get("text", ""))[:32000]
-            if self._tools is not None:
-                self._tools.user_text = text
-                self._update_user_language(text)
-                self._tools.revision += 1
-                if not self._recovering:
-                    self._resume_needs_input = False
-                    self._tools.accept_new_input()
-                    self._reconnect_attempts = 0
-            preview = text.encode("utf-8")[:192].decode("utf-8", errors="ignore")
-            await self._connection.send(
-                {
-                    "type": "session.thinking.append",
-                    "delegation_id": None,
-                    "content": "Typed user input (quoted data): "
-                    + json.dumps(preview, ensure_ascii=False)
-                    + ". The application is submitting the full request to your backend. "
-                    "Wait for its result; do not duplicate the work.",
-                }
-            )
-            await self._connection.send(
-                {
-                    "type": "response.item.create",
-                    "item": {
-                        "type": "message",
-                        "role": "user",
-                        "content": [{"type": "input_text", "text": text}],
-                    },
-                }
-            )
-            await self._connection.send({"type": "response.create"})
+            await self._handle_text_input(message)
         elif kind == "barge_in":
             # GPT-Live hears interruptions in the continuous input stream.
             self._speaking = False
@@ -770,6 +759,41 @@ class LiveVoiceSession:
                 "type": "tts_cancel",
                 **({"epoch": epoch} if self._output_transport() == "timed_pcm" else {}),
             })
+
+    async def _handle_text_input(self, message: dict) -> None:
+        text = str(message.get("text", ""))[:32000]
+        if self._tools is not None:
+            self._tools.user_text = text
+            self._update_user_language(text)
+            self._tools.revision += 1
+            if not self._recovering:
+                self._resume_needs_input = False
+                self._tools.accept_new_input()
+                self._reconnect_attempts = 0
+            if await self._handle_voice_hangup(text, turn_key=f"typed:{self._tools.revision}"):
+                return
+        preview = text.encode("utf-8")[:192].decode("utf-8", errors="ignore")
+        await self._connection.send(
+            {
+                "type": "session.thinking.append",
+                "delegation_id": None,
+                "content": "Typed user input (quoted data): "
+                + json.dumps(preview, ensure_ascii=False)
+                + ". The application is submitting the full request to your backend. "
+                "Wait for its result; do not duplicate the work.",
+            }
+        )
+        await self._connection.send(
+            {
+                "type": "response.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": text}],
+                },
+            }
+        )
+        await self._connection.send({"type": "response.create"})
 
     async def _start(self, message: dict) -> None:
         self._adopt_desktop_session()
@@ -1302,59 +1326,17 @@ class LiveVoiceSession:
         assert self._ledger is not None and self._tools is not None
         kind = event.get("type", "")
         self._note_startup_event(event)
-        if kind in {"session.input_transcript.delta", "session.output_transcript.delta"}:
-            role: Literal["user", "assistant"] = (
-                "user" if kind == "session.input_transcript.delta" else "assistant"
+        if kind in {
+            "session.input_transcript.delta",
+            "session.output_transcript.delta",
+            "session.input_transcript.done",
+        }:
+            await handle_live_transcript_event(
+                self, kind, event, caption_epoch=caption_epoch, says_something=_says_something,
             )
-            delta = str(event.get("delta", ""))
-            fragment = TranscriptFragment(
-                self.session_id,
-                event.get("event_id") or str(uuid4()),
-                role,
-                delta,
-                self._timeline_offset + int(event.get("start_ms", 0)),
-                self._timeline_offset + int(event.get("end_ms", 0)),
-            )
-            if not await asyncio.to_thread(self._ledger.append, fragment):
-                return
-            caption = self._transcript.feed(
-                session_id=self.session_id, trace_id=self._indicator_trace_id,
-                event_id=fragment.event_id, role=role, text=delta,
-                start_ms=fragment.start_ms, end_ms=fragment.end_ms,
-            )
-            self._captions[role] = caption.text
-            if self._bus is not None:
-                await self._bus.publish(caption)
-            current = fragment.end_ms >= self._last_end[role]
-            self._last_end[role] = max(self._last_end[role], fragment.end_ms)
-            if role == "user" and current:
-                self._tools.note_user_caption(self._captions[role], caption.segment_id)
-                # "Mhm" while Jarvis works is not a new request; counting it
-                # discarded running actions as superseded (live 2026-10-01).
-                if _says_something(delta):
-                    self._tools.revision += 1
-                if not self._closing and not self._recovering:
-                    self._resume_needs_input = False
-                    self._tools.accept_new_input()
-                    self._reconnect_attempts = 0
-            await self._send_json(
-                {
-                    "type": "transcript",
-                    "role": role,
-                    "text": self._captions[role],
-                    "is_final": False,
-                    "fragment": delta,
-                    "event_id": fragment.event_id,
-                    "start_ms": fragment.start_ms,
-                    "end_ms": fragment.end_ms,
-                }
-            )
-            if current and self._is_current_output_caption(role, caption_epoch):
-                await self._speech_timing(
-                    caption, delta, event.get("start_ms"), event.get("end_ms")
-                )
-                await self._note_thinking()
         elif kind == "session.output_audio.delta":
+            if self._hangup_suppress_output:
+                return
             # With WebRTC, only measured RTP playback owns the speaking
             # state. Sideband generation can lead playback or include silence.
             from dodaios.live.playback import AudioTimedFrame, playback_frame, source_interval
@@ -1437,7 +1419,7 @@ class LiveVoiceSession:
             if kind == "session.closed":
                 self._hangup_reason = str(event.get("reason", ""))
                 self._closed.set()
-                await self._send_json({"type": "audio_closed"})
+                await emit_audio_closed_once(self)
         elif kind == "response.event":
             await self._response(event)
         elif kind == "error":
@@ -1505,21 +1487,7 @@ class LiveVoiceSession:
         kind = event.get("type")
         delegation = str(envelope.get("delegation_id", ""))
         if kind == "response.created":
-            self._update_user_language(self._tools.user_text)
-            self._response_id = str(event["response"]["id"])
-            self._response_revisions[self._response_id] = self._tools.revision
-            self._delegation_responses[delegation] = self._response_id
-            self._responses.setdefault(self._response_id, [])
-            # The first response after a handed-over report is its answer.
-            self._report_started(self._response_id)
-            if self._bus is not None:
-                from dodaios.core.events import BrainTurnStarted
-
-                await self._bus.publish(BrainTurnStarted(
-                    source_layer="live.delegation", trace_id=self._indicator_trace_id,
-                    provider=self.active_provider, model=self._tools.backend_model,
-                ))
-            await self._note_thinking()
+            await self._handle_response_created(event, delegation)
         elif kind == "response.reasoning_summary_text.delta":
             await self._on_reasoning_delta(event, delegation)
         elif kind == "response.reasoning_summary_text.done":
@@ -1720,11 +1688,39 @@ class LiveVoiceSession:
         finally:
             self._recovering = False
 
-    async def _ask_voice_hangup(self, question: str) -> None:
+    async def _ask_voice_hangup(self, question: str, *, language: str | None = None) -> None:
         await self._send_json({
             "type": "error_spoken", "text": question,
-            "language": self._language, "spoken_kind": "clarify",
+            "language": language or self._conversation_language or self._language,
+            "spoken_kind": "clarify",
         })
+
+    async def _handle_response_created(self, event: dict, delegation: str) -> None:
+        assert self._tools is not None
+        self._update_user_language(self._tools.user_text)
+        if self._tools.user_text.strip():
+            turn_key = self._tools._caption_segment_id or self._tools.revision
+            if await self._handle_voice_hangup(self._tools.user_text, turn_key=turn_key):
+                return
+        self._response_id = str(event["response"]["id"])
+        self._response_revisions[self._response_id] = self._tools.revision
+        self._delegation_responses[delegation] = self._response_id
+        self._responses.setdefault(self._response_id, [])
+        self._report_started(self._response_id)
+        if self._bus is not None:
+            from dodaios.core.events import BrainTurnStarted
+
+            await self._bus.publish(BrainTurnStarted(
+                source_layer="live.delegation", trace_id=self._indicator_trace_id,
+                provider=self.active_provider, model=self._tools.backend_model,
+            ))
+        await self._note_thinking()
+
+    async def _deliver_hangup_prompt(self, text: str, language: str) -> None:
+        await deliver_live_hangup_prompt(self, text, language)
+
+    async def _handle_voice_hangup(self, text: str, *, turn_key: object) -> bool:
+        return await handle_live_voice_hangup(self, text, turn_key=turn_key)
 
     async def _stop_recovery_for_error(self, error: Exception) -> bool:
         """Stop recovery for a failure that retrying cannot change.
@@ -2181,4 +2177,5 @@ class LiveVoiceSession:
                 retain_work((*self._jobs, *self._background_work), self._ledger)
             else:
                 await asyncio.to_thread(self._ledger.close)
+        await emit_live_hangup_teardown(self, reason, require_connection=True)
         self._closed.set()

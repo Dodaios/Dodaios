@@ -65,6 +65,8 @@ class CallAudio:
         self._pump: asyncio.Task[None] | None = None
         self._stopped = False
         self._talking = False
+        #: Suppress the client's spoken reply for a turn taken over by host hang-up control.
+        self._suppress_answer = False
         #: The voice began to speak before the line was open; see ``_play``.
         self._unheard = False
         self._quiet_until = 0.0
@@ -258,9 +260,18 @@ class CallAudio:
 
         return None
 
+    async def suppress_answer(self) -> None:
+        """Silence and drop the client's reply for a host-owned hang-up turn."""
+        self._suppress_answer = True
+        await self._clear()
+
+    def unsuppress_answer(self) -> None:
+        """Allow client audio again on the next user turn."""
+        self._suppress_answer = False
+
     async def _play(self, pcm: bytes, rate: int) -> None:
         playback = self._playback
-        if playback is None:
+        if playback is None or self._suppress_answer:
             return
         if not self.open or self._unheard:
             # Before the line is open the voice reads the answer to the opening
