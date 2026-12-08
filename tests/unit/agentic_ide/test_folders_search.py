@@ -84,6 +84,28 @@ def test_unreadable_root_does_not_raise(tmp_path: Path) -> None:
     assert search_folders("anything", roots=[tmp_path / "missing"]) == []
 
 
+def test_hybrid_search_matches_multi_token_name_and_parent_path(tmp_path: Path) -> None:
+    (tmp_path / "Desktop" / "Personal Jarvis").mkdir(parents=True)
+    (tmp_path / "Desktop" / "Personal Jarvis" / ".git").mkdir()
+    (tmp_path / "Desktop" / "Other Notes").mkdir(parents=True)
+
+    assert [e.name for e in search_folders("pers jar", roots=[tmp_path])] == ["Personal Jarvis"]
+    assert [e.name for e in search_folders("desktop jarvis", roots=[tmp_path])] == [
+        "Personal Jarvis"
+    ]
+
+
+def test_hybrid_search_matches_initials_subsequence_and_typos(tmp_path: Path) -> None:
+    (tmp_path / "Personal Jarvis").mkdir()
+    (tmp_path / "webshop").mkdir()
+    (tmp_path / "unrelated-folder").mkdir()
+
+    assert [e.name for e in search_folders("pj", roots=[tmp_path])] == ["Personal Jarvis"]
+    assert [e.name for e in search_folders("jrvis", roots=[tmp_path])] == ["Personal Jarvis"]
+    assert [e.name for e in search_folders("webhsop", roots=[tmp_path])] == ["webshop"]
+    assert [e.name for e in search_folders("webshp", roots=[tmp_path])] == ["webshop"]
+
+
 # ------------------------------------------------------------- device name
 def test_device_name_is_never_empty() -> None:
     device.reset_cache()
