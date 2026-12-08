@@ -39,7 +39,7 @@ FAILED = (
 #: A passage of the third run's note: the quote a sound reviewer gives.
 QUOTE = "removed calc.add, which three callers"
 #: The seat that built the runs, and the one that reviews them.
-BUILDER, REVIEWER = "ollama", "codex"
+BUILDER, REVIEWER = "ollama", "second-seat"
 
 
 class Reviewer:
@@ -466,8 +466,8 @@ async def test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs() -> None
     found = Case(goal={"kind": "level"}, runs=(), stored={}, providers=frozenset({BUILDER}))
     listed = [
         Seat(provider=BUILDER, model=None, billing="local"),
-        Seat(provider="claude-cli", model=None, billing="subscription"),
-        Seat(provider="gemini-cli", model=None, billing="subscription"),
+        Seat(provider="busy-seat", model=None, billing="subscription"),
+        Seat(provider="silent-seat", model=None, billing="subscription"),
         Seat(provider=REVIEWER, model=None, billing="subscription"),
     ]
     asked: list[tuple[str, str, int]] = []
@@ -477,13 +477,13 @@ async def test_the_reviewer_sits_on_a_seat_that_built_none_of_the_runs() -> None
 
     async def answer(seat: Seat, system: str, text: str, *, max_tokens: int) -> str | None:
         asked.append((seat.provider, system, max_tokens))
-        return None if seat.provider == "gemini-cli" else '{"cause": "execution"}'
+        return None if seat.provider == "silent-seat" else '{"cause": "execution"}'
 
     said = await autopsy.ask(
-        config, found, occupied_seats=lambda: {"claude-cli"}, seats=seats, answer=answer
+        config, found, occupied_seats=lambda: {"busy-seat"}, seats=seats, answer=answer
     )
     assert said == ({"cause": "execution"}, REVIEWER)
-    assert [seat for seat, _, _ in asked] == ["gemini-cli", REVIEWER], "built, busy: skipped"
+    assert [seat for seat, _, _ in asked] == ["silent-seat", REVIEWER], "built, busy: skipped"
     assert asked[0][1].startswith(autopsy.REVIEWER) and asked[0][2] == autopsy.REVIEW_TOKENS
 
     asked.clear()
