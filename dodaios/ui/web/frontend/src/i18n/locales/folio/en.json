@@ -262,19 +262,38 @@
         "confirmed": "In force",
         "amendment": "Changes wait for you"
       },
-      "lead": {
-        "none": "This project has no charter yet. {name} can draft one from the project's own files, or you write the lines yourself. A charter says who the project is for, what it stands for and which limits no proposal may cross.",
-        "draft": "This is a draft. Nothing in it is in force until you confirm it. You can reword every line, remove one and add your own.",
-        "confirmed": "You confirmed this charter {when}. It stays as it is until you confirm a change.",
-        "amendment": "These changes wait for you. The charter you confirmed stays in force until you confirm them."
+      "force": {
+        "draft": "nothing in force until you confirm it",
+        "amendment": "the confirmed charter stays in force until then"
       },
+      "at": {
+        "drafted": "drafted {when}",
+        "changed": "changed {when}",
+        "confirmed": "confirmed {when}",
+        "folio": "drafted {when}",
+        "person": "written {when}"
+      },
+      "line": {
+        "in_force": "In force",
+        "waits": "Waits for you"
+      },
+      "lists": "The lists of the charter",
+      "all": "All",
+      "back_to_list": "Back to the charter",
+      "passage": {
+        "folio": "The passage it rests on",
+        "person": "The passage it was first drafted from"
+      },
+      "add_list": "The list the line goes to",
+      "added": "Added to {what}. It waits for your confirmation.",
+      "full": "{what} holds {n} lines, the most one list can hold. Remove one first.",
       "draft": "Draft it from the project's files",
       "redraft": "Read the files again",
       "confirm": "Confirm the charter",
       "confirm_changes": "Confirm the changes",
       "discard": "Discard the draft",
       "discard_changes": "Discard the changes",
-      "kept": "{n} of {total} drafted lines were kept. A line is dropped when the passage it quotes is not in the file it names.",
+      "kept": "{n} of {total} drafted lines kept",
       "missing": "Not found in this project: {what}.",
       "missing_kind": {
         "readme": "a README",
@@ -285,22 +304,27 @@
       "section": {
         "audience": {
           "title": "Who it is for",
+          "short": "Audience",
           "hint": "The people this project is made for."
         },
         "jobs": {
           "title": "Jobs it takes off people",
+          "short": "Jobs",
           "hint": "What someone gets done with it, in their own words."
         },
         "principles": {
           "title": "What it stands for",
+          "short": "Principles",
           "hint": "What the project holds to when a choice is hard."
         },
         "limits": {
           "title": "Hard limits",
+          "short": "Hard limits",
           "hint": "One sentence each, so that a proposal can be checked against it. No proposal may cross one."
         },
         "not": {
           "title": "What it deliberately is not",
+          "short": "Is not",
           "hint": "What the project leaves out on purpose."
         }
       },
@@ -318,7 +342,6 @@
       "cancel": "Cancel",
       "add": "Add the line",
       "add_label": "A line of your own for: {what}",
-      "add_placeholder": "A line of your own",
       "error": {
         "load": "The charter could not be read. {detail}",
         "charter_changed": "The charter changed since you read it. Look at it once more, then decide.",
