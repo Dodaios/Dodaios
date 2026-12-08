@@ -35,6 +35,7 @@ Prefix ``/api/agent-chat``:
     GET    /factory/orders?limit=            each coding thread's current order (Factory)
     GET    /factory/orders/{id}/artifacts/{aid}  one file an order produced
     GET    /factory/orders/{id}/file?path=   one file an order changed
+    WS     /factory/stream?limit=            multiplexed live Factory token/tool stream
 
 The service lives on ``app.state.agent_chat`` (built in ``server.py``); a
 missing service answers 503 like every other optional subsystem.
