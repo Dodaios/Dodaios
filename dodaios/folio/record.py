@@ -7,8 +7,8 @@ is estimated.
   of a proposal. Per cell the record counts how its runs ended (merged as
   built, merged after the person changed it, closed or rejected, failed,
   declined) and the median number of follow-up orders they needed. Its last
-  :data:`LAST_RUNS` settled runs are also named one by one (id and outcome),
-  so the page can draw each as a mark that opens its run.
+  :data:`LAST_RUNS` settled runs are also named one by one (id, outcome and
+  when it ended), so the page can name each and open its entry of the history.
 * **Learning progress** of a cell compares how many of its last
   :data:`PROGRESS_SPAN` settled runs merged as built with the
   :data:`PROGRESS_SPAN` before. With fewer runs than both spans the answer is
@@ -70,8 +70,8 @@ MASTERED_CLEAN: Final[int] = 4
 #: work of the harness, docs/folio-verification.md) fails six in a row about one time in
 #: twenty, while one that never merges is let go after six tries.
 CELL_REST_AFTER: Final[int] = 6
-#: How many of a cell's last settled runs the page gets one by one, to draw each
-#: as a mark that opens its run: five, the span "mastered" is read from.
+#: How many of a cell's last settled runs the page gets one by one, to name each
+#: and open its entry of the history: five, the span "mastered" is read from.
 LAST_RUNS: Final[int] = MASTERED_SPAN
 #: How much of a project's history one reading takes in.
 RUNS_READ: Final[int] = 400

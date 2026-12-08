@@ -42,23 +42,19 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return SimpleNamespace(client=TestClient(app), bus=bus, path=tmp_path / store.FILE_NAME)
 
 
-def test_list_starts_on_winter_by_default_with_the_built_in_designs(env: SimpleNamespace) -> None:
+def test_list_starts_on_standard_by_default_with_the_built_in_designs(env: SimpleNamespace) -> None:
     body = env.client.get("/api/designs").json()
-    assert body["active"] == "winter"
+    assert body["active"] == "standard"
     assert body["standard_id"] == "standard"
     ids = [d["id"] for d in body["designs"]]
-    assert {"deep-sea", "ember", "forest", "night-sky", "dusk", "paper", "winter"} <= set(ids)
+    assert {"deep-sea", "ember", "forest", "night-sky", "dusk", "paper"} <= set(ids)
+    assert "winter" not in ids
     assert all(d["builtin"] for d in body["designs"])
     assert body["schema"]["required_keys"] == ["background", "foreground", "accent"]
     assert {"glow", "waves", "stars", "snow", "gradient", "none"} <= set(
         body["schema"]["background_styles"]
     )
     assert not env.path.exists()
-
-    # Switching back to Standard persists the choice so Winter does not return on reload.
-    reset = env.client.post("/api/designs/reset").json()
-    assert reset["active"] == "standard"
-    assert env.client.get("/api/designs").json()["active"] == "standard"
 
 
 def test_save_makes_a_design_switches_to_it_and_announces_it(env: SimpleNamespace) -> None:
@@ -95,7 +91,7 @@ def test_apply_false_only_saves(env: SimpleNamespace) -> None:
     body = env.client.post(
         "/api/designs", json={"name": "Quiet", "dark": DARK, "apply": False}
     ).json()
-    assert body["active"] == "winter"
+    assert body["active"] == "standard"
     assert body["applied"] is False
 
 
@@ -165,7 +161,9 @@ def test_strength_is_clamped_into_zero_to_one(env: SimpleNamespace) -> None:
     assert body["design"]["background"]["strength"] == 1.0
 
 
-def test_snow_background_saves_and_winter_preset_switches_cleanly(env: SimpleNamespace) -> None:
+def test_snow_background_saves_and_retired_winter_falls_back_to_standard(
+    env: SimpleNamespace,
+) -> None:
     resp = env.client.post(
         "/api/designs",
         json={
@@ -188,11 +186,8 @@ def test_snow_background_saves_and_winter_preset_switches_cleanly(env: SimpleNam
         "speed": "medium",
         "strength": 0.6,
     }
-    switched = env.client.put("/api/designs/active", json={"id": "winter"})
-    assert switched.status_code == 200
-    assert switched.json()["active"] == "winter"
-    assert env.client.post("/api/designs", json={"id": "winter", "dark": DARK}).status_code == 400
-    assert env.client.delete("/api/designs/winter").status_code == 400
+    env.path.write_text(json.dumps({"version": 1, "active": "winter", "designs": []}))
+    assert env.client.get("/api/designs").json()["active"] == "standard"
 
 
 def test_built_in_designs_cannot_be_changed_or_deleted(env: SimpleNamespace) -> None:
@@ -265,8 +260,7 @@ def test_every_built_in_design_passes_the_checks() -> None:
 
     designs = builtin_designs()
     by_id = {d["id"]: d for d in designs}
-    assert "winter" in by_id
-    assert by_id["winter"]["background"]["style"] == "snow"
+    assert "winter" not in by_id
 
     for design in designs:
         assert store.check_palette(design["dark"], side="dark") == design["dark"]
