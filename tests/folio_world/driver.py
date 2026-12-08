@@ -641,7 +641,7 @@ class World:
         by_id = {p.id: p for p in proposals}
         levels = {r.id: by_id[r.proposal].level for r in runs if r.proposal in by_id}
         why = self.deps.say(f"choice.{chosen.reason}", **chosen.fields)
-        run = self.folio._begin(proposal, project, why)
+        run = self.folio._begin(proposal, project, why, explored=chosen.explored)
         name, cell = self.names[project.key], record.cell_of(proposal)
         truth = self.truths[name]
         spec = truth.cells[cell]

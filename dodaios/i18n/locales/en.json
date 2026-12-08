@@ -693,12 +693,19 @@
     },
     "choice": {
       "sealed": "Started because you approved it.",
+      "lot": "Drawn by lot among the {n} proposals that may start by themselves right now: one start in five is, so that no kind of work is left out for good.",
+      "goal_level": "Chosen because it counts toward the open goal to reach level {level}.",
+      "goal_source": "Chosen because it counts toward the open goal for better proposals from the source '{source}'.",
+      "goal_nudges": "Chosen because it counts toward the open goal to need fewer follow-up orders.",
+      "goal": "Chosen because it counts toward the open goal about {subject}.",
       "only": "Chosen because it is the only proposal that may start by itself right now.",
       "new": "Chosen because no run of this kind of work has finished here yet.",
       "fewest": "Chosen because fewer runs of this kind have finished here. Runs of this kind finished so far: {n}.",
-      "uncertain": "Chosen because the outcome of this kind of work is the least certain here: {clean} of {n} runs merged unchanged.",
-      "unmastered": "Chosen because every other kind of work that could start is mastered here. Runs of this kind finished so far: {n}.",
-      "mastered": "Chosen although this kind of work is mastered here ({clean} of the last {n} runs merged unchanged): nothing else may start by itself.",
+      "losing": "Chosen because this kind of work is losing ground here: it was mastered, and now {clean} of its last {n} runs merged unchanged.",
+      "learning": "Chosen because the record of this kind of work moves the most here: {recent} of its last {n} runs merged unchanged, against {before} of the {n} before.",
+      "due": "Chosen to look at mastered work again: {clean} of its last {n} runs merged unchanged, and none has finished for {days} days. A skill left alone can slip.",
+      "mastered": "Chosen because nothing here is being learned right now, and this kind of work is mastered: {clean} of its last {n} runs merged unchanged.",
+      "flat": "Chosen although this kind of work shows no learning progress here ({clean} of {n} runs merged unchanged): nothing else may start by itself.",
       "order": "Chosen in the usual order: every kind of work that could start is known equally well here. Runs finished of each: {n}."
     },
     "status": {

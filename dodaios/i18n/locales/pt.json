@@ -693,12 +693,19 @@
     },
     "choice": {
       "sealed": "Iniciada porque a aprovaste.",
+      "lot": "Sorteada entre as {n} propostas que podem começar sozinhas agora: um em cada cinco inícios é sorteado, para que nenhum tipo de trabalho fique esquecido para sempre.",
+      "goal_level": "Escolhida porque conta para o objetivo aberto de alcançar o nível {level}.",
+      "goal_source": "Escolhida porque conta para o objetivo aberto de melhores propostas da fonte «{source}».",
+      "goal_nudges": "Escolhida porque conta para o objetivo aberto de precisar de menos ordens de acompanhamento.",
+      "goal": "Escolhida porque conta para o objetivo aberto sobre {subject}.",
       "only": "Escolhida porque é a única proposta que pode começar sozinha agora.",
       "new": "Escolhida porque nenhuma execução deste tipo de trabalho terminou aqui ainda.",
       "fewest": "Escolhida porque houve menos execuções deste tipo neste projeto. Até agora: {n}.",
-      "uncertain": "Escolhida porque o resultado deste tipo de trabalho é o mais incerto aqui: {clean} de {n} execuções integradas sem alterações.",
-      "unmastered": "Escolhida porque qualquer outro tipo de trabalho que poderia começar já está dominado aqui. Execuções deste tipo concluídas até agora: {n}.",
-      "mastered": "Escolhida embora este tipo de trabalho já esteja dominado aqui ({clean} das últimas {n} execuções integradas sem alterações): nada mais pode começar sozinho.",
+      "losing": "Escolhida porque este tipo de trabalho está perdendo terreno aqui: estava dominado e agora {clean} das últimas {n} execuções foram integradas sem alterações.",
+      "learning": "Escolhida porque o histórico deste tipo de trabalho é o que mais se move aqui: {recent} das últimas {n} execuções integradas sem alterações, contra {before} das {n} anteriores.",
+      "due": "Escolhida para voltar a olhar um trabalho dominado: {clean} das últimas {n} execuções integradas sem alterações, e nenhuma terminou há {days} dias. Uma habilidade deixada de lado pode se perder.",
+      "mastered": "Escolhida porque nada está sendo aprendido aqui agora e este tipo de trabalho está dominado: {clean} das últimas {n} execuções integradas sem alterações.",
+      "flat": "Escolhida embora este tipo de trabalho não mostre progresso de aprendizado aqui ({clean} de {n} execuções integradas sem alterações): nada mais pode começar sozinho.",
       "order": "Escolhida na ordem habitual: sabe-se o mesmo aqui sobre cada tipo de trabalho que poderia começar. Execuções concluídas de cada um: {n}."
     },
     "status": {

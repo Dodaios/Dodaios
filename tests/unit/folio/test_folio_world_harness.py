@@ -224,16 +224,6 @@ def test_two_cells_of_one_project_cannot_share_a_key() -> None:
         )
 
 
-def test_the_frozen_rule_is_the_rule_on_main() -> None:
-    """The frozen baseline is a copy of ``choice.py`` as it stood when the harness was
-    written. Today Folio's rule must start exactly the same runs. #2346 replaces the rule
-    on purpose: it deletes this test, and the frozen copy stays as the baseline."""
-    for name in ("learn_or_noise", "busy_life"):
-        own = [(s.step, s.proposal) for s in worlds.run(name, 1).starts]
-        frozen = [(s.step, s.proposal) for s in worlds.run(name, 1, "frozen").starts]
-        assert own == frozen, name
-
-
 def test_the_facts_cache_never_serves_stale_rows() -> None:
     """The driver reads a project's history again only after a write to it; at every step
     what it serves is what ``folio.db`` holds."""

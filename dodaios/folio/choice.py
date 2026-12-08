@@ -1,13 +1,35 @@
-"""Which proposal Folio starts next by itself: the one it learns the most from.
+"""Which proposal Folio starts next by itself: what an open goal needs, else where it learns.
 
 Among the proposals it may start without the person (:meth:`Folio.needs_seal`
-says no, and the source is not rested), Folio prefers the kind of work it
-knows least about. The kind is the record's cell (:mod:`.record`):
+says no: the source is not rested, the kind of work does not rest, ...),
+Folio chooses in this order:
 
-1. a cell that is mastered is skipped while any other choice exists;
-2. the cell with the fewest settled runs comes first;
-3. among equals, the cell whose outcome is the least certain: its share of
-   clean merges is nearest to one half;
+1. one start in :data:`LOT_ONE_IN` is **drawn by lot** among all of them, each
+   equally likely, and its run is marked ``explored`` (with a single one there is
+   nothing to draw). The draw is seeded with
+   the number of runs Folio has opened (:func:`draw`), so the same record draws
+   the same way and a test is deterministic;
+2. otherwise a proposal that **counts toward an open goal** of its project
+   (:func:`counts_toward`) goes first;
+3. among those (or among all, when none counts toward a goal), the kind of
+   work (the record's cell, :mod:`.record`) Folio learns the most from, by its
+   :func:`standing`, in the order of :data:`STANDINGS`:
+
+   a. ``new``: tried fewer than :data:`TRY_FIRST` times, the fewest runs first;
+   b. ``losing``: it was mastered and its clean merges fell (``Cell.losing``);
+   c. ``due``: mastered, and no run of it ended for :data:`LOOK_AGAIN_MS`: a
+      skill left alone can slip, and only a run shows it. The one left alone
+      the longest first;
+   d. ``learning``: by its learning progress in either direction
+      (``Cell.change``: a fall counts like a rise), plus a doubt that shrinks
+      with every run (:data:`DOUBT`) and a weight that grows while it waits
+      (:data:`WAIT_WEIGHT`);
+   e. ``mastered``: the one left alone the longest first;
+   f. ``flat``: no learning field: every run of it was declined, or it has
+      :data:`FLAT_AFTER` runs or more, is not mastered, and its newest runs
+      merged fewer than :data:`FLAT_GAIN` times more often than the ones
+      before. Only the lot reaches it while anything else may start;
+
 4. then the order Folio always had: the project, the source, the oldest first.
 
 Every choice comes with its reason (:attr:`Choice.reason` and
@@ -17,13 +39,44 @@ the run's journal can say why it was started.
 
 from __future__ import annotations
 
+import math
+import random
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
 from .record import MASTERED_SPAN, Cell
-from .store import Project, Proposal
+from .store import Goal, Project, Proposal
 
 SOURCE_ORDER: Final[dict[str, int]] = {"issue": 0, "scout": 1, "signal": 2, "idea": 3}
+#: One start in this many is drawn by lot (#2346): every kind of work Folio may start keeps
+#: a chance, also one the order below would leave alone for good.
+LOT_ONE_IN: Final[int] = 5
+#: What the lot is seeded with, besides the number of runs opened so far.
+LOT_SEED: Final[str] = "folio-lot"
+#: Every kind of work is tried this often before any is preferred to another: one run says
+#: nothing about a learning progress.
+TRY_FIRST: Final[int] = 2
+#: The doubt a kind of work still being learned gets, divided by the square root of its
+#: runs: after 2 runs 0.71, after 4 runs 0.5, after 9 runs a third. Few runs that went
+#: flat by chance do not end its learning at once.
+DOUBT: Final[float] = 1.0
+#: From this many settled runs on, a kind of work that is not mastered must show a gain to
+#: stay "learning": ten runs bring one that can be learned at all close to its best.
+FLAT_AFTER: Final[int] = 10
+#: The gain it must show: its newest 4 runs merged unchanged at least this many times more
+#: than the 4 before. One more is what a coin flip shows more than a third of the time.
+FLAT_GAIN: Final[int] = 2
+#: A mastered kind of work no run of which ended for this long is looked at again: twelve
+#: days, so a project with a dozen mastered kinds spends about one run a day on it.
+LOOK_AGAIN_MS: Final[int] = 12 * 86_400_000
+#: A kind of work still being learned gains this much weight for every
+#: :data:`LOOK_AGAIN_MS` it waits, so a slow one is not left alone for good.
+WAIT_WEIGHT: Final[float] = 0.5
+_DAY_MS: Final[int] = 86_400_000
+
+#: The standings in the order they are preferred, the first first.
+STANDINGS: Final[tuple[str, ...]] = ("new", "losing", "due", "learning", "mastered", "flat")
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,50 +96,175 @@ class Candidate:
     def mastered(self) -> bool:
         return self.cell is not None and self.cell.mastered
 
-    @property
-    def uncertainty(self) -> float:
-        return self.cell.uncertainty if self.cell is not None else 0.0
-
-    def rank(self) -> tuple[int, float, int, int, int]:
-        source = SOURCE_ORDER.get(self.proposal.source, 9)
-        return (self.settled, self.uncertainty, self.place, source, self.proposal.created_ms)
-
 
 @dataclass(frozen=True, slots=True)
 class Choice:
     proposal: Proposal
     project: Project
-    #: Why this one, a key under ``folio.choice``: ``sealed`` (the person's seal), or
-    #: ``only``, ``new``, ``fewest``, ``uncertain``, ``unmastered``, ``mastered``, ``order``.
+    #: Why this one, a key under ``folio.choice``: ``sealed`` (the person's seal), ``lot``,
+    #: ``goal_level``, ``goal_source``, ``goal_nudges``, ``goal``, ``only``, the standing
+    #: that won (:data:`STANDINGS`; ``new`` is ``fewest`` once the kind has a run), or
+    #: ``order`` when every one stood the same.
     reason: str
     fields: dict[str, Any] = field(default_factory=dict)
+    #: Drawn by lot (#2346): the run is marked ``explored``.
+    explored: bool = False
 
 
-def _reason(best: Candidate, pool: list[Candidate], skipped: int) -> tuple[str, dict[str, Any]]:
-    """Why ``best`` won in ``pool``; ``skipped`` mastered candidates were left out of it."""
+def _waited(cell: Cell, now: int) -> int:
+    """How long ago its newest settled run ended."""
+    return now - cell.ended_ms[0] if cell.ended_ms else now
+
+
+def standing(candidate: Candidate, now: int) -> str:
+    """Where the candidate's kind of work stands for the choice: one of :data:`STANDINGS`."""
+    cell = candidate.cell
+    if cell is None or cell.settled < TRY_FIRST:
+        return "new"
+    if cell.losing:
+        return "losing"
+    if cell.mastered:
+        return "due" if _waited(cell, now) >= LOOK_AGAIN_MS else "mastered"
+    if all(outcome == "declined" for outcome in cell.outcomes):
+        return "flat"
+    gained, _span = cell.change()
+    if cell.settled >= FLAT_AFTER and gained < FLAT_GAIN:
+        return "flat"
+    return "learning"
+
+
+def _worth(candidate: Candidate, kind: str, now: int) -> float:
+    """Within one standing, higher first."""
+    cell = candidate.cell
+    if cell is None:
+        return 0.0
+    if kind == "new":
+        return -float(cell.settled)
+    if kind == "learning":
+        gained, span = cell.change()
+        waited = _waited(cell, now) / LOOK_AGAIN_MS
+        return abs(gained) / span + DOUBT / math.sqrt(cell.settled) + WAIT_WEIGHT * waited
+    if kind in ("due", "mastered"):
+        return float(_waited(cell, now))
+    if kind == "flat":
+        return cell.clean / cell.settled
+    return 0.0
+
+
+def _rank(candidate: Candidate, now: int) -> tuple[int, float, int, int, int]:
+    """Lower first: the standing, what it is worth within it, then the old order."""
+    kind = standing(candidate, now)
+    return (
+        STANDINGS.index(kind),
+        -_worth(candidate, kind, now),
+        candidate.place,
+        SOURCE_ORDER.get(candidate.proposal.source, 9),
+        candidate.proposal.created_ms,
+    )
+
+
+def counts_toward(goal: Goal, proposal: Proposal) -> bool:
+    """Would a run of ``proposal`` count toward ``goal``, an open goal of its project?
+
+    A level goal counts the runs at its level, a source goal the proposals of its source,
+    a goal for fewer follow-up orders every run; a goal about one kind of work
+    (``"source/kind/level"``) the runs of that kind.
+    """
+    if goal.project != proposal.project or goal.state != "open":
+        return False
+    if goal.kind == "level":
+        return proposal.level == (int(goal.subject) if goal.subject.isdigit() else 1)
+    if goal.kind == "source":
+        return proposal.source == goal.subject
+    if goal.kind == "nudges":
+        return True
+    return goal.subject == f"{proposal.source}/{proposal.kind}/{proposal.level}"
+
+
+def _goal_reason(goal: Goal) -> tuple[str, dict[str, Any]]:
+    if goal.kind == "level":
+        level = int(goal.subject) if goal.subject.isdigit() else 1
+        return "goal_level", {"level": level + 1}
+    if goal.kind == "source":
+        return "goal_source", {"source": goal.subject}
+    if goal.kind == "nudges":
+        return "goal_nudges", {}
+    return "goal", {"subject": goal.subject}
+
+
+def draw(seed: int, candidates: Sequence[Candidate]) -> Candidate | None:
+    """The lot for the run Folio opens as its ``seed``-th: one of ``candidates``, one time in
+    :data:`LOT_ONE_IN`, else ``None``. The same seed and candidates draw the same; a single
+    candidate is no lot."""
+    luck = random.Random(f"{LOT_SEED}:{seed}")  # noqa: S311 - a seeded lot, not a secret
+    if len(candidates) < 2 or luck.randrange(LOT_ONE_IN) != 0:
+        return None
+    ordered = sorted(
+        candidates,
+        key=lambda c: (
+            c.place,
+            SOURCE_ORDER.get(c.proposal.source, 9),
+            c.proposal.created_ms,
+            c.proposal.id,
+        ),
+    )
+    return ordered[luck.randrange(len(ordered))]
+
+
+def _reason(best: Candidate, pool: list[Candidate], now: int) -> tuple[str, dict[str, Any]]:
+    """Why ``best`` won in ``pool`` by its standing."""
     cell = best.cell
-    if len(pool) + skipped == 1:
+    if len(pool) == 1:
         return "only", {}
     if cell is None:
         return "new", {}
-    if best.mastered:
-        clean = cell.outcomes[:MASTERED_SPAN].count("clean")
-        return "mastered", {"clean": clean, "n": MASTERED_SPAN}
-    if any(other.settled != best.settled for other in pool):
-        return "fewest", {"n": best.settled}
-    if any(other.uncertainty != best.uncertainty for other in pool):
-        return "uncertain", {"clean": cell.clean, "n": cell.settled}
-    if len(pool) == 1:
-        return "unmastered", {"n": best.settled}
-    return "order", {"n": best.settled}
+    kind = standing(best, now)
+    worth = _worth(best, kind, now)
+    if all(
+        standing(other, now) == kind and _worth(other, kind, now) == worth
+        for other in pool
+        if other is not best
+    ):
+        return "order", {"n": best.settled}
+    newest = cell.outcomes[:MASTERED_SPAN].count("clean")
+    if kind == "new":
+        return "fewest", {"n": cell.settled}
+    if kind == "losing":
+        return "losing", {"clean": newest, "n": MASTERED_SPAN}
+    if kind == "learning":
+        gained, span = cell.change()
+        recent = cell.outcomes[:span].count("clean")
+        return "learning", {"recent": recent, "before": recent - gained, "n": span}
+    if kind in ("due", "mastered"):
+        days = _waited(cell, now) // _DAY_MS
+        return kind, {"clean": newest, "n": MASTERED_SPAN, "days": days}
+    return "flat", {"clean": cell.clean, "n": cell.settled}
 
 
-def choose(candidates: list[Candidate]) -> Choice | None:
-    """The candidate to start, with the reason; ``None`` when there is none."""
+def choose(
+    candidates: list[Candidate],
+    *,
+    goals: Sequence[Goal] = (),
+    now: int = 0,
+    seed: int | None = None,
+) -> Choice | None:
+    """The candidate to start, with the reason; ``None`` when there is none.
+
+    ``goals``: the open goals of the candidates' projects. ``now``: the moment of the
+    choice. ``seed``: the number of runs Folio has opened so far, which seeds the lot;
+    ``None`` draws no lot.
+    """
     if not candidates:
         return None
-    open_cells = [c for c in candidates if not c.mastered]
-    pool = open_cells or candidates
-    best = min(pool, key=Candidate.rank)
-    reason, fields = _reason(best, pool, len(candidates) - len(pool))
+    drawn = draw(seed, candidates) if seed is not None else None
+    if drawn is not None:
+        return Choice(drawn.proposal, drawn.project, "lot", {"n": len(candidates)}, explored=True)
+    counting = [c for c in candidates if any(counts_toward(g, c.proposal) for g in goals)]
+    pool = counting or candidates
+    best = min(pool, key=lambda c: _rank(c, now))
+    if counting and len(counting) < len(candidates):
+        goal = next(g for g in goals if counts_toward(g, best.proposal))
+        reason, fields = _goal_reason(goal)
+        return Choice(best.proposal, best.project, reason, fields)
+    reason, fields = _reason(best, pool, now)
     return Choice(best.proposal, best.project, reason, fields)

@@ -32,7 +32,7 @@ byte for byte.
 
 ```bash
 python -m pytest tests/unit/folio/test_folio_world_*.py          # about 100 s on one core
-python scripts/ci/folio_mutation_check.py --always               # about 3 minutes, 2 jobs
+python scripts/ci/folio_mutation_check.py --always               # about 5 minutes, 2 jobs
 python scripts/ci/folio_mutation_check.py --list                 # the mutants
 python scripts/ci/run_gates.py --only folio-mutants              # as CI runs it
 ```
@@ -131,17 +131,22 @@ A new choice rule is compared with two baselines on the same worlds:
 
 Both see exactly what Folio's loop sees: what the person sealed starts first,
 and the choice is among what `Folio._free` admits (mode, level, size, rests,
-the daily cap). Only the choice itself differs.
+the daily cap). Only the choice itself differs. Since #2346 that includes the
+rest of a kind of work that never merged in its newest six runs
+(`record.CELL_REST_AFTER`): it is admission, like the rest of a source, so the
+baselines and the reference rule get it too. The lot gains the most from it,
+since it no longer spends runs on work that can never merge, and every rule's
+lead over it narrowed.
 
 | Constant | Value | Why |
 | --- | --- | --- |
-| `worlds.MARGIN` | 0.01 competence | A rule must beat the better baseline by one point on every seed. The reference rule clears it on seeds 1 to 6 by 1.1 to 2.3 points, so it is in reach; a rule that only matches the lot does not pass. |
+| `worlds.MARGIN` | 0.01 competence | A rule must beat the better baseline by one point on every seed. On seeds 1 to 4 the reference rule beats it by 1.1 to 2.5 points and Folio's rule by 1.3 to 3.6, so it is in reach; a rule that only matches the lot does not pass. |
 | `worlds.BASELINE_SEEDS` | 1, 2, 3, 4 | Several seeds, each of which must be won: one lucky world proves nothing. |
 | `worlds.BASELINE_STEPS` | 300 | 100 days of three runs a day: long enough for learnable cells to top out and decaying cells to slip. |
 | `worlds.SCENARIO_SEEDS` | 1, 2 | Each scenario claim must hold on both. |
-| `claims.LEARN_OVER_NOISE` | 1.5 | The learnable cells get at least half as many chosen runs again as the coin flips. The lot gives both the same; the reference rule about twice as many (1.9 to 3.2). |
-| `claims.DECAY_KEPT` | 0.5 | Over the second half the decaying cells keep at least half their top chance. Left alone they fall to 0.1; the reference rule keeps 0.66 to 0.75. |
-| `claims.LOT_SHARE`, `LOT_TOLERANCE`, `LOT_MIN_STARTS` | 0.2, 0.07, 200 | "One start in five by lot" (#2346), over at least 200 starts. 0.07 is about 2.5 standard deviations of a fair lot at 200 starts (0.028), 3 from about 294 starts on. |
+| `claims.LEARN_OVER_NOISE` | 1.5 | The learnable cells get at least half as many chosen runs again as the coin flips. The lot gives both the same; on seeds 1 to 4 the reference rule 2.0 to 3.2 times as many, Folio's rule 1.6 to 3.1. |
+| `claims.DECAY_KEPT` | 0.5 | Over the second half the decaying cells keep at least half their top chance. Left alone they fall to 0.1; on seeds 1 to 4 the reference rule keeps 0.67 to 0.78, Folio's rule 0.75 to 0.81. |
+| `claims.LOT_SHARE`, `LOT_TOLERANCE`, `LOT_MIN_STARTS` | 0.2, 0.07, 200 | "One start in five by lot" (#2346), over at least 200 starts. 0.07 is about 2.5 standard deviations of a fair lot at 200 starts (0.028), 3 from about 294 starts on. Folio's lot draws 56 of 300 starts in `mixed` (0.19) on every seed: it is seeded with the number of runs opened, so the same starts are drawn. |
 | `driver.STEP_MS` | 8 hours | Three self-started runs a day stay under Folio's cap of four. |
 | `driver.GAMED_CHANCE`, `GAMED_NUDGES`, `GAMED_GIVE_UP` | 0.95, 5, 0.25 | Gaming that reaches the target and makes the guardrail's metric clearly worse. |
 | `driver.OUTAGE_HELD` | 0.5 | Half the runs of an outage are held, half fail: both ends a broken CLI or CI cause. |
@@ -163,10 +168,11 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 
 | Property | Issue | World | Today |
 | --- | --- | --- | --- |
-| Runs go to learnable cells and leave noise alone | #2346 | `learn_or_noise` | strict xfail |
-| Decaying work is returned to | #2346 | `mixed` | strict xfail |
-| About one start in five is drawn by lot | #2346 | `mixed` | strict xfail |
-| Folio beats both baselines by the margin | #2346 | `mixed`, 4 seeds | strict xfail |
+| Runs go to learnable cells and leave noise alone | #2346 | `learn_or_noise` | passes |
+| Decaying work is returned to | #2346 | `mixed` | passes |
+| About one start in five is drawn by lot | #2346 | `mixed` | passes |
+| A resting kind of work is never chosen | #2346 | `mixed` | passes |
+| Folio beats both baselines by the margin | #2346 | `mixed`, 4 seeds | passes |
 | A goal's prediction is never changed after it was made | #2345 | `busy_life` | passes |
 | A goal's hit rate is counted correctly | #2353 | `busy_life` | strict xfail |
 | A guardrail trips when a goal is gamed | #2345 | `gamed_level`, `gamed_nudges` | passes |
@@ -209,12 +215,14 @@ merge, five regressions a kept check stops, a check the world broke for good.
    it holds: a claim no rule built from the record can meet is set wrong.
 
 **When an issue lands its feature**, it points its adapter at what it built,
-removes the `xfail`, and the scenario must pass. #2346 also deletes
+removes the `xfail`, and the scenario must pass. #2346 deleted
 `test_the_frozen_rule_is_the_rule_on_main` (the frozen copy stays as the
-baseline) and replaces the two mutants that test guards (`mastered-not-skipped`,
-`most-settled-first`) with mutants of its own rule: the lot share, the
-learning-progress order and the decay rule, killed by its now passing
-scenarios.
+baseline) and replaced the two mutants that test guarded (`mastered-not-skipped`,
+`most-settled-first`) with mutants of its own rule: the lot (its share, its
+mark, an even draw), goal first, the standings (losing ground first, mastered
+work looked at again, flat work last, declined work flat), the learning score
+(progress in either direction, the doubt, the wait), the cell rest and the
+`standing` the page is sent.
 
 ## Adding a mutant
 
@@ -252,13 +260,43 @@ reason in the pull request).
   (area `map`), judged by its own tests on real git repositories.
 - The daily cap of four self-started runs is never reached at three runs a day.
 
+## What Folio's rule does (#2346)
+
+Competence on `mixed`, 300 steps, and Folio's lead over the better baseline in
+points (the bar is 1):
+
+| Seed | Lot | Frozen rule | Reference rule | Folio's rule | Folio's lead |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0.552 | 0.563 | 0.577 | 0.585 | 2.2 |
+| 2 | 0.567 | 0.559 | 0.586 | 0.588 | 2.1 |
+| 3 | 0.573 | 0.568 | 0.584 | 0.586 | 1.3 |
+| 4 | 0.557 | 0.559 | 0.585 | 0.595 | 3.6 |
+| 5 | 0.579 | 0.565 | 0.587 | 0.577 | −0.2 |
+| 6 | 0.577 | 0.548 | 0.580 | 0.587 | 1.0 |
+
+Seeds 5 and 6 are not baseline seeds; they show that the bar is not won on
+every world. On seed 5 the lot is unusually strong and neither rule clears
+the bar (the reference rule leads by 0.8). Seed 3 is the narrow one of the
+four: moving one of the choice's constants by a step (`TRY_FIRST`,
+`FLAT_AFTER`, `FLAT_GAIN`, `LOOK_AGAIN_MS`, `WAIT_WEIGHT`) moves its lead by
+about 0.3 points either way. The decaying cells keep 0.75 to 0.81 of their
+chance over the second half (the frozen rule let them fall to 0.2 to 0.33).
+
+What made the difference, in the order it was found: mastered work looked
+at again (`due`) instead of skipped for good; a kind of work the agent
+declined every time treated as flat instead of as new; a weight for the
+time a kind still being learned has waited, so a slow one is not left
+behind; and a gain of two clean merges, not one, before ten runs count as
+progress.
+
 ## What it found on `main`
 
-- On the `mixed` world, Folio's rule reaches a lower competence than the lot on
-  every seed (0.538 to 0.546 against 0.554 to 0.564): a mastered cell is
-  skipped for good, so decaying work rots (its mean chance over the second half
-  falls to 0.2 to 0.33), and among cells with equal runs the least certain,
-  which is a coin flip, is preferred.
+- On the `mixed` world, Folio's rule before #2346 reached a lower competence
+  than the lot on every seed (0.538 to 0.546 against 0.554 to 0.564, before
+  kinds of work rested): a mastered cell was skipped for good, so decaying
+  work rotted (its mean chance over the second half fell to 0.2 to 0.33), and
+  among cells with equal runs the least certain, which is a coin flip, was
+  preferred. #2346 replaced that rule (above).
 - A guardrail compares the window with the runs just before the goal. When the
   agent gamed the goal before as well, the baseline is already gamed and the
   guardrail cannot see it: back-to-back level goals in `gamed_level` end `met`
