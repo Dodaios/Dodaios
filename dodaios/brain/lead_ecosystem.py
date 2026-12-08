@@ -65,6 +65,7 @@ SECTION_READS: Final[dict[str, tuple[str, ...]]] = {
     "docs": ("GET /api/docs",),
     "clis": ("GET /api/clis",),
     "cli-test-hub": ("GET /api/clis",),
+    "learning-book": ("GET /api/learning-book",),
     "self-build": ("GET /api/self-build",),
     "self-improvement": ("GET /api/self-improvement",),
     "folio": ("GET /api/folio",),
@@ -151,11 +152,13 @@ AREAS: Final[tuple[Area, ...]] = (
     ),
     Area(
         "Extensions",
-        "skills, plugins, MCP servers, the marketplace, docs, coding-CLI inventory, self-build, "
+        "skills, plugins, MCP servers, the marketplace, docs, coding-CLI inventory, "
+        "learning-book (all it learned and changed by itself, on one page), "
+        "self-build, "
         "self-improvement (what the assistant learned by itself and the measurement behind it), "
         "folio (work proposed for the person's coding projects, its runs and reviews)",
         sections=("skills", "plugins", "mcps", "marketplace", "docs", "clis", "cli-test-hub",
-                  "self-build", "self-improvement", "folio"),
+                  "learning-book", "self-build", "self-improvement", "folio"),
         acts=("create-skill", "run-skill", "manage-mcp-server", "marketplace-install"),
     ),
     Area(

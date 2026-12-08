@@ -84,6 +84,9 @@ KNOWN: frozenset[str] = frozenset(
         "notifications",
         # Keyboard shortcuts: every shortcut in one place, with a key tester.
         "shortcuts",
+        # The learning book: what all four learning loops learned and changed,
+        # on one page.
+        "learning-book",
         # Built for you: what the self-building loop made, with pause and undo.
         "self-build",
         # Self-improvement: what the assistant measured and changed in itself,
@@ -287,6 +290,12 @@ _ALIASES: dict[str, str] = {
     "voice input keys": "voice-api-keys",
     "spracheingabe-schlüssel": "voice-api-keys",  # i18n-allow: input vocab
     "claves de entrada de voz": "voice-api-keys",  # i18n-allow: input vocab
+    # The learning book: everything the learning loops learned and changed.
+    "learning book": "learning-book",
+    "the learning book": "learning-book",
+    "what you learned": "learning-book",
+    "lernbuch": "learning-book",  # i18n-allow: input vocab
+    "libro de aprendizaje": "learning-book",  # i18n-allow: input vocab
     # The marketplace. "store"/"shop" are the words people actually reach for,
     # and none of these names anything else in the app.
     "built for you": "self-build",
