@@ -185,6 +185,9 @@ class TurnHandle:
     #: the session keeps it even when the turn never reaches its end (a
     #: reboot, a crash). ``None``: only the turn's return value carries it.
     on_conversation: Callable[[str], None] | None = None
+    #: Called with ``(kind, state_patch)`` whenever a cloud or detached remote
+    #: turn establishes or advances durable reattach state across restarts.
+    on_remote_turn: Callable[[str, dict[str, Any]], None] | None = None
     #: The phone reply style, carried as system context by the brain runner.
     channel_style: str = ""
     #: Compaction floor (``after_seq``) for reloading events on continuation waves.
