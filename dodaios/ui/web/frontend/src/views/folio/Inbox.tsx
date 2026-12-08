@@ -373,8 +373,8 @@ const GROUP_LABEL: Record<InboxGroup, string> = {
   learned: "folio.inbox.learned",
 };
 
-/** The one container of the page: a border, a fill, hairlines between its rows. */
-const CONTAINER = "overflow-hidden rounded-xl border border-border bg-card";
+/** The one container of the page: a border, a fill, hairlines between its rows. The charter's lists use it too. */
+export const CONTAINER = "overflow-hidden rounded-xl border border-border bg-card";
 
 export function InboxList({
   list,

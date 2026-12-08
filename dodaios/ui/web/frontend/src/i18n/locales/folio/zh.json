@@ -262,19 +262,38 @@
         "confirmed": "已生效",
         "amendment": "有修改等你确认"
       },
-      "lead": {
-        "none": "这个项目还没有章程。{name} 可以根据项目自己的文件起草一份，你也可以自己写。章程说明项目为谁而做、坚持什么，以及任何提议都不能越过的界限。",
-        "draft": "这是一份草稿。在你确认之前，其中任何内容都不生效。你可以改写每一行、删除某一行，也可以添加自己的内容。",
-        "confirmed": "你在{when}确认了这份章程。在你确认修改之前，它保持不变。",
-        "amendment": "这些修改在等你确认。在你确认之前，你已确认的章程继续有效。"
+      "force": {
+        "draft": "确认之前不生效",
+        "amendment": "在此之前，已确认的章程继续生效"
       },
+      "at": {
+        "drafted": "起草于{when}",
+        "changed": "修改于{when}",
+        "confirmed": "确认于{when}",
+        "folio": "起草于{when}",
+        "person": "写于{when}"
+      },
+      "line": {
+        "in_force": "已生效",
+        "waits": "等你确认"
+      },
+      "lists": "章程的各个部分",
+      "all": "全部",
+      "back_to_list": "返回章程",
+      "passage": {
+        "folio": "它依据的段落",
+        "person": "它最初起草时依据的段落"
+      },
+      "add_list": "这一行加入的部分",
+      "added": "已添加到“{what}”。等你确认。",
+      "full": "“{what}”已有 {n} 行，一个部分最多只能有这么多。请先删除一行。",
       "draft": "根据项目文件起草",
       "redraft": "重新读取文件",
       "confirm": "确认章程",
       "confirm_changes": "确认修改",
       "discard": "丢弃草稿",
       "discard_changes": "丢弃修改",
-      "kept": "起草的 {total} 行中保留了 {n} 行。如果一行引用的段落不在它所指的文件里，这一行就会被去掉。",
+      "kept": "起草的 {total} 行中保留了 {n} 行",
       "missing": "这个项目里没有找到：{what}。",
       "missing_kind": {
         "readme": "README 文件",
@@ -285,22 +304,27 @@
       "section": {
         "audience": {
           "title": "为谁而做",
+          "short": "对象",
           "hint": "这个项目服务的人。"
         },
         "jobs": {
           "title": "替人完成的事",
+          "short": "任务",
           "hint": "人们用它做成什么，用他们自己的话说。"
         },
         "principles": {
           "title": "坚持什么",
+          "short": "原则",
           "hint": "难以抉择时，项目遵循的原则。"
         },
         "limits": {
           "title": "硬性界限",
+          "short": "界限",
           "hint": "每条一句话，可以用来检验一项提议。任何提议都不能越过。"
         },
         "not": {
           "title": "有意不做什么",
+          "short": "不做",
           "hint": "项目特意不包含的内容。"
         }
       },
@@ -318,7 +342,6 @@
       "cancel": "取消",
       "add": "添加这一行",
       "add_label": "为这一部分添加你自己的一行：{what}",
-      "add_placeholder": "你自己的一行",
       "error": {
         "load": "无法读取章程。{detail}",
         "charter_changed": "在你阅读之后章程有了变化。请再看一遍，然后再决定。",
