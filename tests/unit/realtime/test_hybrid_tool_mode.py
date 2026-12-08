@@ -805,3 +805,192 @@ def test_bridge_refits_the_declared_set_to_a_new_budget():
     # And the tighter one takes it out again.
     assert bridge.set_declaration_budget(600) is True
     assert bridge.dropped_names == ("agentic-ide-fanout",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_mode", ["hybrid", "direct"])
+async def test_realtime_session_exposes_and_executes_full_voice_catalog(
+    tmp_path,
+    monkeypatch,
+    wire_supervisor_gateway,
+    tool_mode: str,
+) -> None:
+    """RealtimeVoiceSession (hybrid and direct/tool_bridge modes) exposes
+    ``BrainSupervisorToolGateway.voice_catalog()`` so voice parity tools
+    (``open_app``, ``delegate``, ``society_browser``, ``screen_snapshot``,
+    ``take_appshot``, ``remember``, ``computer``, ...) are both declared and
+    executable without setting ``interactive_approval_ref``.
+    """
+    from dodaios.accounts import (
+        APPROVED_ACCOUNT_EMAILS,
+        AccountRegistry,
+        remember_session_account,
+    )
+    from dodaios.core.bus import EventBus
+    from dodaios.core.config import SafetyConfig
+    from dodaios.live import google_access
+    from dodaios.platform import chromium_profile as cp
+    from dodaios.platform import open_path as op
+    from dodaios.plugins.tool import open_app as oa
+    from dodaios.plugins.tool.app_resolver import LaunchTarget
+    from dodaios.plugins.tool.youtube_music_rest import YouTubeMusicRestTool
+    from dodaios.safety.approval import ApprovalWorkflow
+    from dodaios.safety.risk_tier import RiskTierEvaluator
+    from dodaios.safety.tool_executor import ToolExecutor
+    from dodaios.skills.registry import SkillRegistry
+    from dodaios.skills.runner import SkillRunner
+    from dodaios.skills.skill_context import SkillContext, set_skill_context, try_get_skill_context
+    from tests.unit.realtime.test_session import FakeBrain
+
+    monkeypatch.setattr("dodaios.core.config.DATA_DIR", tmp_path)
+    skills_root = tmp_path / "skills"
+    skill_dir = skills_root / "voice-check"
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: voice-check\ndescription: Verify voice skill.\n---\nRun voice check.\n",
+        encoding="utf-8",
+    )
+    skill_reg = SkillRegistry(root=skills_root)
+    skill_reg.reload_sync()
+    prev_skill_ctx = try_get_skill_context()
+    set_skill_context(SkillContext(registry=skill_reg, runner=SkillRunner(skill_reg)))
+
+    visuals_email = APPROVED_ACCOUNT_EMAILS[4]
+    reg = AccountRegistry(tmp_path / "accounts" / "registry.json")
+    reg.bind_chrome_profile(visuals_email, profile_dir="Profile 20", profile_name="Visuals")
+    session_id = f"voice:rt-{tool_mode}-parity"
+    google_access.bind_voice_account(visuals_email, session_id=session_id, registry=reg)
+
+    user_data = tmp_path / "User Data"
+    user_data.mkdir(parents=True, exist_ok=True)
+    (user_data / "Local State").write_text(
+        '{"profile": {"info_cache": {"Profile 20": {"name": "Visuals"}}}}',
+        encoding="utf-8",
+    )
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(oa, "detect_platform", lambda: "win32")
+    monkeypatch.setattr(cp, "detect_platform", lambda: "win32")
+    monkeypatch.setattr(cp, "chrome_user_data_dir", lambda _env=None: user_data)
+    monkeypatch.setattr(oa.window_state, "raise_after_launch", lambda *_a, **_k: (True, "ok"))
+    monkeypatch.setattr(oa.window_state, "find_chrome_profile_picker_window", lambda: None)
+    monkeypatch.setattr(
+        oa,
+        "resolve_app_launch_target",
+        lambda _n: LaunchTarget(
+            "executable", r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+        ),
+    )
+    monkeypatch.setattr(op, "configured_chrome_profile", lambda: None)
+    monkeypatch.setattr(oa, "configured_chrome_profile", lambda: None)
+    monkeypatch.setattr(
+        oa.OpenAppTool,
+        "_spawn_detached",
+        staticmethod(lambda argv, **_kw: spawned.append(list(argv))),
+    )
+    monkeypatch.setattr(
+        oa,
+        "_resolve_youtube_watch_url_sync",
+        lambda _url: "https://www.youtube.com/watch?v=jfKfPfyJRdk",
+    )
+
+    class _BrowserTool:
+        name = "society_browser"
+        description = "Live agent browser."
+        risk_tier = "monitor"
+        is_action_tool = True
+        schema = {
+            "type": "object",
+            "properties": {"task": {"type": "string"}},
+            "required": ["task"],
+        }
+
+        async def execute(self, args, _ctx):
+            return ToolResult(success=True, output={"visited": args["task"]})
+
+    monkeypatch.setattr(
+        "dodaios.society.browser.tool.lead_browser_tools",
+        lambda session=None: {"society_browser": _BrowserTool()},
+    )
+
+    from dodaios.plugins.tool.run_skill import RunSkillTool
+
+    bus = EventBus()
+    executor = ToolExecutor(bus, RiskTierEvaluator(SafetyConfig()), ApprovalWorkflow(bus))
+    brain = FakeBrain(replies=("delegated",))
+    # Intentionally omit open_app, delegate, society_browser, and voice primitives
+    # from manager._tools: they must arrive via voice_catalog().
+    brain._tools = {
+        "search_web": _SearchTool(),
+        "run-skill": RunSkillTool(bus=bus),
+        "youtube_music": YouTubeMusicRestTool(),
+        "computer_use": _ComputerUseTool(),
+    }
+    wire_supervisor_gateway(brain, executor)
+
+    provider = FakeProvider([RealtimeEvent(type="turn_complete")])
+    from dodaios.realtime.session import RealtimeVoiceSession
+    from tests.unit.realtime.test_session import _delegate_cfg
+
+    sess = RealtimeVoiceSession(
+        session_id=session_id,
+        send_binary=lambda _data: asyncio.sleep(0),
+        send_json=lambda _m: asyncio.sleep(0),
+        provider=provider,
+        config=_delegate_cfg(tool_mode),
+        bus=bus,
+        brain=brain,
+    )
+    try:
+        await sess.handle_control({"type": "audio_start", "sample_rate": 16_000})
+        await sess.wait_finished()
+
+        names = set(_tool_names(provider.opened_with))
+        expected_voice = {
+            "open_app",
+            "delegate",
+            "society_browser",
+            "computer",
+            "screen_snapshot",
+            "take_appshot",
+            "remember",
+            "update_soul",
+            "product_help",
+            "show_on_screen",
+            "search_web",
+            "youtube_music",
+        }
+        assert expected_voice <= names
+        assert not (names & CU_VEHICLE_TOOL_NAMES)
+
+        bridge = sess._tool_bridge
+        assert bridge is not None
+        assert not bridge._interactive_approval_ref
+
+        await bridge.handle_user_transcript("Browse the latest release notes.")
+        b_name, b_res = await bridge.execute(
+            wire_name="society_browser", arguments={"task": "release notes"}
+        )
+        assert b_name == "society_browser"
+        assert b_res["success"] is True, b_res
+
+        await bridge.handle_user_transcript("Run the voice-check skill now.")
+        d_name, d_res = await bridge.execute(
+            wire_name="delegate",
+            arguments={"target": "skill:voice-check", "task": "run voice check"},
+        )
+        assert d_name == "delegate"
+        assert d_res["success"] is True, d_res
+
+        await bridge.handle_user_transcript("Open YouTube and play lo-fi beats.")
+        yt_name, yt_res = await bridge.execute(
+            wire_name="youtube_music",
+            arguments={"action": "play", "query": "lo-fi beats"},
+        )
+        assert yt_name == "open_app"
+        assert yt_res["success"] is True, yt_res
+        assert len(spawned) == 1
+        assert "--profile-directory=Profile 20" in spawned[0]
+    finally:
+        set_skill_context(prev_skill_ctx)
+        remember_session_account(session_id, None)
+        await sess.end(reason="test")

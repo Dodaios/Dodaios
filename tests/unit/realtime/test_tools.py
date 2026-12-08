@@ -490,3 +490,62 @@ async def test_a_real_decline_still_starts_nothing():
 
     assert result["success"] is False
     assert executor.execute_calls == []
+
+
+@pytest.mark.asyncio
+async def test_google_voice_tools_bridge_preserves_voice_catalog_approval_ref_and_account_scope(
+    tmp_path, monkeypatch, wire_gateway
+):
+    """GoogleVoiceTools passes ``interactive_approval_ref='voice:<call_id>'``:
+    it exposes ``voice_catalog()``, keeps ``approval_surface='interactive'`` and
+    empty ``user_utterance`` at the executor, and preserves voice account/Chrome
+    Profile 20 context across initial construction and ``approve_for`` handover.
+    """
+    from dodaios.accounts import (
+        APPROVED_ACCOUNT_EMAILS,
+        AccountRegistry,
+        remember_session_account,
+    )
+    from dodaios.live import google_access
+
+    monkeypatch.setattr("dodaios.core.config.DATA_DIR", tmp_path)
+    acct = APPROVED_ACCOUNT_EMAILS[4]
+    reg = AccountRegistry(tmp_path / "accounts" / "registry.json")
+    reg.bind_chrome_profile(acct, profile_dir="Profile 20", profile_name="Visuals")
+    google_access.bind_voice_account(acct, session_id="voice:gvt-20", registry=reg)
+
+    executor = FakeExecutor()
+    manager = SimpleNamespace(
+        _tools={"search_web": FakeTool("search_web")},
+        _tool_executor=executor,
+        _config=SimpleNamespace(computer_use=SimpleNamespace(enabled=False)),
+    )
+    wire_gateway(manager)
+
+    try:
+        bridge = RealtimeToolBridge.from_supervisor_gateway(
+            language="en",
+            compact=True,
+            interactive_approval_ref="voice:standby-1",
+            session_id="voice:standby-1",
+        )
+        assert bridge is not None
+        declared = {d["name"] for d in bridge.declarations}
+        assert {"open_app", "delegate", "search_web", "remember"} <= declared
+
+        bridge.approve_for("voice:gvt-20")
+        _name, res = await bridge.execute_client_tool(
+            "open_app",
+            {"app_name": "Calculator"},
+            client_prompt="Open Calculator",
+        )
+        assert res["success"] is True, res
+        kwargs = executor.execute_calls[0][2]
+        assert kwargs["user_utterance"] == ""
+        snap = kwargs["config_snapshot"]
+        assert snap["approval_surface"] == "interactive"
+        assert snap["approval_ref"] == "voice:gvt-20"
+        assert snap["account_email"] == acct
+        assert snap["chrome_profile_dir"] == "Profile 20"
+    finally:
+        remember_session_account("voice:gvt-20", None)

@@ -5729,9 +5729,15 @@ async def test_direct_mode_pushes_live_brain_tool_replacements_to_provider(
     brain._tools = {"new_tool": _StubTool()}
     await sess.wait_finished()
 
-    assert _tool_names(provider.opened_with) == ["old_tool", "end_call"]
+    opened_names = _tool_names(provider.opened_with)
+    assert "old_tool" in opened_names
+    assert "new_tool" not in opened_names
+    assert "end_call" in opened_names
     updated_tools = provider.session.session_updates[-1]["tools"]
-    assert [item["name"] for item in updated_tools] == ["new_tool", "end_call"]
+    updated_names = [item["name"] for item in updated_tools]
+    assert "new_tool" in updated_names
+    assert "old_tool" not in updated_names
+    assert "end_call" in updated_names
     await sess.end(reason="test")
 
 

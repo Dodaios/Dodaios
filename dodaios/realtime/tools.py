@@ -628,6 +628,7 @@ class RealtimeToolBridge:
         declaration_budget_chars: int = 0,
         interactive_approval_ref: str = "",
         session_id: str = "",
+        use_voice_catalog: bool = False,
     ) -> None:
         """``excluded_tool_names`` are never declared AND never executed by
         this bridge (ADR-0035: the computer-use vehicles stay delegate-only).
@@ -639,6 +640,7 @@ class RealtimeToolBridge:
         self._executor = executor
         self._gateway = gateway
         self._interactive_approval_ref = interactive_approval_ref
+        self._use_voice_catalog = bool(use_voice_catalog or interactive_approval_ref)
         self._session_id = str(session_id or "").strip()
         self._language = language
         self._excluded_tool_names: frozenset[str] = frozenset(
@@ -668,6 +670,11 @@ class RealtimeToolBridge:
         self._last_user_text = ""
         self._active_order_text = ""
         self._active_order_fulfilled = False
+        if approval_ref.startswith("voice:"):
+            self._session_id = approval_ref
+        if approval_ref and not self._use_voice_catalog:
+            self._use_voice_catalog = True
+            self.refresh_from_source()
 
     @classmethod
     def from_supervisor_gateway(
@@ -679,10 +686,19 @@ class RealtimeToolBridge:
         declaration_budget_chars: int = 0,
         interactive_approval_ref: str = "",
         session_id: str = "",
+        use_voice_catalog: bool = False,
     ) -> RealtimeToolBridge | None:
         """Build from the safety gateway without requiring a classic brain call."""
         gateway = runtime_refs.get_supervisor_tool_gateway()
-        if gateway is None or not gateway.catalog():
+        if gateway is None:
+            return None
+        want_voice = bool(use_voice_catalog or interactive_approval_ref)
+        read_catalog = (
+            getattr(gateway, "voice_catalog", gateway.catalog)
+            if want_voice
+            else gateway.catalog
+        )
+        if not read_catalog():
             return None
         return cls(
             gateway=gateway,
@@ -692,6 +708,7 @@ class RealtimeToolBridge:
             declaration_budget_chars=declaration_budget_chars,
             interactive_approval_ref=interactive_approval_ref,
             session_id=session_id,
+            use_voice_catalog=want_voice,
         )
 
     @classmethod
@@ -719,7 +736,7 @@ class RealtimeToolBridge:
         if self._gateway is not None:
             try:
                 catalog = self._gateway.catalog
-                if self._interactive_approval_ref:
+                if self._use_voice_catalog or self._interactive_approval_ref:
                     catalog = getattr(self._gateway, "voice_catalog", catalog)
                 return {item.name: item for item in catalog()}
             except Exception:  # noqa: BLE001 - a catalog refresh degrades safely
@@ -1136,11 +1153,15 @@ class RealtimeToolBridge:
 
     def _voice_account_snapshot(self) -> dict[str, str]:
         """Populate bound approved account and Chrome profile for realtime voice calls."""
+        sid = self._session_id
         if self._interactive_approval_ref:
-            return {}
+            if not self._interactive_approval_ref.startswith("voice:"):
+                return {}
+            if not sid:
+                sid = self._interactive_approval_ref
         from dodaios.accounts import voice_account_snapshot
 
-        return voice_account_snapshot(self._session_id or None)
+        return voice_account_snapshot(sid or None)
 
     async def _execute_tool(
         self,
@@ -1159,8 +1180,12 @@ class RealtimeToolBridge:
             if self._interactive_approval_ref:
                 # A vendor agent's task wording cannot waive an approval or confirm
                 # an earlier action on the user's behalf.
-                snapshot = {"output_language": self._language, "approval_surface": "interactive",
-                            "approval_ref": self._interactive_approval_ref}
+                snapshot = {
+                    "output_language": self._language,
+                    "approval_surface": "interactive",
+                    "approval_ref": self._interactive_approval_ref,
+                    **account_snap,
+                }
                 utterance = ""
             return await self._gateway.execute(
                 name,

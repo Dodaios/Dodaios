@@ -2259,6 +2259,7 @@ class RealtimeVoiceSession(
                 from dodaios.realtime.tools import RealtimeToolBridge
                 bridge_kw: dict[str, Any] = {
                     "language": self._language, "session_id": self.session_id,
+                    "use_voice_catalog": True,
                 }
                 if hybrid:
                     bridge_kw.update(

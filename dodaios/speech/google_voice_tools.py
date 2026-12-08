@@ -700,7 +700,7 @@ class GoogleVoiceTools:
 
         bridge = RealtimeToolBridge.from_supervisor_gateway(
             language=language, compact=True, excluded_tool_names=CU_VEHICLE_TOOL_NAMES,
-            interactive_approval_ref=f"voice:{call_id}",
+            interactive_approval_ref=f"voice:{call_id}", session_id=f"voice:{call_id}",
         )
         tools = cls(
             cfg, call_id, language, bridge, basis=basis, used=used,
