@@ -164,7 +164,8 @@ function ApprovalCard({ pending, count }: { pending: PendingApproval; count: num
   // Claude Code's finished plan asks here too, and the plan itself is what gets approved.
   const isPlan = pending.name === "ExitPlanMode";
   const plan = isPlan ? String(input.plan ?? "").trim() : "";
-  const detail = isPlan ? "" : String(input.command ?? input.file_path ?? input.path ?? input.url ?? "");
+  const detail = isPlan ? "" : String(input.command ?? input.file_path ?? input.path ?? input.url ?? input.detail ?? input.repository ?? "");
+  const showAlways = !isPlan && input.allow_always !== false;
   // What the person did to the plan in its review window: their text, their
   // comments, and the note this card's own field writes too.
   const review = usePlanDraft(pending.approvalId);
@@ -231,7 +232,7 @@ function ApprovalCard({ pending, count }: { pending: PendingApproval; count: num
       </div>}
       <button type="button" disabled={sending !== null} onClick={() => void decide("deny")}
         className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{spinner("deny")}{isPlan ? t("ide_threads.keep_planning") : t("ide_threads.decline")}</button>
-      {!isPlan && <button type="button" disabled={sending !== null} onClick={() => void decide("allow_always")}
+      {showAlways && <button type="button" disabled={sending !== null} onClick={() => void decide("allow_always")}
         title={t("ide_threads.always_allow_title")}
         className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm text-foreground hover:bg-secondary disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{spinner("allow_always")}{t("ide_threads.always_allow")}</button>}
       <button type="button" data-testid="thread-approve" disabled={sending !== null} onClick={() => void decide("allow")}
