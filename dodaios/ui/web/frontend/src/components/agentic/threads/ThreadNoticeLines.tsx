@@ -86,9 +86,10 @@ export function ThreadMovedLine({ item }: { item: NoticeItem }) {
   return (
     <div data-testid="thread-moved-notice" role="note" className="flex items-center gap-3 py-1 text-xs text-muted-foreground">
       <span aria-hidden className="h-px flex-1 bg-border/80" />
-      <span className="inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-border bg-secondary/40 px-3 py-1 text-center text-xs text-muted-foreground">
-        <MoveRight aria-hidden className={cn("h-3 w-3 shrink-0", failed ? "text-warning" : "text-accent")} />
-        <span className="truncate">{threadMovedText(item, t)}</span>
+      {/* Wraps instead of truncating: the second sentence says what became of the conversation. */}
+      <span className="min-w-0 max-w-[85%] text-balance rounded-2xl border border-border bg-secondary/40 px-3 py-1 text-center text-xs text-muted-foreground">
+        <MoveRight aria-hidden className={cn("me-1.5 inline h-3 w-3 align-[-2px]", failed ? "text-warning" : "text-accent")} />
+        {threadMovedText(item, t)}
       </span>
       <span aria-hidden className="h-px flex-1 bg-border/80" />
     </div>
