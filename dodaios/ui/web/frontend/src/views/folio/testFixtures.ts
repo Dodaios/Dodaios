@@ -717,5 +717,23 @@ export function localDiff(): FolioDiff {
       "",
     ].join("\n"),
     truncated: false,
+    base: "3f1c2aa89102",
+    head: "9b7e4d1c4401",
+    commits: [
+      {
+        sha: "9b7e4d1c44019b7e4d1c44019b7e4d1c44019b7e",
+        short_sha: "9b7e4d1",
+        subject: "feat(tide): display height in metres and feet",
+        author: "Tide Agent",
+        ts_ms: Date.now() - 18 * MIN,
+      },
+      {
+        sha: "5d2a8c3a11025d2a8c3a11025d2a8c3a11025d2a",
+        short_sha: "5d2a8c3",
+        subject: "test(tide): cover unit formatting",
+        author: "Tide Agent",
+        ts_ms: Date.now() - 12 * MIN,
+      },
+    ],
   };
 }

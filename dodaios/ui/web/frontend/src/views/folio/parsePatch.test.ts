@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { parsePatch } from "./parsePatch";
+import { parsePatch, splitHunkLines } from "./parsePatch";
 import { localDiff } from "./testFixtures";
 
 describe("parsePatch", () => {
@@ -61,5 +61,14 @@ describe("parsePatch", () => {
     expect(parsePatch("")).toEqual([]);
     const cut = parsePatch("diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -3,4 +3,5 @@\n keep\n+add");
     expect(cut[0].hunks[0].lines).toHaveLength(2);
+  });
+
+  it("pairs consecutive deletions and additions into side-by-side split rows", () => {
+    const files = parsePatch(localDiff().patch);
+    const rows = splitHunkLines(files[0].hunks[0].lines);
+    const modified = rows.filter((r) => r.left?.kind === "del" && r.right?.kind === "add");
+    const addedOnly = rows.filter((r) => r.left === null && r.right?.kind === "add");
+    expect(modified).toHaveLength(2);
+    expect(addedOnly).toHaveLength(4);
   });
 });
