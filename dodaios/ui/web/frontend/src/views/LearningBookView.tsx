@@ -20,8 +20,8 @@ import { Blocks, Layers, Lightbulb, Loader2, NotebookPen, TrendingUp, type Lucid
 import { fill, useLocaleChunk, useT } from "@/i18n";
 import { useRunLocale } from "@/components/runs/format";
 import { cn } from "@/lib/utils";
-import { noteLook, readLastLook, useBookAction, useFreshEntry, useLearningBook, useOlderEntries } from "@/hooks/useLearningBook";
-import { LOOPS, type BookAction, type BookEntry, type LearningBook, type Track, type TrackPage } from "@/lib/learningBookApi";
+import { noteLook, readLastLook, useBookAction, useFreshEntry, useLearningBook, useTrackPages } from "@/hooks/useLearningBook";
+import { LOOPS, joinPages, type BookAction, type BookEntry, type LearningBook, type Track } from "@/lib/learningBookApi";
 import { isSectionId, useEventStore } from "@/store/events";
 import { openBuild } from "@/store/selfBuildFocus";
 import { relativeTime } from "./selfBuild/shared";
@@ -161,7 +161,7 @@ export function LearningBookView() {
                 key={track}
                 track={track}
                 loop={loop}
-                page={data[track] ?? { entries: [], total: 0, next_before_ms: null }}
+                head={data}
                 now={data.now_ms}
                 lastLook={lastLook}
                 locale={locale}
@@ -242,7 +242,7 @@ function HeadLine({ data, lastLook, locale }: { data: LearningBook; lastLook: nu
 function TrackSection({
   track,
   loop,
-  page,
+  head,
   now,
   lastLook,
   locale,
@@ -251,7 +251,8 @@ function TrackSection({
   track: Track;
   /** The pill that is selected: a loop, or all of them. */
   loop: string;
-  page: TrackPage;
+  /** The head's answer: the newest page of both tracks over every loop. */
+  head: LearningBook;
   now: number;
   lastLook: number | null;
   locale: string;
@@ -259,35 +260,24 @@ function TrackSection({
 }) {
   const t = useT();
   const [all, setAll] = useState(false);
-  // The pages further back the person asked for, oldest request last.
-  const [befores, setBefores] = useState<number[]>([]);
-  const older = useOlderEntries(track, befores);
-
-  const loaded = [...page.entries];
-  let next = page.next_before_ms;
-  let fetching = false;
-  let failed: string | null = null;
-  for (const answer of older) {
-    const found = answer.data?.[track];
-    if (found) {
-      loaded.push(...found.entries);
-      next = found.next_before_ms;
-    } else {
-      // The page that was asked for last is still on its way, or did not come.
-      fetching = answer.isFetching;
-      failed = answer.error ? answer.error.message : null;
-      next = null;
-    }
-  }
-  const entries = loaded
-    .filter((entry) => loop === ALL || entry.loop === loop)
-    // Newest first, by the time the row shows.
-    .sort((a, b) => b.at_ms - a.at_ms);
-  // Nothing to open in full under a pill that holds no row here.
-  const more = entries.length > ROWS_SHOWN || (page.next_before_ms !== null && (entries.length > 0 || all));
+  // Under "All" a folded section shows the head's newest page. Opened in full, or
+  // under one loop's pill, it reads its own pages: the backend filters by loop,
+  // so a loop's rows are there however far back they are.
+  const own = loop !== ALL || all;
+  const pages = useTrackPages(track, loop === ALL ? null : loop, {
+    enabled: own,
+    seed: loop === ALL ? head : null,
+  });
+  const listed = own ? (pages.data?.pages ?? []).map((answer) => answer[track]) : [head[track]];
+  const entries = joinPages(listed);
+  const hasMore = own ? pages.hasNextPage : (head[track]?.next_before_ms ?? null) !== null;
+  const more = entries.length > ROWS_SHOWN || hasMore;
   const shown = all ? entries : entries.slice(0, ROWS_SHOWN);
   const titleId = `lb-title-${track}`;
-  const pending = befores[older.length - 1];
+  // The first read of a pill's own pages: nothing of this loop is in hand yet.
+  const loading = own && pages.isPending;
+  const loadFailed = own && !pages.data && pages.error ? pages.error.message : null;
+  const earlierFailed = own && pages.isFetchNextPageError && pages.error ? pages.error.message : null;
 
   return (
     <section aria-labelledby={titleId} data-testid="lb-track" data-track={track} className="mt-8">
@@ -302,7 +292,18 @@ function TrackSection({
         )}
       </div>
 
-      {shown.length === 0 ? (
+      {loadFailed ? (
+        <div role="alert" className="flex items-center gap-3 px-1" data-testid="lb-track-error">
+          <span className="text-body text-destructive">{fill(t("learning_book.error.action"), { detail: loadFailed })}</span>
+          <button type="button" onClick={() => void pages.refetch()} disabled={pages.isFetching} className={LINK}>
+            {t("learning_book.error.retry")}
+          </button>
+        </div>
+      ) : loading ? (
+        <div role="status" aria-label={t("learning_book.loading")} data-testid="lb-track-loading">
+          <Bar className="h-40 w-full" />
+        </div>
+      ) : shown.length === 0 ? (
         <p className="px-1 text-body text-muted-foreground" data-testid="lb-empty">
           {loop === ALL
             ? t(`learning_book.track.${track}.empty`)
@@ -323,24 +324,22 @@ function TrackSection({
         </ul>
       )}
 
-      {all && (next !== null || fetching || failed) && (
+      {all && !loading && !loadFailed && (hasMore || pages.isFetchingNextPage || earlierFailed) && (
         <div className="mt-3 flex items-center gap-3 px-1">
           <button
             type="button"
             data-testid="lb-earlier"
-            disabled={fetching}
-            onClick={() => {
-              if (failed && pending !== undefined) void older[older.length - 1].refetch();
-              else if (next !== null) setBefores((was) => [...was, next as number]);
-            }}
+            // One read at a time: a page asked for during a refetch would anchor at a page about to change.
+            disabled={pages.isFetching}
+            onClick={() => void pages.fetchNextPage()}
             className={LINK}
           >
-            {fetching && <Loader2 className="mr-1.5 inline h-3.5 w-3.5 animate-spin" aria-hidden />}
+            {pages.isFetchingNextPage && <Loader2 className="mr-1.5 inline h-3.5 w-3.5 animate-spin" aria-hidden />}
             {t("learning_book.earlier")}
           </button>
-          {failed && (
+          {earlierFailed && (
             <span role="alert" className="text-meta text-destructive">
-              {fill(t("learning_book.error.action"), { detail: failed })}
+              {fill(t("learning_book.error.action"), { detail: earlierFailed })}
             </span>
           )}
         </div>

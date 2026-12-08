@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Query, Request
@@ -26,15 +27,37 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/learning-book", tags=["learning-book"])
 
-#: Lines of the vault's audit log the book reads. The profile page shows the
-#: newest 12; the book pages further back, and 200 covers months of reviews.
+#: Changes the book reads from the learning ledger, and again from the vault's
+#: audit log. The profile page shows the newest 12; the book pages further
+#: back, and 200 of each cover months of reviews.
 _MEMORY_ROWS: Final = 200
+#: How much of a learning-ledger file the book reads. The ledger rotates past
+#: 256 KB (``notebook._LEDGER_MAX_BYTES``), so twice that is the whole file.
+_LEDGER_BYTES: Final = 512 * 1024
 #: Builds read from the ledger: the page size of ``GET /api/self-build`` itself.
 _BUILD_ROWS: Final = 200
 #: Registry rows read to find what was taken back (the registry's own default).
 _CHANGE_ROWS: Final = 200
 #: Lessons read from ``folio.db``. Folio's page shows 40; the book pages further.
 _LESSON_ROWS: Final = 200
+
+
+def _notebook_changes(folder: Path | None) -> list[dict[str, Any]]:
+    """The learning ledger's newest :data:`_MEMORY_ROWS` changes, newest first.
+
+    The ledger keeps one earlier file when it rotates; it holds the rest when the
+    current file is young, so the book does not lose its history at a rotation.
+    """
+    from . import soul_routes
+
+    changes = soul_routes._activity(
+        soul_routes._ledger_lines(folder, tail_bytes=_LEDGER_BYTES), limit=_MEMORY_ROWS
+    )
+    left = _MEMORY_ROWS - len(changes)
+    if left > 0:
+        earlier = soul_routes._ledger_lines(folder, tail_bytes=_LEDGER_BYTES, earlier=True)
+        changes += soul_routes._activity(earlier, limit=left)
+    return changes
 
 
 def _memory(request: Request) -> Reader | None:
@@ -50,7 +73,7 @@ def _memory(request: Request) -> Reader | None:
         return None  # neither the notebooks nor the vault exist in this session
 
     def read() -> LoopRead:
-        activity = soul_routes._activity(soul_routes._ledger_lines(folder))
+        activity = _notebook_changes(folder)
         if vault is not None:
             activity = activity + pages.activity(vault, limit=_MEMORY_ROWS)
         running = notebook_module.active() is not None
@@ -82,10 +105,19 @@ def _self_improvement(request: Request) -> Reader | None:
 
     def read() -> LoopRead:
         night = service.night
+        store = night.registry.store
+        changes = [
+            # A change taken back keeps the time it went into effect, as the
+            # overview dates the ones in effect: "Take back" never moves a row.
+            {**row, "applied_ms": store.applied_ms(row["id"])}
+            if row.get("state") == "reverted"
+            else row
+            for row in night.registry.list(limit=_CHANGE_ROWS)
+        ]
         return loops.self_improvement(
             {
                 "overview": overview.build(night, chat_db=getattr(service, "chat_db", None)),
-                "changes": night.registry.list(limit=_CHANGE_ROWS),
+                "changes": changes,
             }
         )
 
@@ -141,9 +173,16 @@ async def get_book(
     since_ms: Annotated[int | None, Query(ge=0)] = None,
     before_ms: Annotated[int | None, Query(ge=0)] = None,
     track: Literal["learned", "changed"] | None = None,
+    loop: Literal["memory", "folio", "self_build", "self_improvement"] | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = PAGE_SIZE,
 ) -> dict[str, Any]:
     found = readers(request)
     return await asyncio.to_thread(
-        build, found, since_ms=since_ms, before_ms=before_ms, limit=limit, track=track
+        build,
+        found,
+        since_ms=since_ms,
+        before_ms=before_ms,
+        limit=limit,
+        track=track,
+        loop=loop,
     )

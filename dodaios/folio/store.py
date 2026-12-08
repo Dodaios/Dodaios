@@ -10,6 +10,7 @@
 | ``lessons`` | what a run that did not merge as built taught and what it still established |
 | ``rests`` | a source of proposals Folio starts nothing from for a while, with the counts |
 | ``goals`` | the measurable goals Folio set itself, open and settled, with their numbers |
+| ``capabilities`` | what a project can do today, as jobs with evidence (``capabilities.py``) |
 | ``meta`` | single values: paused, the first visit, holds |
 
 No embeddings and no vector index: look-ups are by project, by path prefix and
@@ -492,6 +493,11 @@ class FolioStore:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def database(self) -> tuple[sqlite3.Connection, threading.RLock]:
+        """The connection and its lock, for a module that keeps tables of its own in this
+        file (``capabilities.py``). Every statement on the connection runs under the lock."""
+        return self._conn, self._lock
 
     # ------------------------------------------------------------ meta
 
