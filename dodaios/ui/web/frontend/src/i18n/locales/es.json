@@ -8049,6 +8049,16 @@
       "turns_many": "{count} turnos",
       "turns_partial": "{included} de {total} turnos",
       "tokens": "~{tokens} tokens"
+    },
+    "thread_moved": {
+      "kept": "Ahora se ejecuta en {where}. El agente conserva su conversación.",
+      "fresh": "Ahora se ejecuta en {where}. El agente empieza allí una conversación nueva con el contexto de este hilo.",
+      "teleport": "Ahora se ejecuta en este ordenador. Tu próximo mensaje trae aquí la sesión de la nube: se hace checkout de su rama y su conversación continúa.",
+      "dropped": "El hilo se queda donde está: el destino del traslado ya no está disponible.",
+      "carry_failed": "No se pudo traer la conversación desde {where}, así que el agente empieza una nueva con el contexto de este hilo.",
+      "here": "este ordenador",
+      "cloud": "la nube",
+      "computer": "el otro ordenador"
     }
   },
   "work_trace": {
@@ -11107,7 +11117,11 @@
       "chip_title": "Transferir el contexto de este hilo a otro agente o modelo",
       "search_placeholder": "Buscar agente o modelo…",
       "no_connected": "Conecta primero un agente de código"
-    }
+    },
+    "move_waiting": "Se mueve a {target} cuando termine esta respuesta",
+    "move_waiting_hint": "tras esta respuesta",
+    "cloud_continue_here": "Continuar aquí",
+    "cloud_continue_here_title": "Trae esta sesión de la nube a este ordenador: tu próximo mensaje hace checkout de su rama aquí y continúa su conversación. Haz commit o stash de los cambios locales antes."
   },
   "plan_review": {
     "open": "Abrir el plan",

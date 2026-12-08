@@ -387,14 +387,25 @@ def _apply_computer_patch(
     runner: str,
     fields: dict[str, Any],
 ) -> None:
-    """Validate and apply a thread's machine/cloud placement change."""
+    """Validate and apply a thread's machine/cloud placement change.
+
+    A move asked for while a turn runs waits for that turn's end
+    (``pending_move``); picking where the thread already is drops it.
+    """
     if computer_id is not None:
+        from dodaios.agent_chat import thread_moves
+
         new_computer = _r._validate_computer(computer_id, current.surface, runner=runner)
-        if new_computer != current.computer_id:
-            if svc.is_running(session_id):
-                raise HTTPException(409, "Stop the running turn before moving the thread")
-            fields["computer_id"] = new_computer
-            fields["vendor_session"] = ""
+        if svc.is_running(session_id):
+            waiting = (
+                thread_moves.place_of(new_computer)
+                if new_computer != current.computer_id
+                else ""
+            )
+            if waiting != current.pending_move:
+                fields["pending_move"] = waiting
+            return
+        fields.update(thread_moves.move_fields(current, new_computer, runner))
         return
     from dodaios.agent_chat.runner_cli.cloud import (
         CLOUD_TARGET,
@@ -476,6 +487,25 @@ def _reset_acp_vendor_on_model_change(
 
         if supports_acp_runner(runner):
             fields["vendor_session"] = ""
+
+
+async def _announce_move(
+    svc: Any, session_id: str, session: Any, current: Any, fields: dict[str, Any], runner: str
+) -> None:
+    """A thread that changed machine says so in its timeline (``thread_moved``)."""
+    if "computer_id" not in fields or fields["computer_id"] == current.computer_id:
+        return
+    from dodaios.agent_chat import thread_moves
+
+    await svc._emit(  # noqa: SLF001 — same package boundary
+        session_id,
+        thread_moves.moved_notice(
+            session,
+            to=session.computer_id,
+            conversation=thread_moves.conversation_after(fields, current),
+            runner=runner,
+        ),
+    )
 
 
 @router.patch("/sessions/{session_id}")
@@ -600,6 +630,7 @@ async def patch_session(
     changed = _session_updated_payload(session, fields)
     if changed:
         await svc._emit(session_id, make_event("session_updated", changed))  # noqa: SLF001 — same package boundary
+    await _announce_move(svc, session_id, session, current, fields, runner)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
     return d

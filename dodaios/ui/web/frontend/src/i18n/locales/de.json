@@ -8049,6 +8049,16 @@
       "turns_many": "{count} Runden",
       "turns_partial": "{included} von {total} Runden",
       "tokens": "~{tokens} Token"
+    },
+    "thread_moved": {
+      "kept": "Läuft jetzt auf {where}. Der Agent behält sein Gespräch.",
+      "fresh": "Läuft jetzt auf {where}. Der Agent beginnt dort ein neues Gespräch mit dem Kontext dieses Threads.",
+      "teleport": "Läuft jetzt auf diesem Computer. Deine nächste Nachricht holt die Cloud-Sitzung hierher: Ihr Branch wird ausgecheckt und ihr Gespräch geht weiter.",
+      "dropped": "Der Thread bleibt, wo er ist: Das Ziel des Umzugs ist nicht mehr verfügbar.",
+      "carry_failed": "Das Gespräch konnte nicht von {where} geholt werden, deshalb beginnt der Agent ein neues mit dem Kontext dieses Threads.",
+      "here": "diesem Computer",
+      "cloud": "der Cloud",
+      "computer": "dem anderen Computer"
     }
   },
   "work_trace": {
@@ -11107,7 +11117,11 @@
       "chip_title": "Kontext dieses Threads an einen anderen Agenten oder ein anderes Modell übergeben",
       "search_placeholder": "Agent oder Modell suchen…",
       "no_connected": "Verbinde zuerst einen Coding-Agenten"
-    }
+    },
+    "move_waiting": "Zieht nach {target} um, sobald diese Antwort fertig ist",
+    "move_waiting_hint": "nach dieser Antwort",
+    "cloud_continue_here": "Hier weitermachen",
+    "cloud_continue_here_title": "Holt diese Cloud-Sitzung auf diesen Computer: Deine nächste Nachricht checkt ihren Branch hier aus und setzt ihr Gespräch fort. Lokale Änderungen vorher committen oder stashen."
   },
   "plan_review": {
     "open": "Plan öffnen",
