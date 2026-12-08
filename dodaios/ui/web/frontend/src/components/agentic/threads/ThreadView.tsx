@@ -29,6 +29,7 @@ import { OpenSubagent, SubagentDock, SubagentHeader } from "./ThreadSubagents";
 import { useRecalledMessages, withoutRecalled } from "./recalledMessages";
 import { fetchDiscoveredAgents, listSubagents, mergeDiscovered, subagentPath, subagentTurn, type DiscoveredAgent } from "./subagents";
 import { projectIdFor, rememberedSeat, useThreadChat, useThreadChatStore } from "./threadModel";
+import { openSideChatWithQuote, useComposerQuotesStore } from "./threadQuotes";
 import { TeamThreadView } from "./team/TeamThreadView";
 
 const NO_ITEMS: TimelineItem[] = [];
@@ -471,8 +472,12 @@ export function ThreadView({ onScreen, column }: {
       : <MagicWords.Provider value={magicWords}><SlashCommands.Provider value={slashCommands}><OpenSubagent.Provider value={setOpenAgent}>
         {agent
           ? <ThreadTimeline items={agentItems} sessionId={`agent:${agent.id}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
+            onQuote={(selectedText) => { useComposerQuotesStore.getState().addQuote(threadKey, selectedText); }}
+            onAskSideChat={(selectedText) => { openSideChatWithQuote(selectedText); }}
             lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} />} />
-          : <ThreadTimeline items={items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder} />}
+          : <ThreadTimeline items={items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
+            onQuote={(selectedText) => { useComposerQuotesStore.getState().addQuote(threadKey, selectedText); }}
+            onAskSideChat={(selectedText) => { openSideChatWithQuote(selectedText); }} />}
         {/* The conversation fades out over the top padding only: whatever stands
             above the composer card (the follow-up pick, waiting messages, the
             sub-agent dock) has a solid ground, and no line shows through it. */}

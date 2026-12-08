@@ -40,6 +40,9 @@ import { PlanCard, PlanList, planParts, planText } from "./ThreadPlan";
 import { compactionInfo, isCompaction } from "@/components/agentchat/compaction";
 import "./threadCompaction.css";
 import { CopyButton, ReadAloudButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
+import { SentQuoteBlocks } from "./ComposerQuoteStrip";
+import { SelectionActionBar } from "./SelectionActionBar";
+import { splitLeadingQuotes } from "./threadQuotes";
 
 /**
  * A thread's conversation: the person's messages on the right, the agent's
@@ -240,8 +243,9 @@ function ThoughtSentence({ text }: { text: string }) {
   const sentence = "text-[15px] leading-[21px] text-foreground/95 [overflow-wrap:anywhere]";
   return <div className="min-w-0" data-testid="thread-thought-sentence">
     {more
-      ? <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-        className={cn(sentence, "block w-full rounded-sm text-left transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}>{gist}</button>
+      ? <button type="button" aria-expanded={open}
+        onClick={() => { if (window.getSelection()?.toString()) return; setOpen(!open); }}
+        className={cn(sentence, "block w-full select-text rounded-sm text-left transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}>{gist}</button>
       : <p className={cn(sentence, "m-0")}>{gist}</p>}
     {open && <div className={cn(THOUGHT_PROSE, "mt-2 select-text text-sm leading-[21px] prose-p:leading-[21px]")}><ChatMarkdown text={text} /></div>}
   </div>;
@@ -583,8 +587,9 @@ function SentWithThreads({ text, magic }: { text: string; magic: boolean }) {
 function UserBubble({ item }: { item: UserItem }) {
   const t = useT();
   const magic = useContext(MagicWords);
-  const command = useContext(SlashCommands) ? sentCommandSpan(item.text) : null;
-  const threadLinked = splitThreadLinks(item.text).some((part) => "sessionId" in part);
+  const { quotes, body } = splitLeadingQuotes(item.text);
+  const command = useContext(SlashCommands) ? sentCommandSpan(body) : null;
+  const threadLinked = splitThreadLinks(body).some((part) => "sessionId" in part);
   const menuRef = useMessageMenu(item.text);
   return <div ref={menuRef} className="group flex flex-col items-end gap-1" data-testid="thread-user-message">
     {item.author && <div className="flex items-center gap-1.5 pr-1 text-xs text-muted-foreground" data-testid="thread-message-author">
@@ -593,11 +598,12 @@ function UserBubble({ item }: { item: UserItem }) {
     </div>}
     <div className="max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-foreground">
       <SentFiles files={item.attachments} />
-      {item.text && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{threadLinked
-        ? <SentWithThreads text={item.text} magic={magic} />
+      <SentQuoteBlocks quotes={quotes} />
+      {body && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{threadLinked
+        ? <SentWithThreads text={body} magic={magic} />
         : magic || command
-          ? <MagicWordText text={item.text} magic={magic} commands={command ? [command] : []} />
-          : item.text}</div>}
+          ? <MagicWordText text={body} magic={magic} commands={command ? [command] : []} />
+          : body}</div>}
     </div>
     <div className="flex items-center gap-1 pr-1 text-xs text-muted-foreground opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
       <span className="tabular-nums">{clock(item.tsMs)}</span>
@@ -987,12 +993,16 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     // Work is drawn as stretches (renderRows); a thought reads as one sentence between them.
     if (row.kind === "work") return null;
     if (row.kind === "thought") return <ThoughtSentence key={row.id} text={row.text} />;
-    if (row.kind === "text" && isSteerRow(row)) return <div key={row.id} className="flex justify-end" data-testid="thread-steer-message">
-      <div className="max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-foreground">
-        <SentFiles files={row.block.attachments ?? []} />
-        {row.text && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{row.text}</div>}
-      </div>
-    </div>;
+    if (row.kind === "text" && isSteerRow(row)) {
+      const steer = splitLeadingQuotes(row.text);
+      return <div key={row.id} className="flex justify-end" data-testid="thread-steer-message">
+        <div className="max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-foreground">
+          <SentFiles files={row.block.attachments ?? []} />
+          <SentQuoteBlocks quotes={steer.quotes} />
+          {steer.body && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{steer.body}</div>}
+        </div>
+      </div>;
+    }
     if (row.kind === "text") return <div key={row.id} className={cn(PROSE, row.block.id.startsWith("media-") ? THREAD_MEDIA : THREAD_SHOWN)}><ChatMarkdown text={row.text} /></div>;
     if (row.kind === "agent") return <SubagentRun key={row.id} blocks={[row.block]} turn={turn} />;
     if (row.kind === "plan") return <PlanCard key={row.id} plan={row.plan} running={running} />;
@@ -1168,7 +1178,7 @@ const OPENING = Symbol("opening");
  * the bottom and stays put once they scroll up to read; a button brings them
  * back down.
  */
-export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone }: {
+export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat }: {
   items: TimelineItem[]; sessionId: string | null; bottomInset: number;
   /** Room kept free on the right for the thread's overview card; the conversation moves over by it. */
   rightInset?: number;
@@ -1178,6 +1188,10 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
   folder?: string;
   /** What reads above the conversation — an opened sub-agent's header and task. */
   lead?: ReactNode;
+  /** Attach a selected passage from this timeline to its composer. */
+  onQuote?: (text: string) => void;
+  /** Open the IDE Side Chat tab with a selected passage from this timeline. */
+  onAskSideChat?: (text: string) => void;
 }) {
   const t = useT();
   const scroller = useRef<HTMLDivElement | null>(null);
@@ -1262,6 +1276,7 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
         </ThreadSessionId.Provider>
       </div>
     </div>
+    <SelectionActionBar containerRef={scroller} onQuote={onQuote} onAskSideChat={onAskSideChat} />
     {away && <button type="button" aria-label={t("ide_threads.scroll_newest")}
       onClick={() => { const box = scroller.current; if (box) box.scrollTo({ top: box.scrollHeight, behavior: "smooth" }); }}
       // Centred under the conversation, which the overview card may have moved over.

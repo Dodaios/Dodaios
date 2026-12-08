@@ -11103,6 +11103,15 @@
       "chip_title": "Transferir el contexto de este hilo a otro agente o modelo",
       "search_placeholder": "Buscar agente o modelo…",
       "no_connected": "Conecta primero un agente de código"
+    },
+    "selection": {
+      "actions_aria": "Acciones de selección",
+      "ask_side_chat": "Preguntar en chat lateral",
+      "quote": "Citar",
+      "remove_quote": "Quitar cita",
+      "show_quote": "Mostrar cita completa",
+      "hide_quote": "Contraer cita",
+      "quoted_label": "Texto citado"
     }
   },
   "plan_review": {

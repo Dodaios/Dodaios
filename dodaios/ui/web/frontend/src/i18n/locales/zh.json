@@ -11103,6 +11103,15 @@
       "chip_title": "将此线程的上下文交接给其他代理或模型",
       "search_placeholder": "搜索代理或模型…",
       "no_connected": "请先连接一个编码代理"
+    },
+    "selection": {
+      "actions_aria": "选中内容操作",
+      "ask_side_chat": "在侧边聊天中提问",
+      "quote": "引用",
+      "remove_quote": "移除引用",
+      "show_quote": "展开完整引用",
+      "hide_quote": "收起引用",
+      "quoted_label": "引用文本"
     }
   },
   "plan_review": {

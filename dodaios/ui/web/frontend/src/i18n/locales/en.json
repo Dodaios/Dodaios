@@ -11103,6 +11103,15 @@
       "chip_title": "Hand this thread's context over to another agent or model",
       "search_placeholder": "Search agent or model…",
       "no_connected": "Connect a coding agent first"
+    },
+    "selection": {
+      "actions_aria": "Selection actions",
+      "ask_side_chat": "Ask in side chat",
+      "quote": "Quote",
+      "remove_quote": "Remove quote",
+      "show_quote": "Show full quote",
+      "hide_quote": "Collapse quote",
+      "quoted_label": "Quoted text"
     }
   },
   "plan_review": {

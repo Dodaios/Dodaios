@@ -11103,6 +11103,15 @@
       "chip_title": "Kontext dieses Threads an einen anderen Agenten oder ein anderes Modell übergeben",
       "search_placeholder": "Agent oder Modell suchen…",
       "no_connected": "Verbinde zuerst einen Coding-Agenten"
+    },
+    "selection": {
+      "actions_aria": "Auswahlaktionen",
+      "ask_side_chat": "Im Side-Chat fragen",
+      "quote": "Zitieren",
+      "remove_quote": "Zitat entfernen",
+      "show_quote": "Vollständiges Zitat anzeigen",
+      "hide_quote": "Zitat einklappen",
+      "quoted_label": "Zitierter Text"
     }
   },
   "plan_review": {

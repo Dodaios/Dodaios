@@ -11103,6 +11103,15 @@
       "chip_title": "Transferir o contexto deste tópico para outro agente ou modelo",
       "search_placeholder": "Pesquisar agente ou modelo…",
       "no_connected": "Liga primeiro um agente de código"
+    },
+    "selection": {
+      "actions_aria": "Ações de seleção",
+      "ask_side_chat": "Perguntar no chat lateral",
+      "quote": "Citar",
+      "remove_quote": "Remover citação",
+      "show_quote": "Mostrar citação completa",
+      "hide_quote": "Recolher citação",
+      "quoted_label": "Texto citado"
     }
   },
   "plan_review": {
