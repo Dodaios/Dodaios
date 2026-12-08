@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, ChevronDown, Mic, MicOff, Phone, Settings2, SlidersHorizontal, Volume2, VolumeX, X } from "lucide-react";
+import { AlertCircle, Mic, MicOff, Phone, Settings2, SlidersHorizontal, Volume2, VolumeX, X } from "lucide-react";
 
 import { useVoiceCall } from "@/components/agentic/useVoiceCall";
 import { useSpokenCursor } from "@/components/home/useSpokenCursor";
@@ -29,8 +29,8 @@ const STATUS_KEY: Record<VoiceState, string> = {
 const WINDOW =
   "call-window pointer-events-auto mb-2.5 flex flex-col overflow-hidden rounded-[16px] bg-card";
 
-const ICON_BUTTON =
-  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary/80 text-muted-foreground transition-colors hover:bg-surface-raised hover:text-foreground disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const PILL_ICON_BUTTON =
+  "inline-flex h-6 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-surface-raised/90 hover:text-foreground disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** How long the window stays after a call ends, for a reason that arrives a moment later. */
 const END_LINGER_MS = 900;
@@ -221,22 +221,22 @@ export function CallWindow() {
   const { muted, toggleMute } = useCallMute(live);
   const { muted: speakerMuted, toggleSpeaker } = useCallSpeaker(live);
 
-  // Elapsed timer anchored to the backend's call start, with a local fallback
-  // so the clock still ticks immediately while connecting or in isolated renders.
+  // Elapsed timer anchored to the backend's call start once connected, with a
+  // local fallback so isolated renders still tick cleanly. Hidden while connecting.
   const fallbackStartRef = useRef<number | null>(null);
-  if ((live || pending) && fallbackStartRef.current === null) {
+  if (active && fallbackStartRef.current === null) {
     fallbackStartRef.current = Date.now();
-  } else if (!live && !pending) {
+  } else if (!active) {
     fallbackStartRef.current = null;
   }
-  const effectiveStart = callStartedMs ?? fallbackStartRef.current;
+  const effectiveStart = active ? (callStartedMs ?? fallbackStartRef.current) : null;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    if (!live && !pending) return;
+    if (!active) return;
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [live, pending, effectiveStart]);
+  }, [active, effectiveStart]);
 
   // Keep the card mounted briefly after hang-up so a late failure reason lands
   // in the same card instead of flashing a second one.
@@ -416,9 +416,10 @@ export function CallWindow() {
       : t(STATUS_KEY[shown] ?? STATUS_KEY.idle);
   const elapsedSeconds = effectiveStart ? (now - effectiveStart) / 1000 : 0;
   const headerSpeaker = shown === "thinking" || shown === "speaking" ? "assistant" : focused.speaker;
+  const showTimer = active && !ended;
   const speakerLabel = focused.speaker === "user" ? t("home.transcript_you") : name;
-  const dotsActive = !ended && (shown === "speaking" || shown === "thinking" || shown === "connecting");
-  const showInlineStatus = ended || (muted && live) || shown === "connecting" || shown === "thinking" || shown === "paused";
+  const barsActive = !ended && (shown === "speaking" || shown === "thinking" || shown === "connecting");
+  const showStatusBadge = ended || (muted && live);
   const speakerMuteTitle = (
     speakerMuted ? t("agentic_grid.voice_bubble.unmute") : t("agentic_grid.voice_bubble.mute")
   ).replace("{0}", name);
@@ -432,7 +433,7 @@ export function CallWindow() {
       aria-label={label}
       className={WINDOW}
     >
-      <header className="relative flex items-center justify-between gap-3 border-b border-border/60 px-4 py-2.5">
+      <header className="relative flex items-center justify-between gap-3 px-4 pb-1.5 pt-3">
         <div className="flex min-w-0 items-center gap-2">
           {headerSpeaker === "user" ? (
             <Mic
@@ -443,79 +444,87 @@ export function CallWindow() {
               aria-hidden
             />
           ) : (
-            <span className="call-speaker-dots shrink-0" data-active={dotsActive ? "true" : "false"} aria-hidden>
+            <span className="call-speaker-bars shrink-0" data-active={barsActive ? "true" : "false"} aria-hidden>
               <span />
               <span />
               <span />
             </span>
           )}
-          <span className="truncate text-[13px] font-medium text-foreground-strong" data-testid="call-speaker-name">
+          <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-foreground-strong" data-testid="call-speaker-name">
             {headerSpeaker === "user" ? t("home.transcript_you") : name}
           </span>
-          <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground" data-testid="call-timer">
-            {formatCallElapsed(elapsedSeconds)}
-          </span>
+          {showTimer && (
+            <span className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground/80" data-testid="call-timer">
+              {formatCallElapsed(elapsedSeconds)}
+            </span>
+          )}
           <span
             data-testid="call-status"
             aria-live="polite"
             className={cn(
-              showInlineStatus
-                ? "truncate text-xs text-muted-foreground"
+              showStatusBadge
+                ? cn(
+                    "truncate rounded-full px-2 py-0.5 text-[11px] font-medium",
+                    muted && live
+                      ? "bg-destructive/15 text-destructive"
+                      : "bg-secondary/70 text-muted-foreground",
+                  )
                 : "sr-only",
             )}
           >
-            {showInlineStatus ? `· ${status}` : status}
+            {status}
           </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={toggleMute}
-            disabled={!live}
-            aria-pressed={muted}
-            data-testid="call-mute"
-            aria-label={muted ? t("home.call.unmute") : t("home.call.mute")}
-            title={muted ? t("home.call.unmute") : t("home.call.mute")}
-            className={cn(
-              ICON_BUTTON,
-              muted && "bg-destructive/15 text-destructive hover:bg-destructive/25 hover:text-destructive",
-            )}
-          >
-            {muted ? <MicOff className="h-3.5 w-3.5" aria-hidden /> : <Mic className="h-3.5 w-3.5" aria-hidden />}
-          </button>
+          <div className="inline-flex h-7 items-center gap-0.5 rounded-full border border-border/70 bg-secondary/50 p-0.5">
+            <button
+              type="button"
+              onClick={toggleMute}
+              disabled={!live}
+              aria-pressed={muted}
+              data-testid="call-mute"
+              aria-label={muted ? t("home.call.unmute") : t("home.call.mute")}
+              title={muted ? t("home.call.unmute") : t("home.call.mute")}
+              className={cn(
+                PILL_ICON_BUTTON,
+                muted && "bg-destructive/15 text-destructive hover:bg-destructive/25 hover:text-destructive",
+              )}
+            >
+              {muted ? <MicOff className="h-3.5 w-3.5" aria-hidden /> : <Mic className="h-3.5 w-3.5" aria-hidden />}
+            </button>
 
-          <button
-            type="button"
-            onClick={toggleSpeaker}
-            disabled={!live}
-            aria-pressed={speakerMuted}
-            data-testid="call-speaker"
-            aria-label={speakerMuteTitle}
-            title={speakerMuteTitle}
-            className={cn(
-              ICON_BUTTON,
-              speakerMuted && "bg-destructive/15 text-destructive hover:bg-destructive/25 hover:text-destructive",
-            )}
-          >
-            {speakerMuted ? <VolumeX className="h-3.5 w-3.5" aria-hidden /> : <Volume2 className="h-3.5 w-3.5" aria-hidden />}
-          </button>
+            <button
+              type="button"
+              onClick={toggleSpeaker}
+              disabled={!live}
+              aria-pressed={speakerMuted}
+              data-testid="call-speaker"
+              aria-label={speakerMuteTitle}
+              title={speakerMuteTitle}
+              className={cn(
+                PILL_ICON_BUTTON,
+                speakerMuted && "bg-destructive/15 text-destructive hover:bg-destructive/25 hover:text-destructive",
+              )}
+            >
+              {speakerMuted ? <VolumeX className="h-3.5 w-3.5" aria-hidden /> : <Volume2 className="h-3.5 w-3.5" aria-hidden />}
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setVoicePanel((open) => !open)}
-            data-testid="call-settings"
-            aria-label={t("voice_call.voice_title")}
-            title={t("voice_call.voice_title")}
-            aria-pressed={voicePanel}
-            className={cn(
-              "inline-flex h-7 shrink-0 items-center gap-0.5 rounded-full bg-secondary/80 px-2 text-muted-foreground transition-colors hover:bg-surface-raised hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              voicePanel && "bg-surface-raised text-foreground",
-            )}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
-            <ChevronDown className={cn("h-3 w-3 transition-transform", voicePanel && "rotate-180")} aria-hidden />
-          </button>
+            <button
+              type="button"
+              onClick={() => setVoicePanel((open) => !open)}
+              data-testid="call-settings"
+              aria-label={t("voice_call.voice_title")}
+              title={t("voice_call.voice_title")}
+              aria-pressed={voicePanel}
+              className={cn(
+                PILL_ICON_BUTTON,
+                voicePanel && "bg-surface-raised text-foreground",
+              )}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          </div>
 
           <button
             type="button"
@@ -524,7 +533,7 @@ export function CallWindow() {
             data-testid="call-hang-up"
             aria-label={t("agentic_grid.voice_bubble.hang_up_title")}
             title={t("agentic_grid.voice_bubble.hang_up_title")}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-destructive/25 bg-destructive/15 px-2.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/25 disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-destructive/15 px-3 text-xs font-medium text-destructive transition-colors hover:bg-destructive/25 disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="h-3.5 w-3.5" aria-hidden />
             <span>{t("home.bar_end")}</span>
@@ -534,7 +543,7 @@ export function CallWindow() {
 
       {notice?.message && (
         <div
-          className="relative border-b border-border/50 px-4 py-1.5 text-xs text-foreground-secondary [overflow-wrap:anywhere]"
+          className="relative px-5 py-1 text-xs text-foreground-secondary [overflow-wrap:anywhere]"
           data-testid="call-notice"
           role="status"
         >
@@ -552,7 +561,7 @@ export function CallWindow() {
           className="call-transcript-scroll relative min-h-0 flex-1"
           data-testid="call-transcript"
         >
-          <div ref={contentRef} className="flex flex-col gap-3 px-5 py-4" aria-live="polite">
+          <div ref={contentRef} className="flex flex-col gap-3 px-5 pb-4 pt-2.5" aria-live="polite">
             {focused.items.map((item) => (
               <FocusedTranscriptLine
                 key={item.id}
@@ -564,7 +573,7 @@ export function CallWindow() {
           </div>
         </ScrollArea>
       ) : (
-        <div className="relative flex min-h-0 flex-1 items-start px-5 py-4" data-testid="call-waiting">
+        <div className="relative flex min-h-0 flex-1 items-start px-5 pb-4 pt-2.5" data-testid="call-waiting">
           <p className="m-0 text-[15px] leading-[1.65] text-muted-foreground">{status}</p>
         </div>
       )}
