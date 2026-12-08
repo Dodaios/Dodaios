@@ -65,6 +65,11 @@ class CallCaptions:
             self._tracking = ""
             await self._caption(len(self._said), "user", heard)
 
+    async def show_assistant(self, turn: int, text: str) -> None:
+        """Record a host-owned assistant prompt (such as hang-up confirmation) for ``turn``."""
+        self._answered = True
+        await self._caption(turn, "assistant", text)
+
     async def advance(self, seconds: float) -> None:
         """Estimate word boundaries from device-written audio; Google supplies no alignment."""
         known = self._shown.get(self._tracking)
