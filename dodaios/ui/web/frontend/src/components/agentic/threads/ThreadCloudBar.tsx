@@ -3,26 +3,19 @@ import { Cloud, Copy, Download, ExternalLink, FileDiff, Laptop, Loader2, Refresh
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import {
   applySessionCloudResult,
+  cloudSessionUrl,
   fetchSessionCloudDiff,
   fetchSessionCloudStatus,
   syncSessionCloud,
   type CloudCapability,
   type CloudStatusResponse,
 } from "@/lib/agentCloudApi";
+import { openExternalUrl } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { useT } from "@/i18n";
 
 const AUTO_POLL_MS = 10_000;
-
-function fallbackCloudUrl(cloud: CloudCapability, vendorSession: string): string {
-  const sid = vendorSession.trim();
-  if (!sid || !cloud.portal_url) return cloud.portal_url;
-  if (sid.startsWith("http://") || sid.startsWith("https://")) return sid;
-  if (cloud.mode === "session") return `${cloud.portal_url.replace(/\/$/, "")}/${sid}`;
-  if (cloud.mode === "task") return `${cloud.portal_url.replace(/\/$/, "")}/tasks/${sid}`;
-  return cloud.portal_url;
-}
 
 function statusPillClass(state: string): string {
   const low = state.toLowerCase();
@@ -120,7 +113,7 @@ export function ThreadCloudBar({
 
   if (!vendorSession || cloud.mode === "stream") return null;
 
-  const webUrl = status?.url || fallbackCloudUrl(cloud, vendorSession);
+  const webUrl = status?.url || cloudSessionUrl(cloud, vendorSession);
   const statusLabel = running ? t("common.running") : statusText;
   const canDiff = cloud.supports_diff && !taskRunning && (status?.can_diff ?? cloud.mode !== "task");
   const canApply = cloud.supports_apply && !taskRunning && (status?.can_apply ?? cloud.mode !== "task");
@@ -242,7 +235,9 @@ export function ThreadCloudBar({
             </button>
           )}
           {webUrl && (
+            // The desktop WebView drops `target="_blank"`: the person's real browser opens it.
             <a href={webUrl} target="_blank" rel="noreferrer" data-testid="thread-cloud-open"
+              onClick={(event) => { event.preventDefault(); void openExternalUrl(webUrl); }}
               className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">
               <span>{t("ide_threads.cloud_open_web")}</span>
               <ExternalLink className="h-3 w-3" aria-hidden />
