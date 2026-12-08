@@ -49,20 +49,10 @@ AUTO_LANGUAGE = "auto"
 
 
 def _detect_or(language: str | None, configured: str | None) -> str | None:
-    """The language for ONE call. ``None`` means "let the service detect".
+    """Resolve the Groq per-call language (auto clears configured pin)."""
+    from dodaios.plugins.stt.errors import resolve_stt_language
 
-    Three cases, and the middle one is the whole point:
-
-    * a concrete code (``"de"``) — transcribe as that language;
-    * ``"auto"`` — an explicit request to DETECT, which clears ``configured`` for
-      this call. Treating it as "no argument given" is what let dictation's auto
-      mode inherit ``[stt].language`` and write German speech in English
-      (live bug 2026-07-28);
-    * ``None`` / empty — no per-call opinion, so the configured pin stands.
-    """
-    if language is None or not str(language).strip():
-        return configured
-    return None if str(language).strip().lower() == AUTO_LANGUAGE else str(language)
+    return resolve_stt_language(language, configured, auto_label=AUTO_LANGUAGE)
 
 
 # Whisper accepts up to 224 prompt tokens; ~1000 chars is a safe cap that

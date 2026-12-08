@@ -258,6 +258,9 @@ describe("realtime audio client", () => {
     await connecting;
     const context = FakeAudioContext.instances.at(-1)!;
     const playback = FakeAudioNode.instances.find(node => node.name === "pcm-playback")!;
+    let markClock = 10_000;
+    vi.spyOn(performance, "now").mockImplementation(() => markClock);
+    context.getOutputTimestamp = () => ({ contextTime: context.outputTime, performanceTime: 8000 + context.outputTime * 1000 });
     const state = playback.port.postMessage.mock.calls.map(([m]) => m).filter(m => m.type === "output_state").at(-1);
     expect(state.muted).toBe(false);
     expect(speakers[0].muted).toBe(true); // RTP can never double the PCM output.
@@ -268,15 +271,26 @@ describe("realtime audio client", () => {
     expect(readTimedSpeechPlayback("wire-test")?.chars).toBe(0);
     const packet = playback.port.postMessage.mock.calls.map(([m]) => m).find(m => m.type === "pcm");
     const queue = new TimedPcmQueue(48000);
-    queue.enqueue(new Int16Array(packet.data), packet);
-    const spans = queue.render(new Float32Array(48000), 5);
+    queue.enqueue(new Int16Array(packet.data), packet, packet.packet);
+    const played: [number, number, number][] = [];
+    const spans = queue.render(new Float32Array(48000), 5, played);
+    expect(played).toHaveLength(1);
+    expect(played[0].slice(0, 2)).toEqual([1, 5]);
+    expect(played[0][2]).toBeCloseTo(6, 3);
     const report = (intervals: typeof spans = []) => playback.port.onmessage?.({ data: {
-      type: "playback", generation: state.generation, spans: intervals,
+      type: "playback", generation: state.generation, spans: intervals, played: intervals.length ? played : [],
     } } as MessageEvent);
     report(spans);
     expect(readTimedSpeechPlayback("wire-test")?.chars).toBe(0);
     context.outputTime = 5.05;
     report();
+    markClock = 14_500;
+    socket.receive({ type: "playback_marker_request", token: "mark" });
+    const marked = socket.sent.filter((s): s is string => typeof s === "string")
+      .map(s => JSON.parse(s)).find(m => m.type === "playback_marker_snapshot");
+    expect(marked.token).toBe("mark");
+    expect(marked.arrivals).toEqual([[1, -4500, 1000]]);
+    expect(marked.playback).toEqual([[1, -1500, -500]]);
     expect(readTimedSpeechPlayback("wire-test")?.chars).toBe(5);
     socket.receive({ type: "turn_complete" });
     expect(readTimedSpeechPlayback("wire-test")?.chars).toBe(5);
@@ -285,8 +299,13 @@ describe("realtime audio client", () => {
     socket.receive({ type: "tts_cancel", epoch: 0 });
     expect(playback.port.postMessage.mock.calls).toHaveLength(flushes);
     context.outputTime = 20;
-    report(spans); // A delayed worklet message from the cancelled generation.
+    playback.port.onmessage?.({ data: {
+      type: "playback", generation: state.generation, spans, played: [[1, 6, 6.01]],
+    } } as MessageEvent); // A delayed worklet message from the cancelled generation.
     expect(readTimedSpeechPlayback("wire-test")?.chars).toBe(5);
+    socket.receive({ type: "playback_marker_request", token: "after-clear" });
+    const afterClear = JSON.parse(socket.sent.at(-1) as string);
+    expect(afterClear.playback.at(-1)).toEqual([1, -500, -490]);
     socket.receive({ type: "speech_timing", epoch: 0, line_id: "stale-wire", text: "Stale",
       char_start: 0, char_end: 5, start_ms: 1000, end_ms: 2000 });
     expect(readTimedSpeechPlayback("stale-wire")).toBeNull();
@@ -1456,4 +1475,79 @@ describe("realtime audio client", () => {
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledWith("ended");
   });
+
+  it("settles host-only ICE gathering quickly after the first candidate instead of stalling", async () => {
+    vi.useFakeTimers();
+    try {
+      class GatheringPeer extends FakePeerConnection {
+        iceGatheringState: RTCIceGatheringState = "gathering";
+      }
+      vi.stubGlobal("RTCPeerConnection", GatheringPeer);
+      const transport = new RealtimeWebRtcTransport();
+      const offerPromise = transport.createOffer();
+      // Let createOffer() and setLocalDescription() settle so waitForIceGathering binds listeners.
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+      const peer = FakePeerConnection.instances[0];
+      let resolved = false;
+      void offerPromise.then(() => {
+        resolved = true;
+      });
+      const candidateEvent = new Event("icecandidate") as Event & { candidate: unknown };
+      candidateEvent.candidate = { candidate: "candidate:1 1 udp 2122260223 192.168.1.2 50000 typ host" };
+      peer.events.dispatchEvent(candidateEvent);
+      await vi.advanceTimersByTimeAsync(39);
+      expect(resolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(offerPromise).resolves.toBe("offer-sdp");
+      transport.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("completes ICE gathering immediately on null end-of-candidates", async () => {
+    vi.useFakeTimers();
+    try {
+      class GatheringPeer extends FakePeerConnection {
+        iceGatheringState: RTCIceGatheringState = "gathering";
+      }
+      vi.stubGlobal("RTCPeerConnection", GatheringPeer);
+      const transport = new RealtimeWebRtcTransport();
+      const offerPromise = transport.createOffer();
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+      const peer = FakePeerConnection.instances[0];
+      const doneEvent = new Event("icecandidate") as Event & { candidate: null };
+      doneEvent.candidate = null;
+      peer.events.dispatchEvent(doneEvent);
+      await expect(offerPromise).resolves.toBe("offer-sdp");
+      transport.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("caps stalled host-only ICE gathering at 250 ms", async () => {
+    vi.useFakeTimers();
+    try {
+      class GatheringPeer extends FakePeerConnection {
+        iceGatheringState: RTCIceGatheringState = "gathering";
+      }
+      vi.stubGlobal("RTCPeerConnection", GatheringPeer);
+      const transport = new RealtimeWebRtcTransport();
+      const offerPromise = transport.createOffer();
+      for (let i = 0; i < 4; i++) await Promise.resolve();
+      let resolved = false;
+      void offerPromise.then(() => {
+        resolved = true;
+      });
+      await vi.advanceTimersByTimeAsync(249);
+      expect(resolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(offerPromise).resolves.toBe("offer-sdp");
+      transport.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
+

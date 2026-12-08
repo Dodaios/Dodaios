@@ -1,0 +1,428 @@
+{
+ "icons.constants": {
+  "calls": [],
+  "files": {},
+  "log": [],
+  "result": {
+   "APP_DISPLAY_NAME": "Dodaios",
+   "APP_USER_MODEL_ID": "PersonalJarvis.PersonalJarvis",
+   "BRANDED_LAUNCHER_EXE_NAME": "DodaiosApp.exe",
+   "LEGACY_BRANDED_LAUNCHER_EXE_NAMES": [
+    "PersonalJarvis.exe"
+   ],
+   "LEGACY_LINUX_DESKTOP_ENTRY_NAMES": [
+    "personal-jarvis.desktop"
+   ],
+   "LEGACY_START_MENU_SHORTCUT_NAMES": [
+    "Personal Jarvis.lnk"
+   ],
+   "LINUX_DESKTOP_ENTRY_NAME": "dodaios.desktop",
+   "LINUX_WM_CLASS": "dodaios",
+   "START_MENU_SHORTCUT_NAME": "Dodaios.lnk",
+   "WINDOWS_APP_DISPLAY_NAME": "Dodaios",
+   "_APPUSERMODEL_FMTID": "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}",
+   "_BRANDED_LAUNCH_ENV": "JARVIS_BRANDED_LAUNCH",
+   "_GCLP_HICON": -14,
+   "_GCLP_HICONSM": -34,
+   "_ICON_BIG": 1,
+   "_ICON_SMALL": 0,
+   "_IID_IPROPERTYSTORE": "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}",
+   "_IMAGE_ICON": 1,
+   "_LAUNCHER_ARGS": [],
+   "_LAUNCHER_MODULE": "dodaios.ui.web.launcher",
+   "_LR_DEFAULTSIZE": 64,
+   "_LR_LOADFROMFILE": 16,
+   "_ON_DEVICE_STT_PROVIDER": "faster-whisper",
+   "_PID_AUMID": 5,
+   "_PID_RELAUNCH_COMMAND": 2,
+   "_PID_RELAUNCH_ICON": 3,
+   "_PID_RELAUNCH_NAME": 4,
+   "_WM_SETICON": 128,
+   "arguments": "-m dodaios.ui.web.launcher",
+   "relaunch_stamped_type": "set"
+  }
+ },
+ "icons.installer_owns_registration": {
+  "calls": [],
+  "files": {},
+  "log": [
+   [
+    "DEBUG",
+    "thing not written: this is a native-installer build and the installer owns the shell registration."
+   ]
+  ],
+  "result": [
+   false,
+   true
+  ]
+ },
+ "icons.interpreter_probes": {
+  "calls": [],
+  "files": {},
+  "log": [],
+  "result": {
+   "window_absent": false,
+   "window_import_error": false,
+   "window_present": true,
+   "window_value_error": false
+  }
+ },
+ "icons.load_ico_as_pil_image": {
+  "calls": [
+   [
+    "open",
+    "<tmp>/assets/dodaios.ico"
+   ],
+   [
+    "resize",
+    [
+     20,
+     20
+    ],
+    "LANCZOS"
+   ],
+   [
+    "open",
+    "<tmp>/assets/dodaios.ico"
+   ],
+   [
+    "open",
+    "<tmp>/assets/dodaios.ico"
+   ],
+   [
+    "resize",
+    [
+     64,
+     64
+    ],
+    "LANCZOS"
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002"
+  },
+  "log": [
+   [
+    "WARNING",
+    "ICO load failed: <tmp>/assets/dodaios.ico"
+   ],
+   [
+    "WARNING",
+    "ICO load failed: <tmp>/assets/dodaios.ico"
+   ],
+   [
+    "WARNING",
+    "Pillow not available"
+   ]
+  ],
+  "result": {
+   "already_right": [
+    [
+     [
+      "open",
+      "<tmp>/assets/dodaios.ico"
+     ]
+    ],
+    [
+     "RGBA",
+     [
+      64,
+      64
+     ]
+    ]
+   ],
+   "converted_and_scaled": [
+    [
+     [
+      "open",
+      "<tmp>/assets/dodaios.ico"
+     ],
+     [
+      "convert",
+      "RGBA"
+     ],
+     [
+      "resize",
+      [
+       64,
+       64
+      ],
+      "LANCZOS"
+     ]
+    ],
+    [
+     "RGBA",
+     [
+      64,
+      64
+     ]
+    ]
+   ],
+   "custom_size": [
+    [
+     20,
+     20
+    ],
+    [
+     [
+      "open",
+      "<tmp>/assets/dodaios.ico"
+     ],
+     [
+      "resize",
+      [
+       20,
+       20
+      ],
+      "LANCZOS"
+     ]
+    ]
+   ],
+   "missing": null,
+   "no_pillow": null,
+   "only_scaled": [
+    [
+     [
+      "open",
+      "<tmp>/assets/dodaios.ico"
+     ],
+     [
+      "resize",
+      [
+       64,
+       64
+      ],
+      "LANCZOS"
+     ]
+    ],
+    [
+     "RGBA",
+     [
+      64,
+      64
+     ]
+    ]
+   ],
+   "open_fails": null,
+   "resize_fails": null
+  }
+ },
+ "icons.project_icon_path": {
+  "calls": [],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "bundled_app_icon lookup failed, trying repo-root: no assets"
+   ]
+  ],
+  "result": {
+   "bundled": "<tmp>/assets/dodaios.ico",
+   "bundled_missing_falls_back_to_the_repo": "assets/icons/dodaios.ico",
+   "lookup_fails": "assets/icons/dodaios.ico"
+  }
+ },
+ "icons.pythonw_executable": {
+  "calls": [],
+  "files": {
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [],
+  "result": [
+   "<tmp>/venv/Scripts/pythonw.exe",
+   "<tmp>/venv/Scripts/python.exe",
+   null
+  ]
+ },
+ "icons.register_aumid.no_winreg": {
+  "calls": [],
+  "files": {},
+  "log": [
+   [
+    "DEBUG",
+    "AUMID DisplayName could not be registered: import of winreg halted; None in sys.modules"
+   ]
+  ],
+  "result": false
+ },
+ "icons.register_aumid.other_systems": {
+  "calls": [],
+  "files": {},
+  "log": [],
+  "result": {
+   "darwin": false,
+   "linux": false
+  }
+ },
+ "icons.register_aumid.registry_refuses": {
+  "calls": [
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Classes\\AppUserModelId\\PersonalJarvis.PersonalJarvis",
+    0,
+    2
+   ]
+  ],
+  "files": {},
+  "log": [
+   [
+    "DEBUG",
+    "AUMID DisplayName could not be registered: no"
+   ]
+  ],
+  "result": false
+ },
+ "icons.register_aumid.windows": {
+  "calls": [
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Classes\\AppUserModelId\\PersonalJarvis.PersonalJarvis",
+    0,
+    2
+   ],
+   [
+    "SetValueEx",
+    "DisplayName",
+    0,
+    1,
+    "Dodaios"
+   ],
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Classes\\AppUserModelId\\Other.Id",
+    0,
+    2
+   ],
+   [
+    "SetValueEx",
+    "DisplayName",
+    0,
+    1,
+    "Shown"
+   ],
+   [
+    "SetValueEx",
+    "IconResource",
+    0,
+    2,
+    "<tmp>/x.ico,0"
+   ]
+  ],
+  "files": {},
+  "log": [],
+  "result": [
+   true,
+   true
+  ]
+ },
+ "icons.speech_configuration": {
+  "calls": [],
+  "files": {
+   "config.toml": "[stt]\nprovider = \"faster-whisper\"\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: Expected ']' at the end of a table declaration (at line 1, column 5)"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: Expected ']' at the end of a table declaration (at line 1, column 5)"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: Expected ']' at the end of a table declaration (at line 1, column 5)"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
+   ]
+  ],
+  "result": {
+   "bom": [
+    true,
+    false,
+    true
+   ],
+   "broken_engine": false,
+   "broken_toml": [
+    false,
+    true,
+    true
+   ],
+   "cloud": [
+    false,
+    true,
+    true
+   ],
+   "empty": [
+    false,
+    true,
+    true
+   ],
+   "local_fallback": [
+    true,
+    false,
+    true
+   ],
+   "local_provider": [
+    true,
+    false,
+    true
+   ],
+   "may_own": true,
+   "may_own_without_engine": false,
+   "may_own_without_window": false,
+   "no_file": [
+    false,
+    true,
+    true
+   ],
+   "no_stt": [
+    false,
+    true,
+    true
+   ],
+   "non_string_role": [
+    false,
+    true,
+    true
+   ],
+   "not_utf8": [
+    false,
+    true,
+    true
+   ],
+   "stt_not_a_table": [
+    false,
+    true,
+    true
+   ]
+  }
+ }
+}

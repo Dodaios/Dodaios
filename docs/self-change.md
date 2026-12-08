@@ -3,7 +3,8 @@
 Every change the assistant makes to its own behaviour is recorded, checked
 before it counts, and can be undone. The assistant may not change what defines
 who it is or how it is judged. Nothing asks the owner for approval: they can keep
-or undo what is in effect.
+or undo what is in effect, and lock a parameter or a coding policy so that no
+learner changes it.
 
 ```
  propose ──> gate ──> trial ──> live
@@ -92,13 +93,55 @@ the list as `proposed` ("Not applied"). Nothing can apply it any more.
 
 ## Tamper-proof
 
-- The agent's tools get no route into the registry: nothing records a result,
-  approves, grades or edits the audit. The owner routes
-  (`/api/self-change/*`) only keep and roll back what is in effect.
+- The agent's tools get no route that records a change, writes a result,
+  grades one or edits the audit. The routes under `/api/self-change/*` only
+  keep and roll back what is in effect. They are in the app-action catalog, so
+  the assistant can call them too: the route names the person at the window as
+  the owner and the assistant's call as someone else
+  (`request_actor` in `dodaios/ui/web/self_change_routes.py`), and the registry
+  refuses a locked target to the second ("Locks" below).
 - The `evaluations` and `history` tables refuse `UPDATE` and `DELETE` (triggers);
   a recorded change cannot be deleted.
 - Every step is also written to the owner's audit log (`dodaios/trust/audit.py`,
-  hash chained), with the author and, for a keep or roll back, the owner's click.
+  hash chained), with the author. A roll back is written with who asked for
+  it. A keep is always written as the owner's (`promote`), also when the
+  assistant's app action asked for it.
+
+## Locks
+
+The owner can lock a target of the surface `parameter` or `coding_policy`:
+`registry.lock(surface, target)` and `registry.unlock(surface, target)`. Both
+refuse any actor but the owner. Nothing else can be locked: a lesson is changed by
+the memory, outside this registry, and a skill or code change has no automatic
+learner, so a lock there would not be enforced. It is refused with a plain message.
+
+While a target is locked, the registry itself (not the learners) refuses to move it:
+
+- `propose` by anyone but the owner is recorded as `blocked` ("the person locked
+  this"), is never checked and never applied;
+- `admit` and `decline` refuse a candidate of the target, and locking declines the
+  candidates that wait (the same reason, no evidence);
+- `settle` changes nothing: a change on trial stays on trial and in effect, a live
+  one stays live, and no evidence is kept;
+- `promote` (keep) refuses a trial on a locked target to every actor but the owner:
+  the app-action catalog reaches the keep route, and the route names the person at
+  the window as the owner and the assistant's call as someone else;
+- `note_external` refuses to move a locked change, and refuses an empty `ref`;
+- `rollback` and `rollback_since` refuse every actor but the owner. The owner's own
+  undo works as ever, and the lock stays.
+
+One lock covers a coding cell and the later cells of its chain (a newer CLI version
+runs under the earlier cell's policy until it has its own): its key is the cell, so `<cell>#active` and
+`<cell>#candidate` are both held. A parameter is keyed by its current name, so a lock
+follows a rename. The lock is a row in the table `locks` of `self_changes.db`. If the
+table cannot be read, every lockable target counts as locked, and lock and unlock
+are refused until it can be read (no lock is ever dropped by starting afresh). Lock
+and unlock are idempotent, are written to the audit log as an owner click, and send
+the "changed" event and no notice. Both `/api/self-improvement/locks` and
+`/api/self-improvement/locks/remove` are excluded from the app-action catalog
+and refused by `dodaios/cli_ctl/client.py` when invoked via the assistant's CLI
+tool (`DODAIOS_CLI_CALLER=assistant`; see [`docs/dodaios-cli.md`](dodaios-cli.md)).
+See [`docs/self-improvement.md`](self-improvement.md), "Locks".
 
 ## Rollback
 

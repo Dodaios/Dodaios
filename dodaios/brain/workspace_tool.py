@@ -54,9 +54,8 @@ class WorkspaceOrchestrationTool:
     risk_tier = "monitor"
     is_action_tool = True
     description = (
-        "Drive the user's coding agents: the chat threads and terminal panes of the Agentic IDE "
-        "(Projects > Workspaces > agents). When the user says 'agent' with no other context "
-        "they mean one of these. "
+        "When the user says 'agent' alone, they mean an IDE chat thread or terminal pane. "
+        "For chat, pass Fast as speed, separate from model and effort. "
         "The user's named Dodaios agents (a Scout, a Gmail agent) are not panes: use "
         "delegate_to_agent or message_agent; a resolve result with jarvis_agent means that. "
         "These are the user's own app actions: run them when asked, without asking back. "
@@ -65,9 +64,9 @@ class WorkspaceOrchestrationTool:
         "to inspect an existing agent even if earlier words mentioned starting one. "
         "Actions: "
         "create is only for an explicit request for a new agent. It opens count new agents "
-        "of a cli (cli, model, effort as the user said them; "
-        "mixed CLIs go in agents: [{cli, count, model, effort}]) and, with prompt, hands each "
-        "the task. It is the ONLY way to start a coding agent: never use run-app-action or "
+        "of a cli (model, effort and speed as the user said them; "
+        "mixed CLIs go in agents: [{cli, count, model, effort, speed}]) and gives each the prompt. "
+        "It is the ONLY way to start a coding agent: never use run-app-action or "
         "spawn_worker for that, and never reuse an existing agent. Agents open as chat threads "
         "(mode chat, default) in the folder of the named or visible workspace, a named project "
         "or the given folder; pass mode grid only when the user asked for a terminal, pane or "
@@ -240,6 +239,7 @@ class WorkspaceOrchestrationTool:
                         "count": {"type": "integer", "minimum": 1, "maximum": 16},
                         "model": {"type": "string"},
                         "effort": {"type": "string"},
+                        "speed": {"type": "string"},
                     },
                 },
             },
@@ -264,7 +264,7 @@ class WorkspaceOrchestrationTool:
                 "type": "string",
                 "description": (
                     "create/open_workspace: the model the new agents run on, as the user "
-                    "said it ('Fable 5.2', 'Opus 5.5'); omitted, the CLI's default. With no "
+                    "said it, without a speed tier; omitted, the CLI's default. With no "
                     "cli it also picks the coding agent that has this model."
                 ),
             },
@@ -273,6 +273,13 @@ class WorkspaceOrchestrationTool:
                 "description": (
                     "create/open_workspace: the reasoning effort as the user said it "
                     "('max', 'high'); omitted, the CLI's default."
+                ),
+            },
+            "speed": {
+                "type": "string",
+                "description": (
+                    "create/open_workspace in chat: speed tier such as 'Fast', separate "
+                    "from model and reasoning effort. Use the same field inside agents."
                 ),
             },
             "worktree": {
@@ -343,19 +350,21 @@ class WorkspaceOrchestrationTool:
                 )
 
         from dodaios.core.delegation import current_delegation_origin, origin_metadata
+        from dodaios.live.brief_retry import run_workspace
 
         token = current_delegation_origin.set(origin_metadata(
             language=str(ctx.config.get("output_language") or ""),
             voice_call_id=str(ctx.config.get("live_session_id") or ""),
         ))
         try:
-            result = await self.gateway.run(
+            result = await run_workspace(
+                self.gateway,
                 {**args, "_image_scope": scope,
                  # What the person said, for a caller without a chat turn (a
                  # voice call): the brief check reads it (``dodaios.briefs``).
                  **({"_person_words": ctx.user_utterance} if ctx.user_utterance else {}),
                  **dispatch_context(ctx.user_utterance, ctx.config, str(ctx.trace_id))},
-                trace_id=str(ctx.trace_id),
+                str(ctx.trace_id),
             )
         except ValueError as exc:
             # Invalid arguments go back to the model as the tool error.

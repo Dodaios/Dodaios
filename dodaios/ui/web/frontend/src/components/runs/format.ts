@@ -11,10 +11,11 @@
 import { useUiLanguage } from "@/i18n";
 
 export function localeForUiLanguage(language: string): string {
-  if (language === "de") return "de-DE";
-  if (language === "es") return "es-ES";
-  if (language === "zh") return "zh-CN";
-  if (language === "pt") return "pt-PT";
+  const primary = String(language || "").trim().toLowerCase().replace(/_/g, "-").split("-", 1)[0];
+  if (primary === "de") return "de-DE";
+  if (primary === "es") return "es-ES";
+  if (primary === "zh") return "zh-CN";
+  if (primary === "pt") return "pt-PT";
   return "en-US";
 }
 

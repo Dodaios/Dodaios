@@ -69,6 +69,7 @@ from dodaios.rsi.budget import BUDGET_SHARE, CEILING_CALLS, Budget, Usage, plan_
 from dodaios.rsi.gate.decide import LIVE, Decision, MeasuredGate
 from dodaios.rsi.sequential import interval_of
 from dodaios.self_change import Draft, SelfChangeRegistry, State, Surface
+from dodaios.self_change.registry import LOCKED_REASON, UNREADABLE_REASON
 
 __all__ = [
     "BUDGET_SHARE",
@@ -298,6 +299,11 @@ class Night:
         for change in self.registry.store.list(since_ms=since, limit=2000):
             if change.surface is not Surface.PARAMETER or change.author != author:
                 continue
+            if change.state is State.BLOCKED and change.note in (
+                LOCKED_REASON,
+                UNREADABLE_REASON,
+            ):
+                continue  # the person's lock refused it: the gate never turned it down
             if change.state in (State.BLOCKED, State.REVERTED, State.PROPOSED):
                 try:
                     skip.add((change.target, json.loads(change.after or "{}").get("value")))
@@ -312,6 +318,71 @@ class Night:
             if param is not None and domain.value in param.domains:
                 return True
         return False
+
+    @staticmethod
+    def _practice(
+        domain: Domain, tasks: Sequence[Task], worlds: run.Worlds, store: BenchStore | None
+    ) -> Callable[[Mapping[str, Any]], Trial]:
+        """The practice run a learner asks for: the tasks with some values set."""
+
+        def try_values(values: Mapping[str, Any]) -> Trial:
+            overlay = overlays.Overlay(label="practice", params=dict(values))
+            arm = run.arm_of(overlay, domain=domain, worlds=worlds)
+            measured = run.measure(tasks, overlay, worlds, arm=arm, store=store)
+            results = [r for r in measured if r.counts]
+            if not results:
+                return Trial(0.0, 0.0, 0)
+            n = len(results)
+            return Trial(sum(r.score for r in results) / n, sum(r.tokens for r in results) / n, n)
+
+        return try_values
+
+    def _learn(
+        self, domain: Domain, try_values: Callable[[Mapping[str, Any]], Trial]
+    ) -> tuple[Proposal | None, str]:
+        """Ask the learner that owns this domain; what the person locked is not tried.
+
+        No practice task and no model call goes to a locked parameter. The registry refuses
+        a proposal on it all the same; this only saves the work.
+        """
+        switches = [
+            name for name in standing.LEARNABLE if domain.value in self._index.by_name(name).domains
+        ]
+        locks = self.registry.lock_snapshot()
+        if switches and LINES in self.learners:
+            current = {
+                name: params.get(name)
+                for name in switches
+                if not locks.covers(Surface.PARAMETER, name)
+            }
+            if not current:
+                return None, LINES
+            found = self._lines.propose(current, try_values, skip=self._recently_declined(LINES))
+            return found, LINES
+        if not switches and TUNER in self.learners:
+            return self._tune(domain, try_values, locks), TUNER
+        return None, ""
+
+    def _tune(
+        self, domain: Domain, try_values: Callable[[Mapping[str, Any]], Trial], locks: Any
+    ) -> Proposal | None:
+        free = [
+            p.name
+            for p in self._index.params
+            if domain.value in p.domains
+            and not standing.is_switch(p.name)
+            and not locks.covers(Surface.PARAMETER, p.name)
+        ]
+        if not free:
+            return None
+        held = {p.name for p in self._index.params if locks.covers(Surface.PARAMETER, p.name)}
+        return self._tuner.propose(
+            domain.value,
+            params.values(),
+            try_values,
+            skip=self._recently_declined(TUNER),
+            hold=self.gate.unclear(domain) | held,
+        )
 
     def _propose(self, domain: Domain) -> dict[str, Any] | None:
         if not self.gate.can_decide(domain):
@@ -331,35 +402,8 @@ class Night:
         if not tasks:
             return None
         store = self.bench if model and not self.bench.readonly else None
-
-        def try_values(values: Mapping[str, Any]) -> Trial:
-            overlay = overlays.Overlay(label="practice", params=dict(values))
-            arm = run.arm_of(overlay, domain=domain, worlds=worlds)
-            measured = run.measure(tasks, overlay, worlds, arm=arm, store=store)
-            results = [r for r in measured if r.counts]
-            if not results:
-                return Trial(0.0, 0.0, 0)
-            n = len(results)
-            return Trial(sum(r.score for r in results) / n, sum(r.tokens for r in results) / n, n)
-
-        switches = [
-            name for name in standing.LEARNABLE if domain.value in self._index.by_name(name).domains
-        ]
-        found: Proposal | None = None
-        author = ""
-        if switches and LINES in self.learners:
-            author = LINES
-            current = {name: params.get(name) for name in switches}
-            found = self._lines.propose(current, try_values, skip=self._recently_declined(LINES))
-        elif not switches and TUNER in self.learners:
-            author = TUNER
-            found = self._tuner.propose(
-                domain.value,
-                params.values(),
-                try_values,
-                skip=self._recently_declined(TUNER),
-                hold=self.gate.unclear(domain),
-            )
+        try_values = self._practice(domain, tasks, worlds, store)
+        found, author = self._learn(domain, try_values)
         if found is None:
             return None
         param = self._index.by_name(found.name)
@@ -532,11 +576,14 @@ class NightService:
     what the service did when it opens again.
     """
 
-    #: How often the app looks whether a night is due.
-    LOOK_EVERY_S: Final[float] = 10 * 60
+    #: How often the app looks whether a night is due. Once a minute, so a pause of
+    #: just over IDLE_AFTER_S is enough: with ten minutes between looks a pause had
+    #: to last 25 minutes to be sure of a round (2026-12-07: away 24 minutes, none).
+    #: A look reads a few small values; only a due night asks how long the person is away.
+    LOOK_EVERY_S: Final[float] = 60
     #: How long after a start it looks first. An app that follows main may restart
-    #: again within minutes, and with the full wait it would never look at all.
-    FIRST_LOOK_S: Final[float] = 2 * 60
+    #: again within minutes; it still looks before that.
+    FIRST_LOOK_S: Final[float] = 60
     #: How long a running night holds back a restart the app makes by itself. Longer
     #: than an honest night takes; a night that hangs must not keep the app on old code.
     HOLD_RESTART_S: Final[float] = 3 * 3600
@@ -938,6 +985,8 @@ def _lead(
         return made
     if built.world is not None:
         tonight[lead_replay.WORLD] = built.world
+        if built.stand_in:  # the report says the replays ran on another CLI, and which
+            made["lead_replay"] = built.stand_in
     else:
         made["lead_replay"] = built.reason
     if built.brief is not None:

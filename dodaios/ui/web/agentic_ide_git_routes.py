@@ -363,6 +363,10 @@ def thread_github_status(
         # CLI whose transcript is not read still has its work in its own record.
         events=lambda: store.list_events(session.session_id),
         events_stamp=lambda: store.last_seq(session.session_id),
+        # Verified pull requests persist in SQLite so icons survive restarts,
+        # cache eviction, deleted branches and rotated CLI transcripts.
+        saved_prs=lambda: store.list_thread_prs(session.session_id),
+        on_prs=lambda items: store.save_thread_prs(session.session_id, items),
     )
     return github_status.board(f"thread:{session.session_id}", [record], wait=wait)
 
@@ -512,6 +516,47 @@ def github_repositories(refresh: bool = Query(False)) -> dict:
         "source": cred.source,
         "login": login,
         "repos": github_link.repo_dicts(repos),
+        "reason": "",
+    }
+
+
+@router.get("/github/branches", summary="Remote branches of a GitHub repository")
+def github_repository_branches(
+    repo: str = Query(..., min_length=3, max_length=200),
+    refresh: bool = Query(False),
+) -> dict:
+    """List remote branches for ``owner/name`` without requiring a local clone."""
+    clean = repo.strip()
+    if not github_link.REPO_RE.match(clean):
+        raise HTTPException(status_code=400, detail=f"Invalid GitHub repository: {clean!r}")
+    cred = github_link.credential()
+    if cred is None:
+        return {
+            "connected": False,
+            "repo": clean,
+            "default_branch": "",
+            "branches": [],
+            "reason": "",
+        }
+    try:
+        default_branch, branches = github_link.list_branches(cred, clean, refresh=refresh)
+    except (github_link.GitHubError, ValueError) as exc:
+        logger.debug("github branches lookup failed for {}: {}", clean, exc)
+        code = getattr(exc, "code", "")
+        return {
+            "connected": code != "not_connected",
+            "repo": clean,
+            "default_branch": "",
+            "branches": [],
+            "reason": _GITHUB_REASONS.get(
+                code, "Could not list branches for this GitHub repository."
+            ),
+        }
+    return {
+        "connected": True,
+        "repo": clean,
+        "default_branch": default_branch,
+        "branches": branches,
         "reason": "",
     }
 

@@ -3,9 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { readVoiceInputLevel } from "@/lib/voiceInputLevel";
 import { voiceOutputLevelRef } from "@/lib/voiceOutputLevel";
-import { releaseWebglContext } from "@/hooks/useWebglSurface";
 import { createGlowRenderer } from "@/components/home/voiceGlowRenderer";
 import { createVoiceFollower } from "@/components/home/voiceFollower";
+import {
+  cancelPendingCanvasRelease,
+  mountAnimatedCanvas,
+  prefersReducedMotion,
+  webglAvailable,
+} from "@/components/home/webglQuad";
 
 /**
  * The light behind voice mode's composer — a soft voice glow, in
@@ -57,17 +62,6 @@ export function VoiceGlow({ active, thinking = false, palette = "accent", classN
   );
 }
 
-function webglAvailable(): boolean {
-  return typeof window !== "undefined" && typeof window.WebGLRenderingContext !== "undefined";
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
 /** The loudest voice right now: the assistant's playback or your microphone. */
 function currentVoiceLevel(now: number): number {
   return Math.max(voiceOutputLevelRef.current ?? 0, readVoiceInputLevel(now));
@@ -86,13 +80,6 @@ const BREATH_SPEED = 2.1;
 function thinkingLevel(think: number, breath: number): number {
   return think * (0.24 + 0.08 * Math.sin(breath));
 }
-
-/**
- * Contexts handed back one task after an unmount, so React's development
- * effect replay (same canvas, same context) can reclaim them first — the
- * same dance as hooks/useWebglSurface.
- */
-const pendingReleases = new Map<HTMLCanvasElement, number>();
 
 function readRgbVar(style: CSSStyleDeclaration, name: string, fallback: [number, number, number]): [number, number, number] {
   const channels = style.getPropertyValue(name).trim().split(/[\s,]+/).map(Number);
@@ -134,18 +121,13 @@ function ShaderGlow({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const pending = pendingReleases.get(canvas);
-    if (pending !== undefined) {
-      window.clearTimeout(pending);
-      pendingReleases.delete(canvas);
-    }
+    cancelPendingCanvasRelease(canvas);
     const renderer = createGlowRenderer(canvas);
     if (!renderer) {
       unavailableRef.current();
       return;
     }
 
-    const reduced = prefersReducedMotion();
     const follower = createVoiceFollower();
     let signals = { level: 0, pulse: 0 };
     // Flow time is ACCUMULATED (faster while someone speaks), never
@@ -161,9 +143,6 @@ function ShaderGlow({
     let highlight: [number, number, number] = [209, 237, 255];
     let light = false;
     let sinceTheme = 0;
-    let last = -1;
-    let frame = 0;
-    let running = false;
 
     const readTheme = () => {
       const style = getComputedStyle(canvas);
@@ -194,106 +173,55 @@ function ShaderGlow({
         highlight,
       });
 
-    const tick = (now: number) => {
-      const dt = last < 0 ? 0 : Math.min(0.1, (now - last) / 1000);
-      last = now;
-      const live = activeRef.current;
-      signals = follower.step(dt, live ? currentVoiceLevel(now) : 0);
-      power += ((live ? 1 : 0) - power) * (1 - Math.exp(-dt / POWER_TAU_S));
-      const thinkingNow = live && thinkingRef.current;
-      think += ((thinkingNow ? 1 : 0) - think) * (1 - Math.exp(-dt / THINK_TAU_S));
-      if (think < 0.002 && !thinkingNow) {
-        think = 0;
-        sweepPhase = 0;
-      } else {
-        sweepPhase += dt * SWEEP_SPEED;
-        breathPhase += dt * BREATH_SPEED;
-      }
-      time += dt * (0.55 + Math.max(signals.level, think * 0.3) * 1.4);
-      sinceTheme += dt;
-      if (sinceTheme > 0.5) {
-        sinceTheme = 0;
-        readTheme();
-      }
-      if (!live && power < 0.002 && think === 0 && signals.level < 0.002 && signals.pulse < 0.002) {
-        // Settled after a call: one last resting frame, then no loop at all.
-        power = 0;
-        signals = { level: 0, pulse: 0 };
-        draw();
-        running = false;
-        return;
-      }
-      draw();
-      frame = requestAnimationFrame(tick);
-    };
-
-    const wake = () => {
-      if (reduced || typeof requestAnimationFrame === "undefined") {
-        power = activeRef.current ? 1 : 0;
-        // Reduced motion: the beams stand still, together in the middle.
-        think = activeRef.current && thinkingRef.current ? 1 : 0;
-        readTheme();
-        draw();
-        return;
-      }
-      if (running) return;
-      running = true;
-      last = -1;
-      frame = requestAnimationFrame(tick);
-    };
-    wakeRef.current = wake;
-
-    const fit = () => {
-      const box = canvas.getBoundingClientRect();
-      if (renderer.resize(box.width, box.height) && !running) draw();
-    };
-    readTheme();
-    fit();
-    draw();
-    wake();
-
-    const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
-    resizeObserver?.observe(canvas);
-    // A theme switch while the light rests must repaint the resting frame.
-    const themeObserver =
-      typeof MutationObserver !== "undefined"
-        ? new MutationObserver(() => {
+    const controller = mountAnimatedCanvas(
+      canvas,
+      {
+        resize: (w, h) => renderer.resize(w, h),
+        readTheme,
+        drawStatic: () => {
+          power = activeRef.current ? 1 : 0;
+          // Reduced motion: the beams stand still, together in the middle.
+          think = activeRef.current && thinkingRef.current ? 1 : 0;
+          draw();
+        },
+        step: (dt, now) => {
+          const live = activeRef.current;
+          signals = follower.step(dt, live ? currentVoiceLevel(now) : 0);
+          power += ((live ? 1 : 0) - power) * (1 - Math.exp(-dt / POWER_TAU_S));
+          const thinkingNow = live && thinkingRef.current;
+          think += ((thinkingNow ? 1 : 0) - think) * (1 - Math.exp(-dt / THINK_TAU_S));
+          if (think < 0.002 && !thinkingNow) {
+            think = 0;
+            sweepPhase = 0;
+          } else {
+            sweepPhase += dt * SWEEP_SPEED;
+            breathPhase += dt * BREATH_SPEED;
+          }
+          time += dt * (0.55 + Math.max(signals.level, think * 0.3) * 1.4);
+          sinceTheme += dt;
+          if (sinceTheme > 0.5) {
+            sinceTheme = 0;
             readTheme();
-            if (!running) draw();
-          })
-        : null;
-    themeObserver?.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "style", "data-theme"],
-    });
+          }
+          if (!live && power < 0.002 && think === 0 && signals.level < 0.002 && signals.pulse < 0.002) {
+            // Settled after a call: one last resting frame, then no loop at all.
+            power = 0;
+            signals = { level: 0, pulse: 0 };
+            draw();
+            return false;
+          }
+          draw();
+          return true;
+        },
+        dispose: () => renderer.dispose(),
+      },
+      () => unavailableRef.current(),
+    );
 
-    // A lost context (GPU reset, the page out of contexts) would otherwise
-    // leave Chromium's broken-canvas placeholder on screen. Claim the event
-    // and hand over to the CSS light; a decorative glow is not worth a
-    // rebuild dance.
-    const onLost = (event: Event) => {
-      event.preventDefault();
-      cancelAnimationFrame(frame);
-      running = false;
-      unavailableRef.current();
-    };
-    canvas.addEventListener("webglcontextlost", onLost);
-
+    wakeRef.current = controller.wake;
     return () => {
       wakeRef.current = () => {};
-      cancelAnimationFrame(frame);
-      running = false;
-      resizeObserver?.disconnect();
-      themeObserver?.disconnect();
-      canvas.removeEventListener("webglcontextlost", onLost);
-      renderer.dispose();
-      pendingReleases.set(
-        canvas,
-        window.setTimeout(() => {
-          pendingReleases.delete(canvas);
-          releaseWebglContext(canvas);
-        }, 0),
-      );
+      controller.unmount();
     };
   }, []);
 

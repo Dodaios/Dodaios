@@ -22,6 +22,13 @@ class BuildError(RuntimeError):
     """A step failed; the message is the lesson the project keeps."""
 
 
+class Declined(BuildError):
+    """The coding agent finished, changed nothing and said why; the message is its explanation.
+
+    Not a failure of the run: the proposal was not worth doing as written.
+    """
+
+
 class Held(RuntimeError):
     """The run stopped for a reason that is not its own (no seat, a usage limit, a pause)."""
 

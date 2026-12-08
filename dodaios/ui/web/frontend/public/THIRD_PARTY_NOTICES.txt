@@ -573,13 +573,3 @@ been removed. The app now draws those marks from the ledgered src/assets files
 above, unmodified; single-colour marks render in neutral monochrome. Vendor
 names and trademarks belong to their owners.
 
-
-----------------------------------------------------------------------
-
-Outgoing call ringback
-
-"Ringingsound.wav" by Kaga Sound
-Source: https://commons.wikimedia.org/wiki/File:Ringingsound.wav
-License: CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
-The bundled excerpt uses the first 450 ms, attenuated by 12 dB with fades
-at both ends.

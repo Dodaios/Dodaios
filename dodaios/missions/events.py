@@ -28,7 +28,7 @@ MISSION_LANGUAGES: Final[tuple[str, ...]] = SUPPORTED_LOCALES
 
 def coerce_mission_language(value: object, default: str = "en") -> str:
     """Return *value* when it is a mission language, else *default*."""
-    code = str(value or "").strip().lower()
+    code = str(value or "").strip().lower().replace("_", "-").split("-", 1)[0]
     return code if code in MISSION_LANGUAGES else default
 
 

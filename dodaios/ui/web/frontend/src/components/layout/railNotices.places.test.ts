@@ -4,14 +4,14 @@ import { noticePlaces } from "@/components/layout/railNotices";
 
 describe("noticePlaces", () => {
   test("every notice gets a tile while they all fit", () => {
-    // 344 px hold seven 44 px tiles with six 6 px gaps.
-    expect(noticePlaces(344, 7)).toEqual({ tiles: 7, more: 0 });
+    // 344 px hold eight 36 px tiles with seven 8 px gaps.
+    expect(noticePlaces(344, 8)).toEqual({ tiles: 8, more: 0 });
     expect(noticePlaces(600, 3)).toEqual({ tiles: 3, more: 0 });
   });
 
   test("when they do not fit, the last place becomes the count", () => {
-    expect(noticePlaces(344, 8)).toEqual({ tiles: 6, more: 2 });
-    expect(noticePlaces(343, 7)).toEqual({ tiles: 5, more: 2 });
+    expect(noticePlaces(344, 9)).toEqual({ tiles: 7, more: 2 });
+    expect(noticePlaces(343, 8)).toEqual({ tiles: 6, more: 2 });
   });
 
   test("a smaller window shows fewer tiles", () => {

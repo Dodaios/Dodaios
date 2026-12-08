@@ -96,6 +96,8 @@ class _PromptMixin(_HostBase):
         """
         if self._reply_language in _REPLY_LANG_NAMES:
             self._turn_detected_lang = ""
+            if TURN_LANGUAGE.get() is not None:
+                TURN_LANGUAGE.set(self._reply_language)
             return
         detected = resolve_conversation_language(
             self._reply_language,
@@ -154,13 +156,15 @@ class _PromptMixin(_HostBase):
         conversation's. A language without translated phrases, or none at all,
         is English (``DEFAULT_LOCALE``) — never German.
         """
+        from dodaios.i18n.locales import phrase_locale
+
         lang = self._reply_language
         if lang not in _REPLY_LANG_NAMES:
             turn = _current_turn_language(self)
             lang = turn if is_known_language(turn) else getattr(
                 self, "_conversation_language", ""
             )
-        return lang if lang in _REPLY_LANG_NAMES else DEFAULT_LOCALE
+        return phrase_locale(lang) if is_known_language(lang) else DEFAULT_LOCALE
 
     def _next_provider_down_phrase(self, cause: str | None = None) -> str:
         """Localized 'I can't reach my model' apology + advance the rotation.
@@ -298,7 +302,7 @@ class _PromptMixin(_HostBase):
         if call.name != "open_app" or lang == "de":
             return raw_output
         de_prefix = _m._OPEN_APP_ACK_PREFIX["de"]
-        target_prefix = _m._OPEN_APP_ACK_PREFIX.get(lang)
+        target_prefix = i18n_catalog.pick(_m._OPEN_APP_ACK_PREFIX, lang)
         if target_prefix is not None and raw_output.startswith(de_prefix):
             return target_prefix + raw_output[len(de_prefix):]
         return raw_output
@@ -390,8 +394,8 @@ class _PromptMixin(_HostBase):
             prefs_block = _agent_instructions.render_for_prompt(getattr(self, "_config", None))
             if prefs_block:
                 parts.append(prefs_block)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:  # noqa: BLE001 - the turn goes on, but without the person's rules
+            log.warning("standing instructions unavailable this turn", exc_info=True)
 
         # How the person wants agents briefed ("I approve every PR myself",
         # "always with tests"), saved with agent-briefs-set. Read fresh each turn;

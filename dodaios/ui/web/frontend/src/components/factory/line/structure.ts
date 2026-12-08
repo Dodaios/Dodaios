@@ -36,11 +36,11 @@ export function buildStop(batch: Batch, walk: Walk, frame: Frame, tag: string): 
     const turn = (spoke / 8) * Math.PI * 2;
     ibeam(batch, "iron", [Math.cos(turn) * 1, -0.2, Math.sin(turn) * 1], [Math.cos(turn) * (PLAZA_RADIUS + 0.2), -0.2, Math.sin(turn) * (PLAZA_RADIUS + 0.2)], 0.26, 0.12);
   }
-  walk.add({ frame, x0: 0, x1: 0, z0: 0, z1: 0, y0: 0, y1: 0, radius: PLAZA_RADIUS, tag });
+  walk.add({ frame, x0: 0, x1: 0, z0: 0, z1: 0, y0: 0, y1: 0, radius: PLAZA_RADIUS + 0.25, tag });
   // The platform along the track.
   // The platform stops where the plaza begins, so no two gratings lie in one plane.
   const inner = -(PLAZA_RADIUS - 0.5);
-  deck(batch, walk, frame, edge, inner, -7, 7, 0, { tag, rails: { z0: true, z1: true }, walk: { x0: edge + 0.25, x1: inner + 0.3, z0: -6.7, z1: 6.7 } });
+  deck(batch, walk, frame, edge, inner, -7, 7, 0, { tag, rails: { z0: true, z1: true }, walk: { x0: edge + 0.08, x1: inner + 0.75, z0: -6.8, z1: 6.8 } });
   railing(batch, [inner, 0, -7], [inner, 0, -2.5]);
   railing(batch, [inner, 0, 2.5], [inner, 0, 7]);
   batch.box("hazard", 0.3, 0.05, 14, edge + 0.15, 0.006, 0);
@@ -134,8 +134,10 @@ export function buildStructure(batch: Batch, walk: Walk, frame: Frame, materials
 
   // Level 0: from the plaza to the foot of the incline.
   deck(batch, walk, frame, PLAZA_RADIUS - 0.2, INCLINE_X0 + 0.4, DECK_Z0, DECK_Z1, LEVEL_0, {
-    tag, rails: { z1: true }, walk: { x0: 3.4, x1: INCLINE_X0 + 0.4, z0: WALK_Z0, z1: WALK_Z1 },
+    tag, rails: { z1: true }, walk: { x0: 2.2, x1: INCLINE_X0 + 0.6, z0: WALK_Z0 - 0.4, z1: WALK_Z1 + 0.15 },
   });
+  // Wide entry apron connecting the round plaza seamlessly to the Level 0 deck.
+  walk.deck(frame, 1.8, 6.2, -3.2, WALK_Z1 + 0.15, LEVEL_0, tag);
   // A wider apron under the furnace, behind the first machine.
   deck(batch, walk, frame, 7.6, 16.4, -8.4, DECK_Z0, LEVEL_0, { tag, rails: { z0: true, x0: true, x1: true }, walk: null });
 
@@ -144,23 +146,26 @@ export function buildStructure(batch: Batch, walk: Walk, frame: Frame, materials
 
   // Level 1: inspection, the gripper and the lift's lower landing.
   deck(batch, walk, frame, INCLINE_X1 - 0.3, LIFT_X - 3, DECK_Z0, DECK_Z1, LEVEL_1, {
-    tag, rails: { z0: true }, walk: { x0: INCLINE_X1 - 0.3, x1: LIFT_X - 3, z0: WALK_Z0, z1: WALK_Z1 },
+    tag, rails: { z0: true }, walk: { x0: INCLINE_X1 - 0.5, x1: LIFT_X - 2.75, z0: WALK_Z0 - 0.4, z1: WALK_Z1 + 0.15 },
   });
+  // Steel threshold lip bridging the small visual seam to the freight lift on Levels 1 & 2.
+  batch.box("hazard", 0.24, 0.04, WALK_Z1 - WALK_Z0 + 0.5, LIFT_X - 2.9, LEVEL_1 - 0.015, (WALK_Z0 + WALK_Z1) / 2);
+  batch.box("hazard", 0.24, 0.04, WALK_Z1 - WALK_Z0 + 0.5, LIFT_X - 2.9, LEVEL_2 - 0.015, (WALK_Z0 + WALK_Z1) / 2);
   railing(batch, [INCLINE_X1 + 4.2, LEVEL_1, DECK_Z1], [LIFT_X - 3, LEVEL_1, DECK_Z1]);
   // The landing the upper stair starts from.
   deck(batch, walk, frame, INCLINE_X1 + 0.4, INCLINE_X1 + 4.2, DECK_Z1, DECK_Z1 + 2.1, LEVEL_1, {
-    tag, rails: { x0: true, z1: true }, walk: { x0: INCLINE_X1 + 0.6, x1: INCLINE_X1 + 4.2, z0: WALK_Z1 - 0.3, z1: DECK_Z1 + 1.9 },
+    tag, rails: { x0: true, z1: true }, walk: { x0: INCLINE_X1 + 0.35, x1: INCLINE_X1 + 4.5, z0: WALK_Z1 - 0.8, z1: DECK_Z1 + 1.98 },
   });
   stairs(batch, walk, frame, INCLINE_X1 + 4.2, LIFT_X - 4, DECK_Z1 + 0.15, DECK_Z1 + 1.95, LEVEL_1, LEVEL_2, tag);
 
   // Level 2: the bench hall, with an overlook at its far end.
   deck(batch, walk, frame, INCLINE_X1 - 5, LIFT_X - 3, DECK_Z0, DECK_Z1, LEVEL_2, {
-    tag, rails: { x0: true, z0: true }, walk: { x0: INCLINE_X1 - 4.7, x1: BENCH_X - 3.2, z0: DECK_Z0 + 0.3, z1: WALK_Z1 },
+    tag, rails: { x0: true, z0: true }, walk: { x0: INCLINE_X1 - 4.8, x1: BENCH_X - 3.0, z0: DECK_Z0 + 0.2, z1: WALK_Z1 + 0.15 },
   });
-  walk.deck(frame, BENCH_X - 3.4, LIFT_X - 3, WALK_Z0, WALK_Z1, LEVEL_2, tag);
+  walk.deck(frame, BENCH_X - 3.6, LIFT_X - 2.75, WALK_Z0 - 0.4, WALK_Z1 + 0.15, LEVEL_2, tag);
   railing(batch, [INCLINE_X1 - 5, LEVEL_2, DECK_Z1], [LIFT_X - 4, LEVEL_2, DECK_Z1]);
   deck(batch, walk, frame, LIFT_X - 4, LIFT_X - 3, DECK_Z1, DECK_Z1 + 2.1, LEVEL_2, {
-    tag, rails: { x1: true, z1: true }, walk: { x0: LIFT_X - 4.2, x1: LIFT_X - 3, z0: WALK_Z1 - 0.3, z1: DECK_Z1 + 1.9 },
+    tag, rails: { x1: true, z1: true }, walk: { x0: LIFT_X - 4.4, x1: LIFT_X - 2.75, z0: WALK_Z1 - 0.8, z1: DECK_Z1 + 1.98 },
   });
 
   // Girders: two trusses under level 0 for the whole length, columns up through the levels.

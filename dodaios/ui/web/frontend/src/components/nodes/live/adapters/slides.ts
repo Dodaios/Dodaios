@@ -23,8 +23,10 @@
 import type { Deck, Slide } from "../../editors/slides/deckModel";
 import { diffDecks, elementBefore, elementChange, type SlideChange } from "../../editors/slides/deckDiff";
 import type { SlideElement } from "../../editors/slides/elementModel";
+import { editedSpan } from "../../editors/docs/liveBlocks";
 import { prefersReducedMotion } from "../playback";
 import type { RevealAdapter, RevealInput, RevealStep } from "../reveal";
+import { canWriteText, skeletonReveal, textWriting } from "../writing";
 
 /** A motion function of this adapter as the player's per-unit hook (it also runs with reduced motion). */
 function reveal(motion: (elements: Element[], instant: boolean) => void): (el: Element) => void {
@@ -54,28 +56,6 @@ function writeIn(elements: Element[], instant: boolean): void {
     const length = (el.textContent ?? "").length;
     const duration = Math.min(700, 180 + length * 9);
     el.animate([{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], { duration, easing: "steps(" + Math.max(6, Math.min(40, Math.round(length / 2))) + ", end)", fill: "backwards" });
-  }
-}
-
-/** A picture shows a quiet skeleton that clears as the picture resolves. */
-function skeletonThenPicture(elements: Element[], instant: boolean): void {
-  if (instant) return;
-  for (const el of elements) {
-    if (!(el instanceof HTMLElement)) continue;
-    const doc = el.ownerDocument;
-    const cover = doc.createElement("div");
-    cover.setAttribute("aria-hidden", "true");
-    cover.style.cssText =
-      "position:absolute;inset:0;pointer-events:none;border-radius:inherit;background:hsl(var(--presence-skeleton, 0 0% 50% / .08));";
-    el.appendChild(cover);
-    const done = () => cover.remove();
-    if (!canAnimate(cover)) {
-      window.setTimeout(done, 400);
-      continue;
-    }
-    const sheen = cover.animate([{ opacity: 1 }, { opacity: 1, offset: 0.55 }, { opacity: 0 }], { duration: 640, easing: "ease-out", fill: "forwards" });
-    sheen.onfinish = done;
-    sheen.oncancel = done;
   }
 }
 
@@ -163,14 +143,26 @@ function stageSteps(change: SlideChange, shadow: ShadowRoot): RevealStep[] {
     const key = field.getAttribute("data-field") ?? "";
     const now = valueAt(slide, key);
     if (typeof now !== "string" || now.trim() === "") continue;
-    if (before !== null && !layoutChanged && !differs(valueAt(before, key), now)) continue;
-    steps.push({ target: { element: field }, onReveal: reveal(writeIn), solo: true });
+    const prevValue = before !== null && !layoutChanged ? valueAt(before, key) : undefined;
+    if (before !== null && !layoutChanged && !differs(prevValue, now)) continue;
+    if (canWriteText()) {
+      const motion =
+        typeof prevValue === "string" && prevValue.trim() !== ""
+          ? (() => {
+              const span = editedSpan(prevValue, now);
+              return textWriting(field, { from: span.from, to: span.to, removed: span.removed });
+            })()
+          : textWriting(field, { from: 0 });
+      steps.push({ target: { element: field }, motion, solo: true });
+    } else {
+      steps.push({ target: { element: field }, onReveal: reveal(writeIn), solo: true });
+    }
   }
 
   const media = (["chart", "table", "image"] as const).some((k) => differs(before?.[k], slide[k]));
   if (media) {
     const picture = shadow.querySelector(".sl-pic, .sl-plot, .sl-table");
-    if (picture) steps.push({ target: { element: picture }, onReveal: reveal(skeletonThenPicture), solo: true });
+    if (picture) steps.push({ target: { element: picture }, motion: skeletonReveal(picture), solo: true });
   }
 
   (slide.elements ?? []).forEach((element, index) => {
@@ -179,7 +171,17 @@ function stageSteps(change: SlideChange, shadow: ShadowRoot): RevealStep[] {
     const box = shadow.querySelector(`[data-el="${index}"]`);
     if (!box) return;
     if (how === "added") {
-      steps.push({ target: { element: box }, onReveal: element.type === "image" ? reveal(skeletonThenPicture) : element.type === "text" ? reveal(writeIn) : undefined, solo: true });
+      if (element.type === "image") {
+        steps.push({ target: { element: box }, motion: skeletonReveal(box), solo: true });
+      } else if (element.type === "text") {
+        steps.push(
+          canWriteText()
+            ? { target: { element: box }, motion: textWriting(box, { from: 0 }), solo: true }
+            : { target: { element: box }, onReveal: reveal(writeIn), solo: true },
+        );
+      } else {
+        steps.push({ target: { element: box }, solo: true });
+      }
     } else {
       steps.push({
         target: { element: box },

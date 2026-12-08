@@ -65,6 +65,22 @@ describe("the numeric keypad", () => {
   });
 });
 
+describe("keys a mouse or keyboard utility sends", () => {
+  it("counts Ctrl+= typed with no key position", () => {
+    expect(appZoomIntentFor(key({ key: "=", code: "", ctrlKey: true }), PC)).toBe("in");
+    expect(appZoomIntentFor(key({ key: "-", code: "", ctrlKey: true }), PC)).toBe("out");
+    expect(appZoomIntentFor(key({ key: "=", code: "", metaKey: true }), MAC)).toBe("in");
+  });
+
+  it("zooms with a device's own zoom buttons, on any chord setting", () => {
+    expect(appZoomIntentFor(key({ key: "ZoomIn", code: "" }), PC)).toBe("in");
+    expect(appZoomIntentFor(key({ key: "ZoomOut", code: "" }), MAC)).toBe("out");
+    const none = { in: "", out: "", reset: "" };
+    expect(appZoomIntentFor(key({ key: "ZoomIn", code: "" }), none)).toBe("in");
+    expect(appZoomIntentFor(key({ key: "ZoomIn", code: "", ctrlKey: true }), PC)).toBeNull();
+  });
+});
+
 describe("the platform modifier", () => {
   it("is Command on a Mac and Ctrl elsewhere", () => {
     expect(appZoomIntentFor(key({ key: "=", code: "Equal", metaKey: true }), MAC)).toBe("in");
@@ -112,6 +128,9 @@ describe("levels", () => {
     expect(nextAppZoom(3, "in")).toBe(3);
     expect(nextAppZoom(0.5, "out")).toBe(0.5);
     expect(nextAppZoom(1.75, "reset")).toBe(1);
+    // A reset goes back to where this screen starts, not to a fixed 100 %.
+    expect(nextAppZoom(1.75, "reset", 1.25)).toBe(1.25);
+    expect(nextAppZoom(1, "reset", 1.25)).toBe(1.25);
   });
 
   it("snaps a stray stored value", () => {

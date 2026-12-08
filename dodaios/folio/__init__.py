@@ -10,6 +10,15 @@ goes is the person's choice per project (docs/folio.md):
 2. runs start by themselves and end at a pull request nobody merged;
 3. runs end on the default branch.
 
+It learns from its own work by counting (:mod:`.record`): a run the coding
+agent declined is a result of its own, a source of proposals that keeps being
+turned down is rested, Folio sets itself measurable goals (:mod:`.goals`) and
+starts next the kind of work it knows least about (:mod:`.choice`).
+
+Each project has a charter (:mod:`.charter`): who it is for, what it stands for
+and its hard limits, drafted from the project's own files and in force only
+once the person confirmed it.
+
 Everything it knows lives in ``folio.db`` (:mod:`.store`).
 """
 

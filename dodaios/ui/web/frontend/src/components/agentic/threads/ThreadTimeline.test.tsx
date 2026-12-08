@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { NoticeItem, ToolBlock, TurnBlock, TurnItem, TurnStatus } from "@/components/agentchat/reduce";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useSideFileStore } from "@/store/sideFile";
-import { pictureUrls, projectPath, ThreadTimeline } from "./ThreadTimeline";
+import { pictureUrls, ThreadTimeline } from "./ThreadTimeline";
 
 const tool = (id: string, command: string, over: Partial<ToolBlock> = {}): ToolBlock => ({
   kind: "tool", callId: id, name: "Bash", input: { command }, output: "ok", isError: false,
@@ -308,15 +308,6 @@ describe("a file beside the thread", () => {
     fireEvent.click(step!);
     fireEvent.click(screen.getByTestId("thread-diff-open"));
     expect(useSideFileStore.getState().nonce).toBe(2);
-  });
-});
-
-describe("projectPath", () => {
-  it("reads a file relative to the thread folder on every OS", () => {
-    expect(projectPath("C:\\Repo\\src\\a.ts", "c:\\repo")).toBe("src/a.ts");
-    expect(projectPath("/home/me/repo/src/a.ts", "/home/me/repo/")).toBe("src/a.ts");
-    expect(projectPath("src/a.ts", "/home/me/repo")).toBe("src/a.ts");
-    expect(projectPath("/etc/x/y/z/a.conf", "/home/me/repo")).toBe("…/y/z/a.conf");
   });
 });
 

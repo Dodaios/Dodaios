@@ -50,6 +50,8 @@ __all__ = [
     "HOLD_S",
     "LOOKUPS",
     "NOT_RUN",
+    "NO_SHELL",
+    "SHELL",
     "asks_kit",
     "build_server",
     "call_key",
@@ -73,11 +75,23 @@ _BRIEFED_TARGETS: Final[frozenset[str]] = frozenset({"coding_agent", "pane", "te
 
 #: The lead's folder tools that only read (``agent_chat.tools.READ_ONLY_TOOLS``).
 LOOKUPS: Final[frozenset[str]] = frozenset({"Read", "Ls", "Glob", "Grep"})
+#: The app's shell tool. A brief replay never runs it; it answers with :data:`NO_SHELL`.
+SHELL: Final = "run_shell"
+#: What a brief replay answers the shell with: nothing runs, and the lead is told how to
+#: read the repository instead. The lead's own turns reach for the shell often before
+#: they brief (2026-12-07: half of the recorded Claude Code turns started with it), and
+#: a replay that ended there measured nothing.
+NO_SHELL: Final = (
+    "Not run: the shell is not available in this replay of the request. "
+    "Read the repository with Read, Ls, Glob and Grep."
+)
 
 
 def served(name: str, arguments: Mapping[str, Any] | None) -> bool:
-    """Whether a replay may answer this call: one that only reads and sends nothing."""
-    return name in LOOKUPS or asks_kit(name, arguments)
+    """Whether a replay may answer this call: one that only reads and sends nothing,
+    or the shell, which a brief replay answers with :data:`NO_SHELL` and never runs.
+    """
+    return name in LOOKUPS or name == SHELL or asks_kit(name, arguments)
 
 
 def asks_kit(name: str, arguments: Mapping[str, Any] | None) -> bool:

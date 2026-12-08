@@ -65,11 +65,18 @@ function CallSlot() {
 }
 
 /**
- * Wraps the docked call card and the composer in one shared Dodaios-gold
- * ambient aura while a call is active, keeping both elements cleanly in-flow
- * beneath the conversation scroll area.
+ * Wraps the docked call card and the composer cleanly in-flow beneath the
+ * conversation scroll area.
  */
-function CallDock({ children, className }: { children: ReactNode; className?: string }) {
+function CallDock({
+  children,
+  className,
+  hasComposer = false,
+}: {
+  children: ReactNode;
+  className?: string;
+  hasComposer?: boolean;
+}) {
   const voiceState = useEventStore((s) => s.voiceState) ?? "idle";
   const pending = useHomeStore((s) => s.callPending);
   const ringing = useHomeStore((s) => s.ringing !== null);
@@ -81,8 +88,8 @@ function CallDock({ children, className }: { children: ReactNode; className?: st
       className={className}
       data-call-active={active ? "true" : undefined}
       data-call-state={active ? state : undefined}
+      data-has-composer={hasComposer ? "true" : undefined}
     >
-      <div className="call-dock-aura" aria-hidden />
       <div className="selection-text-only relative z-10">{children}</div>
     </div>
   );
@@ -344,14 +351,14 @@ function ChatStageContent() {
   // as a wrong page that loaded slowly (2026-11-13).
   if (!hasContent && isJarvis) {
     return (
-      <div className="relative flex min-h-0 flex-1 flex-col items-center" data-testid="chat-stage" data-empty="true" data-opening={opening ? "true" : undefined}>
+      <div className="relative flex min-h-0 flex-1 flex-col items-center overflow-x-clip" data-testid="chat-stage" data-empty="true" data-opening={opening ? "true" : undefined}>
         {!opening && <BinaryCursorField />}
         <div className="relative flex w-full flex-1 flex-col items-center justify-center px-6 pb-8">
           {!opening && <Suspense fallback={<Greeting />}><FirstConversation fallback={<Greeting suggestions />} /></Suspense>}
         </div>
         {/* The composer's ground paints no selection (index.css,
             .selection-text-only): WebKit filled it grey around the box. */}
-        <CallDock className="call-dock selection-text-only relative w-full max-w-[720px] px-6 pb-5 pt-2">
+        <CallDock hasComposer className="call-dock selection-text-only relative w-full max-w-[720px] px-6 pb-5 pt-2">
           <CallSlot />
           {/* The digits make way while the pointer is on the composer. */}
           <div data-binary-field-off className="selection-text-only">
@@ -374,7 +381,7 @@ function ChatStageContent() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center" data-testid="chat-stage" data-empty="false">
+    <div className="flex min-h-0 flex-1 flex-col items-center overflow-x-clip" data-testid="chat-stage" data-empty="false">
       <ScrollArea ref={setRoot} className="min-h-0 w-full flex-1">
         {/* "Select all" outside a text field selects this conversation (lib/selectAllScope). */}
         <div
@@ -409,7 +416,7 @@ function ChatStageContent() {
       {/* A selection reaching the composer left a grey band across the
           ground under it in WebKit; this box only lays out, so it paints no
           selection (index.css, .selection-text-only). */}
-      <CallDock className="call-dock selection-text-only relative w-full max-w-[720px] px-6 pb-5 pt-2">
+      <CallDock hasComposer className="call-dock selection-text-only relative w-full max-w-[720px] px-6 pb-5 pt-2">
         {!atEnd && <ScrollToEndButton onClick={jumpToEnd} testId="chat-scroll-end" />}
         {isJarvis && <CallSlot />}
         <AgentComposer />

@@ -415,23 +415,14 @@ REALTIME_MODELS: dict[str, list[ModelInfo]] = {
             ("gpt-realtime-mini", "GPT Realtime Mini"),
         ]
     ),
-    # gemini-live — verified 2026-07-10 against ai.google.dev/gemini-api/docs/models
-    # (the Live API model list). ``gemini-3.1-flash-live-preview`` is the current
-    # flagship (matches ``_MODEL`` in ``dodaios/plugins/realtime/gemini_live.py``);
-    # ``gemini-2.5-flash-native-audio-preview-12-2025`` is the current 2.5-series
-    # native-audio sibling still listed on that page. The older
-    # ``gemini-2.0-flash-live-preview`` family is marked for shutdown — omitted.
+    # gemini-live — verified 2026-12-02 against ai.google.dev/gemini-api/docs/models.
+    # Curated to the two flagship Live models only: Gemini 4 Live (adapter default,
+    # matches ``_MODEL`` in ``gemini_live.py``) and Gemini 3.8 Live as fallback.
+    # Legacy 3.1/2.5/2.0 previews and translation-only variants are omitted.
     "gemini-live": _curated(
         [
-            ("gemini-3.1-flash-live-preview", "Gemini 3.1 Flash Live (default)"),
-            (
-                "gemini-2.5-flash-native-audio-latest",
-                "Gemini 2.5 Flash Native Audio (latest alias)",
-            ),
-            (
-                "gemini-2.5-flash-native-audio-preview-12-2025",
-                "Gemini 2.5 Flash Native Audio",
-            ),
+            ("gemini-4-live", "Gemini 4 Live (default)"),
+            ("gemini-3.8-live", "Gemini 3.8 Live"),
         ]
     ),
     # Vertex publishes its OWN Live model ids — the AI Studio ids above 404

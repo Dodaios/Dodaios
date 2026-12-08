@@ -101,7 +101,7 @@ _JOB_TEXT_RE = re.compile(r"job_id:\s*(job_[0-9a-f]+)")
 
 #: What ``options`` of a ``coding_agent`` hand-off may carry (``create``'s own arguments).
 _CODING_AGENT_OPTIONS: Final[tuple[str, ...]] = (
-    "cli", "model", "effort", "count", "agents", "folder", "project", "project_id",
+    "cli", "model", "effort", "speed", "count", "agents", "folder", "project", "project_id",
     "workspace", "workspace_id", "mode", "name", "image_refs",
 )
 
@@ -197,6 +197,13 @@ def _first_text(*values: Any) -> str:
     return ""
 
 
+def _handoff_state(kind: str, data: dict[str, Any] | None) -> str:
+    """Without runtime evidence a coding-agent handoff only acknowledges delivery."""
+    initial = "queued" if kind == "coding_agent" else "running"
+    state = str((data or {}).get("state") or initial)
+    return state if state in jobs.STATES else initial
+
+
 def _reason_of(data: Any) -> str:
     """Why a hand-off did not go through, read from its result.
 
@@ -215,6 +222,8 @@ def _reason_of(data: Any) -> str:
         if isinstance(delivery, dict):
             said = _first_text(delivery.get("reason"), delivery.get("error"))
             if said:
+                if delivery.get("turn_status") == "failed":
+                    return f"The turn failed after delivery: {said}"
                 return f"Delivery {delivery.get('status') or 'failed'}: {said}"
     status = _first_text(data.get("status"), data.get("state"))
     return f"The hand-off ended as {status!r} without a reason." if status else ""
@@ -241,9 +250,10 @@ class DelegateTool:
         "needs_clarification: ask first. Not for answers you can give yourself or status "
         "reads (work_board, society_status). "
         + AGENT_BRIEF_RULE
-        + " options by target: coding_agent: cli, model, effort, count, folder/project/"
-        "workspace, mode grid only when a terminal, pane or grid was asked for; pane: "
-        "workspace_id, request_id, while_busy; team_thread: cwd, seats, mode, title; "
+        + " options by target: coding_agent: cli, model, effort, speed (e.g. Fast, separate "
+        "from model), count, folder/project/workspace, mode grid only when a terminal, pane "
+        "or grid was asked for; pane: workspace_id, request_id, while_busy; "
+        "team_thread: cwd, seats, mode, title; "
         "mission: action; routine: agent, title, schedule, announce_on_success, services "
         "(every service or site a run needs an account for; 'blocked' means set up but "
         "cannot run until its readiness blockers are fixed); agent: refs."
@@ -261,13 +271,15 @@ class DelegateTool:
             "task": {
                 "type": "string",
                 "description": (
-                    "The brief: outcome and why, facts it cannot see, the person's limits. Goal, not steps."
+                    "The brief: outcome and why, facts it cannot see, the person's limits. "
+                    "Goal, not steps."
                 ),
             },
             "context": {
                 "type": "string",
                 "description": (
-                    "What it cannot see: errors verbatim, repro, starting files, decisions, approaches ruled out. No secrets."
+                    "What it cannot see: errors verbatim, repro, starting files, decisions, "
+                    "approaches ruled out. No secrets."
                 ),
             },
             "completion_criteria": {
@@ -281,7 +293,8 @@ class DelegateTool:
                 "type": "string",
                 "enum": ["none", "until_done"],
                 "description": (
-                    "none (default): return the job_id now. until_done: also wait up to wait_timeout_s."
+                    "none (default): return the job_id now. until_done: also wait up to "
+                    "wait_timeout_s."
                 ),
             },
             "wait_timeout_s": {
@@ -348,8 +361,14 @@ class DelegateTool:
 
         result = await self._once(dispatch_args, ctx, dispatch)
         output = result.output if isinstance(result.output, dict) else {}
-        if wait == "until_done" and isinstance(output.get("job_id"), str):
+        if result.success and wait == "until_done" and isinstance(output.get("job_id"), str):
             output = await self._wait(output, timeout)
+            if kind == "coding_agent" and output.get("state") == "failed":
+                output.pop("next_step", None)
+                return ToolResult(
+                    success=False, output=output, artifacts=result.artifacts,
+                    error=_first_text(output.get("error"), output.get("summary")) or "Turn failed.",
+                )
             return ToolResult(
                 success=result.success, output=output, artifacts=result.artifacts
             )
@@ -619,9 +638,7 @@ class DelegateTool:
             )
         if not job_id:
             job_id = self._ledger_fallback(kind, target, summary_task, ctx, under)
-        state = str((data or {}).get("state") or "running")
-        if state not in jobs.STATES:
-            state = "running"
+        state = _handoff_state(kind, data)
         readiness = _readiness_of(data) if kind == "routine" else None
         if kind == "routine" and job_id:
             # Scheduling is finished either way; whether a run can work is said beside it.
@@ -656,7 +673,8 @@ class DelegateTool:
     ) -> str | None:
         """A job row for a hand-off whose implementation wrote none."""
         state = (
-            "running" if kind in ("mission", "team_thread", "agent", "coding_agent")
+            "queued" if kind == "coding_agent"
+            else "running" if kind in ("mission", "team_thread", "agent")
             else "blocked"
         )
         job_id = jobs.start(
@@ -756,6 +774,10 @@ def _answer(
         # Scheduled, but a run cannot work yet: the cards to open come before any "done".
         output["readiness"] = readiness
         output["next_step"] = str(readiness.get("instruction") or "")
+    elif success and job_id and state == "queued" and target.partition(":")[0] == "coding_agent":
+        output["next_step"] = (
+            "Delivery accepted. Check job_status for runner activity or a startup failure."
+        )
     elif success and job_id:
         output["next_step"] = (
             "Handed over, not done. Check job_status or await_jobs before you say it is finished."

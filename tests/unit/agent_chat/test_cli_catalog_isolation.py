@@ -235,7 +235,10 @@ def test_retired_hidden_and_no_effort_models(monkeypatch):
     assert rows == [{"id": "new", "label": "new", "efforts": [], "note": ""}]
 
 
-async def test_unlisted_codex_model_is_passed_through_to_codex(monkeypatch, tmp_path):
+@pytest.mark.parametrize("surface", ["agent", "society"])
+async def test_a_coding_thread_checks_its_live_account_catalog_before_planning(
+    monkeypatch, tmp_path, surface
+):
     monkeypatch.setattr(rc, "read_codex_models", lambda **kwargs: [{"id": "supported"}])
     seen = {}
 
@@ -250,15 +253,19 @@ async def test_unlisted_codex_model_is_passed_through_to_codex(monkeypatch, tmp_
             session_id="test",
             cwd=str(tmp_path),
             provider="openai-codex",
+            surface=surface,
             model="unsupported",
             effort="high",
             permission_mode="plan",
         )
     )
     result = await rc._run_cli_once(handle, "hello", "codex-cli", "existing-conversation")
-    # The turn is planned with the picked model; Codex itself judges it.
-    assert seen["model"] == "unsupported"
-    assert result.error == "planned"
+    if surface == "agent":
+        assert not seen
+        assert "does not offer 'unsupported'" in result.error
+    else:
+        assert seen["model"] == "unsupported"
+        assert result.error == "planned"
 
 
 @pytest.mark.parametrize("family", ["agy", "opencode"])

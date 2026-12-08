@@ -168,7 +168,9 @@ The server has no microphone. The browser voice bridge is how you talk to it:
 your browser captures the audio, streams it to `/ws/audio` over the WebSocket,
 and the realtime voice connection you set up under API Keys > Live calls
 answers. Without one the call does not start, and the page says what is
-missing.
+missing. Gemini Live on a personal Google subscription does not work on a
+server: that mode runs the call in Google's own client on the computer with
+the microphone, so pick the API key mode here.
 
 Open the UI, switch the front page to voice mode, press **Start**, allow the
 microphone when the browser asks, and talk. **Stop** ends the call. The browser

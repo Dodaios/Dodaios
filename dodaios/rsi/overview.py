@@ -37,7 +37,8 @@ from dodaios.rsi.night import (
     Night,
     calls_tonight,
 )
-from dodaios.self_change import Surface
+from dodaios.self_change import LOCKABLE, SelfChangeRegistry, Surface
+from dodaios.self_change.registry import LockSnapshot
 from dodaios.self_change.store import Change
 
 __all__ = ["build", "daily_use", "last_round"]
@@ -265,7 +266,12 @@ def _tracks(night: Night, changes: list[Change], chat_db: Path | None) -> dict[s
     return credit.track(notes, chat.parent / lead_turns.DB_NAME, chat)
 
 
-def _change(night: Night, change: Change, track: dict[str, Any] | None = None) -> dict[str, Any]:
+def _change(
+    night: Night,
+    change: Change,
+    track: dict[str, Any] | None = None,
+    locks: LockSnapshot | None = None,
+) -> dict[str, Any]:
     store = params.installed()
     index = store.index if store is not None else params.INDEX
     param = index.get(change.target) if change.surface is Surface.PARAMETER else None
@@ -291,10 +297,43 @@ def _change(night: Night, change: Change, track: dict[str, Any] | None = None) -
         "last_check": checks[-1] if checks else None,
         # A note's track in the person's requests: observed, never a measurement.
         "track": track,
+        # The person's lock (docs/self-improvement.md, "Locks"): offered only where it is kept.
+        "lockable": change.surface in LOCKABLE,
+        "locked": locks is not None and locks.set_by_person(change.surface, change.target),
     }
     if change.surface is Surface.CODING_POLICY:
         row.update(_policy(change, stored))
     return row
+
+
+def _locks(registry: SelfChangeRegistry, snapshot: LockSnapshot) -> list[dict[str, Any]]:
+    """Every lock the person set, also one whose change was undone or whose target is gone.
+
+    The page words each from the facts here: a parameter by its name and the catalog's
+    sentence, a coding policy by its cell. ``exists`` is False for a lock that rests
+    (the parameter was removed by an update, or the cell has no policy now).
+    """
+    store = params.installed()
+    index = store.index if store is not None else params.INDEX
+    out: list[dict[str, Any]] = []
+    for row in registry.locks():
+        surface, key = Surface(row["surface"]), row["target"]
+        entry: dict[str, Any] = {
+            **row,
+            "exists": registry.knows_target(surface, key),
+            "title": key,
+            "doc": "",
+            "policy": None,
+        }
+        if surface is Surface.PARAMETER:
+            param = index.get(key)
+            entry["doc"] = param.doc if param is not None else ""
+            entry["title"] = entry["doc"] or key
+        else:
+            domain, model, harness = ([*key.split("|", 2), "", ""])[:3]
+            entry["policy"] = {"cell": key, "domain": domain, "model": model, "harness": harness}
+        out.append(entry)
+    return out
 
 
 def _policies(changes: list[Change]) -> tuple[set[str], list[Change]]:
@@ -385,11 +424,15 @@ def build(
     hidden, trials = _policies(learned)
     stack = [change for change in reversed(learned) if change.id not in hidden]
     tracks = _tracks(night, stack, chat_db)
+    locks = registry.lock_snapshot()
     return {
         "status": {
             "app": dodaios.__version__,
             "paused": night.paused(),
             "readonly": night.bench.readonly,
+            #: False while the record of the person's locks cannot be read: the assistant
+            #: then changes nothing that could be locked (fail safe).
+            "locks_readable": locks.readable,
             "last_night_ms": last,
             "next_night_ms": last + int(night.pause_s() * 1000) if last else 0,
             "decides_on": [s.value for s in night.sources],
@@ -416,8 +459,11 @@ def build(
         },
         "domains": _domains(night),
         "series": night.bench.series(split=Split.SEALED.value, limit=_SERIES),
-        "stack": [_change(night, change, tracks.get(change.id)) for change in stack],
-        "candidates": [_change(night, change) for change in [*registry.candidates(), *trials]],
+        "stack": [_change(night, change, tracks.get(change.id), locks) for change in stack],
+        "candidates": [
+            _change(night, change, None, locks) for change in [*registry.candidates(), *trials]
+        ],
+        "locks": _locks(registry, locks),
         "nights": nights,
         "resting": resting,
         "daily_use": daily_use(chat_db),

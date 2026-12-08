@@ -184,6 +184,31 @@ describe("saveOrDownload", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(clickSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("reports a failed backend save to a strict caller instead of downloading", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 500 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { clickSpy } = stubBrowserDownload();
+
+    await expect(
+      saveOrDownload({ filename: "note.md", text: "hi", native: true, strict: true }),
+    ).rejects.toThrow("HTTP 500");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(clickSpy).not.toHaveBeenCalled();
+  });
+
+  it("still takes the browser download for a strict caller outside the desktop app", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { clickSpy } = stubBrowserDownload();
+
+    const saved = await saveOrDownload({ filename: "note.md", text: "hi", native: false, strict: true });
+
+    expect(saved).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("robustPaste", () => {

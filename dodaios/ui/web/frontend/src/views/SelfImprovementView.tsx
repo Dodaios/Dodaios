@@ -1,8 +1,9 @@
 /**
  * Self-improvement: is the assistant getting better, what did it change in
  * itself, what proved each change, what did the last learning rounds do (the
- * code and the API call a round a "night"; the page never does) — and the two
- * controls the person has: stop (or resume), and take one change back.
+ * code and the API call a round a "night"; the page never does) — and the three
+ * controls the person has: stop (or resume), take one change back, and lock one
+ * so the assistant leaves it alone.
  *
  * A measuring instrument, not a celebration: one headline number per measured
  * area with the scores and the range behind it, a curve with a table of the
@@ -19,7 +20,12 @@ import { Loader2 } from "lucide-react";
 import { fill, useLocaleChunk, useT } from "@/i18n";
 import { useRunLocale } from "@/components/runs/format";
 import { cn } from "@/lib/utils";
-import { useSelfImprovement, useSelfImprovementPause, useSelfImprovementUndo } from "@/hooks/useSelfImprovement";
+import {
+  useSelfImprovement,
+  useSelfImprovementLock,
+  useSelfImprovementPause,
+  useSelfImprovementUndo,
+} from "@/hooks/useSelfImprovement";
 import {
   NOTE_SURFACE,
   SelfImprovementApiError,
@@ -39,6 +45,7 @@ import { relativeTime } from "./selfBuild/shared";
 import { AdvantageCurve } from "./selfImprovement/AdvantageCurve";
 import { ChangeDetail } from "./selfImprovement/ChangeDetail";
 import { DailyUseSection } from "./selfImprovement/DailyUse";
+import { LockButton, LockMark, LockedRow, type LockHandle } from "./selfImprovement/LockControl";
 import { NightsSection } from "./selfImprovement/Nights";
 import { claimWords, isPolicy, policyProof, policySentence } from "./selfImprovement/policy";
 import { PolicyLines } from "./selfImprovement/PolicyLines";
@@ -91,7 +98,8 @@ export function isEmpty(data: SelfImprovementOverview): boolean {
     data.domains.every((d) => d.tasks_total === 0 && !d.measured) &&
     data.stack.length === 0 &&
     data.candidates.length === 0 &&
-    data.resting.length === 0
+    data.resting.length === 0 &&
+    (data.locks?.length ?? 0) === 0
   );
 }
 
@@ -108,6 +116,7 @@ export function SelfImprovementView() {
   const query = useSelfImprovement();
   const pause = useSelfImprovementPause();
   const undo = useSelfImprovementUndo();
+  const lockRequest = useSelfImprovementLock();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -124,6 +133,24 @@ export function SelfImprovementView() {
       onError: (err) => setError(fill(t("self_improvement.error.action"), { detail: err.message })),
     });
   };
+  const setLock = (surface: string, target: string, lock: boolean) => {
+    setError(null);
+    lockRequest.mutate(
+      { surface, target, lock },
+      { onError: (err) => setError(fill(t("self_improvement.error.action"), { detail: err.message })) },
+    );
+  };
+  /** The lock control of a change; none for what cannot be locked (a note it wrote for itself). */
+  const lockOf = (change: LearnedChange, name: string): LockHandle | undefined =>
+    // While the record of locks cannot be read nothing can be locked: no control is offered.
+    change.lockable && data?.status.locks_readable !== false
+      ? {
+          locked: Boolean(change.locked),
+          busy: lockRequest.isPending,
+          name,
+          onToggle: () => setLock(change.surface, change.target, !change.locked),
+        }
+      : undefined;
   const setPaused = (paused: boolean) => {
     setError(null);
     pause.mutate(paused, {
@@ -185,6 +212,16 @@ export function SelfImprovementView() {
               </p>
             )}
 
+            {data.status.locks_readable === false && (
+              <p
+                role="alert"
+                data-testid="si-locks-unreadable"
+                className="mt-4 rounded-md border border-border px-3 py-2 text-sm text-muted-foreground"
+              >
+                {t("self_improvement.locks.unreadable")}
+              </p>
+            )}
+
             {isEmpty(data) ? (
               <>
                 <EmptyCard />
@@ -222,6 +259,7 @@ export function SelfImprovementView() {
                             onSelect={() => setSelectedId(change.id === selectedId ? null : change.id)}
                             busy={busyId === change.id}
                             onUndo={() => takeBack(change)}
+                            lock={lockOf(change, changeName(t, change))}
                           />
                         ))}
                       </ul>
@@ -230,6 +268,25 @@ export function SelfImprovementView() {
                     <p className="px-1 text-sm text-muted-foreground" data-testid="si-stack-none">{t("self_improvement.stack.none")}</p>
                   )}
                 </Section>
+
+                {(data.locks?.length ?? 0) > 0 && (
+                  <Section id="si-locks" title={t("self_improvement.locks.title")} count={data.locks?.length}>
+                    <p className="mb-2.5 px-1 text-sm leading-relaxed text-muted-foreground" data-testid="si-locks-effect">
+                      {t("self_improvement.locks.effect")}
+                    </p>
+                    <ul className={LIST}>
+                      {data.locks?.map((entry) => (
+                        <LockedRow
+                          key={`${entry.surface}:${entry.target}`}
+                          lock={entry}
+                          busy={lockRequest.isPending}
+                          locale={locale}
+                          onUnlock={() => setLock(entry.surface, entry.target, false)}
+                        />
+                      ))}
+                    </ul>
+                  </Section>
+                )}
 
                 <NightsSection nights={data.nights} locale={locale} />
 
@@ -275,6 +332,7 @@ export function SelfImprovementView() {
             locale={locale}
             busy={busyId === selected.id}
             onUndo={inStack ? () => takeBack(selected) : undefined}
+            lock={lockOf(selected, changeName(t, selected))}
             onClose={() => setSelectedId(null)}
           />
         </DetailSheet>
@@ -492,6 +550,12 @@ function Figure({
 // ------------------------------------------------------------------ rows
 
 /** A how-to note the assistant wrote for itself, rather than a tuned value. */
+/** What a change is called in plain words (a setting's title, or the sentence of a coding policy). */
+function changeName(t: (key: string) => string, change: LearnedChange): string {
+  if (isPolicy(change)) return policySentence(t, change);
+  return lineSentence(t, change.target, change.after) || paramTitle(t, change.target, change.doc);
+}
+
 function isNote(change: LearnedChange): boolean {
   return change.surface === NOTE_SURFACE;
 }
@@ -517,6 +581,7 @@ function ChangeRow({
   onSelect,
   busy = false,
   onUndo,
+  lock,
   candidate = false,
 }: {
   change: LearnedChange;
@@ -525,6 +590,8 @@ function ChangeRow({
   onSelect: () => void;
   busy?: boolean;
   onUndo?: () => void;
+  /** The lock control; absent for what cannot be locked. */
+  lock?: LockHandle;
   candidate?: boolean;
 }) {
   const t = useT();
@@ -561,7 +628,12 @@ function ChangeRow({
   return (
     <Row
       testId="si-change-row"
-      data={{ "change-id": change.id, state: change.state, surface: change.surface }}
+      data={{
+        "change-id": change.id,
+        state: change.state,
+        surface: change.surface,
+        locked: change.locked ? "true" : undefined,
+      }}
       selected={selected}
       onClick={onSelect}
       title={
@@ -586,7 +658,10 @@ function ChangeRow({
         <>
           {note && <NoteWords text={change.text ?? ""} />}
           {policy && policy.policy.lines.length > 0 && <PolicyLines lines={policy.policy.lines} />}
-          <span className="block truncate">{standing.join(" · ")}</span>
+          <span className="block truncate">
+            {standing.join(" · ")}
+            {change.locked && <LockMark />}
+          </span>
           {proof && (
             <span
               className={cn("mt-0.5 block truncate tabular-nums", note ? "text-muted-foreground" : "text-foreground")}
@@ -599,20 +674,25 @@ function ChangeRow({
         </>
       }
       right={
-        onUndo ? (
-          <button
-            type="button"
-            data-testid="si-undo"
-            disabled={busy}
-            onClick={(event) => {
-              event.stopPropagation();
-              onUndo();
-            }}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-strong px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
-            {t("self_improvement.stack.take_back")}
-          </button>
+        onUndo || lock ? (
+          <>
+            {lock && <LockButton lock={lock} testId="si-lock" />}
+            {onUndo && (
+              <button
+                type="button"
+                data-testid="si-undo"
+                disabled={busy}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onUndo();
+                }}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-strong px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
+                {t("self_improvement.stack.take_back")}
+              </button>
+            )}
+          </>
         ) : undefined
       }
     />

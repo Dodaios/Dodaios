@@ -38,7 +38,7 @@ class CallSpeaker(_FakePlayer):
             self.accepted.set()
         if pcm != load_ringback()[0]:
             return
-        assert sample_rate == 8000
+        assert sample_rate == 48000
         if self.unavailable:
             raise OSError("no speaker")
         self.pulses += 1

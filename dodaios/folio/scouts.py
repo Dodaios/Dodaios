@@ -5,7 +5,9 @@ Three scouts, all plain Python over git and GitHub reads:
 * :func:`issues`: open issues that pass the code loop's triage (the person
   wrote them or labelled them for agents, clear scope, nobody works on them).
 * :func:`untested`: source files the person changed lately that no test names.
-* :func:`todos`: the file with the most open ``TODO`` / ``FIXME`` notes.
+* :func:`todos`: the file with the most open ``TODO`` / ``FIXME`` notes. Only a
+  comment counts (:func:`is_note`): the same words inside a string or a search
+  pattern are not notes, and a coding agent sent after them finds nothing to do.
 
 Each returns proposals that are not stored yet; the loop stores them, and a
 finding that was proposed before (``dedupe``) is never proposed again. The
@@ -17,6 +19,9 @@ fenced block, and only issues the triage lets through reach it at all.
 
 from __future__ import annotations
 
+import io
+import re
+import tokenize
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -42,6 +47,14 @@ MAX_UNTESTED: Final[int] = 2
 #: is read by the system's regex library, and the one on macOS does not know it.
 _TODO: Final[str] = "TODO|FIXME|XXX|HACK"
 MIN_TODOS: Final[int] = 3
+#: What opens a comment. ``*`` (a line inside a block comment) counts only at
+#: the start of a line, see :data:`_STAR`.
+_LEADERS: Final[tuple[str, ...]] = ("<!--", "//", "/*", "--", "#")
+_STAR: Final[re.Pattern[str]] = re.compile(r"\s*\*+(?!/)")
+_MARK: Final[re.Pattern[str]] = re.compile(rf"\b(?:{_TODO})\b")
+_QUOTED: Final[re.Pattern[str]] = re.compile(r"`[^`]*`")
+#: At most this many candidate files are counted exactly in one look.
+_VERIFY_FILES: Final[int] = 40
 
 
 def is_test(path: str) -> bool:
@@ -228,18 +241,100 @@ def test_setup(*, project: str, say: Say) -> Proposal:
 # ------------------------------------------------------------------ open notes
 
 
-def todos(folder: str | Path, *, project: str, say: Say) -> list[Proposal]:
+def comment_of(line: str) -> str | None:
+    """The comment on this line (the text after its leader), or ``None`` without one.
+
+    The line is read from the left, so a leader inside a quoted string or a
+    search pattern does not open a comment.
+    """
+    star = _STAR.match(line)
+    if star:
+        return line[star.end() :]
+    quote, at = "", 0
+    while at < len(line):
+        char = line[at]
+        if quote:
+            at += 2 if char == "\\" else 1
+            if char == quote:
+                quote = ""
+            continue
+        if char in "\"'`":
+            quote = char
+            at += 1
+            continue
+        leader = next((mark for mark in _LEADERS if line.startswith(mark, at)), "")
+        if leader:
+            return line[at + len(leader) :]
+        at += 1
+    return None
+
+
+def is_note(line: str) -> bool:
+    """Is there an open note in a comment on this line?
+
+    A note is one of the marker words after a comment leader (``#``, ``//``,
+    ``/*``, ``--``, ``<!--``, or ``*`` at the start of a line inside a block
+    comment). The same word inside a string or a pattern is not a note, and
+    neither is one a comment only quotes in backticks (``# such as `# TODO` ``).
+    """
+    comment = comment_of(line)
+    return comment is not None and bool(_MARK.search(_QUOTED.sub(" ", comment)))
+
+
+def _python_notes(text: str) -> int | None:
+    """The notes in the comments of Python source, or ``None`` when it does not parse.
+
+    Python's own tokenizer says what a comment is, so a marker word in a
+    docstring, a string or a pattern is never counted.
+    """
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, SyntaxError):  # not valid Python: the line reading stands
+        return None
+    return sum(1 for token in tokens if token.type == tokenize.COMMENT and is_note(token.string))
+
+
+def _exact_notes(root: Path, path: str, by_line: int) -> int:
+    """``by_line`` notes were read line by line in ``path``; count a Python file exactly."""
+    if not path.endswith(".py"):
+        return by_line
+    try:
+        text = (root / path).read_text(encoding="utf-8", errors="replace")
+    except OSError:  # the file is gone from the checkout: it holds no note
+        return 0
+    exact = _python_notes(text)
+    return by_line if exact is None else exact
+
+
+def most_notes(folder: str | Path) -> tuple[str, int]:
+    """The tracked source file with the most open notes and their number; ``("", 0)`` for none.
+
+    Only comments count (:func:`is_note`). The candidates are read line by
+    line from one ``git grep``; a Python file is then counted exactly before
+    it can win, so the words in its docstrings and strings drop out.
+    """
     listing = gitcmd.git(["grep", "-n", "-I", "-w", "-E", _TODO], folder)
     if not listing.ok:
-        return []
-    counted: Counter[str] = Counter()
+        return "", 0
+    by_line: Counter[str] = Counter()
     for line in listing.out.splitlines()[:20_000]:
-        path = line.split(":", 1)[0]
-        if path.endswith(_SOURCE) and not is_test(path):
-            counted[path] += 1
-    if not counted:
-        return []
-    path, count = counted.most_common(1)[0]
+        path, _, rest = line.partition(":")
+        text = rest.partition(":")[2]
+        if path.endswith(_SOURCE) and not is_test(path) and is_note(text):
+            by_line[path] += 1
+    best, most = "", 0
+    for looked, (path, count) in enumerate(by_line.most_common()):
+        # The exact count only drops lines (text in strings): nothing further down can win.
+        if count <= most or looked >= _VERIFY_FILES:
+            break
+        exact = _exact_notes(Path(folder), path, count)
+        if exact > most:
+            best, most = path, exact
+    return best, most
+
+
+def todos(folder: str | Path, *, project: str, say: Say) -> list[Proposal]:
+    path, count = most_notes(folder)
     if count < MIN_TODOS:
         return []
     return [

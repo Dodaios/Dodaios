@@ -179,8 +179,8 @@ def put_reply_language(body: ReplyLanguageBody, request: Request) -> dict[str, o
     if body.persist:
         try:
             from dodaios.core import config_writer
-
-            config_writer.set_reply_language(lang)
+            from dodaios.core.config import resolve_config_path
+            config_writer.set_reply_language(lang, path=resolve_config_path())
             persisted = True
         except Exception as exc:  # noqa: BLE001
             log.warning("reply-language persist failed (live switch still applied): %s", exc)
@@ -266,20 +266,6 @@ async def get_voice_mode(request: Request) -> dict[str, object]:
     from dodaios.realtime.factory import realtime_browser_audio
 
     cfg = getattr(request.app.state, "config", None) or getattr(request.app.state, "cfg", None)
-    # Cross-family (AP-22): resolved via the SAME ordering the realtime
-    # session factory uses, so this never disagrees with what a call would
-    # actually build. External-login adapters may need a bounded CLI status
-    # probe; keep that subprocess off the event loop so a settings poll cannot
-    # punch a hole in live audio playback.
-    prov = await asyncio.to_thread(_realtime_available_provider, cfg)
-    realtime_available = prov is not None
-    realtime_availability_pending = False
-    requires_webrtc_offer = await asyncio.to_thread(_realtime_requires_webrtc_offer, cfg)
-    # Capability, not a provider id (AP-21): the surface must not call a start
-    # attempt dead while the backend is still inside a budget it declared.
-    handshake_budget_s = await asyncio.to_thread(_realtime_handshake_budget_s, cfg)
-    # Without a pin the answer follows the first credential-ready provider,
-    # which reads credentials — off the loop like the lookups above.
     desktop_renderer = None
     if request.query_params.get("surface") == "desktop":
         desktop_app = getattr(request.app.state, "desktop_app", None)
@@ -292,9 +278,20 @@ async def get_voice_mode(request: Request) -> dict[str, object]:
                     "Embedded audio renderer probe failed (%s); using provider default.",
                     type(exc).__name__,
                 )
-    browser_audio = await asyncio.to_thread(
-        realtime_browser_audio, cfg, desktop_renderer=desktop_renderer
+
+    def _probe_voice_mode() -> tuple[str | None, bool, float, bool]:
+        # Cross-family (AP-22): batch all synchronous probes into one worker-thread hop.
+        return (
+            _realtime_available_provider(cfg),
+            _realtime_requires_webrtc_offer(cfg),
+            _realtime_handshake_budget_s(cfg),
+            realtime_browser_audio(cfg, desktop_renderer=desktop_renderer),
+        )
+    prov, requires_webrtc_offer, handshake_budget_s, browser_audio = await asyncio.to_thread(
+        _probe_voice_mode
     )
+    realtime_available = prov is not None
+    realtime_availability_pending = False
     transport_offer_ready = (
         None if browser_audio else await _realtime_transport_offer_ready(requires_webrtc_offer)
     )
@@ -847,8 +844,8 @@ def _live_apply_wake_plan(request: Request, *, log_tag: str) -> bool:
     now (multilingual stt_match) and provision the model in the background,
     then re-apply so it upgrades to the fast vosk_kws path. Best-effort
     throughout; a headless/down pipeline just applies on the next voice start.
-    Shared by the stt-language and wake-language PUT routes (must be called
-    from a running event loop). Returns True when a live pipeline took the plan.
+    Shared by stt-language and wake-language PUT routes (thread-safe).
+    Returns True when a live pipeline took the plan.
     """
     applied_live = False
     try:
@@ -876,15 +873,15 @@ def _live_apply_wake_plan(request: Request, *, log_tag: str) -> bool:
 
         if not _wmf.vosk_model_present(wake_lang):
 
-            async def _provision_then_reapply() -> None:
+            def _provision_then_reapply() -> None:
                 try:
-                    landed = await asyncio.to_thread(_wmf.ensure_vosk_model, wake_lang)
+                    landed = _wmf.ensure_vosk_model(wake_lang)
                     if landed is not None:
                         _apply_plan(_resolve_plan())
                 except Exception as exc:  # noqa: BLE001 — background best-effort
                     log.debug("%s background provision skipped: %s", log_tag, exc)
 
-            asyncio.create_task(_provision_then_reapply())
+            threading.Thread(target=_provision_then_reapply, daemon=True).start()
     except Exception as exc:  # noqa: BLE001 — never fail the language save on a live hiccup
         log.warning("%s wake live-apply skipped: %s", log_tag, exc)
     return applied_live

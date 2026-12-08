@@ -1,22 +1,22 @@
 /**
- * The small pieces every part of the Folio page is built from: a section with
- * its title and count, a field label, the line an empty section shows, the
- * line a failed action shows beside its control, and a text link.
+ * The small pieces the Folio page is built from.
  *
- * All of them use the app's own tokens and type steps, so the page reads like
- * every other page of the app in both themes.
+ * The page is a list and a reading pane, so most of these are for the pane:
+ * a block with a plain heading and text at reading size, the line a failed
+ * action shows beside its control, and a text link. No piece draws a box
+ * around text; boxes are kept for code, fields and the diff.
  */
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-/** The count beside a section title or on a project tab. */
+/** A count beside a group label or a project tab. */
 export function Count({ n, strong = false, ...rest }: { n: number; strong?: boolean } & React.HTMLAttributes<HTMLSpanElement>) {
   return (
     <span
       {...rest}
       className={cn(
-        "inline-flex h-5 min-w-5 items-center justify-center rounded-md px-1.5 text-xs font-medium tabular-nums",
-        strong ? "bg-accent text-accent-foreground" : "bg-secondary text-muted-foreground",
+        "inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-xs font-medium tabular-nums",
+        strong ? "bg-accent text-accent-foreground" : "text-muted-foreground",
       )}
     >
       {n}
@@ -24,54 +24,43 @@ export function Count({ n, strong = false, ...rest }: { n: number; strong?: bool
   );
 }
 
-export function Section({
-  id,
-  testid,
+/**
+ * One part of the reading pane: a heading at title size and its content at
+ * reading size. `tone="warning"` marks the critic's objection with a rule on
+ * the left instead of a box.
+ */
+export function Block({
   title,
-  count = 0,
-  actions,
+  tone,
   children,
+  testid,
+  ...rest
 }: {
-  /** The id of the heading; the overview strip scrolls to it. */
-  id: string;
-  testid: string;
-  title: string;
-  count?: number;
-  actions?: ReactNode;
+  title?: ReactNode;
+  tone?: "warning";
   children: ReactNode;
-}) {
+  testid?: string;
+} & Omit<React.HTMLAttributes<HTMLElement>, "title">) {
   return (
-    <section data-testid={testid} aria-labelledby={id} className="flex scroll-mt-4 flex-col gap-3">
-      <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <h3 id={id} className="flex items-center gap-2 text-lg font-semibold text-foreground-strong">
+    <section
+      {...rest}
+      data-testid={testid}
+      className={cn("flex flex-col gap-1.5", tone === "warning" && "border-l-2 border-warning pl-4")}
+    >
+      {title && (
+        <h3 className={cn("text-title font-semibold", tone === "warning" ? "text-warning" : "text-foreground-strong")}>
           {title}
-          {count > 0 && <Count n={count} />}
         </h3>
-        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-      </div>
-      {children}
+      )}
+      <div className="text-reading text-foreground-secondary">{children}</div>
     </section>
-  );
-}
-
-/** The quiet name above a value: "Why", "Tests", "Journal". */
-export function Label({ children, className }: { children: ReactNode; className?: string }) {
-  return <p className={cn("text-sm font-medium text-muted-foreground", className)}>{children}</p>;
-}
-
-/** What a section says while it holds nothing. */
-export function Empty({ children, ...rest }: { children: ReactNode } & React.HTMLAttributes<HTMLParagraphElement>) {
-  return (
-    <p {...rest} className="rounded-lg border border-border px-4 py-3 text-base text-muted-foreground">
-      {children}
-    </p>
   );
 }
 
 /** A failed action, said beside its control. */
 export function ErrorLine({ children, className, ...rest }: { children: ReactNode } & React.HTMLAttributes<HTMLParagraphElement>) {
   return (
-    <p role="alert" {...rest} className={cn("text-sm text-destructive", className)}>
+    <p role="alert" {...rest} className={cn("text-body text-destructive", className)}>
       {children}
     </p>
   );
@@ -84,8 +73,8 @@ export function TextLink({ className, type = "button", ...rest }: ButtonHTMLAttr
       type={type}
       {...rest}
       className={cn(
-        "inline-flex items-center gap-1 rounded-sm text-sm font-medium text-accent underline-offset-4 hover:underline",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 [&>svg]:h-3.5 [&>svg]:w-3.5 [&>svg]:shrink-0",
+        "inline-flex items-center gap-1 rounded-sm text-body font-medium text-accent underline-offset-4 hover:underline",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 [&>svg]:h-4 [&>svg]:w-4 [&>svg]:shrink-0",
         className,
       )}
     />
@@ -94,7 +83,39 @@ export function TextLink({ className, type = "button", ...rest }: ButtonHTMLAttr
 
 /** The same look for a real link out of the app. */
 export const TEXT_LINK =
-  "inline-flex items-center gap-1 rounded-sm text-sm font-medium text-accent underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&>svg]:h-3.5 [&>svg]:w-3.5 [&>svg]:shrink-0";
+  "inline-flex items-center gap-1 rounded-sm text-body font-medium text-accent underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&>svg]:h-4 [&>svg]:w-4 [&>svg]:shrink-0";
 
-/** One object on the page: a proposal, a run, a form. */
-export const CARD = "rounded-lg border border-border bg-card";
+/** Code and orders: the one place a box is right. */
+export const CODE_BOX = "rounded-lg border border-border bg-card px-4 py-3 font-mono text-sm text-foreground-secondary";
+
+/** Facts joined into one quiet line: "Fix · small change · 3 hours ago". */
+export function joinFacts(parts: readonly (string | false | null | undefined)[]): string {
+  return parts.filter(Boolean).join(" · ");
+}
+
+/**
+ * The head of the reading pane: one quiet line of facts, the title at page
+ * size, and the item's actions right under it, so the decision is the first
+ * thing after the name.
+ */
+export function DetailHead({
+  facts,
+  title,
+  children,
+}: {
+  facts?: string;
+  title: ReactNode;
+  /** The actions, and anything said about them. */
+  children?: ReactNode;
+}) {
+  return (
+    <header className="flex flex-col gap-2">
+      {facts && <p className="text-meta text-muted-foreground">{facts}</p>}
+      <h2 className="text-page font-semibold text-foreground-strong">{title}</h2>
+      {children && <div className="mt-2 flex flex-col gap-2">{children}</div>}
+    </header>
+  );
+}
+
+/** The reading pane's column: a reading measure, generous space between parts. */
+export const PANE = "mx-auto flex w-full max-w-[880px] flex-col gap-8 px-8 py-6 [container-type:inline-size]";

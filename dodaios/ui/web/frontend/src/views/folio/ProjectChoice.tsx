@@ -19,8 +19,8 @@ import { Switch } from "@/components/ui/switch";
 import type { FolioActions } from "@/hooks/useFolio";
 import { folioApi, type FolioOverview, type FolioProject } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
-import { Blocked, ModePicker, hostLine } from "./ProjectHead";
-import { CARD, Empty, ErrorLine, Label, TextLink } from "./parts";
+import { Blocked, ModeSwitch, hostLine } from "./ProjectHead";
+import { ErrorLine, TextLink } from "./parts";
 
 function activityLine(t: (key: string) => string, project: FolioProject): string {
   const { commits_14d, threads_14d, opened_days_ago } = project.activity;
@@ -45,7 +45,7 @@ function ProjectRow({ project, actions }: { project: FolioProject; actions: Foli
     : t(project.active ? "folio.project.chosen_active" : "folio.project.chosen_quiet");
   return (
     <li
-      className="flex flex-wrap items-start gap-x-4 gap-y-3 px-5 py-4"
+      className="flex flex-wrap items-start gap-x-4 gap-y-3 py-4"
       data-testid="folio-choice-row"
       data-project={project.key}
       data-enabled={project.enabled ? "true" : "false"}
@@ -59,10 +59,10 @@ function ProjectRow({ project, actions }: { project: FolioProject; actions: Foli
         className="mt-0.5"
       />
       <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1.5">
-        <p className={cn("text-base font-medium", project.enabled ? "text-foreground-strong" : "text-foreground-secondary")}>
+        <p className={cn("text-title font-semibold", project.enabled ? "text-foreground-strong" : "text-foreground-secondary")}>
           {project.name}
         </p>
-        <p className="flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
+        <p className="flex flex-wrap items-baseline gap-x-2 text-body text-muted-foreground">
           <span>{hostLine(t, project)}</span>
           {project.folder && (
             <span className="min-w-0 truncate font-mono text-xs text-foreground-faint" title={project.folder}>
@@ -71,7 +71,7 @@ function ProjectRow({ project, actions }: { project: FolioProject; actions: Foli
           )}
         </p>
         <div
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-body text-muted-foreground"
           data-testid="folio-choice-reason"
           data-choice={project.choice}
         >
@@ -90,12 +90,7 @@ function ProjectRow({ project, actions }: { project: FolioProject; actions: Foli
         {project.blocked && <Blocked title={t("folio.blocked.title")} reason={project.blocked} />}
         {error && <ErrorLine>{error}</ErrorLine>}
       </div>
-      {project.enabled && (
-        <div className="flex flex-col gap-1.5">
-          <Label>{t("folio.project.mode")}</Label>
-          <ModePicker project={project} actions={actions} compact />
-        </div>
-      )}
+      {project.enabled && <ModeSwitch project={project} actions={actions} />}
     </li>
   );
 }
@@ -106,7 +101,7 @@ export function ReadingProjects() {
   return (
     <div
       role="status"
-      className={cn(CARD, "flex items-center gap-3 px-5 py-4 text-base text-muted-foreground")}
+      className="flex items-center gap-3 py-6 text-reading text-muted-foreground"
       data-testid="folio-reading"
     >
       <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 motion-safe:animate-spin" />
@@ -144,10 +139,10 @@ export function ProjectChoice({
       aria-labelledby="folio-choice-title"
     >
       <div>
-        <h2 id="folio-choice-title" className="text-lg font-semibold text-foreground-strong">
+        <h2 id="folio-choice-title" className="text-page font-semibold text-foreground-strong">
           {t(first ? "folio.first.title" : "folio.projects.title")}
         </h2>
-        <p className="mt-1 max-w-[90ch] text-base text-muted-foreground">
+        <p className="mt-1 max-w-[760px] text-reading text-muted-foreground">
           {t(first ? "folio.first.body" : "folio.projects.body")}
         </p>
       </div>
@@ -155,17 +150,19 @@ export function ProjectChoice({
       {reading ? (
         <ReadingProjects />
       ) : projects.length === 0 ? (
-        <Empty data-testid="folio-choice-empty">{t("folio.first.none")}</Empty>
+        <p className="text-reading text-muted-foreground" data-testid="folio-choice-empty">
+          {t("folio.first.none")}
+        </p>
       ) : (
-        <ul className={cn(CARD, "divide-y divide-border")}>
+        <ul className="max-w-[1080px] divide-y divide-border border-y border-border">
           {projects.map((project) => (
             <ProjectRow key={project.key} project={project} actions={actions} />
           ))}
         </ul>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="flex flex-wrap gap-x-3 text-sm text-muted-foreground" data-testid="folio-choice-count">
+      <div className="flex max-w-[1080px] flex-wrap items-center justify-between gap-3">
+        <p className="flex flex-wrap gap-x-3 text-body text-muted-foreground" data-testid="folio-choice-count">
           {!reading && <span>{fill(t("folio.first.count"), { n: on, total: projects.length })}</span>}
           {data.syncing && !reading && (
             <span role="status" data-testid="folio-refreshing">

@@ -1,12 +1,15 @@
-import { lazy, Suspense, type ReactNode } from "react";
-import { Search, type LucideIcon } from "lucide-react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { House, type LucideIcon } from "lucide-react";
 
-import { NodesIcon, CaptureIcon, ExtensionsIcon, FolioIcon, SpeechIcon } from "@/components/icons/sectionIcons";
+import { NodesIcon, CaptureIcon, ExtensionsIcon, FactoryIcon, FolioIcon, SpeechIcon } from "@/components/icons/sectionIcons";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useEventStore, type SectionId } from "@/store/events";
-import { useQuickSwitcher } from "@/store/quickSwitcher";
+import { useNavSidebarStore } from "@/store/navSidebar";
+import { IDE_SECTIONS } from "@/lib/ideSections";
+import { AssistantRow, openAssistantConversation } from "@/components/layout/AssistantRow";
+import { RAIL_BUTTON, RAIL_BUTTON_ON, RAIL_GLYPH } from "@/components/layout/railStyles";
 
 import { useRailNotices } from "./railNotices";
 
@@ -20,15 +23,40 @@ const SHORTCUTS: readonly { id: SectionId; labelKey: string; Icon: LucideIcon; a
   { id: "visualization", labelKey: "nav.visualization", Icon: NodesIcon, also: [] },
   // Folio: the work proposed and built in the person's coding projects waits there for a seal or a review.
   { id: "folio", labelKey: "nav.folio", Icon: FolioIcon, also: [] },
+  // Factory: the coding threads' orders as pieces on a walkable production line.
+  { id: "factory", labelKey: "nav.factory", Icon: FactoryIcon, also: [] },
   { id: "appshots", labelKey: "nav.appshots", Icon: CaptureIcon, also: [] },
 ];
 
-/** One round button of the rail: the shape every icon on it shares. */
-export const RAIL_BUTTON =
-  "relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors " +
-  "hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-export const RAIL_BUTTON_ON = "bg-secondary text-foreground-strong";
-export const RAIL_GLYPH = "h-[22px] w-[22px] shrink-0";
+/** The chats are the app's home: the assistant's conversation and the coding chats. */
+const isHome = (section: string) => section === "chats" || IDE_SECTIONS.includes(section);
+/** The home page that was on screen last, so the house leads back to it from any other page. */
+let lastHome: SectionId = "chats";
+
+/**
+ * Return to home with the sidebar list visible.
+ *
+ * - Always expands a collapsed or dragged-shut sidebar so the chats list is shown.
+ * - From any non-home page, returns to the last home section (`lastHome`).
+ * - From the assistant conversation (`chats`), switches to the coding chats (`agentic-ide`).
+ * - From a coding chat, opens the assistant conversation once the sidebar is already visible.
+ */
+export function goHome(): void {
+  const sidebar = useNavSidebarStore.getState();
+  const wasFolded = sidebar.collapsed || sidebar.narrow;
+  sidebar.expand();
+
+  const { activeSection, setActiveSection } = useEventStore.getState();
+  if (!isHome(activeSection)) {
+    setActiveSection(lastHome);
+    return;
+  }
+  if (activeSection === "chats") {
+    setActiveSection("agentic-ide");
+    return;
+  }
+  if (!wasFolded) openAssistantConversation();
+}
 
 function Divider() {
   return <span aria-hidden className="my-1.5 h-px w-6 shrink-0 bg-border" />;
@@ -58,40 +86,44 @@ function RailNotices() {
 }
 
 /**
- * The sidebar's rail of round icons, on every page. On top search and the
- * pages reached most; under them only what needs the person right now. Every
- * icon says its name on hover, so the rail needs no words of its own.
+ * The sidebar's rail of icons, on every page. On top the house, which leads
+ * to the chats, and the pages reached most; under them only what needs the
+ * person right now. Every icon says its name on hover, so the rail needs no
+ * words of its own. Search is in the head of the list beside it.
  *
  * The rail lists no artifacts and no running work (both did until 2026-11-13):
  * tiles that change by themselves and ask for nothing read as noise, and the
  * maintainer could not tell what the rail was showing. Artifacts have their
  * page one icon above.
  */
-export function NavRail({ searchOn }: {
-  /** The quick switcher is on, so search has a place on the rail. */
-  searchOn: boolean;
-}) {
+export function NavRail({ railed = false }: {
+  /** The list is folded away, so the assistant stands on the rail, under the house. */
+  railed?: boolean;
+} = {}) {
   const t = useT();
   const active = useEventStore((s) => s.activeSection);
   const setActive = useEventStore((s) => s.setActiveSection);
-  const searchLabel = t("quick_switch.sidebar_search");
+  const homeLabel = t("topbar.nav_home");
+  // With the assistant on the rail too, its own tile says that its chat is open.
+  const home = isHome(active) && !(railed && active === "chats");
+  useEffect(() => {
+    if (isHome(active)) lastHome = active;
+  }, [active]);
 
   return (
     // Fills the column, so the notices under the shortcuts can count the height left to them.
-    <div data-testid="nav-rail" className="flex min-h-0 flex-1 flex-col items-center gap-1.5 pb-3 pt-1">
+    <div data-testid="nav-rail" className="flex min-h-0 flex-1 flex-col items-center gap-2 pb-3">
       <nav aria-label={t("sidebar.sections")} data-testid="sidebar-shortcuts">
-        <ul className="m-0 flex list-none flex-col items-center gap-1.5 p-0">
-          {/* Search leads the rail: it reaches every page, pane and workspace. */}
-          {searchOn && (
-            <li key="search">
-              <Named name={searchLabel}>
-                <button type="button" data-testid="sidebar-search-row" aria-label={searchLabel}
-                  onClick={() => useQuickSwitcher.getState().show()} className={RAIL_BUTTON}>
-                  <Search aria-hidden strokeWidth={1.6} className={RAIL_GLYPH} />
-                </button>
-              </Named>
-            </li>
-          )}
+        <ul className="m-0 flex list-none flex-col items-center gap-2 p-0">
+          <li>
+            <Named name={homeLabel}>
+              <button type="button" data-testid="sidebar-home" aria-label={homeLabel} aria-current={home ? "true" : undefined}
+                onClick={goHome} className={cn(RAIL_BUTTON, home && RAIL_BUTTON_ON)}>
+                <House aria-hidden strokeWidth={1.75} className={RAIL_GLYPH} />
+              </button>
+            </Named>
+          </li>
+          {railed && <li><AssistantRow railed /></li>}
           {SHORTCUTS.map((item) => {
             const { id, labelKey, Icon, also } = item;
             const here = active === id || also.includes(active);
@@ -102,7 +134,7 @@ export function NavRail({ searchOn }: {
                   <button type="button" data-testid={`sidebar-shortcut-${id}`} data-tour={`nav-${item.id}`} onClick={() => setActive(id)}
                     aria-label={label} aria-current={here ? "page" : undefined}
                     className={cn(RAIL_BUTTON, here && RAIL_BUTTON_ON)}>
-                    <Icon aria-hidden strokeWidth={1.6} className={RAIL_GLYPH} />
+                    <Icon aria-hidden strokeWidth={1.75} className={RAIL_GLYPH} />
                   </button>
                 </Named>
               </li>

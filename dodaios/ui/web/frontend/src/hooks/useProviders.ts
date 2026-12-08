@@ -1530,23 +1530,19 @@ export async function switchSttProvider(
  * `restart_required = true`.
  */
 export async function switchRealtimeProvider(
-  providerId: string,
-  acceptExperimental = false,
-): Promise<PipelineSwitchResult> {
+  providerId: string, acceptExperimental = false, geminiAccess?: "subscription" | "api_key",
+): Promise<PipelineSwitchResult & { access_status?: string }> {
   const res = await fetch("/api/realtime/switch", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      provider: providerId,
-      persist: true,
-      accept_experimental: acceptExperimental,
+      provider: providerId, persist: true, accept_experimental: acceptExperimental,
+      ...(geminiAccess ? { gemini_access: geminiAccess } : {}),
     }),
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(body.detail ?? `HTTP ${res.status}`);
-  }
-  return body as PipelineSwitchResult;
+  if (!res.ok) throw new Error(body.detail?.code ?? body.detail ?? `HTTP ${res.status}`);
+  return body;
 }
 
 /**

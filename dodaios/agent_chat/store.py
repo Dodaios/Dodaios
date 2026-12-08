@@ -67,7 +67,9 @@ CREATE TABLE IF NOT EXISTS agent_chat_sessions (
     speed            TEXT NOT NULL DEFAULT '',
     started_by       TEXT NOT NULL DEFAULT '',
     build_mode       TEXT NOT NULL DEFAULT '',
-    cleared_seq      INTEGER NOT NULL DEFAULT 0
+    cleared_seq      INTEGER NOT NULL DEFAULT 0,
+    cloud_repo       TEXT NOT NULL DEFAULT '',
+    cloud_branch     TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS agent_chat_events (
     session_id  TEXT NOT NULL,
@@ -156,6 +158,24 @@ CREATE TABLE IF NOT EXISTS agent_chat_side_threads (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_chat_side_threads_parent
     ON agent_chat_side_threads(parent_session, status);
+-- Verified pull requests a coding thread opened (and their last known GitHub
+-- status), persisted so sidebar icons survive restarts, cache eviction, branch
+-- deletion and CLI transcript rotation. Only pull requests proven to belong
+-- to the thread are stored.
+CREATE TABLE IF NOT EXISTS agent_chat_thread_prs (
+    session_id  TEXT NOT NULL,
+    repo        TEXT NOT NULL,
+    number      INTEGER NOT NULL,
+    url         TEXT NOT NULL,
+    branch      TEXT NOT NULL DEFAULT '',
+    state       TEXT NOT NULL DEFAULT '',
+    title       TEXT NOT NULL DEFAULT '',
+    additions   INTEGER NOT NULL DEFAULT 0,
+    deletions   INTEGER NOT NULL DEFAULT 0,
+    status_json TEXT NOT NULL DEFAULT '{}',
+    updated_ms  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (session_id, repo, number)
+);
 """
 
 _VOICE_DEDUP_KEEP_MS: Final[int] = 30 * 24 * 3600 * 1000
@@ -247,6 +267,12 @@ class AgentChatSession:
     #: (``/clear`` in a coding thread); 0 = never cleared. The events before it
     #: stay stored and no reader gets them (``AgentChatStore.list_events``).
     cleared_seq: int = 0
+    #: GitHub repository slug (``owner/repo``) targeted when running in a
+    #: provider's cloud; empty = infer from the local folder's git remote.
+    cloud_repo: str = ""
+    #: Remote branch name targeted when running in a provider's cloud;
+    #: empty = infer from the repository's default / pushed branch.
+    cloud_branch: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -342,7 +368,8 @@ class AgentChatStore:
             # The sidebar's order key; an old row takes its newest message's
             # time, or its creation time when it has none.
             self._conn.execute(
-                "ALTER TABLE agent_chat_sessions ADD COLUMN last_message_ms INTEGER NOT NULL DEFAULT 0"
+                "ALTER TABLE agent_chat_sessions ADD COLUMN last_message_ms "
+                "INTEGER NOT NULL DEFAULT 0"
             )
             self._conn.execute(
                 "UPDATE agent_chat_sessions SET last_message_ms = COALESCE(("
@@ -378,6 +405,14 @@ class AgentChatStore:
             # every session from before the column.
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN cleared_seq INTEGER NOT NULL DEFAULT 0"
+            )
+        if "cloud_repo" not in have:
+            self._conn.execute(
+                "ALTER TABLE agent_chat_sessions ADD COLUMN cloud_repo TEXT NOT NULL DEFAULT ''"
+            )
+        if "cloud_branch" not in have:
+            self._conn.execute(
+                "ALTER TABLE agent_chat_sessions ADD COLUMN cloud_branch TEXT NOT NULL DEFAULT ''"
             )
 
     def close(self) -> None:
@@ -459,6 +494,8 @@ class AgentChatStore:
         computer_id: str = "",
         speed: str = "",
         build_mode: str = "",
+        cloud_repo: str = "",
+        cloud_branch: str = "",
     ) -> AgentChatSession:
         if surface not in SURFACES:
             raise ValueError(f"surface must be one of {SURFACES}, not {surface!r}")
@@ -472,7 +509,8 @@ class AgentChatStore:
                 "INSERT INTO agent_chat_sessions (session_id, title, provider, model, effort, "
                 "cwd, permission_mode, vendor_session, created_ms, updated_ms, message_count, "
                 "preview, surface, account_id, runtime, computer_id, last_message_ms, speed, "
-                "build_mode) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, '', ?, ?, ?, ?, ?, ?, ?)",
+                "build_mode, cloud_repo, cloud_branch) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     sid,
                     title,
@@ -491,6 +529,8 @@ class AgentChatStore:
                     speed,
                     # Only a session that starts in Plan has a mode to return to.
                     build_mode if mode in _PLAN_MODES else "",
+                    cloud_repo,
+                    cloud_branch,
                 ),
             )
             self._conn.commit()
@@ -641,7 +681,8 @@ class AgentChatStore:
                 "json_extract(e.payload, '$.text') AS text "
                 "FROM agent_chat_events e JOIN agent_chat_sessions s "
                 "ON s.session_id = e.session_id "
-                "WHERE s.surface = ? AND e.kind IN ('user_message', 'agent_message', 'assistant_text') "
+                "WHERE s.surface = ? AND e.kind IN "
+                "('user_message', 'agent_message', 'assistant_text') "
                 # A cleared conversation is found by what was said since.
                 "AND e.seq >= s.cleared_seq "
                 f"AND s.{_NOT_A_SIDE_THREAD} "
@@ -700,6 +741,8 @@ class AgentChatStore:
             "account_id",
             "runtime",
             "computer_id",
+            "cloud_repo",
+            "cloud_branch",
         }
         updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
         if not updates:
@@ -783,10 +826,10 @@ class AgentChatStore:
             self._conn.execute(
                 "UPDATE agent_chat_sessions SET vendor_session = ?, updated_ms = ? "
                 "WHERE session_id = ? AND provider = ? AND runtime = ? "
-                "AND cwd = ? AND computer_id = ?",
+                "AND cwd = ? AND computer_id = ? AND cloud_repo = ? AND cloud_branch = ?",
                 (
                     vendor, now_ms(), session.session_id, session.provider, session.runtime,
-                    session.cwd, session.computer_id,
+                    session.cwd, session.computer_id, session.cloud_repo, session.cloud_branch,
                 ),
             )
             self._conn.commit()
@@ -844,6 +887,7 @@ class AgentChatStore:
                 "agent_chat_parked_work",
                 "agent_chat_queued_messages",
                 "agent_chat_side_threads",
+                "agent_chat_thread_prs",
             ):
                 self._conn.execute(
                     f"DELETE FROM {table} WHERE session_id = ?",  # noqa: S608 - fixed names
@@ -999,6 +1043,9 @@ class AgentChatStore:
                     "preview = '', updated_ms = ?, "
                     "title = CASE WHEN ? THEN '' ELSE title END WHERE session_id = ?",
                     (seq, ts_ms, int(from_message), session_id),
+                )
+                self._conn.execute(
+                    "DELETE FROM agent_chat_thread_prs WHERE session_id = ?", (session_id,)
                 )
             else:
                 self._conn.execute(
@@ -1386,10 +1433,11 @@ class AgentChatStore:
         session_id: str,
         *,
         after_seq: int = 0,
+        through_seq: int | None = None,
         tail: int | None = None,
         include_cleared: bool = False,
     ) -> list[dict[str, Any]]:
-        """Events in order; ``tail`` keeps only the newest N (still oldest first).
+        """Events in order, optionally through a seq; ``tail`` keeps the newest N in that range.
 
         A conversation the person cleared starts at its ``conversation_cleared``
         event: that event comes first and nothing before it is returned, so
@@ -1400,27 +1448,32 @@ class AgentChatStore:
         """
         with self._lock:
             floor = int(after_seq)
+            ceiling = through_seq if through_seq is not None else 2**63 - 1
             if not include_cleared:
                 floor = max(floor, self._cleared_seq(session_id) - 1)
             if tail is not None:
                 rows = self._conn.execute(
                     "SELECT seq, ts_ms, kind, payload FROM ("
                     "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
-                    "WHERE session_id = ? AND seq > ? ORDER BY seq DESC LIMIT ?"
+                    "WHERE session_id = ? AND seq > ? AND seq <= ? ORDER BY seq DESC LIMIT ?"
                     ") ORDER BY seq ASC",
-                    (session_id, floor, max(0, int(tail))),
+                    (session_id, floor, ceiling, max(0, int(tail))),
                 ).fetchall()
             else:
                 rows = self._conn.execute(
                     "SELECT seq, ts_ms, kind, payload FROM agent_chat_events "
-                    "WHERE session_id = ? AND seq > ? ORDER BY seq ASC",
-                    (session_id, floor),
+                    "WHERE session_id = ? AND seq > ? AND seq <= ? ORDER BY seq ASC",
+                    (session_id, floor, ceiling),
                 ).fetchall()
+        return self._decode_event_rows(rows)
+
+    @staticmethod
+    def _decode_event_rows(rows: Sequence[Any]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for r in rows:
             try:
                 payload = json.loads(r["payload"])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError):  # corrupted payload degrades to empty dict
                 payload = {}
             out.append(
                 {
@@ -1465,6 +1518,47 @@ class AgentChatStore:
             for r in rows
         ]
 
+    def list_events_for_voice_history(
+        self,
+        session_id: str,
+        *,
+        after_seq: int = 0,
+        tail: int = 800,
+        tool_result_chars: int = 1024,
+    ) -> list[dict[str, Any]]:
+        """Bounded tail of events for voice-call context, truncating tool outputs in SQL.
+
+        Voice calls only keep the newest prose and a short summary of each tool
+        result (80-300 chars). Reading the lead's entire endless conversation
+        with multi-megabyte tool payloads added 1-10 s to every call start.
+        """
+        cap = max(64, int(tool_result_chars))
+        limit = max(0, int(tail))
+        with self._lock:
+            floor = max(int(after_seq), self._cleared_seq(session_id) - 1)
+            rows = self._conn.execute(
+                "SELECT seq, ts_ms, kind, payload FROM ("
+                "SELECT seq, ts_ms, kind, "
+                "CASE WHEN kind = 'tool_result' AND length(payload) > ? THEN json_object("
+                "'call_id', json_extract(payload, '$.call_id'), "
+                "'name', json_extract(payload, '$.name'), "
+                "'is_error', json_extract(payload, '$.is_error'), "
+                "'output', substr(CAST("
+                "COALESCE(json_extract(payload, '$.output'), '') AS TEXT), 1, ?)"
+                ") ELSE payload END AS payload "
+                "FROM agent_chat_events "
+                "WHERE session_id = ? AND seq > ? "
+                "AND kind IN ("
+                "'user_message', 'assistant_text', 'tool_call', 'tool_result', "
+                "'turn_started', 'turn_finished', 'agent_message', 'agent_message_status', 'notice'"
+                ") "
+                "ORDER BY seq DESC LIMIT ?"
+                ") ORDER BY seq ASC",
+                (cap, cap, session_id, floor, limit),
+            ).fetchall()
+        return self._decode_event_rows(rows)
+
+
     def last_seq(self, session_id: str) -> int:
         """The number of the newest event; 0 for a conversation without one.
 
@@ -1477,6 +1571,180 @@ class AgentChatStore:
                 (session_id,),
             ).fetchone()
         return int(row["seq"] or 0) if row else 0
+
+    # --------------------------------------------------------- verified PRs
+
+    def list_thread_prs(self, session_id: str) -> list[dict[str, Any]]:
+        """Verified pull requests persisted for ``session_id``, newest updated first."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT repo, number, url, branch, state, title, additions, deletions, "
+                "status_json, updated_ms "
+                "FROM agent_chat_thread_prs WHERE session_id = ? "
+                "ORDER BY updated_ms DESC, number DESC",
+                (session_id,),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            parsed: dict[str, Any] = {}
+            raw = row["status_json"]
+            if raw:
+                try:
+                    loaded = json.loads(raw)
+                    if isinstance(loaded, dict):
+                        parsed = loaded
+                except (TypeError, ValueError) as exc:
+                    log.debug(
+                        "agent_chat: corrupt status_json for %s #%s: %s",
+                        session_id,
+                        row["number"],
+                        exc,
+                    )
+            parsed.setdefault("repo", str(row["repo"]))
+            parsed.setdefault("number", int(row["number"]))
+            parsed.setdefault("url", str(row["url"]))
+            parsed.setdefault("branch", str(row["branch"] or ""))
+            parsed.setdefault("state", str(row["state"] or ""))
+            parsed.setdefault("title", str(row["title"] or ""))
+            parsed.setdefault("additions", int(row["additions"] or 0))
+            parsed.setdefault("deletions", int(row["deletions"] or 0))
+            parsed["owned"] = True
+            parsed["published"] = True
+            parsed["others"] = []
+            parsed["more"] = 0
+            out.append(parsed)
+        return out
+
+    @staticmethod
+    def _normalize_thread_pr(
+        item: Any,
+    ) -> tuple[str, int, str, str, str, str, int, int, str] | None:
+        """Validate one verified PR dict into its column tuple, or None if invalid."""
+        if not isinstance(item, dict) or not item.get("owned") or not item.get("published"):
+            return None
+        number = item.get("number")
+        state = str(item.get("state") or "")
+        repo = str(item.get("repo") or "").strip()
+        url = str(item.get("url") or "").strip()
+        valid_states = {"draft", "open", "queued", "merged", "closed"}
+        if (
+            not isinstance(number, int)
+            or isinstance(number, bool)
+            or number <= 0
+            or state not in valid_states
+            or not repo
+            or not url
+        ):
+            return None
+        branch = str(item.get("branch") or "")
+        title = str(item.get("title") or "")
+        additions = int(item.get("additions") or 0)
+        deletions = int(item.get("deletions") or 0)
+        flat = {
+            **item,
+            "repo": repo,
+            "number": number,
+            "url": url,
+            "branch": branch,
+            "state": state,
+            "title": title,
+            "additions": additions,
+            "deletions": deletions,
+            "owned": True,
+            "published": True,
+            "others": [],
+            "more": 0,
+        }
+        return (
+            repo,
+            number,
+            url,
+            branch,
+            state,
+            title,
+            additions,
+            deletions,
+            json.dumps(flat, ensure_ascii=False, sort_keys=True),
+        )
+
+    def save_thread_prs(self, session_id: str, items: Sequence[dict[str, Any]]) -> None:
+        """Persist verified pull request associations for ``session_id``.
+
+        Only verified pull request rows (owned, published, numbered, non-branch)
+        are stored. Existing rows are never removed on a partial or failing read,
+        and identical rows are skipped so idle polls never write to SQLite.
+        """
+        cleaned: list[tuple[str, int, str, str, str, str, int, int, str]] = []
+        seen: set[tuple[str, int]] = set()
+        for item in items:
+            row = self._normalize_thread_pr(item)
+            if row is None:
+                continue
+            key = (row[0].casefold(), row[1])
+            if key not in seen:
+                seen.add(key)
+                cleaned.append(row)
+        if not cleaned:
+            return
+        ts_ms = now_ms()
+        with self._lock:
+            existing_rows = self._conn.execute(
+                "SELECT repo, number, url, branch, state, title, additions, deletions "
+                "FROM agent_chat_thread_prs WHERE session_id = ?",
+                (session_id,),
+            ).fetchall()
+            existing = {
+                (str(r["repo"]).casefold(), int(r["number"])): (
+                    str(r["repo"]),
+                    str(r["url"]),
+                    str(r["branch"] or ""),
+                    str(r["state"] or ""),
+                    str(r["title"] or ""),
+                    int(r["additions"] or 0),
+                    int(r["deletions"] or 0),
+                )
+                for r in existing_rows
+            }
+            changed = False
+            for repo, number, url, branch, state, title, additions, deletions, blob in cleaned:
+                prev = existing.get((repo.casefold(), number))
+                if prev is not None and prev[1:] == (
+                    url,
+                    branch,
+                    state,
+                    title,
+                    additions,
+                    deletions,
+                ):
+                    continue
+                stored_repo = prev[0] if prev is not None else repo
+                self._conn.execute(
+                    "INSERT INTO agent_chat_thread_prs "
+                    "(session_id, repo, number, url, branch, state, title, additions, deletions, "
+                    "status_json, updated_ms) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(session_id, repo, number) DO UPDATE SET "
+                    "url = excluded.url, branch = excluded.branch, state = excluded.state, "
+                    "title = excluded.title, additions = excluded.additions, "
+                    "deletions = excluded.deletions, status_json = excluded.status_json, "
+                    "updated_ms = excluded.updated_ms",
+                    (
+                        session_id,
+                        stored_repo,
+                        number,
+                        url,
+                        branch,
+                        state,
+                        title,
+                        additions,
+                        deletions,
+                        blob,
+                        ts_ms,
+                    ),
+                )
+                changed = True
+            if changed:
+                self._conn.commit()
 
     def latest_turn_window(self, session_id: str) -> tuple[int, int]:
         """Where a reader of the newest turn starts: ``(floor_seq, turns_before)``.
@@ -1520,6 +1788,9 @@ class AgentChatStore:
 
     @staticmethod
     def _row_to_session(row: sqlite3.Row) -> AgentChatSession:
+        keys = set(row.keys())
+        s = lambda col: str(row[col] or "") if col in keys else ""  # noqa: E731
+        i = lambda col: int(row[col] or 0) if col in keys else 0  # noqa: E731
         return AgentChatSession(
             session_id=row["session_id"],
             title=row["title"],
@@ -1534,14 +1805,14 @@ class AgentChatStore:
             message_count=int(row["message_count"]),
             preview=row["preview"],
             surface=str(row["surface"] or DEFAULT_SURFACE),
-            account_id=str(row["account_id"] or "") if "account_id" in row.keys() else "",
-            runtime=str(row["runtime"] or "") if "runtime" in row.keys() else "",
-            computer_id=str(row["computer_id"] or "") if "computer_id" in row.keys() else "",
-            last_message_ms=(
-                int(row["last_message_ms"] or 0) if "last_message_ms" in row.keys() else 0
-            ),
-            speed=str(row["speed"] or "") if "speed" in row.keys() else "",
-            started_by=str(row["started_by"] or "") if "started_by" in row.keys() else "",
-            build_mode=str(row["build_mode"] or "") if "build_mode" in row.keys() else "",
-            cleared_seq=int(row["cleared_seq"] or 0) if "cleared_seq" in row.keys() else 0,
+            account_id=s("account_id"),
+            runtime=s("runtime"),
+            computer_id=s("computer_id"),
+            last_message_ms=i("last_message_ms"),
+            speed=s("speed"),
+            started_by=s("started_by"),
+            build_mode=s("build_mode"),
+            cleared_seq=i("cleared_seq"),
+            cloud_repo=s("cloud_repo"),
+            cloud_branch=s("cloud_branch"),
         )

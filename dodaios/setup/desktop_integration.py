@@ -200,7 +200,7 @@ def register_windows_installed_app(
     try:
         import winreg
 
-        from dodaios.ui.icon_utils import project_icon_path
+        from dodaios.desktop_shell.icon_utils import project_icon_path
 
         values = windows_uninstall_values(
             install_dir,
@@ -264,7 +264,7 @@ def _remove_shell_launcher(path: Path) -> str | None:
         # uninstall warning, and logging it here would report it twice.
         return str(exc)
     try:
-        from dodaios.ui.msix_redirection import remove_outside_container
+        from dodaios.desktop_shell.msix_redirection import remove_outside_container
 
         if not remove_outside_container(path):
             return "the launcher outside the app container could not be removed"
@@ -489,7 +489,7 @@ def ensure_desktop_integration(
     warnings: list[str] = []
     if plat == "windows":
         try:
-            from dodaios.ui.icon_utils import (
+            from dodaios.desktop_shell.icon_utils import (
                 ensure_desktop_shortcut,
                 ensure_start_menu_shortcut,
                 project_icon_path,
@@ -580,7 +580,7 @@ def ensure_desktop_integration(
                 skipped_reason="headless Linux session",
             )
         try:
-            from dodaios.ui.icon_utils import ensure_linux_desktop_entry
+            from dodaios.desktop_shell.icon_utils import ensure_linux_desktop_entry
 
             if ensure_linux_desktop_entry(applications_dir=linux_applications_dir):
                 artifacts.append("applications_menu_entry")

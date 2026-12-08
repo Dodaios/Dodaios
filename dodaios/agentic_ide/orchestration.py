@@ -24,16 +24,18 @@ from dodaios.core.protocols import CodingSessionGateway
 from dodaios.core.workspace_view import VIEW_CHAT, VIEW_GRID
 from dodaios.live.state import LiveLedger
 
+from . import pane_launch
 from .awareness import snapshot
 from .chat_threads import (
     ChatThreads,
     chat_provider,
     is_thread,
-    provider_for_model,
     session_of,
     spawn_mode,
 )
 from .creation_claims import UNCLAIMED, Claim, CreationClaims, agents_of, place_of
+from .pane_launch import coding_cli as _coding_cli
+from .pane_launch import default_cli as _default_cli
 from .session import (
     MAX_PANES_PER_REQUEST,
     AgentBusyError,
@@ -123,48 +125,9 @@ _KEY_GAP_S = 0.08
 # An apostrophe inside a name joins, it does not split: the workspace "VM`s"
 # is spoken "VMs" (live 2026-10-01), and "vm s" never matched "vms".
 _JOINERS = re.compile("['`\u00b4\u2018\u2019]")
-# Words around a spoken CLI name that never name the CLI ("Claude Code agent").
-_CLI_FILLER = frozenset(
-    {
-        "agent", "agents", "agenten", "terminal", "terminals", "session", "sessions",
-        "pane", "panes", "coding", "cli", "new",
-    }
-)  # fmt: skip
-
-
 def _words(text: str) -> list[str]:
     joined = _JOINERS.sub("", text.casefold())
     return [w for w in re.sub(r"[\W_]+", " ", joined).split() if w not in _FILLER]
-
-
-def _coding_cli(spoken: str) -> str | None:
-    """The coding CLI a spoken or typed name means, or ``None``.
-
-    Reads it the way the spoken spawn path does (``intent.canonical_agent``),
-    then forgives what a transcript wraps around the name or garbles after it:
-    "Claude Code agent" and "Claude Cotec" both mean a Claude Code pane.
-    """
-    from .intent import canonical_agent
-
-    words = [w for w in re.split(r"[\s_-]+", spoken.casefold()) if w]
-    kept = [w for w in words if w not in _CLI_FILLER] or words
-    for attempt in (" ".join(words), " ".join(kept), *kept[:1]):
-        found = canonical_agent(attempt) if attempt else None
-        if found and accepts_prompts(found):
-            return found
-    return None
-
-
-def _default_cli() -> str | None:
-    """The first installed coding CLI, for a request that names none."""
-    from dodaios.workspace import agents as workspace_agents
-
-    from .session import agent_argv
-
-    for info in workspace_agents.coding_agents():
-        if accepts_prompts(info.name) and agent_argv(info.name) is not None:
-            return info.name
-    return None
 
 
 def _score(reference: str, ids: Iterable[str], names: Iterable[str]) -> int:
@@ -258,29 +221,9 @@ def _assignment(args: dict) -> str:
     return json.dumps([str(args.get("prompt") or "").strip(), args.get("image_refs", [])])
 
 
-def _pane_picks(cli: str | None, entry: dict[str, Any], args: dict[str, Any]) -> dict[str, str]:
-    """The model and effort a new pane starts on, as this CLI spells them.
-
-    Read from the group's own entry, else from the request. Words the person
-    used ("Fable 5.2", "max") are folded onto what the CLI takes; a pick it
-    cannot take is left out, so the pane still opens, on its default.
-    """
-    model = str(entry.get("model") or args.get("model") or "").strip()
-    effort = str(entry.get("effort") or args.get("effort") or "").strip()
-    if not cli or not (model or effort):
-        return {}
-    from dodaios.workspace import launch_picks
-
-    row = chat_provider(cli)
-    if model and row is not None:
-        from dodaios.society.coding_threads import match_model
-
-        model = match_model(row, model)
-    picks = {
-        "model": launch_picks.normalize_model(cli, model),
-        "effort": launch_picks.normalize_effort(cli, effort),
-    }
-    return {key: value for key, value in picks.items() if value}
+def _deliveries_accepted(deliveries: list[dict[str, Any]]) -> bool:
+    """Every assignment was delivered and none has already failed at startup."""
+    return all(d.get("status") == "accepted" and d.get("success") is not False for d in deliveries)
 
 
 def _git_brief(folder: str) -> dict[str, Any] | None:
@@ -467,7 +410,7 @@ class WorkspaceOrchestrator:
         threads = await self._threads_in(args, graph)
         for thread in threads:
             counts[thread["state"]] = counts.get(thread["state"], 0) + 1
-            if thread["state"] == "needs_input":
+            if thread["state"] in {"needs_input", "needs_attention"}:
                 needs_you.append(f"{thread['name']} (chat thread)")
         return {
             "status": "ok",
@@ -477,7 +420,8 @@ class WorkspaceOrchestrator:
             **({"threads": threads} if threads else {}),
             **({"closed_workspaces": closed} if closed else {}),
             "note": (
-                "busy = in a turn; needs_input = showing a question; idle = its conversation "
+                "starting = waiting for runner output; busy = in a turn; "
+                "needs_input = showing a question; idle = its conversation "
                 "is waiting; empty = unused; needs_attention = stopped, failed or exited. "
                 "A finished turn says nothing about whether the work is correct. observe one "
                 "agent for what it wrote; git counts uncommitted files per workspace folder. "
@@ -847,72 +791,41 @@ class WorkspaceOrchestrator:
                 "status": "stale_target", "success": False,
                 "reason": "The explicit workspace/project IDs do not match. Nothing was created.",
             }
-        spoken_cli = str(args.get("cli") or "").strip()
-        cli = _coding_cli(spoken_cli) if spoken_cli else None
-        if spoken_cli and cli is None:
-            from dodaios.workspace import agents as workspace_agents
-
-            return {
-                "status": "needs_clarification",
-                "kind": "cli",
-                "reason": f"'{spoken_cli}' is not a coding CLI this app can open.",
-                "candidates": [
-                    a.name for a in workspace_agents.coding_agents() if accepts_prompts(a.name)
-                ],
-            }
-        try:
-            count = int(args.get("count") or 1)
-        except (TypeError, ValueError):  # a malformed count falls back to one terminal
-            count = 1
-        count = max(1, min(count, MAX_PANES_PER_REQUEST))
-        name = str(args.get("name") or "").strip()
+        owner = self.registry.get(workspace["id"])
+        computer = Registry.new_pane_computer(owner) if owner else ""
+        groups = await pane_launch.groups(
+            args, folder=workspace["folder"], inherit=True, remote=bool(computer),
+        )
+        if isinstance(groups, dict):
+            return groups
+        count = sum(n for _, n, _ in groups)
+        name = str(args.get("name") or "").strip() if count == 1 else ""
         created = []
         capped = False
         creation_error = ""
-        mixed = args.get("agents")
-        if isinstance(mixed, list) and mixed:
-            # "Five Claude Code and three Codex" in one call.
-            groups = self._groups(args)
-            if isinstance(groups, dict):
-                return groups
-            count = sum(n for _, n, _ in groups)
-        # A model or effort the person named: the pane starts on it.
-        picks = (
-            _pane_picks(cli or _default_cli(), args, args)
-            if args.get("model") or args.get("effort") else {}
-        )
         try:
-            if isinstance(mixed, list) and mixed:
-                created, capped = [], False
-                for group_cli, group_count, group_picks in groups:
-                    if group_picks:
-                        for _ in range(group_count):
-                            created.append(await self.registry.add_terminal(
-                                workspace_id=workspace["id"], agent=group_cli, **group_picks
-                            ))
-                        continue
+            if computer:
+                await pane_launch.check_remote_runners(
+                    computer, [cli for cli, _, _ in groups if cli],
+                    Registry._computer_label(computer),
+                )
+            for cli, group_count, picks in groups:
+                if picks or name:
+                    for _ in range(group_count):
+                        created.append(await self.registry.add_terminal(
+                            workspace_id=workspace["id"], agent=cli,
+                            name=name or None, model=picks.get("model"), effort=picks.get("effort"),
+                        ))
+                else:
                     made, cut = await self.registry.add_terminals(
-                        group_count, agent=group_cli, workspace_id=workspace["id"]
+                        group_count, agent=cli, workspace_id=workspace["id"]
                     )
                     created.extend(made)
                     capped = capped or cut
-            elif picks or (count == 1 and name):
-                for _ in range(count):
-                    created.append(await self.registry.add_terminal(
-                        workspace_id=workspace["id"],
-                        agent=cli or (_default_cli() if picks else None),
-                        **({"name": name} if name and count == 1 else {}),
-                        **picks,
-                    ))
-                capped = False
-            else:
-                created, capped = await self.registry.add_terminals(
-                    count, agent=cli, workspace_id=workspace["id"]
-                )
         except SessionError as exc:  # Return the refusal or partial creation receipt to the caller.
             if not created:
                 return {
-                    "status": "not_accepted",
+                    "status": "not_accepted", "success": False,
                     "reason": str(exc),
                     "project_id": project["id"],
                     "workspace_id": workspace["id"],
@@ -938,8 +851,7 @@ class WorkspaceOrchestrator:
             "project_id": project["id"],
             "workspace_id": workspace["id"],
             "agents": [
-                {"terminal_id": target["terminal_id"], "name": term.name, "cli": term.agent,
-                 "request_id": request_id}
+                pane_launch.receipt(term, target["terminal_id"], request_id)
                 for target, term, request_id in zip(targets, created, delivery_ids, strict=True)
             ],
             "requested": count,
@@ -984,9 +896,7 @@ class WorkspaceOrchestrator:
                     )
                 )
             )
-            result["success"] = not creation_error and all(
-                d.get("status") == "accepted" for d in result["deliveries"]
-            )
+            result["success"] = not creation_error and _deliveries_accepted(result["deliveries"])
         return result
 
     async def _create_threads(
@@ -1005,7 +915,14 @@ class WorkspaceOrchestrator:
         service = self.threads.service()
         if service is None:
             return "Chat threads are not available in this build; opened as terminal panes."
-        groups = self._thread_groups(args, service)
+        from dodaios.society.coding_threads import _ensure_project, _label_of
+
+        graph = await asyncio.to_thread(self.graph)
+        place = self._thread_place(args, graph)
+        if "folder" not in place:
+            return place
+        folder = place["folder"]
+        groups = await self._launch_thread_groups(args, service, place)
         if not isinstance(groups, list):
             return groups
         decision = args.get("_brief")
@@ -1018,22 +935,6 @@ class WorkspaceOrchestrator:
                 picks, efforts[str(row.id)] = self._effort_pick(decision, row, picks)
                 sized.append((row, count, picks))
             groups = sized
-        graph = await asyncio.to_thread(self.graph)
-        place = self._thread_place(args, graph)
-        if "folder" not in place:
-            return place
-        folder = place["folder"]
-        from dodaios.society.coding_threads import _ensure_project, _installed_clis, _label_of
-
-        installed = await _installed_clis()
-        missing = [_label_of(row.id) for row, *_ in groups if not installed.get(row.agent, True)]
-        if missing:
-            return {
-                "status": "not_accepted",
-                "reason": f"{', '.join(dict.fromkeys(missing))} is not installed on this "
-                          "computer. Nothing was created.",
-                **{k: place[k] for k in ("project_id", "workspace_id")},
-            }
         requested = sum(count for _, count, _ in groups)
         wanted = [
             (row, picks) for row, count, picks in groups for _ in range(count)
@@ -1178,16 +1079,77 @@ class WorkspaceOrchestrator:
             ]
             for request_id in delivery_ids:
                 self._mark_sent(request_id, _assignment(args))
-            result["success"] = not creation_error and all(
-                d.get("status") == "accepted" for d in result["deliveries"]
-            )
+            result["success"] = not creation_error and _deliveries_accepted(result["deliveries"])
         await self._show_threads([session_of(t["terminal_id"]) for t in created], origin)
         return result
 
-    def _thread_groups(
-        self, args: dict[str, Any], service: Any,
+    async def _launch_thread_groups(
+        self, args: dict[str, Any], service: Any, place: dict[str, str],
     ) -> list[tuple[Any, int, dict[str, str]]] | dict[str, Any] | str:
-        """``(chat provider, count, model and effort)`` per requested CLI.
+        """Check every group's selected CLI before allocating any worktree or thread."""
+        from dodaios.agent_chat.launch_models import check_launch_login, coding_runner, live_catalog
+        from dodaios.society.coding_threads import _installed_clis
+
+        installed = await _installed_clis()
+        folder = place["folder"]
+        needs_catalog = args.get("model") or args.get("speed") or any(
+            isinstance(entry, dict) and (entry.get("model") or entry.get("speed"))
+            for entry in args.get("agents") or []
+        )
+        live = await live_catalog(folder, installed) if needs_catalog else None
+        groups = await asyncio.to_thread(
+            self._thread_groups, args, service, installed, live, folder
+        )
+        if not isinstance(groups, list):
+            return groups
+        try:
+            for row in dict.fromkeys(row for row, *_ in groups):
+                if not installed.get(row.agent, False):
+                    raise ValueError(f"Could not confirm {row.label} is installed here.")
+                await asyncio.to_thread(coding_runner, row)
+                await asyncio.to_thread(check_launch_login, row)
+        except ValueError as exc:  # Return the runner setup error before allocating threads.
+            return {
+                "status": "not_accepted", "success": False, "reason": str(exc),
+                "project_id": place["project_id"], "workspace_id": place["workspace_id"],
+            }
+        return groups
+
+    def _thread_provider(
+        self, spoken: str, picks: dict[str, str], service: Any, installed: dict[str, bool] | None,
+        live: dict[str, list[dict[str, Any]]] | None, folder: str,
+    ) -> Any:
+        """The provider for a group and its canonical model and speed, or a refusal."""
+        cli = _coding_cli(spoken) if spoken else None
+        if spoken and cli is None:
+            from .pane_launch import unknown_cli
+
+            return unknown_cli(spoken)
+        row = chat_provider(cli) if cli else None
+        if not cli and not picks["model"]:
+            row = self.threads.default_provider(service, _default_cli())
+        if row is not None or (not cli and picks["model"]):
+            from dodaios.agent_chat.launch_models import LaunchModelError, resolve_chat_model
+
+            try:
+                row, picks["model"], picks["speed"] = resolve_chat_model(
+                    picks["model"], picks["speed"], row=row, installed=installed,
+                    cwd=folder, live=live,
+                )
+            except LaunchModelError as exc:  # Its receipt explains the refusal to the caller.
+                return exc.receipt()
+        if row is None:
+            return (
+                f"{spoken or 'The coding CLI'} runs only as a terminal pane; opened in "
+                "the grid instead of Chat."
+            )
+        return row
+
+    def _thread_groups(
+        self, args: dict[str, Any], service: Any, installed: dict[str, bool] | None = None,
+        live: dict[str, list[dict[str, Any]]] | None = None, folder: str = "",
+    ) -> list[tuple[Any, int, dict[str, str]]] | dict[str, Any] | str:
+        """``(chat provider, count, model, effort and speed)`` per requested CLI.
 
         A reply when a CLI name is not one, and a sentence when a CLI can only
         run as a terminal pane (one the person added has no chat mode).
@@ -1198,34 +1160,14 @@ class WorkspaceOrchestrator:
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
-            spoken = str(entry.get("cli") or "").strip()
+            spoken = str(entry.get("cli") or args.get("cli") or "").strip()
             picks = {
                 key: str(entry.get(key) or args.get(key) or "").strip()
-                for key in ("model", "effort")
+                for key in ("model", "effort", "speed")
             }
-            cli = _coding_cli(spoken) if spoken else None
-            if spoken and cli is None:
-                from dodaios.workspace import agents as workspace_agents
-
-                return {
-                    "status": "needs_clarification",
-                    "kind": "cli",
-                    "reason": f"'{spoken}' is not a coding CLI this app can open.",
-                    "candidates": [
-                        a.name for a in workspace_agents.coding_agents() if accepts_prompts(a.name)
-                    ],
-                }
-            row = (
-                chat_provider(cli) if cli
-                # "A Fable 5.2 agent": the model says which CLI is meant.
-                else (picks["model"] and provider_for_model(picks["model"]))
-                or self.threads.default_provider(service, _default_cli())
-            )
-            if row is None:
-                return (
-                    f"{spoken or 'The coding CLI'} runs only as a terminal pane; opened in "
-                    "the grid instead of Chat."
-                )
+            row = self._thread_provider(spoken, picks, service, installed, live, folder)
+            if isinstance(row, (str, dict)):
+                return row
             try:
                 count = int(entry.get("count") or 1)
             except (TypeError, ValueError):  # a malformed count falls back to one thread
@@ -1765,7 +1707,7 @@ class WorkspaceOrchestrator:
                     {"project": p["name"], "folder": p["path"]} for p in graph["projects"]
                 ],
             }
-        groups = self._groups(args)
+        groups = await pane_launch.groups(args, folder=folder)
         if isinstance(groups, dict):
             return groups
         requested = [
@@ -1808,8 +1750,7 @@ class WorkspaceOrchestrator:
             "workspace": session.name,
             "folder": session.folder,
             "agents": [
-                {"terminal_id": target["terminal_id"], "name": t.name, "cli": t.agent,
-                 "request_id": request_id}
+                pane_launch.receipt(t, target["terminal_id"], request_id)
                 for target, t, request_id in zip(
                     targets, session.terminals, delivery_ids, strict=True
                 )
@@ -1835,46 +1776,8 @@ class WorkspaceOrchestrator:
                 image_scope=args.get("_image_scope", ""),
                 brief=args.get("_brief"),
             )
-            result["success"] = all(d.get("status") == "accepted" for d in result["deliveries"])
+            result["success"] = _deliveries_accepted(result["deliveries"])
         return result
-
-    @staticmethod
-    def _groups(
-        args: dict[str, Any],
-    ) -> list[tuple[str | None, int, dict[str, str]]] | dict[str, Any]:
-        """``agents: [{cli, count}]`` (or one ``cli``/``count``) as (CLI, count, picks).
-
-        "Five Claude Code and three Codex" is one request; each group keeps the
-        CLI as spoken until ``_coding_cli`` names the pane's real CLI. The
-        picks are the model and effort the group's panes start on, when named.
-        """
-        raw = args.get("agents")
-        entries = raw if isinstance(raw, list) and raw else [args]
-        groups: list[tuple[str | None, int, dict[str, str]]] = []
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            spoken = str(entry.get("cli") or "").strip()
-            cli = _coding_cli(spoken) if spoken else _default_cli()
-            if cli is None:
-                from dodaios.workspace import agents as workspace_agents
-
-                return {
-                    "status": "needs_clarification",
-                    "kind": "cli",
-                    "reason": f"'{spoken}' is not a coding CLI this app can open.",
-                    "candidates": [
-                        a.name for a in workspace_agents.coding_agents() if accepts_prompts(a.name)
-                    ],
-                }
-            try:
-                count = int(entry.get("count") or 1)
-            except (TypeError, ValueError):  # a malformed count falls back to one terminal
-                count = 1
-            groups.append((
-                cli, max(1, min(count, MAX_PANES_PER_REQUEST)), _pane_picks(cli, entry, args),
-            ))
-        return groups or [(_default_cli(), 1, {})]
 
     async def _brief_recipients(self, args: dict[str, Any], action: str) -> list[Any]:
         """Who would receive this hand-off's brief, as far as it can be told now.
@@ -1917,7 +1820,10 @@ class WorkspaceOrchestrator:
         place = self._thread_place(args, graph)
         folder = str(place.get("folder") or "")
         service = self.threads.service()
-        groups = self._thread_groups(args, service) if service is not None else None
+        groups = (
+            await asyncio.to_thread(self._thread_groups, args, service, folder=folder)
+            if service else None
+        )
         if isinstance(groups, list) and groups:
             return [
                 Recipient(

@@ -62,8 +62,9 @@ _RECENT_PREFIX_DEPTH: Final[int] = 2
 
 
 def _language_key(language: str) -> str:
-    key = str(language or "").strip().lower()[:2]
-    return key if key in _SUPPORTED_LANGUAGES else _DEFAULT_LANGUAGE
+    from dodaios.i18n.locales import phrase_locale  # noqa: PLC0415
+
+    return phrase_locale(language)
 
 
 def _fold(text: str) -> str:

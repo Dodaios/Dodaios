@@ -199,7 +199,6 @@ BRIDGE_CSS: Final[str] = """
   border-radius:4px;cursor:text!important;transition:outline-color .12s}
 :root[data-node-mode="edit"] [data-at]:hover{outline-color:var(--ink-3)}
 :root[data-node-mode="edit"] [data-at]:focus{outline:2px solid var(--accent)}
-:root[data-node-mode="edit"] [data-at][data-src]:focus{white-space:pre-wrap}
 :root[data-node-mode="edit"] [data-at][data-as="toggle"]{cursor:pointer!important}
 :root[data-node-mode="edit"] [data-at].is-saving{opacity:.55}
 :root[data-node-mode="edit"] [data-at].is-failed{outline:2px solid var(--bad)!important}
@@ -456,6 +455,10 @@ function begin(el){
       if(hint.length<6)hint=sel.anchorNode.nodeValue.slice(Math.max(0,sel.anchorOffset-24),sel.anchorOffset);
       if(sel.rangeCount)was=topOf(sel.getRangeAt(0));
     }
+    // The source keeps its line breaks for as long as the field holds it, not only
+    // while it has the focus: the value is read when the focus has already left,
+    // and a field drawn without them hands back its text as one line (WebKit).
+    field.space=el.style.whiteSpace;el.style.whiteSpace="pre-wrap";
     el.textContent=field.before;
     var found=hint.replace(/^\s+|\s+$/g,"").length>=4?field.before.indexOf(hint):-1;
     var range=found>=0?caretAt(el,found):null,now=range?topOf(range):null;
@@ -465,7 +468,8 @@ function begin(el){
       try{window.scrollBy(0,now-was);}catch(e){}
     }
   }}
-function revert(f){f.el.innerHTML=f.html;}
+function revert(f){
+  f.el.innerHTML=f.html;if(typeof f.space==="string")f.el.style.whiteSpace=f.space;}
 function commit(){
   var f=field;if(!f)return;field=null;
   var value=typed(f.el);

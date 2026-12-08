@@ -22,10 +22,25 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from dodaios.self_change import SelfChangeError, SelfChangeRegistry
+from dodaios.self_change import OWNER, SelfChangeError, SelfChangeRegistry
 from dodaios.self_change import current as current_registry
 
 log = logging.getLogger(__name__)
+
+#: Who the registry hears when the call is not the person's own click.
+_ASSISTANT = "assistant"
+
+
+def request_actor(request: Request) -> str:
+    """The person at the window is the owner; the assistant's app action is not.
+
+    The assistant reaches these routes through the app-action catalog, in process and
+    without the window's cookie or header. A locked target is refused to it.
+    """
+    from .control_auth import person_at_window
+
+    return OWNER if person_at_window(request) else _ASSISTANT
+
 
 router = APIRouter(prefix="/api/self-change", tags=["self-change"])
 
@@ -59,7 +74,7 @@ async def list_changes(request: Request) -> dict[str, Any]:
 
 @router.post("/rollback-since")
 async def rollback_since(body: SinceBody, request: Request) -> dict[str, Any]:
-    done = await _run(_registry(request).rollback_since, body.since_ms)
+    done = await _run(_registry(request).rollback_since, body.since_ms, request_actor(request))
     return {"ok": True, "reverted": [c.public() for c in done]}
 
 
@@ -70,10 +85,11 @@ async def get_change(change_id: str, request: Request) -> dict[str, Any]:
 
 @router.post("/{change_id}/keep")
 async def keep(change_id: str, request: Request) -> dict[str, Any]:
-    return {"ok": True, "change": (await _run(_registry(request).promote, change_id)).public()}
+    kept = await _run(_registry(request).promote, change_id, request_actor(request))
+    return {"ok": True, "change": kept.public()}
 
 
 @router.post("/{change_id}/rollback")
 async def rollback(change_id: str, request: Request) -> dict[str, Any]:
-    done = await _run(_registry(request).rollback, change_id)
+    done = await _run(_registry(request).rollback, change_id, request_actor(request))
     return {"ok": True, "reverted": [c.public() for c in done]}

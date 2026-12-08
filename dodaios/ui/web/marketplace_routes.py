@@ -44,7 +44,7 @@ from pydantic import BaseModel, Field
 
 from dodaios.core.branding import HTTP_USER_AGENT
 from dodaios.core.events import MarketplaceItemInstalled
-from dodaios.core.http_guard import https_only_async
+from dodaios.core.http_guard import https_only_async, public_only_async
 from dodaios.core.process_utils import resolve_executable
 from dodaios.core.uploads import UploadRejected, stage_upload
 from dodaios.marketplace.auth import (
@@ -1339,7 +1339,7 @@ def _community_payload(
                 }
             )
 
-        from dodaios.ui.looks.install import installed_ids
+        from dodaios.looks.install import installed_ids
 
         installed_looks = installed_ids()
         for look in getattr(index, "looks", []):
@@ -1504,7 +1504,7 @@ async def _download_text(raw_url: str, *, transport: Any = None) -> tuple[str, b
         follow_redirects=True,
         timeout=httpx.Timeout(connect=5.0, read=20.0, write=20.0, pool=20.0),
         transport=transport,
-        **https_only_async(),
+        **(public_only_async(schemes=("https",)) if transport is None else https_only_async()),
     ) as client:
         try:
             async with client.stream("GET", raw_url) as resp:
@@ -1940,7 +1940,7 @@ async def _install_community_agent(entry: Any, request: Request) -> dict[str, An
 
 async def _install_community_look(entry: Any) -> dict[str, Any]:
     """Download, check and unpack a marketplace look (docs/looks.md)."""
-    from dodaios.ui.looks.install import (
+    from dodaios.looks.install import (
         MAX_ARCHIVE_BYTES,
         LookInstallError,
         download,
@@ -2099,7 +2099,7 @@ async def community_remove_by_name(item_id: str, request: Request) -> dict[str, 
         result = await community_uninstall(item_id)
         return {**result, "kind": "plugin", "id": item_id}
 
-    from dodaios.ui.looks.install import installed_ids, uninstall
+    from dodaios.looks.install import installed_ids, uninstall
 
     if item_id in installed_ids():
         await asyncio.to_thread(uninstall, item_id)

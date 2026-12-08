@@ -124,6 +124,61 @@ def mentions(events: list[dict[str, Any]], *, not_before: float = 0) -> list[Men
     return merged([*_from_calls(runs), *_from_answers(events, not_before)])
 
 
+def extract_evidence(
+    events: list[dict[str, Any]], *, not_before: float = 0
+) -> tuple[list[Mention], tuple[float, ...], tuple[_Found, ...]]:
+    """Mentions, opening-command timestamps, and single-PR call receipts from one record.
+
+    Keeping opening timestamps and single-PR call receipts lets a caller combine
+    several records of the same session (the CLI transcript, the thread's own
+    log, and sub-agents) so a background PR-opening command recorded in one
+    source still pairs with its receipt printed in another.
+    """
+    runs = list(tool_runs(events, not_before=not_before))
+    openings: list[float] = []
+    singles: list[_Found] = []
+    for run in runs:
+        if not run.called_at:
+            continue
+        found = _named(run.output)
+        if len(found) == 1:
+            repo, number = next(iter(found))
+            singles.append((repo, number, run.called_at, run.ended_at))
+        if _opens(run):
+            openings.append(run.called_at)
+    found_mentions = merged([*_from_calls(runs), *_from_answers(events, not_before)])
+    return found_mentions, tuple(openings), tuple(singles)
+
+
+def combine_evidence(
+    parts: Iterable[tuple[list[Mention], tuple[float, ...], tuple[_Found, ...]]],
+) -> list[Mention]:
+    """Merge mentions across records of one session, pairing background openings across sources."""
+    all_mentions: list[Mention] = []
+    openings: list[float] = []
+    singles: list[_Found] = []
+    for part_mentions, part_openings, part_singles in parts:
+        all_mentions.extend(part_mentions)
+        openings.extend(part_openings)
+        singles.extend(part_singles)
+    if not openings or not singles:
+        return merged(all_mentions)
+    openings.sort()
+    widened: list[_Found | Mention] = list(all_mentions)
+    for repo, number, called_at, ended_at in singles:
+        # Find the newest earlier opening command before this receipt started,
+        # within the same _BACKGROUND_S window used by _from_calls.
+        opening_since = 0.0
+        for started in openings:
+            if started < called_at:
+                opening_since = started
+            else:
+                break
+        if opening_since > 0 and ended_at - opening_since <= _BACKGROUND_S:
+            widened.append((repo, number, opening_since, ended_at))
+    return merged(widened)
+
+
 def merged(found: Iterable[_Found | Mention]) -> list[Mention]:
     """One mention per pull request, in the order their first span ended."""
     spans: dict[tuple[str, int], dict[tuple[float, float], None]] = {}

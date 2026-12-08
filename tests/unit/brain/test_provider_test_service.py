@@ -15,6 +15,7 @@ import pytest
 
 from dodaios.brain.healthcheck import HealthResult
 from dodaios.brain.provider_test import ProviderTestResult, run_provider_test
+from dodaios.core.protocols import BrainDelta
 from dodaios.ui.web.provider_spec import get_spec
 
 
@@ -56,6 +57,33 @@ def test_brain_probe_ok_is_ok() -> None:
     res = _run(run_provider_test(get_spec("gemini"), _cfg(), present=True, brain_probe=probe))
     assert res.status == "ok"
     assert res.latency_ms == pytest.approx(1234.0)
+
+
+@pytest.mark.parametrize(
+    ("chunks", "stream_error", "expected_status"),
+    [
+        ([BrainDelta(usage={"input_tokens": 1})], None, "error"),
+        ([BrainDelta(content="Hello")], "model stopped mid-stream", "error"),
+        ([BrainDelta(content="Hello"), BrainDelta(finish_reason="stop")], None, "ok"),
+    ],
+)
+def test_ollama_test_verifies_the_complete_reply(
+    monkeypatch, chunks, stream_error, expected_status,
+) -> None:
+    from dodaios.brain.provider_registry import BrainProviderRegistry
+
+    class _Brain:
+        async def complete(self, _request):
+            for chunk in chunks:
+                yield chunk
+            if stream_error:
+                raise RuntimeError(stream_error)
+
+    monkeypatch.setattr(BrainProviderRegistry, "instantiate", lambda *_args, **_kwargs: _Brain())
+    result = _run(run_provider_test(get_spec("ollama"), _cfg(), model="qwen3:8b"))
+    assert result.status == expected_status
+    if stream_error:
+        assert stream_error in result.detail
 
 
 def test_brain_probe_uses_tier_default_when_no_model_configured() -> None:

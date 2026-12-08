@@ -309,7 +309,7 @@ export const SECTION_LABELS: Record<SectionId, string> = {
   marketplace: "Marketplace",
   "self-build": "Built for you",
   "self-improvement": "Self-improvement",
-  folio: "Folio",
+  folio: "Ideas & Implementation",
   factory: "Factory",
   trust: "Trust and privacy",
 };
@@ -460,6 +460,7 @@ export interface CodingModeState {
 interface EventStore {
   events: EventItem[];
   voiceState: VoiceState;
+  browserVoiceSession: { provider: string; model: string } | null;
   // The desktop window connects in ~1s, but the voice feature warms up ~20s in
   // the background (wake/STT/VAD model load). False until the backend announces
   // readiness (VoiceBootStatus WS event / GET /api/voice/status seed) — drives
@@ -572,7 +573,7 @@ interface EventStore {
   // (POST /check + toast). One-shot: reset to null after verify.
   pendingInstallCliName: string | null;
   pushEvent: (e: EventItem) => void;
-  setVoice: (v: VoiceState) => void;
+  setVoice: (v: VoiceState, session?: { provider: string; model: string }) => void;
   setVoiceReady: (ready: boolean) => void;
   setConnected: (c: boolean) => void;
   setWarming: (warming: boolean) => void;
@@ -697,6 +698,7 @@ function scheduleToastExpiry(
 export const useEventStore = create<EventStore>((set, get) => ({
   events: [],
   voiceState: "idle",
+  browserVoiceSession: null,
   voiceReady: false,
   connected: false,
   wsWarming: true,
@@ -739,7 +741,10 @@ export const useEventStore = create<EventStore>((set, get) => ({
       return { events: next };
     }),
 
-  setVoice: (v) => set({
+  setVoice: (v, session) => set({
+    ...(v === "idle" || v === "error" || v === "connecting"
+      ? { browserVoiceSession: null }
+      : session ? { browserVoiceSession: session } : {}),
     voiceState: browserPlaybackIsActive() && ["thinking", "listening", "speaking"].includes(v)
       ? "speaking" : v,
   }),

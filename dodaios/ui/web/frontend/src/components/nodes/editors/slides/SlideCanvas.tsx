@@ -34,6 +34,7 @@ const CANVAS_CSS = `
 .ed-stage [data-placeholder]:empty::before{content:attr(data-placeholder);color:var(--ink-3)}
 .ed-stage a{pointer-events:none}
 .ed-stage.is-presenting a{pointer-events:auto}
+::highlight(live-unwritten){color:transparent;background-color:transparent;text-decoration-color:transparent}
 @media (prefers-reduced-motion:reduce){.ed-stage *{transition:none!important}}
 `;
 

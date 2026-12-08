@@ -23,7 +23,7 @@ you control. Make one part local first, then add the others when ready.
 - Open **API Keys & Providers**; no settings-file editing is needed. Local
   speech recognition serves Dictation and is set up under **Voice > API Keys**.
   Voice conversations run on a realtime provider; only the experimental
-  **Local voice** cards on the **Live calls** tab keep a call on your hardware.
+  **Local voice** entry on the **Live calls** tab keeps a call on your hardware.
 - Keep the app open during installation and leave extra disk space.
 - Treat a model on another computer as self-hosted, not offline. Your text or
   audio still crosses the network to that computer.
@@ -109,7 +109,7 @@ llama-server -hf google/gemma-4-12B-it-qat-q4_0-gguf:Q4_0 --host 127.0.0.1 --por
 
 In **Local server (OpenAI-compatible)**, use
 `http://127.0.0.1:8080` and model `gemma-4-12b-it-qat-q4_0`. The matching
-optional block ships in `dodaios.toml.example`; the cloud provider remains the
+optional block ships in `docs/examples/dodaios.toml.example`; the cloud provider remains the
 fresh-install default. Users with enough memory can instead serve
 `ggml-org/Qwen3.6-35B-A3B-GGUF:Q4_K_M`, but its model file alone is about
 20.4 GB, so it is not the right preset for a 16 GB GPU. On a 16 GB card, keep
@@ -167,7 +167,7 @@ of deleting runtime folders behind the running app.
 | Feature | Relationship | Boundary to remember |
 |---|---|---|
 | **Dictation** | Parakeet, Whisper or Nemotron turns speech into text locally. | Polish and translation have a separate local or cloud choice. |
-| **Voice conversations** | Calls run on one realtime provider. | Local recognition and Piper are not used in calls; only the experimental Local voice cards keep a call local. |
+| **Voice conversations** | Calls run on one realtime provider. | Local recognition and Piper are not used in calls; only the experimental Local voice entry keeps a call local. |
 | **API Keys & Providers** | Shows installation, readiness, server address, test, and active state. | Making one category local does not change the others. |
 | **Privacy and local data** | Local inference reduces data sent to model vendors. | History, connected sources, tools, and LAN servers keep their own storage and network rules. |
 
@@ -191,7 +191,7 @@ tools are local.
 | Self-hosted server is unreachable | Stopped server, wrong address, or blocked network | Restart it, copy its address, select **Save**, and retest. |
 | Chat works, but an action or image fails | The model lacks tools or vision | Choose a capable Ollama model or another suitable provider. |
 | Replies are very slow | The model is too large for available memory or compute | Choose a smaller Brain, use Nemotron for faster speech, or move the server. |
-| Local speech is active but a call does not use it | Calls always run on the selected realtime provider | Use local recognition for Dictation; for a local call, set up an experimental **Local voice** card under **Live calls**. |
+| Local speech is active but a call does not use it | Calls always run on the selected realtime provider | Use local recognition for Dictation; for a local call, pick the experimental **Local voice** entry under **Live calls**. |
 | You still see network use | Another slot, fallback, tool, or wording choice is hosted | Review all active cards and test the exact feature again. |
 
 ## Next Steps

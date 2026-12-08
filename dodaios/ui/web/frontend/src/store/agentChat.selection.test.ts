@@ -123,4 +123,13 @@ describe("remembered Jarvis chat model", () => {
     await createAgentChatStore("society").getState().setDraft(pick);
     expect(writes).toEqual([]);
   });
+
+  it("keeps an open coding thread's runner and model when the catalog changes", async () => {
+    backend();
+    const store = createAgentChatStore("agent");
+    const seat = { ...draft, provider: "removed-runner", model: "Gemini Neon" };
+    store.setState({ activeSessionId: "existing", draft: seat });
+    await store.getState().loadCatalog();
+    expect(store.getState().draft).toMatchObject(seat);
+  });
 });

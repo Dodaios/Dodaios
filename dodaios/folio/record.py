@@ -1,0 +1,249 @@
+"""What Folio knows about its own work: plain counting over settled runs, no model.
+
+Everything here is read from ``folio.db`` and counted again each time; nothing
+is estimated.
+
+* A **cell** is one kind of work in one project: the ``(source, kind, level)``
+  of a proposal. Per cell the record counts how its runs ended (merged as
+  built, merged after the person changed it, closed or rejected, failed,
+  declined) and the median number of follow-up orders they needed.
+* **Learning progress** of a cell compares how many of its last
+  :data:`PROGRESS_SPAN` settled runs merged as built with the
+  :data:`PROGRESS_SPAN` before. With fewer runs than both spans the answer is
+  "too few runs to say". It is always counts, "x of n", never a percentage.
+* A cell is **mastered** once it has :data:`MASTERED_SPAN` settled runs and
+  :data:`MASTERED_CLEAN` of the last :data:`MASTERED_SPAN` merged as built.
+* Per **source** of proposals the record counts what was started, declined by
+  the coding agent, discarded by the person and merged. A source whose last
+  :data:`REST_AFTER` decided proposals were all declined or discarded is
+  **rested**: for :data:`REST_MS` Folio starts none of its proposals by itself
+  (they still show, and the person can seal them). A later merge of one of its
+  proposals ends the rest. The rest is stored (``rests``), with the counts that
+  began it, so the page can say since when and why.
+
+A run that was stopped or held is not an end: its proposal is offered again,
+so it is not counted. The person's own ideas (source ``person``) are counted
+but never rested: they always wait for the person anyway.
+"""
+
+from __future__ import annotations
+
+import statistics
+from dataclasses import dataclass
+from typing import Any, Final
+
+from . import capability
+from .store import FolioStore, Proposal, Rest, Run
+
+#: How a run can end for good.
+SETTLED: Final[frozenset[str]] = frozenset({"merged", "closed", "failed", "declined"})
+#: The ways a settled run is counted, in the order the page lists them.
+OUTCOMES: Final[tuple[str, ...]] = ("clean", "corrected", "closed", "failed", "declined")
+#: Proposal states after which nothing more happens to a proposal.
+DECIDED: Final[frozenset[str]] = frozenset(
+    {"merged", "closed", "rejected", "failed", "declined", "discarded"}
+)
+#: The ends that say the proposal was not worth making.
+UNWANTED: Final[frozenset[str]] = frozenset({"declined", "discarded"})
+#: The sources Folio answers for itself (``person`` is the person's own idea).
+OWN_SOURCES: Final[tuple[str, ...]] = ("issue", "scout", "signal", "idea")
+REST_AFTER: Final[int] = 3
+REST_MS: Final[int] = 14 * 86_400_000
+PROGRESS_SPAN: Final[int] = 4
+MASTERED_SPAN: Final[int] = 5
+MASTERED_CLEAN: Final[int] = 4
+#: How much of a project's history one reading takes in.
+RUNS_READ: Final[int] = 400
+PROPOSALS_READ: Final[int] = 800
+
+CellKey = tuple[str, str, int]
+
+
+def outcome(run: Run) -> str:
+    """How a settled run ended, as one of :data:`OUTCOMES`."""
+    if run.state == "merged":
+        return "clean" if capability.clean(run) else "corrected"
+    return run.state
+
+
+def nudges_of(run: Run) -> int:
+    return int(run.data.get("nudges") or 0)
+
+
+def settled(runs: list[Run]) -> list[Run]:
+    """The runs that came to an end, the newest first."""
+    return sorted((r for r in runs if r.state in SETTLED), key=lambda r: r.updated_ms, reverse=True)
+
+
+def median(values: list[int]) -> float:
+    return float(statistics.median(values)) if values else 0.0
+
+
+def cell_of(proposal: Proposal) -> CellKey:
+    return (proposal.source, proposal.kind, proposal.level)
+
+
+@dataclass(frozen=True, slots=True)
+class Cell:
+    source: str
+    kind: str
+    level: int
+    #: How its settled runs ended, the newest first.
+    outcomes: tuple[str, ...] = ()
+    #: The follow-up orders each of those runs needed, in the same order.
+    nudges: tuple[int, ...] = ()
+
+    @property
+    def settled(self) -> int:
+        return len(self.outcomes)
+
+    @property
+    def clean(self) -> int:
+        return self.outcomes.count("clean")
+
+    @property
+    def uncertainty(self) -> float:
+        """How far the share of clean merges is from one half; 0 is the least certain."""
+        return abs(self.clean / self.settled - 0.5) if self.outcomes else 0.0
+
+    @property
+    def mastered(self) -> bool:
+        last = self.outcomes[:MASTERED_SPAN]
+        return len(last) >= MASTERED_SPAN and last.count("clean") >= MASTERED_CLEAN
+
+    def progress(self) -> dict[str, Any]:
+        """The last :data:`PROGRESS_SPAN` settled runs against the ones before, in counts."""
+        needed = 2 * PROGRESS_SPAN
+        if self.settled < needed:
+            return {"verdict": "too_few", "settled": self.settled, "needed": needed}
+        recent = self.outcomes[:PROGRESS_SPAN].count("clean")
+        before = self.outcomes[PROGRESS_SPAN:needed].count("clean")
+        verdict = "better" if recent > before else "worse" if recent < before else "same"
+        return {
+            "verdict": verdict,
+            "settled": self.settled,
+            "needed": needed,
+            "recent": {"clean": recent, "of": PROGRESS_SPAN},
+            "before": {"clean": before, "of": PROGRESS_SPAN},
+        }
+
+    def to_json(self) -> dict[str, Any]:
+        counts = {name: self.outcomes.count(name) for name in OUTCOMES}
+        return {
+            "source": self.source,
+            "kind": self.kind,
+            "level": self.level,
+            "settled": self.settled,
+            **counts,
+            "nudges": median(list(self.nudges)),
+            "mastered": self.mastered,
+            "progress": self.progress(),
+        }
+
+
+def cells(runs: list[Run], proposals: dict[str, Proposal]) -> dict[CellKey, Cell]:
+    """Every kind of work that has a settled run in this project."""
+    ended: dict[CellKey, list[Run]] = {}
+    for run in settled(runs):
+        proposal = proposals.get(run.proposal)
+        if proposal is not None:
+            ended.setdefault(cell_of(proposal), []).append(run)
+    return {
+        key: Cell(
+            source=key[0],
+            kind=key[1],
+            level=key[2],
+            outcomes=tuple(outcome(run) for run in found),
+            nudges=tuple(nudges_of(run) for run in found),
+        )
+        for key, found in ended.items()
+    }
+
+
+# ------------------------------------------------------------------ sources
+
+
+def decided(proposals: list[Proposal], source: str) -> list[Proposal]:
+    """The proposals of ``source`` nothing more happens to, the newest first."""
+    return sorted(
+        (p for p in proposals if p.source == source and p.state in DECIDED),
+        key=lambda p: p.updated_ms,
+        reverse=True,
+    )
+
+
+def sync_rests(store: FolioStore, project: str, proposals: list[Proposal], now: int) -> bool:
+    """Begin and end rests as the proposals say. True when something changed.
+
+    A rest ends early with a merge of one of the source's proposals; otherwise
+    it runs out by itself. Its row stays until then, so the same three
+    proposals never begin a second rest.
+    """
+    stored = {rest.source: rest for rest in store.rests(project)}
+    changed = False
+    for source in OWN_SOURCES:
+        row = decided(proposals, source)
+        rest = stored.get(source)
+        if rest is not None and any(
+            p.state == "merged" and p.updated_ms > rest.since_ms for p in row
+        ):
+            store.clear_rest(project, source)
+            rest, changed = None, True
+        streak = row[:REST_AFTER]
+        if len(streak) < REST_AFTER or any(p.state not in UNWANTED for p in streak):
+            continue
+        if rest is not None and rest.last == streak[0].id:
+            continue
+        since = streak[0].updated_ms or now
+        store.set_rest(
+            Rest(
+                project=project,
+                source=source,
+                since_ms=since,
+                until_ms=since + REST_MS,
+                declined=sum(1 for p in streak if p.state == "declined"),
+                discarded=sum(1 for p in streak if p.state == "discarded"),
+                last=streak[0].id,
+            )
+        )
+        changed = True
+    return changed
+
+
+def resting(store: FolioStore, project: str, now: int) -> dict[str, Rest]:
+    """The sources of ``project`` that are rested right now."""
+    return {rest.source: rest for rest in store.rests(project) if rest.until_ms > now}
+
+
+def sources(proposals: list[Proposal], rests: dict[str, Rest]) -> list[dict[str, Any]]:
+    """Per source: what was started, declined, discarded and merged, and its rest."""
+    out: list[dict[str, Any]] = []
+    for source in sorted({p.source for p in proposals}):
+        own = [p for p in proposals if p.source == source]
+        rest = rests.get(source)
+        out.append(
+            {
+                "source": source,
+                "proposed": len(own),
+                "started": sum(1 for p in own if p.run),
+                "declined": sum(1 for p in own if p.state == "declined"),
+                "discarded": sum(1 for p in own if p.state == "discarded"),
+                "merged": sum(1 for p in own if p.state == "merged"),
+                "rest": None
+                if rest is None
+                else {
+                    "since_ms": rest.since_ms,
+                    "until_ms": rest.until_ms,
+                    "declined": rest.declined,
+                    "discarded": rest.discarded,
+                },
+            }
+        )
+    return out
+
+
+def to_json(runs: list[Run], proposals: list[Proposal], rests: dict[str, Rest]) -> dict[str, Any]:
+    """One project's record as the page draws it."""
+    found = cells(runs, {p.id: p for p in proposals})
+    ordered = sorted(found.values(), key=lambda c: (c.level, c.kind, c.source))
+    return {"cells": [cell.to_json() for cell in ordered], "sources": sources(proposals, rests)}

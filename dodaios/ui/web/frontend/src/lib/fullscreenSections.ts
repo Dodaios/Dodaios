@@ -1,0 +1,40 @@
+import { SETTINGS_HUB_IDS } from "@/components/layout/navGroups";
+import { useEventStore, type SectionId } from "@/store/events";
+import { useTilingStore } from "@/store/tiling";
+
+/** Sections that fill the whole window instead of sitting beside the sidebar. */
+const FULLSCREEN_SECTIONS: readonly SectionId[] = ["agents", "docs", "memory", "factory"];
+
+/** Sections rendered as full-window overlays over the app sidebar below the caption. */
+const PLUGIN_OVERLAY_SECTIONS: readonly SectionId[] = ["plugins", "mcps", "skills"];
+
+/** True when a section floats as a full-window dialog covering the sidebar. */
+export function isOverlaySection(section: string): boolean {
+  return (
+    (PLUGIN_OVERLAY_SECTIONS as readonly string[]).includes(section) ||
+    (SETTINGS_HUB_IDS as readonly string[]).includes(section)
+  );
+}
+
+/**
+ * Whether the section on screen fills the window: it brings its own
+ * navigation column, so the app's sidebar is not there. Tiled, the sidebar
+ * stays, because the section shares the stage with others.
+ */
+export function useSectionFullscreen(): boolean {
+  const tiled = useTilingStore((state) => state.tree !== null);
+  const fills = useEventStore((state) => FULLSCREEN_SECTIONS.includes(state.activeSection));
+  return fills && !tiled;
+}
+
+/**
+ * Whether the section on screen hides or covers the app sidebar (either a
+ * fullscreen section or a full-window overlay like Plugins or Settings).
+ * Used by the caption's leading button so it shows Home instead of a sidebar
+ * toggle while the sidebar is not visible.
+ */
+export function useSectionCoversSidebar(): boolean {
+  const fullscreen = useSectionFullscreen();
+  const overlay = useEventStore((state) => isOverlaySection(state.activeSection));
+  return fullscreen || overlay;
+}

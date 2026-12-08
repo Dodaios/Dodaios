@@ -60,6 +60,10 @@ class CreateSessionBody(BaseModel):
     #: Continue an existing Claude Code / Codex session (a grid pane's): the
     #: thread's next turn resumes it. Empty = a fresh conversation.
     vendor_session: str = ""
+    #: GitHub repository slug (``owner/repo``) targeted in provider cloud mode.
+    cloud_repo: str = Field(default="", max_length=200)
+    #: Remote branch name targeted in provider cloud mode.
+    cloud_branch: str = Field(default="", max_length=200)
 
 
 class ForkSessionBody(BaseModel):
@@ -69,6 +73,27 @@ class ForkSessionBody(BaseModel):
     name: str = Field(default="", max_length=120)
     #: The copy's title (the client words it in the person's language).
     title: str = Field(default="", max_length=120)
+
+
+class HandoverSessionBody(BaseModel):
+    """Hand a coding thread's context over to another agent/model or a fresh session."""
+
+    provider: str = Field(min_length=1, max_length=120)
+    model: str = Field(default="", max_length=200)
+    effort: str | None = None
+    speed: str = Field(default="", max_length=32)
+    #: ``in_place`` updates this thread; ``new_thread`` copies completed turns into a new one.
+    mode: Literal["in_place", "new_thread"] = "in_place"
+    #: Only for ``mode == "new_thread"``: create a new git worktree on its own branch.
+    worktree: bool = False
+    #: Branch / worktree name (worktree handovers only); suggested when empty.
+    name: str = Field(default="", max_length=120)
+    #: New thread title when ``mode == "new_thread"`` (defaults to the source thread's title).
+    title: str = Field(default="", max_length=120)
+    #: Optional follow-up instruction sent when ``send_now`` is true.
+    prompt: str = Field(default="", max_length=200_000)
+    #: Immediately start the first turn on the target agent.
+    send_now: bool = False
 
 
 class FromTerminalBody(BaseModel):
@@ -89,6 +114,8 @@ class PatchSessionBody(BaseModel):
     #: plan builds in. Ignored for a session that is not in Plan.
     build_mode: str | None = Field(default=None, max_length=64)
     computer_id: str | None = None
+    cloud_repo: str | None = Field(default=None, max_length=200)
+    cloud_branch: str | None = Field(default=None, max_length=200)
 
 
 class MessageBody(BaseModel):

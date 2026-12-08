@@ -5,7 +5,8 @@ A run turns one proposal into a change:
 1. a fresh worktree and a new branch ``dodaios/<topic>-<id>`` from the
    project's default branch; the person's checkout is never touched;
 2. a coding thread on a subscription CLI in that worktree, with the proposal's
-   prompt, the project's brief, what earlier runs taught and the rules;
+   prompt, the project's brief, what earlier runs taught and established, and
+   the rules;
 3. the :class:`~dodaios.folio.supervisor.Supervisor` keeps the agent going
    until its work is finished, and hands every "done" to the judge
    (:mod:`.checks`) and once to the critic (:mod:`.critic`);
@@ -13,14 +14,18 @@ A run turns one proposal into a change:
 
    * a project on GitHub the person may push to: the branch is pushed and a
      pull request opened (or the one the agent opened itself is adopted). In
-     modes 1 and 2 it is held as a draft with auto-merge off; in mode 3 it is
-     ready and merged once its checks pass (:mod:`.review`);
+     modes 1 and 2 it is a normal open pull request, held with auto-merge off
+     for the person's review; in mode 3 it is merged once its checks pass on
+     its head (:mod:`.review`);
    * any other project: the branch stays local and is reviewed on the page;
      mode 3 merges it into the default branch.
 
 Every step first writes what it is about to create into the run's ``data``,
 so a stop, a pause or a restart at any point knows what exists. A failed run
-leaves a lesson and removes what it made.
+leaves a lesson and removes what it made. So does a run the coding agent
+*declined*: it finished, changed nothing and said why. That is a result of its
+own (:func:`decline`), counted against where the proposal came from and not
+against the project's level.
 """
 
 from __future__ import annotations
@@ -36,14 +41,16 @@ from loguru import logger
 from dodaios.self_build.code import builder as code_builder
 from dodaios.self_build.code import commands, gitcmd
 
-from . import checks, critic
-from .context import BRANCH_PREFIX, META_HOLD_UNTIL, BuildError, Deps, Held
+from . import checks, critic, established
+from .context import BRANCH_PREFIX, META_HOLD_UNTIL, BuildError, Declined, Deps, Held
 from .github import CAN_PUSH, Pull
 from .store import Project, Proposal, Run, now_ms
 from .supervisor import Supervisor
 
 HOLD_MS: Final[int] = 30 * 60_000
 _SUMMARY_CHARS: Final[int] = 3_000
+#: How much of the agent's explanation a declined run keeps as its note.
+_DECLINE_CHARS: Final[int] = 900
 _PULL_URL: Final[re.Pattern[str]] = re.compile(
     r"https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<number>\d+)"
 )
@@ -134,8 +141,9 @@ def landing_rule(host: str, mode: int) -> str:
     return (
         "- Commit your work on this branch. Do not merge anything and never enable "
         "auto-merge. If the repository's own instructions require you to push or open a pull "
-        "request yourself, open it as a draft. Otherwise do not push: Dodaios checks your "
-        "work and opens the pull request, which its owner reviews before anything merges."
+        "request yourself, open a normal pull request ready for review, not a draft. "
+        "Otherwise do not push: Dodaios checks your work and opens the pull request, which "
+        "its owner reviews before anything merges."
     )
 
 
@@ -152,6 +160,7 @@ def compose_prompt(
     lessons: list[str],
     known_checks: list[str],
     tests: list[str],
+    facts: list[str] | None = None,
 ) -> str:
     where = project.repo or project.name or Path(project.folder).name
     parts = [
@@ -186,6 +195,11 @@ def compose_prompt(
     if lessons:
         parts += ["", "## What earlier runs in this project taught"]
         parts += [f"- {lesson}" for lesson in lessons]
+    if facts:
+        # Not warnings: what runs that did not merge still showed. Kept apart so that a
+        # fact ("this exists already") is not read as something that went wrong.
+        parts += ["", "## What earlier runs in this project established"]
+        parts += [f"- {fact}" for fact in facts]
     if known_checks:
         parts += ["", "## Checks that proved earlier changes here (Dodaios runs them again)"]
         parts += [f"- {command}" for command in known_checks]
@@ -238,7 +252,9 @@ def pr_body(*, proposal: Proposal, run: Run, summary: str, worktree: str) -> str
     else:
         lines.append("- No independent review ran (no model was free for it).")
     held = (
-        " It stays a draft until its owner approves it in Dodaios or here." if run.mode < 3 else ""
+        " It stays open for review: nothing merges until its owner approves it in Dodaios or here."
+        if run.mode < 3
+        else ""
     )
     lines += [
         "",
@@ -256,7 +272,7 @@ def _note(deps: Deps, run: Run, kind: str, text: str) -> None:
 
 
 async def execute(deps: Deps, run_id: str, *, first: str = "") -> None:
-    """Run ``run_id`` to ``review``, ``merged``, ``failed`` or back to the queue.
+    """Run ``run_id`` to ``review``, ``merged``, ``failed``, ``declined`` or back to the queue.
 
     ``first``: an order for a run whose thread already exists (the person asked
     for changes, or a check on the pull request failed).
@@ -274,6 +290,8 @@ async def execute(deps: Deps, run_id: str, *, first: str = "") -> None:
         await _execute(deps, run, proposal, project, first=first)
     except Held as exc:  # hold() writes the reason into the run's journal and its note
         await hold(deps, run, proposal, str(exc))
+    except Declined as exc:  # decline() writes the agent's explanation down as the result
+        await decline(deps, run, proposal, str(exc))
     except (BuildError, code_builder.BuildError) as exc:  # fail() logs it and keeps the lesson
         await fail(deps, run, proposal, str(exc))
     except asyncio.CancelledError:
@@ -317,6 +335,12 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
     make = code_builder.make_worktree if host == "github" else make_local_worktree
     made = await asyncio.to_thread(make, project.folder, branch, base)
     store.save_run(run, created=True, **made)
+    if proposal.dedupe.startswith("investigation:"):
+        base_ref = f"refs/remotes/origin/{base}" if host == "github" else f"refs/heads/{base}"
+        if store.revisit_if_stale(proposal, made["base_sha"], base_ref):
+            await cleanup(deps, run, force=True, remote=False)
+            store.save_run(run, state="stopped", stage="done")
+            return ""
     _note(deps, run, "stage", deps.say("journal.worktree", branch=branch))
     tests = list(getattr(brief, "test_commands", []) or [])
     prompt = compose_prompt(
@@ -329,6 +353,7 @@ async def _start(deps: Deps, run: Run, proposal: Proposal, project: Project, bri
         mode=run.mode,
         brief_text=brief.render(),
         lessons=store.recall(project.key, goal_of(proposal)),
+        facts=store.recall(project.key, goal_of(proposal), kind=established.KIND),
         known_checks=[c.command for c in store.checks(project.key, states=("active",))[:5]],
         tests=[commands.runnable(cmd) for cmd in tests],
     )
@@ -353,6 +378,8 @@ async def _execute(
     brief = await asyncio.to_thread(deps.brief, project.folder, project.repo)
     if not session_id or not deps.thread.known(session_id):
         turn_id = await _start(deps, run, proposal, project, brief)
+        if not turn_id:
+            return  # the base moved; the investigation resumed before any agent turn
         session_id = str(run.data["session_id"])
         first = ""
     else:
@@ -410,7 +437,8 @@ async def _check(
         if found and found.group("repo").lower() == project.repo.lower():
             store.save_run(run, adopt=int(found.group("number")))
             return ""  # the agent landed its work from a branch of its own
-        raise BuildError("the coding agent changed nothing: " + " ".join(text.split())[:300])
+        # The supervisor took the work as finished and nothing changed: the agent declined.
+        raise Declined(" ".join(text.split())[:_DECLINE_CHARS])
     passed, detail = await asyncio.to_thread(
         checks.judge_change,
         store,
@@ -427,7 +455,9 @@ async def _check(
     if not passed:
         _note(deps, run, "judge", deps.say("journal.judge_failed", detail=first_line))
         return detail + "\n\nFix this, run the checks again and end with the summary."
-    store.save_run(run, tests=detail[:2_000], changed=changed[:60])
+    # Whether the project has CI: then a pull request without checks is not landed on
+    # its local proof alone (review._green).
+    store.save_run(run, tests=detail[:2_000], changed=changed[:60], ci=_has_ci(brief))
     _note(deps, run, "judge", deps.say("journal.judge_passed", count=len(changed)))
     if run.data.get("critic_done"):
         return ""
@@ -493,7 +523,7 @@ async def _pull_for(
         base=str(run.data["base"]),
         title=proposal.title.strip()[:120],
         body=pr_body(proposal=proposal, run=run, summary=summary, worktree=worktree),
-        draft=run.mode < 3,
+        draft=False,
     )
     return made, False, head
 
@@ -522,6 +552,8 @@ async def publish(deps: Deps, run: Run, proposal: Proposal, project: Project) ->
     pull, adopted, head = await _pull_for(deps, host, run, proposal, head)
     if run.mode < 3 and not run.data.get("released"):
         pull = await asyncio.to_thread(host.hold, pull)
+    # A normal open pull request: the person reviews it and its CI runs on the head.
+    pull = await asyncio.to_thread(host.ready, pull)
     landed_itself = bool(run.data.get("adopt"))
     store.save_run(
         run,
@@ -587,10 +619,41 @@ async def fail(deps: Deps, run: Run, proposal: Proposal, error: str) -> None:
         store.update_proposal(proposal.id, state="review")
         _note(deps, run, "note", deps.say("journal.failed", reason=lesson))
         return
+    established.record(store, run, proposal, end="failed")
     await cleanup(deps, run, force=True, remote=True)
     store.save_run(run, state="failed", stage="done", note=lesson)
     store.update_proposal(proposal.id, state="failed", note=lesson)
     _note(deps, run, "note", deps.say("journal.failed", reason=lesson))
+
+
+async def decline(deps: Deps, run: Run, proposal: Proposal, explanation: str) -> None:
+    """The agent finished, changed nothing and said why: the run ends as ``declined``.
+
+    The proposal was wrong, not the run: the explanation is kept as the note,
+    as a lesson and as what the run established (:mod:`.established`), the
+    worktree and branch go, and the record counts it
+    against where the proposal came from (:mod:`.record`), not against the
+    project's level.
+    """
+    if run.data.get("reviewing"):
+        # A follow-up on a change that is already in review changed nothing more:
+        # the review stands as it was, with that written beside it.
+        await fail(deps, run, proposal, "the coding agent changed nothing: " + explanation[:300])
+        return
+    store = deps.store
+    logger.info("folio: run {} declined by the coding agent", run.id)
+    lesson = f"{proposal.title}: the coding agent changed nothing and said why: {explanation}"
+    store.add_lesson(run.project, lesson, run=run.id)
+    # Looked up before the worktree goes: the files the explanation points at.
+    files = await asyncio.to_thread(
+        established.named_files, explanation, str(run.data.get("worktree") or "")
+    )
+    established.record(store, run, proposal, end="declined", explanation=explanation, files=files)
+    await cleanup(deps, run, force=True, remote=True)
+    store.save_run(run, state="declined", stage="done", note=explanation)
+    store.update_proposal(proposal.id, state="declined", note=explanation[:300])
+    key = "journal.declined" if explanation else "journal.declined_silent"
+    _note(deps, run, "note", deps.say(key, reason=explanation))
 
 
 async def hold(deps: Deps, run: Run, proposal: Proposal, reason: str) -> None:

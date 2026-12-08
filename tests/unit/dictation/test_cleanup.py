@@ -35,9 +35,9 @@ from dodaios.dictation.cleanup import (
             "Das ist wirklich gut geworden.",  # i18n-allow: German fixture under test (§1 list #4)
         ),
         (
-            # "ehh", not "eh" — see test_a_filler_must_be_meaningless_in_every
-            # _supported_language for why the short spelling is gone.
-            "Ehh, creo que em deberíamos enviarlo.",
+            # "ehh"/"emm", not "eh"/"em" — see test_a_filler_must_be_meaningless_in_every
+            # _supported_language for why the short spellings are gone ("em" is PT "in").
+            "Ehh, creo que emm deberíamos enviarlo.",
             "es",
             "Creo que deberíamos enviarlo.",
         ),
@@ -166,6 +166,7 @@ def test_german_eh_survives_a_spanish_tag() -> None:
         ("er", "en", "a top-frequency German pronoun"),
         ("eh", "en", "ordinary German for 'anyway'"),
         ("eh", "es", "ordinary German for 'anyway'"),
+        ("em", "es", "one of the most common Portuguese prepositions"),
         ("ah", "en", "a spoken interjection that carries meaning of its own"),
         ("um", "en", "one of the most common German prepositions"),
         ("eh", "pt", "ordinary German for 'anyway'"),

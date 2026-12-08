@@ -90,6 +90,13 @@ same conversation for the same folder is sent as it is, whatever the check
 still finds; what it found is recorded and shown with the receipt. A hand-off
 is delayed by one revision at most and never refused.
 
+A create ordered in a live call is the exception for one fault. When the only
+finding is a missing "done", the app adds an acceptance check built from the
+task's first line and the project checks, and sends the brief again within
+the same spoken request (`dodaios/live/brief_retry.py`). If the person has
+said something new in the meantime, nothing starts. If the corrected brief is
+rejected again, no agent starts and the call reports why.
+
 A follow-up into a thread that already works on an order is held to fewer
 rules: it may point back into that thread and needs no "done" of its own.
 

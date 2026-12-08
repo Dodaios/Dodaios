@@ -38,6 +38,7 @@ import { SIDE_THREAD_STARTED, waitsInBackground, type TimelineItem, type TurnIte
 import { TraceMessageLine } from "./TraceTimeline";
 import { attachTurnMessages, type TraceMessage } from "./turnMessages";
 import { MessageReceipt, messageReceipts, stampLabel as receiptStamp } from "./messageReceipt";
+import { MemoriesUsed } from "./memoriesUsed";
 import { stampLabel } from "./activity/transcriptTime";
 import { localeForUiLanguage } from "@/components/runs/format";
 import { useT } from "@/i18n";
@@ -337,6 +338,7 @@ export function AgentTimeline({
           </div>
           )}
         </div>
+          <MemoriesUsed lines={item.memories} />
           <MessageReceipt receipt={receipts?.get(item.id)} />
         </div>
       );

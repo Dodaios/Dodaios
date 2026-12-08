@@ -1,4 +1,16 @@
 {
+  "google_voice": {
+    "sign_in": "Sign in again to your personal Google account in Antigravity, then retry.",
+    "plan_required": "This account has no eligible personal Google AI subscription.",
+    "quota_exhausted": "Your included Gemini quota is used up. Wait for it to reset.",
+    "unavailable": "Antigravity could not open voice. Check voice availability, the microphone and speakers in the official client.",
+    "update_cli": "Update Antigravity CLI to a version with live voice and session settings.",
+    "missing_cli": "Install Antigravity CLI on this computer to use subscription voice.",
+    "audio_unavailable": "Antigravity needs a microphone and speakers on this computer.",
+    "local_only": "Open Dodaios on the computer with the microphone and speakers.",
+    "busy": "Another Antigravity call is already open.",
+    "greeting": "Hi, this is {assistant}. What can I do for you?"
+  },
   "brain": {
     "cli_failure": {
       "cause": "The command failed: {cause}",
@@ -158,7 +170,11 @@
     },
     "local_action_gate": {
       "unsupported_response": "I can't do that yet. I don't have a registered tool for it. Tell me which MCP or integration should handle it and I can learn."
-    }
+    },
+    "unsupported_intent": "I can't do that yet. I don't have a registered tool for it. Tell me which MCP or integration should handle it and I can learn.",
+    "lang_switch_confirm_auto_session": "For this session I'll match your language automatically — saving it permanently didn't work.",
+    "lang_switch_confirm_named": "Done — I'll reply in {language} from now on.",
+    "lang_switch_confirm_named_session": "For this session I'll reply in {language} — saving it permanently didn't work."
   },
   "tool_loop": {
     "anti_silence": "I can't do that right now — I'm missing the right tool for it.",
@@ -502,6 +518,10 @@
         "cap_fired": "a few minor remaining concerns",
         "fail": "an architectural defect"
       }
+    },
+    "spawn_worker": {
+      "init_failed": "The background worker could not be initialised — check the log.",
+      "not_ready": "The background worker is not ready yet — it is still starting up. Please wait a moment and try again."
     }
   },
   "telephony": {
@@ -514,6 +534,15 @@
     }
   },
   "clis": {
+    "cloud": {
+      "no_output": "The cloud turn finished without a reply or a patch.",
+      "unavailable": "Dodaios could not read the last turn. Open the cloud task to check its status and account.",
+      "busy": "The previous cloud turn is still running. Wait for it to finish before sending another message.",
+      "unconfirmed": "The cloud service did not confirm delivery. Check the task in the provider portal before sending the message again.",
+      "stopped_waiting": "Dodaios stopped waiting. The task can continue in the cloud.",
+      "check_progress": "The result is still unavailable. Open the cloud task or refresh its status.",
+      "failed": "The cloud turn failed."
+    },
     "capability": {
       "refusal_hints": {
         "installed": " The {name} is installed but not connected yet — say the word and we'll set it up.",
@@ -648,7 +677,7 @@
       "local_review": "The change waits on the local branch {branch} for your review.",
       "pull_opened": "Opened pull request #{number}.",
       "pull_adopted": "The agent opened pull request #{number} itself; taken over.",
-      "pull_held": "Held the pull request as a draft with auto-merge off, so nothing merges unseen.",
+      "pull_held": "Kept auto-merge off on the open pull request, so nothing merges unseen.",
       "ci_failed": "Checks on the pull request failed ({checks}); sent back to the agent.",
       "merge_refused": "Not merged: {reason}",
       "merged": "Merged as built.",
@@ -658,7 +687,19 @@
       "rejected": "You rejected it. The branch is gone.",
       "changes_asked": "You asked for changes; sent to the agent.",
       "failed": "The run failed: {reason}",
-      "held": "The run was put back: {reason}"
+      "held": "The run was put back: {reason}",
+      "declined": "The agent changed nothing and said why: {reason}",
+      "declined_silent": "The agent changed nothing and gave no reason."
+    },
+    "choice": {
+      "sealed": "Started because you approved it.",
+      "only": "Chosen because it is the only proposal that may start by itself right now.",
+      "new": "Chosen because no run of this kind of work has finished here yet.",
+      "fewest": "Chosen because fewer runs of this kind have finished here. Runs of this kind finished so far: {n}.",
+      "uncertain": "Chosen because the outcome of this kind of work is the least certain here: {clean} of {n} runs merged unchanged.",
+      "unmastered": "Chosen because every other kind of work that could start is mastered here. Runs of this kind finished so far: {n}.",
+      "mastered": "Chosen although this kind of work is mastered here ({clean} of the last {n} runs merged unchanged): nothing else may start by itself.",
+      "order": "Chosen in the usual order: every kind of work that could start is known equally well here. Runs finished of each: {n}."
     },
     "status": {
       "paused": "Paused: nothing new starts.",

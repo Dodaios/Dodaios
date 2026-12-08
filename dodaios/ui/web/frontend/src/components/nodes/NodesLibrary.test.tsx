@@ -197,6 +197,18 @@ describe("NodesLibrary", () => {
     expect(within(cards()[0]).queryByTestId("node-card-state")).toBeNull();
   });
 
+  it("marks a node an assistant left with empty places as unfinished", async () => {
+    installFetch({ nodes: [{ ...DECK, unfinished: true }, BRIEF] });
+    renderLibrary();
+    await screen.findByTestId("nodes-grid");
+
+    const deck = cards().find((card) => card.textContent?.includes(DECK.title));
+    expect(deck).toBeDefined();
+    const state = within(deck as HTMLElement).getByTestId("node-card-state");
+    expect(state.getAttribute("data-state")).toBe("unfinished");
+    expect(state.textContent).toBe("Unfinished");
+  });
+
   it("shows the runs without a page under Runs, without the shelf of types, and remembers the tab", async () => {
     installFetch({ nodes: SAMPLE });
     renderLibrary();

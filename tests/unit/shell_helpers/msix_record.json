@@ -1,0 +1,1346 @@
+{
+ "msix.container_shadow_path": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ]
+  ],
+  "files": {},
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ]
+  ],
+  "result": {
+   "linux": null,
+   "linux_redirects": false,
+   "no_appdata_local_still_shadowed": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Local/x",
+   "no_appdata_roaming_not": null,
+   "no_local_at_all": null,
+   "packaged_desktop": null,
+   "packaged_start_menu": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+   "redirects_desktop": false,
+   "redirects_start_menu": true
+  }
+ },
+ "msix.container_shadow_path.unpackaged": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ]
+  ],
+  "files": {},
+  "log": [],
+  "result": [
+   null,
+   false
+  ]
+ },
+ "msix.package_family_name.cached": {
+  "calls": [],
+  "files": {},
+  "log": [],
+  "result": "Cached.Family_1"
+ },
+ "msix.package_family_name.linux": {
+  "calls": [],
+  "files": {},
+  "log": [],
+  "result": [
+   null,
+   true
+  ]
+ },
+ "msix.package_family_name.other_answer": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ]
+  ],
+  "files": {},
+  "log": [
+   [
+    "DEBUG",
+    "package identity probe returned 5; assuming unpackaged"
+   ]
+  ],
+  "result": [
+   null,
+   true
+  ]
+ },
+ "msix.package_family_name.packaged_windows": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 18
+    }
+   ]
+  ],
+  "files": {},
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Vendor.App_abc123"
+   ]
+  ],
+  "result": [
+   "Vendor.App_abc123",
+   "Vendor.App_abc123",
+   true,
+   "Vendor.App_abc123"
+  ]
+ },
+ "msix.package_family_name.second_call_fails": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ]
+  ],
+  "files": {},
+  "log": [
+   [
+    "DEBUG",
+    "package identity could not be probed: probe failed"
+   ]
+  ],
+  "result": [
+   null,
+   true
+  ]
+ },
+ "msix.package_family_name.unpackaged_windows": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ]
+  ],
+  "files": {},
+  "log": [],
+  "result": [
+   null,
+   true,
+   null
+  ]
+ },
+ "msix.powershell_binary": {
+  "calls": [],
+  "files": {
+   "Windows/System32/WindowsPowerShell/v1.0/powershell.exe": "x"
+  },
+  "log": [],
+  "result": [
+   "powershell.exe",
+   "<tmp>/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+   "powershell.exe"
+  ]
+ },
+ "msix.publish.absolute_powershell": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ],
+   [
+    "run",
+    [
+     "<tmp>/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-Command",
+     "$ErrorActionPreference = 'Stop'; $src = $env:JARVIS_MSIX_SRC; $dst = $env:JARVIS_MSIX_DST; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null; Copy-Item -LiteralPath $src -Destination $dst -Force; if (Test-Path -LiteralPath $dst) { exit 0 } else { exit 1 }"
+    ],
+    {
+     "capture_output": true,
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "encoding": "utf-8",
+     "env": {
+      "JARVIS_MSIX_DST": "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+      "JARVIS_MSIX_SRC": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+     },
+     "errors": "replace",
+     "stdin": -3,
+     "text": true,
+     "timeout": 60
+    }
+   ]
+  ],
+  "files": {
+   "Windows/System32/WindowsPowerShell/v1.0/powershell.exe": "x"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ],
+   [
+    "DEBUG",
+    "published out of the MSIX container: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ]
+  ],
+  "result": [
+   true
+  ]
+ },
+ "msix.publish.helper_cannot_run": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ],
+   [
+    "run",
+    [
+     "powershell.exe",
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-Command",
+     "$ErrorActionPreference = 'Stop'; $src = $env:JARVIS_MSIX_SRC; $dst = $env:JARVIS_MSIX_DST; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null; Copy-Item -LiteralPath $src -Destination $dst -Force; if (Test-Path -LiteralPath $dst) { exit 0 } else { exit 1 }"
+    ],
+    {
+     "capture_output": true,
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "encoding": "utf-8",
+     "env": {
+      "JARVIS_MSIX_DST": "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+      "JARVIS_MSIX_SRC": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+     },
+     "errors": "replace",
+     "stdin": -3,
+     "text": true,
+     "timeout": 60
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk": "trapped"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ],
+   [
+    "DEBUG",
+    "MSIX helper could not run for {'src': Path('<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk'), 'dst': Path('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk')}: no powershell"
+   ]
+  ],
+  "result": [
+   false,
+   true
+  ]
+ },
+ "msix.publish.helper_fails": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ],
+   [
+    "run",
+    [
+     "powershell.exe",
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-Command",
+     "$ErrorActionPreference = 'Stop'; $src = $env:JARVIS_MSIX_SRC; $dst = $env:JARVIS_MSIX_DST; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null; Copy-Item -LiteralPath $src -Destination $dst -Force; if (Test-Path -LiteralPath $dst) { exit 0 } else { exit 1 }"
+    ],
+    {
+     "capture_output": true,
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "encoding": "utf-8",
+     "env": {
+      "JARVIS_MSIX_DST": "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+      "JARVIS_MSIX_SRC": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+     },
+     "errors": "replace",
+     "stdin": -3,
+     "text": true,
+     "timeout": 60
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk": "trapped"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ],
+   [
+    "DEBUG",
+    "MSIX helper failed (rc=3) for {'src': Path('<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk'), 'dst': Path('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk')}: denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied denied d"
+   ]
+  ],
+  "result": [
+   false,
+   true
+  ]
+ },
+ "msix.publish.helper_times_out": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ],
+   [
+    "run",
+    [
+     "powershell.exe",
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-Command",
+     "$ErrorActionPreference = 'Stop'; $src = $env:JARVIS_MSIX_SRC; $dst = $env:JARVIS_MSIX_DST; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null; Copy-Item -LiteralPath $src -Destination $dst -Force; if (Test-Path -LiteralPath $dst) { exit 0 } else { exit 1 }"
+    ],
+    {
+     "capture_output": true,
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "encoding": "utf-8",
+     "env": {
+      "JARVIS_MSIX_DST": "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+      "JARVIS_MSIX_SRC": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+     },
+     "errors": "replace",
+     "stdin": -3,
+     "text": true,
+     "timeout": 60
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk": "trapped"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ],
+   [
+    "DEBUG",
+    "MSIX helper could not run for {'src': Path('<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk'), 'dst': Path('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk')}: Command 'powershell' timed out after 60 seconds"
+   ]
+  ],
+  "result": [
+   false,
+   true
+  ]
+ },
+ "msix.publish.not_redirected": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ]
+  ],
+  "files": {},
+  "log": [],
+  "result": [
+   true
+  ]
+ },
+ "msix.publish.nothing_trapped": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ]
+  ],
+  "files": {},
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ]
+  ],
+  "result": [
+   true
+  ]
+ },
+ "msix.publish.shadow_cannot_be_removed": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ],
+   [
+    "run",
+    [
+     "powershell.exe",
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-Command",
+     "$ErrorActionPreference = 'Stop'; $src = $env:JARVIS_MSIX_SRC; $dst = $env:JARVIS_MSIX_DST; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null; Copy-Item -LiteralPath $src -Destination $dst -Force; if (Test-Path -LiteralPath $dst) { exit 0 } else { exit 1 }"
+    ],
+    {
+     "capture_output": true,
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "encoding": "utf-8",
+     "env": {
+      "JARVIS_MSIX_DST": "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+      "JARVIS_MSIX_SRC": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+     },
+     "errors": "replace",
+     "stdin": -3,
+     "text": true,
+     "timeout": 60
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk": "trapped"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ],
+   [
+    "DEBUG",
+    "container shadow could not be removed at <tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk: held open"
+   ],
+   [
+    "DEBUG",
+    "published out of the MSIX container: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ]
+  ],
+  "result": [
+   true,
+   true
+  ]
+ },
+ "msix.publish.shadow_unreadable": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk": "trapped"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ]
+  ],
+  "result": [
+   true
+  ]
+ },
+ "msix.publish.success": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ],
+   [
+    "run",
+    [
+     "powershell.exe",
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-Command",
+     "$ErrorActionPreference = 'Stop'; $src = $env:JARVIS_MSIX_SRC; $dst = $env:JARVIS_MSIX_DST; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null; Copy-Item -LiteralPath $src -Destination $dst -Force; if (Test-Path -LiteralPath $dst) { exit 0 } else { exit 1 }"
+    ],
+    {
+     "capture_output": true,
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "encoding": "utf-8",
+     "env": {
+      "JARVIS_MSIX_DST": "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+      "JARVIS_MSIX_SRC": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+      "TEST_WORLD_MARK": "kept"
+     },
+     "errors": "replace",
+     "stdin": -3,
+     "text": true,
+     "timeout": 60
+    }
+   ]
+  ],
+  "files": {},
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ],
+   [
+    "DEBUG",
+    "published out of the MSIX container: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ]
+  ],
+  "result": [
+   true,
+   false
+  ]
+ },
+ "msix.remove_outside_container": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ],
+   [
+    "run",
+    [
+     "powershell.exe",
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-Command",
+     "$dst = $env:JARVIS_MSIX_DST; Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $dst) { exit 1 } else { exit 0 }"
+    ],
+    {
+     "capture_output": true,
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "encoding": "utf-8",
+     "env": {
+      "JARVIS_MSIX_DST": "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+     },
+     "errors": "replace",
+     "stdin": -3,
+     "text": true,
+     "timeout": 60
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk": "real"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ]
+  ],
+  "result": [
+   true,
+   false,
+   true
+  ]
+ },
+ "msix.remove_outside_container.helper_fails": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ],
+   [
+    "run",
+    [
+     "powershell.exe",
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-Command",
+     "$dst = $env:JARVIS_MSIX_DST; Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $dst) { exit 1 } else { exit 0 }"
+    ],
+    {
+     "capture_output": true,
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "encoding": "utf-8",
+     "env": {
+      "JARVIS_MSIX_DST": "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+     },
+     "errors": "replace",
+     "stdin": -3,
+     "text": true,
+     "timeout": 60
+    }
+   ]
+  ],
+  "files": {},
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ],
+   [
+    "DEBUG",
+    "MSIX helper failed (rc=1) for {'dst': Path('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk')}: "
+   ]
+  ],
+  "result": [
+   false,
+   false
+  ]
+ },
+ "msix.remove_outside_container.not_redirected": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ]
+  ],
+  "files": {},
+  "log": [],
+  "result": true
+ },
+ "msix.remove_outside_container.shadow_cannot_be_removed": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ],
+   [
+    "run",
+    [
+     "powershell.exe",
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-Command",
+     "$dst = $env:JARVIS_MSIX_DST; Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $dst) { exit 1 } else { exit 0 }"
+    ],
+    {
+     "capture_output": true,
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "encoding": "utf-8",
+     "env": {
+      "JARVIS_MSIX_DST": "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+     },
+     "errors": "replace",
+     "stdin": -3,
+     "text": true,
+     "timeout": 60
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk": "trapped"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ],
+   [
+    "DEBUG",
+    "container copy could not be removed at <tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk: held open"
+   ]
+  ],
+  "result": [
+   true,
+   true
+  ]
+ },
+ "msix.reveal": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ]
+  ],
+  "files": {},
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ],
+   [
+    "DEBUG",
+    "cleared stale MSIX container copy: <tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ],
+   [
+    "DEBUG",
+    "cleared stale MSIX container copy: <tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk"
+   ]
+  ],
+  "result": [
+   true,
+   false,
+   false
+  ]
+ },
+ "msix.reveal.cannot_clear": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 6
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk": "trapped"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Fam_1"
+   ],
+   [
+    "DEBUG",
+    "stale container copy could not be cleared at <tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk: held open"
+   ]
+  ],
+  "result": true
+ },
+ "msix.scripts": {
+  "calls": [],
+  "files": {},
+  "log": [],
+  "result": {
+   "ids": [
+    15700,
+    122
+   ],
+   "publish": "$ErrorActionPreference = 'Stop'; $src = $env:JARVIS_MSIX_SRC; $dst = $env:JARVIS_MSIX_DST; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null; Copy-Item -LiteralPath $src -Destination $dst -Force; if (Test-Path -LiteralPath $dst) { exit 0 } else { exit 1 }",
+   "remove": "$dst = $env:JARVIS_MSIX_DST; Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $dst) { exit 1 } else { exit 0 }"
+  }
+ },
+ "msix.shadow_path_for": {
+  "calls": [],
+  "files": {},
+  "log": [],
+  "result": {
+   "desktop": null,
+   "empty_family": null,
+   "inside_local_container": null,
+   "inside_roaming_container": null,
+   "local": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Local/App/bin/A.exe",
+   "no_family": null,
+   "no_local": null,
+   "no_roaming_local": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Local/x",
+   "no_roaming_start_menu": null,
+   "outside": null,
+   "packages_root": null,
+   "sibling_prefix": null,
+   "start_menu": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk",
+   "strings_accepted": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Local/x",
+   "the_root_itself": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Local"
+  }
+ },
+ "msix.shadow_path_for.case": {
+  "calls": [],
+  "files": {},
+  "log": [],
+  "result": "<tmp>/AppData/Local/Packages/Fam_1/LocalCache/Local/App/A.exe"
+ }
+}

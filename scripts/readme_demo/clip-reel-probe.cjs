@@ -42,7 +42,7 @@ const SECS = Number(process.env.DEMO_PROBE_SECS || 600);
       await page.keyboard.type(SAY, { delay: 4 });
       await page.keyboard.press('Enter');
     }
-    if (process.env.DEMO_VIEW === 'ide') { await sleep(Number(process.env.DEMO_VIEW_AFTER || 45) * 1000); await click('[data-testid="thread-tree-new-thread"]', { post: 1500 }); }
+    if (process.env.DEMO_VIEW === 'ide') { await sleep(Number(process.env.DEMO_VIEW_AFTER || 45) * 1000); await click('[data-testid="sidebar-new-chat"]', { post: 1500 }); }
     const t0 = Date.now();
     let lastLook = 0; let last = '', n = 0, idle = 0, approved = 0;
     while (Date.now() - t0 < SECS * 1000) {

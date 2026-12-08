@@ -6,10 +6,12 @@
 import type {
   FolioCheck,
   FolioDiff,
+  FolioGoal,
   FolioLesson,
   FolioOverview,
   FolioProject,
   FolioProposal,
+  FolioRecord,
   FolioRun,
 } from "@/lib/folioApi";
 
@@ -40,6 +42,8 @@ export function sampleProject(overrides: Partial<FolioProject> = {}): FolioProje
 export function readingOverview(): FolioOverview {
   return {
     paused: false,
+    investigations: [],
+    research_wait: "",
     first_visit: true,
     syncing: true,
     status: { at_ms: 0, note: "", running: "", seat: "" },
@@ -48,6 +52,8 @@ export function readingOverview(): FolioOverview {
     runs: [],
     checks: [],
     lessons: [],
+    record: [],
+    goals: [],
   };
 }
 
@@ -68,6 +74,8 @@ export function firstVisitOverview(): FolioOverview {
     });
   return {
     paused: false,
+    investigations: [],
+    research_wait: "",
     first_visit: true,
     syncing: false,
     status: { at_ms: 0, note: "", running: "", seat: "" },
@@ -94,6 +102,8 @@ export function firstVisitOverview(): FolioOverview {
     runs: [],
     checks: [],
     lessons: [],
+    record: [],
+    goals: [],
   };
 }
 
@@ -104,6 +114,7 @@ function proposals(now: number): FolioProposal[] {
     measure: "",
     objection: "",
     evidence: [] as string[],
+    rested: false,
     note: "",
     run: "",
   };
@@ -272,6 +283,7 @@ function runs(now: number): FolioRun[] {
     host: "github" as const,
     pr: null,
     provider: "pilot",
+    agent_id: "codex",
     nudges: 0,
     tests: "",
     changed: [] as string[],
@@ -307,7 +319,14 @@ function runs(now: number): FolioRun[] {
       state: "review",
       stage: "review",
       branch: "folio/paste-names",
-      pr: { number: 231, url: "https://github.com/example/harbor-notes/pull/231", draft: true, checks: "passing" },
+      pr: {
+        number: 231,
+        url: "https://github.com/example/harbor-notes/pull/231",
+        draft: false,
+        checks: "passing",
+        checked: "4f0c2a9e1b7d",
+        checks_url: "https://github.com/example/harbor-notes/actions/runs/9001",
+      },
       thread: "thread-paste",
       nudges: 1,
       tests: "52 passed, 0 failed (2 new)",
@@ -320,7 +339,7 @@ function runs(now: number): FolioRun[] {
         { ts_ms: now - 80 * MIN, kind: "nudge", text: "Asked for a test of the second paste." },
         { ts_ms: now - 50 * MIN, kind: "judge", text: "The result matches the order." },
         { ts_ms: now - 40 * MIN, kind: "critic", text: "Nothing to object to." },
-        { ts_ms: now - 35 * MIN, kind: "stage", text: "Pull request #231 is open as a draft." },
+        { ts_ms: now - 35 * MIN, kind: "stage", text: "Pull request #231 is open for review." },
       ],
       started_ms: now - 2 * HOUR,
       updated_ms: now - 35 * MIN,
@@ -428,6 +447,127 @@ function lessons(now: number): FolioLesson[] {
 }
 
 /**
+ * What the assistant counted about its own work: one kind of work with enough
+ * runs to compare, one with too few, and a source that rests.
+ */
+function record(now: number): FolioRecord[] {
+  return [
+    {
+      project: "harbor-notes",
+      cells: [
+        {
+          source: "scout",
+          kind: "fix",
+          level: 1,
+          settled: 8,
+          clean: 5,
+          corrected: 2,
+          closed: 0,
+          failed: 0,
+          declined: 1,
+          nudges: 1,
+          mastered: false,
+          progress: { verdict: "better", settled: 8, needed: 8, recent: { clean: 3, of: 4 }, before: { clean: 2, of: 4 } },
+        },
+        {
+          source: "scout",
+          kind: "prototype",
+          level: 3,
+          settled: 1,
+          clean: 0,
+          corrected: 0,
+          closed: 0,
+          failed: 1,
+          declined: 0,
+          nudges: 3,
+          mastered: false,
+          progress: { verdict: "too_few", settled: 1, needed: 8, recent: null, before: null },
+        },
+      ],
+      sources: [
+        {
+          source: "idea",
+          proposed: 4,
+          started: 1,
+          declined: 0,
+          discarded: 3,
+          merged: 0,
+          rest: { since_ms: now - 2 * DAY, until_ms: now + 12 * DAY, declined: 0, discarded: 3 },
+        },
+        { source: "scout", proposed: 6, started: 5, declined: 1, discarded: 0, merged: 4, rest: null },
+      ],
+    },
+    { project: "tide-table", cells: [], sources: [] },
+  ];
+}
+
+/** The goals it set itself: two open, one met and one missed in the history. */
+function goals(now: number): FolioGoal[] {
+  const base = {
+    project: "harbor-notes",
+    unit: "runs" as const,
+    state: "open" as const,
+    settled_ms: 0,
+    trigger: { kind: "", runs: [], proposals: [] },
+    prediction: null,
+    guardrails: [],
+    parents: [],
+    reason: { code: "", guardrails: [], by: "" },
+  };
+  return [
+    {
+      ...base,
+      id: "g-level",
+      kind: "level",
+      subject: "2",
+      target: 3,
+      span: 5,
+      baseline: { counted: 5, value: 2 },
+      progress: { counted: 2, value: 1 },
+      opened_ms: now - 3 * DAY,
+    },
+    {
+      ...base,
+      id: "g-source",
+      kind: "source",
+      subject: "idea",
+      target: 1,
+      span: 4,
+      unit: "proposals",
+      baseline: { counted: 4, value: 3 },
+      progress: { counted: 1, value: 1 },
+      opened_ms: now - 2 * DAY,
+    },
+    {
+      ...base,
+      id: "g-nudges",
+      kind: "nudges",
+      subject: "",
+      target: 1,
+      span: 5,
+      baseline: { counted: 5, value: 3 },
+      state: "met",
+      progress: { counted: 5, value: 1 },
+      opened_ms: now - 9 * DAY,
+      settled_ms: now - 4 * DAY,
+    },
+    {
+      ...base,
+      id: "g-first",
+      kind: "level",
+      subject: "1",
+      target: 3,
+      span: 5,
+      baseline: { counted: 0, value: 0 },
+      state: "missed",
+      progress: { counted: 5, value: 2 },
+      opened_ms: now - 20 * DAY,
+      settled_ms: now - 10 * DAY,
+    },
+  ];
+}
+
+/**
  * A page in use: a GitHub project in mode 1 with three waiting proposals (one
  * an exploration with hypothesis, measure and objection), one run in work, one
  * in review, a merged and a failed run; and a local project with a run in review.
@@ -435,6 +575,8 @@ function lessons(now: number): FolioLesson[] {
 export function workingOverview(now = Date.now()): FolioOverview {
   return {
     paused: false,
+    investigations: [],
+    research_wait: "",
     first_visit: false,
     syncing: false,
     status: { at_ms: now - 12 * MIN, note: "", running: "Search finds notes with accents", seat: "pilot" },
@@ -469,6 +611,8 @@ export function workingOverview(now = Date.now()): FolioOverview {
     runs: runs(now),
     checks: CHECKS,
     lessons: lessons(now),
+    record: record(now),
+    goals: goals(now),
   };
 }
 

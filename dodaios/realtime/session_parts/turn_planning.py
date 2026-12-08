@@ -76,12 +76,17 @@ class _TurnPlanningMixin(_HostBase):
                 voiced_ms,
             )
             text = ""
-        return _s.resolve_output_language(
+        resolved = _s.resolve_conversation_language(
             pin,
             self._stt_language,
             text,
             conversation_language=conversation,
         )
+        if resolved == "unknown":
+            from dodaios.i18n.locales import DEFAULT_LOCALE
+
+            return DEFAULT_LOCALE
+        return resolved
 
     def _plan_turn(self, text: str) -> TurnPlan:
         """Use the Brain's canonical plan, with a live-catalog local fallback."""

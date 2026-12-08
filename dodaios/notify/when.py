@@ -126,7 +126,12 @@ _NIGHT_WORDS: Final[frozenset[str]] = frozenset(
     {"tonight", "heute abend", "esta noche", "hoje à noite"}  # i18n-allow
 )
 _DAY_WORD = re.compile(
-    _W + "(" + "|".join(re.escape(w) for w in sorted(_DAY_WORDS, key=len, reverse=True)) + ")" + _E,
+    r"(?<!\bpor la )(?<!\bde la )(?<!\ben la )"
+    + _W
+    + "("
+    + "|".join(re.escape(w) for w in sorted(_DAY_WORDS, key=len, reverse=True))
+    + ")"
+    + _E,
     re.I,
 )
 
@@ -228,6 +233,9 @@ _PART_WORDS: Final[dict[str, str]] = {
     "abends": "evening",
     "nachts": "night",  # i18n-allow
     "mañana por la": "morning",
+    "por la mañana": "morning",
+    "de la mañana": "morning",
+    "en la mañana": "morning",
     "mediodía": "noon",
     "tarde": "afternoon",  # i18n-allow
     "noche": "night",  # i18n-allow

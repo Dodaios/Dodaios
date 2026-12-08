@@ -79,27 +79,37 @@ async def test_mode_1_waits_for_the_seal(world: World, tmp_path: Path) -> None:
     run = only_run(world)
     assert run.state == "review" and run.mode == 1
     pull = world.host.pulls[1]
-    assert pull.draft is True, "nothing merges unseen in mode 1"
+    assert world.host.drafts == [False], "opened as a normal pull request, not a draft"
+    assert pull.draft is False and pull.auto_merge is False, "open for review, never auto-merged"
     assert ("merge", 1) not in world.host.calls
     assert "CHECK:" not in world.host.bodies[0]
 
 
-async def test_mode_2_runs_by_itself_and_stops_at_a_draft(world: World, tmp_path: Path) -> None:
+async def test_mode_2_runs_by_itself_and_stops_at_an_open_pull_request(
+    world: World, tmp_path: Path
+) -> None:
     await ready(world, tmp_path, mode=2)
     world.thread.script = [build_mul]
     await world.folio.tick()
     await world.finish_runs()
 
     run = only_run(world)
-    assert run.state == "review" and world.host.pulls[1].draft is True
+    assert run.state == "review" and world.host.drafts == [False]
+    assert world.host.pulls[1].draft is False, "ready for review, so the pull request CI runs"
+    assert "It stays open for review" in world.host.bodies[0]
     assert "Add a mul function" in world.thread.sent[0]
     assert "never enable auto-merge" in world.thread.sent[0]
     assert run.data["tests"], "the judge ran the repository's tests"
+    # The page names the coding agent and its CLI id, so it can draw the agent's mark.
+    sent = next(r for r in (await world.folio.overview())["runs"] if r["id"] == run.id)
+    assert sent["agent_id"] == run.data["provider"] and sent["agent_id"]
+    assert sent["provider"]
 
-    # A repository rule switched auto-merge on and marked it ready: Folio holds it again.
-    world.host.set(1, draft=False, auto_merge=True)
+    # A repository rule switched auto-merge on, with passing checks: Folio switches it off
+    # again and the pull request stays open, not a draft.
+    world.host.set(1, auto_merge=True, checks="passing")
     await world.folio.tick()
-    assert world.host.pulls[1].draft is True and world.host.pulls[1].auto_merge is False
+    assert world.host.pulls[1].draft is False and world.host.pulls[1].auto_merge is False
     assert ("merge", 1) not in world.host.calls
 
     # The person approves on the page: ready, merged, settled.
@@ -119,11 +129,16 @@ async def test_mode_3_merges_once_the_checks_pass(world: World, tmp_path: Path) 
     assert world.host.pulls[1].draft is False
     assert "Dodaios checks your work, opens the pull request and merges it" in world.thread.sent[0]
 
-    world.host.set(1, checks="PENDING", head_oid=run.data["head"])
+    world.host.set(1, checks="pending", head_oid=run.data["head"])
+    await world.folio.tick()
+    assert world.store.run(run.id).state == "review", "checks wait to start: nothing is merged"
+
+    world.host.set(1, checks="running")
     await world.folio.tick()
     assert world.store.run(run.id).state == "review", "checks still run: nothing is merged"
+    assert world.store.run(run.id).data["pr"]["checks"] == "running"
 
-    world.host.set(1, checks="SUCCESS")
+    world.host.set(1, checks="passing")
     await world.folio.tick()
     assert ("merge", 1) in world.host.calls
     assert world.store.run(run.id).state == "merged"
@@ -137,7 +152,7 @@ async def test_mode_3_never_bypasses_a_rule_that_refuses_the_merge(
     await world.folio.tick()
     await world.finish_runs()
     run = only_run(world)
-    world.host.set(1, checks="SUCCESS")
+    world.host.set(1, checks="passing")
     world.host.refuse_merge = "At least 1 approving review is required"
     await world.folio.tick()
     after = world.store.run(run.id)
@@ -293,6 +308,54 @@ async def test_a_usage_limit_puts_the_proposal_back(world: World, tmp_path: Path
     assert "holding" in summary["note"], "no second run right after a usage limit"
 
 
+async def test_a_coding_cli_that_keeps_failing_puts_the_proposal_back(
+    world: World, tmp_path: Path
+) -> None:
+    key = await ready(world, tmp_path, mode=2)
+
+    def crashed(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.say(
+            sid,
+            turn,
+            "",
+            status="error",
+            error="The process that ran this agent stopped unexpectedly.",
+        )
+
+    world.thread.script = [crashed] * 6
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.state == "stopped", "the agent never got to work: not a failure"
+    assert "the coding CLI kept failing" in run.note
+    assert world.store.proposals()[0].state == "proposed"
+    assert world.store.lessons(key) == [], "a crashing CLI teaches nothing about the work"
+    page = await world.folio.overview()
+    level = next(p for p in page["projects"] if p["key"] == key)["level"]
+    assert level["settled"] == 0, "a held run does not count for the level"
+
+
+async def test_a_crash_between_turns_that_changed_something_is_not_a_standstill(
+    world: World, tmp_path: Path
+) -> None:
+    await ready(world, tmp_path, mode=2)
+
+    def crashed(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.say(
+            sid,
+            turn,
+            "",
+            status="error",
+            error="The process that ran this agent stopped unexpectedly.",
+        )
+
+    world.thread.script = [crashed, build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.state == "review" and run.data["nudges"] == 1
+
+
 async def test_no_free_seat_starts_nothing(world: World, tmp_path: Path) -> None:
     await ready(world, tmp_path, mode=2)
     world.seat = None
@@ -354,7 +417,7 @@ async def test_a_failing_check_on_the_pull_request_goes_back_to_the_agent(
     await world.folio.tick()
     await world.finish_runs()
     run = only_run(world)
-    world.host.set(1, checks="FAILURE", failing=("lint",))
+    world.host.set(1, checks="failing", failing=("lint",))
 
     def fix(thread: FakeThread, sid: str, turn: str) -> None:
         thread.write(sid, "calc.py", MUL + "\n")
@@ -425,8 +488,78 @@ async def test_an_agent_opened_pull_request_is_adopted_and_held(
     await world.finish_runs()
     assert len(world.host.pulls) == 1, "adopted, not opened twice"
     pull = world.host.pulls[1]
-    assert pull.draft is True and pull.auto_merge is False
+    assert pull.draft is False and pull.auto_merge is False, "open for review, auto-merge off"
     assert only_run(world).state == "review"
+
+
+async def test_a_draft_the_agent_opened_itself_is_marked_ready_for_review(
+    world: World, tmp_path: Path
+) -> None:
+    await ready(world, tmp_path, mode=2)
+
+    def lands_as_draft(thread: FakeThread, sid: str, turn: str) -> None:
+        build_mul(thread, sid, turn)
+        folder = Path(thread.folders[sid])
+        branch = git(folder, "rev-parse", "--abbrev-ref", "HEAD")
+        git(folder, "add", "-A")
+        git(folder, "commit", "-m", "feat: mul")
+        git(folder, "push", "-u", "origin", branch)
+        made = world.host.create(
+            "me/proj", head=branch, base="main", title="mul", body="by the agent", draft=True
+        )
+        world.host.set(made.number, head_oid=git(folder, "rev-parse", "HEAD"))
+
+    world.thread.script = [lands_as_draft]
+    await world.folio.tick()
+    await world.finish_runs()
+    assert ("ready", 1) in world.host.calls
+    assert world.host.pulls[1].draft is False
+    assert only_run(world).data["pr"]["draft"] is False
+    assert ("merge", 1) not in world.host.calls
+
+
+@pytest.mark.parametrize("checks", ["pending", "running", "failing"])
+async def test_an_approval_waits_for_checks_that_have_not_passed(
+    world: World, tmp_path: Path, checks: str
+) -> None:
+    await ready(world, tmp_path, mode=2)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    world.host.set(1, checks=checks, head_oid=run.data["head"])
+    assert await world.folio.approve(run.id) == "Approved. It merges as soon as its checks pass."
+    assert ("merge", 1) not in world.host.calls
+    assert world.store.run(run.id).state == "review"
+
+    world.host.set(1, checks="passing")
+    await world.folio.tick()
+    assert ("merge", 1) in world.host.calls, "merged once its checks passed"
+    assert world.store.run(run.id).state == "merged"
+
+
+async def test_no_checks_in_a_project_with_ci_are_never_a_pass(
+    world: World, tmp_path: Path
+) -> None:
+    from dodaios.folio import review
+
+    await ready(world, tmp_path, mode=3)
+    world.thread.script = [build_mul]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    world.store.save_run(run, ci=True, opened_ms=1)
+    assert world.host.pulls[1].checks == "none"
+    await world.folio.tick()
+    assert ("merge", 1) not in world.host.calls, "absent checks are not a pass"
+    assert world.store.run(run.id).state == "review"
+    assert world.store.run(run.id).data["pr"]["checks"] == "none"
+
+    # Without CI of its own, the local proof is all there is: landed after the grace.
+    world.store.save_run(world.store.run(run.id), ci=False, opened_ms=1)
+    assert review.NO_CI_GRACE_MS < 10**12
+    await world.folio.tick()
+    assert ("merge", 1) in world.host.calls
 
 
 async def test_pause_starts_nothing_and_the_person_can_stop_a_run(

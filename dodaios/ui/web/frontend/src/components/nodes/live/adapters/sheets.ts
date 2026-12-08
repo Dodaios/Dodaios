@@ -16,7 +16,7 @@
  */
 import { columnTotal, computeRows, formulaPlan, totalAllowed } from "../../editors/sheets/formula";
 import { columnKind, type Row, type Sheet, type SheetColumn, type SheetsSpec } from "../../editors/sheets/model";
-import { LIVE_TIMING, prefersReducedMotion, revealDelays } from "../playback";
+import { LIVE_TIMING, prefersReducedMotion } from "../playback";
 import type { RevealAdapter, RevealInput, RevealStep } from "../reveal";
 import { cellsWriting } from "../writing";
 
@@ -136,17 +136,22 @@ export const sheetsReveal: RevealAdapter = {
     // 3. The body, row by row from the top, each with its values and formatting.
     for (const row of changedRows(before, next, sheet)) steps.push(typedRow(root, `/sheets/${sheet}/rows/${row}`, "td"));
 
-    // 4. Totals that moved with the new rows update in place, once the rows are in.
+    // 4. Totals that moved with the new rows update in place, right after the last row finishes typing.
     const cols = changedTotals(before, next, sheet);
-    if (cols.length > 0 && steps.length > 0 && !prefersReducedMotion()) {
-      const delays = revealDelays(steps.length);
-      const wait = (delays[delays.length - 1] ?? 0) + LIVE_TIMING.fadeMs;
-      window.setTimeout(() => {
-        for (const col of cols) {
-          const el = root.querySelector(`[data-testid="sheet-total-${col}"]`);
-          if (el) mark(el);
-        }
-      }, wait);
+    if (cols.length > 0 && steps.length > 0) {
+      const totalEls = cols
+        .map((col) => root.querySelector(`[data-testid="sheet-total-${col}"]`))
+        .filter((el): el is Element => el !== null);
+      if (totalEls.length > 0) {
+        steps.push({
+          target: { element: totalEls[0] },
+          visible: true,
+          framed: false,
+          onReveal: () => {
+            if (!prefersReducedMotion()) for (const el of totalEls) mark(el);
+          },
+        });
+      }
     }
     return steps;
   },

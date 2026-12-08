@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from "react";
 
 import { bootSettled } from "@/lib/bootStagger";
+import type { CatalogPlugin, Plugin } from "@/views/plugins/pluginTypes";
 
 /** One plugin whose connection needs the person. */
 export interface PluginAttentionItem {
   id: string;
   name: string;
+  artwork: Pick<Plugin, "logoSlug" | "logoColor" | "logoUrl">;
   status: "needs_reauth" | "error";
   /** When the connection was flagged; `null` when the backend recorded none. */
   reauthAt: string | null;
@@ -33,7 +35,7 @@ async function check(run: number): Promise<void> {
     const res = await fetch("/api/marketplace/plugins", { cache: "no-store" });
     if (!res.ok) return;
     const data = (await res.json()) as {
-      plugins?: { id?: string; status?: string; display_name?: string; reauth_at?: string | null }[];
+      plugins?: Partial<CatalogPlugin>[];
     };
     if (run !== generation) return;
     const items: PluginAttentionItem[] = (data.plugins ?? [])
@@ -41,6 +43,11 @@ async function check(run: number): Promise<void> {
       .map((p) => ({
         id: p.id ?? "",
         name: p.display_name ?? "",
+        artwork: {
+          logoSlug: p.logo_slug ?? "",
+          logoColor: p.logo_color ?? undefined,
+          logoUrl: p.logo_url ?? undefined,
+        },
         status: p.status as PluginAttentionItem["status"],
         reauthAt: p.reauth_at ?? null,
       }));

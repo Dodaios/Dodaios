@@ -757,12 +757,10 @@ async def test_open_session_uses_current_default_model(
     session = await GeminiLiveProvider(api_key="test-key").open_session(
         RealtimeSessionConfig(model="")
     )
-    assert holder["client"].aio.live.connect_calls[0][0] == (
-        "gemini-3.1-flash-live-preview"
-    )
+    assert holder["client"].aio.live.connect_calls[0][0] == "gemini-4-live"
     # The session tells the orchestrator which id it REALLY opened — usage is
     # metered and priced against it, so an empty pin must not leak through.
-    assert session.model == "gemini-3.1-flash-live-preview"
+    assert session.model == "gemini-4-live"
     await session.close()
 
 
@@ -1656,10 +1654,20 @@ def test_sanitizer_collapses_tuple_form_items() -> None:
     assert result["items"] == {"type": "string"}
 
 
-def test_sanitizer_renders_enum_members_as_strings() -> None:
-    schema = {"type": "integer", "enum": [1, 2, 3]}
+def test_sanitizer_moves_a_numeric_enum_into_the_description() -> None:
+    """Gemini takes ``enum`` only on a string type (#2103): an integer enum
+    keeps its type and names its values in the description instead."""
+    schema = {"type": "integer", "enum": [1, 2, 3], "description": "Level."}
 
-    assert _sanitize(schema) == {"type": "integer", "enum": ["1", "2", "3"]}
+    assert _sanitize(schema) == {"type": "integer", "description": "Level. One of: 1, 2, 3."}
+
+
+def test_sanitizer_renders_string_enum_members_as_strings() -> None:
+    assert _sanitize({"enum": ["a", 2, None]}) == {
+        "type": "string",
+        "enum": ["a", "2"],
+        "nullable": True,
+    }
 
 
 def test_declaration_the_sdk_rejects_is_dropped_not_raised() -> None:

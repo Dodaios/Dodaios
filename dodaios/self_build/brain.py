@@ -194,7 +194,7 @@ def family(seat: Seat) -> str:
     ``""`` when the provider id is unknown.
     """
     from dodaios.providers.catalog import PROVIDERS
-    from dodaios.ui.web.provider_families import family_of
+    from dodaios.providers.families import family_of
 
     for spec in PROVIDERS:
         if spec.id == seat.provider:

@@ -195,26 +195,9 @@ class SessionLoopMixin(_HostBase):
                 self._active_realtime_provider = ""
                 self._active_realtime_model = ""
                 self._voice_engine_transitioning = False
-                # PTT is one-shot per hold — disarm before the next session so a
-                # stale flag can never reroute a later wake-word session into
-                # the raw-recording path.
-                # Hanging up ends a coding-agent brief that is still being
-                # written, the same way it does on the realtime engine (see
-                # ``RealtimeVoiceSession._abandon_spoken_workspace_briefs``):
-                # composing takes 10-30 s, and a pane typed into after the user
-                # stopped waiting is work they no longer asked for. Idempotent —
-                # a realtime call that already dropped its briefs leaves none
-                # here. Skipped on an engine reconnect: that session re-arms and
-                # the order the user gave is still live.
-                if not reopen_after_engine_change:
-                    try:
-                        from dodaios.agentic_ide.fanout import cancel_spoken_deliveries
-
-                        cancel_spoken_deliveries(
-                            reason=f"the call ended ({hangup_reason or 'unknown'})"
-                        )
-                    except Exception:  # noqa: BLE001 — teardown must never crash
-                        _pl.log.debug("Workspace brief teardown failed", exc_info=True)
+                # Spoken workspace briefs still being composed when the user
+                # hangs up are intentionally left running so they finish and
+                # hand off to the Dodaios chat via ParkedWorkBoard.
                 # Whatever was spoken after the last utterance (the goodbye, a
                 # late announcement) is settled BEFORE the session closes, or
                 # the recorder has no open session to file it under.
@@ -252,7 +235,7 @@ class SessionLoopMixin(_HostBase):
                     # the user's microphone is open a few milliseconds later (or
                     # already is), and a tone played into it is speaker echo the
                     # transcription then has to eat.
-                    if not self._dictation_blocks_activation():
+                    if self._disconnect_earcon_due():
                         await self._play_earcon(_pl.DISCONNECT_PCM)
                     lock_s = self._post_hangup_lock_seconds()
                     self._wake_lock_until = time.time() + lock_s
@@ -284,6 +267,22 @@ class SessionLoopMixin(_HostBase):
             await self._player.play_pcm(pcm, sample_rate=sample_rate)
         except Exception as exc:  # noqa: BLE001
             _pl.log.debug("Earcon playback skipped (%s).", exc)
+
+    async def _sound_disconnect(self) -> None:
+        """Sound the end of a call now, although its session returns a moment later.
+
+        A call that still waits for the record of what was said is over for the
+        person when they hang up: the earcon at the session's own end would
+        come seconds late. That one is skipped after this one.
+        """
+        self._disconnect_sounded = True
+        if not self._dictation_blocks_activation():
+            await self._play_earcon(_pl.DISCONNECT_PCM)
+
+    def _disconnect_earcon_due(self) -> bool:
+        """Whether the end of the session that just returned still has to be sounded."""
+        sounded, self._disconnect_sounded = getattr(self, "_disconnect_sounded", False), False
+        return not sounded and not self._dictation_blocks_activation()
 
     def _start_listening_cue(self) -> None:
         """Confirm native capture once, without blocking or suppressing input."""

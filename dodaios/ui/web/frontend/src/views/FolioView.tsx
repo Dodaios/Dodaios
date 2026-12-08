@@ -4,40 +4,44 @@
  * project, looks after it until the work is done, and ends with a pull request
  * or a merge. The person is not a programmer; they decide by reading this page.
  *
- * The page fills its view and is built from the app's own parts (header,
- * cards, buttons, switches, badges) and tokens, so it reads like every other
- * page in both themes. On the first visit it asks which projects to look
- * after. After that it holds one tab per project that is switched on. A
- * project's page has the work on the left (what waits for review, the
- * proposals, what is in work, the history, the checks and lessons) and the
- * project's own panel on the right (how far the assistant may go, and the
- * level). In a narrow view the panel stands above the work.
- *
- * The layout answers to the width of the view, not of the window (container
- * queries), because the page can be one tile among several.
+ * It reads like an inbox. On the first visit the page asks which projects to
+ * look after. After that it holds one tab per project that is switched on, a
+ * line with the project's mode and level, and below it a list and a reading
+ * pane: the list on the left names every piece of work in one line each,
+ * grouped by what the person does with it (needs you, up next, in work,
+ * history, learned: the goals it set itself, what it knows about its own work,
+ * its checks and lessons); the pane on the right shows the one that is picked, at
+ * reading size, with its decision right under the title. In a narrow view the
+ * list fills the view and the pane opens over it with a way back.
  *
  * Data: `GET /api/folio`. Live through `FolioChanged` (hooks/useWebSocket.ts)
  * and a 30-second read while the page is on screen. It never interrupts: an
  * action answers beside its own control, never in a toast.
  */
-import { useState } from "react";
-import { Pause, Play } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, Pause, Play } from "lucide-react";
 import { fill, useLocaleChunk, useT } from "@/i18n";
 import { FolioIcon } from "@/components/icons/sectionIcons";
-import { PageHeader } from "@/components/layout/PageHeader";
 import { useRunLocale } from "@/components/runs/format";
 import { Button } from "@/components/ui/button";
 import { useFolio, useFolioActions, type FolioActions } from "@/hooks/useFolio";
 import { FolioApiError, folioApi, type FolioOverview, type FolioProject } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
+import { InboxList, type Learned } from "./folio/Inbox";
+import { CharterPage } from "./folio/Charter";
+import { ResearchDetail } from "./folio/Research";
+import { GoalsDetail, KnowledgeDetail } from "./folio/Learning";
 import { ProjectChoice, ReadingProjects } from "./folio/ProjectChoice";
-import { ProjectHead } from "./folio/ProjectHead";
-import { ProposalsSection } from "./folio/Proposals";
-import { ChecksAndLessons, Chronicle } from "./folio/Records";
-import { RunForReview, RunInWork } from "./folio/Runs";
-import { CARD, Count, Empty, ErrorLine, Section } from "./folio/parts";
-import { projectPage, waitingFor } from "./folio/words";
+import { Blocked, ProjectHead } from "./folio/ProjectHead";
+import { OwnIdea, ProposalDetail } from "./folio/Proposals";
+import { LearnedDetail, PastDetail } from "./folio/Records";
+import { ReviewDetail, WorkDetail } from "./folio/Runs";
+import { Count, ErrorLine, TextLink } from "./folio/parts";
+import { inbox, projectPage, waitingFor, type InboxItem } from "./folio/words";
+
+/** Below this width the list and the pane take turns instead of standing side by side. */
+const SPLIT_MIN = 860;
 
 export function FolioView() {
   const ready = useLocaleChunk("folio");
@@ -49,36 +53,32 @@ export function FolioView() {
 
   const data = query.data;
   const missing = query.error instanceof FolioApiError && (query.error.status === 404 || query.error.status === 503);
+  const choice = data && (data.first_visit || choosing);
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto [container-type:inline-size]" data-testid="folio-view">
-      <div className="flex min-h-full w-full flex-col px-8 pb-12">
-        {!ready || query.isPending ? (
-          <PageSkeleton label={ready ? t("folio.loading") : undefined} />
-        ) : missing ? (
-          <Notice text={t("folio.error.unavailable")} />
-        ) : query.error || !data ? (
-          <Notice
-            text={fill(t("folio.error.load"), { detail: query.error?.message ?? "" })}
-            retry={{ label: t("folio.error.retry"), busy: query.isFetching, onClick: () => void query.refetch() }}
-          />
-        ) : data.first_visit ? (
-          <>
-            <Masthead data={data} actions={actions} bare />
-            <ProjectChoice data={data} actions={actions} first />
-          </>
-        ) : choosing ? (
-          <>
-            <Masthead data={data} actions={actions} bare />
-            <ProjectChoice data={data} actions={actions} first={false} onDone={() => setChoosing(false)} />
-          </>
-        ) : (
-          <>
+    <div className="flex h-full min-h-0 flex-col" data-testid="folio-view">
+      {!ready || query.isPending ? (
+        <PageSkeleton label={ready ? t("folio.loading") : undefined} />
+      ) : missing ? (
+        <Notice text={t("folio.error.unavailable")} />
+      ) : query.error || !data ? (
+        <Notice
+          text={fill(t("folio.error.load"), { detail: query.error?.message ?? "" })}
+          retry={{ label: t("folio.error.retry"), busy: query.isFetching, onClick: () => void query.refetch() }}
+        />
+      ) : choice ? (
+        <div className="min-h-0 flex-1 overflow-y-auto px-8 pb-12">
+          <Masthead data={data} actions={actions} bare />
+          <ProjectChoice data={data} actions={actions} first={data.first_visit} onDone={() => setChoosing(false)} />
+        </div>
+      ) : (
+        <>
+          <div className="shrink-0 px-8">
             <Masthead data={data} actions={actions} onProjects={() => setChoosing(true)} />
-            <Projects data={data} actions={actions} picked={picked} onPick={setPicked} onProjects={() => setChoosing(true)} />
-          </>
-        )}
-      </div>
+          </div>
+          <Projects data={data} actions={actions} picked={picked} onPick={setPicked} onProjects={() => setChoosing(true)} />
+        </>
+      )}
     </div>
   );
 }
@@ -101,60 +101,63 @@ function Masthead({
   const locale = useRunLocale();
   const pauseError = actions.error("pause");
   const { status } = data;
+  // What Folio did last, in full: the tooltip of the status, and read out to screen readers.
+  const detail = [
+    data.paused
+      ? t("folio.pause.banner")
+      : status.at_ms
+        ? fill(t("folio.status.last"), { when: relativeTime(status.at_ms, locale) })
+        : t("folio.status.never"),
+    status.note,
+    status.running && fill(t("folio.status.running"), { what: status.running }),
+    status.seat && fill(t("folio.status.seat"), { seat: status.seat }),
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <div className="flex shrink-0 flex-col gap-3 pb-5">
-      <PageHeader
-        className="pb-0"
-        icon={<FolioIcon />}
-        title={t("folio.title")}
-        description={t("folio.subtitle")}
-        actions={
-          bare ? undefined : (
-            <>
-              <Button type="button" variant="outline" data-testid="folio-projects-open" onClick={onProjects}>
-                {t("folio.projects.open")}
-              </Button>
-              <Button
-                type="button"
-                variant={data.paused ? "default" : "outline"}
-                disabled={actions.busy("pause")}
-                aria-pressed={data.paused}
-                data-testid={data.paused ? "folio-resume" : "folio-pause"}
-                onClick={() => void actions.run("pause", () => folioApi.pause(!data.paused))}
-              >
-                {data.paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
-                {t(data.paused ? "folio.pause.resume" : "folio.pause.stop")}
-              </Button>
-            </>
-          )
-        }
-      />
-      {!bare && pauseError && <ErrorLine className="text-right">{pauseError}</ErrorLine>}
-      {!bare && (
-        <p
-          className="flex items-start gap-2 text-sm text-muted-foreground"
-          data-testid="folio-status"
-          data-paused={data.paused ? "true" : "false"}
-        >
-          <span
-            aria-hidden="true"
-            className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", data.paused ? "bg-warning" : "bg-success")}
-          />
-          <span>
-            {data.paused ? (
-              <strong className="font-medium text-foreground">{t("folio.pause.banner")}</strong>
-            ) : status.at_ms ? (
-              fill(t("folio.status.last"), { when: relativeTime(status.at_ms, locale) })
-            ) : (
-              t("folio.status.never")
+    <header className="flex flex-col gap-2 pb-5 pt-6" data-testid="section-header">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <span aria-hidden="true" className="flex h-9 w-9 items-center justify-center rounded-lg bg-secondary text-foreground [&>svg]:h-5 [&>svg]:w-5">
+          <FolioIcon />
+        </span>
+        <h1 className="text-page font-semibold text-foreground-strong">{t("folio.title")}</h1>
+        {!bare && (
+          <p
+            className={cn(
+              "inline-flex items-center gap-2 rounded-full px-3 py-1 text-body font-medium",
+              data.paused ? "bg-warning/[0.12] text-warning" : "bg-success/[0.12] text-success",
             )}
-            {status.note && <> {status.note}</>}
-            {status.running && <> {fill(t("folio.status.running"), { what: status.running })}</>}
-            {status.seat && <> {fill(t("folio.status.seat"), { seat: status.seat })}</>}
-          </span>
-        </p>
-      )}
-    </div>
+            title={detail}
+            data-testid="folio-status"
+            data-paused={data.paused ? "true" : "false"}
+          >
+            <span aria-hidden="true" className={cn("h-2 w-2 rounded-full", data.paused ? "bg-warning" : "bg-success motion-safe:animate-pulse")} />
+            {t(data.paused ? "folio.visual.paused" : "folio.visual.watching")}
+            <span className="sr-only">{detail}</span>
+          </p>
+        )}
+        {!bare && (
+          <div className="ml-auto flex items-center gap-2">
+            <Button type="button" variant="ghost" data-testid="folio-projects-open" onClick={onProjects}>
+              {t("folio.projects.open")}
+            </Button>
+            <Button
+              type="button"
+              variant={data.paused ? "default" : "outline"}
+              disabled={actions.busy("pause")}
+              aria-pressed={data.paused}
+              data-testid={data.paused ? "folio-resume" : "folio-pause"}
+              onClick={() => void actions.run("pause", () => folioApi.pause(!data.paused))}
+            >
+              {data.paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+              {t(data.paused ? "folio.pause.resume" : "folio.pause.stop")}
+            </Button>
+          </div>
+        )}
+      </div>
+      {bare && <p className="text-reading text-muted-foreground">{t("folio.subtitle")}</p>}
+      {!bare && pauseError && <ErrorLine className="text-right">{pauseError}</ErrorLine>}
+    </header>
   );
 }
 
@@ -174,15 +177,21 @@ function Projects({
   onProjects: () => void;
 }) {
   const t = useT();
+  // The project whose charter is open in place of its list and reading pane.
+  const [charter, setCharter] = useState<string | null>(null);
   const enabled = data.projects.filter((project) => project.enabled);
-  if (enabled.length === 0 && data.syncing && data.projects.length === 0) return <ReadingProjects />;
+  if (enabled.length === 0 && data.syncing && data.projects.length === 0) {
+    return (
+      <div className="px-8">
+        <ReadingProjects />
+      </div>
+    );
+  }
   if (enabled.length === 0) {
     return (
-      <section className={cn(CARD, "flex flex-col items-start gap-3 p-5")} data-testid="folio-none">
-        <div>
-          <h2 className="text-lg font-semibold text-foreground-strong">{t("folio.none.title")}</h2>
-          <p className="mt-1 text-base text-muted-foreground">{t("folio.none.body")}</p>
-        </div>
+      <section className="flex flex-col items-start gap-3 px-8 py-6" data-testid="folio-none">
+        <h2 className="text-title font-semibold text-foreground-strong">{t("folio.none.title")}</h2>
+        <p className="text-reading text-muted-foreground">{t("folio.none.body")}</p>
         <Button type="button" onClick={onProjects}>
           {t("folio.projects.open")}
         </Button>
@@ -196,8 +205,8 @@ function Projects({
 
   return (
     <>
-      <nav aria-label={t("folio.spine.label")}>
-        <div role="tablist" className="flex flex-wrap items-center gap-x-6 border-b border-border">
+      <nav aria-label={t("folio.spine.label")} className="flex shrink-0 flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-border px-8 pb-2">
+        <div role="tablist" className="-mb-2 flex flex-wrap items-center gap-x-6">
           {enabled.map((project) => {
             const waiting = waitingFor(data, project.key);
             const on = project.key === current.key;
@@ -211,7 +220,7 @@ function Projects({
                 data-project={project.key}
                 onClick={() => onPick(project.key)}
                 className={cn(
-                  "relative -mb-px flex h-10 items-center gap-2 border-b-2 text-base font-medium transition-colors",
+                  "relative -mb-px flex h-10 items-center gap-2 border-b-2 text-body font-medium transition-colors",
                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                   on ? "border-accent text-foreground-strong" : "border-transparent text-muted-foreground hover:text-foreground",
                 )}
@@ -230,120 +239,174 @@ function Projects({
             );
           })}
         </div>
+        <ProjectHead
+          project={current}
+          actions={actions}
+          charterOpen={charter === current.key}
+          onCharter={() => setCharter(charter === current.key ? null : current.key)}
+        />
       </nav>
-      <ProjectPage key={current.key} data={data} project={current} actions={actions} />
+      {current.blocked && (
+        <div className="shrink-0 px-8 pt-3">
+          <Blocked data-testid="folio-blocked" title={t("folio.blocked.title")} reason={current.blocked} />
+        </div>
+      )}
+      {charter === current.key ? (
+        <CharterPage key={current.key} project={current} actions={actions} onBack={() => setCharter(null)} />
+      ) : (
+        <ProjectPage key={current.key} data={data} project={current} actions={actions} />
+      )}
     </>
   );
 }
 
-/** Where the page scrolls when a tile of the overview is pressed. */
-function showSection(id: string) {
-  document.getElementById(id)?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-}
-
-/** The project at a glance: how much stands in each part of the page. A tile leads to its part. */
-function Overview({ tiles }: { tiles: { id: string; label: string; n: number; calls?: boolean }[] }) {
-  return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border [@container_(min-width:640px)]:grid-cols-4">
-      {tiles.map((tile) => (
-        <button
-          key={tile.id}
-          type="button"
-          onClick={() => showSection(tile.id)}
-          className={cn(
-            "flex flex-col gap-0.5 bg-card px-5 py-4 text-left transition-colors hover:bg-secondary",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          )}
-        >
-          <span
-            className={cn(
-              "text-xl font-semibold tabular-nums",
-              tile.n === 0 ? "text-foreground-faint" : tile.calls ? "text-accent" : "text-foreground-strong",
-            )}
-          >
-            {tile.n}
-          </span>
-          <span className="text-sm text-muted-foreground">{tile.label}</span>
-        </button>
-      ))}
-    </div>
-  );
+/** The width of an element, followed as it changes; 0 until it is measured (and in tests). */
+function useWidth() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
 }
 
 function ProjectPage({ data, project, actions }: { data: FolioOverview; project: FolioProject; actions: FolioActions }) {
   const t = useT();
   const locale = useRunLocale();
   const page = projectPage(data, project);
-  const titleOf = (id: string) => page.titles.get(id) ?? "";
+  const list = inbox(page);
+  const learned: Learned = {
+    checks: data.checks.filter((check) => check.project === project.key),
+    lessons: data.lessons.filter((lesson) => lesson.project === project.key),
+    goals: page.goals,
+    record: page.record,
+  };
+  const [ref, width] = useWidth();
+  // An unmeasured view counts as wide, so the first entry is open from the start.
+  const narrow = width > 0 && width < SPLIT_MIN;
+  const [selected, setSelected] = useState<string | null>(null);
+  // In a narrow view the pane only opens when the person picks something.
+  const [open, setOpen] = useState(false);
+  const paneRef = useRef<HTMLDivElement>(null);
+
+  // A picked entry that left the list (approved, merged, discarded) gives way to the first one.
+  const current: InboxItem | "idea" | null =
+    selected === "idea" ? "idea" : (list.all.find((item) => item.key === selected) ?? list.all[0] ?? null);
+  const currentKey = current === "idea" ? "idea" : (current?.key ?? null);
+
+  const pick = (key: string) => {
+    setSelected(key);
+    setOpen(true);
+    paneRef.current?.scrollTo?.({ top: 0 });
+  };
+
+  const showList = !narrow || !open;
+  const showPane = !narrow || open;
+
   return (
-    <div
-      role="tabpanel"
-      className="grid gap-6 pt-6 [@container_(min-width:1080px)]:grid-cols-[minmax(0,1fr)_340px] [@container_(min-width:1080px)]:items-start"
-      data-testid="folio-project"
-      data-project={project.key}
-    >
-      <aside className="[@container_(min-width:1080px)]:sticky [@container_(min-width:1080px)]:top-6 [@container_(min-width:1080px)]:order-2">
-        <ProjectHead project={project} actions={actions} />
-      </aside>
-
-      <div className="flex min-w-0 flex-col gap-8">
-        <Overview
-          tiles={[
-            { id: "folio-review-title", label: t("folio.review.title"), n: page.review.length, calls: true },
-            { id: "folio-proposals-title", label: t("folio.proposals.title"), n: page.proposals.length },
-            { id: "folio-building-title", label: t("folio.building.title"), n: page.building.length },
-            { id: "folio-chronicle-title", label: t("folio.chronicle.title"), n: page.settled.length + page.dropped.length },
-          ]}
-        />
-
-        <Section id="folio-review-title" testid="folio-review" title={t("folio.review.title")} count={page.review.length}>
-          {page.review.length === 0 ? (
-            <Empty data-testid="folio-review-empty">
-              {t(project.mode === 1 ? "folio.review.empty_mode1" : project.mode === 3 ? "folio.review.empty_mode3" : "folio.review.empty")}
-            </Empty>
-          ) : (
-            <ul className="flex flex-col gap-3">
-              {page.review.map((run) => (
-                <RunForReview key={run.id} run={run} title={titleOf(run.proposal)} actions={actions} locale={locale} />
-              ))}
-            </ul>
-          )}
-        </Section>
-
-        <ProposalsSection project={project} proposals={page.proposals} actions={actions} locale={locale} />
-
-        <Section id="folio-building-title" testid="folio-building" title={t("folio.building.title")} count={page.building.length}>
-          {page.building.length === 0 ? (
-            <Empty data-testid="folio-building-empty">
-              {t(data.paused ? "folio.building.empty_paused" : "folio.building.empty")}
-            </Empty>
-          ) : (
-            <ul className="flex flex-col gap-3">
-              {page.building.map((run) => (
-                <RunInWork key={run.id} run={run} title={titleOf(run.proposal)} actions={actions} locale={locale} />
-              ))}
-            </ul>
-          )}
-        </Section>
-
-        <Chronicle runs={page.settled} dropped={page.dropped} titles={page.titles} locale={locale} />
-
-        <ChecksAndLessons
-          checks={data.checks.filter((check) => check.project === project.key)}
-          lessons={data.lessons.filter((lesson) => lesson.project === project.key)}
-          locale={locale}
-        />
+    <div className="flex min-h-0 flex-1 flex-col" role="tabpanel" data-testid="folio-project" data-project={project.key}>
+      <div
+        ref={ref}
+        className={cn("grid min-h-0 flex-1", narrow ? "grid-cols-1" : "grid-cols-[minmax(300px,380px)_minmax(0,1fr)]")}
+        data-layout={narrow ? "narrow" : "split"}
+      >
+        {showList && (
+          <div className={cn("min-h-0 overflow-y-auto px-5", !narrow && "border-r border-border")}>
+            {data.research_wait && !data.paused && (
+              <p className="px-3 pt-3 text-meta text-muted-foreground">{t(`folio.research.${data.research_wait}`)}</p>
+            )}
+            <InboxList
+              list={list}
+              project={project}
+              selected={narrow ? null : currentKey}
+              onSelect={pick}
+              onIdea={() => pick("idea")}
+              actions={actions}
+              locale={locale}
+              titles={page.titles}
+              learned={learned}
+            />
+          </div>
+        )}
+        {showPane && (
+          <div ref={paneRef} className="min-h-0 overflow-y-auto" data-testid="folio-pane">
+            {narrow && (
+              <div className="px-8 pt-4">
+                <TextLink onClick={() => setOpen(false)} data-testid="folio-back">
+                  <ArrowLeft aria-hidden="true" />
+                  {t("folio.inbox.back")}
+                </TextLink>
+              </div>
+            )}
+            {current === "idea" ? (
+              <OwnIdea
+                project={project}
+                actions={actions}
+                onClose={() => {
+                  setSelected(null);
+                  setOpen(false);
+                }}
+              />
+            ) : current ? (
+              <Detail item={current} project={project} actions={actions} locale={locale} titles={page.titles} learned={learned} seat={data.status.seat} />
+            ) : (
+              <p className="px-8 py-6 text-reading text-muted-foreground">{t("folio.inbox.select")}</p>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
+}
+
+function Detail({
+  item,
+  project,
+  actions,
+  locale,
+  titles,
+  learned,
+  seat,
+}: {
+  item: InboxItem;
+  project: FolioProject;
+  actions: FolioActions;
+  locale: string;
+  titles: ReadonlyMap<string, string>;
+  learned: Learned;
+  /** The coding agent Folio would start now, as the status names it. */
+  seat: string;
+}) {
+  switch (item.type) {
+    case "research":
+      return <ResearchDetail item={item.investigation} repo={project.repo} />;
+    case "review":
+      return <ReviewDetail key={item.key} run={item.run} title={titles.get(item.run.proposal) ?? ""} actions={actions} locale={locale} />;
+    case "work":
+      return <WorkDetail key={item.key} run={item.run} title={titles.get(item.run.proposal) ?? ""} actions={actions} locale={locale} />;
+    case "proposal":
+      return <ProposalDetail key={item.key} proposal={item.proposal} project={project} actions={actions} locale={locale} agent={seat} />;
+    case "past":
+      return <PastDetail key={item.key} run={item.run} proposal={item.proposal} titles={titles} locale={locale} />;
+    case "goals":
+      return <GoalsDetail goals={learned.goals} locale={locale} />;
+    case "record":
+      return <KnowledgeDetail record={learned.record} locale={locale} />;
+    case "learned":
+      return <LearnedDetail checks={learned.checks} lessons={learned.lessons} locale={locale} />;
+  }
 }
 
 // ------------------------------------------------------------------ states
 
 function Notice({ text, retry }: { text: string; retry?: { label: string; busy: boolean; onClick: () => void } }) {
   return (
-    <div role="alert" className={cn(CARD, "mt-6 flex flex-col items-start gap-3 p-5")} data-testid="folio-error">
-      <p className="text-base text-foreground">{text}</p>
+    <div role="alert" className="flex flex-col items-start gap-3 px-8 py-8" data-testid="folio-error">
+      <p className="text-reading text-foreground">{text}</p>
       {retry && (
         <Button type="button" variant="outline" disabled={retry.busy} onClick={retry.onClick}>
           {retry.label}
@@ -353,16 +416,25 @@ function Notice({ text, retry }: { text: string; retry?: { label: string; busy: 
   );
 }
 
-/** The page before its words arrive: quiet blocks where the header and the cards will be. */
+/** The page before its words arrive: quiet bars where the header, the list and the pane will be. */
 function PageSkeleton({ label }: { label?: string }) {
-  const block = "rounded-md bg-secondary motion-safe:animate-pulse";
+  const bar = "rounded-md bg-secondary motion-safe:animate-pulse";
   return (
-    <div role="status" aria-label={label} className="flex flex-col gap-4 pt-6" data-testid="folio-skeleton">
-      <span className={cn(block, "h-7 w-40")} />
-      <span className={cn(block, "h-4 w-[min(32rem,80%)]")} />
-      <span className={cn(block, "mt-4 h-20 w-full")} />
-      <span className={cn(block, "h-40 w-full")} />
-      <span className={cn(block, "h-40 w-full")} />
+    <div role="status" aria-label={label} className="flex flex-col gap-4 px-8 pt-6" data-testid="folio-skeleton">
+      <span className={cn(bar, "h-7 w-40")} />
+      <span className={cn(bar, "h-4 w-[min(32rem,80%)]")} />
+      <div className="mt-6 grid grid-cols-[340px_1fr] gap-8">
+        <div className="flex flex-col gap-3">
+          {[0, 1, 2, 3, 4].map((row) => (
+            <span key={row} className={cn(bar, "h-10")} />
+          ))}
+        </div>
+        <div className="flex flex-col gap-3">
+          <span className={cn(bar, "h-7 w-2/3")} />
+          <span className={cn(bar, "h-24")} />
+          <span className={cn(bar, "h-24")} />
+        </div>
+      </div>
     </div>
   );
 }

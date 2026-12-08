@@ -247,12 +247,17 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
             ),
         )
     cwd = _r._folder_for(body.surface, body.cwd)
-    computer_id = _r._validate_computer(body.computer_id, body.surface)
+    resolved_runner = _r.resolve_runner(
+        body.provider, surface=body.surface, account_id=body.account_id
+    )
+    computer_id = _r._validate_computer(body.computer_id, body.surface, runner=resolved_runner)
     try:
+        from dodaios.agent_chat.runner_cli.cloud import validate_cloud_repo
         from dodaios.agent_chat.thread_sessions import clean_vendor_session
 
+        cloud_repo = validate_cloud_repo(body.cloud_repo)
         vendor = clean_vendor_session(
-            _r.resolve_runner(body.provider, surface=body.surface, account_id=body.account_id),
+            resolved_runner,
             body.vendor_session,
         )
     except ValueError as exc:
@@ -270,6 +275,8 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
             title=body.title,
             surface=body.surface,
             account_id=body.account_id,
+            cloud_repo=cloud_repo,
+            cloud_branch=(body.cloud_branch or "").strip(),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

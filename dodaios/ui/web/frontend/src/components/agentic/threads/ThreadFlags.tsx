@@ -26,7 +26,7 @@ export function ThreadFlagMark({ sessionId }: { sessionId: string }) {
   const kind = useThreadFlagsStore((state) => state.flags[sessionId]);
   const nameOf = useFlagName();
   if (!kind) return null;
-  const label = fill(t("ide_threads.flags.mark"), { name: nameOf(kind) });
+  const label = fill(t("ide_threads.flags.mark"), { flag: nameOf(kind) });
   return <span role="img" aria-label={label} title={nameOf(kind)} data-testid={`thread-flag-${sessionId}`} data-flag={kind}
     className="flex shrink-0 items-center">
     <FlagIcon kind={kind} />

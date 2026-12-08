@@ -1,0 +1,1695 @@
+{
+ "caller.autostart.icon": {
+  "calls": [],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "bundled_app_icon lookup failed, trying repo-root: no assets"
+   ]
+  ],
+  "result": {
+   "lookup_falls_back": true,
+   "missing": "<repo>/assets/icons/dodaios.ico",
+   "present": "<tmp>/assets/dodaios.ico"
+  }
+ },
+ "caller.autostart.needs_helper": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ]
+  ],
+  "files": {},
+  "log": [],
+  "result": {
+   "linux": false,
+   "packaged_desktop": false,
+   "packaged_start_menu": false,
+   "undecidable_means_helper": true,
+   "unpackaged": false
+  }
+ },
+ "caller.autostart.tag_aumid": {
+  "calls": [
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Local/x/B.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Local/x/B.lnk",
+    "PKEY_AppUserModel_ID",
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Local/x/B.lnk"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Local/x/B.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Local/x/B.lnk",
+    "PKEY_AppUserModel_ID",
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Local/x/B.lnk"
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Local/x/B.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Local/x/B.lnk",
+    "PKEY_AppUserModel_ID",
+    "PersonalJarvis.PersonalJarvis"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Local/x/B.lnk"
+   ]
+  ],
+  "files": {
+   "AppData/Local/Packages/Vendor.App_abc/LocalCache/Local/x/B.lnk": "trapped",
+   "AppData/Local/x/B.lnk": "x",
+   "Startup/A.lnk": "x",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [],
+  "result": {
+   "aumid": true,
+   "calls": [
+    "SHGetPropertyStoreFromParsingName",
+    "store.SetValue",
+    "store.Commit"
+   ],
+   "commit_fails": false,
+   "no_pywin32": false,
+   "packaged_publish_fails": true,
+   "packaged_published": true,
+   "packaged_shadow_left": true,
+   "unpackaged": true
+  }
+ },
+ "caller.notify.app_icon": {
+  "calls": [],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "assets/dodaios.png": "png"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "bundled_app_icon lookup failed, trying repo-root: no assets"
+   ]
+  ],
+  "result": {
+   "lookup_falls_back_to_the_repo_icon": true,
+   "missing": "<repo>/assets/icons/dodaios.ico",
+   "not_an_ico": null,
+   "present": "<tmp>/assets/dodaios.ico"
+  }
+ },
+ "caller.setup.installed_apps_registration": {
+  "calls": [
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PersonalJarvis",
+    0,
+    2
+   ],
+   [
+    "SetValueEx",
+    "DisplayName",
+    0,
+    1,
+    "Dodaios"
+   ],
+   [
+    "SetValueEx",
+    "DisplayVersion",
+    0,
+    1,
+    "5.7.0"
+   ],
+   [
+    "SetValueEx",
+    "Publisher",
+    0,
+    1,
+    "Dodaios contributors"
+   ],
+   [
+    "SetValueEx",
+    "InstallLocation",
+    0,
+    1,
+    "<tmp>/install with spaces"
+   ],
+   [
+    "SetValueEx",
+    "UninstallString",
+    0,
+    1,
+    "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"<tmp>/install with spaces/install/uninstall.ps1\""
+   ],
+   [
+    "SetValueEx",
+    "QuietUninstallString",
+    0,
+    1,
+    "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"<tmp>/install with spaces/install/uninstall.ps1\" --yes"
+   ],
+   [
+    "SetValueEx",
+    "URLInfoAbout",
+    0,
+    1,
+    "https://github.com/Dodaios/Dodaios"
+   ],
+   [
+    "SetValueEx",
+    "NoModify",
+    0,
+    4,
+    1
+   ],
+   [
+    "SetValueEx",
+    "NoRepair",
+    0,
+    4,
+    1
+   ],
+   [
+    "SetValueEx",
+    "DisplayIcon",
+    0,
+    1,
+    "<repo>/assets/icons/dodaios.ico,0"
+   ],
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PersonalJarvis",
+    0,
+    2
+   ]
+  ],
+  "files": {
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n"
+  },
+  "log": [],
+  "result": {
+   "icon_value": [
+    "<repo>/assets/icons/dodaios.ico,0"
+   ],
+   "key": [
+    [
+     "CreateKeyEx",
+     "HKCU",
+     "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PersonalJarvis",
+     0,
+     2
+    ]
+   ],
+   "no_uninstall_script": false,
+   "other_system": false,
+   "registry_refuses": false,
+   "values": [
+    [
+     "DisplayName",
+     1,
+     "Dodaios"
+    ],
+    [
+     "Publisher",
+     1,
+     "Dodaios contributors"
+    ],
+    [
+     "InstallLocation",
+     1,
+     "<tmp>/install with spaces"
+    ],
+    [
+     "UninstallString",
+     1,
+     "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"<tmp>/install with spaces/install/uninstall.ps1\""
+    ],
+    [
+     "QuietUninstallString",
+     1,
+     "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"<tmp>/install with spaces/install/uninstall.ps1\" --yes"
+    ],
+    [
+     "URLInfoAbout",
+     1,
+     "https://github.com/Dodaios/Dodaios"
+    ],
+    [
+     "NoModify",
+     4,
+     1
+    ],
+    [
+     "NoRepair",
+     4,
+     1
+    ],
+    [
+     "DisplayIcon",
+     1,
+     "<tmp>/assets/dodaios.ico,0"
+    ]
+   ],
+   "with_icon": true,
+   "without_icon": true
+  }
+ },
+ "caller.setup.linux.ensure": {
+  "calls": [],
+  "files": {
+   "applications/dodaios.desktop": "[Desktop Entry]\nType=Application\nName=Dodaios\nComment=Turn your computer into an AI agent\nExec=\"<tmp>/venv/Scripts/python3\" -m dodaios.ui.web.launcher\nPath=<tmp>/project\nTerminal=false\nIcon=<tmp>/assets/dodaios.png\nStartupWMClass=dodaios\nCategories=Utility;\nKeywords=jarvis;assistant;voice;agent;automation;\n",
+   "assets/dodaios.png": "png",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "blocker": "file",
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "update-desktop-database not installed; the menu entry appears once the desktop rescans (usually at next login)"
+   ],
+   [
+    "DEBUG",
+    "Linux applications .desktop entry written: <tmp>/applications/dodaios.desktop"
+   ],
+   [
+    "DEBUG",
+    "Linux applications .desktop entry not written: <operating system error>"
+   ]
+  ],
+  "result": {
+   "entry": "[Desktop Entry]\nType=Application\nName=Dodaios\nComment=Turn your computer into an AI agent\nExec=\"<tmp>/venv/Scripts/python3\" -m dodaios.ui.web.launcher\nPath=<tmp>/project\nTerminal=false\nIcon=<tmp>/assets/dodaios.png\nStartupWMClass=dodaios\nCategories=Utility;\nKeywords=jarvis;assistant;voice;agent;automation;\n",
+   "entry_cannot_be_written": {
+    "artifacts": [],
+    "attempted": true,
+    "managed": true,
+    "ok": false,
+    "platform": "linux",
+    "skipped_reason": null,
+    "warnings": [
+     "could not create the Linux application-menu entry"
+    ]
+   },
+   "report": {
+    "artifacts": [
+     "applications_menu_entry"
+    ],
+    "attempted": true,
+    "managed": true,
+    "ok": true,
+    "platform": "linux",
+    "skipped_reason": null,
+    "warnings": []
+   }
+  }
+ },
+ "caller.setup.linux.ensure.headless": {
+  "calls": [],
+  "files": {
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n"
+  },
+  "log": [],
+  "result": [
+   {
+    "artifacts": [],
+    "attempted": false,
+    "managed": true,
+    "ok": true,
+    "platform": "linux",
+    "skipped_reason": "headless Linux session",
+    "warnings": []
+   },
+   [],
+   [
+    "install with spaces/.dodaios-managed-install",
+    "install with spaces/install/uninstall.ps1"
+   ]
+  ]
+ },
+ "caller.setup.linux.ensure.with_display": {
+  "calls": [],
+  "files": {
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n",
+   "xdg/applications/dodaios.desktop": "[Desktop Entry]\nType=Application\nName=Dodaios\nComment=Turn your computer into an AI agent\nExec=\"<tmp>/venv/Scripts/python3\" -m dodaios.ui.web.launcher\nPath=<tmp>/project\nTerminal=false\nStartupWMClass=dodaios\nCategories=Utility;\nKeywords=jarvis;assistant;voice;agent;automation;\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "update-desktop-database not installed; the menu entry appears once the desktop rescans (usually at next login)"
+   ],
+   [
+    "DEBUG",
+    "Linux applications .desktop entry written: <tmp>/xdg/applications/dodaios.desktop"
+   ]
+  ],
+  "result": [
+   {
+    "artifacts": [
+     "applications_menu_entry"
+    ],
+    "attempted": true,
+    "managed": true,
+    "ok": true,
+    "platform": "linux",
+    "skipped_reason": null,
+    "warnings": []
+   },
+   true
+  ]
+ },
+ "caller.setup.linux.ensure.with_display@posix": {
+  "calls": [],
+  "files": {
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n",
+   "xdg/applications/dodaios.desktop": "[Desktop Entry]\nType=Application\nName=Dodaios\nComment=Turn your computer into an AI agent\nExec=<tmp>/venv/Scripts/python3 -m dodaios.ui.web.launcher\nPath=<tmp>/project\nTerminal=false\nStartupWMClass=dodaios\nCategories=Utility;\nKeywords=jarvis;assistant;voice;agent;automation;\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "update-desktop-database not installed; the menu entry appears once the desktop rescans (usually at next login)"
+   ],
+   [
+    "DEBUG",
+    "Linux applications .desktop entry written: <tmp>/xdg/applications/dodaios.desktop"
+   ]
+  ],
+  "result": [
+   {
+    "artifacts": [
+     "applications_menu_entry"
+    ],
+    "attempted": true,
+    "managed": true,
+    "ok": true,
+    "platform": "linux",
+    "skipped_reason": null,
+    "warnings": []
+   },
+   true
+  ]
+ },
+ "caller.setup.linux.ensure@posix": {
+  "calls": [],
+  "files": {
+   "applications/dodaios.desktop": "[Desktop Entry]\nType=Application\nName=Dodaios\nComment=Turn your computer into an AI agent\nExec=<tmp>/venv/Scripts/python3 -m dodaios.ui.web.launcher\nPath=<tmp>/project\nTerminal=false\nIcon=<tmp>/assets/dodaios.png\nStartupWMClass=dodaios\nCategories=Utility;\nKeywords=jarvis;assistant;voice;agent;automation;\n",
+   "assets/dodaios.png": "png",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "blocker": "file",
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "update-desktop-database not installed; the menu entry appears once the desktop rescans (usually at next login)"
+   ],
+   [
+    "DEBUG",
+    "Linux applications .desktop entry written: <tmp>/applications/dodaios.desktop"
+   ],
+   [
+    "DEBUG",
+    "Linux applications .desktop entry not written: <operating system error>"
+   ]
+  ],
+  "result": {
+   "entry": "[Desktop Entry]\nType=Application\nName=Dodaios\nComment=Turn your computer into an AI agent\nExec=<tmp>/venv/Scripts/python3 -m dodaios.ui.web.launcher\nPath=<tmp>/project\nTerminal=false\nIcon=<tmp>/assets/dodaios.png\nStartupWMClass=dodaios\nCategories=Utility;\nKeywords=jarvis;assistant;voice;agent;automation;\n",
+   "entry_cannot_be_written": {
+    "artifacts": [],
+    "attempted": true,
+    "managed": true,
+    "ok": false,
+    "platform": "linux",
+    "skipped_reason": null,
+    "warnings": [
+     "could not create the Linux application-menu entry"
+    ]
+   },
+   "report": {
+    "artifacts": [
+     "applications_menu_entry"
+    ],
+    "attempted": true,
+    "managed": true,
+    "ok": true,
+    "platform": "linux",
+    "skipped_reason": null,
+    "warnings": []
+   }
+  }
+ },
+ "caller.setup.linux.remove": {
+  "calls": [],
+  "files": {
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [],
+  "result": [
+   {
+    "artifacts": [
+     "applications_menu_entry"
+    ],
+    "attempted": true,
+    "managed": false,
+    "ok": true,
+    "platform": "linux",
+    "skipped_reason": null,
+    "warnings": []
+   },
+   false,
+   true
+  ]
+ },
+ "caller.setup.remove_launcher": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ]
+  ],
+  "files": {
+   "AppData/Local/Packages/Vendor.App_abc/LocalCache/Roaming/Microsoft/Windows/Start Menu/Programs/A.lnk": "trapped"
+  },
+  "log": [],
+  "result": {
+   "absent": null,
+   "container_cleanup_raises": "container cleanup failed: container gone",
+   "packaged_helper_fails": null,
+   "packaged_removed": [
+    null,
+    false,
+    true
+   ],
+   "plain": [
+    null,
+    false
+   ]
+  }
+ },
+ "caller.setup.windows.ensure": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs",
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Personal Jarvis.lnk"
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/home/Desktop/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "SHGetPropertyStoreFromParsingName",
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    null,
+    2,
+    [
+     "IID",
+     "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+    ]
+   ],
+   [
+    "store.SetValue",
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    "PKEY_AppUserModel_ID",
+    "Test.App.Id"
+   ],
+   [
+    "store.Commit",
+    "<tmp>/home/Desktop/Dodaios.lnk"
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    2,
+    5,
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    null
+   ],
+   [
+    "dll",
+    "windll.shell32.SHChangeNotify",
+    4096,
+    5,
+    "<tmp>/home/Desktop",
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Personal Jarvis.lnk"
+   ],
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Classes\\AppUserModelId\\Test.App.Id",
+    0,
+    2
+   ],
+   [
+    "SetValueEx",
+    "DisplayName",
+    0,
+    1,
+    "Dodaios"
+   ],
+   [
+    "SetValueEx",
+    "IconResource",
+    0,
+    2,
+    "<tmp>/assets/dodaios.ico,0"
+   ],
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PersonalJarvis",
+    0,
+    2
+   ],
+   [
+    "SetValueEx",
+    "DisplayName",
+    0,
+    1,
+    "Dodaios"
+   ],
+   [
+    "SetValueEx",
+    "DisplayVersion",
+    0,
+    1,
+    "5.7.0"
+   ],
+   [
+    "SetValueEx",
+    "Publisher",
+    0,
+    1,
+    "Dodaios contributors"
+   ],
+   [
+    "SetValueEx",
+    "InstallLocation",
+    0,
+    1,
+    "<tmp>/install with spaces"
+   ],
+   [
+    "SetValueEx",
+    "UninstallString",
+    0,
+    1,
+    "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"<tmp>/install with spaces/install/uninstall.ps1\""
+   ],
+   [
+    "SetValueEx",
+    "QuietUninstallString",
+    0,
+    1,
+    "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"<tmp>/install with spaces/install/uninstall.ps1\" --yes"
+   ],
+   [
+    "SetValueEx",
+    "URLInfoAbout",
+    0,
+    1,
+    "https://github.com/Dodaios/Dodaios"
+   ],
+   [
+    "SetValueEx",
+    "NoModify",
+    0,
+    4,
+    1
+   ],
+   [
+    "SetValueEx",
+    "NoRepair",
+    0,
+    4,
+    1
+   ],
+   [
+    "SetValueEx",
+    "DisplayIcon",
+    0,
+    1,
+    "<tmp>/assets/dodaios.ico,0"
+   ]
+  ],
+  "files": {
+   "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Dodaios\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "home/Desktop/Dodaios.lnk": "{\"Arguments\": \"-m dodaios.ui.web.launcher\", \"Description\": \"Dodaios\", \"IconLocation\": \"<tmp>/assets/dodaios.ico,0\", \"TargetPath\": \"<tmp>/venv/Scripts/DodaiosApp.exe\", \"WindowStyle\": 1, \"WorkingDirectory\": \"<tmp>/home\"}",
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Start-Menu shortcut ensured: <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "Desktop shortcut ensured: <tmp>/home/Desktop/Dodaios.lnk"
+   ]
+  ],
+  "result": {
+   "aumids": [
+    "Test.App.Id",
+    "Test.App.Id"
+   ],
+   "files": [
+    "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    "assets/dodaios.ico",
+    "base/python311.dll",
+    "base/pythonw.exe",
+    "base/vcruntime140.dll",
+    "home/Desktop/Dodaios.lnk",
+    "install with spaces/.dodaios-managed-install",
+    "install with spaces/install/uninstall.ps1",
+    "venv/Scripts/DodaiosApp.exe",
+    "venv/Scripts/python.exe",
+    "venv/Scripts/pythonw.exe",
+    "venv/pyvenv.cfg"
+   ],
+   "legacy_launcher_removed": true,
+   "registry": [
+    [
+     "CreateKeyEx",
+     "HKCU",
+     "Software\\Classes\\AppUserModelId\\Test.App.Id",
+     0,
+     2
+    ],
+    [
+     "CreateKeyEx",
+     "HKCU",
+     "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PersonalJarvis",
+     0,
+     2
+    ]
+   ],
+   "registry_values": [
+    "DisplayName",
+    "IconResource",
+    "DisplayName",
+    "DisplayVersion",
+    "Publisher",
+    "InstallLocation",
+    "UninstallString",
+    "QuietUninstallString",
+    "URLInfoAbout",
+    "NoModify",
+    "NoRepair",
+    "DisplayIcon"
+   ],
+   "report": {
+    "artifacts": [
+     "start_menu_launcher",
+     "desktop_launcher",
+     "retired_legacy_launchers",
+     "windows_app_identity",
+     "installed_apps_registration"
+    ],
+    "attempted": true,
+    "managed": true,
+    "ok": true,
+    "platform": "windows",
+    "skipped_reason": null,
+    "warnings": []
+   },
+   "shell_notifications": 4
+  }
+ },
+ "caller.setup.windows.ensure.launchers_fail": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/home/Desktop/Dodaios.lnk"
+   ],
+   [
+    "Save",
+    "<tmp>/home/Desktop/Dodaios.lnk",
+    {
+     "Arguments": "-m dodaios.ui.web.launcher",
+     "Description": "Dodaios",
+     "IconLocation": "<tmp>/assets/dodaios.ico,0",
+     "TargetPath": "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "WindowStyle": 1,
+     "WorkingDirectory": "<tmp>/home"
+    }
+   ],
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Classes\\AppUserModelId\\PersonalJarvis.PersonalJarvis",
+    0,
+    2
+   ],
+   [
+    "SetValueEx",
+    "DisplayName",
+    0,
+    1,
+    "Dodaios"
+   ],
+   [
+    "SetValueEx",
+    "IconResource",
+    0,
+    2,
+    "<tmp>/assets/dodaios.ico,0"
+   ],
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PersonalJarvis",
+    0,
+    2
+   ],
+   [
+    "SetValueEx",
+    "DisplayName",
+    0,
+    1,
+    "Dodaios"
+   ],
+   [
+    "SetValueEx",
+    "DisplayVersion",
+    0,
+    1,
+    "5.7.0"
+   ],
+   [
+    "SetValueEx",
+    "Publisher",
+    0,
+    1,
+    "Dodaios contributors"
+   ],
+   [
+    "SetValueEx",
+    "InstallLocation",
+    0,
+    1,
+    "<tmp>/install with spaces"
+   ],
+   [
+    "SetValueEx",
+    "UninstallString",
+    0,
+    1,
+    "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"<tmp>/install with spaces/install/uninstall.ps1\""
+   ],
+   [
+    "SetValueEx",
+    "QuietUninstallString",
+    0,
+    1,
+    "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"<tmp>/install with spaces/install/uninstall.ps1\" --yes"
+   ],
+   [
+    "SetValueEx",
+    "URLInfoAbout",
+    0,
+    1,
+    "https://github.com/Dodaios/Dodaios"
+   ],
+   [
+    "SetValueEx",
+    "NoModify",
+    0,
+    4,
+    1
+   ],
+   [
+    "SetValueEx",
+    "NoRepair",
+    0,
+    4,
+    1
+   ],
+   [
+    "SetValueEx",
+    "DisplayIcon",
+    0,
+    1,
+    "<tmp>/assets/dodaios.ico,0"
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "shortcut could not be written at <tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk: full"
+   ],
+   [
+    "DEBUG",
+    "Could not read the configured STT roles: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "shortcut could not be written at <tmp>/home/Desktop/Dodaios.lnk: full"
+   ]
+  ],
+  "result": [
+   {
+    "artifacts": [
+     "windows_app_identity",
+     "installed_apps_registration"
+    ],
+    "attempted": true,
+    "managed": true,
+    "ok": false,
+    "platform": "windows",
+    "skipped_reason": null,
+    "warnings": [
+     "could not create the Start-menu launcher",
+     "could not create the Desktop launcher"
+    ]
+   },
+   [
+    "assets/dodaios.ico",
+    "base/python311.dll",
+    "base/pythonw.exe",
+    "base/vcruntime140.dll",
+    "install with spaces/.dodaios-managed-install",
+    "install with spaces/install/uninstall.ps1",
+    "venv/Scripts/DodaiosApp.exe",
+    "venv/Scripts/python.exe",
+    "venv/Scripts/pythonw.exe",
+    "venv/pyvenv.cfg"
+   ]
+  ]
+ },
+ "caller.setup.windows.ensure.nothing_works": {
+  "calls": [
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Classes\\AppUserModelId\\PersonalJarvis.PersonalJarvis",
+    0,
+    2
+   ],
+   [
+    "CreateKeyEx",
+    "HKCU",
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PersonalJarvis",
+    0,
+    2
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "pywin32 unavailable; Start-Menu shortcut not ensured: import of win32com.propsys halted; None in sys.modules"
+   ],
+   [
+    "DEBUG",
+    "AUMID DisplayName could not be registered: denied"
+   ]
+  ],
+  "result": [
+   {
+    "artifacts": [],
+    "attempted": true,
+    "managed": true,
+    "ok": false,
+    "platform": "windows",
+    "skipped_reason": null,
+    "warnings": [
+     "could not create the Start-menu launcher",
+     "could not create the Desktop launcher",
+     "could not register the Windows app identity",
+     "could not register Dodaios in Installed Apps"
+    ]
+   },
+   [
+    "assets/dodaios.ico",
+    "base/python311.dll",
+    "base/pythonw.exe",
+    "base/vcruntime140.dll",
+    "install with spaces/.dodaios-managed-install",
+    "install with spaces/install/uninstall.ps1",
+    "venv/Scripts/python.exe",
+    "venv/Scripts/pythonw.exe",
+    "venv/pyvenv.cfg"
+   ]
+  ]
+ },
+ "caller.setup.windows.ensure.unmanaged_and_other_systems": {
+  "calls": [],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [],
+  "result": {
+   "calls": [],
+   "unmanaged": {
+    "artifacts": [],
+    "attempted": false,
+    "managed": false,
+    "ok": true,
+    "platform": "windows",
+    "skipped_reason": "not an installer-managed checkout",
+    "warnings": []
+   },
+   "unsupported": {
+    "artifacts": [],
+    "attempted": false,
+    "managed": true,
+    "ok": true,
+    "platform": "plan9",
+    "skipped_reason": "unsupported desktop platform",
+    "warnings": []
+   }
+  }
+ },
+ "caller.setup.windows.remove": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "Dispatch",
+    "WScript.Shell"
+   ],
+   [
+    "CreateShortcut",
+    "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Personal Jarvis.lnk"
+   ],
+   [
+    "DeleteKey",
+    "HKCU",
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PersonalJarvis"
+   ],
+   [
+    "DeleteKey",
+    "HKCU",
+    "Software\\Classes\\AppUserModelId\\PersonalJarvis.PersonalJarvis"
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [],
+  "result": [
+   {
+    "artifacts": [
+     "start_menu_launcher",
+     "desktop_launcher",
+     "installed_apps_registration",
+     "windows_app_identity"
+    ],
+    "attempted": true,
+    "managed": false,
+    "ok": true,
+    "platform": "windows",
+    "skipped_reason": null,
+    "warnings": []
+   },
+   [
+    false,
+    false,
+    false
+   ],
+   [
+    [
+     "DeleteKey",
+     "HKCU",
+     "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PersonalJarvis"
+    ],
+    [
+     "DeleteKey",
+     "HKCU",
+     "Software\\Classes\\AppUserModelId\\PersonalJarvis.PersonalJarvis"
+    ]
+   ]
+  ]
+ },
+ "caller.setup.windows.remove.packaged": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.GetCurrentPackageFamilyName",
+    "restype"
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    null
+   ],
+   [
+    "dll",
+    "kernel32.GetCurrentPackageFamilyName",
+    [
+     "byref"
+    ],
+    {
+     "text": "",
+     "wide buffer": 15
+    }
+   ],
+   [
+    "run",
+    [
+     "powershell.exe",
+     "-NoProfile",
+     "-NonInteractive",
+     "-ExecutionPolicy",
+     "Bypass",
+     "-Command",
+     "$dst = $env:JARVIS_MSIX_DST; Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath $dst) { exit 1 } else { exit 0 }"
+    ],
+    {
+     "capture_output": true,
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "encoding": "utf-8",
+     "env": {
+      "JARVIS_MSIX_DST": "<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk"
+     },
+     "errors": "replace",
+     "stdin": -3,
+     "text": true,
+     "timeout": 60
+    }
+   ],
+   [
+    "DeleteKey",
+    "HKCU",
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PersonalJarvis"
+   ],
+   [
+    "DeleteKey",
+    "HKCU",
+    "Software\\Classes\\AppUserModelId\\PersonalJarvis.PersonalJarvis"
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "install with spaces/.dodaios-managed-install": "{}\n",
+   "install with spaces/install/uninstall.ps1": "# test\n",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "running inside MSIX package family Vendor.App_abc"
+   ],
+   [
+    "DEBUG",
+    "MSIX helper failed (rc=1) for {'dst': Path('<tmp>/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Dodaios.lnk')}: "
+   ]
+  ],
+  "result": {
+   "artifacts": [
+    "start_menu_launcher",
+    "desktop_launcher",
+    "installed_apps_registration",
+    "windows_app_identity"
+   ],
+   "attempted": true,
+   "managed": false,
+   "ok": false,
+   "platform": "windows",
+   "skipped_reason": null,
+   "warnings": [
+    "could not remove the Start-menu launcher: the launcher outside the app container could not be removed",
+    "could not remove the Installed Apps registry entry",
+    "could not remove the Windows app identity"
+   ]
+  }
+ }
+}

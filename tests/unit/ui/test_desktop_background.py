@@ -240,7 +240,7 @@ async def test_explicit_quit_destroys_keeper_even_with_no_visible_window(rig, mo
         destroy_window()
         done.set()
 
-    monkeypatch.setattr("dodaios.ui.relauncher.run_restart_quit_sequence", sequence)
+    monkeypatch.setattr("dodaios.desktop_shell.relauncher.run_restart_quit_sequence", sequence)
     assert rig.request_quit()
     assert await asyncio.to_thread(done.wait, 2.0)
     assert keeper.destroyed and rig._user_requested_quit

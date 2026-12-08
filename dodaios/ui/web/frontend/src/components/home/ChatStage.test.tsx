@@ -199,6 +199,39 @@ describe("ChatStage (agent chat)", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ["openai-live", "gpt-live-1", "idle"],
+    ["gemini-live", "gemini-live-2.5-flash-native-audio", "error"],
+  ] as const)("shows the connected %s model until the call ends", (provider, model, end) => {
+    const { setVoice } = useEventStore.getState();
+    setVoice("connecting");
+    render(<ChatStage />);
+    const brain = within(screen.getByTestId("composer-brain"));
+    const chatLabel = brain.getByTestId("composer-model").textContent;
+    act(() => setVoice("listening", { provider, model }));
+    expect(brain.getByRole("status").textContent).toBe(model);
+    act(() => setVoice("speaking"));
+    expect(brain.getByRole("status").textContent).toBe(model);
+    act(() => setVoice(end));
+    expect(brain.getByTestId("composer-model").textContent).toBe(chatLabel);
+    act(() => setVoice("idle"));
+  });
+
+  it("reads a desktop call's model from its runtime snapshot", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({
+        session_active: true, active_provider: "openai-realtime", active_model: "gpt-realtime",
+        active_session_provider: "gemini-live", active_session_model: "gemini-live-active",
+      }),
+    }));
+    useEventStore.getState().setVoice("listening");
+    render(<ChatStage />);
+    const brain = within(screen.getByTestId("composer-brain"));
+    expect(await brain.findByText("gemini-live-active")).toBeTruthy();
+    act(() => useEventStore.getState().setVoice("idle"));
+    expect(brain.getByTestId("composer-model")).toBeTruthy();
+  });
+
   it("opens on a short greeting over the quiet composer when there is nothing yet", () => {
     render(<ChatStage />);
     expect(screen.getByTestId("chat-stage").getAttribute("data-empty")).toBe("true");
@@ -272,24 +305,42 @@ describe("ChatStage (agent chat)", () => {
     expect(screen.getByRole("textbox")).toBeTruthy();
   });
 
-  it("sits on one line at rest, turns tall at a line break and returns once empty", () => {
+  it("renders as a steady two-row card with model on the left and labelled permissions on the right", () => {
     render(<ChatStage />);
     const composer = screen.getByTestId("agent-composer");
-    expect(composer.getAttribute("data-shape")).toBe("line");
+    expect(composer.getAttribute("data-shape")).toBe("card");
     const box = screen.getByRole("textbox");
+    expect(box.getAttribute("data-placeholder")).toBe("Ask anything, @ to mention, / for actions");
+
+    const row = within(composer).getByTestId("composer-row");
+    const add = within(row).getByTestId("composer-add");
+    const model = within(row).getByTestId("composer-model");
+    const effort = within(row).getByTestId("composer-effort");
+    const permission = within(row).getByTestId("composer-permission");
+    const dictation = within(row).getByTestId("dictation-button");
+    const voice = within(row).getByTestId("composer-voice-mode");
+
+    // Left-to-right toolbar order: +, model + effort on the left; labelled permission, mic, voice on the right.
+    expect(add.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(model.compareDocumentPosition(effort) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(effort.compareDocumentPosition(permission) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(permission.compareDocumentPosition(dictation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dictation.compareDocumentPosition(voice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // The permission trigger shows its stance label rather than being icon-only.
+    const permLabel = within(permission).getByText("Auto-accept edits");
+    expect(permLabel.className).not.toContain("sr-only");
+
+    // Typing single-line, multiline or clearing never jumps the card's shape.
     box.textContent = "first line";
     fireEvent.input(box);
-    expect(composer.getAttribute("data-shape")).toBe("line");
+    expect(composer.getAttribute("data-shape")).toBe("card");
     box.textContent = "first line\nsecond line";
     fireEvent.input(box);
-    expect(composer.getAttribute("data-shape")).toBe("tall");
-    // A shorter text keeps it tall: the controls do not jump while typing.
-    box.textContent = "first";
-    fireEvent.input(box);
-    expect(composer.getAttribute("data-shape")).toBe("tall");
+    expect(composer.getAttribute("data-shape")).toBe("card");
     box.textContent = "";
     fireEvent.input(box);
-    expect(composer.getAttribute("data-shape")).toBe("line");
+    expect(composer.getAttribute("data-shape")).toBe("card");
   });
 
   it("keeps the composer free of duplicate call controls while a call runs, and still sends typed notes", () => {
@@ -664,6 +715,19 @@ describe("ChatStage (agent chat)", () => {
     const setPlan = vi.fn(async () => {});
     useAgentChatStore.setState((s) => ({ setPlan, draft: { ...s.draft, permissionMode: "plan" } }) as never);
     render(<ChatStage />);
+    await waitFor(() => expect(setPlan).toHaveBeenCalledWith(false));
+  });
+
+  it("leaves Plan only once the seat's ladder has arrived", async () => {
+    // #2103: leaving Plan before the catalog sent a mode the Jarvis ladder
+    // refuses, and that refusal then failed every message.
+    const setPlan = vi.fn(async () => {});
+    const bare = { ...CATALOG, providers: CATALOG.providers.map((p) => ({ ...p, permission_modes: [] })) };
+    useAgentChatStore.setState((s) => ({ setPlan, catalog: bare, draft: { ...s.draft, permissionMode: "plan" } }) as never);
+    render(<ChatStage />);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(setPlan).not.toHaveBeenCalled();
+    act(() => useAgentChatStore.setState({ catalog: CATALOG }));
     await waitFor(() => expect(setPlan).toHaveBeenCalledWith(false));
   });
 
@@ -1083,7 +1147,9 @@ describe("ChatStage (agent chat)", () => {
     act(() => useAgentChatStore.setState({
       timeline: reduceEvents(running, [ev("turn_finished", { turn_id: "t8", status: "done" })]),
     }));
-    expect(screen.getByRole("textbox").getAttribute("data-placeholder")).toBe("Ask anything…");
+    expect(screen.getByRole("textbox").getAttribute("data-placeholder")).toBe(
+      "Ask anything, @ to mention, / for actions",
+    );
     write("stop");
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send.mock.calls[1][0]).toBe("stop");
@@ -1100,6 +1166,7 @@ describe("ChatStage (agent chat)", () => {
     render(<AgentChatStoreProvider store={useAgentSessionStore}><ChatStage /></AgentChatStoreProvider>);
     fireEvent.click(screen.getByTestId("composer-stop"));
     expect(cancel).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("agent-composer").getAttribute("data-shape")).toBeNull();
     expect(screen.getByRole("textbox").getAttribute("data-placeholder")).toBe("Ask anything…");
   });
 

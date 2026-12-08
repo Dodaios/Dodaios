@@ -33,7 +33,8 @@ alike, so it cannot pass as learning.
  ───────────────────────────────────────      ───────────────────────────
  benchmark     tasks, splits, results          tuner      parameters
  gate          paired test, evidence           reflector  lessons
- registry      candidate, trial, live, undo    skill reviser, brief shadow
+ registry      candidate, trial, live, undo,   skill reviser, brief shadow
+               lock
  round cycle   idle time, budget               coding policy, meta level
 ```
 
@@ -45,7 +46,8 @@ another model family, the skill replay, the seat that may be asked, the CI
 workflows). A learner proposes; only the kernel decides.
 
 No person approves anything. A change that the gate cannot measure stays a
-candidate and is never applied. The person keeps two controls: stop, and undo.
+candidate and is never applied. The person keeps three controls: stop, undo, and
+lock ("Locks" below).
 
 ## The benchmark
 
@@ -353,7 +355,8 @@ clone, or whose request showed a picture is void with the reason, before
 anything is spent.
 
 **What the lead is given.** The input of one recorded lead turn, pinned in
-`bench.db` while that row exists and the lead stays on the same CLI and model:
+`bench.db` while that row exists and the replays stay on the same CLI and model
+(the lead's own, or the stand-in's below):
 its system prompt, and its message with the person's words replaced by the
 request and one fixed line, *"(Have a coding agent do this, in the repository
 <id>, local folder <folder>.)"*. The standing lines are applied as the run's
@@ -451,6 +454,34 @@ The runner (`dodaios/rsi/bench/lead_replay.py`) gives the lead's CLI what a turn
 gave it, with the change under test applied. `lead_cli.py` starts Claude Code,
 as described here; what differs on Codex follows below.
 
+**The shell in a brief replay.** The lead often reaches for the app's shell
+(`run_shell`) before it briefs: half of the recorded Claude Code turns began with
+it. A brief replay never runs it. It answers with a fixed text
+(`replay_tools.NO_SHELL`): the shell is not available here, read the repository
+with Read, Ls, Glob and Grep. The answer counts as one of the replay's look-ups and
+is paid for like one. Before 2026-12-07 a shell call ended the replay as void, so
+the first real brief replay measured nothing; with the answer, the same task gave
+the first counted brief score. Both arms of a comparison get the same answer, so a
+pair stays fair; what the lead would have done with a real shell is not measured.
+
+**A lead on a CLI without a replay, or with a full plan.** Replays exist for
+Claude Code and Codex. When the lead runs on another CLI, or its own cannot be
+used tonight (it fails a check, or a usage window of its plan is 80 % full), the
+round replays on a stand-in: the CLI, model and effort of the newest recorded
+turn on another CLI that has a replay, passes every check the lead's own would
+(signed in to its plan, no key, its switches working) and has room in its plan
+(`lead_world._candidates`, `_ready`). On 2026-12-07 the lead ran on Antigravity
+and the Codex plan's week was 98 % used, so the round would have replayed
+nothing until it reset; it now replays on Claude Code. Both arms of a
+comparison run on it, so each pair stays on one model, and its results are kept
+apart from those of other platforms (the platform is part of the arm). What is
+learned this way applies to the lead on any CLI; that a change that helps on the
+stand-in also helps there is not shown. The round's report names the stand-in
+(`made.lead_replay`). Antigravity has no replay because its print mode loads
+every MCP server of the person's own configuration, so a replay could not be
+held to the app's tool server alone. Recorded turns of another CLI than the
+replays run on are void ("recorded on ...").
+
 - a task from the person's turns: the recorded system prompt and message, with
   the standing lines switched as the run's overlay says (`dodaios/rsi/lines.py`);
 - a seed task: its request as the lead's message (`lead_message`, built under
@@ -482,8 +513,10 @@ record names it, it is not part of the input), so a replay starts a fresh
 conversation with the recorded system prompt and message.
 
 Claude Code and Codex have a replay (`lead_world.CLIS`). On another lead CLI the
-domain's tasks wait. A task from a recorded turn runs only while the lead is on
-the CLI it was recorded on.
+round replays on a stand-in (above); the domain's tasks wait only when none of
+the newest 500 recorded turns ran on a CLI that has a replay. A task from a
+recorded turn runs only on the CLI it was recorded on, which must be the one
+the replays run on: the lead's own, or the stand-in.
 
 #### On Codex
 
@@ -566,6 +599,37 @@ Both arms of a comparison have the same limits, and a task whose right first
 move is one of Codex's own tools cannot score. Codex's stream names no model, so
 the check that the right model answered does nothing there.
 
+### The jury for answers
+
+Some answers have no test. For those the `answer` domain will ask a jury
+(`dodaios/rsi/bench/jury.py`): it shows two answers to one request, the one a
+replay wrote now and the one the person let stand, and asks which serves the
+person better. The module is built and tested; no round calls it yet, and the
+`answer` domain has no runner.
+
+- **Who judges.** Two seats signed in on a subscription, from two different
+  model companies (`COMPANIES`), neither of them the company of the lead being
+  measured. A router or a local model is not a juror. The choice is
+  deterministic (`pick`).
+- **Both orders.** A juror reads each pair twice, with the answers swapped. It
+  counts for one answer only when it names the same one both times; "same" or
+  a contradiction counts 0. A missing or unreadable reply means the pair was
+  not measured, never a tie. The pair's score is 0.5 + 0.5 × the mean of the
+  verdicts.
+- **Traps.** Before it is used, each juror takes an exam of up to 8 pairs with
+  a known better answer, built without a model from the person's own accepted
+  answers (`build_traps`): the bad answer is an accepted answer to another
+  request, or a plain refusal. An exam needs at least 4 traps and an answer to
+  every one; a full exam of 8 allows one miss, a shorter one none
+  (`reliable`). An exam counts for one seat and one week.
+- **What it cannot see.** The jury compares only against an answer the person
+  let stand, so it can say "not worse than what you accepted", never "what you
+  would have chosen". The traps show that a juror tells good from bad, not
+  that it judges fine differences well.
+
+The module imports no provider: the caller passes the function that asks a
+seat. `ask_seat` in `dodaios/self_build/brain.py` asks exactly one seat.
+
 ### What a round may spend
 
 A round makes as many model calls as its work needs: task building goes on
@@ -577,9 +641,10 @@ a finished comparison asks nothing). What it may make is fixed in
 first_move and brief replays):
 
 - only on a subscription or a local model, never a key billed per token. For
-  the replays that means the lead's plan: its CLI signed in to the plan, no API
-  key in its environment (it would bill that key per token), not cooling down
-  after a limit. Without that, no replay is built and the tasks wait;
+  the replays that means the plan of the CLI they run on (the lead's own, or
+  the stand-in's when the lead's CLI has no replay): that CLI signed in to its
+  plan, no API key in its environment (it would bill that key per token), not
+  cooling down after a limit. Without that, no replay is built and the tasks wait;
 - only while the person is away; a call is not started once they are back,
   nor once the backend lets go of the round (the app opens over the
   background service, or the backend stops);
@@ -941,10 +1006,12 @@ Before all of this a round copies the memory and builds new tasks from the
 person's own memory and messages (see above), and erases tasks about memories
 that are gone.
 
-Nothing is announced: no notice, no sound, no voice. The backend looks two
-minutes after it starts and then every ten minutes whether a round is due: the
-person must have been away for 15 minutes, and there is at most one round in 20
-hours, at any time of day. One exception: a round whose replays were stopped
+Nothing is announced: no notice, no sound, no voice. The backend looks once a
+minute whether a round is due: the person must have been away for 15 minutes,
+and there is at most one round in 20 hours, at any time of day. A look reads a
+few small values; only when a round is due does it ask how long the person has been
+away. With ten minutes between looks, as before 2026-12-07, a pause had to last
+25 minutes to be sure of a round. One exception: a round whose replays were stopped
 because they kept failing comes back after two hours, at most three times in a
 row (`night.RETRY_S`, `night.MAX_RETRIES`). Such a round measured nothing, and
 its cause may be gone by then (a CLI that was updating, a network that was
@@ -1063,6 +1130,126 @@ and +0.21), and the second round confirms it on the guard tasks. The step
 after that (4.0, +0.11) is not proven on 84 tasks and stays out: a small suite
 proves large effects only.
 
+## Locks
+
+The person has three controls over what the assistant learned: stop the loop,
+undo a change, and lock. What the person locks, no learner changes.
+
+**What can be locked.** A parameter (the standing-line switches are
+parameters) and the steering of a coding cell. Nothing else. A note the
+assistant wrote for itself (a lesson) cannot be locked: the memory changes
+notes, outside the registry, so a lock there would promise what nothing
+enforces. Skills and code have no learner that changes them by itself. A
+request to lock any of these is refused with a plain message, and the page
+shows no lock control for them.
+
+**What a lock does.** While a target is locked:
+
+- The value in effect stays exactly as it is, learned or as shipped.
+- A proposal from anyone but the person is blocked with the reason "the person
+  locked this". It is never a candidate, and it costs no check.
+- A candidate that waited for its measurement is declined at once, with the
+  same reason. Nothing waits for ever, and no model call is spent on it.
+- A change that was let in earlier is neither confirmed nor taken back by a
+  measurement. A change on trial stays on trial and in effect. A live change
+  stays live. The round does not measure it: no task, no model call and no
+  error budget is spent on it, and the other changes are still checked.
+- Nothing that is not the person takes it back, whoever asks: the registry
+  refuses the rollback.
+- A trial on a locked target is not kept by anyone but the person. The keep,
+  rollback and undo routes are also reachable through the app actions. A route
+  tells the person at the window (the session cookie, or the browser's
+  `Sec-Fetch-Site: same-origin`) from the assistant's in-process call, and gives the
+  registry a different actor. The registry refuses a locked target to the second.
+- A mirrored change (`note_external`) cannot move a locked change, and one
+  without a `ref` is refused.
+
+**What it does not do.** It does not stop the person. Undo works on a locked
+change as it does today. The lock stays afterwards, so the value stays as
+shipped until the person lifts the lock. A lock does not stop the memory from
+changing notes, and it does not hold back a change of the shipped default
+that comes with an app update.
+
+**One lock per cell.** The steering of a coding cell has two targets: the
+active policy (`<cell>#active`) and a candidate on trial (`<cell>#candidate`).
+Both can change what the cell's runs do. So a lock is kept under the cell and
+covers both. The person can point at either one. A trial that is already open
+when the lock is set is frozen as it is: it stays on trial, and is neither
+decided nor withdrawn until the person lifts the lock or undoes the change.
+If the lock lands while the trainer is giving its verdict, the registry refuses
+the proposals, and the trainer records no verdict and closes no claim.
+
+A cell of a newer CLI version runs under the policy of the cell it follows until
+it has its own. So a lock on a cell holds every later cell of the same chain
+(same area, model and runner, a later version line): nothing proposes or changes
+there while the earlier cell is locked. An earlier line, or another model, is
+not held.
+
+**Where the check sits.** In the registry (`dodaios/self_change/registry.py`),
+under its own lock, in `propose`, `admit`, `decline`, `settle` and every
+rollback that is not the person's. A lock that is set after a measurement and
+before `admit` still wins. The night and the trainer also look first, so they
+do not waste work on a locked target. A learner that ignores locks still gets
+nowhere.
+
+**The measurement of the whole assistant.** The round also measures the
+assistant as it is against the assistant as it ships (the curve on the page).
+That is a report of the whole state, not a check of one change, and it decides
+nothing. A locked change is part of the state the person chose to keep, so it
+stays in it: leaving it out would measure another assistant and break the
+curve. Nothing is measured for a locked change on its own.
+
+**Who can lock.** Only the person. `lock` and `unlock` take the owner as the
+actor and refuse every other. The two routes are
+`POST /api/self-improvement/locks` and `POST /api/self-improvement/locks/remove`
+(the target is in the body: a cell name has `|` and `#` in it). They are kept
+out of the app-action catalog, so the assistant's `app_action` tool can neither
+find nor run them. When the assistant invokes the CLI through its CLI tool
+(`dodaios/clis/tool.py`, which sets `DODAIOS_CLI_CALLER=assistant`),
+`dodaios/cli_ctl/client.py` also refuses `/api/self-improvement/locks` and
+`/api/self-improvement/locks/remove` before sending a request, and
+`dodaios/cli_ctl/dynamic.py` omits them from generated `dodaios api` help (the
+person's own terminal is unchanged; see [`docs/dodaios-cli.md`](dodaios-cli.md)).
+No tool, skill or learner calls them. Each lock and unlock is
+written to the audit log as an owner click. Neither sends a notice, a toast or
+a sound. They send the existing "changed" event, so an open page refreshes.
+
+**Where it is stored.** In `self_changes.db`, in the data folder, in a table
+`locks` (`surface`, `target`, `set_ms`). It is not in the config and not in the
+browser. The table has its own `CREATE TABLE IF NOT EXISTS`, so nothing is
+migrated.
+
+**Updates.**
+
+- A newer app opens an older file and makes the table. A file from before locks
+  has no locks.
+- An older app opens a file with locks, ignores the table and works as before.
+  It does not enforce the locks. The frozen state `v3` has locks, and
+  `test_upgrade.py` runs the older app's schema on it.
+- A lock follows a renamed parameter (`aliases`), in both directions.
+- A lock on a parameter that no longer exists rests. It does no harm, the page
+  lists it ("no longer exists here") so the person can lift it, and it works
+  again if a version knows the parameter again.
+
+**A damaged record.** If the table cannot be read, nobody can tell what was
+locked. The app does not guess "unlocked". While the record cannot be read,
+everything that could be locked counts as locked: no learner changes it, and
+the app logs one warning for the change of state. The start is not stopped. The
+person's undo still works. Locking and unlocking are refused with a plain message,
+and the page offers no Lock button while it says so. Nothing is ever started afresh:
+that would end the person's older locks without a word. A file that another
+connection holds for a moment ("busy") is not damage: the read is tried again a
+few times and counts as unreadable meanwhile. A missing table is made again once
+when it is found missing. A row that names a target but has a bad time still locks
+it (its time reads as 0): damage that leaves the target readable never opens it. A
+row that names no target makes the whole record unreadable, because nobody can say
+what it locked. A row for a surface this version does not know is ignored.
+
+**Limits that can rest a lock's value.** An update can bring new limits for a
+parameter. A locked learned value that lies outside them rests, like any learned
+value, and the shipped default applies; the lock stays and holds that. An app from
+before locks ignores the table and enforces nothing.
+
 ## Updates
 
 The app is updated often, and nothing learned may be lost by an update.
@@ -1075,8 +1262,8 @@ The app is updated often, and nothing learned may be lost by an update.
   writing.
 - `self_changes.db`, `rsi.db` and `verification.db` carry no such version, so
   an older app does not notice a newer file. `self_changes.db` and
-  `verification.db` grow by adding tables and columns; `rsi.db` has one table
-  that has not changed.
+  `verification.db` grow by adding tables and columns (the person's locks are
+  one such table, `locks`); `rsi.db` has one table that has not changed.
 - A learned parameter value remembers the shipped default it was learned
   against. When an update changes that default, the value stays in effect and
   is measured again first. When a parameter is renamed, the value moves along
@@ -1096,6 +1283,8 @@ installation as SQL text, and a manifest of what it had learned.
   kernel: `params.db`, `self_changes.db` and `bench.db` (schema step 2).
 - `v2/` has the parts of an area in `bench.db` (schema step 3), and `rsi.db`
   with a coding policy. The policy is written directly, not learned in a round.
+- `v3/` has the table of the person's locks in `self_changes.db`: a lock on the
+  cell of that policy, and one on a parameter no round touches.
 
 `tests/unit/rsi/test_upgrade.py` opens every such folder with today's code and
 requires that what was learned still applies, that every change and its
@@ -1106,7 +1295,7 @@ not cover the memory with its how-to notes, `lead_turns.db` or
 `verification.db`.
 
 A change to the tables, columns or schema version of one of the four files
-needs a new folder (`python -m tests.unit.rsi.upgrade_fixture v3` is the next
+needs a new folder (`python -m tests.unit.rsi.upgrade_fixture v4` is the next
 one). The same test fails until the newest folder matches what today's code
 creates. A folder on main is never regenerated.
 
@@ -1132,8 +1321,14 @@ The Self-improvement page (Workspace, after "Built for you";
 - the advantage round by round with its range, a mark where the app version
   changed, and a table of the same numbers;
 - what is in effect, each change with the measurement that let it in and the
-  one that checked it again, and a one-click "Take back"; a change opens into a
-  sheet with the stored reasons as they are;
+  one that checked it again, a one-click "Take back" and a "Lock" (or "Unlock"),
+  with a small lock mark on a locked change; a change opens into a sheet with the
+  stored reasons as they are;
+- when there is a lock, a short list "Locked by you" with an Unlock for each. It
+  also lists a lock whose change was undone, and one whose setting no longer
+  exists. One sentence says what a lock means: the assistant will not change it
+  and will not take it back by itself, and you still can. When the record of
+  locks cannot be read, the page says that nothing that could be locked changes;
 - the last rounds (three shown, the rest folded), each with what it did and
   what it spent ("Model calls: 62, about 4.3 % of a usage window", or "within
   the fixed limits" when the plan's usage could not be read), then what waits
@@ -1149,8 +1344,9 @@ in two sentences instead of drawing anything. The page words everything from
 its own strings (`locales/self_improvement/`); the only backend text it shows
 as it is are the stored reasons, in the sheet. It repaints on
 `SelfChangeChanged` and polls every five minutes for a round's new point.
-There is no other control on purpose: the person only stops or undoes
-(`POST /api/self-improvement/pause`, `POST /api/self-improvement/changes/{id}/undo`).
+There is no other control on purpose: the person stops, undoes or locks
+(`POST /api/self-improvement/pause`, `POST /api/self-improvement/changes/{id}/undo`,
+`POST /api/self-improvement/locks` and `POST /api/self-improvement/locks/remove`).
 
 ## What exists today
 
@@ -1172,12 +1368,14 @@ There is no other control on purpose: the person only stops or undoes
 | The lead's model input as one function (`lead_model_input`), its message bytes pinned by a test | built |
 | Lead turns on record (`lead_turns.db`): what the lead was given and its first move | built; replayed by the first_move domain |
 | The page that shows it | built |
+| The person's lock on a parameter or a coding cell: refused in the registry for every learner, kept in `self_changes.db`, survives updates, fails safe when its record is damaged | built |
 | Holding learned per cell of coding work: put on trial where a cell does not hold, kept only if more runs pass | built |
 | A mined line for the first brief goes on trial by itself; nothing waits for the owner | built |
 | Coding policy changes in `GET /api/self-improvement`, with the measurement that let them in | built |
 | The first_move domain's check, shared with the routing eval; its 226 seed tasks packaged and pinned to the YAML | built |
 | first_move tasks from the person's lead turns: corrected-then-accepted (can show a gain), accepted (guards) | built; taken in every round |
-| The replay of a lead turn on Claude Code or Codex: tools offered, none run, stopped at the first move; results reused per arm | built; in the two live rounds so far (Codex) every replay ended on a relative path of the tool list, fixed 2026-12-01; no replay has finished in a live round yet; other lead CLIs wait |
+| The replay of a lead turn on Claude Code or Codex: tools offered, none run, stopped at the first move; results reused per arm | built; in the two live rounds so far (Codex) every replay ended on a relative path of the tool list, fixed 2026-12-01; no replay has finished in a live round yet; a lead on another CLI is replayed on a stand-in (next row) |
+| A lead on a CLI without a replay is replayed on the newest CLI that has one, with that turn's model and effort; the report names it | built 2026-12-02; transfer to the lead's own CLI not shown |
 | The budget of a round: as many calls as the work needs, 20 % of a usage window, never above 80 %, the old caps (8/24 to build, 40 replays) without a usage reading, a ceiling of 200 calls of one kind, only on the plan, only while away | built |
 | The line learner, and `FIRST_LINE` as the one learnable standing line | built |
 | The brief replay: a mined request in the pinned lead input, the kit and the folder look-ups answered from the repository at the task's commit, the hand-off scored | built |
@@ -1189,4 +1387,5 @@ There is no other control on purpose: the person only stops or undoes
 | A learned note's track in the person's requests: shown in how many, how many went through, beside the requests without it; a share from 30 on | built; observed, decides nothing |
 | The track on the page: a phrase in the note's row, the sentence and its caveat in the note's sheet | built |
 | Whether a brief said what the person had to add afterwards (a judge) | later |
-| Always-on recording of work, the other domains, lessons, the jury | later |
+| The jury for answers: two subscription seats of two other model companies, each pair read in both orders, traps that test each juror (`bench/jury.py`) | kernel module built 2026-12-01; no round calls it and the `answer` domain has no runner yet |
+| Always-on recording of work, the other domains, lessons | later |

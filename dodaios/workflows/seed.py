@@ -128,8 +128,8 @@ def _url_summary() -> WorkflowDef:
                 prompt=(
                     "The user wants the following URL summarized: "
                     "{{input.url}}\n\n"
-                    "Explain in 3-5 sentences, in German, what kind of page "
-                    "this likely is (domain analysis, path heuristics). If "
+                    "Explain in 3-5 sentences, in the configured output language, "
+                    "what kind of page this likely is (domain analysis, path heuristics). If "
                     "the URL is empty, say so clearly."
                 ),
                 max_output_chars=1200,
@@ -148,12 +148,12 @@ def _email_digest_telegram() -> WorkflowDef:
 
     Chain:
       1. ``shell_cmd``    → ``gws gmail +triage`` → JSON with unread emails
-      2. ``brain_prompt`` → summarize the emails into 3-5 bullet points, in German
+      2. ``brain_prompt`` → summarize the emails into 3-5 bullet points
       3. ``telegram_send`` → push to the default chat from the config
 
-    The ``gws`` CLI is installed and authenticated system-wide (documented in the
-    global CLAUDE.md). The Telegram bot token + chat ID must be configured once
-    by the user; until then the workflow stays disabled.
+    The ``gws`` CLI is installed and authenticated system-wide. The Telegram
+    bot token + chat ID must be configured once by the user; until then the
+    workflow stays disabled.
 
     Cron ``0 8,11,14,17,20 * * *`` → 8:00, 11:00, 14:00, 17:00, 20:00.
     """
@@ -181,17 +181,17 @@ def _email_digest_telegram() -> WorkflowDef:
                 prompt=(
                     "You receive the output of a Gmail triage tool. "
                     "Create a compact summary of the unread "
-                    "emails in German:\n"
+                    "emails in the configured output language:\n"
                     "- max. 5 bullet points, sorted by urgency.\n"
                     "- Each point: *Sender*: subject (in 1 sentence what it's about).\n"
-                    "- If 0 emails: just return '✅ Inbox leer'.\n\n"
+                    "- If 0 emails: say briefly that the inbox is empty.\n\n"
                     "Raw data:\n{{prev.output}}"
                 ),
                 max_output_chars=2000,
             ),
             TelegramSendStep(
                 label="Push to Telegram",
-                text="📬 *Email-Digest*\n\n{{prev.output}}",
+                text="📬 *Email Digest*\n\n{{prev.output}}",
             ),
         ),
         enabled=False,  # enable only once Telegram is configured
@@ -228,7 +228,7 @@ def _git_standup_telegram() -> WorkflowDef:
                 prompt=(
                     "Here are the commits from the last 24 hours:\n"
                     "{{prev.output}}\n\n"
-                    "Write a 3-sentence summary in German, standup-style "
+                    "Write a 3-sentence summary in the configured output language, standup-style "
                     "(What did I do? What's next? "
                     "Blockers?). If there are no commits, say so briefly and "
                     "kindly."
@@ -237,7 +237,7 @@ def _git_standup_telegram() -> WorkflowDef:
             ),
             TelegramSendStep(
                 label="Push standup",
-                text="🧑‍💻 *Dein Standup*\n\n{{prev.output}}",  # i18n-allow
+                text="🧑‍💻 *Standup*\n\n{{prev.output}}",
             ),
         ),
         enabled=False,

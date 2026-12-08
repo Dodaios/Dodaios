@@ -44,8 +44,7 @@ from dodaios.google_cli.pty_runner import repair_agy_path
 from dodaios.google_cli.resolver import GoogleCli, resolve_google_cli
 
 from .cli_prompt_context import (
-    extract_reply_language_directive,
-    render_cli_standing_instructions,
+    render_cli_conversational_prompt,
     render_structured_prompt,
 )
 
@@ -109,31 +108,12 @@ def _build_cli_prompt(req: BrainRequest) -> str:
     """Flatten the last few conversational turns into one prompt for ``-p``.
 
     The heavy router system prompt (full of tool definitions) is dropped — it
-    would make the agent CLI slow and confused. We send a light conversational
-    instruction plus the last ~6 user/assistant turns for context.
+    would make the agent CLI slow and confused. Shared context (identity,
+    standing instructions, memory, prefetched public-fact search evidence,
+    society briefings, and the trailing reply-language directive) rides along
+    with the last ~6 user/assistant turns.
     """
-    lines: list[str] = [_CLI_SYSTEM, ""]
-    prefs = render_cli_standing_instructions(req.system)
-    convo = [
-        m
-        for m in req.messages
-        if getattr(m, "role", None) in ("user", "assistant")
-        and isinstance(getattr(m, "content", None), str)
-    ][-6:]
-    for m in convo:
-        speaker = "User" if m.role == "user" else "Assistant"
-        lines.append(f"{speaker}: {m.content}")
-    if prefs:
-        lines.extend(["", prefs])
-    # The reply-language directive rides LAST (highest recency) so the CLI model
-    # answers in the turn's resolved language instead of anchoring to the German
-    # persona — without this the directive is dropped and an English request is
-    # answered in German (live bug 2026-06-21).
-    lang_directive = extract_reply_language_directive(req.system)
-    if lang_directive:
-        lines.extend(["", lang_directive])
-    lines.append("Assistant:")
-    return "\n".join(lines)
+    return render_cli_conversational_prompt(req, cli_system=_CLI_SYSTEM)
 
 
 # Reasoning effort sent alongside an explicit ``--model`` on the agy CLI. The

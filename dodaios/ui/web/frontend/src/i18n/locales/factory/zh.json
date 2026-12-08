@@ -96,6 +96,10 @@
     },
     "hud": {
       "title": "工厂",
+      "beta_badge": "BETA",
+      "beta_title": "BETA · 正在建设中",
+      "beta_body": "这座 3D 工厂目前正处于早期建设阶段，尚未完全可用。控制、物理效果和画面仍在持续开发中。",
+      "beta_dismiss": "知道了",
       "exit": "离开",
       "handheld": "手持终端",
       "fixture": "示例订单",
@@ -108,13 +112,19 @@
         "inspection": "检验层",
         "bench": "测试台大厅"
       },
-      "hint": "点击以环顾四周 · W A S D 行走 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端",
-      "hint_looking": "W A S D 行走 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端 · Esc 释放指针",
+      "hint_aboard": "你在厂区电车上 · W A S D 或 E：在下一站下车 · 拖动以环顾四周 · Tab 打开手持终端",
+      "hint": "点击以环顾四周 · W A S D 行走 · 空格跳跃 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端",
+      "hint_looking": "W A S D 行走 · 空格跳跃 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端 · Esc 释放指针",
       "view_first": "第一人称",
-      "view_third": "第三人称"
+      "view_third": "第三人称",
+      "sound_on": "声音开启",
+      "sound_off": "声音关闭",
+      "workshops_nav": "工坊"
     },
     "prompt": {
       "alight": "在第 {n} 站下车",
+      "alight_next": "在第 {n} 站下车",
+      "getting_off": "将在第 {n} 站下车 …",
       "ride_down": "继续乘坐，沿竖井向下",
       "ride_up": "继续乘坐，沿竖井向上",
       "board": "登上电车",
@@ -189,7 +199,7 @@
       },
       "calm": "减少镜头运动",
       "calm_note": "行走时没有晃动，人物也不摇摆；电车停在第一站等候。",
-      "sound_note": "工厂没有声音。",
+      "sound_note": "可选的工业环境音效；默认静音，可在界面中切换开关。",
       "start_over": "重新开始参观"
     },
     "viewer": {
@@ -221,6 +231,24 @@
     "fallback": {
       "title": "工厂需要 3D 图形",
       "body": "这台电脑或这个窗口目前没有 3D 图形。你的订单仍列在手持终端里，你可以在那里回复代理。"
+    },
+    "workshops": {
+      "w01": "01 语法铸造厂",
+      "w02": "02 代码装配厂",
+      "w03": "03 应用界面厂",
+      "w04": "04 玻璃图表厂",
+      "w05": "05 声波轧制厂",
+      "w06": "06 图像印刷厂",
+      "w07": "07 胶片工坊",
+      "w08": "08 3D 模型厂",
+      "w09": "09 游戏世界厂",
+      "w10": "10 总装枢纽"
+    },
+    "camera": {
+      "overview": "总览",
+      "walk": "栈道漫步",
+      "tram": "厂区电车",
+      "follow": "追踪工件"
     }
   }
 }

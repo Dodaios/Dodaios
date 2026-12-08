@@ -36,13 +36,15 @@ export class Controls {
   private dragging = false;
   private enabled = true;
   private lastRead = performance.now();
-  private readonly input: MoveInput = { forward: 0, strafe: 0, run: false, lookYaw: 0, lookPitch: 0 };
+  private readonly input: MoveInput = { forward: 0, strafe: 0, run: false, jump: false, lookYaw: 0, lookPitch: 0 };
 
   constructor(private readonly host: HTMLElement, private readonly canvas: HTMLCanvasElement, private readonly actions: ControlActions) {
     host.tabIndex = 0;
     host.addEventListener("keydown", this.onKeyDown);
     host.addEventListener("keyup", this.onKeyUp);
     host.addEventListener("blur", this.onBlur);
+    window.addEventListener("keydown", this.onStrayKeyDown);
+    window.addEventListener("keyup", this.onStrayKeyUp);
     canvas.addEventListener("mousedown", this.onMouseDown);
     window.addEventListener("mouseup", this.onMouseUp);
     window.addEventListener("mousemove", this.onMouseMove);
@@ -81,6 +83,7 @@ export class Controls {
     input.forward = (key("KeyW") ? 1 : 0) - (key("KeyS") ? 1 : 0);
     input.strafe = (key("KeyD") ? 1 : 0) - (key("KeyA") ? 1 : 0);
     input.run = key("ShiftLeft", "ShiftRight");
+    input.jump = key("Space");
     const turn = (key("ArrowRight") ? 1 : 0) - (key("ArrowLeft") ? 1 : 0);
     const tilt = (key("ArrowDown") ? 1 : 0) - (key("ArrowUp") ? 1 : 0);
     input.lookYaw = this.lookX * LOOK_RAD_PER_PX + turn * KEY_TURN_RAD_S * dt;
@@ -92,7 +95,7 @@ export class Controls {
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (!this.enabled || isTextEntry(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
-    const moves = ["KeyW", "KeyA", "KeyS", "KeyD", "ShiftLeft", "ShiftRight", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+    const moves = ["KeyW", "KeyA", "KeyS", "KeyD", "Space", "ShiftLeft", "ShiftRight", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
     if (moves.includes(event.code)) {
       this.held.add(event.code);
       event.preventDefault();
@@ -112,6 +115,17 @@ export class Controls {
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
     this.held.delete(event.code);
+  };
+
+  /** A key nobody has: the page body holds the keyboard. The world takes it and the keyboard. */
+  private readonly onStrayKeyDown = (event: KeyboardEvent): void => {
+    if (event.target !== document.body || !this.host.isConnected || this.host.getClientRects().length === 0) return;
+    this.host.focus({ preventScroll: true });
+    this.onKeyDown(event);
+  };
+
+  private readonly onStrayKeyUp = (event: KeyboardEvent): void => {
+    if (event.target === document.body) this.held.delete(event.code);
   };
 
   private readonly onBlur = (): void => {
@@ -156,6 +170,8 @@ export class Controls {
     this.host.removeEventListener("keydown", this.onKeyDown);
     this.host.removeEventListener("keyup", this.onKeyUp);
     this.host.removeEventListener("blur", this.onBlur);
+    window.removeEventListener("keydown", this.onStrayKeyDown);
+    window.removeEventListener("keyup", this.onStrayKeyUp);
     this.canvas.removeEventListener("mousedown", this.onMouseDown);
     window.removeEventListener("mouseup", this.onMouseUp);
     window.removeEventListener("mousemove", this.onMouseMove);

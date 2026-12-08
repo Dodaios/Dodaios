@@ -143,6 +143,11 @@ def has_subscribers() -> bool:
         return bool(_subscribers)
 
 
+def feed_as(rms: float, owner: str) -> None:
+    """Like :func:`feed`, for the source that claimed the meter (``claim_external``)."""
+    publish(_norm.push(float(rms)), owner=owner)
+
+
 def feed(rms: float) -> None:
     """Normalize a raw per-frame RMS (float, [0,1] scale) and publish the 0..1
     level to all sinks. Swallows sink errors so a bad UI handler never breaks

@@ -187,6 +187,8 @@ class TurnHandle:
     on_conversation: Callable[[str], None] | None = None
     #: The phone reply style, carried as system context by the brain runner.
     channel_style: str = ""
+    #: Compaction floor (``after_seq``) for reloading events on continuation waves.
+    history_start: int | None = None
 
 
 async def _plain_images(handle: TurnHandle, brain: Any) -> tuple[Any, ...]:
@@ -263,11 +265,94 @@ def _paired_history_events(
     return out
 
 
+def _is_foreign_turn(
+    turn_provider: str,
+    turn_runner: str,
+    *,
+    target_provider: str,
+    target_runner: str,
+) -> bool:
+    """Whether a historical turn came from another provider/runner whose tool blocks are foreign."""
+    if target_runner and turn_runner and turn_runner != target_runner:
+        return True
+    return bool(target_provider and turn_provider and turn_provider != target_provider)
+
+
+def _foreign_tool_summary(kind: str, payload: dict[str, Any]) -> str:
+    """Plain-text digest of a tool call/result from another runner (never a raw tool_use block)."""
+    if kind == "tool_call":
+        name = str(payload.get("name") or "tool")
+        summary = " ".join(str(payload.get("summary") or "").split())[:160]
+        return f"\n[Earlier agent called {name}" + (f": {summary}]" if summary else "]")
+    output = " ".join(str(payload.get("output") or "").split())[:240]
+    if not output:
+        return ""
+    prefix = "[Earlier tool error] " if payload.get("is_error") else "[Earlier tool output] "
+    return f"\n{prefix}{output}"
+
+
+def _tool_call_block(
+    payload: dict[str, Any], *, foreign: bool
+) -> dict[str, Any] | None:
+    if foreign:
+        note = _foreign_tool_summary("tool_call", payload)
+        return {"type": "text", "text": note} if note else None
+    block: dict[str, Any] = {
+        "type": "tool_use",
+        "id": payload["call_id"],
+        "name": str(payload.get("name") or ""),
+        "input": payload.get("input") or {},
+    }
+    meta = payload.get("meta") or {}
+    if meta.get("thought_signature"):
+        block["thought_signature"] = meta["thought_signature"]
+    return block
+
+
+def _tool_result_message(payload: dict[str, Any]) -> BrainMessage:
+    output = str(payload.get("output") or "")
+    if payload.get("is_error"):
+        output = f"[error] {output}"
+    return BrainMessage(
+        role="tool",
+        content=_cap(output, _TOOL_RESULT_CAP),
+        tool_call_id=payload["call_id"],
+        name=str(payload.get("name") or ""),
+    )
+
+
+async def _maybe_emit_api_handover(
+    handle: TurnHandle, provider: str, cwd: Path, user_text: str
+) -> None:
+    if handle.session.surface != "agent" or handle.continuation or not handle.history:
+        return
+    from dodaios.agent_chat import context_handover
+
+    last_provider, _, last_runner = context_handover.last_turn_seat(handle.history)
+    if not last_provider or (last_provider == provider and last_runner in ("", "api")):
+        return
+    packet = await asyncio.to_thread(
+        context_handover.build_handover,
+        handle.history,
+        to_provider=provider,
+        to_model=handle.session.model,
+        runner="api",
+        active_prompt=user_text,
+        cwd=str(cwd),
+        session_id=handle.session.session_id,
+        local=False,
+    )
+    if packet is not None:
+        await handle.emit(packet.notice_event(turn_id=handle.turn_id))
+
+
 def messages_from_events(
     events: list[dict[str, Any]],
     *,
     max_events: int | None = _HISTORY_MAX_EVENTS,
     recall_ids: bool = False,
+    target_provider: str = "",
+    target_runner: str = "",
 ) -> list[BrainMessage]:
     """Rebuild the provider conversation from the persisted event log.
 
@@ -304,9 +389,15 @@ def messages_from_events(
     start = max(0, len(events) - max_events) if max_events else 0
     window = _paired_history_events(events, start)
     answered_to = _recall.last_answer_index(window) if recall_ids else -1
+    turn_provider = ""
+    turn_runner = ""
     for position, ev in enumerate(window):
         kind = ev.get("kind")
         payload = ev.get("payload") or {}
+        if kind == "turn_started":
+            turn_provider = str(payload.get("provider") or "")
+            turn_runner = str(payload.get("runner") or "")
+            continue
         if kind == "agent_message":
             internal[str(payload.get("message_id"))] = payload
             continue
@@ -335,8 +426,12 @@ def messages_from_events(
                 flush()
                 out.append(BrainMessage(role="assistant", content=text))
             continue
-        if kind == "notice" and payload.get("kind") in {"memory_tidy", "agents_retired"} and payload.get("voice"):
-            # The chat shows the tidy-up (or the archived agents) as the assistant saying it (``proactive_voice``).
+        if (
+            kind == "notice"
+            and payload.get("kind") in {"memory_tidy", "agents_retired"}
+            and payload.get("voice")
+        ):
+            # The chat shows the tidy-up (or archived agents) as assistant voice.
             flush()
             said = _recall.one_line(payload.get("voice"), 500)
             out.append(BrainMessage(role="assistant", content=f"(on your own) {said}"))
@@ -363,35 +458,31 @@ def messages_from_events(
             if text:
                 pending_blocks.append({"type": "text", "text": text})
         elif kind == "tool_call":
-            block: dict[str, Any] = {
-                "type": "tool_use",
-                "id": payload["call_id"],
-                "name": str(payload.get("name") or ""),
-                "input": payload.get("input") or {},
-            }
-            meta = payload.get("meta") or {}
-            if meta.get("thought_signature"):
-                block["thought_signature"] = meta["thought_signature"]
-            pending_blocks.append(block)
-        elif kind == "tool_result":
-            # Plain string content on purpose: the Anthropic adapter wraps a
-            # string into its tool_result block, Gemini and the OpenAI family
-            # pass it through — an envelope list would reach the OpenAI family
-            # as a JSON-serialised wrapper.
-            flush()
-            call_id = payload["call_id"]
-            output = str(payload.get("output") or "")
-            if payload.get("is_error"):
-                output = f"[error] {output}"
-            out.append(
-                BrainMessage(
-                    role="tool",
-                    content=_cap(output, _TOOL_RESULT_CAP),
-                    tool_call_id=call_id,
-                    name=str(payload.get("name") or ""),
-                )
+            foreign = _is_foreign_turn(
+                turn_provider,
+                turn_runner,
+                target_provider=target_provider,
+                target_runner=target_runner,
             )
+            block = _tool_call_block(payload, foreign=foreign)
+            if block is not None:
+                pending_blocks.append(block)
+        elif kind == "tool_result":
+            if _is_foreign_turn(
+                turn_provider,
+                turn_runner,
+                target_provider=target_provider,
+                target_runner=target_runner,
+            ):
+                note = _foreign_tool_summary(kind, payload)
+                if note:
+                    pending_blocks.append({"type": "text", "text": note})
+                continue
+            flush()
+            out.append(_tool_result_message(payload))
         elif kind == "turn_finished":
+            turn_provider = ""
+            turn_runner = ""
             flush()
     flush()
     # A provider rejects a conversation that ends on a tool message or an
@@ -432,6 +523,46 @@ def _cap(text: str, limit: int) -> str:
 # ---------------------------------------------------------------- turn
 
 
+def _api_system_prompt(
+    handle: TurnHandle,
+    *,
+    cwd: Path,
+    permission_mode: str,
+    provider: str,
+    effort: str,
+    plain: bool,
+) -> str:
+    """Build the API runner's system prompt, including coding-thread contracts."""
+    session = handle.session
+    system = handle.plain_system or system_prompt(
+        cwd=cwd, assistant_name=handle.assistant_name, plan=permission_mode == "plan"
+    )
+    if not plain:
+        from dodaios.agent_chat.surface_kits import kit_for
+
+        if kit_for(session.surface).turn_prompts:
+            from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
+            from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
+            from dodaios.briefs import standing
+
+            system += (
+                "\n\n"
+                + PROGRESS_GUIDE.strip()
+                + "\n\n"
+                + ASK_PROTOCOL.strip()
+                + "\n\n"
+                + VISUALS_GUIDE
+            )
+            if standing.opened_by_agent(handle) and not standing.has_rules(system):
+                system += "\n\n" + standing.WORK_ORDER_RULES
+    if handle.output_language:
+        system += reply_language_line(session.surface, handle.output_language)
+    note = effort_note(provider, effort)
+    if note:
+        system += "\n\n" + note.strip()
+    return system
+
+
 async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     """Run one turn. Emits events through ``handle.emit``; never raises to the
     caller except ``asyncio.CancelledError``."""
@@ -459,7 +590,10 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
         )
         return
 
-    messages = messages_from_events(handle.history)
+    await _maybe_emit_api_handover(handle, provider, cwd, user_text)
+    messages = messages_from_events(
+        handle.history, target_provider=provider, target_runner="api"
+    )
     used_call_ids = _stored_tool_call_ids(handle.history) | history_tool_call_ids(messages)
     messages.append(
         BrainMessage(role="user", content=user_text, images=await _plain_images(handle, brain))
@@ -467,14 +601,14 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     permission_mode = normalize_permission("api", session.permission_mode)
     # Either says it: a turn told to carry no tools never gets the tool set.
     plain = handle.tools_disabled or bool(handle.plain_system)
-    system = handle.plain_system or system_prompt(
-        cwd=cwd, assistant_name=handle.assistant_name, plan=permission_mode == "plan"
+    system = _api_system_prompt(
+        handle,
+        cwd=cwd,
+        permission_mode=permission_mode,
+        provider=provider,
+        effort=effort,
+        plain=plain,
     )
-    if handle.output_language:
-        system += "\nRespond in this language: " + handle.output_language
-    note = effort_note(provider, effort)
-    if note:
-        system += "\n\n" + note.strip()
     # Plan mode hands the model only the reading tools: it cannot change a
     # thing, and it is told so in the system prompt.
     # A plain chat hands it none at all: the answer is the whole turn.
@@ -675,6 +809,54 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
 _PERMISSION_UPGRADED: Final[str] = "\0permission-upgraded\0"
 
 
+def _path_within_cwd(args: dict[str, Any], cwd: Path) -> bool:
+    """True when an edit tool's target path stays inside ``cwd`` (resolving symlinks)."""
+    raw = args.get("file_path") or args.get("path")
+    if not isinstance(raw, str) or not raw.strip():
+        return False
+    target = Path(raw)
+    if not target.is_absolute():
+        target = cwd / target
+    try:
+        return target.resolve().is_relative_to(cwd.resolve())
+    except (OSError, ValueError):  # unresolvable path fails closed
+        return False
+
+
+def _evaluate_tool_gate(
+    permission_mode: str, name: str, args: dict[str, Any], cwd: Path
+) -> tuple[str, str | None]:
+    """Return ``(decision, message)``: ``block`` | ``run`` | ``ask`` | ``confirm``."""
+    from dodaios.credential_broker import vault_guard
+    from dodaios.safety.action_policy import Severity, tool_call_risk
+    from dodaios.trust.hooks import before_execute
+
+    if permission_mode == "plan" and name not in READ_ONLY_TOOLS:
+        return "block", "Plan mode is read-only; mutating tools cannot run."
+    if vault_guard._blocked_call({"tool_name": name, "tool_input": args}):
+        return "block", vault_guard.REFUSAL
+    policy_finding = tool_call_risk(name, args)
+    if policy_finding is not None and policy_finding.severity is Severity.BLOCK:
+        return "block", f"Blocked by safety policy: {policy_finding.reason}"
+    verdict = before_execute(name, args)
+    if verdict.blocked:
+        return "block", f"Blocked by safety policy ({verdict.block_reason()})."
+    if policy_finding is not None and policy_finding.severity is Severity.CONFIRM:
+        return "confirm", None
+    if name in READ_ONLY_TOOLS and not verdict.needs_person:
+        return "run", None
+    if permission_mode == "auto":
+        return "run", None
+    if (
+        permission_mode == "accept-edits"
+        and name in EDIT_TOOLS
+        and not verdict.needs_person
+        and _path_within_cwd(args, cwd)
+    ):
+        return "run", None
+    return ("confirm" if verdict.needs_person else "ask"), None
+
+
 async def _run_gated_tool(
     handle: TurnHandle,
     permission_mode: str,
@@ -683,23 +865,18 @@ async def _run_gated_tool(
     args: dict[str, Any],
     cwd: Path,
 ) -> tuple[str, bool]:
-    """Ask first when the mode says so; run otherwise.
-
-    The ladder (dodaios/agent_chat/permissions.py): ``ask`` asks for every
-    mutating tool; ``accept-edits`` lets Write/Edit through and asks for
-    RunCommand; ``auto`` asks for nothing; ``plan`` never reaches here (the
-    model has no mutating tools) but is treated like ``ask`` if it did.
-    """
-    if name in READ_ONLY_TOOLS or permission_mode == "auto":
-        return await execute_tool(name, args, cwd=cwd)
-    if permission_mode == "accept-edits" and name in EDIT_TOOLS:
+    """Ask first when the mode says so; run otherwise."""
+    gate, reason = _evaluate_tool_gate(permission_mode, name, args, cwd)
+    if gate == "block":
+        return reason or "Blocked by safety policy.", True
+    if gate == "run":
         return await execute_tool(name, args, cwd=cwd)
     decision = await handle.request_approval(call_id, name, args, summarize_call(name, args))
     if decision == "deny":
         return "Denied by the user.", True
     if decision == "cancel":
         return "Cancelled.", True
-    if decision == "allow_always":
+    if decision == "allow_always" and gate != "confirm":
         return _PERMISSION_UPGRADED, False
     return await execute_tool(name, args, cwd=cwd)
 

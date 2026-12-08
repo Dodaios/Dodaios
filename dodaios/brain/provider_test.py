@@ -19,11 +19,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from time import perf_counter
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 # ── Status vocabulary — SINGLE SOURCE OF TRUTH ────────────────────────────────
 # Mirrored by the Pydantic Literal (provider_routes) and the TS union
@@ -524,6 +527,72 @@ async def _silence_chunks():
     yield AudioChunk(pcm=pcm, sample_rate=sr, timestamp_ns=0, channels=1)
 
 
+async def _test_google_subscription(provider: str, timeout_s: float) -> ProviderTestResult:
+    """Verify Gemini Live subscription entitlement without API-key or voice probes."""
+    from dodaios.live.google_access import check_subscription
+
+    started = perf_counter()
+    try:
+        outcome = await asyncio.wait_for(check_subscription(), timeout=min(timeout_s, 30.0))
+    except TimeoutError:
+        dur = (perf_counter() - started) * 1000.0
+        log.warning("Google subscription provider test timed out after %.0fs", timeout_s)
+        return ProviderTestResult(
+            provider, UNREACHABLE, "Google subscription check timed out.", dur
+        )
+    except (OSError, RuntimeError) as exc:
+        dur = (perf_counter() - started) * 1000.0
+        log.warning("Google subscription provider test failed (%s): %s", type(exc).__name__, exc)
+        return ProviderTestResult(provider, UNREACHABLE, f"{type(exc).__name__}: {exc}", dur)
+    dur = (perf_counter() - started) * 1000.0
+    status_map = {
+        "eligible": (OK, "Google subscription verified."),
+        "missing_cli": (NOT_CONFIGURED, "Official Google client is not installed."),
+        "update_cli": (NOT_CONFIGURED, "Official Google client needs an update."),
+        "sign_in": (NOT_CONFIGURED, "Google account is not signed in."),
+        "plan_required": (NO_CREDITS, "An eligible personal Google subscription is required."),
+        "quota_exhausted": (NO_CREDITS, "Google subscription voice quota is exhausted."),
+    }
+    status, detail = status_map.get(
+        outcome, (UNREACHABLE, f"Google subscription check failed ({outcome}).")
+    )
+    return ProviderTestResult(provider, status, detail, dur)
+
+
+async def _test_subscription_auth(
+    spec: Any,
+    cfg: Any,
+    *,
+    codex_status: Callable[[], Any] | None,
+    antigravity_status: Callable[[], Any] | None,
+    timeout_s: float,
+) -> ProviderTestResult | None:
+    """Handle subscription-backed auth modes before API-key checks."""
+    provider = spec.id
+    if spec.auth_mode in {"codex", "antigravity"}:
+        status_fn = (
+            (codex_status or _default_codex_status)
+            if spec.auth_mode == "codex"
+            else (antigravity_status or _default_antigravity_status)
+        )
+        try:
+            st = status_fn()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("%s status check failed (%s): %s", provider, type(exc).__name__, exc)
+            return ProviderTestResult(provider, ERROR, f"{type(exc).__name__}: {exc}")
+        if getattr(st, "connected", False):
+            return ProviderTestResult(provider, OK, getattr(st, "message", "") or "Connected.")
+        return ProviderTestResult(
+            provider, NOT_CONFIGURED, getattr(st, "message", "") or "Not connected."
+        )
+    if spec.tier == "realtime" and provider == "gemini-live":
+        from dodaios.core.google_access import access_mode as google_access_mode
+
+        if google_access_mode(cfg) == "subscription":
+            return await _test_google_subscription(provider, timeout_s)
+    return None
+
+
 async def run_provider_test(
     spec: Any,
     cfg: Any,
@@ -548,7 +617,8 @@ async def run_provider_test(
     provider's configured/default one — used by tiers with their own model pin
     (e.g. the Tool Model), so the health verdict matches what that tier runs.
 
-    ``timeout_s`` bounds the wait for the FIRST byte/delta, not a dead endpoint
+    ``timeout_s`` bounds the complete reply for local brain tests and the
+    first delta for other brain tests. A dead endpoint fails sooner
     (the SDK ``connect`` timeout, ~5s, catches those). It must clear the slowest
     LEGITIMATE provider's time-to-first-byte, else a slow-but-healthy provider is
     mislabelled ``unreachable``/integration-error: NVIDIA NIM's free dev tier was
@@ -557,34 +627,15 @@ async def run_provider_test(
     """
     provider = spec.id
 
-    # Codex is OAuth-or-key: a connected ChatGPT login IS a working subagent.
-    if spec.auth_mode == "codex":
-        status_fn = codex_status or _default_codex_status
-        try:
-            st = status_fn()
-        except Exception as exc:  # noqa: BLE001
-            return ProviderTestResult(provider, ERROR, f"{type(exc).__name__}: {exc}")
-        if getattr(st, "connected", False):
-            return ProviderTestResult(provider, OK, getattr(st, "message", "") or "Connected.")
-        return ProviderTestResult(
-            provider, NOT_CONFIGURED, getattr(st, "message", "") or "Not connected.",
-        )
-
-    # Antigravity is OAuth-only (Google subscription): a connected login IS a
-    # working brain. NEVER run a real agy/gemini turn here — it is slow (~8s) and
-    # bills the subscription; the connected status is the honest, instant signal.
-    # (A real turn would also false-OK on AntigravityBrain's empty progress tick.)
-    if spec.auth_mode == "antigravity":
-        status_fn = antigravity_status or _default_antigravity_status
-        try:
-            st = status_fn()
-        except Exception as exc:  # noqa: BLE001
-            return ProviderTestResult(provider, ERROR, f"{type(exc).__name__}: {exc}")
-        if getattr(st, "connected", False):
-            return ProviderTestResult(provider, OK, getattr(st, "message", "") or "Connected.")
-        return ProviderTestResult(
-            provider, NOT_CONFIGURED, getattr(st, "message", "") or "Not connected.",
-        )
+    sub_result = await _test_subscription_auth(
+        spec,
+        cfg,
+        codex_status=codex_status,
+        antigravity_status=antigravity_status,
+        timeout_s=timeout_s,
+    )
+    if sub_result is not None:
+        return sub_result
 
     # API-key providers: a missing credential is "not_configured" — nothing to test.
     if spec.auth_mode == "api_key":
@@ -601,14 +652,16 @@ async def run_provider_test(
     if local_state is not None and not local_state.ready:
         return ProviderTestResult(provider, NOT_CONFIGURED, local_state.detail)
 
-    # Default 1-token probe, shared by the brain tier AND the realtime tier below.
+    # The explicit local test verifies a whole short reply within the same timeout.
     if brain_probe is None:
         async def brain_probe(p: str, m: str) -> Any:  # type: ignore[misc]
             from dodaios.brain.healthcheck import BrainHealthChecker
             from dodaios.brain.provider_registry import BrainProviderRegistry
 
             checker = BrainHealthChecker(BrainProviderRegistry())
-            return await checker.probe(p, m, timeout_s=timeout_s)
+            return await checker.probe(
+                p, m, timeout_s=timeout_s, verify_reply=spec.auth_mode == "none",
+            )
 
     if spec.tier == "realtime":
         started = perf_counter()

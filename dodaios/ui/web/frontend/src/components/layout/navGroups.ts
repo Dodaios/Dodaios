@@ -149,7 +149,7 @@ export const NAV_GROUPS: NavItem[][] = [
     },
     // Folio — the work the assistant proposes and builds in the person's own
     // coding projects: seal a proposal, review a run, set the mode per project.
-    { id: "folio", labelKey: "nav.folio", icon: FolioIcon, fallbackLabel: "Folio" },
+    { id: "folio", labelKey: "nav.folio", icon: FolioIcon, fallbackLabel: "Ideas & Implementation" },
     // Factory — a walkable works where each coding thread's order is a piece
     // on a production line (docs/factory.md).
     {

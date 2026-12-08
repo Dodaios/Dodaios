@@ -91,6 +91,44 @@ def _tool_output_text(message: BrainMessage) -> str:
     return json.dumps(content, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
+def _openai_assistant_tool_entry(
+    blocks: list[Any],
+    name_map: dict[str, str],
+    taken: set[str],
+    assistant_tool_call_extra_content: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Convert an assistant block list (text + tool_use) to an OpenAI message dict."""
+    text_parts: list[str] = []
+    tool_calls: list[dict[str, Any]] = []
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "text":
+            text_parts.append(block.get("text", ""))
+        elif block.get("type") == "tool_use":
+            original_name = str(block.get("name") or "")
+            tool_calls.append({
+                "id": block.get("id", ""),
+                "type": "function",
+                "function": {
+                    "name": _resolve_openai_wire_name(original_name, name_map, taken),
+                    "arguments": json.dumps(
+                        block.get("input", {}), ensure_ascii=False, separators=(",", ":")
+                    ),
+                },
+            })
+    if tool_calls and assistant_tool_call_extra_content:
+        # Gemini 3 validates a thought signature on the first call in
+        # each reconstructed assistant tool step. Other compatible
+        # providers leave this unset. The caller owns the provider-
+        # specific payload; this shared adapter only preserves it.
+        tool_calls[0]["extra_content"] = assistant_tool_call_extra_content
+    entry: dict[str, Any] = {"role": "assistant", "content": "\n".join(text_parts) or None}
+    if tool_calls:
+        entry["tool_calls"] = tool_calls
+    return entry
+
+
 def _to_openai_messages(
     messages: tuple[BrainMessage, ...],
     system_extra: str | None,
@@ -117,6 +155,8 @@ def _to_openai_messages(
     if system_parts:
         out.append({"role": "system", "content": "\n\n".join(system_parts)})
 
+    name_map = dict(tool_name_map or {})
+    taken = set(name_map.values())
     vision_drop_warned = False
     for m in messages:
         if m.role == "system":
@@ -131,39 +171,11 @@ def _to_openai_messages(
             continue
 
         if m.role == "assistant" and isinstance(m.content, list):
-            # Assistant with tool calls
-            text_parts: list[str] = []
-            tool_calls: list[dict[str, Any]] = []
-            for block in m.content:
-                if not isinstance(block, dict):
-                    continue
-                if block.get("type") == "text":
-                    text_parts.append(block.get("text", ""))
-                elif block.get("type") == "tool_use":
-                    original_name = block.get("name", "")
-                    tool_calls.append({
-                        "id": block.get("id", ""),
-                        "type": "function",
-                        "function": {
-                            "name": (tool_name_map or {}).get(
-                                original_name,
-                                original_name,
-                            ),
-                            "arguments": json.dumps(
-                                block.get("input", {}), ensure_ascii=False, separators=(",", ":")
-                            ),
-                        },
-                    })
-            if tool_calls and assistant_tool_call_extra_content:
-                # Gemini 3 validates a thought signature on the first call in
-                # each reconstructed assistant tool step. Other compatible
-                # providers leave this unset. The caller owns the provider-
-                # specific payload; this shared adapter only preserves it.
-                tool_calls[0]["extra_content"] = assistant_tool_call_extra_content
-            entry: dict[str, Any] = {"role": "assistant", "content": "\n".join(text_parts) or None}
-            if tool_calls:
-                entry["tool_calls"] = tool_calls
-            out.append(entry)
+            out.append(
+                _openai_assistant_tool_entry(
+                    m.content, name_map, taken, assistant_tool_call_extra_content
+                )
+            )
             continue
 
         # user | assistant (with string content)
@@ -239,6 +251,34 @@ def _sanitize_openai_function_name(name: str, taken: set[str]) -> str:
         cleaned = base[: _OAI_NAME_MAXLEN - len(suffix)] + suffix
         i += 1
     return cleaned
+
+
+def _resolve_openai_wire_name(
+    original_name: str,
+    name_map: dict[str, str],
+    taken: set[str],
+) -> str:
+    """Return a wire-safe OpenAI function name, caching new historical names."""
+    if original_name not in name_map:
+        safe = _sanitize_openai_function_name(original_name, taken)
+        name_map[original_name] = safe
+        taken.add(safe)
+    return name_map[original_name]
+
+
+def _extend_openai_name_map_from_messages(
+    name_map: dict[str, str],
+    messages: tuple[BrainMessage, ...],
+) -> dict[str, str]:
+    """Include historical tool_use names (deferred tools, tool-less rounds) in ``name_map``."""
+    taken = set(name_map.values())
+    for message in messages:
+        if message.role != "assistant" or not isinstance(message.content, list):
+            continue
+        for block in message.content:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                _resolve_openai_wire_name(str(block.get("name") or ""), name_map, taken)
+    return name_map
 
 
 def _openai_tool_name_map(tools: tuple[dict[str, Any], ...]) -> dict[str, str]:
@@ -566,7 +606,7 @@ async def stream_complete(
     # tool history. Otherwise an MCP name such as ``github/search`` succeeds in
     # the first round, then makes the provider reject the second-round history.
     # (Token-limit param note: see _create_with_token_param_retry below.)
-    name_map = _openai_tool_name_map(req.tools) if req.tools else {}
+    name_map = _extend_openai_name_map_from_messages(_openai_tool_name_map(req.tools), req.messages)
     messages = _to_openai_messages(
         req.messages,
         req.system,

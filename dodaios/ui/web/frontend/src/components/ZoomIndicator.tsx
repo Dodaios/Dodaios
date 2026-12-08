@@ -1,7 +1,7 @@
 /**
  * The bubble that names the zoom level after a zoom step, the way Chrome shows
  * one under its address bar: the percentage, a minus and a plus, and a way
- * back to 100 %.
+ * back to the level this screen starts at.
  *
  * It hides itself after a moment, but not while the pointer rests on it or a
  * keyboard user is inside it — a bubble that vanishes under the cursor on the
@@ -32,6 +32,7 @@ export function ZoomIndicator() {
   const open = useZoomIndicator((s) => s.open);
   const seq = useZoomIndicator((s) => s.seq);
   const level = useAppZoomSettings((s) => s.level);
+  const start = useAppZoomSettings((s) => s.start);
   const setLevel = useAppZoomSettings((s) => s.setLevel);
   const [held, setHeld] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -115,8 +116,8 @@ export function ZoomIndicator() {
           "disabled:pointer-events-none disabled:opacity-40",
         )}
         data-testid="zoom-indicator-reset"
-        disabled={level === 1}
-        onClick={() => step(1)}
+        disabled={level === start}
+        onClick={() => step(start)}
       >
         {t("settings_view.app_zoom.reset_button")}
       </button>

@@ -135,7 +135,7 @@ const QUIET = Number(process.env.DEMO_QUIET || 20000);
     const intro = page.getByText('Skip introduction').first();
     if (await intro.waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false)) await click(intro, { post: 800 });
     // Open the IDE once before the film, so its chat list is there when the video switches to it.
-    await click('[data-testid="thread-tree-new-thread"]', { post: 1200 });
+    await click('[data-testid="sidebar-new-chat"]', { post: 1200 });
     await click(page.locator('button:visible').filter({ hasText: /^\s*Chat\s*$/ }).first(), { post: 900 });
     await click('[data-testid="sidebar-assistant"]', { post: 900 });
     await rig.chatInput().waitFor({ state: 'visible' });
@@ -190,7 +190,7 @@ const QUIET = Number(process.env.DEMO_QUIET || 20000);
 
     // ---- 3. the Agentic IDE: the agent's chat at work ----------------------------------
     await rig.film('to-ide');
-    await rig.point('[data-testid="thread-tree-new-thread"]', { top: 0 });
+    await rig.point('[data-testid="sidebar-new-chat"]', { top: 0 });
     await sleep(200); await rig.press();
     await sleep(700);
     const row = page.locator(`[data-testid="thread-row-${handed.session_id}"]:visible`).first();

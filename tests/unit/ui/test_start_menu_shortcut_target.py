@@ -26,7 +26,8 @@ from pathlib import Path
 
 import pytest
 
-from dodaios.ui import icon_utils
+import dodaios.ui
+from dodaios.desktop_shell import icon_utils
 
 _TEST_AUMID = "PersonalJarvis.Test.ShortcutTarget"
 
@@ -399,7 +400,7 @@ class TestImportPathHasNoShortcutSideEffect:
 
     def test_desktop_app_import_passes_write_shortcut_false(self) -> None:
         src = (
-            Path(icon_utils.__file__).resolve().parent / "desktop_app.py"
+            Path(dodaios.ui.__file__).resolve().parent / "desktop_app.py"
         ).read_text(encoding="utf-8-sig")
         head = src.split("# Constants", 1)[0]
         assert "ensure_windows_app_identity(write_shortcut=False)" in head, (

@@ -111,34 +111,25 @@ def match_provider(words: str) -> Any | None:
     return None
 
 
-def _models(row: Any) -> list[dict[str, str]]:
-    if row.agent == "claude":
-        from dodaios.agent_chat.catalog import claude_code_models
+async def _launch_selection(args: dict[str, Any], folder: str) -> tuple[Any, str]:
+    """The installed coding agent and model id for a new thread in this folder."""
+    spoken = str(args.get("agent") or "").strip()
+    row = match_provider(spoken)
+    model = str(args.get("model") or "").strip()
+    if row is None and (spoken or not model):
+        names = ", ".join(r.label for r in _provider_rows())
+        raise ValueError(f"Unknown coding agent. Choose one of: {names}.")
+    installed = await _installed_clis()
+    if model:
+        from dodaios.agent_chat.launch_models import live_catalog, resolve_model
 
-        models = claude_code_models()
-    else:
-        models = row.curated_models
-    return [{"id": m.id, "label": m.label} for m in models][:16]
-
-
-def match_model(row: Any, words: str) -> str:
-    """The model id for what the agent wrote ("Opus 5.5" -> ``claude-opus-5-5``).
-
-    An id the list does not know passes through unchanged: CLIs take their
-    own aliases and newer models than any list here.
-    """
-    text = (words or "").strip()
-    if not text:
-        return ""
-    want = " ".join(text.lower().replace("-", " ").split())
-    models = _models(row)
-    for model in models:
-        if text.lower() == model["id"].lower() or want == model["label"].lower():
-            return model["id"]
-    for model in models:
-        if want in model["label"].lower() or want in model["id"].lower().replace("-", " "):
-            return model["id"]
-    return text
+        row, model = await asyncio.to_thread(
+            resolve_model, model, row=row, installed=installed, cwd=folder,
+            live=await live_catalog(folder, installed),
+        )
+    elif row is not None and not installed.get(row.agent, False):
+        raise ValueError(f"Could not confirm {row.label} is installed on this computer.")
+    return row, model
 
 
 def access_mode(runner: str, access: str) -> str:
@@ -252,6 +243,28 @@ def changed_files(events: list[dict[str, Any]], turn_id: str = "") -> list[str]:
         if path and path not in out:
             out.append(path)
     return out[:30]
+
+
+def thread_activity(
+    service: Any, session_id: str, events: list[dict[str, Any]], last_status: str,
+) -> str:
+    """Thread availability from runner output and the newest recorded terminal event."""
+    if service.reports_running(session_id):
+        return "busy" if service.has_turn_output(session_id, events) else "starting"
+    if last_status == "error":
+        return "needs_attention"
+    return "idle" if events else "empty"
+
+
+def submission_status(service: Any, session_id: str, turn_id: str) -> dict[str, Any]:
+    """The submitted turn's receipt, including a rejection already on record."""
+    terminal = service.store.turn_terminal(session_id, turn_id) if turn_id else None
+    payload = (terminal or {}).get("payload") or {}
+    receipt: dict[str, Any] = {"turn_id": turn_id}
+    if payload.get("status") == "error":
+        receipt.update(turn_status="failed", error=payload.get("error") or "The turn failed.",
+                       success=False)
+    return receipt
 
 
 def attention_keys(
@@ -414,6 +427,8 @@ class CodingThreadTool:
             if handler is None:
                 return ToolResult(False, {}, f"Unknown action {action!r}.")
             output = await handler(service, agent, args)
+            if action in {"open", "send"} and output.get("status") == "failed":
+                return ToolResult(False, output, output["error"])
             return ToolResult(True, output)
         except ValueError as exc:  # the agent gets the reason in the tool result
             return ToolResult(False, {}, str(exc))
@@ -440,16 +455,21 @@ class CodingThreadTool:
         return session, owner
 
     async def _do_agents(self, service: Any, agent: Any, args: dict[str, Any]) -> dict[str, Any]:
+        from dodaios.agent_chat.launch_models import catalog_models, live_catalog
+
         installed = await _installed_clis()
+        live = await live_catalog("", installed)
         rows = []
         for row in _provider_rows():
+            models = await asyncio.to_thread(catalog_models, row, live)
             rows.append(
                 {
                     "agent": row.id,
                     "name": _label_of(row.id),
-                    "installed": installed.get(row.agent, True),
+                    "installed": installed.get(row.agent, False),
                     "default_model": row.default_model or "(its own default)",
-                    "models": _models(row),
+                    "models": [{"id": m["id"], "label": m.get("label") or m["id"]}
+                               for m in models[:16]],
                 }
             )
         return {
@@ -468,24 +488,19 @@ class CodingThreadTool:
             session = service.store.get_session(owner["session_id"])
             if session is None:
                 continue
-            out.append(_thread_card(service, session))
+            out.append(await asyncio.to_thread(_thread_card, service, session))
             if len(out) >= 30:
                 break
         return {"threads": out}
 
     async def _do_open(self, service: Any, agent: Any, args: dict[str, Any]) -> dict[str, Any]:
-        from dodaios.agent_chat.service import resolve_runner
+        from dodaios.agent_chat.launch_models import check_launch_login, coding_runner
 
         prompt = str(args.get("prompt") or "").strip()
         if not prompt:
             raise ValueError("prompt is required: write the complete brief for the coding agent.")
-        row = match_provider(str(args.get("agent") or ""))
-        if row is None:
-            names = ", ".join(r.label for r in _provider_rows())
-            raise ValueError(f"Unknown coding agent. Choose one of: {names}.")
-        if not (await _installed_clis()).get(row.agent, True):
-            raise ValueError(f"{row.label} is not installed on this computer.")
         folder = await asyncio.to_thread(resolve_folder, str(args.get("folder") or ""))
+        row, model = await _launch_selection(args, folder)
         fingerprint = hashlib.sha256(
             f"{row.id}\n{folder}\n{prompt}".encode()
         ).hexdigest()[:24]
@@ -496,11 +511,12 @@ class CodingThreadTool:
                 and time.time() - owner["created_ms"] / 1000 < DUPLICATE_OPEN_S
             ):
                 session = service.store.get_session(owner["session_id"])
-                if session is not None:
-                    return {**_thread_card(service, session), "note": "Already open."}
+                if session is not None and (not model or session.model == model):
+                    card = await asyncio.to_thread(_thread_card, service, session)
+                    return {**card, "note": "Already open."}
+        runner = coding_runner(row)
+        await asyncio.to_thread(check_launch_login, row)
         await asyncio.to_thread(_ensure_project, folder)
-        runner = resolve_runner(row.id, surface=THREAD_SURFACE)
-        model = match_model(row, str(args.get("model") or ""))
         # The same check every brief for a coding agent passes; a brief with a
         # fault goes back to this agent once, before a thread exists.
         made = await _checked_brief(
@@ -529,15 +545,16 @@ class CodingThreadTool:
         )
         coordinator = self.runtime.coding_threads
         coordinator.track(session.session_id, self._owner_session)
-        await _send_brief(service, session.session_id, prompt, made, author=_author(agent))
-        card = _thread_card(service, service.store.get_session(session.session_id) or session)
+        turn_id = await _send_brief(
+            service, session.session_id, prompt, made, author=_author(agent)
+        )
+        card = await asyncio.to_thread(_thread_card, service, session, submitted=turn_id)
         await coordinator.announce(self._owner_session, card)
         return {
             **card,
-            "status": "working",
             "note": (
-                "Started, not finished. This chat is woken when the thread finishes, asks a "
-                "question or waits for an approval."
+                "The thread reports back to this chat when the turn ends, asks a question "
+                "or waits for an approval."
             ),
         }
 
@@ -563,13 +580,15 @@ class CodingThreadTool:
             provider=str(session.provider or ""), first_order=False,
         )
         try:
-            await _send_brief(service, session.session_id, prompt, made, author=_author(agent))
+            turn_id = await _send_brief(
+                service, session.session_id, prompt, made, author=_author(agent)
+            )
         except SessionBusy as exc:
             raise ValueError(
                 "The thread is still working. Wait for its report, or stop it first."
             ) from exc
         self.runtime.coding_threads.agent_took_turn(session.session_id)
-        return {**_thread_card(service, session), "status": "working"}
+        return await asyncio.to_thread(_thread_card, service, session, submitted=turn_id)
 
     async def _do_answer(self, service: Any, agent: Any, args: dict[str, Any]) -> dict[str, Any]:
         session, owner = self._owned(service, args)
@@ -643,7 +662,7 @@ class CodingThreadTool:
         question = open_question(all_events)
         plan = open_plan(all_events)
         return {
-            **_thread_card(service, session),
+            **_thread_card(service, session, all_events),
             "entries": clipped,
             "omitted_before": max(0, len(entries) - len(clipped)),
             "after": max((int(e.get("seq") or 0) for e in events), default=after),
@@ -754,7 +773,7 @@ async def _checked_brief(
 
 async def _send_brief(
     service: Any, session_id: str, prompt: str, made: Any | None, *, author: dict[str, str]
-) -> None:
+) -> str:
     """Send a brief into a thread: the agent reads its assembled text, the thread shows it.
 
     A checked brief is kept with the thread (``_keep_order``) before it goes
@@ -762,16 +781,15 @@ async def _send_brief(
     against the order's done-when points, and its delivery is recorded.
     """
     if made is None:
-        await service.send(session_id, prompt, author=author)
-        return
+        return await service.send(session_id, prompt, author=author)
     started_ms = int(time.time() * 1000)
     key = f"society-thread:{session_id}:{started_ms}"
     before = _keep_order(service, session_id, made, key, started_ms)
     try:
         if made.text == prompt:
-            await service.send(session_id, prompt, author=author)
+            turn_id = await service.send(session_id, prompt, author=author)
         else:
-            await service.send(session_id, made.text, author=author, display_text=prompt)
+            turn_id = await service.send(session_id, made.text, author=author, display_text=prompt)
     except BaseException:
         # Nothing went out: the thread keeps the order it had.
         if before is not None:
@@ -780,6 +798,7 @@ async def _send_brief(
     from dodaios.briefs import handoff
 
     handoff.note_delivery(made, key, thread_id=session_id)
+    return turn_id
 
 
 def _keep_order(
@@ -910,7 +929,24 @@ def transcript(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def _thread_card(service: Any, session: Any) -> dict[str, Any]:
+def _thread_card(
+    service: Any, session: Any, events: list[dict[str, Any]] | None = None,
+    *, submitted: str | None = None,
+) -> dict[str, Any]:
+    receipt = {}
+    if submitted is not None:
+        session = service.store.get_session(session.session_id) or session
+        receipt = {
+            "delivery": "accepted", **submission_status(service, session.session_id, submitted)
+        }
+    if events is None:
+        events = service.store.list_events(session.session_id, tail=400)
+    last_status, text, error = last_turn(events)
+    activity = thread_activity(service, session.session_id, events, last_status)
+    if open_question(events) or open_plan(events) or service.pending_approvals(session.session_id):
+        activity = "needs_input"
+    if receipt.get("turn_status") == "failed":
+        activity = "needs_attention"
     return {
         "thread_id": session.session_id,
         "title": _title_of(session),
@@ -918,7 +954,11 @@ def _thread_card(service: Any, session: Any) -> dict[str, Any]:
         "model": session.model or "(default)",
         "folder": session.cwd,
         "access": session.permission_mode,
-        "running": bool(service.is_running(session.session_id)),
+        "running": activity == "busy",
+        "status": {"busy": "working", "needs_attention": "failed"}.get(activity, activity),
+        **({"error": _clip(error or text or "The turn failed.", _ENTRY_LIMIT)}
+           if activity == "needs_attention" else {}),
+        **receipt,
     }
 
 
@@ -928,7 +968,7 @@ async def _installed_clis() -> dict[str, bool]:
         from dodaios.workspace.agents import detect_agents
 
         return {info.name: bool(info.installed) for info in await detect_agents()}
-    except Exception:  # noqa: BLE001 — unknown counts as installed; the turn reports the truth
+    except Exception:  # noqa: BLE001 — an unknown installation cannot accept a launch
         log.warning("coding threads: CLI detection failed", exc_info=True)
         return {}
 
@@ -1091,7 +1131,7 @@ class CodingThreads:
                     "title": card["title"],
                     "agent": card["agent"],
                     "folder": card["folder"],
-                    "text": f"Started a {card['agent']} thread: {card['title']}",
+                    "text": f"Opened a {card['agent']} thread: {card['title']}",
                 },
             )
         except Exception:  # noqa: BLE001 — the thread runs; the card is only a projection
