@@ -164,7 +164,10 @@ describe("ThreadBranchBar", () => {
     await waitFor(() => expect(screen.getByTestId("thread-folder").textContent).toBe("Personal Jarvis · amber-otter"));
     expect(screen.getByTestId("thread-folder").tagName).toBe("SPAN");
     expect(screen.queryByTestId("thread-worktree-toggle")).toBeNull();
-    expect((screen.getByTestId("thread-machine") as HTMLButtonElement).disabled).toBe(true);
+    // The machine stays pickable: a move waits for the running answer (ThreadMoves.test.tsx).
+    const machine = screen.getByTestId("thread-machine") as HTMLButtonElement;
+    expect(machine.disabled).toBe(false);
+    expect(machine.dataset.working).toBe("true");
     expect(screen.queryByTestId("thread-handover-chip")).toBeNull();
   });
 });

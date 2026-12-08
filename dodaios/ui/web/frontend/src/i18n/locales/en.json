@@ -8052,6 +8052,16 @@
       "turns_many": "{count} turns",
       "turns_partial": "{included} of {total} turns",
       "tokens": "~{tokens} tokens"
+    },
+    "thread_moved": {
+      "kept": "Now runs on {where}. The agent keeps its conversation.",
+      "fresh": "Now runs on {where}. The agent starts a new conversation there with this thread's context.",
+      "teleport": "Now runs on this computer. Your next message brings the cloud session here: its branch is checked out and its conversation goes on.",
+      "dropped": "The thread stays where it is: the place it was to move to is no longer available.",
+      "carry_failed": "The conversation could not be brought over from {where}, so the agent starts a new one with this thread's context.",
+      "here": "this computer",
+      "cloud": "the cloud",
+      "computer": "the other computer"
     }
   },
   "work_trace": {
@@ -11106,7 +11116,11 @@
       "chip_title": "Hand this thread's context over to another agent or model",
       "search_placeholder": "Search agent or model…",
       "no_connected": "Connect a coding agent first"
-    }
+    },
+    "move_waiting": "Moves to {target} when this answer is done",
+    "move_waiting_hint": "after this answer",
+    "cloud_continue_here": "Continue here",
+    "cloud_continue_here_title": "Brings this cloud session to this computer: your next message checks out its branch here and goes on with its conversation. Commit or stash local changes first."
   },
   "plan_review": {
     "open": "Open plan",
