@@ -26,9 +26,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, TypeVar
 
 from loguru import logger
 
@@ -81,8 +81,18 @@ PAGE_PROPOSALS: Final[int] = 300
 PAGE_RUNS: Final[int] = 120
 
 Publish = Callable[[Any], Awaitable[None]]
+_Held = TypeVar("_Held", Proposal, Run)
 
 _current: Folio | None = None
+
+
+def _with_named(
+    newest: list[_Held], learned: Mapping[str, dict[str, Any]], field: str
+) -> list[_Held]:
+    """``newest`` and, once each, what every project's record names under ``field``."""
+    held = {item.id for item in newest}
+    named = {item.id: item for known in learned.values() for item in known[field]}
+    return newest + [item for key, item in named.items() if key not in held]
 
 
 def current() -> Folio | None:
@@ -901,15 +911,9 @@ class Folio:
         stamp = now_ms()
         learned = {p.key: self._learned(p, stamp) for p in projects if p.enabled}
         # The newest of everything, and every run a kind of work names, with its proposal.
-        proposals = store.proposals(limit=PAGE_PROPOSALS)
-        held = {p.id for p in proposals}
-        proposals += [
-            p for known in learned.values() for p in known["named_proposals"] if p.id not in held
-        ]
+        proposals = _with_named(store.proposals(limit=PAGE_PROPOSALS), learned, "named_proposals")
         proposals.sort(key=lambda p: (p.state not in PROPOSAL_OPEN, -p.updated_ms))
-        runs = store.runs(limit=PAGE_RUNS)
-        held = {r.id for r in runs}
-        runs += [r for known in learned.values() for r in known["named_runs"] if r.id not in held]
+        runs = _with_named(store.runs(limit=PAGE_RUNS), learned, "named_runs")
         runs.sort(key=lambda r: (r.state in RUN_SETTLED, -r.updated_ms))
 
         def shown(proposal: Proposal) -> dict[str, Any]:
