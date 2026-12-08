@@ -219,10 +219,13 @@ removes the `xfail`, and the scenario must pass. #2346 deleted
 `test_the_frozen_rule_is_the_rule_on_main` (the frozen copy stays as the
 baseline) and replaced the two mutants that test guarded (`mastered-not-skipped`,
 `most-settled-first`) with mutants of its own rule: the lot (its share, its
-mark, an even draw), goal first, the standings (losing ground first, mastered
-work looked at again, flat work last, declined work flat), the learning score
-(progress in either direction, the doubt, the wait), the cell rest and the
-`standing` the page is sent.
+mark, an even draw among all that may start, an open goal or not), goal first
+(also the open goals `_next` reads from the store), the standings (losing
+ground first, mastered work looked at again by the clock of the choice, flat
+work last, flat in either direction and only below a change of two, declined
+work flat), the learning score (progress in either direction, the doubt, the
+wait), the cell rest and the `standing` the page is sent at the moment it is
+read.
 
 ## Adding a mutant
 
@@ -269,7 +272,7 @@ points (the bar is 1):
 | --- | --- | --- | --- | --- | --- |
 | 1 | 0.552 | 0.563 | 0.577 | 0.585 | 2.2 |
 | 2 | 0.567 | 0.559 | 0.586 | 0.588 | 2.1 |
-| 3 | 0.573 | 0.568 | 0.584 | 0.586 | 1.3 |
+| 3 | 0.573 | 0.568 | 0.584 | 0.584 | 1.1 |
 | 4 | 0.557 | 0.559 | 0.585 | 0.595 | 3.6 |
 | 5 | 0.579 | 0.565 | 0.587 | 0.577 | −0.2 |
 | 6 | 0.577 | 0.548 | 0.580 | 0.587 | 1.0 |
@@ -286,8 +289,9 @@ What made the difference, in the order it was found: mastered work looked
 at again (`due`) instead of skipped for good; a kind of work the agent
 declined every time treated as flat instead of as new; a weight for the
 time a kind still being learned has waited, so a slow one is not left
-behind; and a gain of two clean merges, not one, before ten runs count as
-progress.
+behind; and a change of two clean merges, not one, before ten runs count as
+progress, up or down: a fall of two is a skill being lost and is learned from
+like a rise.
 
 ## What it found on `main`
 

@@ -26,9 +26,10 @@ Folio chooses in this order:
       (:data:`WAIT_WEIGHT`);
    e. ``mastered``: the one left alone the longest first;
    f. ``flat``: no learning field: every run of it was declined, or it has
-      :data:`FLAT_AFTER` runs or more, is not mastered, and its newest runs
-      merged fewer than :data:`FLAT_GAIN` times more often than the ones
-      before. Only the lot reaches it while anything else may start;
+      :data:`FLAT_AFTER` runs or more, is not mastered, and the clean merges
+      of its newest runs differ from those of the runs before by fewer than
+      :data:`FLAT_GAIN`, up or down (a fall counts like a rise here too). Only
+      the lot reaches it while anything else may start;
 
 4. then the order Folio always had: the project, the source, the oldest first.
 
@@ -61,11 +62,12 @@ TRY_FIRST: Final[int] = 2
 #: runs: after 2 runs 0.71, after 4 runs 0.5, after 9 runs a third. Few runs that went
 #: flat by chance do not end its learning at once.
 DOUBT: Final[float] = 1.0
-#: From this many settled runs on, a kind of work that is not mastered must show a gain to
+#: From this many settled runs on, a kind of work that is not mastered must show a change to
 #: stay "learning": ten runs bring one that can be learned at all close to its best.
 FLAT_AFTER: Final[int] = 10
-#: The gain it must show: its newest 4 runs merged unchanged at least this many times more
-#: than the 4 before. One more is what a coin flip shows more than a third of the time.
+#: The change it must show, in either direction: its newest 4 runs merged unchanged at
+#: least this many times more, or this many times fewer, than the 4 before. One is what a
+#: coin flip shows more than a third of the time.
 FLAT_GAIN: Final[int] = 2
 #: A mastered kind of work no run of which ended for this long is looked at again: twelve
 #: days, so a project with a dozen mastered kinds spends about one run a day on it.
@@ -128,7 +130,8 @@ def standing(candidate: Candidate, now: int) -> str:
     if all(outcome == "declined" for outcome in cell.outcomes):
         return "flat"
     gained, _span = cell.change()
-    if cell.settled >= FLAT_AFTER and gained < FLAT_GAIN:
+    # In either direction (#2346): a fall in clean merges is progress to learn from too.
+    if cell.settled >= FLAT_AFTER and abs(gained) < FLAT_GAIN:
         return "flat"
     return "learning"
 

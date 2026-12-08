@@ -897,6 +897,33 @@ def test_work_that_shows_no_learning_progress_comes_last() -> None:
     assert picked.proposal.id == "d" and picked.reason == "learning"
 
 
+def test_from_ten_runs_a_change_of_two_clean_merges_either_way_keeps_work_learning() -> None:
+    """#2346: learning progress counts in either direction, so a kind of work whose clean
+    merges fell is preferred again; ten runs on, a change of one either way is flat."""
+    # Oldest first; the clean merges among the newest 4 runs minus those among the 4 before.
+    changes = {
+        "fcfcffcccf": (2, "learning"),
+        "fcfcfffccf": (1, "flat"),  # one more: what a coin flip shows a third of the time
+        "cfcfcfcfcf": (0, "flat"),
+        "fcffccffcf": (-1, "flat"),
+        "cfccfcffcf": (-2, "learning"),  # a fall counts like a rise
+        "ffccfcffff": (-3, "learning"),
+    }
+    for states, (gained, kind) in changes.items():
+        cell = _candidate("a", states)
+        assert cell.cell.settled == choice.FLAT_AFTER and not cell.mastered
+        assert (cell.cell.change()[0], choice.standing(cell, 10)) == (gained, kind), states
+
+    # The one that fell comes before mastered work and before work with fewer runs that
+    # shows no change, and the journal says how it fell.
+    falling = _candidate("b", "ffccfcffff")
+    mastered = _candidate("c", "fcccc", at=-1)
+    slow = _candidate("d", "cff", at=-2)
+    picked = _pick([mastered, slow, falling])
+    assert picked.proposal.id == "b"
+    assert (picked.reason, picked.fields) == ("learning", {"recent": 0, "before": 3, "n": 4})
+
+
 def test_when_nothing_tells_them_apart_the_old_order_decides() -> None:
     older = _candidate("c", "cf", source="idea", at=1)
     newer = _candidate("d", "fc", source="idea", at=2)
@@ -958,6 +985,18 @@ def test_one_start_in_five_is_drawn_by_lot_among_all_and_marked() -> None:
     assert not _pick(pool).explored, "no seed, no lot"
     assert not any(_pick(pool[:1], seed=seed).explored for seed in range(50)), (
         "a single proposal is no lot"
+    )
+
+    # An open goal does not narrow the lot: it still draws among all that may start, also
+    # those that count toward no goal.
+    with_idea = [*pool, _candidate("d", "cf", source="idea")]
+    goal = [_goal("source", "idea")]
+    picks = [_pick(with_idea, goals=goal, seed=seed) for seed in range(2_000)]
+    drawn = [picked for picked in picks if picked.explored]
+    assert {picked.proposal.id for picked in drawn} == {"a", "b", "c", "d"}
+    assert all(picked.fields == {"n": 4} for picked in drawn)
+    assert all(picked.proposal.id == "d" for picked in picks if not picked.explored), (
+        "what is not drawn goes to the goal"
     )
 
 
@@ -1058,3 +1097,70 @@ async def test_a_kind_of_work_that_never_merges_rests_until_the_person_seals_it(
     monkeypatch.setattr(loop, "now_ms", lambda: later)
     back = world.folio._next()
     assert back is not None and back.proposal.id in {tidy.id, again.id}
+    # And the page, read at that moment, no longer shows it resting.
+    page = await world.folio.overview()
+    chore = next(
+        cell
+        for known in page["record"]
+        if known["project"] == key
+        for cell in known["cells"]
+        if cell["kind"] == "chore"
+    )
+    assert chore["standing"] == "", "the rest is over"
+
+
+async def test_folio_starts_what_an_open_goal_of_the_project_needs(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The goals the choice reads are the project's open goals in the store."""
+    key = await ready(world, tmp_path, mode=2)
+    monkeypatch.setattr(choice, "LOT_ONE_IN", 10**9)  # the lot is looked at elsewhere
+    idea = _add(world, key, "An idea", source="idea", kind="fix")
+    chosen = world.folio._next()
+    assert chosen is not None and chosen.proposal.id != idea.id, "a scout's before an idea"
+
+    world.store.open_goal(
+        Goal(
+            id="",
+            project=key,
+            kind="source",
+            subject="idea",
+            metric="clean_runs",
+            target=3,
+            span=5,
+            unit="runs",
+        )
+    )
+    chosen = world.folio._next()
+    assert chosen is not None and chosen.proposal.id == idea.id
+    assert (chosen.reason, chosen.fields) == ("goal_source", {"source": "idea"})
+
+
+async def test_folio_looks_at_mastered_work_again_by_the_clock_of_the_choice(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The choice reads how long each kind of work has waited at the moment it is made."""
+    key = await ready(world, tmp_path, mode=2)
+    monkeypatch.setattr(loop, "MAX_AUTO_RUNS_PER_DAY", 99)
+    monkeypatch.setattr(choice, "LOT_ONE_IN", 10**9)  # the lot is looked at elsewhere
+    store = world.store
+    mul = next(p for p in store.proposals(project=key) if p.title == "Add a mul function")
+    done = _add(world, key, "Done", kind="feature")  # a scout's feature, as mul is
+    for _ in range(record.MASTERED_SPAN):
+        store.save_run(store.open_run(done, 2), state="merged", stage="done")
+    store.update_proposal(done.id, state="merged")
+    tried = _add(world, key, "Tried", source="idea", kind="test")
+    for _ in range(choice.TRY_FIRST):
+        store.save_run(store.open_run(tried, 2), state="failed")
+    store.update_proposal(tried.id, state="failed")
+    learning = _add(world, key, "Another test", source="idea", kind="test")
+
+    soon = world.folio._next()
+    assert soon is not None and soon.proposal.id == learning.id, "mastered work waits"
+    assert soon.reason == "learning"
+
+    later = loop.now_ms() + choice.LOOK_AGAIN_MS + 1000
+    monkeypatch.setattr(loop, "now_ms", lambda: later)
+    due = world.folio._next()
+    assert due is not None and due.proposal.id == mul.id, "twelve days on it is looked at"
+    assert (due.reason, due.fields["days"]) == ("due", 12)

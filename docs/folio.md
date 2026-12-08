@@ -524,8 +524,9 @@ nothing above the project's level. Among those it chooses:
       (`WAIT_WEIGHT`), so a slow one is not left alone for good;
    5. *mastered*: the one left alone the longest first;
    6. *flat*: every run of it was declined, or it has 10 runs or more
-      (`FLAT_AFTER`), is not mastered, and its newest 4 runs merged unchanged
-      fewer than 2 times (`FLAT_GAIN`) more often than the 4 before. Only the
+      (`FLAT_AFTER`), is not mastered, and the clean merges of its newest 4
+      runs differ from those of the 4 before by fewer than 2 (`FLAT_GAIN`), up
+      or down: a fall of 2 or more keeps it *learning* like a rise. Only the
       lot reaches it while anything else may start.
 4. Then the order it always had: the project, the source, the oldest first.
 
