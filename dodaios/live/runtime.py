@@ -167,6 +167,8 @@ async def run_browser_call(
     session_id: str = "",
     outcome: dict[str, str] | None = None,
     ringback_volume: float = 0.0,
+    cfg: Any = None,
+    brain: Any = None,
 ) -> str:
     """Wake hands media to the WebView; the desktop never feeds speaker echo back.
 
@@ -175,7 +177,7 @@ async def run_browser_call(
     the window reported that it could not start.
     """
     from dodaios.core.events import BrowserVoiceRequested
-    from dodaios.live import startup
+    from dodaios.live import prestage, startup
 
     changed = asyncio.Event()
     watcher = (asyncio.get_running_loop(), changed)
@@ -215,6 +217,7 @@ async def run_browser_call(
             return "hotkey"
         if input_buffer is not None and session_id:
             startup.offer(session_id, input_buffer)
+        prestage.start(session_id, cfg=cfg, brain=brain)
         await bus.publish(BrowserVoiceRequested(
             action="start", request_id=request_id, ringback_volume=ringback_volume,
         ))
@@ -245,6 +248,7 @@ async def run_browser_call(
             if still_owned:
                 sessions_to_close = own_sessions()
                 startup.discard(session_id)
+                prestage.discard(session_id)
                 _browser_call_requests.pop(owner_key, None)
         _watchers.discard(watcher)
         if still_owned:

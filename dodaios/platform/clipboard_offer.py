@@ -6,7 +6,9 @@ watchers can consume that first render, so no event is never proof that a paste
 failed, and merely opening the clipboard is never insertion evidence.
 
 The dedicated thread waits on native messages. Stopping renders the transcript
-for later manual paste. A caller with delivery evidence may request restoration;
+for later manual paste, unless a reader already has it: then stopping changes
+nothing on the clipboard, so it cannot disturb a paste that is still reading.
+A caller with delivery evidence may request restoration;
 ownership is checked under the same clipboard lock as the replacement, preserving
 any newer user copy. All native imports are lazy and this helper is inert off Windows.
 """
@@ -291,11 +293,21 @@ class ClipboardOffer:
                     return 0
                 if msg == _WM_RENDERALLFORMATS:
                     # We are about to stop owning the clipboard: leave the text
-                    # behind for real, per the documented contract.
+                    # behind for real, per the documented contract. Text that
+                    # was already handed out is on the clipboard for good, and
+                    # must NOT be written again: a second write changes the
+                    # clipboard (its sequence number moves and every clipboard
+                    # watcher opens it) at the moment the offer ends, which is
+                    # right after the paste shortcut. A Chromium-based target
+                    # that is reading it just then pastes nothing (measured
+                    # 2026-12-07: 0 of 10 pastes arrived with the second write,
+                    # 10 of 10 without it).
+                    if self.rendered:
+                        return 0
                     if user32.OpenClipboard(hwnd):
                         try:
-                            if user32.GetClipboardOwner() == hwnd:
-                                render()
+                            if user32.GetClipboardOwner() == hwnd and render():
+                                self.rendered = True
                         finally:
                             user32.CloseClipboard()
                     return 0

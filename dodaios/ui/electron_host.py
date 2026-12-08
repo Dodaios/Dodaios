@@ -25,6 +25,7 @@ from urllib.request import Request, urlopen
 
 from dodaios.core.process_tree import ProcessTree, make_process_tree
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.platform.own_windows import register_window_process, unregister_window_process
 from dodaios.ui.electron_runtime import find_electron_executable, shell_source_dir
 
 log = logging.getLogger(__name__)
@@ -154,6 +155,8 @@ class ElectronDesktopHost:
             **popen_extra,
         )
         tree.assign(proc.pid)
+        # The window belongs to this child, not to the backend process.
+        register_window_process(proc.pid)
         self._proc = proc
         self._tree = tree
         self._stdout_thread = threading.Thread(
@@ -340,6 +343,8 @@ class ElectronDesktopHost:
             except OSError as exc:
                 log.debug("ProcessTree close failed after Electron exit: %s", exc)
             self._tree = None
+        if proc is not None:
+            unregister_window_process(proc.pid)
 
 
 def active_electron_host(desktop_app: Any) -> ElectronDesktopHost | None:

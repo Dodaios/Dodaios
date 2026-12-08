@@ -177,8 +177,6 @@
   "dodaios.plugins.tool.youtube_music_rest -> dodaios.marketplace [B: a plugin may import only core/platform/i18n]",
   "dodaios.plugins.tts.piper_local -> dodaios.speech [B: a plugin may import only core/platform/i18n]",
   "dodaios.plugins.wake.openwakeword_provider -> dodaios.assets [B: a plugin may import only core/platform/i18n]",
-  "dodaios.screen_context.ports -> dodaios.ui [A: screen_context is a lower layer than ui]",
-  "dodaios.setup.macos_app_bundle -> dodaios.ui [A: setup is a lower layer than ui]",
-  "dodaios.trust.privacy -> dodaios.ui [A: trust is a lower layer than ui]"
+  "dodaios.setup.macos_app_bundle -> dodaios.ui [A: setup is a lower layer than ui]"
  ]
 }

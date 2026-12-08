@@ -443,12 +443,11 @@ function JarvisChat({ agent, roster }: AgentChatPanelProps) {
     if (!callLive) useHomeStore.getState().seedTranscript(transcriptFromTimeline(chat.timeline.items));
     setJarvisCardMode("voice");
     if (callLive || callBusy) return;
-    void bindVoiceChat(chat.activeSessionId, null)
-      .catch((err: unknown) => {
-        // The call still starts; it just falls back to the newest chat.
-        console.info("Voice chat binding failed.", err);
-      })
-      .finally(() => void toggleCall());
+    void bindVoiceChat(chat.activeSessionId, null).catch((err: unknown) => {
+      // The call still starts; it just falls back to the newest chat.
+      console.info("Voice chat binding failed.", err);
+    });
+    void toggleCall({ sessionId: chat.activeSessionId, voiceSessionId: null });
   }, [callActive, callBusy, callConnecting, toggleCall]);
 
   if (mode === "voice") {

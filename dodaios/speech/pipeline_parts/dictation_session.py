@@ -173,11 +173,8 @@ class DictationSessionMixin(_HostBase):
                         ended_by = "input ended"
                     else:
                         ended_by = f"the {self._dictation_max_s:.0f}s recording cap"
-                    _pl.log.info(
-                        "dictation recording ended by %s after %.1fs (via=%s).",
-                        ended_by,
-                        time.monotonic() - started_at,
-                        getattr(self, "_dictation_started_by", "") or "unknown",
+                    self._note_recording_end(
+                        ended_by, time.monotonic() - started_at, discarded=hung_up
                     )
                     if drain_task in done and not drain_task.cancelled():
                         drain_exc = drain_task.exception()
@@ -815,25 +812,12 @@ class DictationSessionMixin(_HostBase):
                 )
                 polish_status = "provider_error"
 
-        # Resolve ``auto`` now: the foreground window at DELIVERY time is the
-        # one the user means, not the one that happened to be in front when
-        # recording started.
-        #
-        # Resolved BEFORE the publish below because the answer RIDES on that
-        # event. The UI sees a final transcript on both routes, so without it
-        # there is no way to tell "this belongs in the app" from "this is
-        # already being pasted into another program" — and a UI that guessed
-        # would write a dictation meant for a foreign window into whatever
-        # Jarvis field last had focus.
-        resolved_target = target
-        if target not in ("insert", "chat"):
-            try:
-                from dodaios.dictation.insert import resolve_target
-
-                resolved_target = resolve_target(target)
-            except Exception:  # noqa: BLE001 — an unreadable foreground is not fatal
-                _pl.log.debug("dictation target resolution failed", exc_info=True)
-                resolved_target = "insert"
+        # ``auto`` is resolved now, at delivery time, and before the publish
+        # below: the answer rides on that event (``_resolve_dictation_target``).
+        resolved_target = self._resolve_dictation_target(target)
+        # The app's own window answers what it did with a transcript routed
+        # into it (``_open_delivery_wait``).
+        delivery_wait = self._open_delivery_wait(target, resolved_target, cleaned, hung_up)
 
         formatting_ms = round((time.perf_counter() - finish_started) * 1000.0)
         notification_ms = 0
@@ -851,6 +835,7 @@ class DictationSessionMixin(_HostBase):
                         text=cleaned,
                         is_final=True,
                         target=resolved_target,
+                        delivery_id=getattr(delivery_wait, "id", ""),
                     )
                 )
                 if not complete:
@@ -879,6 +864,9 @@ class DictationSessionMixin(_HostBase):
                 await asyncio.gather(notify_final(), insert_external())
             else:
                 await notify_final()
+                if await self._in_app_delivery_missed(delivery_wait):
+                    resolved_target = "insert"
+                    await insert_external()
         except Exception as exc:  # noqa: BLE001
             _pl.log.warning("dictation final delivery failed: %s", exc)
 
