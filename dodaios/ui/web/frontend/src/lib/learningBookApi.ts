@@ -70,8 +70,13 @@ export interface BookEntry {
   expected: ({ kind: string } & Record<string, unknown>) | null;
   /** What was seen so far, in counts; `measured` false means "not measured". */
   observed: { measured: boolean; kind?: string } & Record<string, unknown>;
+  /** When it was learned or went into effect; an entry that ends keeps it. */
   at_ms: number;
   state: EntryState | string;
+  /** When an entry that is no longer in effect ended; null in effect, or where the loop keeps no time. */
+  ended_ms: number | null;
+  /** Who ended it, where the loop says: "assistant", "person", or "". */
+  ended_by: string;
   actions: { take_back: BookAction | null; lock: LockAction | null };
   /** The loop's own row, for wording. */
   facts: Record<string, unknown>;
@@ -167,6 +172,8 @@ function entry(value: unknown, track: Track): BookEntry | null {
     observed: { ...record(row.observed), measured: record(row.observed).measured === true },
     at_ms: count(row.at_ms),
     state: words(row.state) || "in_effect",
+    ended_ms: count(row.ended_ms) > 0 ? count(row.ended_ms) : null,
+    ended_by: words(row.ended_by),
     actions: {
       take_back: action(actions.take_back),
       lock: lock ? { ...lock, locked: record(actions.lock).locked === true } : null,
@@ -226,6 +233,19 @@ export interface BookQuery {
   track?: Track;
   /** Only this loop's entries (the heads still name all four); null for every loop. */
   loop?: string | null;
+}
+
+/** When an entry last changed: when it began, or when it ended if that came later (book.py `news_ms`). */
+export function newsMs(entry: BookEntry): number {
+  return Math.max(entry.at_ms, entry.ended_ms ?? 0);
+}
+
+/**
+ * New since the person's last look: it began or ended after it. An entry that
+ * ends keeps its place in time, so this is what tells the person about it.
+ */
+export function isNewSince(entry: BookEntry, lastLook: number | null): boolean {
+  return lastLook !== null && newsMs(entry) > lastLook;
 }
 
 /** The backend's order: newest first, then by id (dodaios/learning_book/book.py). */

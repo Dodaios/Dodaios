@@ -2,7 +2,7 @@ import {
   ACESFilmicToneMapping, AmbientLight, BackSide, BufferAttribute, Color, DirectionalLight,
   Float32BufferAttribute, FogExp2, HalfFloatType, HemisphereLight, Mesh, MeshBasicMaterial,
   PerspectiveCamera, PMREMGenerator, PointLight, Scene, SphereGeometry, SRGBColorSpace,
-  Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Object3D, type Texture,
+  Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, type Object3D, type SkinnedMesh, type Texture,
 } from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
@@ -32,7 +32,8 @@ import { buildW08ModelWorks } from "../workshops/w08ModelWorks";
 import { buildW09GameWorld } from "../workshops/w09GameWorld";
 import { buildW10FinalAssembly, type W10FinalAssemblyModule } from "../workshops/w10FinalAssembly";
 import { CameraRig, type CameraMode } from "./cameraRig";
-import { buildCatwalkNetwork, type CatwalkNetwork } from "./catwalks";
+import { arrivalSpot, buildCatwalkNetwork, type CatwalkNetwork } from "./catwalks";
+import { CollisionGrid, walkableReach } from "./collision";
 import { buildMegastructureChasm, type ChasmWorld } from "./chasm";
 import { batchStaticSceneMeshes, type StaticBatchResult } from "./drawBatcher";
 import { GlbKit } from "./glbKit";
@@ -82,7 +83,6 @@ export interface PerfReport {
 const FOG = 0x170704;
 const MAX_FPS = 60;
 const FROZEN_HERO_TIME = 12.4;
-const CAMERA_CYCLE: readonly CameraMode[] = ["overview", "walk", "tram", "follow"];
 
 function buildEnvironment(renderer: WebGLRenderer): Texture {
   const envScene = new Scene();
@@ -144,6 +144,23 @@ function ensureVertexColorAttributes(root: Object3D): void {
   });
 }
 
+/**
+ * A skinned mesh that is culled works out its bounds on first sight by moving every vertex
+ * through its bones, a long stall on the first frame. Its rest pose, with room to move, is
+ * as good for culling and costs nothing.
+ */
+function boundSkinnedMeshes(root: Object3D): void {
+  root.traverse((node) => {
+    const mesh = node as SkinnedMesh;
+    if (!mesh.isSkinnedMesh || !mesh.frustumCulled || mesh.boundingSphere) return;
+    if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+    const rest = mesh.geometry.boundingSphere;
+    if (!rest) return;
+    mesh.boundingSphere = rest.clone();
+    mesh.boundingSphere.radius *= 1.5;
+  });
+}
+
 export class FactoryEngine {
   private readonly renderer: WebGLRenderer;
   private readonly composer: EffectComposer | null;
@@ -173,6 +190,7 @@ export class FactoryEngine {
   private particles: FactoryParticleSystem | null = null;
   private cameraRig: CameraRig | null = null;
   private picker: FactoryPicker | null = null;
+  private collision: CollisionGrid | null = null;
   private staticBatch: StaticBatchResult | null = null;
   private workshops: WorkshopModule[] = [];
   private w10Hub: W10FinalAssemblyModule | null = null;
@@ -202,6 +220,9 @@ export class FactoryEngine {
   private ordersBoundOnce = false;
   rate = 1;
   frameCap = MAX_FPS;
+  /** Milliseconds from construction to each stage of building the world. */
+  readonly timings: Record<string, number> = {};
+  private readonly bornAt = performance.now();
 
   constructor(private readonly host: HTMLElement, options: EngineOptions) {
     this.spec = QUALITY[options.quality];
@@ -215,6 +236,8 @@ export class FactoryEngine {
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.info.autoReset = false;
+    // Reading back each shader's log stalls the GPU queue; only worth it while developing.
+    this.renderer.debug.checkShaderErrors = Boolean(import.meta.env?.DEV);
     Object.assign(this.renderer.domElement.style, { display: "block", width: "100%", height: "100%" });
     host.appendChild(this.renderer.domElement);
 
@@ -272,7 +295,9 @@ export class FactoryEngine {
   }
 
   private async initWorld(): Promise<void> {
+    const mark = (name: string) => { this.timings[name] = Math.round(performance.now() - this.bornAt); };
     await this.kit.loadAll();
+    mark("assets");
     if (this.disposed) return;
 
     const bgDetail = (this.spec.detail > 0 ? this.spec.detail - 1 : 0) as 0 | 1 | 2;
@@ -284,6 +309,7 @@ export class FactoryEngine {
     this.scene.add(this.chasm.group, this.rails.group, this.catwalks.group, this.tram.group);
     this.lampSpots.push(...this.chasm.lampSpots, ...this.rails.lampSpots);
 
+    mark("shell");
     const w10 = buildW10FinalAssembly(this.kit, WORKSHOP_SITES.w10, this.spec.detail);
     this.w10Hub = w10;
     this.workshops = [
@@ -299,6 +325,7 @@ export class FactoryEngine {
       w10,
     ];
 
+    mark("workshops");
     this.sparks = new WeldingSparksSystem();
     this.particles = new FactoryParticleSystem();
     this.scene.add(this.sparks.group, this.particles.group);
@@ -322,12 +349,16 @@ export class FactoryEngine {
 
     this.orderFlow = new OrderFlowSystem(this.kit);
     this.scene.add(this.orderFlow.group);
+    const flow = this.orderFlow;
+    this.player.movers = () => flow.movingBoxes();
 
     this.cameraRig = new CameraRig({
       camera: this.camera, host: this.host, canvas: this.renderer.domElement,
       walk: this.walk, player: this.player, tram: this.tram, orderFlow: this.orderFlow,
-      initialMode: "overview", onModeChange: () => this.emitHud(true),
+      initialMode: "walk", onModeChange: () => this.emitHud(true),
     });
+    const tram = this.tram;
+    this.cameraRig.tramStop = () => tram.atStop() ?? tram.nextStop();
     this.cameraRig.setEnabled(this.inputEnabled);
     if (this.followed) this.cameraRig.setFollowedOrder(this.followed);
 
@@ -348,9 +379,34 @@ export class FactoryEngine {
       if (node) excludeRoots.push(node);
     }
 
+    mark("systems");
     ensureVertexColorAttributes(this.scene);
     this.staticBatch = batchStaticSceneMeshes(this.scene, (t) => this.stepForBatch(t), excludeRoots);
     this.scene.add(this.staticBatch.group);
+    mark("batched");
+    boundSkinnedMeshes(this.scene);
+
+    // Hand every shader to the driver now: it compiles them on its own threads (where it can)
+    // while the collision is built below, so the first look around never stalls on one.
+    // A shader's variant depends on where it draws: compile for the post-processing buffer
+    // when there is one, as that is where every frame is drawn.
+    const previousTarget = this.renderer.getRenderTarget();
+    if (this.composer) this.renderer.setRenderTarget(this.composer.readBuffer);
+    const shadersReady = this.renderer.compileAsync(this.scene, this.camera).catch((error: unknown) => {
+      console.warn("factory: shader warm-up failed; shaders compile on first use", error);
+    });
+    this.renderer.setRenderTarget(previousTarget);
+
+    // What the person bumps into: every solid surface at body height over the walkways.
+    const grid = CollisionGrid.forPatches(this.walk.all());
+    grid.addScene(this.scene, new Set<Object3D>(excludeRoots.concat(this.tram.group)));
+    this.collision = grid;
+    this.cameraRig.setCollision(grid);
+    mark("collision");
+
+    await shadersReady;
+    if (this.disposed) return;
+    mark("shaders");
 
     this.ready = true;
     this.bindOrdersToScene();
@@ -358,6 +414,7 @@ export class FactoryEngine {
     this.stepScene(0, now);
     this.placeLights(now, true);
     this.emitHud(true);
+    mark("ready");
     if (this.frozen) this.auditRenderNow();
   }
 
@@ -382,11 +439,6 @@ export class FactoryEngine {
     const el = e.target as HTMLElement | null;
     if (el && typeof el.closest === "function" && el.closest("input, textarea, select, [contenteditable]")) return;
     if (e.code === "Tab") { e.preventDefault(); this.callbacks.onHandheld(); return; }
-    if (e.code === "KeyV" && !e.repeat && this.cameraRig) {
-      e.preventDefault();
-      this.setCameraMode(CAMERA_CYCLE[(CAMERA_CYCLE.indexOf(this.cameraRig.getMode()) + 1) % CAMERA_CYCLE.length]);
-      return;
-    }
     if (e.code === "KeyM" && !e.repeat) this.setSoundEnabled(!this.sound.enabled);
   }
 
@@ -394,7 +446,7 @@ export class FactoryEngine {
   setStill(still: boolean): void { this.still = still; if (still && this.sound.enabled) this.sound.setEnabled(false); }
   setSay(say: Say): void { this.say = say; this.bindOrdersToScene(); }
   followedId(): string | null { return this.followed; }
-  getCameraMode(): CameraMode { return this.cameraRig?.getMode() ?? "overview"; }
+  getCameraMode(): CameraMode { return this.cameraRig?.getMode() ?? "walk"; }
   isSoundEnabled(): boolean { return this.sound.enabled; }
   callTram(stop: number): void { this.tram?.callTo(stop); }
   ordersNow(): FactoryOrder[] { return this.orders; }
@@ -423,9 +475,17 @@ export class FactoryEngine {
     this.emitHud(true);
   }
 
+  /** Take the person to a workshop: they stand on its deck, looking in. */
   focusWorkshop(id: WorkshopId): void {
     this.activeWorkshop = id;
-    this.cameraRig?.focusWorkshop(id);
+    this.tram?.setPassenger(false);
+    this.cameraRig?.travelTo(id);
+    this.emitHud(true);
+  }
+
+  /** Switch between seeing the figure from behind and through its eyes. */
+  toggleView(): void {
+    this.cameraRig?.toggleWalkView();
     this.emitHud(true);
   }
 
@@ -535,6 +595,8 @@ export class FactoryEngine {
     this.tram?.update(dt, isStill);
     this.cameraRig?.update(dt, isStill);
     this.chasm?.update(simTime, isStill);
+    // Sleds give way to a person on foot; aboard the tram nobody stands on the rails.
+    this.orderFlow?.setPerson(this.getCameraMode() === "walk" ? this.player.position : null);
     this.orderFlow?.update(simTime, isStill);
     this.sparks?.update(simTime);
     this.particles?.update(simTime);
@@ -583,6 +645,7 @@ export class FactoryEngine {
     const activity = aggregateWorkshopActivity(this.orders);
     const activeWorkshops = WORKSHOP_IDS.filter((id) => activity[id].orders.length > 0);
     const mode = this.getCameraMode();
+    if (this.cameraRig && mode === "walk") this.activeWorkshop = this.cameraRig.whereabouts();
     const tramState = this.tram
       ? {
           atStop: this.tram.atStop(), next: this.tram.nextStop(), down: this.tram.headingDown(),
@@ -593,7 +656,7 @@ export class FactoryEngine {
       aboard: mode === "tram", view: this.player.view, cameraMode: mode,
       activeWorkshop: this.activeWorkshop, activeWorkshops, soundEnabled: this.sound.enabled,
       ready: this.ready, stop: tramState.atStop, level: 0, sessionId: this.followed,
-      prompts: [], gettingOff: false, tram: tramState, looking: false,
+      prompts: [], gettingOff: false, tram: tramState, looking: this.cameraRig?.isLooking() ?? false,
     };
     const key = JSON.stringify(state);
     if (key === this.hudKey) return;
@@ -650,6 +713,21 @@ export class FactoryEngine {
     const footing = this.walk.groundBelow(0, 3.0, 15.2, 6.0);
     return footing ? this.walk.step(0, footing.y, 15.2, 0.8, 15.2, footing.patch) !== null : false;
   }
+
+  /** For checks: whether each workshop can be reached on foot from the start, past every machine. */
+  auditReach(): Record<string, boolean> {
+    if (!this.collision) return {};
+    const start = arrivalSpot("w10");
+    const spots = WORKSHOP_IDS.map((id) => arrivalSpot(id));
+    const reached = walkableReach(this.walk, this.collision, this.player.position.clone().set(start.x, 0, start.z), spots);
+    return Object.fromEntries(WORKSHOP_IDS.map((id, n) => [id, reached[n]]));
+  }
+
+  /** For checks: the smallest centre distance between two sleds on the rails this frame. */
+  auditSledGap(): number { return this.orderFlow?.auditMinSledGap() ?? Infinity; }
+
+  /** For checks: how many solid samples the collision holds. */
+  auditCollisionSamples(): number { return this.collision?.samples ?? 0; }
 
   auditOpenFirstOrder(): boolean {
     const target = this.orders[0];

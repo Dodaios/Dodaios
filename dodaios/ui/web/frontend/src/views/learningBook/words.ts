@@ -52,9 +52,17 @@ export function loopStateWord(t: T, head: LoopHead): string {
 
 /** What a loop's one button says: the opposite of its state, in the loop's own word. */
 export function controlWord(t: T, head: LoopHead): string {
-  const resumes = head.control?.body?.paused === false;
+  // A loop that is paused or stopped can only be resumed by its button, whatever its route's body.
+  const resumes = head.state === "paused" || head.state === "stopped";
   if (resumes) return t("learning_book.control.resume");
   return t(head.loop === "self_improvement" ? "learning_book.control.stop" : "learning_book.control.pause");
+}
+
+/** Who ended an entry, where its loop says; "" where it does not. */
+export function endedByWords(t: T, entry: BookEntry): string {
+  if (entry.ended_by === "assistant") return t("learning_book.ended.assistant");
+  if (entry.ended_by === "person") return t("learning_book.ended.person");
+  return "";
 }
 
 export function kindWord(t: T, kind: string): string {
