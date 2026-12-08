@@ -314,6 +314,7 @@ async def _maybe_run_async_cloud_turn(
             session_effort,
             claude_model_efforts(handle.session.model),
         )
+    spend: dict[str, Any] = {}
     status, err, sid = await run_async_cloud_turn(
         handle,
         runner=runner,
@@ -325,8 +326,15 @@ async def _maybe_run_async_cloud_turn(
         cloud_env=cloud_env,
         cloud_repo=str(getattr(handle.session, "cloud_repo", "") or ""),
         cloud_branch=str(getattr(handle.session, "cloud_branch", "") or ""),
+        spend=spend,
     )
-    return True, cloud_env, _Outcome(status, err, {}, None, sid)
+    usage = {k: int(v) for k, v in (spend.get("usage") or {}).items() if isinstance(v, int | float)}
+    cost = spend.get("cost_usd")
+    return (
+        True,
+        cloud_env,
+        _Outcome(status, err, usage, float(cost) if isinstance(cost, int | float) else None, sid),
+    )
 
 
 async def _run_cli_once(
