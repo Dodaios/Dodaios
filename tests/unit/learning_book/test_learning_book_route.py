@@ -7,6 +7,8 @@ self-build ledger, the self-improvement sandbox two rounds in, and a
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -236,6 +238,86 @@ def test_take_back_from_the_book_is_the_loops_own_undo(world) -> None:
     assert after[build["id"]]["state"] == "taken_back"
     assert after[trial["id"]]["actions"] == {"take_back": None, "lock": None}
     assert after[build["id"]]["actions"]["take_back"] is None
+    # Taking back never moves a row in time: it stays where the page showed it.
+    assert after[trial["id"]]["at_ms"] == trial["at_ms"]
+    assert after[build["id"]]["at_ms"] == build["at_ms"]
+
+
+def test_take_back_is_offered_on_an_archived_build_that_made_something(world) -> None:
+    """The Undo "Built for you" offers there, and its route removes what the build made."""
+    ledger = world.builds.ledger
+    old = ledger.open_case(Kind.SKILL, "unused", "A skill that went unused", case="asked twice")
+    ledger.attach_artefact(old.id, {"type": "skill", "id": "unused-skill"}, {})
+    ledger.set_state(old.id, State.TRIAL)
+    ledger.set_state(old.id, State.ARCHIVED)
+
+    entry = rows(world.http.get("/api/learning-book").json())[f"self_build:{old.id}"]
+    assert entry["state"] == "archived"
+    assert entry["actions"]["take_back"]["path"] == f"/api/self-build/{old.id}/undo"
+    assert call(world.http, entry["actions"]["take_back"]).json()["build"]["state"] == "undone"
+    assert world.removed == [old.id]
+    after = rows(world.http.get("/api/learning-book").json())[entry["id"]]
+    assert (after["state"], after["actions"]["take_back"]) == ("taken_back", None)
+
+
+def test_the_book_reads_the_notebooks_history_beyond_the_profiles_twelve_lines(
+    world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """200 changes of the learning ledger, across its rotation, and all of them reachable."""
+    folder = tmp_path / "notebooks"
+    folder.mkdir()
+    start = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
+
+    def write(name: str, words: str, first: int, count: int) -> None:
+        with (folder / name).open("w", encoding="utf-8") as handle:
+            for i in range(count):
+                line = {
+                    "ts": (start + timedelta(minutes=first + i)).isoformat(),
+                    "source": "review: the person said so",
+                    "target": "memory",
+                    "operation": "add",
+                    "before": "",
+                    "after": f"{words} {i}",
+                    # Long enough that the current file is more than the profile's 64 KB tail.
+                    "evidence": "x" * 700,
+                }
+                handle.write(json.dumps(line) + "\n")
+                # A model call between two changes: not a change, never an entry.
+                handle.write(json.dumps({"ts": line["ts"], "operation": "review"}) + "\n")
+
+    write(f"{notebook.LEDGER_NAME}.1", "older note", 0, 150)  # the file it rotated into
+    write(notebook.LEDGER_NAME, "note", 150, 100)
+    assert (folder / notebook.LEDGER_NAME).stat().st_size > 64 * 1024
+    monkeypatch.setattr(soul_routes, "_notebook_folder", lambda config: folder)
+
+    head = world.http.get("/api/learning-book", params={"since_ms": 0}).json()
+    memory = next(h for h in head["loops"] if h["loop"] == "memory")
+    # The newest 200 of the ledger (100 + 100 of the earlier file) and the vault's one memory.
+    assert memory["entries"] == 201
+    assert head["learned"]["total"] == 203 and head["since"]["learned"] == 203
+
+    words: list[str] = []
+    before = None
+    while True:
+        params: dict[str, Any] = {"track": "learned", "loop": "memory", "limit": 100}
+        if before is not None:
+            params["before_ms"] = before
+        page = world.http.get("/api/learning-book", params=params).json()["learned"]
+        words += [row["what"] for row in page["entries"]]
+        before = page["next_before_ms"]
+        if before is None:
+            break
+    assert len(words) == len(set(words)) == 201
+    assert words[:2] == ["Prefers short answers.", "note 99"]
+    assert words[-1] == "older note 50"
+
+
+def test_the_route_filters_by_loop_and_refuses_one_it_does_not_know(world) -> None:
+    body = world.http.get("/api/learning-book", params={"loop": "folio"}).json()
+    assert [head["loop"] for head in body["loops"]] == list(LOOPS)
+    assert {row["loop"] for row in rows(body).values()} == {"folio"}
+    assert body["changed"] == {"entries": [], "total": 0, "next_before_ms": None}
+    assert world.http.get("/api/learning-book", params={"loop": "goals"}).status_code == 422
 
 
 def test_lock_and_each_loops_button_are_the_loops_own_routes(world) -> None:

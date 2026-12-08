@@ -118,7 +118,7 @@ function Body({
         </dd>
         <dt className="text-muted-foreground">{t("learning_book.field.expected")}</dt>
         <dd className="min-w-0 text-foreground" data-testid="lb-expected">
-          {expectedWords(t, entry, locale)}
+          {expectedWords(t, entry)}
         </dd>
         <dt className="text-muted-foreground">{t("learning_book.field.seen")}</dt>
         <dd

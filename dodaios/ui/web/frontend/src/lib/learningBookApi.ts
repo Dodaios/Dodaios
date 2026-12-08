@@ -224,6 +224,31 @@ export interface BookQuery {
   /** Page back in time from here. */
   beforeMs?: number | null;
   track?: Track;
+  /** Only this loop's entries (the heads still name all four); null for every loop. */
+  loop?: string | null;
+}
+
+/** The backend's order: newest first, then by id (dodaios/learning_book/book.py). */
+function newestFirst(a: BookEntry, b: BookEntry): number {
+  return b.at_ms - a.at_ms || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/**
+ * The pages of one track as one list, in the order the backend pages in, each
+ * entry once. Pages are read at different moments: an entry that moved between
+ * two of them while the loops changed must still show only once.
+ */
+export function joinPages(pages: (TrackPage | null | undefined)[]): BookEntry[] {
+  const seen = new Set<string>();
+  const out: BookEntry[] = [];
+  for (const page of pages) {
+    for (const row of page?.entries ?? []) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      out.push(row);
+    }
+  }
+  return out.sort(newestFirst);
 }
 
 export const learningBookApi = {
@@ -232,6 +257,7 @@ export const learningBookApi = {
     if (typeof query.sinceMs === "number") params.set("since_ms", String(Math.max(0, Math.round(query.sinceMs))));
     if (typeof query.beforeMs === "number") params.set("before_ms", String(Math.max(0, Math.round(query.beforeMs))));
     if (query.track) params.set("track", query.track);
+    if (query.loop) params.set("loop", query.loop);
     const suffix = params.toString();
     return normalizeBook(await call<unknown>(`/api/learning-book${suffix ? `?${suffix}` : ""}`, { signal }));
   },

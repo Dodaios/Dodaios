@@ -242,6 +242,8 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | Table | Holds |
 | --- | --- |
 | `projects` | the person's choice, the mode, the activity reading |
+| `capabilities` | what the project can do today: a job, its area and the evidence, at a revision |
+| `capability_surfaces` | the reachable surfaces already put to a model, so each is asked about once |
 | `charters` | per project: the confirmed charter, what waits for the person, and what the last draft read (`charter.py` owns this table) |
 | `investigations` | resumable questions, checked revisions, evidence, decisions and stage results |
 | `proposals` | the proposed work with its prompt, hypothesis, measure and objection |
@@ -469,6 +471,108 @@ start by itself, it prefers the kind of work it knows least about:
 The first line of every run's journal says why it was started ("Chosen
 because no run of this kind of work has finished here yet.").
 
+## The capability map (`capabilities.py`)
+
+Per project, a list of what the product can do today, worded as things a user
+can get done. It is what a later step measures novelty against: a proposal is
+new only if it opens a job that is not on this list. (Not to be confused with
+the level, `capability.py`.)
+
+An **entry** is a job in one sentence ("schedule a task to run every
+morning"), the area of the product it belongs to, and the evidence that it
+exists: files, routes, commands, settings or doc headings of the committed
+tree, with the last revision they were seen at.
+
+It is built in steps, so no call reads a whole repository:
+
+1. **Plain Python collects the surfaces a user can reach** (`reachable.py`),
+   from the committed tree at one revision (`git ls-tree`, `git grep`), never
+   from the working tree. The collectors are small and generic: Markdown
+   headings down to the third level (not changelogs, licences or decision
+   records); the shell blocks of a README; the scripts
+   of `package.json` and `pyproject.toml`, `make` and `just` targets;
+   sub-commands and routes found by one simple pattern per language (Python,
+   JavaScript and TypeScript, Go, Ruby, Java and Kotlin, PHP, Rust, C#); the
+   top-level names of settings files and example environment files; and page
+   files by the folder they lie in. Tests, dependencies and build output are
+   left out. A repository in a language no pattern knows yields a shorter
+   list, never an error. At most 120 surfaces of each kind are put to a model.
+2. **A model groups them into jobs**, one call per round: at most 40 surfaces
+   in, at most 12 jobs out. A round is shown the entries the map already has,
+   so it can add evidence to one of them instead of wording the same job
+   again. The call goes the way research asks (a subscription or a local
+   model, never a per-token key, yielding to the person's own sessions). A
+   round takes the place of a research step, at most every other pass of a
+   project, so a map that is still being built never keeps its investigations
+   waiting. The charter (below) keeps its turn in the same slot, after either.
+3. **Python keeps only what points at evidence.** A job must name surfaces of
+   its own round by number; every evidence path must be a file of the
+   revision, and every route, command, setting or heading must be declared in
+   its file there. An entry with missing evidence is refused. An answer that
+   cannot be read is asked again, and after 3 unreadable answers that batch of
+   surfaces is left out.
+
+Each surface is put to a model once. **At a new revision** Python collects
+again and checks every entry. An evidence item is gone when its file is gone.
+A route, command, setting or heading is still there while its file is byte for
+byte the one it was last seen in (git's object id); a file that changed is
+read again on its own, whatever the collectors leave out of the whole tree
+(they read at most 40 READMEs, manifests or settings files, the shallowest
+first), and the item is gone when the file no longer declares it. An entry is
+**current** exactly while some of its evidence is there, else **stale**; a
+stale entry is checked again at every later revision and is current again when
+its evidence returns or a round attaches new evidence to it. An entry keeps at
+most 24 evidence items, what is there before what is gone, so the cap only
+ever drops what is gone. Only surfaces that are new cost a model call.
+
+**When git cannot read the tree** (a timeout, a missing object in a partial
+clone, no git), nothing is concluded from it: no entry changes, the revision is
+not noted as surveyed, and it is surveyed again. "Nothing found" is only ever
+git's own answer that nothing matched. A map step that fails for this or any
+other reason (a hostile file, a model call that broke) is logged, and the map
+of that project rests for an hour; research and the charter keep their pass.
+Only the person's own sessions taking the seat make the whole pass wait. A
+manifest that does not parse, or nests deeper than Python reads, declares no
+script.
+
+**The person's edits win over a rebuild.** An entry can be corrected, merged
+into another or removed (`CapabilityMap.correct`, `merge`, `remove`). A round
+applies the model's answer to the map as it is when the answer arrives, and
+writes only evidence, state and revision, so an edit made while the model was
+thinking stands; a revision is checked the same way. A corrected wording is
+never rewritten, and the wording it replaced (the newest 8 of them) still means
+the entry: a round that words the job the old way adds evidence to it instead
+of a second entry. A removed entry stays as a tombstone: the same job is not
+brought back, and a round that names it is dropped. A merged entry stands for
+the one it was merged into. Evidence the person names is checked like any
+other. These calls have no route yet; the page for the map comes with a later
+step.
+
+`nearest(store, project, text)` returns the entries closest to a text by words,
+current and stale ones, each with its state and a score from 0 to 1: a
+weighted Dice coefficient over the words of the job and its area. Function
+words (English, German, Spanish, Portuguese), words under three letters and
+bare numbers do not count; English plural, `-ing` and `-ed` endings are taken
+off; scripts written without spaces (Chinese, Japanese, Korean) are read as
+pairs of characters. A word weighs `log(1 + (N - n + 0.5) / (n + 0.5))` when
+`n` of the project's `N` entries hold it, so a word every entry holds says
+almost nothing. Nothing scored under 0.15 is returned: an empty list means no
+entry shares a word that tells jobs apart. It is scored in Python over the
+project's list rather than with SQLite FTS5: the answer is the same on every
+SQLite build and platform, the weights need the whole list anyway, and FTS5's
+`bm25` gives no weight at all to a word held by half of a small map.
+
+`GET /api/folio` carries the map read-only as `capabilities`, per project that
+is switched on: the entries with their evidence, and counts, never a share:
+`surfaces` ("sorted x of n") and `stale` ("x of n"). While surfaces still wait
+to be sorted, `complete` is false: the list is then a part of the map, and the
+answer says so.
+
+The map is not a yardstick a learner can move: it is not a surface in
+`dodaios/self_change/surfaces.py`, nothing in it is tunable, and what a model
+writes into it is only the wording; that an entry exists rests on evidence
+Python checked.
+
 ## The charter (`charter.py`)
 
 Each project Folio looks after has one charter: five short lists that say who
@@ -588,6 +692,10 @@ force for nothing.
 
 `tests/unit/folio/`: a scripted coding agent and a fake GitHub on real git
 repositories. No model is asked and nothing reaches the network.
+The capability map is tested on a small Go service and on real git
+repositories built for each rule (`test_capabilities.py`), its collectors one
+at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
+`map`) are judged by those two files.
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
 verification harness. Folio's own choice, goal, record, lesson and goal-judge

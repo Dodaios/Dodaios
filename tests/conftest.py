@@ -81,6 +81,24 @@ def pytest_configure(config) -> None:  # noqa: ANN001
     )
 
 
+#: pytest sets ``PYTEST_CURRENT_TEST=<test id> (teardown)``, and Windows refuses a
+#: ``name=value`` longer than 32767 characters: a test with a longer id errors there
+#: and passes everywhere else.
+_LONGEST_TEST_ID = 32_767 - len("PYTEST_CURRENT_TEST=") - len(" (teardown)")
+
+
+def pytest_collection_modifyitems(config, items) -> None:  # noqa: ANN001, ARG001
+    """Refuse, on every platform, a test id too long for Windows: give the test short
+    ``ids=`` instead of an id pytest spells out of a long parameter."""
+    long_ids = [item.nodeid for item in items if len(item.nodeid) > _LONGEST_TEST_ID]
+    if long_ids:
+        raise pytest.UsageError(
+            f"{len(long_ids)} test id(s) longer than {_LONGEST_TEST_ID} characters error "
+            "on Windows (PYTEST_CURRENT_TEST); give them short ids: "
+            + ", ".join(nodeid[:120] + "..." for nodeid in long_ids[:5])
+        )
+
+
 def _repo_data_dir_leftovers() -> list[str]:
     """What a session left in ``<repo>/data`` when it started without one.
 

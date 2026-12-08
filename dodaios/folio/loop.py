@@ -35,6 +35,7 @@ from loguru import logger
 from . import (
     activity,
     builder,
+    capabilities,
     capability,
     capacity,
     charter,
@@ -104,6 +105,7 @@ class Folio:
         self._code_profile = code_profile
         self._team_talk = team_talk
         self._research = research.Research(deps, occupied_seats=occupied_seats)
+        self._capabilities = capabilities.CapabilityMap(deps.store)
         self._research_task: asyncio.Task[None] | None = None
         self._research_project = ""
         self._research_wait = ""
@@ -450,13 +452,16 @@ class Folio:
         waiting = self.store.proposals(project=project.key, states=("proposed", "queued"))
 
         async def step() -> None:
-            await self._research.step(
-                project,
-                self._asked.get(project.key, []),
-                room=MAX_OPEN_PROPOSALS - len(waiting),
-                team=team,
-            )
-            # In the same slot: the charter this project lacks, or an amendment that is due.
+            # One model step per pass: a round of the capability map, or else research.
+            if not await self._capabilities.step(project, self._research.ask):
+                await self._research.step(
+                    project,
+                    self._asked.get(project.key, []),
+                    room=MAX_OPEN_PROPOSALS - len(waiting),
+                    team=team,
+                )
+            # In the same slot, after either: the charter this project lacks, or an
+            # amendment that is due.
             await charter.step(
                 self.store.path,
                 project,
@@ -915,6 +920,7 @@ class Folio:
             "lessons": store.lessons(limit=40),
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
+            "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],
         }
 
 
