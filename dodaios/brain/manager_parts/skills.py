@@ -353,6 +353,7 @@ class _SkillsMixin(_HostBase):
             )
             return skill
         except Exception:  # noqa: BLE001
+            log.warning("skill matching failed for turn; skipping skill match", exc_info=True)
             return None
 
     def _skill_autofire_override(self, skill: Any) -> str | None:
@@ -362,6 +363,11 @@ class _SkillsMixin(_HostBase):
 
             return load_autofire_prefs().get(getattr(skill, "name", ""))
         except Exception:  # noqa: BLE001
+            log.warning(
+                "skill autofire preferences unavailable for %s",
+                getattr(skill, "name", "?"),
+                exc_info=True,
+            )
             return None
 
     def _record_skill_decision(
@@ -483,6 +489,7 @@ class _SkillsMixin(_HostBase):
                 context=(previous,),
             )
         except Exception:  # noqa: BLE001 - context must never break a turn
+            log.debug("contextual follow-up routing plan failed", exc_info=True)
             return user_text, ()
         live_tools = tuple(
             name
@@ -723,6 +730,7 @@ class _SkillsMixin(_HostBase):
                 return None
             registry = ctx.registry
         except Exception:  # noqa: BLE001
+            log.debug("skill candidate hint skipped: skill context unavailable", exc_info=True)
             return None
 
         # (candidate, skill, blurb) triples for every scoring candidate.

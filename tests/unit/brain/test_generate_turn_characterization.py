@@ -416,20 +416,21 @@ async def test_a_known_dead_fallback_is_not_re_walked_but_the_first_entry_always
 
 
 @pytest.mark.asyncio
-async def test_history_is_trimmed_to_forty_messages() -> None:
+async def test_history_is_trimmed_to_history_max() -> None:
     rig = _Rig()
     rig.brains[A] = _text("ok")
     rig.chain(A)
     from dodaios.core.protocols import BrainMessage
 
+    cap = BrainManager._HISTORY_MAX
     rig.mgr._history = [
         BrainMessage(role="user" if i % 2 == 0 else "assistant", content=f"m{i}")
-        for i in range(40)
+        for i in range(cap)
     ]
 
     assert await rig.mgr.generate("one more", use_history=True) == "ok"
 
-    assert len(rig.mgr._history) == 40
+    assert len(rig.mgr._history) == cap
     assert [m.content for m in rig.mgr._history[-2:]] == ["one more", "ok"]
     assert rig.mgr._history[0].content == "m2"
 

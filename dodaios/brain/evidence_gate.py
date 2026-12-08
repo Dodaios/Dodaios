@@ -351,6 +351,11 @@ def check_evidence_domain(
     try:
         caps = capability_registry.all() if capability_registry is not None else ()
     except Exception:  # noqa: BLE001 — registry fault degrades to PASS
+        log.warning(
+            "Evidence gate capability lookup failed for domain=%s; standing down",
+            matched_domain,
+            exc_info=True,
+        )
         return _PASS
     for cap in caps:
         if getattr(cap, "source", "") == "cli":

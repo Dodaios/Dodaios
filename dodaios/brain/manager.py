@@ -2364,7 +2364,8 @@ def _takes_pending_appshot(source_layer: str | None) -> bool:
 
 def _current_turn_language(owner: object) -> str:
     """This turn's language: the context's own, else the last one set."""
-    return TURN_LANGUAGE.get() or getattr(owner, "_turn_detected_lang", "")
+    turn = TURN_LANGUAGE.get()
+    return turn if turn is not None else getattr(owner, "_turn_detected_lang", "")
 
 
 def _turn_phrase_language(owner: object, user_text: str) -> str:
@@ -3469,20 +3470,19 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
             own_tools=own_tools,
             direct_tools=direct_tools,
         )
-        # Per-plugin usage guidance for whichever plugins are active this turn
-        # (the "MCP + thin skill" reliability layer). Appended last so it sits
-        # closest to the turn; only present when a plugin tool is in scope.
-        # Cards only for the tools the model is shown: guidance for a tool it
-        # cannot see spends the window on nothing.
+        # Per-plugin usage guidance for active plugins, inserted before
+        # REPLY LANGUAGE so REPLY LANGUAGE stays last (CLI prompt extraction).
         cards = self._plugin_usage_cards_block(
             {name: tool for name, tool in tools.items() if name not in deferred}
             if deferred
             else tools
         )
         if cards:
-            system_prompt = f"{system_prompt}\n\n{cards}"
+            system_prompt = self._insert_before_reply_language(system_prompt, cards)
         if delegated_voice:
-            system_prompt = f"{system_prompt}\n\n{_DELEGATE_VOICE_DIRECTIVE}"
+            system_prompt = self._insert_before_reply_language(
+                system_prompt, _DELEGATE_VOICE_DIRECTIVE
+            )
         kwargs: dict[str, Any] = {}
         if max_turns is not None:
             kwargs["max_turns"] = max_turns
@@ -3546,20 +3546,20 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         sees no trace of it.
         """
         # An empty turn state: this prompt never carries a voice turn's
-        # evidence directive, recall or provider identity.
+        # evidence directive, recall, detected language or provider identity.
         from dodaios.brain.lead_doctrine import LEAD_TURN
 
         empty_token = _BRAIN_TURN_STATE.set(_BrainTurnState(self))
         lead_token = LEAD_TURN.set(lead)
+        lang_token = TURN_LANGUAGE.set("")
         try:
             base = self._build_system_prompt()
         finally:
+            TURN_LANGUAGE.reset(lang_token)
             LEAD_TURN.reset(lead_token)
             _BRAIN_TURN_STATE.reset(empty_token)
-        prompt = base
         recalled = await self._vault_recall(user_text)
-        if recalled:
-            prompt = f"{base}\n\n{recalled}"
+        prompt = self._insert_before_reply_language(base, recalled) if recalled else base
         try:
             turn_context = self._build_turn_context()
         except Exception:  # noqa: BLE001 — the context block is a nicety
@@ -5116,8 +5116,8 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
             if getattr(self, "_history", None) is None:
                 self._history = []
             self._history.append(BrainMessage(role="user", content=text.strip()))
-            if len(self._history) > 40:
-                self._history = self._history[-40:]
+            if len(self._history) > self._HISTORY_MAX:
+                self._history = self._history[-self._HISTORY_MAX:]
         log.info(
             "📎 DROP CONTEXT stashed: %d text chars, %d images "
             "(history now %d msgs, pending drop images %d)",
@@ -5308,8 +5308,8 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         Callers can reassemble the final aggregated text from the yielded
         chunks themselves — a helper may be added later if needed.
         """
-        queue: asyncio.Queue[str | None] = asyncio.Queue()
-        sentinel: str | None = None
+        queue: asyncio.Queue[tuple[str, bool] | None] = asyncio.Queue()
+        sentinel: tuple[str, bool] | None = None
         # generate() returns the FINAL text — recovery-corrected when a leaked
         # tool_use was executed (see _recover_leaked_tool). Streaming previously
         # discarded this (BUG-028 pattern), so a leaked action-tool reached TTS
@@ -5326,12 +5326,12 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         action_buffered = plan_turn(user_text, context=context).requires_orchestrator
 
         def _consumer(chunk: str) -> None:
-            # ``put_nowait`` because the consumer is called on the sync
-            # aggregator path (no await possible). Queue is unbounded.
+            # Sample ``_evidence_required_tool`` inside the child task's
+            # ``_BRAIN_TURN_STATE`` ContextVar (parent task cannot see it).
             try:
-                queue.put_nowait(chunk)
+                queue.put_nowait((chunk, bool(getattr(self, "_evidence_required_tool", ""))))
             except Exception:  # noqa: BLE001
-                pass
+                log.debug("generate_stream: failed to enqueue chunk", exc_info=True)
 
         async def _producer() -> None:
             try:
@@ -5360,9 +5360,10 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         evidence_buffered = False
         try:
             while True:
-                chunk = await queue.get()
-                if chunk is sentinel:
+                item = await queue.get()
+                if item is None:
                     break
+                chunk, evidence_now = item
                 accumulated += chunk
                 # A provider sometimes streams a tool_use block as TEXT instead
                 # of invoking it ("oeffne den Editor" -> open_app/dispatch JSON).
@@ -5379,7 +5380,6 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
                 # turn, which is what used to swallow such answers whole.
                 if not holding and _may_be_tool_use_leak(accumulated):
                     holding = True
-                evidence_now = bool(getattr(self, "_evidence_required_tool", ""))
                 if evidence_now:
                     evidence_buffered = True
                 if holding:
@@ -5514,9 +5514,7 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
     # messages need a tool_call_id pairing and are never seeded standalone;
     # UI-only roles (e.g. ``preamble`` pre-ack bubbles) are not conversation.
     _SEEDABLE_ROLES: frozenset[str] = frozenset({"user", "assistant", "system"})
-    # Same window the auto-append paths enforce (see the ``self._history =
-    # self._history[-40:]`` trims throughout generate()/force-spawn).
-    # Maintainer mandate 2026-08-24: full call memory, not a cost window.
+    # Window enforced by seed_history and every auto-append path (2026-08-24).
     _HISTORY_MAX: int = 400
 
     def seed_history(self, turns: Iterable[Any]) -> None:
@@ -6059,63 +6057,65 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         # know what day it was (BUG-212 — the morning brief prompts say "the
         # date is in your context" and it was not). Legacy mode carries it in
         # the system prompt and this stays empty.
-        try:
-            turn_context = self._build_turn_context()
-        except Exception:  # noqa: BLE001 — the context block is a nicety
-            log.debug("run_task: turn context skipped", exc_info=True)
-            turn_context = ""
-        attempts = self._task_provider_chain(intent)
-        from dodaios.core.protocols import current_started_by_user
-
-        if not current_started_by_user.get():
-            # Nobody started this turn (a schedule, a trigger, a background
-            # start): it may only bill what background work may bill — a
-            # subscription or a local model, never a per-token key on its own.
-            attempts = await self._unattended_task_chain(attempts, selected)
-        failures: list[str] = []
-        original: Exception | None = None
-        for index, (name, model) in enumerate(attempts):
+        with self._isolated_task_turn(prompt):
             try:
-                brain = self._get_brain(name, model)
-                await _settle_context_window(brain)
-                dispatcher = self._build_dispatcher(
-                    brain, tools_override=tools,
-                    # ``unattended``: the tool-use loop feeds an unknown tool
-                    # name back and continues instead of ending the turn on
-                    # the spoken "missing tool" phrase (BUG-212).
-                    tool_context={"delivery": "written", "unattended": True},
-                )
-                agg = await dispatcher.dispatch(
-                    prompt, history=[], intent_level=intent, trace_id=trace_id,
-                    turn_context=_scheduled_turn_context(turn_context, tools),
-                )
-                # This chain leads with the Tool Model, so its outcomes are the
-                # Tool Model tab's evidence.
-                _health_ledger.record_success(name, _health_ledger.MODALITY_TOOL, model=model)
-                return agg.text or ""
-            except Exception as exc:
-                kind = _classify_provider_error(str(exc), default="call_fail")
-                if kind not in _TASK_FALLBACK_KINDS:
-                    raise
-                _health_ledger.record_failure(
-                    name, _health_ledger.MODALITY_TOOL, exc, model=model
-                )
-                original = original or exc
-                failures.append(f"{name}: {_short_provider_error(exc)}")
-                remaining = attempts[index + 1:]
-                if remaining:
-                    log.warning(
-                        "run_task: %s rejected the turn (%s) — trying %s next",
-                        name, kind, remaining[0][0],
+                turn_context = self._build_turn_context()
+            except Exception:  # noqa: BLE001 — the context block is a nicety
+                log.debug("run_task: turn context skipped", exc_info=True)
+                turn_context = ""
+            attempts = self._task_provider_chain(intent)
+            from dodaios.core.protocols import current_started_by_user
+
+            if not current_started_by_user.get():
+                # Nobody started this turn (a schedule, a trigger, a background
+                # start): it may only bill what background work may bill — a
+                # subscription or a local model, never a per-token key on its own.
+                attempts = await self._unattended_task_chain(attempts, selected)
+            failures: list[str] = []
+            original: Exception | None = None
+            for index, (name, model) in enumerate(attempts):
+                try:
+                    brain = self._get_brain(name, model)
+                    await _settle_context_window(brain)
+                    self._active_turn_identity = (name, model)
+                    dispatcher = self._build_dispatcher(
+                        brain, tools_override=tools,
+                        # ``unattended``: the tool-use loop feeds an unknown tool
+                        # name back and continues instead of ending the turn on
+                        # the spoken "missing tool" phrase (BUG-212).
+                        tool_context={"delivery": "written", "unattended": True},
                     )
-                    continue
-                log.warning(
-                    "run_task: %s rejected the turn (%s) and no further "
-                    "credential-ready tool-capable provider is usable", name, kind,
-                )
-        if len(failures) == 1 and original is not None:
-            raise original
-        raise RuntimeError("all brain providers failed: " + "; ".join(failures))
+                    agg = await dispatcher.dispatch(
+                        prompt, history=[], intent_level=intent, trace_id=trace_id,
+                        turn_context=_scheduled_turn_context(turn_context, tools),
+                    )
+                    # This chain leads with the Tool Model, so its outcomes are the
+                    # Tool Model tab's evidence.
+                    _health_ledger.record_success(name, _health_ledger.MODALITY_TOOL, model=model)
+                    return agg.text or ""
+                except Exception as exc:
+                    kind = _classify_provider_error(str(exc), default="call_fail")
+                    if kind not in _TASK_FALLBACK_KINDS:
+                        raise
+                    _health_ledger.record_failure(
+                        name, _health_ledger.MODALITY_TOOL, exc, model=model
+                    )
+                    original = original or exc
+                    failures.append(f"{name}: {_short_provider_error(exc)}")
+                    remaining = attempts[index + 1:]
+                    if remaining:
+                        log.warning(
+                            "run_task: %s rejected the turn (%s) — trying %s next",
+                            name, kind, remaining[0][0],
+                        )
+                        continue
+                    log.warning(
+                        "run_task: %s rejected the turn (%s) and no further "
+                        "credential-ready tool-capable provider is usable", name, kind,
+                    )
+            if len(failures) == 1 and original is not None:
+                raise original
+            raise RuntimeError("all brain providers failed: " + "; ".join(failures))
 
     async def _unattended_task_chain(
         self,
