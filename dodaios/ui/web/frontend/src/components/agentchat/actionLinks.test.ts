@@ -128,7 +128,7 @@ describe("extractActionLinks", () => {
         {
           kind: "text",
           id: "t1",
-          text: "Der Release-Cut läuft!\n- Workflow-Run: [Release cut #47066820001](https://github.com/Dodaios/Dodaios/actions/runs/47066820001)",
+          text: "The release cut is running!\n- Workflow run: [Release cut #47066820001](https://github.com/Dodaios/Dodaios/actions/runs/47066820001)",
         },
       ],
     });

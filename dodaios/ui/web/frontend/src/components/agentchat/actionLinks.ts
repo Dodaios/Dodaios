@@ -80,7 +80,7 @@ const GENERIC_LABELS = new Set([
   "url",
   "click here",
   "hier",
-  "öffnen",
+  "öffnen", // i18n-allow: generic link labels are matched in every supported language.
   "ansehen",
   "abrir",
   "ver",
