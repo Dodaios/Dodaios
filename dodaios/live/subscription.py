@@ -1000,13 +1000,9 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 text = t("realtime.output_language_failure", self._language)
                 output = []
         if self._closing or revision != self._tools.revision:
-            if self._closing:
-                from dodaios.live.chat_handoff import handoff_subscription_reply
-
-                handoff_subscription_reply(
-                    self, identifier, text, language,
-                    application_event=application_event, revision=revision,
-                )
+            self._hand_off_after_hangup(
+                identifier, text, language, application_event=application_event, revision=revision,
+            )
             return
         if remember and output:
             self._remember(output)
@@ -1024,6 +1020,19 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             self._steering_receipts.clear()
             self._unfinished_groups.clear()
         log.info("Subscription result submitted to the live voice session.")
+
+    def _hand_off_after_hangup(
+        self, identifier: str, text: str, language: str, *, application_event: bool, revision: int,
+    ) -> None:
+        """Continue a reply that finished after hangup in the chat; drop a superseded one."""
+        if not self._closing:
+            return
+        from dodaios.live.chat_handoff import handoff_subscription_reply
+
+        handoff_subscription_reply(
+            self, identifier, text, language,
+            application_event=application_event, revision=revision,
+        )
 
     def _stop_if_closing(
         self,

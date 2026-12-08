@@ -465,8 +465,9 @@ class GoogleVoiceTools:
                     }
                     result = await self._execute(name, arguments, launch[1][:16000], launch)
                     output = result.get("output")
+                    pre_dispatch = {"image_selection_required", "needs_revision"}
                     if (isinstance(output, dict)
-                            and output.get("status") in {"image_selection_required", "needs_revision"}
+                            and output.get("status") in pre_dispatch
                             and not output.get("agents") and not output.get("deliveries")):
                         # Both are pre-dispatch checks. The corrected selection
                         # or brief still belongs to this spoken order.
