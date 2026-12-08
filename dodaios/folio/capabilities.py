@@ -75,9 +75,10 @@ EVIDENCE_LIMIT: Final[int] = 24
 WORDINGS_KEPT: Final[int] = 8
 #: Entries :func:`nearest` returns unless asked otherwise.
 NEAREST: Final[int] = 5
-#: The least score :func:`nearest` reports: the share of an entry's word weight the
-#: text must hold. One word only that entry holds, in a job and area of up to six
-#: words, is above it; a word every entry holds weighs almost nothing.
+#: The least score :func:`nearest` reports. In a map of ten entries or more, a job
+#: sentence and an entry (job and area) of five words each that share one word only
+#: that entry holds are above it; sharing a word half of the entries hold instead, they
+#: are far below it.
 NEAREST_FLOOR: Final[float] = 0.15
 #: How long the map of a project rests after its step failed (git could not read
 #: the tree, a hostile file, a model call that broke): research keeps every pass
@@ -85,6 +86,14 @@ NEAREST_FLOOR: Final[float] = 0.15
 FAILED_WAIT_MS: Final[int] = 3_600_000
 JOB_LIMIT: Final[int] = 160
 AREA_LIMIT: Final[int] = 40
+#: What the object id a stored route, command, setting or heading keeps means: the id
+#: of a file seen to declare it. Before this version (the map as #2367 shipped it) an
+#: item found gone took the id of the file that dropped it and was read back as there
+#: at the next revision that left that file alone, so such a row can be current with
+#: evidence that does not exist. A map opened on older rows repairs them once
+#: (:meth:`CapabilityMap._repair`).
+EVIDENCE_VERSION: Final[int] = 2
+_VERSION_KEY: Final[str] = "capabilities.evidence_version"
 
 #: The states the map shows. ``removed`` and ``merged`` are the person's tombstones.
 LISTED: Final[tuple[str, ...]] = ("current", "stale")
@@ -185,9 +194,9 @@ class Near:
     """An entry :func:`nearest` found, with how close it is."""
 
     entry: Entry
-    #: 0 to 1: the weight of the entry's words that the text holds over the weight of all
-    #: of the entry's words, a word weighing more the fewer entries of the map hold it.
-    #: How long the text is does not change it.
+    #: 0 to 1: twice the weight of the words the text's job sentence and the entry both
+    #: hold, over the weight of the words of each (a word weighing more the fewer entries
+    #: of the map hold it). 1 only when they hold the same words.
     score: float
 
 
@@ -325,6 +334,28 @@ def _words(text: str) -> frozenset[str]:
     return frozenset(found)
 
 
+#: Where a sentence or a line ends: a full stop, question or exclamation mark before a
+#: space, the same marks as Chinese and Japanese write them, or a line break.
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+|(?<=[\u3002\uff01\uff1f])|\n")
+
+
+def _job_sentence(text: str) -> str:
+    """Where ``text`` names its job: its first sentence or line that holds a word that
+    can name one, cut to :data:`JOB_LIMIT` characters, as long as an entry's job may be.
+
+    A title, a candidate's opening sentence, one line: what is proposed comes first.
+    What a page goes on to mention in passing ("share it with the team, export it to
+    a file") is not what it proposes, and a page holds such words for many entries."""
+    for sentence in _SENTENCE_END.split(text):
+        sentence = " ".join(sentence.split())
+        if len(sentence) > JOB_LIMIT:  # cut at a space where there is one
+            head = sentence[: JOB_LIMIT + 1]
+            sentence = head.rsplit(" ", 1)[0] if " " in head else head[:JOB_LIMIT]
+        if _words(sentence):
+            return sentence
+    return ""
+
+
 # ------------------------------------------------------------------ the map
 
 
@@ -344,6 +375,41 @@ class CapabilityMap:
                     "ALTER TABLE capabilities ADD COLUMN aliases TEXT NOT NULL DEFAULT '[]'"
                 )
             self._conn.commit()
+            self._repair()
+
+    def _repair(self) -> None:
+        """Rows written before :data:`EVIDENCE_VERSION`: forget the object ids of their
+        routes, commands, settings and headings, once, and survey their projects again
+        at the revision they were at. Each such item is then read in its file before it
+        counts as there, and keeps the id of a file seen to declare it. The caller holds
+        the lock."""
+        if self.store.meta(_VERSION_KEY) == str(EVIDENCE_VERSION):
+            return
+        projects: set[str] = set()
+        rows = self._conn.execute("SELECT id, project, evidence FROM capabilities").fetchall()
+        for entry_id, project, evidence in rows:
+            items = [item for item in _loads(evidence, []) if isinstance(item, dict)]
+            unproven = [item for item in items if _claims(item) and "oid" in item]
+            if not unproven:
+                continue
+            for item in unproven:
+                del item["oid"]
+            self._conn.execute(
+                "UPDATE capabilities SET evidence = ? WHERE id = ?",
+                (json.dumps(items, ensure_ascii=False), entry_id),
+            )
+            projects.add(str(project))
+        for project in sorted(projects):  # its revision is no longer noted as surveyed
+            key = f"capabilities.status.{project}"
+            status = _loads(self.store.meta(key), {})
+            if status.get("revision"):
+                self.store.set_meta(key, json.dumps({**status, "revision": ""}))
+        self.store.set_meta(_VERSION_KEY, str(EVIDENCE_VERSION))  # commits the rows too
+        if projects:
+            logger.info(
+                "folio: the capability map of {} project(s) reads its evidence again",
+                len(projects),
+            )
 
     # ------------------------------------------------------------ reading
 
@@ -384,20 +450,26 @@ class CapabilityMap:
         return self._entry(row) if row else None
 
     def nearest(self, project: str, text: str, limit: int = NEAREST) -> list[Near]:
-        """The entries of ``project`` closest to ``text`` by words, the closest first,
-        each with its score; none below :data:`NEAREST_FLOOR`, so an empty list means
-        that no entry has that share of its word weight in the text.
+        """The entries of ``project`` closest to the job ``text`` names, the closest
+        first, at most ``limit``, each with its score; none below :data:`NEAREST_FLOOR`,
+        so an empty list means that no entry is that close.
 
-        The score is the weighted share of the entry's words (its job and its area,
-        :func:`_words`) that the text holds, a word weighing
-        ``log(1 + (N - n + 0.5) / (n + 0.5))`` when ``n`` of the project's ``N`` entries
-        hold it: a word every entry has says little, one that only this entry has says
-        a lot. Words of the text that no entry holds do not count, so a proposal of a
-        page finds the entry it shares rare words with as surely as one line does.
-        Scored in Python over the project's list, so every SQLite build answers the
-        same. Current and stale entries are both returned (``state`` tells them apart):
-        whether a vanished capability still counts is the caller's decision."""
-        query = _words(text)
+        Only the sentence that names the job is read (:func:`_job_sentence`): a page is
+        read up to the end of its first sentence or line, so callers pass a proposal's
+        title, or a candidate's job sentence, first. The score is the Dice measure of
+        that sentence and the entry (its job and its area, :func:`_words`): twice the
+        weight of the words both hold over the weight of the words of each, a word
+        weighing ``log(1 + (N - n + 0.5) / (n + 0.5))`` when ``n`` of the project's
+        ``N`` entries hold it. A word every entry holds says little, one only this
+        entry holds a lot, and one no entry holds (what a new job brings) the most: so
+        a sentence about a new job that mentions an existing one in passing is far from
+        it, and a short entry the sentence holds in full is not a match for that alone.
+        Equal scores keep the entry found first in front, so a check of a later
+        revision never reorders them. Scored in Python over the project's list, so
+        every SQLite build answers the same. Current and stale entries are both
+        returned (``state`` tells them apart): whether a vanished capability still
+        counts is the caller's decision."""
+        query = _words(_job_sentence(text))
         if not query or limit <= 0:
             return []
         bags = [(entry, _words(f"{entry.job} {entry.area}")) for entry in self.entries(project)]
@@ -411,15 +483,17 @@ class CapabilityMap:
             n = held.get(word, 0)
             return math.log(1 + (total - n + 0.5) / (n + 0.5))
 
+        asked = sum(weight(w) for w in query)
         found: list[Near] = []
         for entry, bag in bags:
             shared = query & bag
             if not shared:
                 continue
-            score = sum(weight(w) for w in shared) / sum(weight(w) for w in bag)
+            score = 2 * sum(weight(w) for w in shared) / (asked + sum(weight(w) for w in bag))
             if score >= NEAREST_FLOOR:
                 found.append(Near(entry, round(score, 3)))
-        found.sort(key=lambda near: (-near.score, -near.entry.updated_ms, near.entry.id))
+        # Stable: equal scores and times stay in the list's order (area, then as found).
+        found.sort(key=lambda near: (-near.score, near.entry.created_ms))
         return found[: int(limit)]
 
     # ------------------------------------------------------------ writing

@@ -20,9 +20,10 @@ raised: an empty answer always means "nothing there", never "could not look".
 What one survey holds in memory is bounded whatever the repository commits: a
 file larger than :data:`FILE_BYTES` is not read, nor one in which more than
 :data:`FILE_LINES` lines match a pattern, and a read of the whole tree keeps at
-most :data:`TREE_LINES` lines, the shallowest files first. Such a file declares
-nothing; it is still a file of the tree. Every pattern Python runs on a line
-takes time that grows with the length of the line, no faster.
+most :data:`TREE_LINES` lines and :data:`TREE_BYTES` bytes, the shallowest files
+first. Such a file declares nothing; it is still a file of the tree. Every
+pattern Python runs on a line takes time that grows with the length of the line,
+no faster.
 """
 
 from __future__ import annotations
@@ -54,6 +55,15 @@ FILE_LINES: Final[int] = 4_000
 #: more than the :data:`KIND_LIMIT` surfaces of a kind that are put to a model. A view
 #: (:meth:`Tree.within`) holds at most :data:`FILES_READ` files and is never cut.
 TREE_LINES: Final[int] = 20_000
+#: Bytes one read of the whole tree keeps, the shallowest files first: the files it
+#: reads, whole, and what git prints before each of their lines. A line can be as long
+#: as :data:`FILE_BYTES`, so a cap on lines alone let a thousand one-line files hold
+#: gigabytes. A product's guides are a few megabytes (this repository's 457 Markdown
+#: files hold 4.5 MB); what is past the cap repeats what a model is already shown.
+TREE_BYTES: Final[int] = 16 * 1024 * 1024
+#: What git prints before a line besides the revision and the path: separators, the
+#: line number and the line break.
+_ROW_BYTES: Final[int] = 16
 #: Characters of paths one git call is given: Windows refuses a command line past 32,767.
 _ARGS_CHARS: Final[int] = 24_000
 #: Bytes git looks at to call a file binary (``git grep -I`` skips it): a NUL in them.
@@ -195,8 +205,9 @@ class Tree:
 
         git first counts the matching lines of each file; only the files that may be
         read (:meth:`readable`, at most :data:`FILE_LINES` such lines) are then read,
-        and of the whole tree at most :data:`TREE_LINES` lines, the shallowest files
-        first. So no committed file makes this hold more than that in memory."""
+        and of the whole tree at most :data:`TREE_LINES` lines and :data:`TREE_BYTES`
+        bytes, the shallowest files first. So no committed file makes this hold more
+        than that in memory."""
         if self._scope is not None:
             # git's path patterns match ``/`` with ``*``, as fnmatch does.
             specs = [
@@ -250,13 +261,16 @@ class Tree:
             (path for path, n in counts.items() if n <= FILE_LINES and self.readable(path)),
             key=lambda path: (path.count("/"), path),
         )
-        if self._scope is not None:  # at most FILES_READ files: never cut
+        if self._scope is not None:  # at most FILES_READ files of FILE_BYTES: never cut
             return fit
+        listing = self._list()
         kept: list[str] = []
-        total = 0
+        lines = held = 0
         for path in fit:
-            total += counts[path]
-            if total > TREE_LINES:
+            lines += counts[path]
+            # at most the whole file, and before each line the revision, path and number
+            held += listing[path][2] + counts[path] * (len(self.rev) + len(path) + _ROW_BYTES)
+            if lines > TREE_LINES or held > TREE_BYTES:
                 break
             kept.append(path)
         return kept

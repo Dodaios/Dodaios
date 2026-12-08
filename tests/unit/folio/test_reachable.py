@@ -127,10 +127,13 @@ COMMAND_LINES = [
     ("cli.py", 'sub.add_parser("import", help="x")', "import"),
     ("cmd/root.go", 'var c = &cobra.Command{\n\tUse:   "serve [flags]",\n}', "serve"),
     ("cli.rs", '#[command(name = "sync", about = "x")]', "sync"),
+    # the name need not come first: an attribute often opens with what the command does
+    ("main.rs", '#[command(about = "Send the boards on", name = "send")]', "send"),
     ("cli.js", "program.command('publish <dir>')", "publish"),
     ("cli.rb", '  desc "deploy STAGE", "Deploy"', "deploy"),
     ("Send.php", "protected $signature = 'mail:send {user}';", "mail:send"),
     ("Tool.java", '@Command(name = "verify", description = "x")', "verify"),
+    ("Clean.kt", '@Command(description = ["Clean the cache"], name = "clean")', "clean"),
 ]
 
 
@@ -154,7 +157,8 @@ def test_settings_are_the_top_level_names_of_settings_files(tmp_path: Path) -> N
     tree = tree_of(
         tmp_path,
         {
-            ".env.example": "# keys\nAPI_URL=http://x\nDEBUG=0\n",
+            # prose starts with a letter too: only a name followed by "=" is a variable
+            ".env.example": "# keys\nAPI_URL=http://x\nCopy this file to .env\nDEBUG=0\n",
             "config.yaml": "theme: dark\nsync:\n  every: 5\n",
             "settings.toml": 'title = "x"\n[backup]\nkeep = 3\n',
             "appsettings.json": '{\n  "Logging": {\n        "Level": "info"\n  }\n}\n',
@@ -535,6 +539,35 @@ def test_the_whole_tree_keeps_its_shallowest_lines_and_a_view_is_never_cut(
     assert sorted(texts(view)) == ["Deep", "Deeper", "Mid", "Top", "Two"]
     with pytest.raises(ValueError, match="at most"):
         tree.within(f"f{n}.md" for n in range(reachable.FILES_READ + 1))
+
+
+def test_the_whole_tree_keeps_its_shallowest_bytes_and_holds_no_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A line can be as long as a file that is read: lines alone bound nothing. A
+    thousand one-line files of half a megabyte each, packed into a few kilobytes of
+    git, held one and a half gigabytes for one survey."""
+    cap = 1024 * 1024
+    monkeypatch.setattr(reachable, "TREE_BYTES", cap)
+    files = {f"{'d/' * n}page{n}.md": f"# Page {n} " + "a" * 300 * 1024 + "\n" for n in range(8)}
+    tree = tree_of(tmp_path, files)
+    tracemalloc.start()
+    try:
+        found = reachable.doc_headings(tree)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert {s.path for s in found} == {"page0.md", "d/page1.md", "d/d/page2.md"}
+    assert peak < 4 * cap, peak  # the eight files are 2.4 MB
+    # A view is never cut: what it reads is bounded by its FILES_READ files.
+    assert len(reachable.doc_headings(tree.within(files))) == len(files)
+    # Each line costs what git prints before it as well: three files fit, not their lines.
+    three = sum(len(files[s.path].encode()) for s in found)
+    monkeypatch.setattr(reachable, "TREE_BYTES", three + 100)
+    assert {s.path for s in reachable.doc_headings(Tree(tree.folder, tree.rev))} == {
+        "page0.md",
+        "d/page1.md",
+    }
 
 
 def test_many_files_are_read_in_several_calls_and_come_back_in_path_order(
