@@ -27,6 +27,7 @@ import { foldReminderNotices, REMINDER_DUE_KIND, ReminderDueMessage } from "./re
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { effortLabel } from "./AgentComposer";
 import { livePetState, TurnTrace, type Decide, type TraceLook } from "./WorkTrace";
+import { ActionLinkCards } from "./ActionLinkCards";
 import { LeadReply, OWN_BUBBLE, REPLY_PROSE } from "./LeadReply";
 import { AnswerCodingAgents } from "./AnswerCodingAgents";
 import { TypingBubble } from "./TypingBubble";
@@ -552,6 +553,7 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
         <TurnTrace turn={turn} look={traceLook} messenger quietTyping={quietTyping} extras={extras} onDecide={onDecide}
           renderText={(text, id) => <Prose block={{ kind: "text", text, id }} />}
           renderAnswer={(text, _id, live) => <LeadReply text={text} live={live} />} />
+        {turn.status !== "running" && <ActionLinkCards turn={turn} className="mt-2" />}
         <AnswerCodingAgents threads={turn.codingThreads} texts={turnTexts(turn)} />
       </div>
     </div>;
@@ -566,6 +568,7 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
       </div>
     )}
     <TurnTrace turn={turn} look={traceLook} companion={traceCompanion} face={traceFace} extras={extras} onDecide={onDecide} renderText={(text, id) => <Prose block={{ kind: "text", text, id }} />} />
+    {turn.status !== "running" && <ActionLinkCards turn={turn} />}
     <AnswerCodingAgents threads={turn.codingThreads} texts={turnTexts(turn)} />
   </div>;
 });

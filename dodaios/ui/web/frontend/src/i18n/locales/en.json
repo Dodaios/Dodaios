@@ -8208,6 +8208,27 @@
     "video": "YouTube video",
     "discussion": "Hacker News discussion"
   },
+  "action_links": {
+    "open": "Open",
+    "open_aria": "Open {title}",
+    "title_github_workflow_run": "Workflow run #{ref}",
+    "title_github_pr": "Pull request #{ref}",
+    "title_github_pr_new": "Create pull request",
+    "title_github_release": "Release {ref}",
+    "title_github_issue": "Issue #{ref}",
+    "title_gitlab_mr": "Merge request !{ref}",
+    "title_gitlab_pipeline": "Pipeline #{ref}",
+    "subtitle_github_workflow_run": "GitHub Actions workflow run",
+    "subtitle_github_workflow": "GitHub Actions workflow",
+    "subtitle_github_pr": "GitHub pull request",
+    "subtitle_github_pr_new": "New GitHub pull request",
+    "subtitle_github_release": "GitHub release",
+    "subtitle_github_issue": "GitHub issue",
+    "subtitle_gitlab_mr": "GitLab merge request",
+    "subtitle_gitlab_pipeline": "GitLab pipeline",
+    "subtitle_deployment": "Deployment preview",
+    "subtitle_document": "External link"
+  },
   "chat_media": {
     "unavailable": "This media cannot be loaded or played. You can still open the file.",
     "expand": "Enlarge {file}",
