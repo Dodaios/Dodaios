@@ -1047,13 +1047,25 @@ class FolioStore:
             self._conn.commit()
 
     def promote_checks(
-        self, run_id: str, *, project: str = "", commands: Sequence[str] = ()
+        self,
+        run_id: str,
+        *,
+        project: str = "",
+        commands: Sequence[str] = (),
+        trigger: str | None = None,
     ) -> None:
         """The run's change was merged: the commands that checked it are kept for reuse.
 
         Those are the candidates the run first named, and those of ``project`` whose
         command is in ``commands`` (the ones that passed on the merged change, though
         an earlier run of the project named them first).
+
+        ``trigger`` is the folder the merged change lived in (``checks.area``); every
+        check kept here guards that folder from then on. A candidate carries the folder
+        of the change it first passed, which may be a change that was never merged and
+        lay elsewhere: that proved nothing about its folder. ``None`` (a run judged
+        before Folio wrote the folder down) leaves the folder as it was noted. A check
+        that is kept already keeps its folder.
         """
         named = list(dict.fromkeys(commands)) if project else []
         where = "origin = ?"
@@ -1061,9 +1073,13 @@ class FolioStore:
         if named:
             where += f" OR (project = ? AND command IN ({', '.join('?' for _ in named)}))"
             args += [project, *named]
+        kept = "state = 'active'"
+        if trigger is not None:
+            kept += ", trigger = ?"
+            args.insert(0, trigger)
         with self._lock:
             self._conn.execute(
-                f"UPDATE checks SET state = 'active' WHERE state = 'candidate' AND ({where})",  # noqa: S608 - fixed columns, bound values
+                f"UPDATE checks SET {kept} WHERE state = 'candidate' AND ({where})",  # noqa: S608 - fixed columns, bound values
                 args,
             )
             self._conn.commit()

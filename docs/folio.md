@@ -255,12 +255,16 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
 
 **Reusable checks.** A `CHECK:` command that passed is stored as a candidate
-with the folder its change lived in. When a change it passed is merged, the
-check becomes active, whichever run named it first: every later change in that
-folder is judged with it first. A stored command runs without a shell, only
-when it starts with a known test or lint runner and holds no shell syntax. A
-check that keeps failing is archived: the failure that puts its failures 3
-above its passes archives it.
+with the folder its change lived in; one that failed is not stored. When a
+change it passed is merged, the check becomes active, whichever run named it
+first, for the folder that merged change lived in: every later change in that
+folder is judged with it first. A check that is active keeps that folder. The
+coding agent's prompt names up to 5 of the project's active checks: those that
+judged a change most recently first, then those that have not judged one yet,
+newest first. A stored command runs without a shell, only when it starts with
+a known test or lint runner and holds no shell syntax. A check that keeps
+failing is archived: the failure that puts its failures 3 above its passes
+archives it.
 
 **Lessons** are found by words (SQLite FTS5 where the build has it) and put in
 front of the next agent that works on something similar in that project.

@@ -11,9 +11,10 @@ anything else that would start a process breaks the seal (:mod:`.clock`).
 What a command says about a change is the planted truth (:class:`Change`): the
 repository's own tests pass exactly when the change is sound; a check that
 guards behaviour an earlier change proved fails when this change breaks that
-behaviour (a regression) or when its test file is gone (rotten); during an
-outage every command fails. Everything else passes, the commands the agent
-names for its own change included.
+behaviour (a regression) or when its test file is gone (rotten); a command the
+agent named without it holding (``Change.false_check``) fails; during an
+outage every command fails. Everything else passes, the other commands the
+agent names for its own change included.
 """
 
 from __future__ import annotations
@@ -50,6 +51,8 @@ class Change:
     broken: bool = False
     #: A check an earlier merged change proved that this change breaks, or ``""``.
     breaks: str = ""
+    #: A command the agent named that fails when Folio runs it again, or ``""``.
+    false_check: str = ""
     #: Every command Folio ran against the change, in order, with its verdict.
     ran: list[tuple[str, str]] = field(default_factory=list)
 
@@ -166,7 +169,10 @@ class Workshop:
             return "failed"
         if command == SUITE_COMMAND:
             return "passed" if change.sound else "failed"
-        if command in self.rotten.get(folder, set()) or command == change.breaks:
+        if command in self.rotten.get(folder, set()) or command in (
+            change.breaks,
+            change.false_check,
+        ):
             return "failed"
         return "passed"
 

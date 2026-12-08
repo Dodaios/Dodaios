@@ -237,6 +237,32 @@ def test_a_check_is_kept_when_a_change_it_passed_is_merged(tmp_path: Path) -> No
     assert [c.state for c in store.checks("other")] == ["candidate"]
 
 
+def test_a_check_kept_by_a_later_merge_guards_the_folder_of_that_merge(tmp_path: Path) -> None:
+    """The run that named the check first changed docs/ and was not merged; the merged
+    change that kept it lay in src/api/. The check guards src/api/ from then on, and a
+    check that is kept already keeps its folder."""
+    store = FolioStore(tmp_path / "f.db")
+    store.note_check("k", "npm test", trigger=checks.area(["docs/guide.md"]), origin="r_failed")
+    merged = checks.area(["src/api/a.ts", "src/api/b.ts"])
+    store.promote_checks("r_merged", project="k", commands=["npm test"], trigger=merged)
+    kept = store.checks("k")[0]
+    assert (kept.state, kept.trigger) == ("active", "src/api/")
+    assert checks.applies(kept, ["src/api/a.ts", "src/api/b.ts"])
+    assert not checks.applies(kept, ["docs/other.md"])
+
+    store.promote_checks("r_later", project="k", commands=["npm test"], trigger="docs/")
+    assert store.checks("k")[0].trigger == "src/api/"
+
+
+def test_a_run_judged_before_folders_were_written_down_keeps_the_noted_folder(
+    tmp_path: Path,
+) -> None:
+    store = FolioStore(tmp_path / "f.db")
+    store.note_check("k", "npm test", trigger="src/", origin="r1")
+    store.promote_checks("r1", project="k", commands=["npm test"], trigger=None)
+    assert (store.checks("k")[0].state, store.checks("k")[0].trigger) == ("active", "src/")
+
+
 def test_only_a_check_that_passed_is_proved() -> None:
     summary = "CHECK: pytest tests/a.py\nCHECK: pytest tests/b.py\nCHECK: ruff check src\n"
     detail = (

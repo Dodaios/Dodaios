@@ -15,6 +15,7 @@ from .world import FakeThread, World, make_world
 
 MUL = "def add(a, b):\n    return a + b\n\n\ndef mul(a, b):\n    return a * b\n"
 MUL_TEST = "from calc import mul\n\n\ndef test_mul():\n    assert mul(2, 3) == 6\n"
+ADD_TEST = "from calc import add\n\n\ndef test_add_more():\n    assert add(2, 3) == 5\n"
 
 
 @pytest.fixture
@@ -464,6 +465,32 @@ async def test_a_merged_run_keeps_its_check_for_the_next_change(
     project = next(p for p in page["projects"] if p["key"] == key)
     assert project["level"] == {"now": 1, "settled": 1, "merged": 1, "clean": 1}
     assert page["checks"][0]["command"] == "python -m pytest -q tests/test_mul.py"
+
+
+def build_add_test(thread: FakeThread, sid: str, turn: str) -> None:
+    """The agent's whole change is a test in tests/, which it names as its check."""
+    thread.write(sid, "tests/test_add_more.py", ADD_TEST)
+    thread.say(sid, turn, "Covered add.\n\nCHECK: python -m pytest -q tests/test_add_more.py")
+
+
+async def test_a_check_kept_by_a_later_merge_guards_the_folder_of_that_merge(
+    world: World, tmp_path: Path
+) -> None:
+    """An earlier run whose change lay in docs/ named the check first and was not merged.
+    This run's change, in tests/, passed it and was merged: the check guards tests/."""
+    key = await ready(world, tmp_path, mode=2)
+    command = "python -m pytest -q tests/test_add_more.py"
+    world.store.note_check(key, command, trigger="docs/", origin="an-earlier-run")
+    world.thread.script = [build_add_test]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.data["proved"] == [command] and run.data["area"] == "tests/"
+
+    world.host.set(1, state="MERGED", head_oid=run.data["head"])
+    await world.folio.tick()
+    kept = world.store.checks(key)[0]
+    assert (kept.command, kept.state, kept.trigger) == (command, "active", "tests/")
 
 
 async def test_an_agent_opened_pull_request_is_adopted_and_held(

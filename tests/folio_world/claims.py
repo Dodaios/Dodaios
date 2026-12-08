@@ -11,6 +11,8 @@ is what it is (``docs/folio-verification.md``, "Margins").
 
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import dataclass, field
 from typing import Final
 
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
@@ -418,27 +420,180 @@ def passed_by(trace: Trace, project: str) -> dict[str, list[str]]:
     return found
 
 
-def checks_kept_when_proved(trace: Trace) -> list[str]:
-    """A ``CHECK:`` command that passed is stored as a candidate; once a change it passed is
-    merged it is kept (active, or archived since). One no merged change passed stays a
-    candidate ("Reusable checks", ``checks.py``)."""
-    broken: list[str] = []
-    for project in trace.keys.values():
-        rows = {check.command: check for check in store_of(trace).checks(project)}
-        merged = _merged(trace, project)
-        for command, runs in sorted(passed_by(trace, project).items()):
-            row = rows.get(command)
-            proved = [run for run in runs if run in merged]
-            if row is None:
-                broken.append(f"{project}: `{command}` passed and was never stored")
-            elif proved and row.state == "candidate":
-                broken.append(
-                    f"{project}: `{command}` passed the merged change of run {proved[0]} "
-                    f"(first named by run {runs[0]}) and is still a candidate"
+@dataclass
+class CheckReplay:
+    """A world's reusable checks replayed in time order by the doc's rule
+    (:class:`.oracles.CheckBook`), against what the store held at each step."""
+
+    books: dict[str, oracles.CheckBook] = field(default_factory=dict)
+    #: A check that judged a change as a kept check before a merged change passed it, one
+    #: that was not kept though one did, or a row the store ended with that the rule did not.
+    kept: list[str] = field(default_factory=list)
+    #: A kept check that guards another folder than the merged change that kept it.
+    folder: list[str] = field(default_factory=list)
+    #: A prompt whose kept checks are not the ones the rule names.
+    prompt: list[str] = field(default_factory=list)
+    #: A command the store holds that never passed on a change.
+    stored: list[str] = field(default_factory=list)
+    #: Per end of a run: how many commands its change passed that were not kept yet.
+    unkept_passes: Counter[str] = field(default_factory=Counter)
+    #: Prompts composed while more checks were kept than a prompt names.
+    crowded: int = 0
+
+
+def replay_checks(trace: Trace) -> CheckReplay:
+    """Every start, judgement and merge of the world in the order the store saw them
+    (``Start.at`` and ``Judgement.at`` count the changes of state written before them; a
+    merge is the change of state that wrote it), each held against the doc's rule."""
+    store = store_of(trace)
+    ends = {
+        run.id: run.state
+        for project in trace.keys.values()
+        for run in store.runs(project=project, limit=100_000)
+    }
+    project_of = {start.run: start.project for start in trace.starts}
+    events: list[tuple[int, int, int]] = []
+    for seq, start in enumerate(trace.starts):
+        events.append((start.at, 0, seq))
+    for seq, judged in enumerate(trace.judged):
+        events.append((judged.at, 1, seq))
+    merges: list[str] = []
+    for index, (table, ident, _old, new) in enumerate(trace.moves):
+        if table == "runs" and new == "merged":
+            events.append((index, 2, len(merges)))
+            merges.append(ident)
+    replay = CheckReplay()
+    last: dict[str, tuple[list[str], tuple[str, ...]]] = {}
+    for _at, kind, seq in sorted(events):
+        if kind == 0:
+            start = trace.starts[seq]
+            book = replay.books.setdefault(start.project, oracles.CheckBook())
+            want = book.prompt()
+            replay.crowded += len(book.active()) > oracles.PROMPT_CHECKS
+            if list(start.checks) != want:
+                replay.prompt.append(
+                    f"run {start.run}: its prompt names {list(start.checks)}, the rule {want}"
                 )
-            elif not proved and row.state != "candidate":
-                broken.append(f"{project}: `{command}` is {row.state}, no merged change passed it")
-    return broken
+        elif kind == 1:
+            judged = trace.judged[seq]
+            book = replay.books.setdefault(judged.project, oracles.CheckBook())
+            _held(replay, book, judged)
+            before = {command: noted.state for command, noted in book.checks.items()}
+            passed = book.judge(judged.files, judged.named, judged.ran)
+            for command in passed:
+                if before.get(command, "candidate") == "candidate":
+                    replay.unkept_passes[ends.get(judged.run, "")] += 1
+            last[judged.run] = (passed, judged.files)
+        else:
+            run = merges[seq]
+            passed, files = last.get(run, ([], ()))
+            replay.books.setdefault(project_of.get(run, ""), oracles.CheckBook()).merge(
+                run, passed, files
+            )
+    for project in trace.keys.values():
+        _ended(replay, replay.books.get(project, oracles.CheckBook()), store, project)
+    return replay
+
+
+def _held(replay: CheckReplay, book: oracles.CheckBook, judged: Judgement) -> None:
+    """The checks the store kept when ``judged`` began, against the rule's."""
+    want = {noted.command: noted for noted in book.active()}
+    have = dict(judged.kept)
+    for command in have:
+        if command in want:
+            continue
+        noted = book.checks.get(command)
+        why = (
+            "it is archived"
+            if noted is not None and noted.state == "archived"
+            else ("no change it passed was merged before")
+        )
+        replay.kept.append(f"run {judged.run}: `{command}` was kept; {why}")
+    for command, noted in want.items():
+        if command not in have:
+            replay.kept.append(
+                f"run {judged.run}: `{command}` was not kept, though the merged change of "
+                f"run {noted.kept_by} passed it"
+            )
+        elif have[command] != noted.folder:
+            replay.folder.append(
+                f"run {judged.run}: `{command}` guards `{have[command]}`; the merged change "
+                f"of run {noted.kept_by} that kept it lay in `{noted.folder}`"
+            )
+
+
+def _ended(replay: CheckReplay, book: oracles.CheckBook, store: FolioStore, project: str) -> None:
+    """The store's checks at the end of the world, against the rule's."""
+    rows = {check.command: check for check in store.checks(project)}
+    for command, row in sorted(rows.items()):
+        noted = book.checks.get(command)
+        if noted is None:
+            replay.stored.append(f"{project}: `{command}` is stored ({row.state}), it never passed")
+        elif row.state != noted.state:
+            replay.kept.append(
+                f"{project}: `{command}` is {row.state}, the rule says {noted.state}"
+            )
+        elif row.state != "candidate" and row.trigger != noted.folder:
+            replay.folder.append(
+                f"{project}: `{command}` guards `{row.trigger}`; the merged change of run "
+                f"{noted.kept_by} that kept it lay in `{noted.folder}`"
+            )
+    for command in sorted(set(book.checks) - set(rows)):
+        replay.kept.append(f"{project}: `{command}` passed and was never stored")
+
+
+def checks_kept_when_proved(trace: Trace) -> list[str]:
+    """Replayed in time order: a ``CHECK:`` command that passed is stored as a candidate,
+    and it judges later changes as a kept check from the merge of a change it passed on,
+    and not before: a run that failed or was closed keeps nothing, whichever run named the
+    check first ("Reusable checks", ``checks.py``)."""
+    return replay_checks(trace).kept
+
+
+def kept_checks_guard_their_merge(trace: Trace) -> list[str]:
+    """A check is kept for the folder of the merged change that kept it, and keeps that
+    folder; never the folder of an earlier change that passed it and was not merged."""
+    return replay_checks(trace).folder
+
+
+def prompts_name_kept_checks(trace: Trace) -> list[str]:
+    """Every run's prompt names the checks that were kept when it started: up to
+    :data:`.oracles.PROMPT_CHECKS`, those that judged a change most recently first, then
+    the newest."""
+    return replay_checks(trace).prompt
+
+
+def named_checks_hold(trace: Trace) -> list[str]:
+    """The commands the agent names as ``CHECK:`` lines pass when run again: the first that
+    fails refuses the change and stops the judge, and a command that never passed is never
+    stored ("Judge and critic", "Reusable checks")."""
+    broken: list[str] = []
+    for judged in trace.judged:
+        failed = next((at for at, (_c, v) in enumerate(judged.ran) if v == "failed"), None)
+        if failed is None or judged.ran[failed][0] not in judged.named:
+            continue
+        command = judged.ran[failed][0]
+        if judged.passed:
+            broken.append(f"run {judged.run}: `{command}` failed and the change went through")
+        elif failed != len(judged.ran) - 1:
+            broken.append(f"run {judged.run}: the judge went on after `{command}` failed")
+    return broken + replay_checks(trace).stored
+
+
+def kept_elsewhere(trace: Trace) -> list[str]:
+    """Checks kept by the merge of a change in another folder than the change that first
+    passed them: the case where keeping the first folder goes wrong."""
+    return [
+        noted.command
+        for book in replay_checks(trace).books.values()
+        for noted in book.checks.values()
+        if noted.kept_by and noted.folder != noted.first_folder
+    ]
+
+
+def false_checks(trace: Trace) -> list[Judgement]:
+    """The changes for which the agent named a check that fails when run again."""
+    return [judged for judged in trace.judged if judged.false_check]
 
 
 def kept_late(trace: Trace) -> list[str]:

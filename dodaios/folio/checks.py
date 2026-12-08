@@ -17,10 +17,11 @@ way around:
 
 **Reusable checks.** A ``CHECK:`` command that passed is stored as a
 *candidate* with the area it covered (the common path prefix of the change).
-When a change it passed is merged, the candidate becomes *active*: every later
-change in that area is judged with it before anything else, so a mistake a
-check caught once is caught again without anyone remembering it. The run that
-first named it need not be that run (:func:`proved`). A check is archived by
+When a change it passed is merged, the candidate becomes *active* for the area
+of that merged change: every later change in that area is judged with it before
+anything else, so a mistake a check caught once is caught again without anyone
+remembering it. The run that first named it need not be that run
+(:func:`proved`), and its change may have lain elsewhere. A check is archived by
 the failure that puts its failures :data:`ARCHIVE_AFTER_FAILS` above its passes.
 
 A stored command is run without a shell, and only when it starts with a known

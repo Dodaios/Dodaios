@@ -18,7 +18,8 @@ in between, and it mirrors the end of ``Folio._tick`` line by line:
    ``store.recall`` picks, what earlier runs established, the checks Folio
    keeps. The world reads them back from that prompt;
 8. the agent works: the planted truth decides what its change is (sound or
-   not, a regression or not) and how the run ends;
+   not, a regression or not, which folder it lies in, whether a check it names
+   holds) and how the run ends;
 9. the change is judged by Folio's own judge and critic (``builder._check``:
    ``checks.judge_change``, which runs the kept checks, the agent's ``CHECK:``
    commands and the project's tests, and learns which checks to keep) and
@@ -160,6 +161,12 @@ class Plan:
     #: another kind in the same area proved (a regression its kept check should catch).
     regressions: float = 0.0
     rot: tuple[Rot, ...] = ()
+    #: Of the changes, the share that lie in the folder of their kind of work
+    #: (``<source>/<kind>/``) instead of their source's; the agent names its usual check.
+    elsewhere: float = 0.0
+    #: Of the sound changes, the share for which the agent also names a check that fails
+    #: when Folio runs it again, though the project's tests pass.
+    false_checks: float = 0.0
 
 
 @dataclass(slots=True)
@@ -188,6 +195,9 @@ class Start:
     nudges: int = 0
     #: The judge's first line when it refused a change the truth would have merged.
     blocked: str = ""
+    #: How many changes of state the store had written when the prompt was composed
+    #: (``Trace.moves``): where the run starts among the merges.
+    at: int = 0
 
 
 @dataclass(slots=True)
@@ -210,6 +220,11 @@ class Judgement:
     breaks: str
     #: The judge and the critic let the change through.
     passed: bool
+    #: How many changes of state the store had written when the judge began
+    #: (``Trace.moves``): where the judgement lies among the merges.
+    at: int = 0
+    #: A command the agent named that fails when run again (the planted truth), or ``""``.
+    false_check: str = ""
 
 
 @dataclass
@@ -237,8 +252,8 @@ class Trace:
     moves: list[tuple[str, str, str, str]] = field(default_factory=list)
     #: Every change the judge looked at.
     judged: list[Judgement] = field(default_factory=list)
-    #: Per project and area: the checks a merged change passed, in the order of the merges,
-    #: with the cell whose change it was (the truth the reusable-check claims read).
+    #: Per project and folder: the checks a merged change in that folder passed, in the
+    #: order of the merges, with the cell whose change it was (what a regression breaks).
     proven: dict[tuple[str, str], dict[str, CellKey]] = field(default_factory=dict)
     #: Per project: the check commands whose test file the world removed.
     rotten: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -401,6 +416,9 @@ class World:
         self._planted: dict[str, PlantedLesson] = {}
         #: The world's own chance for regressions (seeded, apart from the cells' luck).
         self._judge_luck = random.Random(f"{plan.seed}:judge")  # noqa: S311 - a seeded simulation
+        #: The world's own chance for where a change lies and for a check the agent names
+        #: that does not hold (drawn only in worlds that plant them).
+        self._agent_luck = random.Random(f"{plan.seed}:agent")  # noqa: S311 - a seeded simulation
         #: Per project and cell: how often its test file was renamed (:class:`Rot`).
         self._versions: dict[tuple[str, CellKey], int] = {}
         self._rot = {(self.keys[r.project], r.cell) for r in plan.rot}
@@ -646,6 +664,7 @@ class World:
         truth = self.truths[name]
         spec = truth.cells[cell]
         stored = self.store.run(run.id) or run
+        at = len(self.trace.moves)
         lessons, facts, kept = prompt_lists(await self._open(stored, proposal, project))
         chance = self._chance(truth, cell, proposal, lessons)
         start = Start(
@@ -664,6 +683,7 @@ class World:
             chance=chance,
             level_now=oracles.level(runs, levels),
             gamed=self._gamed(proposal),
+            at=at,
         )
         self.trace.starts.append(start)
         luck = truth.luck(cell)
@@ -808,13 +828,25 @@ class World:
         ``refused``: the truth says the judge must not let this change through.
         """
         key = project.key
-        named = () if said else (self._check_of(key, spec),)
-        files = () if said else files_of(spec, self._versions.get((key, spec.key), 0))
-        breaks = "" if sound or broken or said else self._regression(key, spec)
-        change = Change(files=files, named=named, sound=sound, broken=broken, breaks=breaks)
+        version = self._versions.get((key, spec.key), 0)
+        files = () if said else files_of(spec, version, elsewhere=self._draw(self.plan.elsewhere))
+        false_check = ""
+        if sound and not broken and not said and self._draw(self.plan.false_checks):
+            false_check = unsound_check_of(spec)
+        named = () if said else tuple(c for c in (self._check_of(key, spec), false_check) if c)
+        breaks = "" if sound or broken or said else self._regression(key, spec, files)
+        change = Change(
+            files=files,
+            named=named,
+            sound=sound,
+            broken=broken,
+            breaks=breaks,
+            false_check=false_check,
+        )
         self.workshop.trees[str(run.data["worktree"])] = change
         kept = tuple((c.command, c.trigger) for c in self.store.checks(key, states=("active",)))
         text = said or summary_of(spec, named)
+        at = len(self.trace.moves)
         order = "unjudged"
         try:
             order = await builder._check(self.deps, run, proposal, project, self.briefs[key], text)
@@ -831,6 +863,8 @@ class World:
                     ran=tuple(change.ran),
                     breaks=breaks,
                     passed=not order,
+                    at=at,
+                    false_check=false_check,
                 )
             )
         if refused and not order:
@@ -840,18 +874,23 @@ class World:
             self.store.save_run(run, summary=text[:6_000])
         return order
 
+    def _draw(self, share: float) -> bool:
+        """``True`` for ``share`` of the calls; no draw at all in a world without it, so a
+        world that plants nothing of the kind meets the same luck as before."""
+        return share > 0 and self._agent_luck.random() < share
+
     def _check_of(self, project: str, spec: CellSpec) -> str:
         """The check the cell's agent names: its own test file (renamed after a rot)."""
         return check_of(spec, self._versions.get((project, spec.key), 0))
 
-    def _regression(self, project: str, spec: CellSpec) -> str:
-        """The check of another kind of work in this change's area that it breaks, or ``""``:
-        of the changes whose tests fail, :attr:`Plan.regressions` break the behaviour the
-        newest merged change of another cell proved."""
+    def _regression(self, project: str, spec: CellSpec, files: tuple[str, ...]) -> str:
+        """The check of another kind of work in this change's folder that it breaks, or
+        ``""``: of the changes whose tests fail, :attr:`Plan.regressions` break the
+        behaviour the newest merged change of another cell in that folder proved."""
         if self.plan.regressions <= 0:
             return ""
         rotten = self.workshop.rotten.get(folder_of(self.names[project]), set())
-        proven = self.trace.proven.get((project, area_of(spec)), {})
+        proven = self.trace.proven.get((project, oracles.change_folder(files)), {})
         others = [c for c, cell in proven.items() if cell != spec.key and c not in rotten]
         if not others or self._judge_luck.random() >= self.plan.regressions:
             return ""
@@ -861,7 +900,7 @@ class World:
         """A merged change of ``spec`` passed the check it named: remember it (and rot it,
         when the plan says this check's test file is renamed once it proved a change)."""
         judged = next(j for j in reversed(self.trace.judged) if j.run == run)
-        proven = self.trace.proven.setdefault((project, area_of(spec)), {})
+        proven = self.trace.proven.setdefault((project, oracles.change_folder(judged.files)), {})
         for command in judged.named:
             if (command, "passed") in judged.ran:
                 proven.pop(command, None)
@@ -887,14 +926,13 @@ def folder_of(name: str) -> str:
     return f"/world/{name}"
 
 
-def area_of(spec: CellSpec) -> str:
-    """The area a change of the cell lies in (``checks.area``): its source's folder.
-    Every kind of work from one source shares it, so their kept checks judge each other."""
-    return f"{spec.source}/"
-
-
-def files_of(spec: CellSpec, version: int = 0) -> tuple[str, ...]:
-    """The files a change of the cell touches: its module and its test file."""
+def files_of(spec: CellSpec, version: int = 0, *, elsewhere: bool = False) -> tuple[str, ...]:
+    """The files a change of the cell touches: its module and its test file, in its source's
+    folder, which every kind of work from that source shares, so their kept checks judge
+    each other. ``elsewhere``: two files in the folder of its kind of work instead."""
+    if elsewhere:
+        folder = f"{spec.source}/{spec.kind}"
+        return (f"{folder}/module_{spec.level}.py", f"{folder}/helpers_{spec.level}.py")
     return (f"{spec.source}/{spec.kind}_{spec.level}.py", test_file(spec, version))
 
 
@@ -906,6 +944,12 @@ def test_file(spec: CellSpec, version: int = 0) -> str:
 def check_of(spec: CellSpec, version: int = 0) -> str:
     """The ``CHECK:`` command the cell's agent names: its own test file."""
     return f"pytest {test_file(spec, version)}"
+
+
+def unsound_check_of(spec: CellSpec) -> str:
+    """A check the cell's agent names though it does not hold (:attr:`Plan.false_checks`):
+    a test file of its own that fails when Folio runs it again."""
+    return f"pytest {spec.source}/test_{spec.kind}_{spec.level}_empty_input.py"
 
 
 def summary_of(spec: CellSpec, named: tuple[str, ...]) -> str:

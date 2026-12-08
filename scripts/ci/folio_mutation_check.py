@@ -65,6 +65,7 @@ SOURCE = ROOT / "dodaios" / "folio"
 WATCHED: tuple[str, ...] = (
     "dodaios/folio/",
     "tests/folio_world/",
+    "tests/fakes/fake_folio_thread.py",
     "tests/unit/folio/test_folio_world_",
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
@@ -439,7 +440,8 @@ MUTANTS: tuple[Mutant, ...] = (
         "merged-check-not-kept",
         "judge",
         "review.py",
-        "        store.promote_checks(run.id, project=run.project, commands=proved)\n",
+        "        store.promote_checks(run.id, project=run.project,"
+        " commands=proved, trigger=area)\n",
         "",
         (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
         "when a change a candidate check passed is merged, the check becomes active",
@@ -448,8 +450,9 @@ MUTANTS: tuple[Mutant, ...] = (
         "candidate-waits-for-its-first-run",
         "judge",
         "review.py",
-        "        store.promote_checks(run.id, project=run.project, commands=proved)\n",
-        "        store.promote_checks(run.id)\n",
+        "        store.promote_checks(run.id, project=run.project,"
+        " commands=proved, trigger=area)\n",
+        "        store.promote_checks(run.id, trigger=area)\n",
         (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
         "a check is kept when a change it passed is merged, whichever run first named it",
     ),
@@ -500,6 +503,73 @@ MUTANTS: tuple[Mutant, ...] = (
         "if check.fails + 1 >= ARCHIVE_AFTER_FAILS:",
         (f"{_SCENARIOS}::test_a_check_that_keeps_failing_is_archived",),
         "a check is archived once its failures are 3 above its passes, not after 3 failures",
+    ),
+    Mutant(
+        "check-kept-on-close",
+        "judge",
+        "review.py",
+        '    if state == "merged":\n'
+        '        proved = [str(command) for command in run.data.get("proved") or []]\n'
+        '        area = run.data.get("area")  # None: judged before Folio wrote the folder down\n'
+        "        store.promote_checks(run.id, project=run.project,"
+        " commands=proved, trigger=area)\n",
+        '    proved = [str(command) for command in run.data.get("proved") or []]\n'
+        '    area = run.data.get("area")  # None: judged before Folio wrote the folder down\n'
+        "    store.promote_checks(run.id, project=run.project, commands=proved, trigger=area)\n"
+        '    if state == "merged":\n',
+        (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
+        "a check becomes active when a change it passed is merged; a closed one keeps nothing",
+    ),
+    Mutant(
+        "check-kept-on-fail",
+        "judge",
+        "builder.py",
+        '    store.add_lesson(run.project, f"{proposal.title}: {lesson}", run=run.id)\n',
+        '    store.add_lesson(run.project, f"{proposal.title}: {lesson}", run=run.id)\n'
+        "    store.promote_checks(run.id)\n",
+        (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
+        "a check becomes active when a change it passed is merged; a failed run keeps nothing",
+    ),
+    Mutant(
+        "kept-check-keeps-the-first-folder",
+        "judge",
+        "store.py",
+        "        if trigger is not None:\n"
+        '            kept += ", trigger = ?"\n'
+        "            args.insert(0, trigger)\n",
+        "",
+        (f"{_SCENARIOS}::test_a_kept_check_guards_the_folder_of_the_change_that_kept_it",),
+        "a check becomes active for the folder of the merged change it passed",
+    ),
+    Mutant(
+        "kept-checks-not-in-the-prompt",
+        "judge",
+        "builder.py",
+        "        known_checks=[c.command for c in"
+        ' store.checks(project.key, states=("active",))[:5]],\n',
+        "        known_checks=[],\n",
+        (f"{_SCENARIOS}::test_the_prompt_names_the_checks_folio_keeps",),
+        "the coding agent's prompt names up to 5 of the project's active checks",
+    ),
+    Mutant(
+        "named-check-failure-ignored",
+        "judge",
+        "checks.py",
+        'return "A check you named in your summary fails when run again.\\n" + detail, ran',
+        "continue",
+        (f"{_SCENARIOS}::test_a_check_the_agent_named_that_fails_refuses_the_change",),
+        "the commands the agent names as CHECK: lines pass when run again",
+    ),
+    Mutant(
+        "failed-named-check-stored",
+        "judge",
+        "checks.py",
+        "        verdict, detail = run_command(split(command), root, timeout=timeout)\n",
+        "        verdict, detail = run_command(split(command), root, timeout=timeout)\n"
+        "        store.note_check(project, command, trigger=trigger, origin=run_id,"
+        " title=command[:80])\n",
+        (f"{_SCENARIOS}::test_a_check_the_agent_named_that_fails_refuses_the_change",),
+        "a CHECK: command that failed is not stored",
     ),
 )
 
