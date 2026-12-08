@@ -40,11 +40,12 @@ with the chance part in none, and the note that drops its cell to 1 in 5 is
 archived in 18 (in the other two its cell's few runs from before the note
 were unlucky themselves).
 
-**Never written** (:func:`teaches`): a missed goal judged ``chance`` or
-``surroundings`` (#2348) leaves no lesson; nothing about the work explains it.
+A missed goal whose cause is ``chance`` or ``surroundings`` leaves no lesson at
+all; that rule belongs to where the cause is found (#2348, ``goals.py``), not here.
 
-No model is asked. What a lesson is measured with is fixed here; nothing a
-learner writes changes it.
+No model is asked. What a lesson is measured with is fixed here, and this file is
+a kernel path (``dodaios/self_change/surfaces.py``, ``EVIDENCE_PATHS``): a
+self-change that edits it is refused, so no learner moves the bar it is judged by.
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ from functools import lru_cache
 from typing import Any, Final
 
 from . import record
-from .store import FolioStore, Goal, Lesson, Proposal, Run, scope
+from .store import FolioStore, Lesson, Proposal, Run, scope
 
 #: A verdict needs at least this many settled runs on each side: the 8 the record needs
 #: before it says whether a kind of work is getting better (``record.PROGRESS_SPAN``).
@@ -65,8 +66,6 @@ MIN_RUNS: Final[int] = 2 * record.PROGRESS_SPAN
 #: less than once in 20. Rarer would keep a misleading lesson for many more runs; laxer
 #: would archive good lessons that merely started unlucky.
 CHANCE: Final[float] = 1 / 20
-#: The causes of a missed goal that teach nothing about the work (#2348).
-UNTAUGHT: Final[frozenset[str]] = frozenset({"chance", "surroundings"})
 #: The key under which a run keeps the ids of the lessons its prompts held.
 HELD: Final[str] = "lessons"
 
@@ -215,10 +214,3 @@ def page(
         )
         shown.append({**row, "worth": worth(lesson, applies(lesson, settled, cells)).to_json()})
     return shown
-
-
-def teaches(goal: Goal) -> bool:
-    """Does a missed goal leave a lesson? Not when it was judged to be missed by chance or
-    because of its surroundings (#2348): its cause is not in the work."""
-    cause = getattr(goal, "cause", None) or goal.reason.get("cause")
-    return str(cause or "") not in UNTAUGHT

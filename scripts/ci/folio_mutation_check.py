@@ -421,13 +421,13 @@ MUTANTS: tuple[Mutant, ...] = (
         "the runs before a lesson existed count as runs without it",
     ),
     Mutant(
-        "chance-teaches",
+        "idea-step-reads-archived",
         "lessons",
-        "lesson_worth.py",
-        'return str(cause or "") not in UNTAUGHT',
-        "return True",
-        (f"{_WORTH}::test_a_goal_missed_by_chance_or_surroundings_teaches_nothing",),
-        "a goal missed by chance or because of its surroundings leaves no lesson",
+        "research.py",
+        'self.store.lessons(project.key, limit=12, state="active")',
+        "self.store.lessons(project.key, limit=12)",
+        (f"{_WORTH}::test_the_idea_step_is_never_given_an_archived_lesson",),
+        "an archived lesson is never given to the idea step",
     ),
     # ------------------------------------------------------------ map
     Mutant(

@@ -61,7 +61,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, Final
 
-from . import capability, lesson_worth, record
+from . import capability, record
 from .store import FolioStore, Goal, Proposal, Run
 
 MAX_OPEN: Final[int] = 2
@@ -363,8 +363,7 @@ def _judge(store: FolioStore, goal: Goal, result: dict[str, Any], now: int) -> N
     else:
         state, reason = "met", {"code": "target_met"}
     if store.settle_goal(goal, state, result, now, reason=reason).state == "missed":
-        if lesson_worth.teaches(goal):
-            store.add_lesson(goal.project, lesson(goal, result))
+        store.add_lesson(goal.project, lesson(goal, result))
 
 
 def _open_wanted(

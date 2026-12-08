@@ -28,7 +28,7 @@ byte for byte.
 | `tests/unit/folio/test_folio_world_baselines.py` | The bar a choice rule must clear, and the witness that it can be cleared. |
 | `tests/unit/folio/test_folio_world_properties.py` | The invariants of `folio.md` over generated worlds and records (Hypothesis). |
 | `tests/unit/folio/test_folio_world_harness.py` | The harness itself: determinism, the seal, the truth, the facts cache. |
-| `tests/unit/folio/test_lesson_worth.py` | The rules of a lesson's scope, use count and worth one at a time, with what no world shows: a prompt that never reached the agent, a worse record within chance, too few runs (#2350). |
+| `tests/unit/folio/test_lesson_worth.py` | The rules of a lesson's scope, use count and worth one at a time, with what no world shows: a prompt that never reached the agent, the idea step, a worse record within chance, too few runs (#2350). |
 | `scripts/ci/folio_mutation_check.py` | The mutation check, the `folio-mutants` gate. |
 
 ```bash

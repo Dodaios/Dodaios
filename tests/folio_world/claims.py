@@ -34,8 +34,6 @@ LOT_TOLERANCE: Final[float] = 0.07
 LOT_MIN_STARTS: Final[int] = 200
 #: The words every lesson a missed goal leaves begins with (``goals.lesson``).
 MISSED_LESSON: Final[str] = "Folio missed its own goal"
-#: The causes of a missed goal that leave no lesson ("What Folio keeps", lessons).
-UNTAUGHT: Final[frozenset[str]] = frozenset({"chance", "surroundings"})
 
 
 def chosen(trace: Trace) -> list[Start]:
@@ -189,8 +187,7 @@ def predictions_from_the_past(trace: Trace) -> list[str]:
 
 def goals_judged_by_the_rule(trace: Trace) -> list[str]:
     """Every goal that ended on its numbers ended as the doc's table says, and only a
-    missed goal left a lesson: every one, unless its cause was chance or the surroundings
-    (#2348), which teach nothing about the work (#2350)."""
+    missed goal left a lesson."""
     broken: list[str] = []
     for project in trace.keys.values():
         runs, proposals = facts(trace, project)
@@ -200,7 +197,7 @@ def goals_judged_by_the_rule(trace: Trace) -> list[str]:
             if goal.state not in ("met", "met_at_a_cost", "missed"):
                 continue
             judged += 1
-            missed += goal.state == "missed" and adapters.cause_of(goal) not in UNTAUGHT
+            missed += goal.state == "missed"
             verdict = oracles.judge(goal, runs, proposals)
             if verdict is None or verdict.state != goal.state:
                 broken.append(f"goal {goal.id} ended {goal.state}, the rule says {verdict}")

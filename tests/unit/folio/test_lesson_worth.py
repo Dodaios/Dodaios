@@ -14,9 +14,10 @@ from typing import Any
 
 import pytest
 
+from dodaios.folio import investigate as inv
 from dodaios.folio import lesson_worth
 from dodaios.folio.lesson_worth import MIN_RUNS, Worth
-from dodaios.folio.store import FolioStore, Goal, Lesson, Proposal, Run
+from dodaios.folio.store import FolioStore, Lesson, Proposal, Run
 from dodaios.learning_book import loops
 from tests.unit.self_build.code_sandbox import sandbox
 
@@ -205,6 +206,31 @@ async def test_no_use_is_counted_when_the_prompt_never_reached_the_agent(
     assert _uses(world, key, lesson) == 0
 
 
+async def test_the_idea_step_is_never_given_an_archived_lesson(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key, archived = await _one_run(world, tmp_path)
+    world.store.add_lesson(key, "Add a mul function: write the tests last", cell="scout/feature/1")
+    assert world.store.archive_lesson(archived.id, Worth(1, 9, 6, 9).to_json(), 77)
+    engine = world.folio._research  # noqa: SLF001 - the idea step Folio itself runs
+    asked: dict[str, Any] = {}
+
+    async def model(instruction: str, data: Any) -> dict[str, Any]:
+        asked[instruction] = data
+        return {}  # no question: the step ends without a model or the network
+
+    monkeypatch.setattr(engine, "ask", model)
+    project = world.store.project(key)
+    assert project is not None
+    await engine.discover(project, "rev", [], [])
+
+    # What the model is asked to find a question from: the active lesson, not the archived one.
+    context = asked[inv.QUESTION]["context"]
+    assert "write the tests last" in context
+    assert archived.text not in context
+    assert _uses(world, key, archived) == 0, "the idea step counts no use"
+
+
 # ------------------------------------------------------------------ worth
 
 
@@ -370,29 +396,6 @@ def test_the_learning_book_reads_an_archived_lesson_as_archived() -> None:
     read = loops.folio({"lessons": rows})
     states = {entry["what"]: entry["state"] for entry in read.entries}
     assert states == {"kept": "in_effect", "gone": "archived"}
-
-
-# ------------------------------------------------------------------ never written
-
-
-@pytest.mark.parametrize(
-    ("cause", "teaches"),
-    [("chance", False), ("surroundings", False), ("execution", True), ("", True)],
-)
-def test_a_goal_missed_by_chance_or_surroundings_teaches_nothing(cause: str, teaches: bool) -> None:
-    goal = Goal(
-        id="g",
-        project="p",
-        kind="level",
-        subject="1",
-        metric="clean_runs",
-        target=3,
-        span=5,
-        unit="runs",
-        state="missed",
-        reason={"code": "target_missed", **({"cause": cause} if cause else {})},
-    )
-    assert lesson_worth.teaches(goal) is teaches
 
 
 # ------------------------------------------------------------------ a file from before
