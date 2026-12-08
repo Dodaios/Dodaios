@@ -110,6 +110,18 @@
       "check": "To run after a change under {trigger}.",
       "check_any": "To run after every change in the project."
     },
+    "proof": {
+      "better": "better than without it, measured on {n} tasks",
+      "worse": "worse than without it, measured on {n} tasks",
+      "unclear": "no clear difference, measured on {n} tasks",
+      "as_good": "as good for less, measured on {n} tasks",
+      "pass": "{passed} of {n} requests passed, against {without} of {m} without it",
+      "pass_alone": "{passed} of {n} requests passed",
+      "cost": "less cost per request, measured on {n} requests against {m} without it",
+      "p": "fewer fixes per request, measured on {n} requests against {m} without it",
+      "requests": "measured on {n} requests against {m} without it",
+      "none": "not measured"
+    },
     "seen": {
       "not_measured": "Not measured.",
       "uses_none": "Not used yet.",
