@@ -4,13 +4,19 @@ Some subscription-backed coding CLIs offer a native headless cloud execution
 mode included with the user's account:
 
 * ``claude-cli``: ``claude --cloud "<prompt>"`` creates a cloud session on
-  ``claude.ai/code`` and ``claude -p --output-format json --cloud <session_id>``
-  sends follow-up messages into the same cloud session.
-* ``codex-cli``: the first message creates a task in the repository's cloud
-  environment. Follow-ups use WHAM with the saved task and assistant turn IDs.
-  The CLI can create, inspect and apply tasks, but has no follow-up command.
+  ``claude.ai/code`` (interactive startup prompts bridged from PTY) and
+  ``claude -p --output-format json --cloud <session_id>`` sends follow-ups.
+  Mid-session tool approvals, questions, dialogs, elicitations and permission
+  mode updates flow over ``/v1/code/sessions/{cse_id}/events``.
+* ``codex-cli``: confirms environment provisioning or disambiguation before
+  starting, attempts OpenAI's experimental durable Cloud App-Server WebSocket
+  (with live approvals, user-input prompts, elicitations and permission policy)
+  and falls back automatically to WHAM when pre-admission is unavailable.
 * ``devin-cli``: ``devin --cloud -p "<prompt>"`` starts a Devin Cloud session
   and ``devin --cloud -r <session_id> -p "<prompt>"`` sends follow-ups.
+  Genuine CLI limit: print mode exposes no live approval stream or cloud
+  permission-mode switch (``supports_approvals=False``,
+  ``supports_permission_mode=False``).
 
 Genuine CLI limits documented here (these runners report ``None``):
 
@@ -65,9 +71,9 @@ _REPO_PATTERN: Final[re.Pattern[str]] = re.compile(
 _DISCOVERY_TIMEOUT_S: Final[float] = 12.0
 
 _WHAM_BASE: Final[str] = "https://chatgpt.com/backend-api/wham"
+_CAAS_V2_ENVS_BASE: Final[str] = "https://codex-cloud-backend.chatgpt.com/v2/environment-configs"
 _CAAS_ENVS_URL: Final[str] = (
-    "https://chatgpt.com/api/codex-cloud/v1/environment-configs"
-    "?scope=user&limit=100&omitDraft=true"
+    "https://chatgpt.com/api/codex-cloud/v1/environment-configs?scope=user&limit=100&omitDraft=true"
 )
 
 CloudMode = Literal["stream", "session", "task"]
@@ -86,6 +92,9 @@ class CloudCapability:
     supports_diff: bool = False
     supports_model: bool = True
     supports_effort: bool = True
+    supports_live_reattach: bool = False
+    supports_approvals: bool = False
+    supports_permission_mode: bool = False
     #: A cloud session can come to this computer with its conversation: the
     #: CLI's teleport checks out the session's branch here and resumes it
     #: (``dodaios.agent_chat.thread_moves``).
@@ -103,6 +112,7 @@ class CodexEnvResolution:
     label: str = ""
     environments: tuple[dict[str, str], ...] = ()
     caas_only: bool = False
+    caas_environments: tuple[dict[str, str], ...] = ()
 
 
 #: Shared capability table across every coding-agent runner. Runners absent
@@ -118,6 +128,9 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         supports_diff=False,
         supports_model=True,
         supports_effort=True,
+        supports_live_reattach=True,
+        supports_approvals=True,
+        supports_permission_mode=True,
         continues_locally=True,
     ),
     # Neither ``codex cloud exec`` nor the WHAM ``/backend-api/wham/tasks`` API
@@ -133,7 +146,12 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         supports_diff=True,
         supports_model=False,
         supports_effort=False,
+        supports_live_reattach=True,
+        supports_approvals=True,
+        supports_permission_mode=True,
     ),
+    # ``devin --cloud -p`` returns a session URL immediately and offers no
+    # headless event-stream endpoint for live progress or post-restart reattach.
     "devin-cli": CloudCapability(
         label="Devin Cloud",
         mode="session",
@@ -144,6 +162,9 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         supports_diff=False,
         supports_model=True,
         supports_effort=False,
+        supports_live_reattach=False,
+        supports_approvals=False,
+        supports_permission_mode=False,
     ),
 }
 
@@ -250,10 +271,7 @@ def _parse_codex_environments(payload: Any) -> list[dict[str, str]]:
         if not isinstance(task, dict):
             continue
         env_id = str(
-            task.get("environment_id")
-            or task.get("env_id")
-            or task.get("env")
-            or ""
+            task.get("environment_id") or task.get("env_id") or task.get("env") or ""
         ).strip()
         if not env_id or env_id in seen:
             continue
@@ -302,6 +320,8 @@ def _chatgpt_get_json(url: str, access_token: str, account_id: str) -> Any | Non
     }
     if account_id:
         headers["ChatGPT-Account-Id"] = account_id
+    if url.startswith("https://codex-cloud-backend.chatgpt.com/"):
+        headers["x-openai-product-sku"] = "codex"
     req = urllib.request.Request(url, headers=headers, method="GET")  # noqa: S310 — hardcoded https://chatgpt.com URL
     try:
         with urllib.request.urlopen(req, timeout=_DISCOVERY_TIMEOUT_S) as resp:  # noqa: S310
@@ -507,15 +527,71 @@ def _codex_cloud_environments(cwd: Path | None) -> list[dict[str, str]]:
     return _parse_codex_environments(payload)
 
 
+def _parse_caas_environments(payload: Any, *, scope: str = "") -> list[dict[str, str]]:
+    """Normalize Codex Cloud CaaS ``/environment-configs`` responses."""
+    rows: list[Any]
+    if isinstance(payload, list):
+        rows = payload
+    elif isinstance(payload, dict):
+        inner = payload.get("data") or payload.get("items") or payload.get("environments") or []
+        rows = inner if isinstance(inner, list) else []
+    else:
+        return []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        status = str(row.get("status") or "").strip().lower()
+        if status in ("draft", "deleted", "failed", "archived"):
+            continue
+        env_id = str(row.get("id") or row.get("environment_id") or "").strip()
+        if not env_id or env_id in seen:
+            continue
+        seen.add(env_id)
+        label = str(row.get("name") or row.get("label") or env_id).strip()
+        hints = _extract_repo_hints(row)
+        detail = (
+            ", ".join(hints) if hints else ("workspace" if scope == "workspace" else "Codex Cloud")
+        )
+        out.append({"id": env_id, "label": label, "detail": detail, "provider": "caas"})
+    return out
+
+
+def _fetch_caas_environments(access: str, account_id: str) -> list[dict[str, str]]:
+    """Fetch saved Codex Cloud CaaS environments (v2 user+workspace, v1 fallback)."""
+    if not access:
+        return []
+    seen: set[str] = set()
+    out: list[dict[str, str]] = []
+
+    def _extend(entries: list[dict[str, str]]) -> None:
+        for entry in entries:
+            eid = entry["id"]
+            if eid not in seen:
+                seen.add(eid)
+                out.append(entry)
+
+    user_v2 = _chatgpt_get_json(
+        f"{_CAAS_V2_ENVS_BASE}?scope=user&limit=100&omitDraft=true", access, account_id
+    )
+    if user_v2 is not None:
+        _extend(_parse_caas_environments(user_v2, scope="user"))
+        ws_v2 = _chatgpt_get_json(
+            f"{_CAAS_V2_ENVS_BASE}?scope=workspace&limit=100&omitDraft=true",
+            access,
+            account_id,
+        )
+        if ws_v2 is not None:
+            _extend(_parse_caas_environments(ws_v2, scope="workspace"))
+    if not out:
+        _extend(_parse_caas_environments(_chatgpt_get_json(_CAAS_ENVS_URL, access, account_id)))
+    return out
+
+
 def _has_caas_environments(access: str, account_id: str) -> bool:
     """Return True when the newer Codex Cloud CaaS endpoint reports environments."""
-    if not access:
-        return False
-    caas_payload = _chatgpt_get_json(_CAAS_ENVS_URL, access, account_id)
-    if isinstance(caas_payload, dict):
-        items = caas_payload.get("items") or caas_payload.get("data") or []
-        return isinstance(items, list) and len(items) > 0
-    return isinstance(caas_payload, list) and len(caas_payload) > 0
+    return bool(_fetch_caas_environments(access, account_id))
 
 
 def _pick_pinned_first(envs: list[dict[str, str]]) -> dict[str, str]:
@@ -537,10 +613,14 @@ def resolve_codex_environment(
     access, account_id = _codex_auth_tokens(env)
 
     by_repo_envs, all_envs = _fetch_wham_catalogs(clean_repo, access, account_id)
+    caas_envs = tuple(_fetch_caas_environments(access, account_id))
     if by_repo_envs:
         picked = _pick_pinned_first(by_repo_envs)
         return CodexEnvResolution(
-            env_id=picked["id"], label=picked["label"], environments=tuple(by_repo_envs)
+            env_id=picked["id"],
+            label=picked["label"],
+            environments=tuple(by_repo_envs),
+            caas_environments=caas_envs,
         )
 
     if not all_envs:
@@ -548,7 +628,12 @@ def resolve_codex_environment(
 
     matched_res = _match_existing_wham(all_envs, clean_repo)
     if matched_res is not None:
-        return matched_res
+        return CodexEnvResolution(
+            env_id=matched_res.env_id,
+            label=matched_res.label,
+            environments=matched_res.environments,
+            caas_environments=caas_envs,
+        )
 
     if auto_provision and clean_repo and access:
         created = provision_codex_wham_environment(clean_repo, access, account_id)
@@ -557,11 +642,12 @@ def resolve_codex_environment(
                 env_id=created["id"],
                 label=created["label"],
                 environments=(created, *all_envs),
+                caas_environments=caas_envs,
             )
 
     if all_envs:
-        return CodexEnvResolution(environments=tuple(all_envs))
-    return CodexEnvResolution(caas_only=_has_caas_environments(access, account_id))
+        return CodexEnvResolution(environments=tuple(all_envs), caas_environments=caas_envs)
+    return CodexEnvResolution(caas_only=bool(caas_envs), caas_environments=caas_envs)
 
 
 def _fetch_wham_catalogs(
@@ -618,7 +704,10 @@ def list_cloud_environments(
     envs: list[dict[str, str]] = []
     if runner == "codex-cli":
         res = resolve_codex_environment(repo=repo, cwd=cwd)
-        envs = list(res.environments)
+        seen_ids = {e["id"] for e in res.environments}
+        envs = list(res.environments) + [
+            e for e in res.caas_environments if e["id"] not in seen_ids
+        ]
     return {
         "capability": cap.to_dict(),
         "environments": envs,

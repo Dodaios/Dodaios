@@ -15,6 +15,9 @@ export interface CloudCapability {
   supports_diff: boolean;
   supports_model?: boolean;
   supports_effort?: boolean;
+  supports_live_reattach?: boolean;
+  supports_approvals?: boolean;
+  supports_permission_mode?: boolean;
   /** A cloud session can come to this computer with its branch and conversation (teleport). */
   continues_locally?: boolean;
 }
@@ -54,6 +57,12 @@ export interface CloudApplyResponse {
   output: string;
   command: string;
   url: string;
+}
+
+export interface CloudSyncResponse {
+  ok: boolean;
+  syncing: boolean;
+  running: boolean;
 }
 
 export const CLOUD_TARGET = "cloud";
@@ -122,5 +131,12 @@ export async function applySessionCloudResult(sessionId: string): Promise<CloudA
   return readJson(
     await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/cloud/apply`, { method: "POST" }),
     "cloud-apply-failed",
+  );
+}
+
+export async function syncSessionCloud(sessionId: string): Promise<CloudSyncResponse> {
+  return readJson(
+    await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/cloud/sync`, { method: "POST" }),
+    "cloud-sync-failed",
   );
 }

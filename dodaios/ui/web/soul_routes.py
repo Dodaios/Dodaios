@@ -400,23 +400,29 @@ def _seat(record: dict[str, Any]) -> dict[str, str]:
     return {name: str(record.get(name, "") or "") for name in _SEAT_FIELDS}
 
 
-def _ledger_lines(folder: Path | None) -> list[dict[str, Any]]:
-    """The ledger's tail as records, newest first."""
+def _ledger_lines(
+    folder: Path | None, *, tail_bytes: int = _LEDGER_TAIL_BYTES, earlier: bool = False
+) -> list[dict[str, Any]]:
+    """The ledger's tail as records, newest first.
+
+    ``tail_bytes`` is how much of the file's end is read; ``earlier`` reads the
+    file the ledger last rotated into (``notebook.Notebook`` keeps one, ``.1``).
+    """
     from dodaios.memory.learning.notebook import LEDGER_NAME
 
     if folder is None:
         return []
-    ledger = folder / LEDGER_NAME
+    ledger = folder / (f"{LEDGER_NAME}.1" if earlier else LEDGER_NAME)
     try:
         with ledger.open("rb") as handle:
             handle.seek(0, 2)
             size = handle.tell()
-            handle.seek(max(0, size - _LEDGER_TAIL_BYTES))
+            handle.seek(max(0, size - tail_bytes))
             tail = handle.read().decode("utf-8", errors="replace")
     except OSError:  # no ledger yet means no history
         return []
     lines = tail.splitlines()
-    if size > _LEDGER_TAIL_BYTES and lines:
+    if size > tail_bytes and lines:
         lines = lines[1:]  # the first line of a mid-file tail is cut off
     records: list[dict[str, Any]] = []
     for line in reversed(lines):
@@ -443,8 +449,10 @@ def _last_review(records: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
-def _activity(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The most recent changes the ledger holds, newest first."""
+def _activity(
+    records: list[dict[str, Any]], *, limit: int = _ACTIVITY_LIMIT
+) -> list[dict[str, Any]]:
+    """The most recent changes the ledger holds, newest first: at most ``limit``."""
     out: list[dict[str, Any]] = []
     for record in records:
         operation = str(record.get("operation", ""))
@@ -465,7 +473,7 @@ def _activity(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 **_seat(record),
             }
         )
-        if len(out) >= _ACTIVITY_LIMIT:
+        if len(out) >= limit:
             break
     return out
 

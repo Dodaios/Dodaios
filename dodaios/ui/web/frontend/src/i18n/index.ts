@@ -141,6 +141,7 @@ export type LocaleChunk =
   | "memory"
   | "self_build"
   | "self_improvement"
+  | "learning_book"
   | "folio"
   | "factory"
   | "trust"
@@ -303,6 +304,14 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     es: () => import("./locales/self_improvement/es.json"),
     zh: () => import("./locales/self_improvement/zh.json"),
     pt: () => import("./locales/self_improvement/pt.json"),
+  },
+  // The learning book: one page over the four learning loops, opened from its nav row.
+  learning_book: {
+    en: () => import("./locales/learning_book/en.json"),
+    de: () => import("./locales/learning_book/de.json"),
+    es: () => import("./locales/learning_book/es.json"),
+    zh: () => import("./locales/learning_book/zh.json"),
+    pt: () => import("./locales/learning_book/pt.json"),
   },
   // Folio: the proposals, runs and reviews of the build loop, opened from its rail icon.
   folio: {

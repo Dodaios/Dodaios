@@ -247,6 +247,95 @@ async def test_the_persons_edits_survive_a_new_draft(
     assert again["stamp"] > edited["stamp"]
 
 
+async def test_every_line_carries_the_time_it_got_its_words(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page lists the newest line first: a line's time is when it got its present words."""
+    project = await looked_after(world, repo(tmp_path))
+    path = world.store.path
+    model(monkeypatch, GOOD)
+    page = await charter.draft_now(world.folio, project.key)
+    drafted = page["changed_ms"]
+    assert drafted == page["stamp"] > 0
+    every = [row for s in charter.SECTIONS for row in page["sections"][s]]
+    assert every and {row["at_ms"] for row in every} == {drafted}
+
+    servers, systems = page["sections"]["limits"]
+    lines = {s: list(page["sections"][s]) for s in charter.SECTIONS}
+    lines["limits"] = [
+        {"id": servers["id"], "text": "Nothing may need a server we run."},  # reworded
+        {"id": systems["id"], "text": systems["text"]},  # untouched
+        {"id": "", "text": "No telemetry."},  # their own
+    ]
+    edited = charter.page(charter.edit(path, project.key, lines, page["stamp"]))
+    edit_ms = edited["changed_ms"]
+    assert edit_ms > drafted
+    assert [(r["text"], r["at_ms"]) for r in edited["sections"]["limits"]] == [
+        ("Nothing may need a server we run.", edit_ms),
+        (systems["text"], drafted),
+        ("No telemetry.", edit_ms),
+    ]
+
+    confirmed = charter.page(charter.confirm(path, project.key, edited["stamp"]))
+    assert confirmed["changed_ms"] == 0, "nothing waits once it is confirmed"
+    assert [r["at_ms"] for r in confirmed["sections"]["limits"]] == [edit_ms, drafted, edit_ms]
+
+    # A line stored before lines had a time reads as one without a time.
+    legacy = {"id": "x", "text": "Old line.", "by": "folio", "file": "README.md", "quote": "q"}
+    assert charter._line(legacy)["at_ms"] == 0
+    assert charter._line({**legacy, "at_ms": True})["at_ms"] == 0
+    assert charter._line({**legacy, "at_ms": "12"})["at_ms"] == 0
+
+
+async def test_a_line_reworded_back_to_its_confirmed_words_leaves_nothing_waiting(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether a change waits is decided by the words alone, not by a line's time or author.
+
+    A reworded line gets a new time and becomes the person's, so rewording it back to
+    the confirmed words still carries both. It changes nothing in force all the same.
+    """
+    project = await looked_after(world, repo(tmp_path))
+    path = world.store.path
+    model(monkeypatch, GOOD)
+    page = await charter.draft_now(world.folio, project.key)
+    confirmed = charter.page(charter.confirm(path, project.key, page["stamp"]))
+    force = charter.in_force(path, project.key)
+    servers = confirmed["sections"]["limits"][0]
+
+    def with_limit(read: dict[str, Any], text: str) -> dict[str, list[dict[str, Any]]]:
+        lines = {
+            s: [{"id": r["id"], "text": r["text"]} for r in read["sections"][s]]
+            for s in charter.SECTIONS
+        }
+        lines["limits"][0]["text"] = text
+        return lines
+
+    reworded = charter.page(
+        charter.edit(
+            path,
+            project.key,
+            with_limit(confirmed, "Nothing may need a server we run."),
+            confirmed["stamp"],
+        )
+    )
+    assert reworded["state"] == "amendment"
+    line = reworded["sections"]["limits"][0]
+    assert (line["by"], line["change"]) == ("person", "changed")
+    assert line["at_ms"] == reworded["changed_ms"] > servers["at_ms"]
+
+    back = charter.page(
+        charter.edit(path, project.key, with_limit(reworded, servers["text"]), reworded["stamp"])
+    )
+    assert back["state"] == "confirmed", "the words in force are back: nothing waits"
+    assert back["changed_ms"] == 0
+    assert charter.in_force(path, project.key) == force
+    assert back["sections"] == confirmed["sections"], (
+        "the confirmed lines keep their author and time"
+    )
+    assert back["confirmed_ms"] == confirmed["confirmed_ms"]
+
+
 async def test_a_changed_revision_proposes_an_amendment_and_rewrites_nothing(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

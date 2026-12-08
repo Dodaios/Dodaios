@@ -16,7 +16,8 @@ Folio drafts them; the person confirms them (docs/folio.md, "The charter").
   answers ``None`` for everything short of a confirmation.
 * **The person's lines.** They can edit every line, remove one and add their
   own; their lines need no quote. A later draft keeps what they wrote and does
-  not bring back what they removed.
+  not bring back what they removed. Every line carries the time it got its
+  present words (``at_ms``), so the page can show the newest first.
 * **A changed revision** never rewrites a confirmed charter. When the files the
   charter was read from changed, Folio may draft an amendment: confirmed lines
   whose passage is still in its file stay as they are, the others are proposed
@@ -116,7 +117,8 @@ _COLS: Final[str] = (
     " missing, drafted, dropped, removed, tried_ms"
 )
 
-Lines = dict[str, list[dict[str, str]]]
+#: One line: ``{id, text, by, file, quote, at_ms}``; ``at_ms`` is when it got its present words.
+Lines = dict[str, list[dict[str, Any]]]
 
 
 class Refused(BuildError):
@@ -209,13 +211,16 @@ def _lines(raw: str) -> Lines | None:
     return out
 
 
-def _line(row: dict[str, Any]) -> dict[str, str]:
+def _line(row: dict[str, Any]) -> dict[str, Any]:
+    at = row.get("at_ms")
     return {
         "id": str(row.get("id") or new_id()),
         "text": str(row.get("text") or ""),
         "by": "person" if row.get("by") == "person" else "folio",
         "file": str(row.get("file") or ""),
         "quote": str(row.get("quote") or ""),
+        # A line stored before lines had a time reads as 0: the page shows no time for it.
+        "at_ms": at if isinstance(at, int) and not isinstance(at, bool) and at > 0 else 0,
     }
 
 
@@ -386,12 +391,19 @@ def grounded(raw: dict[str, Any], files: list[dict[str, str]]) -> tuple[Lines, i
                 dropped += 1
                 continue
             kept[section].append(
-                {"id": new_id(), "text": text, "by": "folio", "file": path, "quote": quote}
+                {
+                    "id": new_id(),
+                    "text": text,
+                    "by": "folio",
+                    "file": path,
+                    "quote": quote,
+                    "at_ms": 0,  # set to the draft's time when it is stored
+                }
             )
     return kept, drafted, dropped
 
 
-def _passage(row: dict[str, str]) -> tuple[str, str] | None:
+def _passage(row: dict[str, Any]) -> tuple[str, str] | None:
     return (row["file"], _norm(row["quote"])) if row.get("file") and row.get("quote") else None
 
 
@@ -482,8 +494,11 @@ async def draft(
     def store() -> Charter:
         with _db(path) as conn:
             charter = _read(conn, project.key)
-            merged = merge(charter, fresh, found.files)
             stamp = max(now_ms(), charter.stamp + 1)
+            for rows in fresh.values():
+                for row in rows:
+                    row["at_ms"] = stamp
+            merged = merge(charter, fresh, found.files)
             # A confirmed charter the files ask no change of stays as it is: nothing waits.
             if charter.confirmed is not None and _same(merged, charter.confirmed):
                 charter.draft, charter.draft_ms, charter.draft_rev = None, 0, ""
@@ -561,6 +576,8 @@ def edit(path: Path, project: str, lines: dict[str, list[dict[str, Any]]], seen:
         charter = _current(conn, project, seen)
         base = charter.working
         out = empty()
+        # When this version was made: the time of every line the person wrote or reworded in it.
+        when = max(now_ms(), charter.stamp + 1)
         for section in SECTIONS:
             before = {row["id"]: row for row in base[section]}
             kept: set[str] = set()
@@ -572,12 +589,20 @@ def edit(path: Path, project: str, lines: dict[str, list[dict[str, Any]]], seen:
                 if old is not None and old["id"] not in kept:
                     kept.add(old["id"])
                     theirs = old["by"] == "person" or text != old["text"]
+                    at = when if text != old["text"] else old["at_ms"]
                     out[section].append(
-                        {**old, "text": text, "by": "person" if theirs else "folio"}
+                        {**old, "text": text, "by": "person" if theirs else "folio", "at_ms": at}
                     )
                 else:
                     out[section].append(
-                        {"id": new_id(), "text": text, "by": "person", "file": "", "quote": ""}
+                        {
+                            "id": new_id(),
+                            "text": text,
+                            "by": "person",
+                            "file": "",
+                            "quote": "",
+                            "at_ms": when,
+                        }
                     )
             charter.removed += [
                 {
@@ -592,7 +617,7 @@ def edit(path: Path, project: str, lines: dict[str, list[dict[str, Any]]], seen:
         if _same(out, charter.confirmed):
             charter.draft, charter.draft_ms, charter.draft_rev = None, 0, ""
         else:
-            charter.draft, charter.draft_ms = out, max(now_ms(), charter.stamp + 1)
+            charter.draft, charter.draft_ms = out, when
         _write(conn, charter)
         return charter
 
@@ -634,13 +659,13 @@ def page(charter: Charter) -> dict[str, Any]:
         else ("confirmed" if confirmed is not None else "none")
     )
     working = charter.working
-    sections: dict[str, list[dict[str, str]]] = {}
-    removed: dict[str, list[dict[str, str]]] = {}
+    sections: dict[str, list[dict[str, Any]]] = {}
+    removed: dict[str, list[dict[str, Any]]] = {}
     for section in SECTIONS:
         before = {row["id"]: row for row in (confirmed or empty())[section]}
         ids = {row["id"] for row in working[section]}
 
-        def change(row: dict[str, str], before: dict[str, dict[str, str]] = before) -> str:
+        def change(row: dict[str, Any], before: dict[str, dict[str, Any]] = before) -> str:
             if state != "amendment":
                 return ""
             if row["id"] not in before:
@@ -659,6 +684,8 @@ def page(charter: Charter) -> dict[str, Any]:
         "revision": charter.draft_rev if draft_ is not None else charter.confirmed_rev,
         "confirmed_ms": charter.confirmed_ms,
         "drafted_ms": charter.tried_ms,
+        # When what waits for the person was made: a draft, their edits or an amendment.
+        "changed_ms": charter.draft_ms if draft_ is not None else 0,
         "sections": sections,
         "removed": removed,
         "missing": list(charter.missing),

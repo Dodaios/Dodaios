@@ -4,21 +4,20 @@
  * project, looks after it until the work is done, and ends with a pull request
  * or a merge. The person is not a programmer; they decide by reading this page.
  *
- * It reads like an inbox. On the first visit the page asks which projects to
- * look after. After that it holds one tab per project that is switched on, a
- * line with the project's mode and level, and below it a list and a reading
- * pane: the list on the left names every piece of work in one line each,
- * grouped by what the person does with it (needs you, up next, in work,
- * history, learned: the goals it set itself, what it knows about its own work,
- * its checks and lessons); the pane on the right shows the one that is picked, at
- * reading size, with its decision right under the title. In a narrow view the
- * list fills the view and the pane opens over it with a way back.
+ * It reads like a plain list. On the first visit the page asks which projects
+ * to look after. After that it holds one tab per project that is switched on,
+ * a line with the project's mode and level, and below it one calm column: a
+ * field for an idea, a row of small buttons to pick a kind of work, and the
+ * sections of the list (needs you, pull requests in work, ideas, history,
+ * learned), every piece of work one row. A click on a row opens that row's own
+ * detail over the list, with a way back, and its decision (approve, stop, ...)
+ * and the link to the thread right under the title.
  *
  * Data: `GET /api/folio`. Live through `FolioChanged` (hooks/useWebSocket.ts)
  * and a 30-second read while the page is on screen. It never interrupts: an
  * action answers beside its own control, never in a toast.
  */
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowLeft, Pause, Play } from "lucide-react";
 import { fill, useLocaleChunk, useT } from "@/i18n";
 import { FolioIcon } from "@/components/icons/sectionIcons";
@@ -28,20 +27,18 @@ import { useFolio, useFolioActions, type FolioActions } from "@/hooks/useFolio";
 import { FolioApiError, folioApi, type FolioOverview, type FolioProject } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
-import { InboxList, type Learned } from "./folio/Inbox";
+import { IdeaField, InboxList, KindPills } from "./folio/Inbox";
 import { CharterPage } from "./folio/Charter";
+import { CellDetail } from "./folio/CellRecord";
 import { ResearchDetail } from "./folio/Research";
-import { GoalsDetail, KnowledgeDetail } from "./folio/Learning";
+import { GoalDetail, SourceDetail } from "./folio/Learning";
 import { ProjectChoice, ReadingProjects } from "./folio/ProjectChoice";
 import { Blocked, ProjectHead } from "./folio/ProjectHead";
-import { OwnIdea, ProposalDetail } from "./folio/Proposals";
-import { LearnedDetail, PastDetail } from "./folio/Records";
+import { ProposalDetail } from "./folio/Proposals";
+import { CheckDetail, LessonDetail, PastDetail } from "./folio/Records";
 import { ReviewDetail, WorkDetail } from "./folio/Runs";
-import { Count, ErrorLine, TextLink } from "./folio/parts";
-import { inbox, projectPage, waitingFor, type InboxItem } from "./folio/words";
-
-/** Below this width the list and the pane take turns instead of standing side by side. */
-const SPLIT_MIN = 860;
+import { COLUMN, Count, ErrorLine, TextLink } from "./folio/parts";
+import { inbox, projectKinds, projectPage, waitingFor, type InboxItem } from "./folio/words";
 
 export function FolioView() {
   const ready = useLocaleChunk("folio");
@@ -124,8 +121,8 @@ function Masthead({
         {!bare && (
           <p
             className={cn(
-              "inline-flex items-center gap-2 rounded-full px-3 py-1 text-body font-medium",
-              data.paused ? "bg-warning/[0.12] text-warning" : "bg-success/[0.12] text-success",
+              "inline-flex items-center gap-2 text-body",
+              data.paused ? "text-foreground" : "text-muted-foreground",
             )}
             title={detail}
             data-testid="folio-status"
@@ -229,7 +226,6 @@ function Projects({
                 {waiting > 0 && (
                   <Count
                     n={waiting}
-                    strong
                     data-testid="folio-tab-waiting"
                     title={fill(t("folio.spine.waiting"), { n: waiting })}
                     aria-label={fill(t("folio.spine.waiting"), { n: waiting })}
@@ -260,105 +256,60 @@ function Projects({
   );
 }
 
-/** The width of an element, followed as it changes; 0 until it is measured (and in tests). */
-function useWidth() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, width] as const;
-}
-
 function ProjectPage({ data, project, actions }: { data: FolioOverview; project: FolioProject; actions: FolioActions }) {
   const t = useT();
   const locale = useRunLocale();
   const page = projectPage(data, project);
-  const list = inbox(page);
-  const learned: Learned = {
-    checks: data.checks.filter((check) => check.project === project.key),
-    lessons: data.lessons.filter((lesson) => lesson.project === project.key),
-    goals: page.goals,
-    record: page.record,
+  // The kind of work the list is cut down to; "" shows all of it.
+  const [kind, setKind] = useState("");
+  const kinds = projectKinds(page);
+  const list = inbox(page, kinds.includes(kind) ? kind : "");
+  // The row whose detail is open over the list, and the row the person last came back from.
+  const [opened, setOpened] = useState<string | null>(null);
+  const [left, setLeft] = useState<string | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  // A detail whose row left the list (approved, merged, discarded) gives way to the list.
+  const current = opened ? (inbox(page).all.find((item) => item.key === opened) ?? null) : null;
+
+  const show = (key: string | null) => {
+    setLeft(key === null ? opened : null);
+    setOpened(key);
+    scroller.current?.scrollTo?.({ top: 0 });
   };
-  const [ref, width] = useWidth();
-  // An unmeasured view counts as wide, so the first entry is open from the start.
-  const narrow = width > 0 && width < SPLIT_MIN;
-  const [selected, setSelected] = useState<string | null>(null);
-  // In a narrow view the pane only opens when the person picks something.
-  const [open, setOpen] = useState(false);
-  const paneRef = useRef<HTMLDivElement>(null);
-
-  // A picked entry that left the list (approved, merged, discarded) gives way to the first one.
-  const current: InboxItem | "idea" | null =
-    selected === "idea" ? "idea" : (list.all.find((item) => item.key === selected) ?? list.all[0] ?? null);
-  const currentKey = current === "idea" ? "idea" : (current?.key ?? null);
-
-  const pick = (key: string) => {
-    setSelected(key);
-    setOpen(true);
-    paneRef.current?.scrollTo?.({ top: 0 });
+  /** A settled run by its id (one of a kind of work's last runs): its entry of the history, over the list. */
+  const openRun = (id: string) => {
+    if (page.settled.some((known) => known.id === id)) show(`past:run:${id}`);
   };
-
-  const showList = !narrow || !open;
-  const showPane = !narrow || open;
+  /**
+   * What a click on a row does: its own detail opens over the list, whatever
+   * the row is. A run's detail holds the link to its coding thread (and, in
+   * the desktop app, its pull request beside it); the row never leaves the page.
+   */
+  const open = (item: InboxItem) => show(item.key);
+  // The settled runs the page holds: a cell's last runs link to them.
+  const pastRuns = new Map(page.settled.map((run) => [run.id, page.titles.get(run.proposal) || run.branch]));
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" role="tabpanel" data-testid="folio-project" data-project={project.key}>
-      <div
-        ref={ref}
-        className={cn("grid min-h-0 flex-1", narrow ? "grid-cols-1" : "grid-cols-[minmax(300px,380px)_minmax(0,1fr)]")}
-        data-layout={narrow ? "narrow" : "split"}
-      >
-        {showList && (
-          <div className={cn("min-h-0 overflow-y-auto px-5", !narrow && "border-r border-border")}>
-            {data.research_wait && !data.paused && (
-              <p className="px-3 pt-3 text-meta text-muted-foreground">{t(`folio.research.${data.research_wait}`)}</p>
-            )}
-            <InboxList
-              list={list}
-              project={project}
-              selected={narrow ? null : currentKey}
-              onSelect={pick}
-              onIdea={() => pick("idea")}
-              actions={actions}
-              locale={locale}
-              titles={page.titles}
-              learned={learned}
-            />
+    <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto" role="tabpanel" data-testid="folio-project" data-project={project.key}>
+      {current ? (
+        <div data-testid="folio-pane">
+          <div className={cn(COLUMN, "pt-5")}>
+            <TextLink onClick={() => show(null)} data-testid="folio-back">
+              <ArrowLeft aria-hidden="true" />
+              {t("folio.inbox.back")}
+            </TextLink>
           </div>
-        )}
-        {showPane && (
-          <div ref={paneRef} className="min-h-0 overflow-y-auto" data-testid="folio-pane">
-            {narrow && (
-              <div className="px-8 pt-4">
-                <TextLink onClick={() => setOpen(false)} data-testid="folio-back">
-                  <ArrowLeft aria-hidden="true" />
-                  {t("folio.inbox.back")}
-                </TextLink>
-              </div>
-            )}
-            {current === "idea" ? (
-              <OwnIdea
-                project={project}
-                actions={actions}
-                onClose={() => {
-                  setSelected(null);
-                  setOpen(false);
-                }}
-              />
-            ) : current ? (
-              <Detail item={current} project={project} actions={actions} locale={locale} titles={page.titles} learned={learned} seat={data.status.seat} />
-            ) : (
-              <p className="px-8 py-6 text-reading text-muted-foreground">{t("folio.inbox.select")}</p>
-            )}
-          </div>
-        )}
-      </div>
+          <Detail item={current} project={project} actions={actions} locale={locale} titles={page.titles} seat={data.status.seat} pastRuns={pastRuns} onOpenRun={openRun} />
+        </div>
+      ) : (
+        <div className={cn(COLUMN, "flex flex-col gap-5 pb-12 pt-6 [container-type:inline-size]")}>
+          <IdeaField project={project} actions={actions} />
+          <KindPills kinds={kinds} kind={kinds.includes(kind) ? kind : ""} onKind={setKind} />
+          <InboxList list={list} page={page} kind={kinds.includes(kind) ? kind : ""} locale={locale} onOpen={open} focusKey={left} />
+          {/* Why research is not moving, when it is not: rare, so it stands after the list. */}
+          {data.research_wait && !data.paused && <p className="px-1 text-meta text-muted-foreground">{t(`folio.research.${data.research_wait}`)}</p>}
+        </div>
+      )}
     </div>
   );
 }
@@ -369,17 +320,20 @@ function Detail({
   actions,
   locale,
   titles,
-  learned,
   seat,
+  pastRuns,
+  onOpenRun,
 }: {
   item: InboxItem;
   project: FolioProject;
   actions: FolioActions;
   locale: string;
   titles: ReadonlyMap<string, string>;
-  learned: Learned;
   /** The coding agent Folio would start now, as the status names it. */
   seat: string;
+  /** The settled runs the list holds, by id, with the title of their work. */
+  pastRuns: ReadonlyMap<string, string>;
+  onOpenRun: (id: string) => void;
 }) {
   switch (item.type) {
     case "research":
@@ -392,12 +346,16 @@ function Detail({
       return <ProposalDetail key={item.key} proposal={item.proposal} project={project} actions={actions} locale={locale} agent={seat} />;
     case "past":
       return <PastDetail key={item.key} run={item.run} proposal={item.proposal} titles={titles} locale={locale} />;
-    case "goals":
-      return <GoalsDetail goals={learned.goals} locale={locale} />;
-    case "record":
-      return <KnowledgeDetail record={learned.record} locale={locale} />;
-    case "learned":
-      return <LearnedDetail checks={learned.checks} lessons={learned.lessons} locale={locale} />;
+    case "goal":
+      return <GoalDetail key={item.key} goal={item.goal} locale={locale} />;
+    case "cell":
+      return <CellDetail key={item.key} cell={item.cell} shared={item.shared} locale={locale} runs={pastRuns} onOpenRun={onOpenRun} />;
+    case "source":
+      return <SourceDetail key={item.key} source={item.source} locale={locale} />;
+    case "check":
+      return <CheckDetail key={item.key} check={item.check} />;
+    case "lesson":
+      return <LessonDetail key={item.key} lesson={item.lesson} locale={locale} />;
   }
 }
 
@@ -416,24 +374,17 @@ function Notice({ text, retry }: { text: string; retry?: { label: string; busy: 
   );
 }
 
-/** The page before its words arrive: quiet bars where the header, the list and the pane will be. */
+/** The page before its words arrive: quiet bars where the header, the field and the rows will be. */
 function PageSkeleton({ label }: { label?: string }) {
   const bar = "rounded-md bg-secondary motion-safe:animate-pulse";
   return (
     <div role="status" aria-label={label} className="flex flex-col gap-4 px-8 pt-6" data-testid="folio-skeleton">
       <span className={cn(bar, "h-7 w-40")} />
-      <span className={cn(bar, "h-4 w-[min(32rem,80%)]")} />
-      <div className="mt-6 grid grid-cols-[340px_1fr] gap-8">
-        <div className="flex flex-col gap-3">
-          {[0, 1, 2, 3, 4].map((row) => (
-            <span key={row} className={cn(bar, "h-10")} />
-          ))}
-        </div>
-        <div className="flex flex-col gap-3">
-          <span className={cn(bar, "h-7 w-2/3")} />
-          <span className={cn(bar, "h-24")} />
-          <span className={cn(bar, "h-24")} />
-        </div>
+      <div className={cn(COLUMN, "mt-6 flex flex-col gap-3")}>
+        <span className={cn(bar, "h-20")} />
+        {[0, 1, 2, 3].map((row) => (
+          <span key={row} className={cn(bar, "h-14")} />
+        ))}
       </div>
     </div>
   );

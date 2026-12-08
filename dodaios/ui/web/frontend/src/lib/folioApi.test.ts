@@ -160,8 +160,19 @@ describe("normalizeOverview", () => {
       record: [
         {
           project: "kiln",
-          cells: [{ kind: "fix", settled: 3, clean: 2, progress: { verdict: "better" } }],
-          sources: [{ source: "scout", declined: 3, rest: { since_ms: 5 } }, { source: "idea" }],
+          cells: [
+            {
+              kind: "fix",
+              settled: 3,
+              clean: 2,
+              progress: { verdict: "better" },
+              // A run without an id, one with an outcome this build cannot draw, and more than five.
+              last: [{ outcome: "clean" }, { id: "r0", outcome: "vanished" }, ...[1, 2, 3, 4, 5, 6].map((n) => ({ id: `r${n}`, outcome: "clean" }))],
+              standing: "thriving",
+            },
+            { kind: "test", level: 2, settled: 9, standing: "losing" },
+          ],
+          sources: [{ source: "scout", declined: 3, at_ms: 7, rest: { since_ms: 5 } }, { source: "idea", at_ms: "soon" }],
         },
       ],
       goals: [
@@ -171,6 +182,11 @@ describe("normalizeOverview", () => {
     });
     const [cell] = data.record[0].cells;
     expect(cell).toMatchObject({ source: "scout", kind: "fix", level: 1, settled: 3, clean: 2, declined: 0, nudges: 0, mastered: false });
+    // Its last runs: only whole ones, five at most; a standing this build does not know is none.
+    expect(cell.last.map((run) => run.id)).toEqual(["r1", "r2", "r3", "r4", "r5"]);
+    expect(cell.standing).toBe("");
+    // An older backend names no runs; what it reports about a cell is kept.
+    expect(data.record[0].cells[1]).toMatchObject({ last: [], standing: "losing" });
     // A verdict that came without its counts is not shown as a verdict.
     expect(cell.progress).toEqual({ verdict: "too_few", settled: 0, needed: 0, recent: null, before: null });
     expect(data.record[0].sources).toEqual([
@@ -181,9 +197,11 @@ describe("normalizeOverview", () => {
         declined: 3,
         discarded: 0,
         merged: 0,
+        at_ms: 7,
         rest: { since_ms: 5, until_ms: 0, declined: 0, discarded: 0 },
       },
-      { source: "idea", proposed: 0, started: 0, declined: 0, discarded: 0, merged: 0, rest: null },
+      // A time that is not a number, or none from an older backend, is no time.
+      { source: "idea", proposed: 0, started: 0, declined: 0, discarded: 0, merged: 0, at_ms: 0, rest: null },
     ]);
     // A goal of a kind this page has no sentence for is left out.
     expect(data.goals).toEqual([
@@ -206,6 +224,49 @@ describe("normalizeOverview", () => {
         guardrails: [],
         parents: [],
         reason: { code: "", guardrails: [], by: "" },
+      },
+    ]);
+  });
+
+  it("gives whole capability maps, and none for a backend that has no map", () => {
+    expect(normalizeOverview({}).capabilities).toEqual([]);
+    const data = normalizeOverview({
+      capabilities: [
+        {
+          project: "kiln",
+          revision: "abc",
+          surfaces: { sorted: 40 },
+          entries: [
+            { id: "c", job: "schedule a firing", state: "stale", evidence: [{ kind: "route", path: "api.go", text: "POST /firings", gone: true }, { path: "README.md", kind: "riddle" }] },
+            { id: "d", job: "export a glaze list", state: "something-new", edited: true },
+          ],
+        },
+      ],
+    });
+    expect(data.capabilities).toEqual([
+      {
+        project: "kiln",
+        revision: "abc",
+        // Without the word of the backend the map is not called complete.
+        complete: false,
+        surfaces: { sorted: 40, of: 0 },
+        stale: { count: 0, of: 0 },
+        entries: [
+          {
+            id: "c",
+            project: "",
+            job: "schedule a firing",
+            area: "",
+            state: "stale",
+            edited: false,
+            revision: "",
+            evidence: [
+              { kind: "route", path: "api.go", text: "POST /firings", gone: true },
+              { kind: "file", path: "README.md", text: "", gone: false },
+            ],
+          },
+          { id: "d", project: "", job: "export a glaze list", area: "", state: "current", edited: true, revision: "", evidence: [] },
+        ],
       },
     ]);
   });

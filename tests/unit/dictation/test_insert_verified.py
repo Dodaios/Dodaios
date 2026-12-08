@@ -285,3 +285,88 @@ def test_foreground_change_prevents_keyboard_probe_and_paste(monkeypatch):
     monkeypatch.setattr(insert_mod, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(insert_mod, "_foreground_target", lambda: (124, 9002))
     assert "window changed" in insert_mod._input_block_reason(TARGET)
+
+
+# --------------------------------------------------------------------------
+# The clipboard is left alone while the target reads it (2026-12-07)
+# --------------------------------------------------------------------------
+#
+# Measured on a host with clipboard watchers: a target built on a browser
+# engine reads the clipboard some milliseconds after the paste keystroke, more
+# than once. Any change in between made it paste nothing: 0 of 10 pastes
+# arrived while the offer ended right after the keystroke, 45 of 45 with the
+# clipboard left alone.
+
+
+def _sleeps(monkeypatch) -> list[float]:
+    slept: list[float] = []
+    monkeypatch.setattr(insert_mod.time, "sleep", slept.append)
+    return slept
+
+
+def test_text_nobody_read_yet_is_written_out_only_after_the_target_had_time(
+    verified, monkeypatch,
+):
+    _, actuator, install = verified
+    offer = install()  # no reader at all: stopping writes the text out
+    slept = _sleeps(monkeypatch)
+    result = insert_text("dictated text")
+    assert result.status == "paste_sent"
+    assert actuator.combos == [["ctrl", "v"]]
+    assert slept and max(slept) > insert_mod.PASTE_SETTLE_S * 0.8
+    assert offer.stopped
+
+
+def test_the_earlier_content_comes_back_only_after_the_target_had_time(
+    verified, monkeypatch,
+):
+    clipboard, _, install = verified
+    offer = install(FakeRead(TARGET[1]))
+    offer.rendered = True
+    slept = _sleeps(monkeypatch)
+    result = insert_text("dictated text")
+    assert result.status == "inserted"
+    assert result.clipboard_restored
+    assert clipboard.content == "previous contents"
+    assert slept and max(slept) > insert_mod.PASTE_SETTLE_S * 0.8
+
+
+def test_an_offer_a_reader_already_has_ends_without_a_wait(verified, monkeypatch):
+    """A watcher rendered the text: ending the offer changes nothing, so the
+    dictation does not pay the settle time."""
+    clipboard, _, install = verified
+    offer = install(FakeRead(77, at=0.004))
+    offer.rendered = True
+    slept = _sleeps(monkeypatch)
+    result = insert_text("dictated text")
+    assert result.status == "paste_sent"
+    assert all(s < insert_mod.PASTE_SETTLE_S * 0.5 for s in slept)
+    assert clipboard.content == "dictated text"
+
+
+def test_a_clipboard_taken_over_before_the_key_still_delivers(verified):
+    """Another program copied something while the offer waited. No key was
+    sent yet, so the text goes back on the clipboard and is pasted the plain
+    way, instead of the dictation ending in the history only."""
+    clipboard, actuator, install = verified
+    offer = install()
+    offer.lost_ownership = True
+    clipboard.content = "somebody else's copy"
+    result = insert_text("dictated text")
+    assert result.status == "paste_sent"
+    assert actuator.combos == [["ctrl", "v"]]
+    assert clipboard.content == "dictated text"
+    assert offer.stopped
+
+
+def test_a_taken_over_clipboard_that_cannot_be_written_sends_no_key(verified, monkeypatch):
+    clipboard, actuator, install = verified
+    offer = install()
+    offer.lost_ownership = True
+    clipboard.content = "somebody else's copy"
+    import dodaios.platform.clipboard as real_clipboard
+    monkeypatch.setattr(real_clipboard, "write_text", lambda text: False)
+    result = insert_text("dictated text")
+    assert result.status == "unavailable"
+    assert not result.clipboard_holds_text
+    assert actuator.combos == []

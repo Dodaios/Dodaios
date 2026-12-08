@@ -243,6 +243,30 @@ class RestoreMixin(_HostBase):
             return False, owner, True
         return False, owner, False
 
+    def _remote_turn_record(
+        self, session_id: str, turn_id: str, started_ms: int
+    ) -> dict[str, Any] | None:
+        """Return stored or inferred resume metadata for a remotely running turn."""
+        try:
+            saved = self.store.get_remote_turn(session_id, turn_id)
+        except sqlite3.Error as exc:
+            _s.log.debug("agent chat %s: remote turn lookup failed: %s", session_id, exc)
+            saved = None
+        if saved is not None:
+            return saved
+        session = self.store.get_session(session_id)
+        if session is None:
+            return None
+        from dodaios.agent_chat.remote_turn_resume import build_fallback_cloud_record
+
+        return build_fallback_cloud_record(
+            session,
+            _s.session_runner(session),
+            turn_id,
+            started_ms,
+            self.store.list_events(session_id),
+        )
+
     def _partition_orphans(
         self,
         orphans: list[tuple[str, str, int, int]],
@@ -250,23 +274,33 @@ class RestoreMixin(_HostBase):
         has_loop: bool,
         in_host_mode: bool,
         owner: dict[str, Any] | None,
-    ) -> tuple[list[tuple[str, str, int, int]], int]:
-        """Defer or preserve turns a live turn host may still hold; seal the rest."""
+    ) -> tuple[
+        list[tuple[str, str, int, int]],
+        list[tuple[str, str, int, int, dict[str, Any]]],
+        int,
+    ]:
+        """Defer or preserve turns a live turn host or remote runner holds; seal the rest."""
         from dodaios.agent_chat import turn_host_client
 
         hosted_possible: bool | None = None
         recorded_host_possible: bool | None = None
-        deferred: list[tuple[str, str, int, int]] = []
+        deferred_hosted: list[tuple[str, str, int, int]] = []
+        deferred_remote: list[tuple[str, str, int, int, dict[str, Any]]] = []
         sealed = 0
         for session_id, turn_id, started_ms, last_ms in orphans:
             if not turn_id:
+                continue
+            remote_rec = self._remote_turn_record(session_id, turn_id, started_ms)
+            if remote_rec is not None:
+                if has_loop:
+                    deferred_remote.append((session_id, turn_id, started_ms, last_ms, remote_rec))
                 continue
             if self._may_be_hosted(session_id):
                 if has_loop:
                     if hosted_possible is None:
                         hosted_possible = turn_host_client.may_hold_turns()
                     if hosted_possible:
-                        deferred.append((session_id, turn_id, started_ms, last_ms))
+                        deferred_hosted.append((session_id, turn_id, started_ms, last_ms))
                         continue
                 if not in_host_mode:
                     if recorded_host_possible is None:
@@ -275,7 +309,21 @@ class RestoreMixin(_HostBase):
                         continue
             self.store.append_event(session_id, _s._orphan_event(turn_id, started_ms, last_ms))
             sealed += 1
-        return deferred, sealed
+        return deferred_hosted, deferred_remote, sealed
+
+    def _hold_for_reattach(self, session_id: str, turn_id: str) -> _Running:
+        held = _s._Running(turn_id, asyncio.Event())
+        held.setup_task = None
+        self._running[session_id] = held
+        self._held_for_reattach.add(session_id)
+        return held
+
+    def _schedule_on_loop(
+        self, loop: asyncio.AbstractEventLoop, on_loop: bool, coro: Any, name: str
+    ) -> Any:
+        if on_loop:
+            return loop.create_task(coro, name=name)
+        return asyncio.run_coroutine_threadsafe(coro, loop)
 
     def _seal_orphaned_turns(self) -> None:
         """Close every turn a previous process left open.
@@ -291,11 +339,11 @@ class RestoreMixin(_HostBase):
         order. A CLI that outlived its parent is not hunted down here: a stop
         by folder would also hit the person's own terminals in that folder.
 
-        A thread turn (surface ``agent``) is the exception: its CLI runs in
-        the turn host (``turn_host_client``) and may still be working. While
-        such a host or its spool exists, those turns are held as running and
-        handed to :meth:`_reattach_hosted`, which carries on every one the
-        host still knows and seals the rest exactly like here.
+        Two kinds of turns survive restarts instead:
+        * Provider-cloud turns and detached POSIX SSH turns keep running off
+          this computer and are carried on by :meth:`_reattach_remote_turns`.
+        * Local thread turns (surface ``agent``) run in the turn host
+          (``turn_host_client``) and are carried on by :meth:`_reattach_hosted`.
         """
         in_host_mode, owner, owned_elsewhere = self._claim_or_check_db_owner()
         if owned_elsewhere:
@@ -313,39 +361,36 @@ class RestoreMixin(_HostBase):
                 "agent chat: built outside the app's loop, so open thread turns "
                 "cannot be carried on"
             )
-        deferred, sealed = self._partition_orphans(
+        deferred_hosted, deferred_remote, sealed = self._partition_orphans(
             orphans, has_loop=loop is not None, in_host_mode=in_host_mode, owner=owner
         )
         if sealed:
             _s.log.info("agent chat: closed %d turn(s) a restart left open", sealed)
-        if deferred and loop is not None:
-            for session_id, turn_id, _started, _last in deferred:
-                # Held as running until the host answers: a message sent now
-                # must not start a second CLI on the same conversation.
-                held = _s._Running(turn_id, asyncio.Event())
-                held.setup_task = None
-                self._running[session_id] = held
-                self._held_for_reattach.add(session_id)
-            if on_loop:
-                self._reattach_task = loop.create_task(
-                    self._reattach_hosted(deferred), name="agent-chat-reattach"
-                )
-            else:
-                # Built in a worker thread (a sync route): hand the work to the
-                # app's loop, where every turn task of this service runs.
-                self._reattach_task = asyncio.run_coroutine_threadsafe(
-                    self._reattach_hosted(deferred), loop
-                )
+        if deferred_hosted and loop is not None:
+            for session_id, turn_id, _started, _last in deferred_hosted:
+                self._hold_for_reattach(session_id, turn_id)
+            self._reattach_task = self._schedule_on_loop(
+                loop, on_loop, self._reattach_hosted(deferred_hosted), "agent-chat-reattach"
+            )
+        if deferred_remote and loop is not None:
+            for session_id, turn_id, _started, _last, _rec in deferred_remote:
+                self._hold_for_reattach(session_id, turn_id)
+            self._remote_reattach_task = self._schedule_on_loop(
+                loop,
+                on_loop,
+                self._reattach_remote_turns(deferred_remote),
+                "agent-chat-remote-reattach",
+            )
 
     async def wait_reattached(self) -> None:
-        """Until the restart's thread turns are reattached or sealed (tests, tools)."""
-        task = self._reattach_task
-        if task is None:
-            return
-        if isinstance(task, asyncio.Future):
-            await task
-        else:
-            await asyncio.wrap_future(task)
+        """Until the restart's hosted and remote turns are reattached or sealed."""
+        for task in (self._reattach_task, getattr(self, "_remote_reattach_task", None)):
+            if task is None:
+                continue
+            if isinstance(task, asyncio.Future):
+                await task
+            else:
+                await asyncio.wrap_future(task)
 
     def _may_be_hosted(self, session_id: str) -> bool:
         session = self.store.get_session(session_id)
@@ -469,6 +514,33 @@ class RestoreMixin(_HostBase):
         )
         superseded = self._hold_unanswered_approvals(session_id, turn_id, handle.history)
         left_open = _s._questions_left_open(turn_id, handle.history)
+        self._launch_resumed_turn(
+            session=session,
+            run=run,
+            runner=runner,
+            kit=kit,
+            superseded=superseded,
+            left_open=left_open,
+            resume_coro=resume_hosted_cli_turn(handle, proc),
+            task_name=f"agent-chat-{turn_id[:8]}",
+            crash_label="reattached",
+        )
+
+    def _launch_resumed_turn(
+        self,
+        *,
+        session: Any,
+        run: _Running,
+        runner: str,
+        kit: Any,
+        superseded: list[str],
+        left_open: dict[str, list[dict[str, Any]]],
+        resume_coro: Any,
+        task_name: str,
+        crash_label: str,
+    ) -> None:
+        session_id = session.session_id
+        turn_id = run.turn_id
 
         async def _carry_on() -> None:
             finished = False
@@ -489,7 +561,7 @@ class RestoreMixin(_HostBase):
                             {"turn_id": turn_id, "question_id": question_id, "answers": answers},
                         ),
                     )
-                vendor = await resume_hosted_cli_turn(handle, proc)
+                vendor = await resume_coro
                 finished = True
                 if vendor and vendor != session.vendor_session:
                     self.store.keep_vendor_session(session, vendor)
@@ -513,7 +585,7 @@ class RestoreMixin(_HostBase):
                 run.detached = True
                 _s.log.info("agent chat turn %s handed over to another app process", turn_id)
             except Exception as exc:  # noqa: BLE001 — a runner bug must not leave the UI spinning
-                _s.log.exception("agent chat: reattached turn %s crashed", turn_id)
+                _s.log.exception("agent chat: %s turn %s crashed", crash_label, turn_id)
                 await self._emit(
                     session_id,
                     _s.make_event(
@@ -545,8 +617,228 @@ class RestoreMixin(_HostBase):
                     except Exception:  # noqa: BLE001 — a missing card leaves the reply readable
                         _s.log.exception("agent chat: end-of-turn card failed for %s", turn_id)
 
-        run.task = asyncio.create_task(_carry_on(), name=f"agent-chat-{turn_id[:8]}")
+        run.task = asyncio.create_task(_carry_on(), name=task_name)
         run.ready.set()
+
+    async def _reattach_remote_turns(
+        self, items: list[tuple[str, str, int, int, dict[str, Any]]]
+    ) -> None:
+        """Start reattachment tasks for every open cloud or detached-SSH turn."""
+        resumed = 0
+        for session_id, turn_id, started_ms, last_ms, record in items:
+            held = self._running.get(session_id)
+            session = self.store.get_session(session_id)
+            if held is None or held.turn_id != turn_id or session is None:
+                if held is not None and held.turn_id == turn_id and held.task is None:
+                    self._running.pop(session_id, None)
+                    self._held_for_reattach.discard(session_id)
+                    held.ready.set()
+                continue
+            self._held_for_reattach.discard(session_id)
+            try:
+                self._resume_remote_turn(session_id, held, record)
+                resumed += 1
+            except (KeyError, ValueError, TypeError, RuntimeError, sqlite3.Error):
+                _s.log.exception("agent chat: remote reattach failed for turn %s", turn_id)
+                self._running.pop(session_id, None)
+                held.ready.set()
+                if self.store.turn_terminal(session_id, turn_id) is None:
+                    self._publish_event(session_id, _s._orphan_event(turn_id, started_ms, last_ms))
+        if resumed:
+            _s.log.info("agent chat: reattached %d remote/cloud turn(s) across a restart", resumed)
+
+    def _build_remote_handle(
+        self, session: Any, run: _Running
+    ) -> tuple[Any, list[str], dict[str, list[dict[str, Any]]]]:
+        session_id = session.session_id
+        turn_id = run.turn_id
+        kit = _s.kit_for(session.surface)
+        history = self.store.list_events(session_id)
+        handle = _s.TurnHandle(
+            session=session,
+            turn_id=turn_id,
+            emit=lambda ev: self._emit(session_id, ev),
+            request_approval=lambda call_id, name, args, summary: self._ask(
+                session_id, turn_id, call_id, name, args, summary
+            ),
+            cancel=run.cancel,
+            history=history,
+            assistant_name=self._assistant_name(),
+            bus=self._bus(),
+            surface=session.surface,
+            stance=session.permission_mode if kit.uses_stance else "",
+            control_service=self,
+            on_steer=lambda writer: self._set_steerer(session_id, turn_id, writer),
+            on_conversation=lambda vendor: self._keep_conversation(session, vendor),
+            on_remote_turn=lambda kind, state: self._note_remote_turn(
+                session_id, turn_id, kind, state
+            ),
+        )
+        superseded = self._hold_unanswered_approvals(session_id, turn_id, history)
+        left_open = _s._questions_left_open(turn_id, history)
+        return handle, superseded, left_open
+
+    def _resume_remote_turn(
+        self, session_id: str, run: _Running, record: dict[str, Any]
+    ) -> None:
+        """Run the rest of a remotely executing turn (cloud or detached SSH)."""
+        from dodaios.agent_chat.remote_turn_resume import resume_remote_turn
+
+        session = self.store.get_session(session_id)
+        assert session is not None
+        turn_id = run.turn_id
+        state = record.get("state") or {}
+        runner = str(state.get("runner") or _s.session_runner(session))
+        kit = _s.kit_for(session.surface)
+        handle, superseded, left_open = self._build_remote_handle(session, run)
+        self._launch_resumed_turn(
+            session=session,
+            run=run,
+            runner=runner,
+            kit=kit,
+            superseded=superseded,
+            left_open=left_open,
+            resume_coro=resume_remote_turn(handle, record, wake=run.wake),
+            task_name=f"agent-chat-remote-{turn_id[:8]}",
+            crash_label="remote reattached",
+        )
+
+    def _open_turn_for_session(self, session_id: str) -> tuple[str, int] | None:
+        """Return ``(turn_id, started_ms)`` if the session's latest turn is still open."""
+        events = self.store.list_events(session_id)
+        for ev in reversed(events):
+            kind = ev.get("kind")
+            payload = ev.get("payload") or {}
+            if kind == "turn_finished":
+                return None
+            if kind == "turn_started":
+                tid = str(payload.get("turn_id") or "")
+                return (tid, int(ev.get("ts_ms") or 0)) if tid else None
+        return None
+
+    def _latest_restarted_turn(self, session_id: str) -> tuple[str, int] | None:
+        """Return ``(turn_id, started_ms)`` when the latest turn ended with ``APP_RESTARTED``."""
+        events = self.store.list_events(session_id)
+        target_tid = ""
+        for ev in reversed(events):
+            kind = ev.get("kind")
+            payload = ev.get("payload") or {}
+            if kind == "turn_finished":
+                if str(payload.get("error") or "") != _s._ORPHANED_TURN_ERROR:
+                    return None
+                target_tid = str(payload.get("turn_id") or "")
+                break
+            if kind == "turn_started":
+                return None
+        if not target_tid:
+            return None
+        for ev in reversed(events):
+            if ev.get("kind") == "turn_started":
+                payload = ev.get("payload") or {}
+                if str(payload.get("turn_id") or "") == target_tid:
+                    return target_tid, int(ev.get("ts_ms") or 0)
+        return target_tid, 0
+
+    async def _recover_legacy_cloud_turn(
+        self, session_id: str, turn_id: str, started_ms: int
+    ) -> None:
+        """Probe a previously ``APP_RESTARTED`` cloud turn and reopen it if it progressed."""
+        from dodaios.agent_chat.remote_turn_resume import probe_legacy_restarted_cloud_turn
+
+        session = self.store.get_session(session_id)
+        if session is None or self.is_running(session_id) or session_id in self._preparing:
+            return
+        runner = _s.session_runner(session)
+        history = self.store.list_events(session_id)
+        try:
+            record = await probe_legacy_restarted_cloud_turn(
+                session, runner, turn_id, started_ms, history
+            )
+        except asyncio.CancelledError:
+            raise
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, sqlite3.Error):
+            _s.log.debug("agent chat %s: legacy cloud probe failed", session_id, exc_info=True)
+            return
+        if record is None or self.is_running(session_id) or session_id in self._preparing:
+            return
+        try:
+            reopened = self.store.reopen_restarted_turn(session_id, turn_id)
+        except sqlite3.Error as exc:
+            _s.log.warning(
+                "agent chat %s: could not reopen cloud turn %s: %s", session_id, turn_id, exc
+            )
+            return
+        if not reopened:
+            return
+        await self._emit(session_id, _s.make_event("turn_resumed", {"turn_id": turn_id}))
+        held = _s._Running(turn_id, asyncio.Event())
+        held.setup_task = None
+        self._running[session_id] = held
+        self._resume_remote_turn(session_id, held, record)
+
+    def _spawn_remote_background_task(
+        self, loop: asyncio.AbstractEventLoop, on_loop: bool, coro: Any, name: str
+    ) -> None:
+        def _start() -> None:
+            task = loop.create_task(coro, name=name)
+            self._remote_reattach_tasks.add(task)
+            task.add_done_callback(self._remote_reattach_tasks.discard)
+
+        if on_loop:
+            _start()
+        else:
+            loop.call_soon_threadsafe(_start)
+
+    def ensure_remote_reattach(self, session_id: str, *, force: bool = False) -> bool:
+        """Wake an active remote reattach, start one for an open turn, or probe legacy clouds."""
+        run = self._running.get(session_id)
+        if run is not None and (run.task is None or not run.task.done()):
+            wake = getattr(run, "wake", None)
+            if wake is not None:
+                wake.set()
+            return self._is_remote_persistent_turn(session_id, run.turn_id)
+        if session_id in self._preparing:
+            return False
+        loop, on_loop = _s._app_loop()
+        if loop is None:
+            return False
+        open_turn = self._open_turn_for_session(session_id)
+        if open_turn is not None:
+            turn_id, started_ms = open_turn
+            record = self._remote_turn_record(session_id, turn_id, started_ms)
+            if record is not None:
+                held = self._hold_for_reattach(session_id, turn_id)
+                item = (session_id, turn_id, started_ms, started_ms, record)
+                self._spawn_remote_background_task(
+                    loop,
+                    on_loop,
+                    self._reattach_remote_turns([item]),
+                    f"agent-chat-open-remote-{turn_id[:8]}",
+                )
+                return bool(held)
+            return False
+        session = self.store.get_session(session_id)
+        if session is None:
+            return False
+        from dodaios.agent_chat.remote_turn_resume import is_recoverable_cloud_session
+
+        if not is_recoverable_cloud_session(session, _s.session_runner(session)):
+            return False
+        restarted = self._latest_restarted_turn(session_id)
+        if restarted is None:
+            return False
+        turn_id, started_ms = restarted
+        key = (session_id, turn_id)
+        if not force and key in self._legacy_cloud_checked:
+            return False
+        self._legacy_cloud_checked.add(key)
+        self._spawn_remote_background_task(
+            loop,
+            on_loop,
+            self._recover_legacy_cloud_turn(session_id, turn_id, started_ms),
+            f"agent-chat-legacy-cloud-{turn_id[:8]}",
+        )
+        return True
 
     def _hold_unanswered_approvals(
         self, session_id: str, turn_id: str, history: list[dict[str, Any]]

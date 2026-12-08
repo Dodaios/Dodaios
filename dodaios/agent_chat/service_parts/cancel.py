@@ -85,15 +85,17 @@ class CancelMixin(_HostBase):
         await self._stop_reattach()
         hosted = turn_host_client.live_turn_ids()
         detached: list[asyncio.Task[None]] = []
-        for run in list(self._running.values()):
-            if run.turn_id in hosted and run.task is not None and not run.task.done():
+        for sid, run in list(self._running.items()):
+            if run.task is None or run.task.done():
+                continue
+            if run.turn_id in hosted or self._is_remote_persistent_turn(sid, run.turn_id):
                 run.detached = True
                 run.task.cancel()
                 detached.append(run.task)
         if detached:
             await asyncio.gather(*detached, return_exceptions=True)
             _s.log.info(
-                "agent chat: %d thread turn(s) keep running in the turn host", len(detached)
+                "agent chat: %d turn(s) keep running in the turn host or remotely", len(detached)
             )
         turn_host_client.detach_all()
         for sid in list(dict.fromkeys([*self._running, *self._preparing])):
@@ -109,11 +111,22 @@ class CancelMixin(_HostBase):
         could have carried on (2026-11-09). They stay open in the store and
         the host keeps their CLIs for the next process.
         """
-        task = self._reattach_task
-        if task is not None and not task.done():
+        pending: list[Any] = [
+            t
+            for t in (
+                self._reattach_task,
+                getattr(self, "_remote_reattach_task", None),
+                *list(getattr(self, "_remote_reattach_tasks", ())),
+            )
+            if t is not None and not t.done()
+        ]
+        for task in pending:
             task.cancel()
-            waited = task if isinstance(task, asyncio.Future) else asyncio.wrap_future(task)
-            await asyncio.gather(waited, return_exceptions=True)
+        if pending:
+            waited = [
+                t if isinstance(t, asyncio.Future) else asyncio.wrap_future(t) for t in pending
+            ]
+            await asyncio.gather(*waited, return_exceptions=True)
         for session_id in list(self._held_for_reattach):
             held = self._running.get(session_id)
             if held is not None and held.task is None:

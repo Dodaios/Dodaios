@@ -25,6 +25,7 @@ ORIGINS: dict[str, str] = {
     "dodaios/realtime/session_parts/": "dodaios/realtime/session.py",
     "dodaios/brain/manager_parts/": "dodaios/brain/manager.py",
     "dodaios/brain/tool_use_loop_guards.py": "dodaios/brain/tool_use_loop.py",
+    "dodaios/agentic_ide/intent_parts/": "dodaios/agentic_ide/intent.py",
     "dodaios/agent_chat/service_parts/": "dodaios/agent_chat/service.py",
     "dodaios/agent_chat/runner_cli/": "dodaios/agent_chat/runner_cli/__init__.py",
     "dodaios/ui/web/server_parts/": "dodaios/ui/web/server.py",
@@ -84,6 +85,11 @@ ORIGINS: dict[str, str] = {
     # as both.
     "dodaios/channels/ws_schema.py": "dodaios/ui/web/schema.py",
     "dodaios/ui/web/schema.py": "dodaios/channels/ws_schema.py",
+    # A plugin's stored auth state moved out of the marketplace routes into the
+    # marketplace package; the routes import it from there. A change to either half can
+    # break the callers of the other, so each is judged as both.
+    "dodaios/marketplace/plugin_status.py": "dodaios/ui/web/marketplace_routes.py",
+    "dodaios/ui/web/marketplace_routes.py": "dodaios/marketplace/plugin_status.py",
     # The plugin token store and its locks moved into core; the old modules re-export
     # them. A change to either half can break the callers of the other, so each is
     # judged as both.

@@ -417,6 +417,7 @@ tests/fixtures/skill_routing/golden.yaml
 #     exemption. Every OTHER agentic_ide module stays English-checked. ---
 dodaios/agentic_ide/clarify.py
 dodaios/agentic_ide/intent.py
+dodaios/agentic_ide/intent_parts/*
 dodaios/agentic_ide/file_index.py
 dodaios/agentic_ide/prompt_composer.py
 

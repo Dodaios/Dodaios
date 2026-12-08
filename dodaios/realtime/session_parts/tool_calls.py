@@ -407,9 +407,10 @@ class _ToolCallsMixin(_HostBase):
         if decision == "confirmed":
             await self._finish_with_hangup()
         elif decision in {"request", "cancelled"}:
+            lang = getattr(self, "_conversation_language", "") or self._language
             question = (
-                _s.hangup_confirmation_question(self._language) if decision == "request"
-                else _s.hangup_cancelled_reply(self._language)
+                _s.hangup_confirmation_question(lang) if decision == "request"
+                else _s.hangup_cancelled_reply(lang)
             )
             self._output_transcript.append(question)
             await self._send_json(self._surface_speech_message(question))

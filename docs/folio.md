@@ -242,6 +242,8 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | Table | Holds |
 | --- | --- |
 | `projects` | the person's choice, the mode, the activity reading |
+| `capabilities` | what the project can do today: a job, its area and the evidence, at a revision |
+| `capability_surfaces` | the reachable surfaces already put to a model, so each is asked about once |
 | `charters` | per project: the confirmed charter, what waits for the person, and what the last draft read (`charter.py` owns this table) |
 | `investigations` | resumable questions, checked revisions, evidence, decisions and stage results |
 | `proposals` | the proposed work with its prompt, hypothesis, measure and objection |
@@ -325,9 +327,65 @@ A cell is **mastered** once 4 of its last 5 settled runs were merged
 unchanged (and it has 5).
 
 Per **source** of proposals (issue, scout, idea, team talk, the person) the
-record counts what was started, declined by the agent, discarded by the
-person and merged. `GET /api/folio` carries all of it as `record`, per
-project that is switched on.
+record counts what was proposed, started, declined by the agent, discarded by
+the person and merged, and `at_ms`, when one of its proposals last changed.
+`GET /api/folio` carries all of it as `record`, per project that is switched
+on. Each cell also names its last 5 settled runs, the newest first, as `last`
+(`id`, `outcome`, `at_ms`: when the run ended). The page gets the 120 newest
+runs and 300 newest proposals over all projects (`PAGE_RUNS`,
+`PAGE_PROPOSALS` in `loop.py`) and, however old, every run a cell names with
+its proposal, so each of a cell's last runs can be named and opened.
+
+**The page of a project** (`views/FolioView.tsx`, `views/folio/Inbox.tsx`) is
+one column, at every width. From the top: a field for an idea of the person's
+own (Enter sends it; the first line is the title, the whole text the order), a
+row of pills with the kinds of work that occur in the project (one is on at a
+time and filters every section), then the sections in a fixed order: *Needs
+you* (work to review, proposals to approve), *Pull requests* (runs in work),
+*Ideas* (research, proposals that wait for a coding agent), *History* and
+*Learned* (goals, kinds of work, sources of proposals, lessons, checks). A
+section is one bordered list of rows and shows 6 of them; "View all" shows
+the rest. Coming back from the detail of a row beyond the first 6, its
+section stands unfolded and the row has the focus.
+
+A row is one button: an icon whose shape and colour say its state, a title on
+one line, and a quiet line of at most three facts that ends with the row's
+time. Nothing stands at its right. Inside a section the newest row stands
+first, by that time. A check carries no time in the contract and stands last.
+
+A click on a row opens that row's own detail over the list (one goal, one
+check, one lesson, one source, one kind of work, one run), with a link back to
+the list. Work that waits for review shows approving, asking for changes and
+rejecting there; work in hand shows its "Stop" there. Neither action, nor the
+link to the coding thread, sits in a row: the link to the thread stands in
+the detail, under the title. A run of the history opens its entry too, with
+Folio's note, the agent's reason when it declined, the pull request and the
+thread link; no row leaves the page by itself. Wherever a run's thread opens,
+in the desktop app its pull request opens beside it, in the side panel's
+browser tab (`openRunThread` in `views/folio/Runs.tsx`). Outside the desktop
+app there is no side browser, so only the thread opens.
+
+**What it knows** is a row per cell under *Learned*
+(`views/folio/CellRecord.tsx`): an icon for one of six states, each with its
+own shape and word as well as a colour (no run yet, too few runs for a verdict
+with "x of n", learning, mastered, losing ground, resting), the title ("Fix ·
+level 1 work", with the source where two sources share a kind and a level),
+and the number of runs. The row opens the cell's detail: the counts and the
+learning progress in sentences, and its last runs by name, each a link that
+opens its entry of the history over the list. What "mastered" or a reported
+standing means is the state's tooltip, not a paragraph; there is no legend.
+
+**Where the proposals come from** is a row per source under *Learned*
+(`views/folio/Learning.tsx`), also in a project that has no settled run yet:
+the source, whether it rests, how many of its proposals were started ("1 of 4
+started"), and when one of them last changed. Its detail has every count
+(proposed, started, declined by the agent, discarded by you, merged) and,
+while it rests, since when, why and until when.
+
+"Losing ground" and "resting" are shown only when the backend reports them
+for a cell, as `standing: "losing"` or `standing: "resting"`. `record.py` does
+not send `standing` yet, so today those two states never appear; the page
+works neither out by itself.
 
 ### A source rests
 
@@ -426,6 +484,108 @@ start by itself, it prefers the kind of work it knows least about:
 The first line of every run's journal says why it was started ("Chosen
 because no run of this kind of work has finished here yet.").
 
+## The capability map (`capabilities.py`)
+
+Per project, a list of what the product can do today, worded as things a user
+can get done. It is what a later step measures novelty against: a proposal is
+new only if it opens a job that is not on this list. (Not to be confused with
+the level, `capability.py`.)
+
+An **entry** is a job in one sentence ("schedule a task to run every
+morning"), the area of the product it belongs to, and the evidence that it
+exists: files, routes, commands, settings or doc headings of the committed
+tree, with the last revision they were seen at.
+
+It is built in steps, so no call reads a whole repository:
+
+1. **Plain Python collects the surfaces a user can reach** (`reachable.py`),
+   from the committed tree at one revision (`git ls-tree`, `git grep`), never
+   from the working tree. The collectors are small and generic: Markdown
+   headings down to the third level (not changelogs, licences or decision
+   records); the shell blocks of a README; the scripts
+   of `package.json` and `pyproject.toml`, `make` and `just` targets;
+   sub-commands and routes found by one simple pattern per language (Python,
+   JavaScript and TypeScript, Go, Ruby, Java and Kotlin, PHP, Rust, C#); the
+   top-level names of settings files and example environment files; and page
+   files by the folder they lie in. Tests, dependencies and build output are
+   left out. A repository in a language no pattern knows yields a shorter
+   list, never an error. At most 120 surfaces of each kind are put to a model.
+2. **A model groups them into jobs**, one call per round: at most 40 surfaces
+   in, at most 12 jobs out. A round is shown the entries the map already has,
+   so it can add evidence to one of them instead of wording the same job
+   again. The call goes the way research asks (a subscription or a local
+   model, never a per-token key, yielding to the person's own sessions). A
+   round takes the place of a research step, at most every other pass of a
+   project, so a map that is still being built never keeps its investigations
+   waiting. The charter (below) keeps its turn in the same slot, after either.
+3. **Python keeps only what points at evidence.** A job must name surfaces of
+   its own round by number; every evidence path must be a file of the
+   revision, and every route, command, setting or heading must be declared in
+   its file there. An entry with missing evidence is refused. An answer that
+   cannot be read is asked again, and after 3 unreadable answers that batch of
+   surfaces is left out.
+
+Each surface is put to a model once. **At a new revision** Python collects
+again and checks every entry. An evidence item is gone when its file is gone.
+A route, command, setting or heading is still there while its file is byte for
+byte the one it was last seen in (git's object id); a file that changed is
+read again on its own, whatever the collectors leave out of the whole tree
+(they read at most 40 READMEs, manifests or settings files, the shallowest
+first), and the item is gone when the file no longer declares it. An entry is
+**current** exactly while some of its evidence is there, else **stale**; a
+stale entry is checked again at every later revision and is current again when
+its evidence returns or a round attaches new evidence to it. An entry keeps at
+most 24 evidence items, what is there before what is gone, so the cap only
+ever drops what is gone. Only surfaces that are new cost a model call.
+
+**When git cannot read the tree** (a timeout, a missing object in a partial
+clone, no git), nothing is concluded from it: no entry changes, the revision is
+not noted as surveyed, and it is surveyed again. "Nothing found" is only ever
+git's own answer that nothing matched. A map step that fails for this or any
+other reason (a hostile file, a model call that broke) is logged, and the map
+of that project rests for an hour; research and the charter keep their pass.
+Only the person's own sessions taking the seat make the whole pass wait. A
+manifest that does not parse, or nests deeper than Python reads, declares no
+script.
+
+**The person's edits win over a rebuild.** An entry can be corrected, merged
+into another or removed (`CapabilityMap.correct`, `merge`, `remove`). A round
+applies the model's answer to the map as it is when the answer arrives, and
+writes only evidence, state and revision, so an edit made while the model was
+thinking stands; a revision is checked the same way. A corrected wording is
+never rewritten, and the wording it replaced (the newest 8 of them) still means
+the entry: a round that words the job the old way adds evidence to it instead
+of a second entry. A removed entry stays as a tombstone: the same job is not
+brought back, and a round that names it is dropped. A merged entry stands for
+the one it was merged into. Evidence the person names is checked like any
+other. These calls have no route yet; the page for the map comes with a later
+step.
+
+`nearest(store, project, text)` returns the entries closest to a text by words,
+current and stale ones, each with its state and a score from 0 to 1: a
+weighted Dice coefficient over the words of the job and its area. Function
+words (English, German, Spanish, Portuguese), words under three letters and
+bare numbers do not count; English plural, `-ing` and `-ed` endings are taken
+off; scripts written without spaces (Chinese, Japanese, Korean) are read as
+pairs of characters. A word weighs `log(1 + (N - n + 0.5) / (n + 0.5))` when
+`n` of the project's `N` entries hold it, so a word every entry holds says
+almost nothing. Nothing scored under 0.15 is returned: an empty list means no
+entry shares a word that tells jobs apart. It is scored in Python over the
+project's list rather than with SQLite FTS5: the answer is the same on every
+SQLite build and platform, the weights need the whole list anyway, and FTS5's
+`bm25` gives no weight at all to a word held by half of a small map.
+
+`GET /api/folio` carries the map read-only as `capabilities`, per project that
+is switched on: the entries with their evidence, and counts, never a share:
+`surfaces` ("sorted x of n") and `stale` ("x of n"). While surfaces still wait
+to be sorted, `complete` is false: the list is then a part of the map, and the
+answer says so.
+
+The map is not a yardstick a learner can move: it is not a surface in
+`dodaios/self_change/surfaces.py`, nothing in it is tunable, and what a model
+writes into it is only the wording; that an entry exists rests on evidence
+Python checked.
+
 ## The charter (`charter.py`)
 
 Each project Folio looks after has one charter: five short lists that say who
@@ -465,7 +625,10 @@ for their confirmation, also on a confirmed charter, which stays in force
 until then. A later draft keeps the person's lines, does not bring back a
 drafted line they removed, and leaves out a drafted line that rests on the
 passage of a line they reworded. An edit and a confirmation carry the stamp of
-what the person read; a charter that moved since is not touched.
+what the person read; a charter that moved since is not touched. Every line
+carries the time it got its present words (`at_ms`: the draft's time for a
+drafted line, the edit's time for a line the person wrote or reworded), and
+the page says when what waits was made (`changed_ms`).
 
 **A changed revision** never rewrites a confirmed charter. When the files it
 was read from changed, Folio may draft an amendment, at most once in 7 days
@@ -482,6 +645,21 @@ itself.
 
 Routes, all under `/api/folio/projects/{key}/charter`: `GET` (the charter),
 `POST /draft`, `PUT` (the person's lines), `POST /confirm`, `POST /discard`.
+
+**The page** (`views/folio/Charter.tsx`) is the plain list the rest of Folio
+is: one column; the title with one quiet line of facts (whether anything is in
+force, "x of n drafted lines kept", when it changed) and a second one for the
+kinds of file that were not found, both about the last reading of the files and
+said in every state once there was one, also after a confirmation or a
+discard; the decision (confirm, draft again,
+discard); one field for a line of the person's own, with the list it goes to
+picked beside the send button; a row of small buttons that shows one list or
+all five; then the lists, each a quiet label over one container, six rows
+before "View all", the newest line first. A row is a state icon (waits, in
+force, new, changed, would be removed), the line, and where it comes from
+with its time. A click opens the line over the list with the passage and the
+file it rests on, and the person's reword and remove. A refusal is said beside
+the control that caused it: one on a line in that line's detail and no other.
 
 Limits fixed in code (`charter.py`): 6 drafted lines per list, 12 lines per
 list in all, 240 characters per line, 12,000 characters read per file (3,000
@@ -530,3 +708,18 @@ force for nothing.
 
 `tests/unit/folio/`: a scripted coding agent and a fake GitHub on real git
 repositories. No model is asked and nothing reaches the network.
+The capability map is tested on a small Go service and on real git
+repositories built for each rule (`test_capabilities.py`), its collectors one
+at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
+`map`) are judged by those two files.
+
+`tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
+verification harness. Folio's own choice, goal, record, lesson and goal-judge
+code runs for thousands of steps against a simulated project whose kinds of
+work have a planted nature (learnable, noise, mastered, decaying, impossible),
+on a simulated clock and a seed. One scenario per roadmap property, baselines a
+new choice rule must beat, property tests for the rules of this page, and a
+mutation check (`scripts/ci/folio_mutation_check.py`, the `folio-mutants` gate)
+that plants faults in a copy of `dodaios/folio/` and fails unless the harness
+catches each. How to add a scenario or a mutant, and why the margins are what
+they are: [folio-verification.md](folio-verification.md).

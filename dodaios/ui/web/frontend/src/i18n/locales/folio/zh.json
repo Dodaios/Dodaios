@@ -116,7 +116,6 @@
     "pr": {
       "link": "拉取请求 #{number}",
       "draft": "草稿",
-      "ready": "已开放待审查",
       "checks": "检查：{checks}",
       "check": {
         "success": "已通过",
@@ -203,17 +202,12 @@
       "sent": "{name} 正在阅读这个项目。新的提议会出现在这里。"
     },
     "idea": {
-      "open": "添加我自己的想法",
-      "title_label": "要做什么？",
-      "title_placeholder": "一行字，例如：列表为空时导出按钮没有反应",
-      "prompt_label": "给编码代理的指令",
-      "prompt_placeholder": "说说之后应该有什么不同。用平常的话就够了。",
-      "send": "添加提议",
-      "cancel": "取消",
-      "missing": "请写一行标题，再用几句话写下指令。"
+      "label": "你对这个项目的想法",
+      "placeholder": "描述一个关于这个项目的想法…",
+      "added": "你的想法已在列表中。",
+      "send": "添加这个想法"
     },
     "building": {
-      "title": "进行中",
       "empty": "没有正在构建的工作。已批准的提议会在几分钟内开始。",
       "empty_paused": "没有正在构建的工作。已全部暂停。"
     },
@@ -268,19 +262,38 @@
         "confirmed": "已生效",
         "amendment": "有修改等你确认"
       },
-      "lead": {
-        "none": "这个项目还没有章程。{name} 可以根据项目自己的文件起草一份，你也可以自己写。章程说明项目为谁而做、坚持什么，以及任何提议都不能越过的界限。",
-        "draft": "这是一份草稿。在你确认之前，其中任何内容都不生效。你可以改写每一行、删除某一行，也可以添加自己的内容。",
-        "confirmed": "你在{when}确认了这份章程。在你确认修改之前，它保持不变。",
-        "amendment": "这些修改在等你确认。在你确认之前，你已确认的章程继续有效。"
+      "force": {
+        "draft": "确认之前不生效",
+        "amendment": "在此之前，已确认的章程继续生效"
       },
+      "at": {
+        "drafted": "起草于{when}",
+        "changed": "修改于{when}",
+        "confirmed": "确认于{when}",
+        "folio": "起草于{when}",
+        "person": "写于{when}"
+      },
+      "line": {
+        "in_force": "已生效",
+        "waits": "等你确认"
+      },
+      "lists": "章程的各个部分",
+      "all": "全部",
+      "back_to_list": "返回章程",
+      "passage": {
+        "folio": "它依据的段落",
+        "person": "它最初起草时依据的段落"
+      },
+      "add_list": "这一行加入的部分",
+      "added": "已添加到“{what}”。等你确认。",
+      "full": "“{what}”已有 {n} 行，一个部分最多只能有这么多。请先删除一行。",
       "draft": "根据项目文件起草",
       "redraft": "重新读取文件",
       "confirm": "确认章程",
       "confirm_changes": "确认修改",
       "discard": "丢弃草稿",
       "discard_changes": "丢弃修改",
-      "kept": "起草的 {total} 行中保留了 {n} 行。如果一行引用的段落不在它所指的文件里，这一行就会被去掉。",
+      "kept": "起草的 {total} 行中保留了 {n} 行",
       "missing": "这个项目里没有找到：{what}。",
       "missing_kind": {
         "readme": "README 文件",
@@ -291,22 +304,27 @@
       "section": {
         "audience": {
           "title": "为谁而做",
+          "short": "对象",
           "hint": "这个项目服务的人。"
         },
         "jobs": {
           "title": "替人完成的事",
+          "short": "任务",
           "hint": "人们用它做成什么，用他们自己的话说。"
         },
         "principles": {
           "title": "坚持什么",
+          "short": "原则",
           "hint": "难以抉择时，项目遵循的原则。"
         },
         "limits": {
           "title": "硬性界限",
+          "short": "界限",
           "hint": "每条一句话，可以用来检验一项提议。任何提议都不能越过。"
         },
         "not": {
           "title": "有意不做什么",
+          "short": "不做",
           "hint": "项目特意不包含的内容。"
         }
       },
@@ -324,7 +342,6 @@
       "cancel": "取消",
       "add": "添加这一行",
       "add_label": "为这一部分添加你自己的一行：{what}",
-      "add_placeholder": "你自己的一行",
       "error": {
         "load": "无法读取章程。{detail}",
         "charter_changed": "在你阅读之后章程有了变化。请再看一遍，然后再决定。",
@@ -340,7 +357,6 @@
     "chronicle": {
       "title": "历史记录",
       "empty": "已完成和已放弃的工作记录在这里，最新的在前。",
-      "more": "显示更早的 {n} 条",
       "declined": "代理没有做任何改动，并说明了原因："
     },
     "visual": {
@@ -381,18 +397,17 @@
     "inbox": {
       "label": "{project} 中的工作",
       "needs": "需要你处理",
-      "next": "接下来",
       "learned": "已学到",
-      "learned_row": "检查与教训",
-      "learned_meta": "{checks} 项检查，{lessons} 条教训",
-      "review_meta": "等待你审阅",
       "local_branch": "本地分支",
-      "queued_meta": "已批准，等待编码代理",
       "needs_empty": "目前没有需要你处理的事项。",
-      "select": "在左侧选择一个条目，在这里阅读。",
       "back": "全部条目",
-      "goals_meta": "{open} 个进行中，{done} 个已评定",
-      "record_meta": "已统计 {n} 次完成的运行"
+      "work": "拉取请求",
+      "ideas": "想法",
+      "kinds": "工作类型",
+      "all_kinds": "全部",
+      "view_all": "查看全部",
+      "view_fewer": "收起",
+      "kind_empty": "这里还没有这种类型的工作。"
     },
     "outcome": {
       "merged": "已合并",
@@ -404,22 +419,13 @@
       "discarded": "已丢弃"
     },
     "checks": {
-      "title": "检查与教训",
-      "checks": "检查",
-      "empty": "同一个错误再次出现时，{name} 会为它写一项检查。这些检查会出现在这里。",
       "when": "适用于：{trigger}",
       "tally": "通过 {passes} 次，未通过 {fails} 次",
       "origin": "来自：{origin}",
       "archived": "已归档"
     },
-    "lessons": {
-      "title": "教训",
-      "empty": "{name} 从失败的或不得不修改的工作中学到的东西会写在这里。"
-    },
     "goals": {
       "title": "{name} 给自己定的目标",
-      "about": "{name} 根据自己的记录写下这些目标。一个目标要等它的运行都结束后才评定，并附上数字；目标值定下之后绝不更改。",
-      "empty": "还没有目标。{name} 下次查看这个项目时会定下第一个。",
       "baseline_none": "定下目标时，这里还没有这类运行结束。",
       "set": "定于 {when}",
       "judged": "评定于 {when}",
@@ -456,8 +462,6 @@
     },
     "record": {
       "title": "它对自己工作的了解",
-      "cells": "按工作类型",
-      "empty": "这里还没有运行结束，所以没有可数的东西。",
       "run_one": "1 次运行",
       "runs": "{n} 次运行",
       "outcome": {
@@ -474,17 +478,39 @@
         "same": "没有变化：最近 {of} 次运行中有 {recent} 次未经改动就被合并，再往前的 {of} 次中有 {before} 次。"
       },
       "nudges": "每次运行的督促次数，中位数：{value}",
-      "mastered": "已掌握",
       "mastered_title": "最近五次运行中至少有四次未经改动就被合并。{name} 会先开始其他类型的工作。",
       "sources": "提议的来源",
-      "sources_empty": "这里还没有写下任何提议。",
       "source": {
+        "proposed": "已提出：{n}",
         "started": "已开始：{n}",
         "declined": "被代理谢绝：{n}",
         "discarded": "被你丢弃：{n}",
-        "merged": "已合并：{n}"
+        "merged": "已合并：{n}",
+        "row": "{total} 条中已开始 {n} 条"
       },
-      "rest": "自 {since} 起休整：它最近的 {n} 项提议都被谢绝或丢弃（谢绝：{declined}，丢弃：{discarded}）。在 {until} 之前，{name} 不会自行开始它的任何提议。你仍然可以批准它们。"
+      "rest": "自 {since} 起休整：它最近的 {n} 项提议都被谢绝或丢弃（谢绝：{declined}，丢弃：{discarded}）。在 {until} 之前，{name} 不会自行开始它的任何提议。你仍然可以批准它们。",
+      "state": {
+        "unknown": "还没有运行",
+        "too_few": "运行太少",
+        "learning": "学习中",
+        "mastered": "已掌握",
+        "losing": "在退步",
+        "resting": "暂停中"
+      },
+      "state_few": "运行太少：{needed} 次中的 {settled} 次",
+      "mark": {
+        "clean": "未经改动就被合并",
+        "corrected": "在你改动后合并",
+        "closed": "被关闭或拒绝",
+        "failed": "失败",
+        "declined": "被代理谢绝"
+      },
+      "standing": {
+        "losing": "在退步：最近几次运行的结果不如之前。",
+        "resting": "暂停中：{name} 暂时不会自己开始这种工作。"
+      },
+      "last_one": "它最近的一次运行",
+      "last": "它最近的 {n} 次运行，最新的在前"
     },
     "research": {
       "scope": "确定研究问题",
@@ -502,6 +528,23 @@
       "unread": "未能读取的来源",
       "capacity": "研究正在等待空闲资源。",
       "retry": "研究稍后将重试。"
+    },
+    "row": {
+      "pr": "#{number}",
+      "created": "创建于{when}",
+      "updated": "更新于{when}",
+      "state": {
+        "open": "已打开",
+        "pending": "检查仍在运行",
+        "failing": "检查未通过",
+        "building": "进行中",
+        "merged": "已合并",
+        "failed": "失败",
+        "idea": "想法",
+        "queued": "已批准",
+        "check": "检查",
+        "lesson": "经验"
+      }
     }
   }
 }

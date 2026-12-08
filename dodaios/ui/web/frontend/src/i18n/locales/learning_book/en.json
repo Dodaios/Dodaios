@@ -1,0 +1,145 @@
+{
+  "learning_book": {
+    "title": "Learning book",
+    "loading": "Loading the learning book",
+    "view_all": "View all",
+    "show_less": "Show less",
+    "earlier": "Show earlier entries",
+    "back": "Back",
+    "empty_from": "Nothing here from {loop}.",
+    "error": {
+      "load": "The learning book could not be loaded ({detail}). Check that Dodaios is running, then try again.",
+      "retry": "Try again",
+      "action": "That did not work: {detail}"
+    },
+    "since": {
+      "first": "So far: {learned} learned, {changed} changed",
+      "new": "Since {when}: {learned} learned, {changed} changed",
+      "none": "Nothing new since {when}"
+    },
+    "head": {
+      "paused": "{loops} paused",
+      "stopped": "{loops} stopped",
+      "unreadable": "{loops} could not be read",
+      "unreadable_many": "{n} of {of} places could not be read"
+    },
+    "filter": {
+      "label": "Filter by where it learned",
+      "all": "All"
+    },
+    "loops": {
+      "title": "Where it learns"
+    },
+    "loop": {
+      "memory": {
+        "name": "Memory and notes",
+        "short": "Memory"
+      }
+    },
+    "loop_state": {
+      "running": "Running",
+      "paused": "Paused",
+      "stopped": "Stopped",
+      "unreadable": "Could not be read"
+    },
+    "loop_reason": {
+      "first_visit": "Not started yet",
+      "quiet_start": "Quiet first days",
+      "readonly": "Shown only"
+    },
+    "control": {
+      "pause": "Pause",
+      "stop": "Stop",
+      "resume": "Resume"
+    },
+    "track": {
+      "changed": {
+        "title": "Changed",
+        "empty": "Nothing changed yet."
+      },
+      "learned": {
+        "title": "Learned",
+        "empty": "Nothing learned yet."
+      }
+    },
+    "entry": {
+      "new": "New since your last look",
+      "open": "Open in {loop}"
+    },
+    "field": {
+      "from": "From",
+      "expected": "Expected",
+      "seen": "Seen so far"
+    },
+    "kind": {
+      "memory": "Memory",
+      "note": "Note",
+      "lesson": "Lesson",
+      "check": "Check",
+      "parameter": "Setting",
+      "coding_policy": "Coding rule",
+      "skill": "Skill",
+      "routine": "Routine",
+      "agent": "Helper",
+      "code": "Code change",
+      "other": "Change"
+    },
+    "state": {
+      "on_trial": "On trial",
+      "in_effect": "In effect",
+      "taken_back": "Taken back",
+      "archived": "Archived",
+      "locked": "Locked"
+    },
+    "what": {
+      "coding_policy": "A rule for steering coding agents"
+    },
+    "from": {
+      "quote": "you said: “{quote}”",
+      "project": "project {project}",
+      "requests": "from {n} of your requests",
+      "tasks": "measured on {n} tasks",
+      "own_note": "written after a tool failed and a later call worked"
+    },
+    "expected": {
+      "none": "Nothing was stated beforehand.",
+      "admitted": "To keep what let it in: {proof}.",
+      "remembered": "To be at hand in later conversations.",
+      "remembered_soul": "To shape how it speaks and acts from now on.",
+      "recalled": "To be handed to the coding agent when a later task is about the same thing.",
+      "check": "To run after a change under {trigger}.",
+      "check_any": "To run after every change in the project."
+    },
+    "proof": {
+      "better": "better than without it, measured on {n} tasks",
+      "worse": "worse than without it, measured on {n} tasks",
+      "unclear": "no clear difference, measured on {n} tasks",
+      "as_good": "as good for less, measured on {n} tasks",
+      "pass": "{passed} of {n} requests passed, against {without} of {m} without it",
+      "pass_alone": "{passed} of {n} requests passed",
+      "cost": "less cost per request, measured on {n} requests against {m} without it",
+      "p": "fewer fixes per request, measured on {n} requests against {m} without it",
+      "requests": "measured on {n} requests against {m} without it",
+      "none": "not measured"
+    },
+    "seen": {
+      "not_measured": "Not measured.",
+      "uses_none": "Not used yet.",
+      "runs_none": "Not run yet.",
+      "runs": "Runs passed: {passes} of {runs}.",
+      "uses": "Uses so far: {uses}.",
+      "outcomes": "Accepted {accepted} of {uses}, corrected {corrected}, ignored {ignored}.",
+      "held": "Held again on {n} other tasks.",
+      "not_held": "Did not hold on {n} other tasks.",
+      "track": "Shown in {shown} of your requests. Went through: {through} of {shown}.",
+      "track_few": "Shown in {shown} of your requests. Too few to say how they went (fewer than {min})."
+    },
+    "action": {
+      "take_back": "Take back",
+      "lock": "Lock",
+      "unlock": "Unlock",
+      "named": "{action}: {what}",
+      "lock_effect": "A locked change stays as it is: the assistant neither changes it nor takes it back by itself. You still can."
+    }
+  }
+}

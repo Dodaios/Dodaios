@@ -84,8 +84,8 @@ def connected_accounts() -> list[dict[str, Any]]:
     """Connected connectors (mail, calendar, chat apps) from the marketplace token store."""
     try:
         from dodaios.marketplace.catalog_data import load_catalog
+        from dodaios.marketplace.plugin_status import plugin_status_meta
         from dodaios.marketplace.token_store import TokenStore
-        from dodaios.ui.web.marketplace_routes import _plugin_status_meta
     except Exception:  # noqa: BLE001 — no marketplace, no accounts to list
         log.debug("privacy overview: marketplace unavailable", exc_info=True)
         return []
@@ -94,7 +94,7 @@ def connected_accounts() -> list[dict[str, Any]]:
         catalog = load_catalog()
         store = TokenStore()
         for spec in catalog.plugins:
-            meta = _plugin_status_meta(spec.id, store)
+            meta = plugin_status_meta(spec.id, store)
             if meta.status not in ("connected", "needs_reauth"):
                 continue
             out.append(

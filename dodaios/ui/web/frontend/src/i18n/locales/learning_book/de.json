@@ -1,0 +1,145 @@
+{
+  "learning_book": {
+    "title": "Lernbuch",
+    "loading": "Das Lernbuch wird geladen",
+    "view_all": "Alle anzeigen",
+    "show_less": "Weniger anzeigen",
+    "earlier": "Frühere Einträge zeigen",
+    "back": "Zurück",
+    "empty_from": "Hier ist nichts aus {loop}.",
+    "error": {
+      "load": "Das Lernbuch konnte nicht geladen werden ({detail}). Prüfe, ob Dodaios läuft, und versuche es erneut.",
+      "retry": "Erneut versuchen",
+      "action": "Das hat nicht geklappt: {detail}"
+    },
+    "since": {
+      "first": "Bisher: {learned} gelernt, {changed} geändert",
+      "new": "Seit {when}: {learned} gelernt, {changed} geändert",
+      "none": "Nichts Neues seit {when}"
+    },
+    "head": {
+      "paused": "{loops} pausiert",
+      "stopped": "{loops} angehalten",
+      "unreadable": "{loops} nicht lesbar",
+      "unreadable_many": "{n} von {of} Orten nicht lesbar"
+    },
+    "filter": {
+      "label": "Filtern nach dem Ort, an dem gelernt wurde",
+      "all": "Alle"
+    },
+    "loops": {
+      "title": "Wo er lernt"
+    },
+    "loop": {
+      "memory": {
+        "name": "Gedächtnis und Notizen",
+        "short": "Gedächtnis"
+      }
+    },
+    "loop_state": {
+      "running": "Läuft",
+      "paused": "Pausiert",
+      "stopped": "Angehalten",
+      "unreadable": "Nicht lesbar"
+    },
+    "loop_reason": {
+      "first_visit": "Noch nicht gestartet",
+      "quiet_start": "Ruhige erste Tage",
+      "readonly": "Nur Anzeige"
+    },
+    "control": {
+      "pause": "Pausieren",
+      "stop": "Anhalten",
+      "resume": "Fortsetzen"
+    },
+    "track": {
+      "changed": {
+        "title": "Geändert",
+        "empty": "Noch nichts geändert."
+      },
+      "learned": {
+        "title": "Gelernt",
+        "empty": "Noch nichts gelernt."
+      }
+    },
+    "entry": {
+      "new": "Neu seit deinem letzten Blick",
+      "open": "In {loop} öffnen"
+    },
+    "field": {
+      "from": "Woher",
+      "expected": "Erwartet",
+      "seen": "Bisher beobachtet"
+    },
+    "kind": {
+      "memory": "Erinnerung",
+      "note": "Notiz",
+      "lesson": "Lektion",
+      "check": "Prüfung",
+      "parameter": "Einstellung",
+      "coding_policy": "Coding-Regel",
+      "skill": "Skill",
+      "routine": "Routine",
+      "agent": "Helfer",
+      "code": "Code-Änderung",
+      "other": "Änderung"
+    },
+    "state": {
+      "on_trial": "In der Probe",
+      "in_effect": "Wirksam",
+      "taken_back": "Zurückgenommen",
+      "archived": "Archiviert",
+      "locked": "Gesperrt"
+    },
+    "what": {
+      "coding_policy": "Eine Regel dafür, wie Coding-Agenten gesteuert werden"
+    },
+    "from": {
+      "quote": "du hast gesagt: „{quote}“",
+      "project": "Projekt {project}",
+      "requests": "aus {n} deiner Anfragen",
+      "tasks": "gemessen an {n} Aufgaben",
+      "own_note": "geschrieben, nachdem ein Werkzeug scheiterte und ein späterer Aufruf klappte"
+    },
+    "expected": {
+      "none": "Vorher wurde nichts festgehalten.",
+      "admitted": "Das zu halten, womit es zugelassen wurde: {proof}.",
+      "remembered": "In späteren Gesprächen zur Hand zu sein.",
+      "remembered_soul": "Von nun an zu prägen, wie er spricht und handelt.",
+      "recalled": "Dem Coding-Agenten mitgegeben zu werden, wenn eine spätere Aufgabe dasselbe betrifft.",
+      "check": "Nach einer Änderung unter {trigger} zu laufen.",
+      "check_any": "Nach jeder Änderung im Projekt zu laufen."
+    },
+    "proof": {
+      "better": "besser als ohne, gemessen an {n} Aufgaben",
+      "worse": "schlechter als ohne, gemessen an {n} Aufgaben",
+      "unclear": "kein klarer Unterschied, gemessen an {n} Aufgaben",
+      "as_good": "genauso gut für weniger, gemessen an {n} Aufgaben",
+      "pass": "{passed} von {n} Anfragen bestanden, gegenüber {without} von {m} ohne",
+      "pass_alone": "{passed} von {n} Anfragen bestanden",
+      "cost": "weniger Kosten pro Anfrage, gemessen an {n} Anfragen gegenüber {m} ohne",
+      "p": "weniger Korrekturen pro Anfrage, gemessen an {n} Anfragen gegenüber {m} ohne",
+      "requests": "gemessen an {n} Anfragen gegenüber {m} ohne",
+      "none": "nicht gemessen"
+    },
+    "seen": {
+      "not_measured": "Nicht gemessen.",
+      "uses_none": "Noch nicht benutzt.",
+      "runs_none": "Noch nicht gelaufen.",
+      "runs": "Bestandene Läufe: {passes} von {runs}.",
+      "uses": "Bisher benutzt: {uses}-mal.",
+      "outcomes": "Angenommen {accepted} von {uses}, korrigiert {corrected}, ignoriert {ignored}.",
+      "held": "Hat sich an {n} weiteren Aufgaben erneut gehalten.",
+      "not_held": "Hat sich an {n} weiteren Aufgaben nicht gehalten.",
+      "track": "In {shown} deiner Anfragen gezeigt. Durchgegangen: {through} von {shown}.",
+      "track_few": "In {shown} deiner Anfragen gezeigt. Zu wenige, um zu sagen, wie sie liefen (weniger als {min})."
+    },
+    "action": {
+      "take_back": "Zurücknehmen",
+      "lock": "Sperren",
+      "unlock": "Entsperren",
+      "named": "{action}: {what}",
+      "lock_effect": "Eine gesperrte Änderung bleibt, wie sie ist: Der Assistent ändert sie nicht und nimmt sie nicht von sich aus zurück. Du kannst es weiterhin."
+    }
+  }
+}

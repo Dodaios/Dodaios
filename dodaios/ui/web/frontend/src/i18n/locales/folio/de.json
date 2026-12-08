@@ -116,7 +116,6 @@
     "pr": {
       "link": "Pull-Request #{number}",
       "draft": "Entwurf",
-      "ready": "offen zur Prüfung",
       "checks": "Prüfungen: {checks}",
       "check": {
         "success": "bestanden",
@@ -203,17 +202,12 @@
       "sent": "{name} liest das Projekt. Neue Vorschläge erscheinen hier."
     },
     "idea": {
-      "open": "Eigene Idee hinzufügen",
-      "title_label": "Was soll getan werden?",
-      "title_placeholder": "Eine Zeile, zum Beispiel: Der Export-Knopf tut bei einer leeren Liste nichts",
-      "prompt_label": "Der Auftrag an den Coding-Agenten",
-      "prompt_placeholder": "Sag, was danach anders sein soll. Einfache Worte genügen.",
-      "send": "Vorschlag hinzufügen",
-      "cancel": "Abbrechen",
-      "missing": "Schreib eine Zeile als Titel und ein paar Worte als Auftrag."
+      "label": "Deine Idee für dieses Projekt",
+      "placeholder": "Beschreibe eine Idee für dieses Projekt…",
+      "added": "Deine Idee steht auf der Liste.",
+      "send": "Idee hinzufügen"
     },
     "building": {
-      "title": "In Arbeit",
       "empty": "Nichts wird gebaut. Ein freigegebener Vorschlag beginnt in wenigen Minuten.",
       "empty_paused": "Nichts wird gebaut. Alles ist angehalten."
     },
@@ -268,19 +262,38 @@
         "confirmed": "In Kraft",
         "amendment": "Änderungen warten auf dich"
       },
-      "lead": {
-        "none": "Dieses Projekt hat noch kein Leitbild. {name} kann eines aus den eigenen Dateien des Projekts entwerfen, oder du schreibst die Zeilen selbst. Ein Leitbild sagt, für wen das Projekt da ist, wofür es steht und welche Grenzen kein Vorschlag überschreiten darf.",
-        "draft": "Das ist ein Entwurf. Nichts davon gilt, bevor du es bestätigst. Du kannst jede Zeile umformulieren, entfernen und eigene hinzufügen.",
-        "confirmed": "Du hast dieses Leitbild {when} bestätigt. Es bleibt, wie es ist, bis du eine Änderung bestätigst.",
-        "amendment": "Diese Änderungen warten auf dich. Das Leitbild, das du bestätigt hast, gilt weiter, bis du sie bestätigst."
+      "force": {
+        "draft": "nichts gilt, bis du es bestätigst",
+        "amendment": "bis dahin gilt das bestätigte Leitbild"
       },
+      "at": {
+        "drafted": "entworfen {when}",
+        "changed": "geändert {when}",
+        "confirmed": "bestätigt {when}",
+        "folio": "entworfen {when}",
+        "person": "geschrieben {when}"
+      },
+      "line": {
+        "in_force": "In Kraft",
+        "waits": "Wartet auf dich"
+      },
+      "lists": "Die Listen des Leitbilds",
+      "all": "Alle",
+      "back_to_list": "Zurück zum Leitbild",
+      "passage": {
+        "folio": "Die Stelle, auf der sie beruht",
+        "person": "Die Stelle, aus der sie zuerst entworfen wurde"
+      },
+      "add_list": "Die Liste, in die die Zeile kommt",
+      "added": "Zu „{what}“ hinzugefügt. Sie wartet auf deine Bestätigung.",
+      "full": "„{what}“ hat {n} Zeilen, mehr fasst eine Liste nicht. Entferne zuerst eine.",
       "draft": "Aus den Dateien des Projekts entwerfen",
       "redraft": "Die Dateien erneut lesen",
       "confirm": "Leitbild bestätigen",
       "confirm_changes": "Änderungen bestätigen",
       "discard": "Entwurf verwerfen",
       "discard_changes": "Änderungen verwerfen",
-      "kept": "{n} von {total} entworfenen Zeilen wurden behalten. Eine Zeile fällt weg, wenn die zitierte Stelle nicht in der genannten Datei steht.",
+      "kept": "{n} von {total} entworfenen Zeilen behalten",
       "missing": "In diesem Projekt nicht gefunden: {what}.",
       "missing_kind": {
         "readme": "eine README",
@@ -291,22 +304,27 @@
       "section": {
         "audience": {
           "title": "Für wen es da ist",
+          "short": "Für wen",
           "hint": "Die Menschen, für die dieses Projekt gemacht ist."
         },
         "jobs": {
           "title": "Aufgaben, die es Menschen abnimmt",
+          "short": "Aufgaben",
           "hint": "Was jemand damit erledigt, in den eigenen Worten."
         },
         "principles": {
           "title": "Wofür es steht",
+          "short": "Grundsätze",
           "hint": "Woran sich das Projekt hält, wenn eine Entscheidung schwer ist."
         },
         "limits": {
           "title": "Harte Grenzen",
+          "short": "Grenzen",
           "hint": "Je ein Satz, an dem sich ein Vorschlag messen lässt. Kein Vorschlag darf eine überschreiten."
         },
         "not": {
           "title": "Was es bewusst nicht ist",
+          "short": "Ist nicht",
           "hint": "Was das Projekt mit Absicht weglässt."
         }
       },
@@ -324,7 +342,6 @@
       "cancel": "Abbrechen",
       "add": "Zeile hinzufügen",
       "add_label": "Eine eigene Zeile für: {what}",
-      "add_placeholder": "Eine eigene Zeile",
       "error": {
         "load": "Das Leitbild konnte nicht gelesen werden. {detail}",
         "charter_changed": "Das Leitbild hat sich geändert, seit du es gelesen hast. Sieh es dir noch einmal an und entscheide dann.",
@@ -340,7 +357,6 @@
     "chronicle": {
       "title": "Verlauf",
       "empty": "Abgeschlossene und aufgegebene Arbeit wird hier vermerkt, die neueste zuerst.",
-      "more": "{n} ältere Einträge zeigen",
       "declined": "Der Agent hat nichts geändert und gesagt, warum:"
     },
     "visual": {
@@ -381,18 +397,17 @@
     "inbox": {
       "label": "Arbeit in {project}",
       "needs": "Wartet auf dich",
-      "next": "Als Nächstes",
       "learned": "Gelernt",
-      "learned_row": "Prüfungen und Lehren",
-      "learned_meta": "{checks} Prüfungen, {lessons} Lehren",
-      "review_meta": "Wartet auf deine Prüfung",
       "local_branch": "Lokaler Branch",
-      "queued_meta": "Freigegeben, wartet auf einen Coding-Agenten",
       "needs_empty": "Gerade wartet nichts auf dich.",
-      "select": "Wähle links einen Eintrag, um ihn hier zu lesen.",
       "back": "Alle Einträge",
-      "goals_meta": "{open} offen, {done} bewertet",
-      "record_meta": "{n} abgeschlossene Läufe gezählt"
+      "work": "Pull Requests",
+      "ideas": "Ideen",
+      "kinds": "Art der Arbeit",
+      "all_kinds": "Alle",
+      "view_all": "Alle anzeigen",
+      "view_fewer": "Weniger anzeigen",
+      "kind_empty": "Von dieser Art von Arbeit gibt es hier noch nichts."
     },
     "outcome": {
       "merged": "zusammengeführt",
@@ -404,22 +419,13 @@
       "discarded": "verworfen"
     },
     "checks": {
-      "title": "Prüfungen und Lehren",
-      "checks": "Prüfungen",
-      "empty": "Kommt ein Fehler wieder, schreibt {name} eine Prüfung dafür. Die Prüfungen erscheinen hier.",
       "when": "gilt: {trigger}",
       "tally": "bestanden {passes}, fehlgeschlagen {fails}",
       "origin": "aus: {origin}",
       "archived": "archiviert"
     },
-    "lessons": {
-      "title": "Lehren",
-      "empty": "Was {name} aus Arbeit lernt, die gescheitert ist oder geändert werden musste, steht hier."
-    },
     "goals": {
       "title": "Ziele, die {name} sich selbst gesetzt hat",
-      "about": "{name} schreibt diese Ziele aus der eigenen Bilanz. Ein Ziel wird bewertet, sobald seine Läufe vorliegen, mit den Zahlen, und sein Zielwert wird danach nie geändert.",
-      "empty": "Noch kein Ziel. {name} setzt das erste beim nächsten Blick auf dieses Projekt.",
       "baseline_none": "Als es gesetzt wurde, war hier noch kein solcher Lauf abgeschlossen.",
       "set": "gesetzt am {when}",
       "judged": "bewertet am {when}",
@@ -456,8 +462,6 @@
     },
     "record": {
       "title": "Was es über seine Arbeit weiß",
-      "cells": "Nach Art der Arbeit",
-      "empty": "Hier ist noch kein Lauf zu Ende gegangen, also gibt es nichts zu zählen.",
       "run_one": "1 Lauf",
       "runs": "{n} Läufe",
       "outcome": {
@@ -474,17 +478,39 @@
         "same": "Keine Veränderung: {recent} der letzten {of} Läufe unverändert zusammengeführt, {before} der {of} davor."
       },
       "nudges": "Folgeaufträge pro Lauf, Median: {value}",
-      "mastered": "beherrscht",
       "mastered_title": "Mindestens vier der letzten fünf Läufe wurden unverändert zusammengeführt. {name} beginnt zuerst andere Arten von Arbeit.",
       "sources": "Woher die Vorschläge kommen",
-      "sources_empty": "Hier wurde noch kein Vorschlag geschrieben.",
       "source": {
+        "proposed": "vorgeschlagen: {n}",
         "started": "begonnen: {n}",
         "declined": "vom Agenten abgelehnt: {n}",
         "discarded": "von dir verworfen: {n}",
-        "merged": "zusammengeführt: {n}"
+        "merged": "zusammengeführt: {n}",
+        "row": "{n} von {total} begonnen"
       },
-      "rest": "Ruht seit {since}: Ihre letzten {n} Vorschläge wurden abgelehnt oder verworfen (abgelehnt: {declined}, verworfen: {discarded}). Bis {until} beginnt {name} keinen ihrer Vorschläge von selbst. Du kannst sie trotzdem freigeben."
+      "rest": "Ruht seit {since}: Ihre letzten {n} Vorschläge wurden abgelehnt oder verworfen (abgelehnt: {declined}, verworfen: {discarded}). Bis {until} beginnt {name} keinen ihrer Vorschläge von selbst. Du kannst sie trotzdem freigeben.",
+      "state": {
+        "unknown": "Noch kein Lauf",
+        "too_few": "Zu wenige Läufe",
+        "learning": "Lernt",
+        "mastered": "Beherrscht",
+        "losing": "Lässt nach",
+        "resting": "Ruht"
+      },
+      "state_few": "Zu wenige Läufe: {settled} von {needed}",
+      "mark": {
+        "clean": "Unverändert zusammengeführt",
+        "corrected": "Nach deiner Änderung zusammengeführt",
+        "closed": "Geschlossen oder abgelehnt",
+        "failed": "Gescheitert",
+        "declined": "Vom Agenten abgelehnt"
+      },
+      "standing": {
+        "losing": "Lässt nach: Die jüngsten Läufe gingen schlechter aus als die davor.",
+        "resting": "Ruht: {name} beginnt diese Arbeit vorerst nicht von sich aus."
+      },
+      "last_one": "Der letzte Lauf",
+      "last": "Die letzten {n} Läufe, der neueste zuerst"
     },
     "research": {
       "scope": "Fragestellung eingrenzen",
@@ -502,6 +528,23 @@
       "unread": "Nicht lesbare Quellen",
       "capacity": "Die Recherche wartet auf freie Kapazität.",
       "retry": "Die Recherche versucht es später erneut."
+    },
+    "row": {
+      "pr": "#{number}",
+      "created": "erstellt {when}",
+      "updated": "aktualisiert {when}",
+      "state": {
+        "open": "Offen",
+        "pending": "Prüfungen laufen noch",
+        "failing": "Prüfungen gescheitert",
+        "building": "In Arbeit",
+        "merged": "Zusammengeführt",
+        "failed": "Gescheitert",
+        "idea": "Idee",
+        "queued": "Freigegeben",
+        "check": "Prüfung",
+        "lesson": "Lektion"
+      }
     }
   }
 }

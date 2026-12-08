@@ -1,0 +1,145 @@
+{
+  "learning_book": {
+    "title": "学习手册",
+    "loading": "正在加载学习手册",
+    "view_all": "查看全部",
+    "show_less": "收起",
+    "earlier": "显示更早的条目",
+    "back": "返回",
+    "empty_from": "这里没有来自“{loop}”的内容。",
+    "error": {
+      "load": "无法加载学习手册（{detail}）。请确认 Dodaios 正在运行，然后重试。",
+      "retry": "重试",
+      "action": "没有成功：{detail}"
+    },
+    "since": {
+      "first": "到目前为止：学到 {learned} 条，改动 {changed} 条",
+      "new": "自{when}以来：学到 {learned} 条，改动 {changed} 条",
+      "none": "自{when}以来没有新内容"
+    },
+    "head": {
+      "paused": "{loops}已暂停",
+      "stopped": "{loops}已停止",
+      "unreadable": "{loops}无法读取",
+      "unreadable_many": "{of} 个地方中有 {n} 个无法读取"
+    },
+    "filter": {
+      "label": "按学习的地方筛选",
+      "all": "全部"
+    },
+    "loops": {
+      "title": "它在哪里学习"
+    },
+    "loop": {
+      "memory": {
+        "name": "记忆与笔记",
+        "short": "记忆"
+      }
+    },
+    "loop_state": {
+      "running": "运行中",
+      "paused": "已暂停",
+      "stopped": "已停止",
+      "unreadable": "无法读取"
+    },
+    "loop_reason": {
+      "first_visit": "尚未开始",
+      "quiet_start": "安静的最初几天",
+      "readonly": "仅显示"
+    },
+    "control": {
+      "pause": "暂停",
+      "stop": "停止",
+      "resume": "恢复"
+    },
+    "track": {
+      "changed": {
+        "title": "改动的",
+        "empty": "还没有任何改动。"
+      },
+      "learned": {
+        "title": "学到的",
+        "empty": "还没有学到什么。"
+      }
+    },
+    "entry": {
+      "new": "自你上次查看以来的新内容",
+      "open": "在“{loop}”中打开"
+    },
+    "field": {
+      "from": "来源",
+      "expected": "预期",
+      "seen": "目前观察到"
+    },
+    "kind": {
+      "memory": "记忆",
+      "note": "笔记",
+      "lesson": "经验",
+      "check": "检查",
+      "parameter": "设置",
+      "coding_policy": "编码规则",
+      "skill": "技能",
+      "routine": "例行任务",
+      "agent": "助手",
+      "code": "代码改动",
+      "other": "改动"
+    },
+    "state": {
+      "on_trial": "试用中",
+      "in_effect": "生效中",
+      "taken_back": "已撤回",
+      "archived": "已归档",
+      "locked": "已锁定"
+    },
+    "what": {
+      "coding_policy": "一条关于如何引导编码代理的规则"
+    },
+    "from": {
+      "quote": "你说过：“{quote}”",
+      "project": "项目 {project}",
+      "requests": "来自你的 {n} 次请求",
+      "tasks": "在 {n} 个任务上测量",
+      "own_note": "在某个工具失败、之后的调用成功后写下"
+    },
+    "expected": {
+      "none": "事先没有记下任何预期。",
+      "admitted": "保持让它被放行的结果：{proof}。",
+      "remembered": "在以后的对话中随时可用。",
+      "remembered_soul": "从现在起影响它说话和行动的方式。",
+      "recalled": "当以后的任务涉及同一件事时，交给编码代理。",
+      "check": "在 {trigger} 下有改动后运行。",
+      "check_any": "在项目的每次改动后运行。"
+    },
+    "proof": {
+      "better": "比没有它时更好，在 {n} 个任务上测量",
+      "worse": "比没有它时更差，在 {n} 个任务上测量",
+      "unclear": "没有明显差别，在 {n} 个任务上测量",
+      "as_good": "同样好且花费更少，在 {n} 个任务上测量",
+      "pass": "{n} 次请求中通过 {passed} 次，没有它时 {m} 次中通过 {without} 次",
+      "pass_alone": "{n} 次请求中通过 {passed} 次",
+      "cost": "每次请求花费更少，在 {n} 次请求上测量，对照没有它的 {m} 次",
+      "p": "每次请求需要的修正更少，在 {n} 次请求上测量，对照没有它的 {m} 次",
+      "requests": "在 {n} 次请求上测量，对照没有它的 {m} 次",
+      "none": "未测量"
+    },
+    "seen": {
+      "not_measured": "未测量。",
+      "uses_none": "尚未使用。",
+      "runs_none": "尚未运行。",
+      "runs": "通过的运行：{runs} 次中的 {passes} 次。",
+      "uses": "目前使用次数：{uses}。",
+      "outcomes": "{uses} 次中接受 {accepted} 次，纠正 {corrected} 次，忽略 {ignored} 次。",
+      "held": "在另外 {n} 个任务上再次站得住。",
+      "not_held": "在另外 {n} 个任务上没有站住。",
+      "track": "在你的 {shown} 次请求中出现过。顺利完成：{shown} 次中的 {through} 次。",
+      "track_few": "在你的 {shown} 次请求中出现过。次数太少，还说不出结果如何（少于 {min} 次）。"
+    },
+    "action": {
+      "take_back": "撤回",
+      "lock": "锁定",
+      "unlock": "解锁",
+      "named": "{action}：{what}",
+      "lock_effect": "锁定的改动保持原样：助手不会自行更改它，也不会自行撤回它。你仍然可以。"
+    }
+  }
+}

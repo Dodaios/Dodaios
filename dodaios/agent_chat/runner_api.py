@@ -29,6 +29,7 @@ import logging
 import platform
 import time
 import uuid
+from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,6 +50,7 @@ from dodaios.agent_chat.tools import (
 from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
 from dodaios.core.protocols import BrainDelta, BrainMessage, BrainRequest
 from dodaios.core.response_style import CONVERSATIONAL_RESPONSE_STYLE
+from dodaios.core.tool_call_ids import history_tool_call_ids, reserve_tool_call_id
 
 log = logging.getLogger(__name__)
 
@@ -183,6 +185,9 @@ class TurnHandle:
     #: the session keeps it even when the turn never reaches its end (a
     #: reboot, a crash). ``None``: only the turn's return value carries it.
     on_conversation: Callable[[str], None] | None = None
+    #: Called with ``(kind, state_patch)`` whenever a cloud or detached remote
+    #: turn establishes or advances durable reattach state across restarts.
+    on_remote_turn: Callable[[str, dict[str, Any]], None] | None = None
     #: The phone reply style, carried as system context by the brain runner.
     channel_style: str = ""
     #: Compaction floor (``after_seq``) for reloading events on continuation waves.
@@ -209,6 +214,58 @@ def _separate_reply(payload: dict[str, Any]) -> str:
     if payload.get("kind") == "call_message":
         return str(payload.get("text") or "")
     return replay(payload)
+
+
+def _stored_tool_call_ids(events: list[dict[str, Any]]) -> set[str]:
+    return {
+        str(call_id)
+        for event in events
+        if event.get("kind") == "tool_call"
+        and (call_id := (event.get("payload") or {}).get("call_id"))
+    }
+
+
+def _paired_history_events(
+    events: list[dict[str, Any]], start: int,
+) -> list[dict[str, Any]]:
+    """Make legacy call ids unique and attach each result to its own turn's call."""
+    seen = _stored_tool_call_ids(events[:start])
+    reserved = seen | _stored_tool_call_ids(events[start:])
+    pending: dict[str, dict[str, deque[str]]] = defaultdict(lambda: defaultdict(deque))
+    out = []
+    for position, event in enumerate(events[start:], start=start):
+        kind = event.get("kind")
+        if kind not in {"tool_call", "tool_result", "turn_finished"}:
+            out.append(event)
+            continue
+        payload = event.get("payload") or {}
+        turn_id = str(payload.get("turn_id") or "")
+        raw_id = str(payload.get("call_id") or "")
+        if kind == "turn_finished":
+            pending.pop(turn_id, None)
+            out.append(event)
+            continue
+        if kind == "tool_call":
+            call_id = raw_id
+            if not call_id or call_id in seen:
+                # The event's position is stable when the replay window moves.
+                base = f"call_replay_{position}"
+                call_id = base
+                suffix = 0
+                while call_id in reserved:
+                    suffix += 1
+                    call_id = f"{base}_{suffix}"
+                reserved.add(call_id)
+            seen.add(raw_id)
+            pending[turn_id][raw_id].append(call_id)
+        else:
+            calls = pending.get(turn_id, {}).get(raw_id)
+            if not calls:
+                # A bounded history may start after the corresponding call.
+                continue
+            call_id = calls.popleft()
+        out.append({**event, "payload": {**payload, "call_id": call_id}})
+    return out
 
 
 def _is_foreign_turn(
@@ -245,7 +302,7 @@ def _tool_call_block(
         return {"type": "text", "text": note} if note else None
     block: dict[str, Any] = {
         "type": "tool_use",
-        "id": str(payload.get("call_id") or f"call_{uuid.uuid4().hex[:8]}"),
+        "id": payload["call_id"],
         "name": str(payload.get("name") or ""),
         "input": payload.get("input") or {},
     }
@@ -262,7 +319,7 @@ def _tool_result_message(payload: dict[str, Any]) -> BrainMessage:
     return BrainMessage(
         role="tool",
         content=_cap(output, _TOOL_RESULT_CAP),
-        tool_call_id=str(payload.get("call_id") or ""),
+        tool_call_id=payload["call_id"],
         name=str(payload.get("name") or ""),
     )
 
@@ -292,6 +349,35 @@ async def _maybe_emit_api_handover(
         await handle.emit(packet.notice_event(turn_id=handle.turn_id))
 
 
+def _notice_replay(
+    ev: dict[str, Any],
+    payload: dict[str, Any],
+    *,
+    answered: bool,
+    recall_ids: bool,
+) -> str:
+    """Replay text for a notice event in model history, or ``""`` when silent."""
+    from dodaios.agent_chat import recall as _recall
+    from dodaios.agent_chat import side_threads as _side_threads
+
+    notice_kind = payload.get("kind")
+    seq = int(ev.get("seq") or 0)
+    if notice_kind in _recall.REPORT_KINDS:
+        return _recall.report_replay(seq, payload, answered=answered, with_id=recall_ids)
+    if notice_kind in (_side_threads.FINISHED, "call_message"):
+        return _separate_reply(payload)
+    if notice_kind == _recall.REMINDER_NOTICE_KIND:
+        return _recall.reminder_replay(seq, payload, with_id=recall_ids)
+    if notice_kind == _recall.PROACTIVE_INSIGHT_KIND:
+        return _recall.insight_replay(seq, payload, with_id=recall_ids)
+    if notice_kind in {"memory_tidy", "agents_retired"} and payload.get("voice"):
+        said = _recall.one_line(payload.get("voice"), 500)
+        return f"(on your own) {said}"
+    if recall_ids and notice_kind == _recall.TRIGGER_NOTICE_KIND:
+        return _recall.trigger_notice_replay(seq, payload)
+    return ""
+
+
 def messages_from_events(
     events: list[dict[str, Any]],
     *,
@@ -313,7 +399,6 @@ def messages_from_events(
     card whose rest is read with ``recall`` (``agent_chat.recall``).
     """
     from dodaios.agent_chat import recall as _recall
-    from dodaios.agent_chat import side_threads as _side_threads
 
     out: list[BrainMessage] = []
     pending_blocks: list[dict[str, Any]] = []
@@ -332,7 +417,8 @@ def messages_from_events(
         pending_blocks = []
 
     internal: dict[str, dict[str, Any]] = {}
-    window = events[-max_events:] if max_events else events
+    start = max(0, len(events) - max_events) if max_events else 0
+    window = _paired_history_events(events, start)
     answered_to = _recall.last_answer_index(window) if recall_ids else -1
     turn_provider = ""
     turn_runner = ""
@@ -346,45 +432,12 @@ def messages_from_events(
         if kind == "agent_message":
             internal[str(payload.get("message_id"))] = payload
             continue
-        if kind == "notice" and payload.get("kind") in _recall.REPORT_KINDS:
-            flush()
-            text = _recall.report_replay(
-                int(ev.get("seq") or 0),
-                payload,
-                answered=position < answered_to,
-                with_id=recall_ids,
+        if kind == "notice":
+            text = _notice_replay(
+                ev, payload, answered=position < answered_to, recall_ids=recall_ids
             )
             if text:
-                out.append(BrainMessage(role="assistant", content=text))
-            continue
-        if kind == "notice" and payload.get("kind") in (_side_threads.FINISHED, "call_message"):
-            # An independent answer beside a running request or spoken conversation.
-            text = _separate_reply(payload)
-            if text:
                 flush()
-                out.append(BrainMessage(role="assistant", content=text))
-            continue
-        if kind == "notice" and payload.get("kind") == _recall.REMINDER_NOTICE_KIND:
-            # The chat shows a due reminder as the assistant telling it.
-            text = _recall.reminder_replay(int(ev.get("seq") or 0), payload, with_id=recall_ids)
-            if text:
-                flush()
-                out.append(BrainMessage(role="assistant", content=text))
-            continue
-        if (
-            kind == "notice"
-            and payload.get("kind") in {"memory_tidy", "agents_retired"}
-            and payload.get("voice")
-        ):
-            # The chat shows the tidy-up (or archived agents) as assistant voice.
-            flush()
-            said = _recall.one_line(payload.get("voice"), 500)
-            out.append(BrainMessage(role="assistant", content=f"(on your own) {said}"))
-            continue
-        if recall_ids and kind == "notice" and payload.get("kind") == _recall.TRIGGER_NOTICE_KIND:
-            flush()
-            text = _recall.trigger_notice_replay(int(ev.get("seq") or 0), payload)
-            if text:
                 out.append(BrainMessage(role="assistant", content=text))
             continue
         if kind == "agent_message_status":
@@ -539,6 +592,7 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     messages = messages_from_events(
         handle.history, target_provider=provider, target_runner="api"
     )
+    used_call_ids = _stored_tool_call_ids(handle.history) | history_tool_call_ids(messages)
     messages.append(
         BrainMessage(role="user", content=user_text, images=await _plain_images(handle, brain))
     )
@@ -655,7 +709,7 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                 if text:
                     blocks.append({"type": "text", "text": text})
                 for tc in tool_calls:
-                    tc.setdefault("id", f"call_{uuid.uuid4().hex[:8]}")
+                    tc["id"] = reserve_tool_call_id(tc.get("id"), used_call_ids)
                     block = {
                         "type": "tool_use",
                         "id": tc["id"],

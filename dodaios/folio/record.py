@@ -6,15 +6,18 @@ is estimated.
 * A **cell** is one kind of work in one project: the ``(source, kind, level)``
   of a proposal. Per cell the record counts how its runs ended (merged as
   built, merged after the person changed it, closed or rejected, failed,
-  declined) and the median number of follow-up orders they needed.
+  declined) and the median number of follow-up orders they needed. Its last
+  :data:`LAST_RUNS` settled runs are also named one by one (id and outcome),
+  so the page can draw each as a mark that opens its run.
 * **Learning progress** of a cell compares how many of its last
   :data:`PROGRESS_SPAN` settled runs merged as built with the
   :data:`PROGRESS_SPAN` before. With fewer runs than both spans the answer is
   "too few runs to say". It is always counts, "x of n", never a percentage.
 * A cell is **mastered** once it has :data:`MASTERED_SPAN` settled runs and
   :data:`MASTERED_CLEAN` of the last :data:`MASTERED_SPAN` merged as built.
-* Per **source** of proposals the record counts what was started, declined by
-  the coding agent, discarded by the person and merged. A source whose last
+* Per **source** of proposals the record counts what was proposed, started,
+  declined by the coding agent, discarded by the person and merged, and when
+  one of its proposals last changed. A source whose last
   :data:`REST_AFTER` decided proposals were all declined or discarded is
   **rested**: for :data:`REST_MS` Folio starts none of its proposals by itself
   (they still show, and the person can seal them). A later merge of one of its
@@ -52,6 +55,9 @@ REST_MS: Final[int] = 14 * 86_400_000
 PROGRESS_SPAN: Final[int] = 4
 MASTERED_SPAN: Final[int] = 5
 MASTERED_CLEAN: Final[int] = 4
+#: How many of a cell's last settled runs the page gets one by one, to draw each
+#: as a mark that opens its run: five, the span "mastered" is read from.
+LAST_RUNS: Final[int] = MASTERED_SPAN
 #: How much of a project's history one reading takes in.
 RUNS_READ: Final[int] = 400
 PROPOSALS_READ: Final[int] = 800
@@ -92,6 +98,10 @@ class Cell:
     outcomes: tuple[str, ...] = ()
     #: The follow-up orders each of those runs needed, in the same order.
     nudges: tuple[int, ...] = ()
+    #: The ids of those runs, in the same order.
+    runs: tuple[str, ...] = ()
+    #: When each of those runs came to its end, in the same order.
+    ended_ms: tuple[int, ...] = ()
 
     @property
     def settled(self) -> int:
@@ -138,7 +148,17 @@ class Cell:
             "nudges": median(list(self.nudges)),
             "mastered": self.mastered,
             "progress": self.progress(),
+            "last": self.last(),
         }
+
+    def last(self) -> list[dict[str, Any]]:
+        """Its last :data:`LAST_RUNS` settled runs, the newest first: id, outcome, when it ended."""
+        return [
+            {"id": run, "outcome": ended, "at_ms": at}
+            for run, ended, at in zip(
+                self.runs[:LAST_RUNS], self.outcomes, self.ended_ms, strict=False
+            )
+        ]
 
 
 def cells(runs: list[Run], proposals: dict[str, Proposal]) -> dict[CellKey, Cell]:
@@ -155,6 +175,8 @@ def cells(runs: list[Run], proposals: dict[str, Proposal]) -> dict[CellKey, Cell
             level=key[2],
             outcomes=tuple(outcome(run) for run in found),
             nudges=tuple(nudges_of(run) for run in found),
+            runs=tuple(run.id for run in found),
+            ended_ms=tuple(run.updated_ms for run in found),
         )
         for key, found in ended.items()
     }
@@ -216,7 +238,8 @@ def resting(store: FolioStore, project: str, now: int) -> dict[str, Rest]:
 
 
 def sources(proposals: list[Proposal], rests: dict[str, Rest]) -> list[dict[str, Any]]:
-    """Per source: what was started, declined, discarded and merged, and its rest."""
+    """Per source: what was proposed, started, declined, discarded and merged, when one of
+    its proposals last changed, and its rest."""
     out: list[dict[str, Any]] = []
     for source in sorted({p.source for p in proposals}):
         own = [p for p in proposals if p.source == source]
@@ -229,6 +252,8 @@ def sources(proposals: list[Proposal], rests: dict[str, Rest]) -> list[dict[str,
                 "declined": sum(1 for p in own if p.state == "declined"),
                 "discarded": sum(1 for p in own if p.state == "discarded"),
                 "merged": sum(1 for p in own if p.state == "merged"),
+                # When something last happened to one of its proposals: the time of its row.
+                "at_ms": max(p.updated_ms for p in own),
                 "rest": None
                 if rest is None
                 else {

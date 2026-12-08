@@ -1,0 +1,145 @@
+{
+  "learning_book": {
+    "title": "Livro de aprendizagem",
+    "loading": "A carregar o livro de aprendizagem",
+    "view_all": "Ver tudo",
+    "show_less": "Ver menos",
+    "earlier": "Mostrar entradas anteriores",
+    "back": "Voltar",
+    "empty_from": "Não há aqui nada de {loop}.",
+    "error": {
+      "load": "Não foi possível carregar o livro de aprendizagem ({detail}). Verifica se o Dodaios está a correr e tenta de novo.",
+      "retry": "Tentar de novo",
+      "action": "Isso não funcionou: {detail}"
+    },
+    "since": {
+      "first": "Até agora: {learned} aprendido, {changed} mudado",
+      "new": "Desde {when}: {learned} aprendido, {changed} mudado",
+      "none": "Nada de novo desde {when}"
+    },
+    "head": {
+      "paused": "{loops} em pausa",
+      "stopped": "{loops} parado",
+      "unreadable": "{loops} não pôde ser lido",
+      "unreadable_many": "{n} de {of} lugares não puderam ser lidos"
+    },
+    "filter": {
+      "label": "Filtrar pelo lugar onde aprendeu",
+      "all": "Tudo"
+    },
+    "loops": {
+      "title": "Onde aprende"
+    },
+    "loop": {
+      "memory": {
+        "name": "Memória e notas",
+        "short": "Memória"
+      }
+    },
+    "loop_state": {
+      "running": "A correr",
+      "paused": "Em pausa",
+      "stopped": "Parado",
+      "unreadable": "Não foi possível ler"
+    },
+    "loop_reason": {
+      "first_visit": "Ainda não começou",
+      "quiet_start": "Primeiros dias tranquilos",
+      "readonly": "Só é mostrado"
+    },
+    "control": {
+      "pause": "Pausar",
+      "stop": "Parar",
+      "resume": "Retomar"
+    },
+    "track": {
+      "changed": {
+        "title": "Mudado",
+        "empty": "Ainda nada mudado."
+      },
+      "learned": {
+        "title": "Aprendido",
+        "empty": "Ainda nada aprendido."
+      }
+    },
+    "entry": {
+      "new": "Novo desde a tua última visita",
+      "open": "Abrir em {loop}"
+    },
+    "field": {
+      "from": "Origem",
+      "expected": "Esperado",
+      "seen": "Observado até agora"
+    },
+    "kind": {
+      "memory": "Memória",
+      "note": "Nota",
+      "lesson": "Lição",
+      "check": "Verificação",
+      "parameter": "Definição",
+      "coding_policy": "Regra de programação",
+      "skill": "Skill",
+      "routine": "Rotina",
+      "agent": "Ajudante",
+      "code": "Mudança de código",
+      "other": "Mudança"
+    },
+    "state": {
+      "on_trial": "Em teste",
+      "in_effect": "Em vigor",
+      "taken_back": "Desfeito",
+      "archived": "Arquivado",
+      "locked": "Bloqueado"
+    },
+    "what": {
+      "coding_policy": "Uma regra sobre como os agentes de programação são conduzidos"
+    },
+    "from": {
+      "quote": "disseste: “{quote}”",
+      "project": "projeto {project}",
+      "requests": "de {n} dos teus pedidos",
+      "tasks": "medido em {n} tarefas",
+      "own_note": "escrita depois de uma ferramenta falhar e uma chamada posterior funcionar"
+    },
+    "expected": {
+      "none": "Nada foi registado de antemão.",
+      "admitted": "Manter aquilo que a fez ser admitida: {proof}.",
+      "remembered": "Estar à mão em conversas posteriores.",
+      "remembered_soul": "Moldar, daqui em diante, a forma como fala e age.",
+      "recalled": "Ser entregue ao agente de programação quando uma tarefa posterior tratar do mesmo.",
+      "check": "Correr depois de uma mudança em {trigger}.",
+      "check_any": "Correr depois de cada mudança no projeto."
+    },
+    "proof": {
+      "better": "melhor do que sem ela, medido em {n} tarefas",
+      "worse": "pior do que sem ela, medido em {n} tarefas",
+      "unclear": "sem uma diferença clara, medido em {n} tarefas",
+      "as_good": "tão bom por menos, medido em {n} tarefas",
+      "pass": "passaram {passed} de {n} pedidos, contra {without} de {m} sem ela",
+      "pass_alone": "passaram {passed} de {n} pedidos",
+      "cost": "menos custo por pedido, medido em {n} pedidos contra {m} sem ela",
+      "p": "menos correções por pedido, medido em {n} pedidos contra {m} sem ela",
+      "requests": "medido em {n} pedidos contra {m} sem ela",
+      "none": "não medido"
+    },
+    "seen": {
+      "not_measured": "Não medido.",
+      "uses_none": "Ainda não usado.",
+      "runs_none": "Ainda não correu.",
+      "runs": "Execuções aprovadas: {passes} de {runs}.",
+      "uses": "Utilizações até agora: {uses}.",
+      "outcomes": "Aceites {accepted} de {uses}, corrigidas {corrected}, ignoradas {ignored}.",
+      "held": "Manteve-se de novo em mais {n} tarefas.",
+      "not_held": "Não se manteve em mais {n} tarefas.",
+      "track": "Mostrada em {shown} dos teus pedidos. Correram bem: {through} de {shown}.",
+      "track_few": "Mostrada em {shown} dos teus pedidos. São poucos para dizer como correram (menos de {min})."
+    },
+    "action": {
+      "take_back": "Desfazer",
+      "lock": "Bloquear",
+      "unlock": "Desbloquear",
+      "named": "{action}: {what}",
+      "lock_effect": "Uma mudança bloqueada fica como está: o assistente não a muda nem a desfaz por si. Tu continuas a poder."
+    }
+  }
+}

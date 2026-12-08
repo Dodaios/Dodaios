@@ -5,6 +5,7 @@ import {
   applySessionCloudResult,
   fetchSessionCloudDiff,
   fetchSessionCloudStatus,
+  syncSessionCloud,
   type CloudCapability,
   type CloudStatusResponse,
 } from "@/lib/agentCloudApi";
@@ -25,7 +26,7 @@ function fallbackCloudUrl(cloud: CloudCapability, vendorSession: string): string
 
 function statusPillClass(state: string): string {
   const low = state.toLowerCase();
-  if (low === "ready" || low === "applied" || low === "active") {
+  if (low === "ready" || low === "applied" || low === "active" || low === "idle") {
     return "bg-emerald-500/15 text-emerald-400";
   }
   if (low === "failed" || low === "error") {
@@ -36,10 +37,11 @@ function statusPillClass(state: string): string {
 
 /**
  * Compact action bar above the composer for async provider-cloud threads
- * (Claude Cloud, Codex Cloud, Devin Cloud): auto-polls status, open in web,
- * inspect diff, apply locally or copy the CLI teleport command. A cloud whose
- * session can come to this computer (`continues_locally`) offers that first:
- * the thread moves here and its next message continues the session there.
+ * (Claude Cloud, Codex Cloud, Devin Cloud): auto-polls status, triggers live
+ * reattachment sync, opens in web, inspects diff, applies locally or copies
+ * the CLI teleport command. A cloud whose session can come to this computer
+ * (`continues_locally`) offers that first: the thread moves here and its next
+ * message continues the session there.
  */
 export function ThreadCloudBar({
   session,
@@ -61,9 +63,10 @@ export function ThreadCloudBar({
   const [busy, setBusy] = useState<"" | "status" | "diff" | "apply">("");
   const vendorSession = (session.vendor_session ?? "").trim();
   const taskRunning = cloud.mode === "task" && running;
+  const canPollStatus = cloud.mode === "task" || cloud.supports_live_reattach === true;
   // A slow read for an earlier turn may finish after the next turn is done.
-  const requestKey = useMemo(() => ({ sessionId: session.session_id, vendorSession, taskRunning }),
-    [session.session_id, vendorSession, taskRunning]);
+  const requestKey = useMemo(() => ({ sessionId: session.session_id, vendorSession, running }),
+    [session.session_id, vendorSession, running]);
   const activeRequest = useRef(requestKey);
   activeRequest.current = requestKey;
 
@@ -77,9 +80,17 @@ export function ThreadCloudBar({
 
   const loadStatus = useCallback(async (announce: boolean) => {
     const sid = session.session_id;
-    if (!vendorSession || cloud.mode !== "task" || taskRunning) return;
+    if (!vendorSession || !canPollStatus) return;
     if (announce) setBusy("status");
     try {
+      if (announce) {
+        try {
+          await syncSessionCloud(sid);
+        } catch {
+          /* best-effort wake; status read below still runs */
+        }
+      }
+      if (running) return;
       const next = await fetchSessionCloudStatus(sid);
       if (activeRequest.current !== requestKey) return;
       setStatus(next);
@@ -91,26 +102,26 @@ export function ThreadCloudBar({
     } finally {
       if (activeRequest.current === requestKey && announce) setBusy("");
     }
-  }, [session.session_id, vendorSession, cloud.mode, taskRunning, requestKey, pushToast]);
+  }, [session.session_id, vendorSession, canPollStatus, running, requestKey, pushToast]);
 
-  // Initial status fetch + auto-poll while task is pending/running.
+  // Initial status fetch + auto-poll while task/session is pending or running remotely.
   useEffect(() => {
-    if (!vendorSession || cloud.mode !== "task") return;
+    if (!vendorSession || !canPollStatus || running) return;
     void loadStatus(false);
-  }, [vendorSession, cloud.mode, loadStatus]);
+  }, [vendorSession, canPollStatus, running, loadStatus]);
 
   const statusText = status?.status ?? "";
   useEffect(() => {
-    if (!vendorSession || cloud.mode !== "task" || taskRunning) return;
+    if (!vendorSession || !canPollStatus || running) return;
     if (statusText && statusText !== "pending" && statusText !== "running") return;
     const timer = window.setInterval(() => { void loadStatus(false); }, AUTO_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [vendorSession, cloud.mode, taskRunning, statusText, loadStatus]);
+  }, [vendorSession, canPollStatus, running, statusText, loadStatus]);
 
   if (!vendorSession || cloud.mode === "stream") return null;
 
   const webUrl = status?.url || fallbackCloudUrl(cloud, vendorSession);
-  const statusLabel = taskRunning ? t("common.running") : statusText;
+  const statusLabel = running ? t("common.running") : statusText;
   const canDiff = cloud.supports_diff && !taskRunning && (status?.can_diff ?? cloud.mode !== "task");
   const canApply = cloud.supports_apply && !taskRunning && (status?.can_apply ?? cloud.mode !== "task");
   // While the agent works the move waits for its answer (the picker shows it).
@@ -179,7 +190,7 @@ export function ThreadCloudBar({
           <span className="font-medium text-foreground">{cloud.label}</span>
           <span className="max-w-[180px] truncate font-mono text-[11px]">{vendorSession}</span>
           {statusLabel && (
-            <span className={cn("rounded-md px-1.5 py-0.5 text-[11px]", statusPillClass(taskRunning ? "running" : statusText))}>
+            <span className={cn("rounded-md px-1.5 py-0.5 text-[11px]", statusPillClass(running ? "running" : statusText))}>
               {statusLabel}
             </span>
           )}
@@ -193,8 +204,8 @@ export function ThreadCloudBar({
               <span>{t("ide_threads.cloud_continue_here")}</span>
             </button>
           )}
-          {cloud.mode === "task" && (
-            <button type="button" onClick={() => void loadStatus(true)} disabled={busy !== "" || taskRunning}
+          {canPollStatus && (
+            <button type="button" onClick={() => void loadStatus(true)} disabled={busy !== ""}
               data-testid="thread-cloud-refresh"
               className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-50">
               {busy === "status" ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : <RefreshCw className="h-3 w-3" aria-hidden />}

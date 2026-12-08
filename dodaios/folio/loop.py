@@ -26,15 +26,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, TypeVar
 
 from loguru import logger
 
 from . import (
     activity,
     builder,
+    capabilities,
     capability,
     capacity,
     charter,
@@ -74,10 +75,24 @@ MAX_AUTO_RUNS_PER_DAY: Final[int] = 4
 MODES: Final[tuple[int, ...]] = (1, 2, 3)
 CHOICES: Final[tuple[str, ...]] = ("auto", "on", "off")
 _DAY_MS: Final[int] = 86_400_000
+#: The newest proposals and runs, over every project, the page gets; the runs a kind of
+#: work names as its last ones come with them, however old (:meth:`Folio._overview`).
+PAGE_PROPOSALS: Final[int] = 300
+PAGE_RUNS: Final[int] = 120
 
 Publish = Callable[[Any], Awaitable[None]]
+_Held = TypeVar("_Held", Proposal, Run)
 
 _current: Folio | None = None
+
+
+def _with_named(
+    newest: list[_Held], learned: Mapping[str, dict[str, Any]], field: str
+) -> list[_Held]:
+    """``newest`` and, once each, what every project's record names under ``field``."""
+    held = {item.id for item in newest}
+    named = {item.id: item for known in learned.values() for item in known[field]}
+    return newest + [item for key, item in named.items() if key not in held]
 
 
 def current() -> Folio | None:
@@ -104,6 +119,7 @@ class Folio:
         self._code_profile = code_profile
         self._team_talk = team_talk
         self._research = research.Research(deps, occupied_seats=occupied_seats)
+        self._capabilities = capabilities.CapabilityMap(deps.store)
         self._research_task: asyncio.Task[None] | None = None
         self._research_project = ""
         self._research_wait = ""
@@ -450,13 +466,16 @@ class Folio:
         waiting = self.store.proposals(project=project.key, states=("proposed", "queued"))
 
         async def step() -> None:
-            await self._research.step(
-                project,
-                self._asked.get(project.key, []),
-                room=MAX_OPEN_PROPOSALS - len(waiting),
-                team=team,
-            )
-            # In the same slot: the charter this project lacks, or an amendment that is due.
+            # One model step per pass: a round of the capability map, or else research.
+            if not await self._capabilities.step(project, self._research.ask):
+                await self._research.step(
+                    project,
+                    self._asked.get(project.key, []),
+                    room=MAX_OPEN_PROPOSALS - len(waiting),
+                    team=team,
+                )
+            # In the same slot, after either: the charter this project lacks, or an
+            # amendment that is due.
             await charter.step(
                 self.store.path,
                 project,
@@ -870,11 +889,19 @@ class Folio:
         """What Folio knows about its work in one project, read for the page."""
         runs, proposals = self._facts(project.key)
         rests = record.resting(self.store, project.key, stamp)
+        known = record.to_json(runs, proposals, rests)
+        # The runs a kind of work names as its last ones, with their proposals: the page
+        # names and opens each of them, however far back in the history it lies.
+        named = {entry["id"] for cell in known["cells"] for entry in cell["last"]}
+        named_runs = [run for run in runs if run.id in named]
+        of_named = {run.proposal for run in named_runs}
         return {
             "level": int(capability.level(runs, {p.id: p for p in proposals})["now"]),
             "rested": frozenset(rests),
-            "record": {"project": project.key, **record.to_json(runs, proposals, rests)},
+            "record": {"project": project.key, **known},
             "goals": goals.page(self.store, project.key, runs, proposals),
+            "named_runs": named_runs,
+            "named_proposals": [p for p in proposals if p.id in of_named],
         }
 
     def _overview(self) -> dict[str, Any]:
@@ -883,9 +910,10 @@ class Folio:
         by_key = {p.key: p for p in projects}
         stamp = now_ms()
         learned = {p.key: self._learned(p, stamp) for p in projects if p.enabled}
-        proposals = store.proposals(limit=300)
+        # The newest of everything, and every run a kind of work names, with its proposal.
+        proposals = _with_named(store.proposals(limit=PAGE_PROPOSALS), learned, "named_proposals")
         proposals.sort(key=lambda p: (p.state not in PROPOSAL_OPEN, -p.updated_ms))
-        runs = store.runs(limit=120)
+        runs = _with_named(store.runs(limit=PAGE_RUNS), learned, "named_runs")
         runs.sort(key=lambda r: (r.state in RUN_SETTLED, -r.updated_ms))
 
         def shown(proposal: Proposal) -> dict[str, Any]:
@@ -915,6 +943,7 @@ class Folio:
             "lessons": store.lessons(limit=40),
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
+            "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],
         }
 
 
