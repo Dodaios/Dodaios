@@ -35,7 +35,11 @@ _ANTHROPIC_VERSION: Final[str] = "2023-06-01"
 _USER_AGENT: Final[str] = "claude-code/2.1.322"
 _HTTP_TIMEOUT_S: Final[float] = 15.0
 _SSE_READ_TIMEOUT_S: Final[float] = 45.0
-_TURN_LIMIT_S: Final[float] = 1800.0
+#: How long a turn may go without a single event before the session itself is
+#: asked whether it still works. A cloud turn has no wall-clock limit, like a
+#: local one: a long build or test run keeps the thread open while the cloud
+#: worker still reports it is running.
+_IDLE_LIMIT_S: Final[float] = 1800.0
 _POLL_INITIAL_S: Final[float] = 2.0
 _POLL_MAX_S: Final[float] = 6.0
 _MAX_SSE_RETRIES: Final[int] = 4
@@ -274,6 +278,7 @@ class _CloudStreamSession:
         self.notified_action = False
         self.saw_any_event = False
         self.refreshed_auth = False
+        self.last_activity = asyncio.get_running_loop().time()
         self.st = _ClaudeState(turn_id=handle.turn_id, vendor_session=sid)
 
     async def emit_setup(self, step: str, **extra: str) -> None:
@@ -295,6 +300,7 @@ class _CloudStreamSession:
         if not isinstance(payload, dict):
             return
         self.saw_any_event = True
+        self.last_activity = asyncio.get_running_loop().time()
         ptype = str(payload.get("type") or "")
         if ptype == "env_manager_log":
             await self._handle_env_log(payload)
@@ -352,6 +358,9 @@ class _CloudStreamSession:
     def is_turn_done(self) -> bool:
         return self.st.saw_result and self.st.answered and not self.st.open_tasks
 
+    def idle_for(self) -> float:
+        return asyncio.get_running_loop().time() - self.last_activity
+
 
 async def _fetch_paged_events(client: httpx.AsyncClient, ctx: _CloudStreamSession) -> int:
     """Catch up via ``GET .../events?sort_order=asc&cursor={last_seq}``."""
@@ -371,17 +380,39 @@ async def _fetch_paged_events(client: httpx.AsyncClient, ctx: _CloudStreamSessio
     return 200
 
 
-async def _check_session_archived(client: httpx.AsyncClient, ctx: _CloudStreamSession) -> bool:
+async def _session_status(client: httpx.AsyncClient, ctx: _CloudStreamSession) -> str:
+    """The session's status (``running``, ``idle``, ``archived`` ...), "" when unknown."""
     url = f"{_API_BASE}/{urllib.parse.quote(ctx.cse_id, safe='')}"
     try:
         resp = await client.get(url, headers=ctx.auth.headers())
         if resp.status_code != 200:
-            return False
+            return ""
         status, _ = _extract_session_status(resp.json())
-        return status == "archived"
+        return status
     except (httpx.HTTPError, ValueError) as exc:
         log.debug("claude cloud session check skipped: %s", exc)
-        return False
+        return ""
+
+
+async def _check_session_archived(client: httpx.AsyncClient, ctx: _CloudStreamSession) -> bool:
+    return await _session_status(client, ctx) == "archived"
+
+
+async def _still_working(client: httpx.AsyncClient, ctx: _CloudStreamSession) -> bool:
+    """Whether to keep watching: events came lately, or the cloud says it works.
+
+    A quiet stream alone ends nothing: the worker may run a long command. Only
+    a turn that has been silent past :data:`_IDLE_LIMIT_S` and whose session
+    no longer reports work is let go, so the thread never says "done" while
+    the cloud still writes its answer.
+    """
+    if ctx.idle_for() < _IDLE_LIMIT_S:
+        return True
+    if await _session_status(client, ctx) in ("running", "requires_action"):
+        ctx.last_activity = asyncio.get_running_loop().time()
+        return True
+    log.info("claude cloud: %s silent for %.0fs and not running", ctx.cse_id, ctx.idle_for())
+    return False
 
 
 async def _consume_sse_once(
@@ -450,11 +481,10 @@ async def _poll_until_done(
     client: httpx.AsyncClient,
     ctx: _CloudStreamSession,
     cancel: asyncio.Event | None,
-    deadline: float,
 ) -> tuple[bool, bool]:
     """Fallback polling loop when SSE is unavailable. Returns ``(ok, cancelled)``."""
     delay = _POLL_INITIAL_S
-    while asyncio.get_running_loop().time() < deadline:
+    while await _still_working(client, ctx):
         if cancel is not None and cancel.is_set():
             return True, True
         try:
@@ -495,9 +525,8 @@ async def _run_poll_fallback(
     ctx: _CloudStreamSession,
     sid: str,
     cancel: asyncio.Event | None,
-    deadline: float,
 ) -> ClaudeStreamOutcome | None:
-    ok, poll_cancel = await _poll_until_done(client, ctx, cancel, deadline)
+    ok, poll_cancel = await _poll_until_done(client, ctx, cancel)
     if poll_cancel:
         await send_claude_cloud_interrupt(sid, ctx.auth)
         return ClaudeStreamOutcome(streamed=True, status="cancelled")
@@ -520,12 +549,11 @@ async def stream_claude_cloud_turn(
     """Observe a Claude Cloud session until the current turn finishes."""
     ctx = _CloudStreamSession(handle, sid, auth, env, start_seq, session_url, new_session)
     await ctx.emit_setup("connect", where="Claude Cloud")
-    deadline = asyncio.get_running_loop().time() + _TURN_LIMIT_S
     timeout = httpx.Timeout(connect=15.0, read=_SSE_READ_TIMEOUT_S, write=15.0, pool=15.0)
     sse_failures = 0
 
     async with httpx.AsyncClient(timeout=timeout) as client:
-        while asyncio.get_running_loop().time() < deadline and not ctx.is_turn_done():
+        while not ctx.is_turn_done() and await _still_working(client, ctx):
             if cancel is not None and cancel.is_set():
                 await send_claude_cloud_interrupt(sid, ctx.auth)
                 return ClaudeStreamOutcome(streamed=True, status="cancelled")
@@ -535,7 +563,7 @@ async def stream_claude_cloud_turn(
                 log.debug("claude cloud SSE reconnect for %s: %s", ctx.cse_id, exc)
                 sse_failures += 1
                 if sse_failures >= _MAX_SSE_RETRIES:
-                    early = await _run_poll_fallback(client, ctx, sid, cancel, deadline)
+                    early = await _run_poll_fallback(client, ctx, sid, cancel)
                     if early is not None:
                         return early
                     break
@@ -550,7 +578,7 @@ async def stream_claude_cloud_turn(
             if code == 401 and ctx.try_refresh_auth():
                 continue
             if code in (401, 403, 404, 405, 501):
-                early = await _run_poll_fallback(client, ctx, sid, cancel, deadline)
+                early = await _run_poll_fallback(client, ctx, sid, cancel)
                 if early is not None:
                     return early
                 break

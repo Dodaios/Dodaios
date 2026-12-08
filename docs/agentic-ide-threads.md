@@ -416,6 +416,19 @@ command. The backing routes live in `dodaios/ui/web/agent_chat_routes/cloud.py`:
 - `GET /api/agent-chat/sessions/{session_id}/cloud/diff`
 - `POST /api/agent-chat/sessions/{session_id}/cloud/apply`
 
+A Claude Cloud turn reads the session's own event stream
+(`claude_cloud_stream.py`) through the same translator as a local Claude Code
+turn, so tool calls, sub-agents (`parent_tool_use_id`, `task_*` lines), edited
+files and pull requests show the same way, and the cloud's `result` line fills
+`turn_finished` with the turn's tokens and cost. A cloud turn has no wall-clock
+limit, like a local one: the thread stops watching only once the stream has
+been silent for 30 minutes and the session no longer reports it is running
+(Codex Cloud: once the task shows no progress for 30 minutes). A provider
+cloud takes text only, so a picture attached to a cloud thread keeps its
+vision description in the prompt instead of going to the CLI as an image; the
+same holds for Codex on a connected computer, whose `--image=` path names a
+file on this computer (`plain_chat.native_images_reach`).
+
 ## Questions, approvals and plans
 
 Every coding agent gets the same cards at the top of the composer

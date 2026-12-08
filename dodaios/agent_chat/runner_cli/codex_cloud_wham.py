@@ -33,6 +33,9 @@ log = logging.getLogger("dodaios.agent_chat.runner_cli.codex_cloud_wham")
 
 _POLL_INITIAL_S: Final[float] = 2.5
 _POLL_MAX_S: Final[float] = 6.0
+#: How long a task may sit without progress (no new worklog step and not
+#: reported in progress) before the thread stops waiting for it. A task the
+#: cloud reports working keeps the turn open, however long it runs.
 _POLL_LIMIT_S: Final[float] = 1800.0
 _GIT_APPLY_TIMEOUT_S: Final[float] = 60.0
 
@@ -320,6 +323,9 @@ async def poll_wham_task(
             not parent_id or details.matches_followup(parent_id, submitted_id)
         ):
             last_details = details
+            if details.turn_status == "in_progress" or len(details.worklog_steps) > seen_worklog:
+                # Still working: the limit counts from the last sign of life.
+                deadline = asyncio.get_running_loop().time() + _POLL_LIMIT_S
             if details.turn_status == "in_progress":
                 await _emit_step("start", cli="Codex")
             for step_text in details.worklog_steps[seen_worklog:]:
