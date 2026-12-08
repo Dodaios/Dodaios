@@ -570,15 +570,17 @@ def test_spread_comes_first_and_no_two_top_candidates_share_a_source_and_move() 
     ]
     ranked = opp.spread(passed)
     assert [c.n for c in ranked] == [1, 5, 4, 3, 2, 6]
-    top = opp.pick(ranked)
+    # Untried cells all: the record's slots follow the spread, the third is the lot's.
+    top = opp.rank(passed, {}, {}, project="p", shown=0)
     assert len(top) == opp.PASS_ON
     assert len({(c.source, c.move) for c in top}) == len(top)
+    assert [c.n for c in top[:2]] == [1, 5] and top[2].n in (3, 4)
     # Every candidate is ranked once; the same pair comes back only after every other.
     assert sorted(c.n for c in ranked) == [1, 2, 3, 4, 5, 6]
     assert [c.n for c in ranked[-2:]] == [2, 6]
     # Too few different pairs: fewer than three go on, never a pair twice.
     alike = [candidate("need", "automate", 0.9 - i / 10, i) for i in range(1, 5)]
-    assert [c.n for c in opp.pick(opp.spread(alike))] == [1]
+    assert [c.n for c in opp.rank(alike, {}, {}, project="p", shown=0)] == [1]
 
 
 async def test_at_most_three_go_on_and_the_bets_read_them_best_first(

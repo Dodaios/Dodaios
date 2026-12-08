@@ -640,20 +640,6 @@ def spread(passed: Sequence[Candidate]) -> list[Candidate]:
     return order
 
 
-def pick(ranked: Sequence[Candidate]) -> list[Candidate]:
-    """The top of ``ranked``: at most :data:`PASS_ON`, no two from the same source and move."""
-    out: list[Candidate] = []
-    pairs: set[tuple[str, str]] = set()
-    for candidate in ranked:
-        if len(out) >= PASS_ON:
-            break
-        if (candidate.source, candidate.move) in pairs:
-            continue
-        pairs.add((candidate.source, candidate.move))
-        out.append(candidate)
-    return out
-
-
 # ------------------------------------------------------------------ taste (#2361)
 
 
@@ -774,6 +760,55 @@ def _name_cases(candidate: Candidate, turned: Sequence[Mapping[str, Any]]) -> No
         candidate.detail["differs"] = named
     else:
         candidate.detail.pop("differs", None)
+
+
+def _turned_down_shown(known: Taste) -> list[dict[str, Any]]:
+    """The person's latest "no"s as a round is shown them: numbered, in their own words."""
+    return [
+        {
+            "case": number,
+            "title": case["title"],
+            "problem": case["problem"],
+            "reason": case["reason"],
+        }
+        for number, case in enumerate(known.turned, 1)
+    ]
+
+
+def _screen(
+    written: Sequence[Candidate],
+    known: Taste,
+    *,
+    subject: str,
+    need: Mapping[str, str],
+    capability: Mapping[str, str],
+    readings: Mapping[str, str],
+    principles: Sequence[str],
+    limits: Sequence[str],
+) -> list[Candidate]:
+    """Refuse each written candidate that breaks the evidence rule of its source or move,
+    or resembles a case the person turned down without saying how it differs; returns
+    the rest."""
+    open_: list[Candidate] = []
+    for candidate in written:
+        reason = founded(
+            candidate,
+            need=need,
+            capability=capability,
+            readings=readings,
+            principles=principles,
+            limits=limits,
+        )
+        if candidate.source == "outside":
+            candidate.detail["subject"] = subject
+        if reason is None:
+            reason = unaddressed(candidate, known.turned)
+        _name_cases(candidate, known.turned)
+        if reason is not None:
+            candidate.state, candidate.reason = "refused", reason
+        else:
+            open_.append(candidate)
+    return open_
 
 
 @dataclass
@@ -1129,40 +1164,22 @@ class Opportunities:
                     for ref, row in readings.items()
                 ],
                 "earlier": [row.job for row in earlier[:EARLIER_SHOWN]],
-                "turned_down": [
-                    {
-                        "case": number,
-                        "title": case["title"],
-                        "problem": case["problem"],
-                        "reason": case["reason"],
-                    }
-                    for number, case in enumerate(known.turned, 1)
-                ],
+                "turned_down": _turned_down_shown(known),
             },
             max_tokens=PROPOSE_MAX_TOKENS,
         )
         work.calls += 1
         written, work.unreadable = parse(raw, project=project.key, round_id=work.id, stamp=stamp)
-        texts = {ref: row["url"] or row["title"] for ref, row in readings.items()}
-        open_: list[Candidate] = []
-        for candidate in written:
-            reason = founded(
-                candidate,
-                need=need,
-                capability=capability,
-                readings=texts,
-                principles=principles,
-                limits=limits,
-            )
-            if candidate.source == "outside":
-                candidate.detail["subject"] = work.subject
-            if reason is None:
-                reason = unaddressed(candidate, known.turned)
-            _name_cases(candidate, known.turned)
-            if reason is not None:
-                candidate.state, candidate.reason = "refused", reason
-            else:
-                open_.append(candidate)
+        open_ = _screen(
+            written,
+            known,
+            subject=work.subject,
+            need=need,
+            capability=capability,
+            readings={ref: row["url"] or row["title"] for ref, row in readings.items()},
+            principles=principles,
+            limits=limits,
+        )
         work.rows.extend(written)
         open_ = await self._charter(work, open_, limits)
         self._novelty(work, open_, earlier, known)

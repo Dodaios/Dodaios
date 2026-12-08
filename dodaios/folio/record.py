@@ -393,47 +393,49 @@ def bet_cells(every: Iterable[Bet], cell_of: Mapping[str, BetCellKey]) -> dict[B
     """Every cell of bets a case was drafted from. ``cell_of`` maps an opportunity's id to
     its ``(source, move)``; a case a person wrote came from no cell and counts in none."""
     held = list(every)
+    fruitful = _fruitful(held)
+    grouped: dict[BetCellKey, list[Bet]] = {}
+    for bet in held:
+        key = cell_of.get(bet.opportunity) if bet.opportunity else None
+        if key is not None:
+            grouped.setdefault(key, []).append(bet)
+    return {key: _bet_cell(key, own, fruitful) for key, own in grouped.items()}
+
+
+def _fruitful(held: list[Bet]) -> set[str]:
+    """The bets a later bet the person took built on, that were taken and not taken
+    further: a prototype stopped that still led somewhere."""
     by_id = {bet.id: bet for bet in held}
     built_on = {key for stones in stepping_stones(held).values() for key in stones}
-    fruitful = {
+    return {
         key
         for key in built_on
         if (first := case_decision(by_id[key])) is not None
         and first[0] == "taken"
         and not taken_further(by_id[key])
     }
-    grouped: dict[BetCellKey, list[Bet]] = {}
-    for bet in held:
-        key = cell_of.get(bet.opportunity) if bet.opportunity else None
-        if key is not None:
-            grouped.setdefault(key, []).append(bet)
-    cells_found: dict[BetCellKey, BetCell] = {}
-    for key, own in grouped.items():
-        decided: list[tuple[str, str, int]] = sorted(
-            (
-                (bet.id, found[0], found[1])
-                for bet in own
-                if (found := case_decision(bet)) is not None
-            ),
-            key=lambda entry: (entry[2], entry[0]),
-            reverse=True,
-        )
-        cells_found[key] = BetCell(
-            source=key[0],
-            move=key[1],
-            shown=len(own),
-            taken=sum(1 for _id, outcome, _at in decided if outcome == "taken"),
-            turned_down=sum(1 for _id, outcome, _at in decided if outcome == "turned_down"),
-            further=sum(1 for bet in own if taken_further(bet)),
-            kept=sum(1 for bet in own if bet.stage == "kept"),
-            removed=sum(1 for bet in own if bet.stage in ("removed", "restoring")),
-            fruitful=sum(1 for bet in own if bet.id in fruitful),
-            decided_cases=tuple(decided),
-            kept_ms=tuple(
-                sorted((bet.ended_ms for bet in own if bet.stage == "kept"), reverse=True)
-            ),
-        )
-    return cells_found
+
+
+def _bet_cell(key: BetCellKey, own: list[Bet], fruitful: set[str]) -> BetCell:
+    """The counts of one cell from its own bets."""
+    decided: list[tuple[str, str, int]] = sorted(
+        ((bet.id, found[0], found[1]) for bet in own if (found := case_decision(bet)) is not None),
+        key=lambda entry: (entry[2], entry[0]),
+        reverse=True,
+    )
+    return BetCell(
+        source=key[0],
+        move=key[1],
+        shown=len(own),
+        taken=sum(1 for _id, outcome, _at in decided if outcome == "taken"),
+        turned_down=sum(1 for _id, outcome, _at in decided if outcome == "turned_down"),
+        further=sum(1 for bet in own if taken_further(bet)),
+        kept=sum(1 for bet in own if bet.stage == "kept"),
+        removed=sum(1 for bet in own if bet.stage in ("removed", "restoring")),
+        fruitful=sum(1 for bet in own if bet.id in fruitful),
+        decided_cases=tuple(decided),
+        kept_ms=tuple(sorted((bet.ended_ms for bet in own if bet.stage == "kept"), reverse=True)),
+    )
 
 
 def bet_rest(cell: BetCell, now: int) -> dict[str, Any] | None:

@@ -1446,6 +1446,19 @@ def shares_json(store: FolioStore, project: str, stamp: int) -> dict[str, Any]:
 # ------------------------------------------------------------------ the page
 
 
+def _decisions_json(bet: Bet) -> list[dict[str, Any]]:
+    """The person's decisions, each with its step, time and reason ("" when none)."""
+    return [
+        {"step": "", "at_ms": 0, "reason": "", **entry}
+        for entry in bet.data.get("decisions") or []
+        if isinstance(entry, dict)
+    ]
+
+
+def _builds_on_json(bet: Bet) -> list[str]:
+    return [str(key) for key in bet.case.get("builds_on") or []]
+
+
 def to_json(bet: Bet) -> dict[str, Any]:
     trial = bet.data.get("trial") or {}
     proto = bet.data.get("prototype") or {}
@@ -1486,12 +1499,8 @@ def to_json(bet: Bet) -> dict[str, Any]:
             "unreadable": bool(bet.data.get("unreadable")),
         },
         "result": bet.result,
-        "decisions": [
-            {"step": "", "at_ms": 0, "reason": "", **entry}
-            for entry in bet.data.get("decisions") or []
-            if isinstance(entry, dict)
-        ],
-        "builds_on": [str(key) for key in bet.case.get("builds_on") or []],
+        "decisions": _decisions_json(bet),
+        "builds_on": _builds_on_json(bet),
         "created_ms": bet.created_ms,
         "updated_ms": bet.updated_ms,
         "trial_ms": bet.trial_ms,
