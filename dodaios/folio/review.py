@@ -316,13 +316,37 @@ async def reject(deps: Deps, run: Run) -> None:
     await builder.cleanup(deps, run, force=True, remote=True)
 
 
+def _commits(span: str, where: str) -> list[dict[str, Any]]:
+    """Commits between base and head, newest first, for the local pull-request view."""
+    out = gitcmd.out(
+        ["log", "-n", "100", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%at", span],
+        where,
+    )
+    items: list[dict[str, Any]] = []
+    for line in out.splitlines():
+        parts = line.split("\x1f")
+        if len(parts) < 5 or not parts[0]:
+            continue
+        sha, short_sha, subject, author, ts_raw = parts[:5]
+        items.append(
+            {
+                "sha": sha,
+                "short_sha": short_sha or sha[:7],
+                "subject": subject,
+                "author": author,
+                "ts_ms": int(ts_raw) * 1000 if ts_raw.isdigit() else 0,
+            }
+        )
+    return items
+
+
 def diff(run: Run) -> dict[str, Any]:
-    """The run's change as a file list and a unified diff (blocking)."""
+    """The run's change as a file list, commits and a unified diff (blocking)."""
     base, head = str(run.data.get("base_sha") or ""), str(run.data.get("head") or "")
     worktree, folder = str(run.data.get("worktree") or ""), str(run.data.get("folder") or "")
     where = worktree if worktree and Path(worktree).is_dir() else folder
     if not where or not base:
-        return {"files": [], "patch": "", "truncated": False}
+        return {"files": [], "patch": "", "truncated": False, "base": "", "head": "", "commits": []}
     span = f"{base}..{head or 'HEAD'}"
     files: dict[str, dict[str, Any]] = {}
     for line in gitcmd.out(["diff", "--numstat", span, "--"], where).splitlines():
@@ -345,6 +369,9 @@ def diff(run: Run) -> dict[str, Any]:
         "files": list(files.values()),
         "patch": patch[:PATCH_CHARS],
         "truncated": len(patch) > PATCH_CHARS,
+        "base": base[:12],
+        "head": (head or "HEAD")[:12],
+        "commits": _commits(span, where),
     }
 
 

@@ -330,7 +330,7 @@ describe("normalizeOverview", () => {
 
   it("survives an answer that is not an object", () => {
     expect(normalizeOverview(null).projects).toEqual([]);
-    expect(normalizeDiff("nope")).toEqual({ files: [], patch: "", truncated: false });
+    expect(normalizeDiff("nope")).toEqual({ files: [], patch: "", truncated: false, base: "", head: "", commits: [] });
   });
 
   it("keeps a mode or level it does not know inside the range the page draws", () => {

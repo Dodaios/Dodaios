@@ -9,7 +9,8 @@ import { fill, useT } from "@/i18n";
 import type { FolioCheck, FolioLesson, FolioProposal, FolioRun } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { Block, CODE_BOX, DetailHead, PANE, TEXT_LINK, joinFacts } from "./parts";
-import { RunWho, ThreadLink } from "./Runs";
+import { RunWho, ThreadLink, openRunPr } from "./Runs";
+import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
 import { inkDay, word } from "./words";
 
 /** The tone of an outcome: merged is the good end, failed the bad one; everything else was a decision. */
@@ -49,8 +50,20 @@ export function PastDetail({
         {run && <RunWho run={run} />}
         {(link || run?.thread) && (
           <p className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            {link && (
-              <a href={link} target="_blank" rel="noreferrer" className={TEXT_LINK} data-testid="folio-open-pr">
+            {link && run && (
+              <a
+                href={link}
+                target="_blank"
+                rel="noreferrer"
+                className={TEXT_LINK}
+                data-testid="folio-open-pr"
+                onClick={(event) => {
+                  if (hasEmbeddedDesktopBridge()) {
+                    event.preventDefault();
+                    openRunPr(run);
+                  }
+                }}
+              >
                 {t("folio.visual.open_pr")}
                 <ArrowUpRight aria-hidden="true" />
               </a>
