@@ -10758,7 +10758,11 @@
       "hint": "Der Code dieses Agenten: {code}. Klicken zum Kopieren, dann Dodaios geben.",
       "copy_failed": "Der Code ließ sich nicht kopieren: {code}"
     },
+    "layout_grid": "Terminal-Raster",
     "layout_threads": "Threads",
+    "layout_aria": "IDE-Layout",
+    "layout_chat_short": "Chat",
+    "layout_grid_short": "Grid",
     "terminal_needs_folder": "Das Terminal braucht einen Projektordner",
     "hide_terminal": "Terminal ausblenden",
     "show_terminal": "Terminal anzeigen",

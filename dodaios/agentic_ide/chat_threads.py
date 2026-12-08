@@ -78,13 +78,30 @@ _NEWS: Final[frozenset[str]] = frozenset(
 )
 
 
-def spawn_mode(raw: object) -> str:
-    """``chat`` unless the request names the grid.
+def default_spawn_mode() -> str:
+    """Which mode opens a new coding agent when the request does not say.
+
+    Follows whichever Agentic-IDE view (Chat or Grid) the person is currently
+    working in or used last, falling back to :data:`SPAWN_DEFAULT` before any
+    choice was recorded.
+    """
+    from . import ui_prefs
+
+    return ui_prefs.ide_view()
+
+
+def spawn_mode(raw: object, *, default: str | None = None) -> str:
+    """Resolve the requested mode, or fall back to the active/last-used IDE view.
 
     Never raises: one creation is allowed per request, so a mode the app could
     not read must still open the agent, in the default mode.
     """
-    return _MODE_WORDS.get(str(raw or "").strip().casefold(), SPAWN_DEFAULT)
+    key = str(raw or "").strip().casefold()
+    if key in _MODE_WORDS:
+        return _MODE_WORDS[key]
+    if default is not None:
+        return _MODE_WORDS.get(str(default).strip().casefold(), SPAWN_DEFAULT)
+    return default_spawn_mode()
 
 
 def is_thread(terminal_id: object) -> bool:
@@ -1617,6 +1634,7 @@ __all__ = [
     "chat_provider",
     "is_thread",
     "session_of",
+    "default_spawn_mode",
     "spawn_mode",
     "thread_ref",
 ]

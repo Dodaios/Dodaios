@@ -10758,7 +10758,11 @@
       "hint": "O código deste agente: {code}. Clique para copiar e dê-o ao Dodaios.",
       "copy_failed": "Não foi possível copiar o código: {code}"
     },
+    "layout_grid": "Grelha de terminais",
     "layout_threads": "Threads",
+    "layout_aria": "Disposição do IDE",
+    "layout_chat_short": "Chat",
+    "layout_grid_short": "Grelha",
     "terminal_needs_folder": "O terminal precisa de uma pasta de projeto",
     "hide_terminal": "Ocultar terminal",
     "show_terminal": "Mostrar terminal",

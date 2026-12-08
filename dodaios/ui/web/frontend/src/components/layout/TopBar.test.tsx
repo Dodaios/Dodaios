@@ -59,6 +59,36 @@ describe("TopBar side panel toggle", () => {
     render(<TopBar />);
     expect(screen.queryByTestId("ide-side-panel-toggle")).toBeNull();
     expect(screen.queryByTestId("thread-terminal-toggle")).toBeNull();
+    expect(screen.queryByTestId("ide-layout-switch")).toBeNull();
+  });
+});
+
+describe("TopBar Chat | Grid layout switch", () => {
+  beforeEach(() => {
+    useEventStore.setState({ activeSection: "agentic-ide", solo: false });
+    useIdeThreadsStore.setState({ layout: "threads" });
+  });
+
+  it("switches between Chat and Grid from the window caption", () => {
+    render(<TopBar />);
+    const gridBtn = screen.getByTestId("ide-layout-grid");
+    const chatBtn = screen.getByTestId("ide-layout-threads");
+    expect(chatBtn.getAttribute("aria-checked")).toBe("true");
+    expect(gridBtn.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(gridBtn);
+    expect(useIdeThreadsStore.getState().layout).toBe("grid");
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide-classic");
+
+    fireEvent.click(chatBtn);
+    expect(useIdeThreadsStore.getState().layout).toBe("threads");
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+  });
+
+  it("stays hidden in solo tool windows", () => {
+    useEventStore.setState({ activeSection: "agentic-ide", solo: true });
+    render(<TopBar />);
+    expect(screen.queryByTestId("ide-layout-switch")).toBeNull();
   });
 });
 
@@ -186,7 +216,11 @@ describe("TopBar carries no place switch", () => {
       expect(screen.queryByTestId("surface-switch")).toBeNull();
       expect(screen.queryByTestId("surface-dodaios")).toBeNull();
       expect(screen.queryByTestId("surface-ide")).toBeNull();
-      expect(screen.queryByTestId("ide-layout-switch")).toBeNull();
+      if (section === "agentic-ide") {
+        expect(screen.getByTestId("ide-layout-switch")).toBeTruthy();
+      } else {
+        expect(screen.queryByTestId("ide-layout-switch")).toBeNull();
+      }
       cleanup();
     }
   });

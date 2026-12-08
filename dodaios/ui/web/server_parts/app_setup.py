@@ -79,6 +79,7 @@ class AppSetupMixin(_HostBase):
         from ..agentic_ide_resources_routes import router as agentic_ide_resources_router
         from ..agentic_ide_routes import router as agentic_ide_router
         from ..agentic_ide_scm_routes import router as agentic_ide_scm_router
+        from ..agentic_ide_view_routes import router as agentic_ide_view_router
         from ..antigravity_routes import router as antigravity_router
         from ..app_actions_routes import router as app_actions_router
         from ..appshot_routes import router as appshot_router
@@ -315,6 +316,7 @@ class AppSetupMixin(_HostBase):
         # the focused coding mode.
         # Before the IDE router, so its /{…} paths never shadow /git/….
         app.include_router(agentic_ide_scm_router)
+        app.include_router(agentic_ide_view_router)
         app.include_router(agentic_ide_git_router)
         app.include_router(agentic_ide_resources_router)
         app.state.team_threads = None

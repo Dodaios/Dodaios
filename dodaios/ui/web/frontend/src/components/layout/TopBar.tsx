@@ -17,6 +17,7 @@ import { AssistantPanelToggle } from "@/components/home/AssistantPanelToggle";
 import { IDE_SECTIONS } from "@/lib/ideSections";
 import { openExternalUrl } from "@/lib/openExternal";
 import { IdeSidePanelToggle } from "@/components/agentic/sidePanel/IdeSidePanelToggle";
+import { IdeLayoutSwitch } from "@/components/agentic/threads/IdeLayoutSwitch";
 import { ThreadTerminalToggle } from "@/components/agentic/threads/ThreadTerminalToggle";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeThreadsStore } from "@/store/ideThreads";
@@ -105,6 +106,8 @@ export function TopBar() {
           if (chrome.frameless) chrome.command("maximize");
         }}
       />
+      {/* Chat | Grid switch centred over the drag strip while the Agentic IDE is on screen. */}
+      {!solo && <IdeCaptionLayoutSwitch />}
       <div className="flex shrink-0 items-center">
         <CodingModeBadge />
         <CaptionPanelToggles />
@@ -112,6 +115,21 @@ export function TopBar() {
           <WindowControls controls={controls} maximized={chrome.maximized} onCommand={chrome.command} />
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Chat or Grid switch centred in the window caption whenever the Agentic IDE
+ * is on screen. Floats over the drag region so dragging still works on both
+ * sides.
+ */
+function IdeCaptionLayoutSwitch() {
+  const onIde = useEventStore((s) => IDE_SECTIONS.includes(s.activeSection));
+  if (!onIde) return null;
+  return (
+    <div className="pointer-events-none absolute inset-y-0 left-1/2 flex -translate-x-1/2 items-center">
+      <IdeLayoutSwitch className="pointer-events-auto" />
     </div>
   );
 }
