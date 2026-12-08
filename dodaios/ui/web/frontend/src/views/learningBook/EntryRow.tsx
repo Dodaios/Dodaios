@@ -24,10 +24,15 @@ export function StateIcon({ state, className }: { state: string; className?: str
   return <Icon aria-hidden strokeWidth={1.75} className={cn("h-4 w-4 shrink-0", tone, className)} />;
 }
 
-/** The facts under a title, joined by " · " and ending in the time. */
+/**
+ * The facts under a title, joined by " · " and ending in the time of the state
+ * they name: when it was learned or went into effect, or, for an entry that
+ * ended, when it ended. The row keeps its place in the list either way.
+ */
 export function metaWords(t: (key: string) => string, entry: BookEntry, locale: string, now: number): string {
   const facts = [loopName(t, entry.loop), kindWord(t, entry.kind), stateWord(t, entry.state)];
-  if (entry.at_ms > 0) facts.push(relativeTime(entry.at_ms, locale, now));
+  const when = entry.ended_ms ?? entry.at_ms;
+  if (when > 0) facts.push(relativeTime(when, locale, now));
   return facts.join(" · ");
 }
 
