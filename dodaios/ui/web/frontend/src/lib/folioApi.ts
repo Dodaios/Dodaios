@@ -12,6 +12,9 @@
  * older or younger than this page never takes the page down.
  */
 
+import { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile } from "./folioDiff";
+export { normalizeDiff, type FolioDiff, type FolioDiffCommit, type FolioDiffFile };
+
 /** 1: proposals wait for the person. 2: runs alone up to a pull request. 3: runs alone to main. */
 export type FolioMode = 1 | 2 | 3;
 export type FolioLevel = 1 | 2 | 3 | 4;
@@ -469,20 +472,6 @@ export interface FolioOverview {
   goals: FolioGoal[];
 }
 
-export interface FolioDiffFile {
-  path: string;
-  status: string;
-  additions: number;
-  deletions: number;
-}
-
-export interface FolioDiff {
-  files: FolioDiffFile[];
-  /** One unified diff over every file. */
-  patch: string;
-  truncated: boolean;
-}
-
 // ------------------------------------------------------------------ reading
 
 /** The five steps of one experiment, as the page draws them. */
@@ -898,20 +887,6 @@ export function normalizeOverview(raw: unknown): FolioOverview {
     goals: list<Partial<FolioGoal>>(data.goals)
       .map(normalizeGoal)
       .filter((goal) => GOAL_KINDS.includes(goal.kind)),
-  };
-}
-
-export function normalizeDiff(raw: unknown): FolioDiff {
-  const data = (raw && typeof raw === "object" ? raw : {}) as Partial<FolioDiff>;
-  return {
-    files: list<Partial<FolioDiffFile>>(data.files).map((file) => ({
-      path: text(file.path),
-      status: text(file.status),
-      additions: count(file.additions),
-      deletions: count(file.deletions),
-    })),
-    patch: text(data.patch),
-    truncated: Boolean(data.truncated),
   };
 }
 

@@ -96,3 +96,42 @@ export function parsePatch(patch: string): PatchFile[] {
   }
   return files;
 }
+
+export interface SplitDiffRow {
+  left: PatchLine | null;
+  right: PatchLine | null;
+}
+
+/** Pair consecutive deletions and additions into side-by-side rows for split diff view. */
+export function splitHunkLines(lines: PatchLine[]): SplitDiffRow[] {
+  const rows: SplitDiffRow[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const cur = lines[i];
+    if (cur.kind === "ctx") {
+      rows.push({ left: cur, right: cur });
+      i += 1;
+      continue;
+    }
+    if (cur.kind === "del") {
+      const dels: PatchLine[] = [];
+      while (i < lines.length && lines[i].kind === "del") {
+        dels.push(lines[i]);
+        i += 1;
+      }
+      const adds: PatchLine[] = [];
+      while (i < lines.length && lines[i].kind === "add") {
+        adds.push(lines[i]);
+        i += 1;
+      }
+      const count = Math.max(dels.length, adds.length);
+      for (let k = 0; k < count; k += 1) {
+        rows.push({ left: dels[k] ?? null, right: adds[k] ?? null });
+      }
+      continue;
+    }
+    rows.push({ left: null, right: cur });
+    i += 1;
+  }
+  return rows;
+}

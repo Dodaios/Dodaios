@@ -545,6 +545,24 @@
         "check": "Prüfung",
         "lesson": "Lektion"
       }
+    },
+    "local_pr": {
+      "tabs_label": "Bereiche des lokalen Pull Requests",
+      "tab_conversation": "Übersicht",
+      "tab_commits": "Commits",
+      "tab_files": "Geänderte Dateien",
+      "no_description": "Für diese Änderung wurde keine Beschreibung geschrieben.",
+      "ready_to_merge": "Bereit zum Zusammenführen in den lokalen Branch.",
+      "view_files": "Geänderte Dateien ansehen",
+      "commits_empty": "Für diesen Branch sind noch keine Commits vorhanden.",
+      "filter_files": "Dateien filtern...",
+      "viewed_progress": "{done} / {total} geprüft",
+      "diff_mode": "Diff-Ansicht",
+      "diff_unified": "Unified",
+      "diff_split": "Geteilt",
+      "collapse_all": "Alle einklappen",
+      "expand_all": "Alle ausklappen",
+      "viewed": "Geprüft"
     }
   }
 }
