@@ -15,7 +15,6 @@ import importlib
 import importlib.util
 from typing import Any
 
-from dodaios.folio import builder, established
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 
 #: What a goal asked for and expected when it opened: never written again (#2345).
@@ -48,20 +47,6 @@ def _plain(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_plain(v) for v in value]
     return value
-
-
-def prompt_lessons(
-    store: FolioStore, project: str, proposal: Proposal
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """The warnings and the established entries a run's coding agent is shown.
-
-    The mirror of ``builder._start``. #2350 (a lesson earns its place) changes how lessons
-    are picked; it changes this function with it.
-    """
-    goal = builder.goal_of(proposal)
-    lessons = tuple(store.recall(project, goal))
-    facts = tuple(store.recall(project, goal, kind=established.KIND))
-    return lessons, facts
 
 
 def explored(run: Run) -> bool:

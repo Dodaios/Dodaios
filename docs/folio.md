@@ -255,10 +255,12 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
 
 **Reusable checks.** A `CHECK:` command that passed is stored as a candidate
-with the folder its change lived in. When that change is merged, the check
-becomes active: every later change in that folder is judged with it first. A
-stored command runs without a shell, only when it starts with a known test or
-lint runner and holds no shell syntax. A check that keeps failing is archived.
+with the folder its change lived in. When a change it passed is merged, the
+check becomes active, whichever run named it first: every later change in that
+folder is judged with it first. A stored command runs without a shell, only
+when it starts with a known test or lint runner and holds no shell syntax. A
+check that keeps failing is archived: the failure that puts its failures 3
+above its passes archives it.
 
 **Lessons** are found by words (SQLite FTS5 where the build has it) and put in
 front of the next agent that works on something similar in that project.
@@ -701,7 +703,7 @@ at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
 `map`) are judged by those two files.
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
-verification harness. Folio's own choice, goal, record, lesson and goal-judge
+verification harness. Folio's own choice, goal, record, lesson, build and judge
 code runs for thousands of steps against a simulated project whose kinds of
 work have a planted nature (learnable, noise, mastered, decaying, impossible),
 on a simulated clock and a seed. One scenario per roadmap property, baselines a

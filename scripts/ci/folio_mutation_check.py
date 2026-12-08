@@ -5,7 +5,7 @@ A harness that passes whatever the code does proves nothing. This check plants
 each fault of a fixed list (:data:`MUTANTS`) in a temporary copy of
 ``dodaios/folio/``, runs the harness tests that guard that part of Folio
 against the copy, and fails unless every mutant made them fail. Each mutant
-covers one rule of the choice, the record, the goals or the lessons
+covers one rule of the choice, the record, the goals, the lessons or the judge
 (``docs/folio-verification.md``, "Adding a mutant").
 
 The capability map (``capabilities.py``, ``reachable.py``) is not part of the
@@ -89,7 +89,7 @@ class Mutant:
     """One planted fault: ``find`` (exactly once in ``file``) becomes ``replace``."""
 
     name: str
-    #: ``choice``, ``record``, ``goals``, ``lessons`` or ``map`` (the capability map).
+    #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge`` or ``map`` (the capability map).
     area: str
     #: Relative to ``dodaios/folio/``.
     file: str
@@ -403,6 +403,82 @@ MUTANTS: tuple[Mutant, ...] = (
         "    return [s for collector in COLLECTORS for s in collector(tree)]",
         (f"{_REACH}::test_the_same_declaration_twice_is_one_surface",),
         "every surface is collected once",
+    ),
+    Mutant(
+        "prompt-without-lessons",
+        "lessons",
+        "builder.py",
+        "        lessons=store.recall(project.key, goal_of(proposal)),\n",
+        "        lessons=[],\n",
+        (f"{_SCENARIOS}::test_a_lesson_reaches_the_cell_it_is_about",),
+        "lessons are put in front of the next agent that works on something similar",
+    ),
+    # ------------------------------------------------------------ judge
+    Mutant(
+        "merged-check-not-kept",
+        "judge",
+        "review.py",
+        "        store.promote_checks(run.id, project=run.project, commands=proved)\n",
+        "",
+        (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
+        "when a change a candidate check passed is merged, the check becomes active",
+    ),
+    Mutant(
+        "candidate-waits-for-its-first-run",
+        "judge",
+        "review.py",
+        "        store.promote_checks(run.id, project=run.project, commands=proved)\n",
+        "        store.promote_checks(run.id)\n",
+        (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
+        "a check is kept when a change it passed is merged, whichever run first named it",
+    ),
+    Mutant(
+        "passed-check-forgotten",
+        "judge",
+        "checks.py",
+        "store.note_check(project, command, trigger=trigger, origin=run_id, title=command[:80])",
+        "pass",
+        (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
+        "a CHECK: command that passed is stored as a candidate",
+    ),
+    Mutant(
+        "kept-check-everywhere",
+        "judge",
+        "checks.py",
+        r'return any(path.replace("\\", "/").startswith(check.trigger) for path in changed)',
+        "return True",
+        (f"{_SCENARIOS}::test_kept_checks_judge_every_later_change_of_their_area_first",),
+        "a kept check judges the later changes in its folder, and no others",
+    ),
+    Mutant(
+        "kept-check-failure-ignored",
+        "judge",
+        "checks.py",
+        'return "A check that proved earlier changes in this area fails now.\\n" + detail, ran',
+        "continue",
+        (
+            f"{_SCENARIOS}::test_kept_checks_judge_every_later_change_of_their_area_first",
+            f"{_SCENARIOS}::test_a_mistake_a_check_caught_once_is_caught_again",
+        ),
+        "a kept check that fails stops the change",
+    ),
+    Mutant(
+        "failing-check-never-archived",
+        "judge",
+        "checks.py",
+        'store.set_check_state(check.id, "archived")',
+        "pass",
+        (f"{_SCENARIOS}::test_a_check_that_keeps_failing_is_archived",),
+        "a check that keeps failing is archived",
+    ),
+    Mutant(
+        "archive-forgets-the-passes",
+        "judge",
+        "checks.py",
+        "if check.fails + 1 - check.passes >= ARCHIVE_AFTER_FAILS:",
+        "if check.fails + 1 >= ARCHIVE_AFTER_FAILS:",
+        (f"{_SCENARIOS}::test_a_check_that_keeps_failing_is_archived",),
+        "a check is archived once its failures are 3 above its passes, not after 3 failures",
     ),
 )
 
