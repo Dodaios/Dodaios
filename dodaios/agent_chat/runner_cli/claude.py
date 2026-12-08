@@ -677,8 +677,18 @@ def _plan_claude_code(
     # The lead's resumed conversation: what landed in the chat outside this CLI
     # session goes in front of the message; the identity travels in the file.
     prompt = _identity_message(ladder, prompt, identity, resume)
+    from dodaios.agent_chat.thread_moves import teleport_session
+
+    teleport = teleport_session(resume)
     resume_id, fork_source = split_fork(resume)
-    if fork_source:
+    sid: str | None
+    if teleport:
+        # A cloud session comes to this computer: Claude Code checks out its
+        # branch here and goes on with its conversation. The id it continues
+        # under is the one its first stream line names.
+        argv += ["--teleport", teleport]
+        sid = None
+    elif fork_source:
         # A forked thread's first turn: Claude copies the source conversation
         # under the new id (the one combination that also takes --session-id).
         sid = str(uuid.uuid4())

@@ -742,6 +742,11 @@ async def run_cli_turn(
                 ),
             )
     raw_prompt = user_text
+    from dodaios.agent_chat import thread_moves
+
+    # When the thread moved between machines since its last turn, its CLI's
+    # conversation comes along, or the handover below starts a new one.
+    resume = await thread_moves.carry_for_turn(handle, runner, resume)
     prompt_body = await _prepare_handover_prompt(
         handle, raw_prompt, runner, resume=resume, identity=identity
     )
