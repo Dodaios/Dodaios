@@ -3,19 +3,17 @@
  * buttons to pick a kind of work, and below them the sections of the list.
  *
  * Every section is a quiet label and one bordered container; its rows are
- * separated by hairlines. A row is always the same three things: an icon that
- * carries the state (its shape and its colour together), a title on one line
- * with one quiet line of facts under it, and at the far right at most one
- * small indicator (what the checks say, or a cell's last five runs). No
- * button, no badge and no box sits inside a row: everything else is in the
- * row's detail, or in the coding thread the row leads to.
+ * separated by hairlines. A row is always the same two things: an icon that
+ * carries the state (its shape and its colour together), and a title on one
+ * line with one quiet line of facts under it. Nothing stands at its right: no
+ * mark, no button, no badge and no box sits inside a row. Everything else is
+ * in the row's detail, which a click opens over the list.
  */
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowUp,
   BookOpen,
   CircleCheck,
-  CircleX,
   GitMerge,
   GitPullRequest,
   GitPullRequestArrow,
@@ -26,30 +24,20 @@ import {
   LayoutList,
   Lightbulb,
   LightbulbOff,
-  Pause,
   Search,
   Shield,
   ShieldCheck,
-  Target,
 } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import type { FolioActions } from "@/hooks/useFolio";
-import { folioApi, type FolioCheck, type FolioGoal, type FolioLesson, type FolioProject, type FolioRecord, type FolioRun } from "@/lib/folioApi";
+import { folioApi, type FolioProject, type FolioRun } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
-import { CellMarks, StateGlyph, cellMeta, cellState, cellTitle } from "./CellRecord";
-import { goalRow } from "./Learning";
-import { ErrorLine, TextLink, joinFacts } from "./parts";
+import { StateGlyph, cellMeta, cellState, cellTitle } from "./CellRecord";
+import { goalIcon, goalRow, sourceIcon, sourceStarted } from "./Learning";
+import { ErrorLine, TextLink, joinFacts, tone } from "./parts";
 import { KIND_ICON } from "./visual";
-import { timeOf, word, type Inbox, type InboxGroup, type InboxItem, type ProjectPage, type Translate } from "./words";
-
-/** What the assistant learned in a project, as the page hands it to the details. */
-export interface Learned {
-  checks: FolioCheck[];
-  lessons: FolioLesson[];
-  goals: FolioGoal[];
-  record: FolioRecord | undefined;
-}
+import { capital, timeOf, word, type Inbox, type InboxGroup, type InboxItem, type ProjectPage, type Translate } from "./words";
 
 /** Rows a section shows before the person asks for all of them. */
 export const SECTION_HEAD = 6;
@@ -198,14 +186,8 @@ interface RowLook {
   state: string;
   title: string;
   meta: string;
-  /** At most one small thing at the far right. */
-  aside?: ReactNode;
 }
 
-/** A source's words begin a sentence elsewhere ("from an open issue"); as a title they start with a capital. */
-const capital = (text: string, locale: string) => text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
-
-const tone = (node: ReactNode, ink: string) => <span className={cn("shrink-0 [&>svg]:h-4 [&>svg]:w-4", ink)}>{node}</span>;
 
 /** What a run's pull request says, as the row's icon: every state its own glyph and its own tone. */
 function runIcon(t: Translate, run: FolioRun): { icon: ReactNode; state: string } {
@@ -276,14 +258,8 @@ function useRowLook(locale: string, page: ProjectPage) {
       case "goal": {
         const { goal } = item;
         const said = goalRow(t, goal, locale);
-        const icon =
-          goal.state === "open"
-            ? tone(<Target aria-hidden="true" />, "text-accent")
-            : goal.state === "met"
-              ? tone(<CircleCheck aria-hidden="true" />, "text-success")
-              : tone(<CircleX aria-hidden="true" />, "text-destructive");
         return {
-          icon,
+          icon: goalIcon(goal),
           state: capital(t(`folio.goals.state.${goal.state}`), locale),
           title: said.title,
           meta: joinFacts([said.line, when(item, goal.state === "open" ? "created" : "updated")]),
@@ -295,15 +271,17 @@ function useRowLook(locale: string, page: ProjectPage) {
           state: "",
           title: cellTitle(t, item.cell, item.shared),
           meta: joinFacts([cellMeta(t, item.cell), when(item, "updated")]),
-          aside: <CellMarks cell={item.cell} />,
         };
-      case "source":
+      case "source": {
+        const { source } = item;
+        const resting = source.rest ? t("folio.record.state.resting") : "";
         return {
-          icon: tone(<Pause aria-hidden="true" />, "text-muted-foreground"),
-          state: t("folio.record.state.resting"),
-          title: capital(word(t, "source", item.source.source), locale),
-          meta: joinFacts([t("folio.record.state.resting"), when(item, "updated")]),
+          icon: sourceIcon(source),
+          state: resting || t("folio.record.sources"),
+          title: capital(word(t, "source", source.source), locale),
+          meta: joinFacts([resting, sourceStarted(t, source), when(item, "updated")]),
         };
+      }
       case "check": {
         const { check } = item;
         const archived = check.state === "archived";
@@ -353,11 +331,6 @@ function Row({ item, look, onOpen }: { item: InboxItem; look: RowLook; onOpen: (
             </span>
           )}
         </span>
-        {look.aside && (
-          <span className="ml-2 mt-1 flex shrink-0 items-center text-meta text-muted-foreground" data-testid="folio-row-aside">
-            {look.aside}
-          </span>
-        )}
       </button>
     </li>
   );

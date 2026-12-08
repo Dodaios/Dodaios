@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from dodaios.folio import capability, choice, goals, loop, record, scouts
+from dodaios.folio import store as store_mod
 from dodaios.folio.store import FolioStore, Goal, Proposal, Run
 from tests.unit.self_build.code_sandbox import git, sandbox
 
@@ -179,6 +180,7 @@ async def test_a_run_the_agent_declines_is_a_result_of_its_own(
             "declined": 1,
             "discarded": 0,
             "merged": 0,
+            "at_ms": shown.updated_ms,
             "rest": None,
         }
     ]
@@ -252,8 +254,10 @@ def test_a_run_once_failed_because_its_coding_cli_kept_failing_is_offered_again(
 def test_the_record_counts_how_the_runs_of_each_kind_of_work_ended() -> None:
     proposals = [
         proposal("fix", kind="fix", state="merged", run="fix-1"),
-        proposal("idea", source="idea", kind="feature", level=2, state="declined", run="idea-1"),
-        proposal("dropped", source="idea", kind="feature", level=2, state="discarded"),
+        proposal(
+            "idea", source="idea", kind="feature", level=2, state="declined", run="idea-1", at=9
+        ),
+        proposal("dropped", source="idea", kind="feature", level=2, state="discarded", at=5),
     ]
     runs = history("fix", "cxrfd") + [
         ended("idea-1", "idea", "declined", 20, nudges=4),
@@ -283,8 +287,9 @@ def test_the_record_counts_how_the_runs_of_each_kind_of_work_ended() -> None:
         "declined": 1,
         "discarded": 1,
         "merged": 0,
+        "at_ms": 9,
         "rest": None,
-    }
+    }, "a source's time is when one of its proposals last changed, the newest of them"
     assert by_source["scout"]["merged"] == 1 and by_source["scout"]["started"] == 1
 
 
@@ -347,6 +352,48 @@ def test_a_cell_names_its_last_five_settled_runs_the_newest_first() -> None:
     assert cell["last"] == [{"id": "p-1", "outcome": "clean", "at_ms": 1}], (
         "a stopped run is no end"
     )
+
+
+async def test_the_page_holds_every_run_a_kind_of_work_names_however_old(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cell's last runs open on the page: each comes with the overview, with its proposal,
+    even when newer runs and proposals of other work have filled the page's window."""
+    key = await ready(world, tmp_path, mode=1)
+    store = world.store
+    ticks = iter(range(store_mod.now_ms() + 1, store_mod.now_ms() + 10_000))
+    monkeypatch.setattr(store_mod, "now_ms", lambda: next(ticks))
+    monkeypatch.setattr(loop, "PAGE_RUNS", 6)
+    monkeypatch.setattr(loop, "PAGE_PROPOSALS", 3)
+
+    def work(title: str, kind: str, ends: str, runs: int) -> tuple[Proposal, list[Run]]:
+        added = store.add_proposal(
+            Proposal(id="", project=key, source="scout", kind=kind, title=title, prompt="p")
+        )
+        assert added is not None
+        return added, [store.save_run(store.open_run(added, 1), state=ends) for _ in range(runs)]
+
+    old, old_runs = work("Sort by the day written", "fix", "merged", 5)
+    work("Tidy the imports", "chore", "failed", loop.PAGE_RUNS)
+    for n in range(loop.PAGE_PROPOSALS):
+        work(f"Later idea {n}", "test", "failed", 0)
+
+    page = await world.folio.overview()
+    fix = next(
+        cell
+        for known in page["record"]
+        if known["project"] == key
+        for cell in known["cells"]
+        if cell["kind"] == "fix"
+    )
+    assert [entry["id"] for entry in fix["last"]] == [run.id for run in reversed(old_runs)]
+    shown = [run["id"] for run in page["runs"]]
+    assert len(shown) == len(set(shown)), "a run is on the page once"
+    assert {run.id for run in old_runs} <= set(shown), "every run the cell names can be opened"
+    assert len(shown) == loop.PAGE_RUNS + len(old_runs)
+    titles = {p["id"]: p["title"] for p in page["proposals"]}
+    assert titles.get(old.id) == "Sort by the day written", "and named by its work"
+    assert "Add a mul function" not in titles.values(), "the window still holds for the rest"
 
 
 # ------------------------------------------------------------------ a source rests

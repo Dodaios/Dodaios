@@ -148,7 +148,7 @@ export const KIND_ICON: Record<string, ReactNode> = {
   chore: <Wrench aria-hidden="true" />,
 };
 
-const SOURCE_ICON: Record<string, ReactNode> = {
+export const SOURCE_ICON: Record<string, ReactNode> = {
   issue: <Ticket aria-hidden="true" />,
   scout: <ScanSearch aria-hidden="true" />,
   idea: <Lightbulb aria-hidden="true" />,
