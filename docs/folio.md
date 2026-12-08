@@ -333,8 +333,15 @@ the person and merged, and `at_ms`, when one of its proposals last changed.
 on. Each cell also names its last 5 settled runs, the newest first, as `last`
 (`id`, `outcome`, `at_ms`: when the run ended). The page gets the 120 newest
 runs and 300 newest proposals over all projects (`PAGE_RUNS`,
-`PAGE_PROPOSALS` in `loop.py`) and, however old, every run a cell names with
-its proposal, so each of a cell's last runs can be named and opened.
+`PAGE_PROPOSALS` in `loop.py`); its *History* is that window, whole. Apart
+from it, as `named_runs`, come the runs a cell names that the window lacks,
+however old, each with the title of its work, so each of a cell's last runs
+can be named and opened; the list does not show them. That is at most 5 per
+cell, read from the project's 400 newest runs (`record.RUNS_READ`). A settled
+run, in either list, is an entry of the history: it comes without its journal
+and the review facts (`tests`, `changed`, `critic`; `REVIEW_FACTS` in
+`loop.py`), which only the detail of work in hand or in review shows, and its
+journal is not read.
 
 **The page of a project** (`views/FolioView.tsx`, `views/folio/Inbox.tsx`) is
 one column, at every width. From the top: a field for an idea of the person's
@@ -350,8 +357,12 @@ section stands unfolded and the row has the focus.
 
 A row is one button: an icon whose shape and colour say its state, a title on
 one line, and a quiet line of at most three facts that ends with the row's
-time. Nothing stands at its right. Inside a section the newest row stands
-first, by that time. A check carries no time in the contract and stands last.
+time. The time always stands whole: on a narrow window the facts before it
+are cut, with an ellipsis. Facts are short; a sentence belongs to the detail.
+A goal's line says how it ended, once it has, and how much of its window is
+counted ("Met · 5 of 5 runs"). Nothing stands at its right. Inside a section
+the newest row stands first, by that time. A check carries no time in the
+contract and stands last.
 
 A click on a row opens that row's own detail over the list (one goal, one
 check, one lesson, one source, one kind of work, one run), with a link back to

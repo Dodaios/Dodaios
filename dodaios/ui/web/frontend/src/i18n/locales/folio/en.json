@@ -458,6 +458,10 @@
         "progress": "{counted} of {span} runs so far, with a median of {value}.",
         "progress_none": "{counted} of {span} runs so far.",
         "result": "The median over {counted} runs was {value}."
+      },
+      "row": {
+        "runs": "{counted} of {span} runs",
+        "proposals": "{counted} of {span} proposals"
       }
     },
     "record": {
