@@ -514,6 +514,93 @@ describe("useWebSocket VoiceBootStatus handling", () => {
     }
   });
 
+  /** The answers this window gave about routed dictations, in order. */
+  function deliveryAnswers(): unknown[] {
+    return MockWebSocket.last!.send.mock.calls
+      .map(([frame]) => JSON.parse(String(frame)) as { action?: string; payload?: unknown })
+      .filter((frame) => frame.action === "dictation_delivery")
+      .map((frame) => frame.payload);
+  }
+
+  it("answers that it does not have the keyboard, so the backend can paste elsewhere", async () => {
+    render(<Harness />);
+    await Promise.resolve();
+    // jsdom's document is not focused: this window is in the background.
+    MockWebSocket.last!.deliver(
+      envelope("DictationTranscript", {
+        text: "Ship it today.",
+        is_final: true,
+        target: "chat",
+        delivery_id: "d-1",
+      }),
+    );
+    expect(deliveryAnswers()).toEqual([{ id: "d-1", result: "inactive" }]);
+  });
+
+  it("answers where a routed dictation went in the focused window", async () => {
+    const background = bringToForeground();
+    const field = document.createElement("textarea");
+    document.body.append(field);
+    try {
+      render(<Harness />);
+      await Promise.resolve();
+      field.focus();
+      MockWebSocket.last!.deliver(
+        envelope("DictationTranscript", {
+          text: "Ship it today.",
+          is_final: true,
+          target: "chat",
+          delivery_id: "d-2",
+        }),
+      );
+      expect(field.value).toBe("Ship it today.");
+
+      // No field has the keyboard and no composer is on screen.
+      field.blur();
+      MockWebSocket.last!.deliver(
+        envelope("DictationTranscript", {
+          text: "Nowhere to go.",
+          is_final: true,
+          target: "chat",
+          delivery_id: "d-3",
+        }),
+      );
+
+      // A composer on screen takes what no field took.
+      field.setAttribute("data-jarvis-chat-input", "");
+      MockWebSocket.last!.deliver(
+        envelope("DictationTranscript", {
+          text: "For the composer.",
+          is_final: true,
+          target: "chat",
+          delivery_id: "d-4",
+        }),
+      );
+
+      // A transcript the backend pastes itself, and one without an id, get no answer.
+      MockWebSocket.last!.deliver(
+        envelope("DictationTranscript", {
+          text: "Not for this app.",
+          is_final: true,
+          target: "insert",
+          delivery_id: "d-5",
+        }),
+      );
+      MockWebSocket.last!.deliver(
+        envelope("DictationTranscript", { text: "Old backend.", is_final: true, target: "chat" }),
+      );
+
+      expect(deliveryAnswers()).toEqual([
+        { id: "d-2", result: "field" },
+        { id: "d-3", result: "none" },
+        { id: "d-4", result: "composer" },
+      ]);
+    } finally {
+      field.remove();
+      background();
+    }
+  });
+
   it("shows one appshot receipt per capture and no window title", async () => {
     render(<Harness />);
     await Promise.resolve();

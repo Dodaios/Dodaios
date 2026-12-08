@@ -431,6 +431,10 @@ class SettingsBody(BaseModel):
     paste_delay_ms: int | None = None
     paste_delay_after_ms: int | None = None
     restore_clipboard: bool | None = None
+    sound: bool | None = Field(
+        default=None,
+        description="Play a short cue when a dictation starts and stops recording",
+    )
     remove_fillers: bool | None = None
     auto_paragraphs: bool | None = Field(
         default=None,
@@ -1117,6 +1121,11 @@ async def get_settings(request: Request) -> dict[str, Any]:
     values = {key: getattr(dictation, key, None) for key in DICTATION_SETTING_KEYS}
     return {
         "settings": values,
+        # ``[ui].sound_effects`` silences the cue whatever ``sound`` says, so
+        # the switch can say why it has no effect.
+        "sound_effects_master": bool(
+            getattr(getattr(_config(request), "ui", None), "sound_effects", True)
+        ),
         # Which provider the wording/translate pass will really reach, resolved
         # by the chain itself rather than guessed from the list below.
         "wording_provider": await _wording_provider_block(dictation),
