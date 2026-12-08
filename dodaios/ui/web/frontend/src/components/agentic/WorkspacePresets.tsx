@@ -99,9 +99,14 @@ export function WorkspacePresets({ agents, sessions, onChange, disabled = false 
   const persist = (next: LaunchPreset[]) => {
     const previous = { presets, stored };
     setPresets(next); setStored(true); setError(null);
-    saveLaunchPresets(next)
+    Promise.resolve()
+      .then(() => saveLaunchPresets(next))
       .then((response) => setPresets(response.presets))
-      .catch((reason: Error) => { setPresets(previous.presets); setStored(previous.stored); setError(reason.message); });
+      .catch((reason: unknown) => {
+        setPresets(previous.presets);
+        setStored(previous.stored);
+        setError(reason instanceof Error ? reason.message : String(reason));
+      });
   };
 
   const save = () => {

@@ -767,12 +767,8 @@ export function createAgentChatStore(
         // The sweep kept its answer from before the sign-in: read it fresh.
         void get().loadCatalog().then(() => (surface === "society" ? undefined : get().loadHealth(true)));
       },
-      refresh: () => {
-        void get().loadSessions();
-      },
-      disconnect: () => {
-        get().disconnect();
-      },
+      refresh: () => void get().loadSessions(),
+      disconnect: () => get().disconnect(),
     };
 
     const snapshot = readCatalogSnapshot(surface);

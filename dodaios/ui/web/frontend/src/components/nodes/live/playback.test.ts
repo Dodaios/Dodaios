@@ -258,6 +258,7 @@ describe("where the cursor rests", () => {
       textEnd(root);
     } finally {
       document.createRange = original;
+      root.remove();
     }
     expect(seen).toEqual(["388"]);
   });

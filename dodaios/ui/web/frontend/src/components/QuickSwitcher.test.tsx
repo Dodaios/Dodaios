@@ -12,6 +12,8 @@ class ResizeObserverPolyfill {
 }
 
 import { QuickSwitcher } from "./QuickSwitcher";
+import { setUiLanguage } from "@/i18n";
+import { NEUTRAL_ASSISTANT_NAME } from "@/lib/assistantNameCache";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 import { useSettingsJump } from "@/store/settingsJump";
@@ -40,7 +42,9 @@ describe("QuickSwitcher", () => {
         Element.prototype.scrollIntoView = () => {};
       }
     }
-    useEventStore.getState().setActiveSection("chats");
+    localStorage.clear();
+    setUiLanguage("en");
+    useEventStore.setState({ activeSection: "chats", conversations: [], assistantName: NEUTRAL_ASSISTANT_NAME });
     useSettingsJump.setState({ target: null });
   });
   afterEach(() => {

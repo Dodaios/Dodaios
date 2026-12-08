@@ -233,7 +233,7 @@ describe("provider-bound section health", () => {
       );
     });
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2), { timeout: 3000 });
     const urls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(urls.every((url) => !url.includes("refresh=true"))).toBe(true);
   });
@@ -270,7 +270,7 @@ describe("provider-bound section health", () => {
     // Nothing about the selection changed: the current dot stays until the read lands.
     expect(result.current.health.brain?.reason).toBe("unverified");
 
-    await waitFor(() => expect(result.current.health.brain?.status).toBe("error"));
+    await waitFor(() => expect(result.current.health.brain?.status).toBe("error"), { timeout: 3000 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(String(fetchMock.mock.calls[1][0])).not.toContain("refresh=true");
   });

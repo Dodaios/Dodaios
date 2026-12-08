@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PaneChangesDialog } from "./PaneChangesDialog";
 import { changeTotals, clearPaneChangesCache, filesWrittenBy, prefetchPaneChanges } from "./paneChangesApi";
 import { useCodeEditorStore } from "@/store/codeEditor";
+import { useEventStore } from "@/store/events";
+import { useTilingStore } from "@/store/tiling";
 import en from "@/i18n/locales/pane_review/en.json";
 import de from "@/i18n/locales/pane_review/de.json";
 import es from "@/i18n/locales/pane_review/es.json";
@@ -54,6 +56,8 @@ beforeEach(() => {
   paneRoute = true;
   inlineDiffs = false;
   clearPaneChangesCache();
+  useEventStore.getState().setActiveSection("chats");
+  useTilingStore.setState({ tree: null, focusedId: null, maximizedId: null });
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     urls.push(url);

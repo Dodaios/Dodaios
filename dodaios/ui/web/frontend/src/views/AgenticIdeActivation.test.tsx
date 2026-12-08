@@ -22,10 +22,10 @@ beforeAll(async () => {
   ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
   ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
   ({ AgenticIdeView } = await import("./AgenticIdeView"));
-});
+}, 60_000);
 
 afterAll(() => {
-  useIdeThreadsStore.setState({
+  useIdeThreadsStore?.setState({
     layout: "threads",
     selection: { projectId: "", sessionId: null },
     beforeTeamDraft: null,

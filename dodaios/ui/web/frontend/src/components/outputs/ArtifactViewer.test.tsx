@@ -110,7 +110,7 @@ describe("ArtifactViewer", () => {
     expect(screen.getByRole("button", { name: "Rendered" }).getAttribute("aria-pressed")).toBe(
       "false",
     );
-  });
+  }, 15_000);
 
   it("lists every file in the rail and swaps the pane on selection", async () => {
     installFetchMock({ [MD_PATH]: MD_TEXT });

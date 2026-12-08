@@ -146,7 +146,42 @@ function CaptionPanelToggles() {
 const RESTART_ATTEMPTS = 3;
 const RESTART_RETRY_MS = 1500;
 
-const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+interface RestartWaitHandle {
+  readonly cancelled: boolean;
+  cancel: () => void;
+  waitRetry: (ms: number) => Promise<boolean>;
+}
+
+function createRestartWait(): RestartWaitHandle {
+  let cancelled = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let finish: ((keepGoing: boolean) => void) | null = null;
+  return {
+    get cancelled() {
+      return cancelled;
+    },
+    cancel() {
+      cancelled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      finish?.(false);
+      finish = null;
+    },
+    waitRetry(ms: number) {
+      if (cancelled) return Promise.resolve(false);
+      return new Promise<boolean>((resolve) => {
+        finish = resolve;
+        timer = setTimeout(() => {
+          timer = null;
+          finish = null;
+          resolve(!cancelled);
+        }, ms);
+      });
+    },
+  };
+}
 
 // Fast enough that a 400 MB download visibly moves, slow enough to be free:
 // the endpoint only copies a dict.
@@ -281,6 +316,7 @@ export function UpdateButton({ placement = "titlebar" }: { placement?: "titlebar
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const [restarting, setRestarting] = useState(false);
   const resetTimer = useRef<number | null>(null);
+  const restartWait = useRef<RestartWaitHandle | null>(null);
   const rollbackNotified = useRef<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -330,7 +366,13 @@ export function UpdateButton({ placement = "titlebar" }: { placement?: "titlebar
       resetTimer.current = null;
     }
   }, []);
-  useEffect(() => clearResetTimer, [clearResetTimer]);
+  useEffect(() => {
+    const handle = (restartWait.current = createRestartWait());
+    return () => {
+      handle.cancel();
+      clearResetTimer();
+    };
+  }, [clearResetTimer]);
 
   // How the LAST update ended is otherwise invisible: the app just comes back,
   // on the new version or the old one, and the button re-renders. Both outcomes
@@ -549,13 +591,16 @@ export function UpdateButton({ placement = "titlebar" }: { placement?: "titlebar
     // retrying a transient failure before giving up. The update stays staged
     // either way, so the honest fallback is "restart to finish", not "failed".
     let restartDetail: string | null = null;
+    const handle = restartWait.current;
     for (let attempt = 0; attempt < RESTART_ATTEMPTS; attempt++) {
-      if (attempt > 0) await wait(RESTART_RETRY_MS);
+      if (attempt > 0 && !(await handle?.waitRetry(RESTART_RETRY_MS))) return;
+      if (handle?.cancelled) return;
       try {
         const url = force
           ? "/api/settings/restart-app?force=true"
           : "/api/settings/restart-app";
         const restartRes = await fetch(url, { method: "POST" });
+        if (handle?.cancelled) return;
         if (restartRes.status === 409) {
           let count = 0;
           try {
@@ -564,7 +609,7 @@ export function UpdateButton({ placement = "titlebar" }: { placement?: "titlebar
           } catch {
             /* malformed body — still arm the override */
           }
-          armForce(count);
+          if (!handle?.cancelled) armForce(count);
           return;
         }
         if (restartRes.ok) {
@@ -587,6 +632,7 @@ export function UpdateButton({ placement = "titlebar" }: { placement?: "titlebar
         restartDetail = t("topbar.update_network_error");
       }
     }
+    if (handle?.cancelled) return;
     // The download IS staged — a manual restart (or the next successful click)
     // finishes it. Saying "failed" here would be dishonest and untraceable.
     setBusy(false);

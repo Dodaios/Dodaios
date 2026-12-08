@@ -39,7 +39,18 @@ beforeAll(async () => {
   ({ EMPTY_DRAFT, PLAN_DRAFTS_KEY, loadPlanDrafts, planAnswer, planDraftOf, reviewOf, usePlanDrafts } = await import("./planDraft"));
 });
 
+const savedPrototypes: Array<[object, PropertyKey, PropertyDescriptor | undefined]> = [
+  [Range.prototype, "getBoundingClientRect", Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect")],
+  [Range.prototype, "getClientRects", Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects")],
+  [document, "elementFromPoint", Object.getOwnPropertyDescriptor(document, "elementFromPoint")],
+  [Element.prototype, "scrollIntoView", Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView")],
+];
+
 afterAll(() => {
+  for (const [target, key, desc] of savedPrototypes) {
+    if (desc) Object.defineProperty(target, key, desc);
+    else Reflect.deleteProperty(target, key);
+  }
   vi.doUnmock("@/i18n");
   vi.resetModules();
 });
