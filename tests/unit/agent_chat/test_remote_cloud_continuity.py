@@ -756,9 +756,12 @@ async def test_codex_cloud_persists_reasoning_and_survives_cold_reboot(
     )
     monkeypatch.setattr(
         cloud_runner,
-        "_resolve_codex_env_or_error",
-        lambda *_a: ("env_1", "Dodaios/Dodaios", None),
+        "resolve_codex_environment",
+        lambda *_a, **_kw: cloud_runner.CodexEnvResolution(
+            env_id="env_1", label="Dodaios/Dodaios"
+        ),
     )
+    monkeypatch.setattr(cloud_runner, "codex_cloud_ws_enabled", lambda: False)
     monkeypatch.setattr(cloud_runner._rc, "_account_env", lambda _p: {})
     monkeypatch.setattr(codex_cloud_wham, "_POLL_INITIAL_S", 0.05)
     monkeypatch.setattr(turn_host_client, "host_available", lambda: False)
