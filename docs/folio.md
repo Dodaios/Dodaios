@@ -133,6 +133,9 @@ refused with that reason and nothing is touched.
   are full. No daily discovery quota applies. An empty round waits for new
   evidence and periodically checks for outside developments. The separate
   daily limit for starting automatic builds still applies.
+- Research has a second kind of investigation, the opportunity round: capabilities
+  the project does not have yet, from outside its code ("Opportunities", below).
+  It takes the slot of a discovery when one is due.
 - Existing model ideas that still await approval are adopted into research. Already
   approved orders and their run histories retain their original decisions.
 - Project needs and public research can both start a question. The local
@@ -245,6 +248,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `capabilities` | what the project can do today: a job, its area and the evidence, at a revision |
 | `capability_surfaces` | the reachable surfaces already put to a model, so each is asked about once |
 | `charters` | per project: the confirmed charter, what waits for the person, and what the last draft read (`charter.py` owns this table) |
+| `opportunities` | candidate capabilities of the opportunity rounds: source, move, job, evidence, and how each ended (refused with the limit or rule, duplicate of what, passed, chosen) (`opportunities.py` owns this table) |
 | `investigations` | resumable questions, checked revisions, evidence, decisions and stage results |
 | `proposals` | the proposed work with its prompt, hypothesis, measure and objection |
 | `runs` | branch, thread, checks, critic verdict, pull request |
@@ -628,9 +632,10 @@ says so, and no model is asked.
 **In force.** Nothing is in force until the person confirms it at the app's
 window. `charter.in_force(path, project)` is the one reading the rest of Folio
 may use; it answers `None` for a draft, for the person's unconfirmed edits and
-for a waiting amendment. Nothing reads it yet: filtering proposals by the
-charter is a later step (#2358), so a project works exactly as before, with or
-without a charter.
+for a waiting amendment. The opportunity round reads it ("Opportunities",
+below): it runs only for a project whose charter is in force, and checks every
+candidate against its limits. Proposals from the other sources are not checked
+against it.
 
 **The person's lines.** The person can reword every line, remove one and add
 their own; their lines need no quote. Each change leaves a version that waits
@@ -678,6 +683,94 @@ Limits fixed in code (`charter.py`): 6 drafted lines per list, 12 lines per
 list in all, 240 characters per line, 12,000 characters read per file (3,000
 per decision record).
 
+## Opportunities (`opportunities.py`)
+
+Every other source of proposals looks at what exists (issues, untested files,
+TODO notes), and a model asked "what is missing here" returns variants of what
+it reads. The opportunity round proposes capabilities the project does not have
+yet, from four other inputs, and names one way of varying for every candidate.
+
+**Sources**, one per candidate:
+
+| Source | What it starts from | Its evidence |
+| --- | --- | --- |
+| `need` | what the person does again and again by hand or works around: their own coding threads in the project (Folio's own never count), the requests the self-build loop counted more than once, the open issues they wrote | only refs to those items: a candidate that cites anything else, a stranger's issue, the map or a public reading, or nothing, is refused (`need_not_person`) |
+| `adjacent` | two capabilities on the map that together give a third | two different current entries of the map (`adjacent_no_pair`) |
+| `outside` | public primary sources read through `sources.py` | a reading of this round that had text (`outside_no_source`) |
+| `transfer` | how another field solves the same job | the field it borrows from (`transfer_no_field`) |
+
+**Moves**, one per candidate: `combine`, `transfer`, `invert` (turn one of the
+charter's principles around, named by number; never a hard limit, and a
+principle the person also wrote as a limit cannot be inverted:
+`invert_no_principle`, `invert_limit`), `remove` (what could go away),
+`automate` (a job done by hand), `serve` (a new situation or audience).
+
+**A round** is at most four model calls, each under the background policy on
+the path research uses (`investigate.answer`: a subscription or a local model,
+never a per-token key, yielding to the person's own sessions):
+
+1. One call writes many cheap candidates: at most 6 per source, 24 in all, each
+   a job in at most 12 words and one or two sentences. It is shown the
+   charter, the map's current jobs, the person's needs, the public readings
+   and the jobs of the 40 newest earlier candidates. What cannot be read (no
+   known source or move, no job or text) is counted, not stored.
+2. Python checks the evidence rule of each source and move (above).
+3. **The charter.** One call judges every remaining candidate against every
+   hard limit. Python keeps a limit as passed only where the answer says, for
+   that candidate and that limit, that it does not cross it; a verdict left
+   out, or anything but a plain `false`, counts as crossing. A candidate that
+   crosses a limit is kept in the table as refused, with the limit named
+   (`reason.limit`, all crossed in `reason.limits`). One call reshapes the
+   refused ones ("the same job without crossing this limit"), and one more
+   judges the reshaped ones again against every limit: a second refusal is
+   final (`reason.final`). The reshaped candidate keeps its source, move and
+   evidence and names the one it reshapes (`reshaped_from`). A charter without
+   limits needs no judgement.
+4. **Novelty**, in Python: the distance (1 minus the score) of the candidate's
+   job to the nearest current capability of the map (`capabilities.nearest`) and
+   to the nearest earlier candidate of the project, any round, any state, or a
+   candidate that passed earlier in the same round (the same weighted measure
+   over the candidates' jobs). Below 0.4 it is a duplicate, with what it
+   restates. A stale entry is a capability the project lost and does not count.
+5. **Spread first.** What passes is ranked: a candidate whose source and move
+   no candidate before it has, then one with a new source, then one with a new
+   move; among equals the more distant. At most 3 are `chosen`, no two from the
+   same source and move; they are what the next step, feature bets, may draft
+   a case from (`opportunities.chosen`). The rest stay `passed`.
+
+The round is written to `folio.db` at once, at its end: a round that stops half
+way (no seat answered, the loop needed the seat) leaves nothing.
+
+**When a round runs.** In the slot of a research pass, when no investigation
+has a step to take, for a project whose charter is in force, whose capability
+map is complete (no surface waits to be sorted, since novelty is measured
+against it), with room in its build queue (fewer than 8 proposals waiting), and
+with a model seat free; at most once in 7 days per project. Otherwise nothing
+runs, nothing is stored and nothing is logged as a failure; research goes on
+with a discovery. A seat that stops answering half way is not a failure
+either: nothing is stored and the round is still due.
+
+**No private word in a public search.** The `outside` source reads one public
+subject per round, a name of the fixed list in `sources.py`: one this project's
+research chose before, else any, the one read longest ago first. The subject is
+chosen in Python; no project name, path, thread or issue text is ever part of
+it, and `sources.passages` refuses any other subject. The person's threads,
+issues and counted requests reach only the model call.
+
+`GET /api/folio` carries the newest round per project that is switched on, as
+`opportunities`: `round` (its counts: `written`, and how each of them ended,
+`refused`, `duplicate`, `passed`, `chosen`, which add up to `written`; `reshaped`,
+`unreadable`, `calls`, `subject`, `at_ms`), `next_ms` (when the next may run) and
+its candidates, the chosen first. Before the first round `round` is `null`.
+There is no page for it yet.
+
+Limits fixed in code (`opportunities.py`): 6 candidates per source and 24 per
+round, 320 characters of text and 160 of job, 8 refs per candidate, a
+duplicate below a distance of 0.4, 3 chosen, one round in 7 days, 20 need items
+of each kind, 60 capabilities and 40 earlier jobs shown, 2,000 characters of a
+public reading. None of them is a surface a learner can change
+(`dodaios/self_change/surfaces.py`).
+
 ## Who may do what
 
 The choice of projects, the mode, a seal, an approval and switching the loop
@@ -695,9 +788,14 @@ force for nothing.
 - Work across several repositories in one run (level 4 work is proposed, and
   always waits for the person).
 - A second critic on another model than the one that wrote the change.
-- The charter is not used yet: no proposal is checked against it (#2358). Its
-  lines are not checked for instruction-like wording either; the person reads
-  every line before it counts.
+- Only the opportunity round is checked against the charter; proposals from
+  the other sources are not. The charter's lines are not checked for
+  instruction-like wording either; the person reads every line before it counts.
+- Whether a candidate crosses a hard limit is a model's judgement; Python only
+  refuses what the judgement does not clear. Novelty is measured by words, so a
+  restatement in other words is not caught as a duplicate.
+- Chosen opportunities do not become anything yet: drafting a feature bet from
+  one is the next step (#2359). There is no page for them (#2360).
 - Folio does not change its own rules. The thresholds above (3 in a row, 14
   days, 4 of 5, the goal targets) are fixed in code; a missed goal leaves a
   lesson and nothing else.
@@ -724,7 +822,10 @@ repositories. No model is asked and nothing reaches the network.
 The capability map is tested on a small Go service and on real git
 repositories built for each rule (`test_capabilities.py`), its collectors one
 at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
-`map`) are judged by those two files.
+`map`) are judged by those two files. The opportunity round is tested on real
+git repositories with the test world's GitHub and a scripted model and public
+search (`test_opportunities.py`); its mutants (area `opportunities`) are judged
+by that file.
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
 verification harness. Folio's own choice, goal, record, lesson, build and judge

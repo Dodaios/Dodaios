@@ -44,6 +44,7 @@ from . import (
     explore,
     goals,
     library,
+    opportunities,
     record,
     research,
     review,
@@ -909,7 +910,8 @@ class Folio:
         projects = store.projects()
         by_key = {p.key: p for p in projects}
         stamp = now_ms()
-        learned = {p.key: self._learned(p, stamp) for p in projects if p.enabled}
+        enabled = [p for p in projects if p.enabled]
+        learned = {p.key: self._learned(p, stamp) for p in enabled}
         # The newest of everything: the list, its history a whole slice of the newest runs.
         proposals = store.proposals(limit=PAGE_PROPOSALS)
         proposals.sort(key=lambda p: (p.state not in PROPOSAL_OPEN, -p.updated_ms))
@@ -941,8 +943,7 @@ class Folio:
             "research_wait": self._research_wait,
             "investigations": [
                 research.for_page(item)
-                for project in projects
-                if project.enabled
+                for project in enabled
                 for item in store.investigations(project.key)
             ],
             "status": self._status_json(),
@@ -954,7 +955,8 @@ class Folio:
             "lessons": store.lessons(limit=40),
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
-            "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],
+            "capabilities": [self._capabilities.page(p.key) for p in enabled],
+            "opportunities": [opportunities.page(store, p.key) for p in enabled],
         }
 
 
