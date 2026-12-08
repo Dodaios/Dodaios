@@ -9,10 +9,10 @@ entry of the book links into its own:
 
 | Loop | Its page | What the book reads | Read path |
 | --- | --- | --- | --- |
-| Memory and notes | the assistant's profile (`agent-instructions`) | "Recently learned": the learning ledger and the vault's audit log | `soul_routes._ledger_lines` and `_activity` (with the book's own limits), `memory.vault.pages.activity` |
+| Memory and notes | the assistant's profile (`agent-instructions`) | the notebooks' entries from the learning ledger, and the vault's learned memories with their current state | `soul_routes._ledger_lines` (the raw lines, folded per entry), `MemoryVault.audit_log` then `MemoryVault.get` |
 | Ideas & Implementation | `folio` | lessons and checks | `FolioStore.lessons`, `FolioStore.checks` |
 | Built for you | `self-build` | builds that went live | `BuildLedger.list`, `SelfBuild.status` |
-| Self-improvement | `self-improvement` | changes in effect and taken back | `rsi.overview.build`, `SelfChangeRegistry.list` |
+| Self-improvement | `self-improvement` | changes in effect and taken back | `rsi.overview.build`; for those taken back `ChangeStore.list(states=(REVERTED,), by_move=True)`, each as `rsi.overview._change` words it |
 
 The book adds no store and changes no loop. `dodaios/learning_book/` maps each
 loop's own answer to one shape (`loops.py`) and puts them side by side
@@ -40,7 +40,13 @@ Every entry, whatever loop it comes from (`entries.py`):
 - `at_ms`: when it was learned or went into effect. Taking it back does not
   change it: a change taken back keeps the time it went into effect (the
   registry's first move to trial or live), so its row stays where it was.
-- `state`: `on_trial`, `in_effect`, `taken_back`, `archived` or `locked`.
+- `state`: `on_trial`, `in_effect`, `taken_back`, `archived` or `locked`. It is
+  the state the loop holds now, never the last event's name: a memory the vault
+  ended or replaced is `archived`, and each version of it is listed once.
+- `ended_ms`: when a `taken_back` or `archived` entry ended (when the loop
+  recorded it), else `null`. The row's time is this one when it is set.
+- `ended_by`: for a change taken back, `person` (from a page) or `assistant`
+  (its own gate or the loop, by itself); `""` when the record does not say.
 - `actions`: the loop's own routes for "Take back" and "Lock", or `null`.
 - `facts`: the loop's own row, for wording.
 
@@ -65,8 +71,11 @@ points and the shares stay on the Self-improvement page, one click away.
   rule).
 
 Left out because nothing was learned or changed by them: a build that is still
-being made or checked, or that failed; a candidate that waits for its
-measurement; the person's own changes. A build the registry mirrors is listed
+being made or checked, or that failed, and one that never went on trial (a
+proposal an earlier version left and the app archived at start, a build undone
+while it was still being made: `trial_started_ms` is 0); a candidate that waits
+for its measurement; the person's own changes; memories the vault imported
+from another store or a calendar. A build the registry mirrors is listed
 once, as the build. Folio's goals are measurements, not something learned or
 changed, and stay on Folio's page.
 
@@ -75,7 +84,9 @@ changed, and stay on Folio's page.
 One calm column, top to bottom:
 
 - **The title and one line under it**: how many entries are newer than the
-  person's last look ("Since yesterday: 3 learned, 1 changed"), and in a few
+  person's last look ("Since yesterday: 3 learned, 1 changed"); an entry that
+  ended since then counts too, and carries the dot, though its row stays where
+  it went into effect. Then, in a few
   words a loop that is paused, stopped or could not be read ("Built for you
   could not be read"). The window keeps the time of the last look in its own
   storage and sends it as `since_ms`; the backend stores nothing about it.
@@ -95,13 +106,15 @@ One calm column, top to bottom:
   has no button of its own.
 - **The detail**: a row opens its entry over the list, with a way back. There
   the one entry shape reads in full (where from, with the link into the loop's
-  page; expected; seen so far) and "Take back" and "Lock" / "Unlock" sit where
-  the loop offers them.
+  page; expected; seen so far; for a change taken back, who took it back: "By
+  you" or "By the assistant itself") and "Take back" and "Lock" / "Unlock" sit
+  where the loop offers them. A row's time is when it ended, once it ended.
 - **The menu beside the title** lists the four loops, each with its state in a
   word (running, paused, stopped, not started yet, could not be read) and the
-  loop's own one button: Pause or Resume for Built for you and for Ideas &
-  Implementation, Stop or Resume for Self-improvement. The memory has no stop
-  of its own, so it has no button.
+  loop's own one button: Pause or Resume for Built for you, for Ideas &
+  Implementation and for the memory (the Memory page's "Pause learning": paused
+  from the book it stays paused until the person resumes it), Stop or Resume
+  for Self-improvement.
 
 Folio before the person's first visit reads "not started yet", and opening the
 book is not that visit: the book reads `folio.db` directly and never asks for
@@ -132,8 +145,9 @@ and `next_before_ms`. Entries of one instant are never split between two pages.
 The route only reads. "Take back", "Lock" and each loop's button are the loops'
 own routes, named in the entry and called by the page:
 `POST /api/self-build/{id}/undo`, `POST /api/self-improvement/changes/{id}/undo`,
-`POST /api/self-improvement/locks` and `/locks/remove`, and the three `/pause`
-routes. So an action from the book has exactly the effect it has on the loop's
+`POST /api/self-improvement/locks` and `/locks/remove`, the three `/pause`
+routes, and `PUT /api/memory/vault/pause` (`{"forever": true}` pauses, `{}`
+resumes). So an action from the book has exactly the effect it has on the loop's
 page, and the same rules apply (only the person locks; only the person at the
 window resumes Folio).
 
@@ -149,18 +163,29 @@ case file in "Built for you"; the other entries open their loop's page.
 
 - The book shows what each read path returns, read further back than the
   loops' own pages: the newest 200 changes of the learning ledger (its current
-  file and the one it last rotated into; the profile shows 12), the newest 200
-  of the vault's audit log, 200 builds, 200 lessons, the registry's newest 200
-  rows for what was taken back.
-- A taken-back setting is named by its title only: the registry's list does not
-  carry its values.
+  file and the one it last rotated into; the profile shows 12), the vault's
+  memories named by the newest 1,000 rows of its audit log (200 at most; a row
+  that writes a memory names it, and so does the row that ends or replaces it,
+  so a memory learned long ago and ended lately is there), 200 builds, 200
+  lessons, and the 200 changes taken back most recently (by the time they were
+  taken back, not when they were made).
+- A notebook entry's state is the one its ledger lines leave it in: an add
+  opens it under its words' id (`society.notebook.identity`), a replace or a
+  remove of that id ends it. An entry added before the oldest line read is
+  known from its end alone and dated there.
+- A vault memory that ended is dated by the vault's record of the end (the
+  `invalidate` or `supersede` row), not by the date the fact stopped being true:
+  that is when the book changed.
 - An entry of Self-improvement or of the memory opens the loop's page, not the
   single entry: those pages have no way to be opened on one item.
 
 ## Tests
 
 `tests/unit/learning_book/test_learning_book.py` (the shape with all four loops
-faked, each unreadable in turn, paging, rows from another version),
+faked, each unreadable in turn, paging, rows from another version, a notebook
+entry folded from its ledger, endings counted since the last look),
 `test_learning_book_route.py` (the route over real stores; "Take back", "Lock"
-and the loops' buttons through the loops' own routes),
+and the loops' buttons, the memory's pause included, through the loops' own
+routes; memories the vault ended, replaced or imported; changes taken back by
+the person, by the gate and twice; builds that never went live),
 `views/LearningBookView.test.tsx` and `i18n/learning-book-i18n-parity.test.ts`.

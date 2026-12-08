@@ -91,6 +91,10 @@
       "archived": "Archiviert",
       "locked": "Gesperrt"
     },
+    "ended": {
+      "assistant": "Vom Assistenten selbst",
+      "person": "Von dir"
+    },
     "what": {
       "coding_policy": "Eine Regel dafür, wie Coding-Agenten gesteuert werden"
     },

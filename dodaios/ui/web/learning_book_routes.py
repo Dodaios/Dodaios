@@ -27,42 +27,124 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/learning-book", tags=["learning-book"])
 
-#: Changes the book reads from the learning ledger, and again from the vault's
-#: audit log. The profile page shows the newest 12; the book pages further
-#: back, and 200 of each cover months of reviews.
+#: Changes the book reads from the learning ledger, and memories from the vault.
+#: The profile page shows the newest 12 changes; the book pages further back,
+#: and 200 of each cover months of reviews.
 _MEMORY_ROWS: Final = 200
 #: How much of a learning-ledger file the book reads. The ledger rotates past
 #: 256 KB (``notebook._LEDGER_MAX_BYTES``), so twice that is the whole file.
 _LEDGER_BYTES: Final = 512 * 1024
+#: Rows of the vault's audit log read to find the memories it lists. Pins,
+#: labels, pauses and imports share the log, so five rows per listed memory.
+_VAULT_AUDIT_ROWS: Final = 5 * _MEMORY_ROWS
 #: Builds read from the ledger: the page size of ``GET /api/self-build`` itself.
 _BUILD_ROWS: Final = 200
-#: Registry rows read to find what was taken back (the registry's own default).
+#: Changes taken back the book reads: the 200 taken back most recently.
 _CHANGE_ROWS: Final = 200
 #: Lessons read from ``folio.db``. Folio's page shows 40; the book pages further.
 _LESSON_ROWS: Final = 200
 
+#: Vault audit actions that write a memory, and the one that ends it in place.
+_WRITES: Final = frozenset({"add", "supersede"})
+_ENDS: Final = "invalidate"
 
-def _notebook_changes(folder: Path | None) -> list[dict[str, Any]]:
-    """The learning ledger's newest :data:`_MEMORY_ROWS` changes, newest first.
+
+def _ledger_changes(folder: Path | None) -> list[dict[str, Any]]:
+    """The learning ledger's newest :data:`_MEMORY_ROWS` changes as it wrote them, newest first.
 
     The ledger keeps one earlier file when it rotates; it holds the rest when the
     current file is young, so the book does not lose its history at a rotation.
+    A quote is shortened as the profile shortens it.
     """
     from . import soul_routes
 
-    changes = soul_routes._activity(
-        soul_routes._ledger_lines(folder, tail_bytes=_LEDGER_BYTES), limit=_MEMORY_ROWS
-    )
-    left = _MEMORY_ROWS - len(changes)
-    if left > 0:
-        earlier = soul_routes._ledger_lines(folder, tail_bytes=_LEDGER_BYTES, earlier=True)
-        changes += soul_routes._activity(earlier, limit=left)
+    changes: list[dict[str, Any]] = []
+    for earlier in (False, True):
+        for record in soul_routes._ledger_lines(folder, tail_bytes=_LEDGER_BYTES, earlier=earlier):
+            if record.get("operation") == "review":
+                continue  # a model call, not a change
+            changes.append({**record, "evidence": _quote(record.get("evidence"))})
+            if len(changes) >= _MEMORY_ROWS:
+                return changes
     return changes
+
+
+def _quote(value: Any) -> str:
+    from . import soul_routes
+
+    words = str(value or "")
+    limit = soul_routes._EVIDENCE_CHARS
+    return words if len(words) <= limit else words[: limit - 1].rstrip() + "…"
+
+
+def _audited(vault: Any) -> tuple[list[str], dict[str, str]]:
+    """The memory ids the vault's newest audit rows name, the newest row's first,
+    and when the vault recorded the end of those whose end it read.
+
+    A memory is named by the row that wrote it (``add``, ``supersede``) and by the
+    row that ended it (``invalidate``, or the ``supersede`` that replaced it), so
+    one learned long ago and ended lately is named too.
+    """
+    order: dict[str, None] = {}
+    ended_at: dict[str, str] = {}
+    for row in vault.audit_log(limit=_VAULT_AUDIT_ROWS):
+        action, memory_id, at = (str(row.get(key) or "") for key in ("action", "memory_id", "at"))
+        detail = row.get("detail")
+        named: list[str] = []
+        if action in _WRITES or action == _ENDS:
+            named.append(memory_id)
+        if action == _ENDS:
+            ended_at.setdefault(memory_id, at)
+        if action == "supersede" and isinstance(detail, dict):
+            replaced = str(detail.get("replaces") or "")
+            named.append(replaced)
+            ended_at.setdefault(replaced, at)
+        order.update((name, None) for name in named if name and name not in order)
+    return list(order), ended_at
+
+
+def _vault_row(memory: Any, now: str, ended_at: str) -> dict[str, Any]:
+    """One memory as the book reads it: its state is the vault's own (``Memory.is_current``).
+
+    It ended when the vault recorded that (``ended_at``), or, with no such row
+    read, at the end it was given.
+    """
+    from dodaios.memory.vault import pages
+
+    current = memory.is_current(now)
+    return {
+        "id": memory.id,
+        "text": memory.text,
+        "target": pages.page_of(memory),
+        "recorded_at": memory.recorded_at,
+        "current": current,
+        "ended_at": None if current else ended_at or memory.expired_at or memory.valid_to,
+        "evidence": _quote(memory.source.get("evidence")),
+        "via": str(memory.source.get("via") or ""),
+    }
+
+
+def _vault_memories(vault: Any) -> list[dict[str, Any]]:
+    """The vault's learned memories that its newest audit rows name, each version once.
+
+    Copies the vault imported from another store were not learned and are left
+    out, as on the profile.
+    """
+    ids, ended_at = _audited(vault)
+    now = vault.now()
+    out: list[dict[str, Any]] = []
+    for memory_id in ids:
+        memory = vault.get(memory_id)
+        if memory is None or memory.origin == "imported":
+            continue  # forgotten since, or copied in from another store
+        out.append(_vault_row(memory, now, ended_at.get(memory_id, "")))
+        if len(out) >= _MEMORY_ROWS:
+            break
+    return out
 
 
 def _memory(request: Request) -> Reader | None:
     from dodaios.memory.learning import notebook as notebook_module
-    from dodaios.memory.vault import pages
     from dodaios.memory.vault import runtime as vault_runtime
 
     from . import soul_routes
@@ -73,11 +155,15 @@ def _memory(request: Request) -> Reader | None:
         return None  # neither the notebooks nor the vault exist in this session
 
     def read() -> LoopRead:
-        activity = _notebook_changes(folder)
-        if vault is not None:
-            activity = activity + pages.activity(vault, limit=_MEMORY_ROWS)
-        running = notebook_module.active() is not None
-        return loops.memory({"running": running, "activity": activity})
+        return loops.memory(
+            {
+                "running": notebook_module.active() is not None,
+                # The Memory page's "Pause learning": a review then writes nothing.
+                "paused": None if vault is None else vault.learning_paused_until() is not None,
+                "memories": [] if vault is None else _vault_memories(vault),
+                "ledger": _ledger_changes(folder),
+            }
+        )
 
     return read
 
@@ -96,6 +182,35 @@ def _self_build(request: Request) -> Reader | None:
     return read
 
 
+def _taken_back(night: Any) -> list[dict[str, Any]]:
+    """The changes taken back most recently, each as the Self-improvement page's own row.
+
+    Read by their state, newest move first, so a change taken back today is
+    there however many rows the registry wrote since it was made. Each keeps the
+    evidence the registry holds for it (what let it in, its second measurement)
+    and says when it was taken back and by whom (the registry's last move).
+    """
+    from dodaios.rsi import overview
+    from dodaios.self_change.surfaces import State
+
+    registry = night.registry
+    locks = registry.lock_snapshot()
+    rows: list[dict[str, Any]] = []
+    for change in registry.store.list(states=(State.REVERTED,), limit=_CHANGE_ROWS, by_move=True):
+        moves = [
+            m for m in registry.store.history(change.id) if m.get("dst") == State.REVERTED.value
+        ]
+        last = moves[-1] if moves else {}
+        rows.append(
+            {
+                **overview._change(night, change, None, locks),
+                "taken_back_ms": int(last.get("ts_ms") or change.updated_ms),
+                "taken_back_by": str(last.get("actor") or ""),
+            }
+        )
+    return rows
+
+
 def _self_improvement(request: Request) -> Reader | None:
     from dodaios.rsi import overview
 
@@ -105,19 +220,10 @@ def _self_improvement(request: Request) -> Reader | None:
 
     def read() -> LoopRead:
         night = service.night
-        store = night.registry.store
-        changes = [
-            # A change taken back keeps the time it went into effect, as the
-            # overview dates the ones in effect: "Take back" never moves a row.
-            {**row, "applied_ms": store.applied_ms(row["id"])}
-            if row.get("state") == "reverted"
-            else row
-            for row in night.registry.list(limit=_CHANGE_ROWS)
-        ]
         return loops.self_improvement(
             {
                 "overview": overview.build(night, chat_db=getattr(service, "chat_db", None)),
-                "changes": changes,
+                "taken_back": _taken_back(night),
             }
         )
 
