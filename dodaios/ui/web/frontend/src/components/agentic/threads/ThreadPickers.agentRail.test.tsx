@@ -52,6 +52,8 @@ describe("IDE agent picker rail", () => {
     fireEvent.click(within(screen.getByRole("group", { name: "Codex" })).getByRole("button", { name: "agent_chat.favorite_add" }));
     fireEvent.click(rail("favorites"));
     expect(rail("favorites").getAttribute("aria-pressed")).toBe("true");
+    const saved = localStorage.getItem("jarvis.ide.agentRail");
+    expect(saved && JSON.parse(saved).state).toMatchObject({ favoritesOnly: true, favorites: ["codex"] });
     expect(screen.queryByTestId("composer-model-rail-claude")).toBeNull();
     fireEvent.change(search(), { target: { value: "Opus" } });
     expect(screen.queryByRole("option", { name: /Opus model/ })).toBeNull();

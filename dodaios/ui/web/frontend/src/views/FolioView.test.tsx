@@ -505,8 +505,10 @@ describe("a run in review", () => {
     const pr = within(run).getByTestId("folio-pr");
     expect(pr.querySelector("a")?.getAttribute("href")).toBe("https://github.com/example/harbor-notes/pull/231");
     expect(pr.textContent).toContain("Pull request #231");
-    expect(within(pr).getByTestId("folio-pr-draft").textContent).toBe("draft");
-    expect(pr.textContent).toContain("Checks: passed");
+    expect(within(pr).getByTestId("folio-pr-draft").textContent).toBe("open");
+    const checks = within(pr).getByTestId("folio-pr-checks");
+    expect(checks.textContent).toContain("Checks: passed");
+    expect(checks.getAttribute("href")).toBe("https://github.com/example/harbor-notes/actions/runs/9001");
     // The approval stands before the summary.
     const text = run.textContent ?? "";
     expect(text.indexOf("Approve and merge")).toBeLessThan(text.indexOf("A second picture no longer replaces the first."));
@@ -812,7 +814,7 @@ describe("the pictures that explain the work", () => {
     expect(within(row).getByTestId("folio-agent").textContent).toBe("pilot");
     expect(within(row).getByTestId("folio-pr-badge").textContent).toContain("#231");
     const pane = openRow("review:r-paste");
-    expect(within(pane).getByTestId("folio-pr-badge").dataset.state).toBe("draft");
+    expect(within(pane).getByTestId("folio-pr-badge").dataset.state).toBe("open");
     expect(within(pane).getByTestId("folio-agent").textContent).toBe("pilot");
     // A merged run in the history shows its pull request as merged.
     const merged = openRow("past:run:r-dates");
@@ -1044,19 +1046,34 @@ describe("every word on the page is a word", () => {
 });
 
 describe("when the page cannot be read", () => {
-  it("says that Folio is not running when the route is missing", async () => {
+  it("says that Ideas & Implementation is not running when the route is missing", async () => {
     failing = { "/api/folio": [404, "Not found"] };
     renderView();
-    expect((await screen.findByTestId("folio-error")).textContent).toContain("Folio is not running in this app yet.");
+    expect((await screen.findByTestId("folio-error")).textContent).toContain("Ideas & Implementation is not running in this app yet.");
   });
 
   it("shows the backend's sentence and reads again on request", async () => {
     failing = { "/api/folio": [500, "The ledger is locked."] };
     renderView();
     const notice = await screen.findByTestId("folio-error");
-    expect(notice.textContent).toContain("Folio could not be loaded (The ledger is locked.).");
+    expect(notice.textContent).toContain("Ideas & Implementation could not be loaded (The ledger is locked.).");
     failing = {};
     fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
     await screen.findByTestId("folio-project");
   });
+});
+
+it("opens a research question with its checked evidence and competing approaches", async () => {
+  state.investigations = [{
+    id: "export", project: "harbor-notes", question: "Can a thread already be saved?",
+    state: "closed", why: "People save conversations.", finding: "The action exists.",
+    review: "", next: "", revision: "1234567890", proposal: "", options: [],
+    references: [{ ref: "threads.ts:18", quote: "downloadThread()" }], unread: [], result: null,
+  }];
+  renderView();
+  await screen.findByText("Can a thread already be saved?");
+  const pane = openRow("research:export");
+  expect(within(pane).getByText("The action exists.")).toBeTruthy();
+  expect(within(pane).getByText("downloadThread()")).toBeTruthy();
+  expect(within(pane).getByText(/threads.ts:18/)).toBeTruthy();
 });

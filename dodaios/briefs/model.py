@@ -18,6 +18,7 @@ __all__ = [
     "WRITER_COMPOSER",
     "WRITER_LEAD",
     "WRITER_SOCIETY",
+    "WRITER_SYNTHESIZER",
     "WRITER_VOICE",
     "BriefDraft",
     "Finding",
@@ -29,7 +30,14 @@ WRITER_LEAD: Final[str] = "lead"
 WRITER_VOICE: Final[str] = "voice"
 WRITER_COMPOSER: Final[str] = "composer"
 WRITER_SOCIETY: Final[str] = "society"
-WRITERS: Final[tuple[str, ...]] = (WRITER_LEAD, WRITER_VOICE, WRITER_COMPOSER, WRITER_SOCIETY)
+WRITER_SYNTHESIZER: Final[str] = "synthesizer"
+WRITERS: Final[tuple[str, ...]] = (
+    WRITER_LEAD,
+    WRITER_VOICE,
+    WRITER_COMPOSER,
+    WRITER_SOCIETY,
+    WRITER_SYNTHESIZER,
+)
 
 #: A finding the writer has to fix before the brief leaves (one round at most).
 SEVERITY_REVISE: Final[str] = "revise"

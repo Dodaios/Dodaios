@@ -7,6 +7,7 @@
  */
 import type { CSSProperties } from "react";
 import { DesignBackdrop } from "@/components/designs/DesignBackdrop";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 import type { Design, DesignPalette } from "@/lib/designs/designsApi";
 import { hexToRgb, luminance, paletteTokens } from "@/lib/designs/tokens";
 
@@ -55,7 +56,8 @@ export function DesignPreview({ design, appearance, animate }: Props) {
           <span className="h-1.5 w-1.5 rounded-full" style={{ background: "hsl(var(--accent))" }} />
           <span className="h-1.5 w-1/3 rounded-full" style={{ background: "hsl(var(--accent) / 0.7)" }} />
         </div>
-        <div className="mt-auto flex h-5 items-center justify-end rounded-md border border-border bg-card px-1">
+        <div className="relative mt-auto flex h-5 items-center justify-end rounded-md border border-border bg-card px-1">
+          {design?.id === "winter" && <WinterComposerHat size="xs" force />}
           <span className="h-3 w-3 rounded-full bg-primary" />
         </div>
       </div>

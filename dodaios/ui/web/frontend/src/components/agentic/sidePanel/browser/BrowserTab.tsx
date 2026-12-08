@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw, Search, ArrowUpRight } from "lucide-react";
 import { useLocaleChunk, useT } from "@/i18n";
+import { hasElectronBrowserBridge } from "@/lib/electronBrowser";
 import { openExternalUrl } from "@/lib/openExternal";
 import { BrandedSelect } from "@/components/ui/select";
 import { BrowserCanvas } from "@/components/society/card/BrowserCanvas";
@@ -9,6 +10,8 @@ import { SidePanelOnScreen } from "../sidePanelOnScreen";
 import { browserFrameSandbox, browserShortcuts, isLocalBrowserAddress, localPreviewUrl, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
 import { pageSizeFor, useOnScreen, useSettledSize } from "./browserViewport";
 import { useIdeBrowserLinkStore } from "./ideBrowserLinks";
+import { NativeBrowserUpgradeBanner } from "./NativeBrowserUpgradeBanner";
+import { NativeElectronBrowser } from "./NativeElectronBrowser";
 
 const URL_KEY = "jarvis.agenticIde.browserUrl.v1";
 const button = "shrink-0 rounded-md p-1.5 hover:bg-secondary disabled:opacity-40";
@@ -31,6 +34,13 @@ function remember(url: string) {
 }
 
 export function BrowserTab() {
+  if (hasElectronBrowserBridge()) {
+    return <NativeElectronBrowser />;
+  }
+  return <FallbackBrowserTab />;
+}
+
+function FallbackBrowserTab() {
   useLocaleChunk("society");
   const t = useT();
   const [stored] = useState(restoredAddress);
@@ -113,6 +123,7 @@ export function BrowserTab() {
   }
 
   return <section data-testid="ide-browser-tab" className="flex h-full min-h-0 flex-col">
+    <NativeBrowserUpgradeBanner />
     {url && <form className="flex h-10 shrink-0 items-center gap-1 border-b border-border/60 px-2" onSubmit={navigate}>
       {([["back", ArrowLeft, t("topbar.nav_back")], ["forward", ArrowRight, t("topbar.nav_forward")],
         ["reload", RotateCw, t("ide_side_panel.browser.reload")]] as const).map(([op, Icon, label]) =>
@@ -138,7 +149,7 @@ export function BrowserTab() {
       {localPage ? <iframe key={reloadId} src={localPage} data-testid="ide-browser-frame" title={title}
         className="h-full w-full border-0 bg-white" sandbox={browserFrameSandbox(localPage)} referrerPolicy="no-referrer" />
         : url ? <div data-testid="ide-browser-live" className="h-full w-full">
-          <BrowserCanvas canvas={canvas} control={control} state={state} live scrollOnHover ariaLabel={title} repaint={repaint} />
+          <BrowserCanvas canvas={canvas} control={control} state={state} live scrollOnHover fill ariaLabel={title} repaint={repaint} />
           {!state.ready && <div role="status" className="absolute inset-0 grid place-items-center bg-background text-sm text-muted-foreground">
             {t("agent_browser.connecting")}
           </div>}

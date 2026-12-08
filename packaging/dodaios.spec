@@ -138,6 +138,14 @@ for entry in _VOICE_ENGINE.rglob("*"):
         rel = entry.relative_to(_VOICE_ENGINE).parent
         datas.append((str(entry), str(Path("dodaios/voice_engine") / rel)))
 
+# Thin Electron desktop shell sources (runtime binary is provisioned on demand
+# into <data_dir>/desktop/electron/runtime). Keep node_modules and tests out.
+_ELECTRON_SHELL = PROJECT_ROOT / "dodaios" / "ui" / "electron_shell"
+if _ELECTRON_SHELL.is_dir():
+    for entry in _ELECTRON_SHELL.iterdir():
+        if entry.is_file() and (entry.suffix == ".js" or entry.name == "package.json"):
+            datas.append((str(entry), "dodaios/ui/electron_shell"))
+
 # Include the frontend build when present. Preserve its package-relative layout
 # so the FastAPI static-files mount can serve it from a frozen application.
 if FRONTEND_DIST.exists():

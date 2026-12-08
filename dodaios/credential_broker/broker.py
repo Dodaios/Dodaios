@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import threading
 import time
 import uuid
@@ -83,12 +84,18 @@ class SiteRules:
         return self._data
 
     def _save(self) -> None:
+        tmp = self._path.with_name(f".{self._path.name}.{os.getpid()}.tmp")
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._data, indent=1, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(self._path)
+            tmp.unlink(missing_ok=True)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(self._data, indent=1, ensure_ascii=False))
+            if os.name == "posix":
+                os.chmod(tmp, 0o600)
+            os.replace(tmp, self._path)
         except OSError:
+            tmp.unlink(missing_ok=True)
             log.warning("credential broker: could not write %s", self._path, exc_info=True)
 
     def backend(self) -> str:
@@ -104,20 +111,31 @@ class SiteRules:
         with self._lock:
             return [dict(r) for r in self._load()["rules"]]
 
-    def find(self, agent_id: str, domain: str) -> dict[str, Any] | None:
-        return next(
-            (r for r in self.items() if r["agent_id"] == agent_id and r["domain"] == domain), None,
-        )
+    def find(
+        self, agent_id: str, domain: str, account: str | None = None
+    ) -> dict[str, Any] | None:
+        expected_handle = str(Handle(domain, account)) if account is not None else None
+        for rule in self.items():
+            if rule["agent_id"] != agent_id or rule["domain"] != domain:
+                continue
+            if expected_handle is None or rule.get("handle") == expected_handle:
+                return rule
+        return None
 
     def add(self, agent_id: str, handle: Handle) -> dict[str, Any]:
         with self._lock:
             rules = self._load()["rules"]
+            handle_str = str(handle)
             for rule in rules:
-                if rule["agent_id"] == agent_id and rule["domain"] == handle.domain:
+                if (
+                    rule["agent_id"] == agent_id
+                    and rule["domain"] == handle.domain
+                    and rule.get("handle") == handle_str
+                ):
                     return dict(rule)
             rule = {
                 "id": uuid.uuid4().hex[:12], "agent_id": agent_id, "domain": handle.domain,
-                "handle": str(handle), "otp_from_mail": False,
+                "handle": handle_str, "otp_from_mail": False,
                 "created_ms": int(time.time() * 1000),
             }
             rules.append(rule)
@@ -333,7 +351,7 @@ class CredentialBroker:
             )
 
         approval = "always_rule"
-        if self.rules.find(agent_id, handle.domain) is None:
+        if self.rules.find(agent_id, handle.domain, handle.account) is None:
             if not await authorize(handle):
                 return refuse("the owner did not allow it", "denied")
             self.rules.add(agent_id, handle)
@@ -360,7 +378,7 @@ class CredentialBroker:
         return self._usage(handle, secrets, base, agent_id)
 
     def _usage(self, handle: Handle, secrets: Secrets, base: str, agent_id: str) -> str:
-        rule = self.rules.find(agent_id, handle.domain) or {}
+        rule = self.rules.find(agent_id, handle.domain, handle.account) or {}
         if secrets.totp_seed:
             code = (
                 f" If the site asks for a one-time code, enter <secret>{base}_bu_2fa_code</secret>."

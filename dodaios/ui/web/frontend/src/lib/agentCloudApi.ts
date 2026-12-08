@@ -13,6 +13,8 @@ export interface CloudCapability {
   portal_url: string;
   supports_apply: boolean;
   supports_diff: boolean;
+  supports_model?: boolean;
+  supports_effort?: boolean;
 }
 
 export interface CloudEnvironmentOption {
@@ -89,12 +91,10 @@ async function readJson<T>(res: Response, fallback: string): Promise<T> {
 
 export async function fetchCloudEnvironments(
   provider: string,
-  cwd?: string,
   surface: AgentChatSurface = "agent",
   accountId = "",
 ): Promise<CloudEnvironmentsResponse> {
   const params = new URLSearchParams({ provider, surface });
-  if (cwd) params.set("cwd", cwd);
   if (accountId) params.set("account_id", accountId);
   return readJson(
     await fetch(`/api/agent-chat/cloud/environments?${params.toString()}`, { cache: "no-store" }),

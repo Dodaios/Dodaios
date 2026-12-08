@@ -254,7 +254,7 @@ def _config_wants_on_device_speech() -> bool:
     recognizer left to catch them.
 
     A direct, BOM-safe TOML read (the idiom
-    ``dodaios.ui.dodaiosbar.interaction._load_jarvisbar_section`` already uses):
+    ``dodaios.desktop_shell.bar_placement._load_jarvisbar_section`` already uses):
     one file stat and a parse, no pydantic, no provider catalogue, nothing
     initialised (AP-26). An unreadable or absent file answers ``False``, which
     the caller treats as "cannot tell" and therefore never as a reason to
@@ -806,7 +806,7 @@ def maybe_reexec_through_branded_launcher(argv: list[str]) -> int | None:
         venv_pythonw = Path(sys.executable).with_name("pythonw.exe")
         if venv_pythonw.is_file():
             env["__PYVENV_LAUNCHER__"] = str(venv_pythonw)
-        # DETACHED_PROCESS | CREATE_NO_WINDOW — same idiom as dodaios.ui.relauncher:
+        # DETACHED_PROCESS | CREATE_NO_WINDOW — same idiom as dodaios.desktop_shell.relauncher:
         # cut the child loose from the parent's console/process group and keep
         # pythonw from flashing a console. Redirect all three std streams to
         # DEVNULL: DETACHED_PROCESS leaves them as INVALID handles otherwise, and

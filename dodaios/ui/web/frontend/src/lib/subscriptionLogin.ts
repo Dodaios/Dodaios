@@ -11,6 +11,7 @@ import { fetchAgentProviderPrefs, saveAgentProviderPrefs, toggled } from "@/lib/
 import {
   SUBSCRIPTION_CHANGED,
   pollUntilConnected,
+  readSubscriptionConnected,
   subscriptionStatusUrl,
   type SubscriptionKind,
 } from "@/lib/providerFamilies";
@@ -70,7 +71,7 @@ async function logoutGrokBuild(): Promise<void> {
 export const SUBSCRIPTION_CLI: Record<SubscriptionKind, SubscriptionCli> = {
   codex: { name: "Codex", login: () => startCodexLogin(), logout: () => codexLogout(), test: "/api/codex/test", where: "browser", rows: { plan: "openai-codex", key: "openai" } },
   claude_cli: { name: "Claude", login: loginClaude, logout: logoutClaude, test: "/api/claude/test", where: "terminal" },
-  antigravity: { name: "Antigravity", login: loginAntigravity, logout: logoutAntigravity, test: "/api/antigravity/test", where: "browser", rows: { plan: "antigravity", key: "gemini" } },
+  antigravity: { name: "Antigravity", login: loginAntigravity, logout: logoutAntigravity, test: "/api/antigravity/test", where: "terminal", rows: { plan: "antigravity", key: "gemini" } },
   // Its own sign-in menu (Grok or Cursor account) opens in the terminal first.
   grok_build: { name: "Grok Build", login: loginGrokBuild, logout: logoutGrokBuild, test: "/api/grok-build/test", where: "terminal", rows: { plan: "grok-build", key: "grok" } },
   devin: { name: "Devin", login: () => postLogin("/api/devin/login"), logout: () => postLogin("/api/devin/logout"), test: "/api/devin/test", where: "terminal" },
@@ -125,13 +126,18 @@ export async function connectSubscription(kind: SubscriptionKind, t: Translate):
   const { pushToast } = useEventStore.getState();
   setStep(kind, "login");
   try {
-    await cli.login();
-    pushToast("info", t(`providers_page.login_started_${cli.where}`));
-    setStep(kind, "waiting");
-    if (await pollUntilConnected(subscriptionStatusUrl(kind), () => undefined, { maxMs: LOGIN_MAX_MS })) {
-      pushToast("success", t("providers_page.login_done").replace("{0}", cli.name));
-      if (cli.rows) await offerPlanToAgents(cli.rows);
+    const url = subscriptionStatusUrl(kind);
+    if (!await readSubscriptionConnected(url, 5000)) {
+      await cli.login();
+      pushToast("info", t(`providers_page.login_started_${cli.where}`));
+      setStep(kind, "waiting");
+      if (!await pollUntilConnected(url, () => undefined, { maxMs: LOGIN_MAX_MS })) {
+        pushToast("error", t("plugins_view.err_timeout"));
+        return;
+      }
     }
+    pushToast("success", t("providers_page.login_done").replace("{0}", cli.name));
+    if (cli.rows) await offerPlanToAgents(cli.rows);
   } catch (cause) {
     pushToast("error", (cause as Error).message);
   } finally {

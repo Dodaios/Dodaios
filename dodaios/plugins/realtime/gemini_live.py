@@ -1295,35 +1295,43 @@ class GeminiLiveProvider:
 
     @staticmethod
     async def warm_transport(cfg: Any = None) -> None:
-        """Build the shared TLS trust store at boot, off the first handshake.
+        """Pre-import google-genai, build the shared TLS trust store, and resolve DNS.
 
-        Every ``genai.Client`` used to build three SSL contexts of its own —
-        each parsing the certifi bundle, ~1.3 s per client on the maintainer
-        box, on the event loop for a Live open. The process now shares ONE
-        context (``dodaios.core.google_genai``); warming it here means the first
-        session of the call pays for the socket alone. Best-effort by contract
-        — a warm that did not happen only costs the latency it was meant to
-        save. Overridden by :class:`VertexLiveProvider`, which additionally
-        resolves its Cloud credentials.
+        The first call used to pay ~2.8 s importing google.genai.types plus
+        ~1.3 s building three SSL contexts per genai.Client on the handshake
+        path. Warming both off-loop (plus best-effort DNS for AI Studio) leaves
+        only the live WebSocket handshake when the user clicks Call.
+        Best-effort by contract: no billed call is made and any failure only
+        costs the latency it was meant to save.
         """
-        del cfg  # nothing session-specific about a trust store
+        del cfg  # nothing session-specific about imports, trust store and DNS
         import asyncio  # lazy (AP-26)
         import importlib
+        import socket
 
         google_genai = importlib.import_module("dodaios.core.google_genai")
-        await asyncio.to_thread(google_genai.warm_shared_transport)
+
+        def _prepare() -> None:
+            _import_genai_types()
+            google_genai.warm_shared_transport()
+            try:
+                socket.getaddrinfo("generativelanguage.googleapis.com", 443)
+            except OSError:
+                # Offline or DNS-blocked: the handshake reports it honestly.
+                pass
+
+        await asyncio.to_thread(_prepare)
 
     async def open_session(self, cfg: Any) -> _GeminiLiveSession:
         if not await self.can_open_duplex_session():
             raise RuntimeError(self._unconfigured_message())
 
-        # lazy (AP-26), imported OFF the loop: the first google.genai import in
-        # the process reads a large SDK tree from a possibly cold disk — inline
-        # it is a BUG-189-class loop stall. Every later `from google.genai
-        # import types` in the session methods is then a sys.modules hit.
-        types = await asyncio.to_thread(_import_genai_types)
-
-        client = await self._build_client()
+        # lazy (AP-26), imported OFF the loop and overlapped with client build
+        # when cold; after warm_transport both are sub-millisecond cache hits.
+        types, client = await asyncio.gather(
+            asyncio.to_thread(_import_genai_types),
+            self._build_client(),
+        )
         voice = str(getattr(cfg, "voice", "") or "").strip() or str(
             getattr(self, "default_voice", "") or ""
         ).strip()
@@ -1550,8 +1558,19 @@ class VertexLiveProvider(GeminiLiveProvider):
         del cfg  # the credential state is read from config, not the session
         import asyncio  # lazy (AP-26)
         import importlib
+        import socket
 
         google_genai = importlib.import_module("dodaios.core.google_genai")
+
+        def _prepare_base() -> None:
+            _import_genai_types()
+            google_genai.warm_shared_transport()
+            try:
+                socket.getaddrinfo("aiplatform.googleapis.com", 443)
+            except OSError:  # offline or DNS-blocked: handshake reports it honestly
+                pass
+
+        await asyncio.to_thread(_prepare_base)
         if not VertexLiveProvider.external_login_ready(None):
             return
         # Off the event loop: the credential resolution and the token exchange

@@ -32,10 +32,10 @@ import { apiKeysHealthError } from "@/lib/apiKeysTab";
 import { cn } from "@/lib/utils";
 
 /**
- * The Settings hub — every personal/system section behind one full-window
+ * The Settings hub — essential personal and app settings behind one full-window
  * page over the user's current section, with a searchable left navigation in
- * six groups (You · Voice · Connections · Assistant · Tools · Advanced, see
- * views/settings/hubNav) and the selected section on the right.
+ * three groups (You · Voice · Assistant, see views/settings/hubNav) and the
+ * selected section on the right.
  *
  * Same merged-section pattern as VoiceHubView / ClisHubView: the active
  * section id IS the tab state, so deep links, voice commands ("open the API
@@ -47,8 +47,8 @@ import { cn } from "@/lib/utils";
  * Tab labels and icons resolve from `NAV_GROUPS` (via `resolveNavLabel`, so
  * every locale behaves exactly like the sidebar rows did) — no second
  * hand-written list to drift (AP-4). The General page has no entry of its
- * own: each of its groups sits in exactly one slice ("Language & app",
- * "Voice & wake word", "Behavior"), so no setting is listed twice.
+ * own: each of its rendered groups sits in exactly one slice ("Language & app",
+ * "Voice & wake word"), so no setting is listed twice.
  *
  * Tab contents stay code-split one `lazy` boundary per view, so opening the
  * hub still only pays for the shell plus the visible tab.

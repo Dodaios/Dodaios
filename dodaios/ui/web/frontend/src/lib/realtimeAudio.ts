@@ -15,6 +15,7 @@ import { audibleContextTime, DevicePlaybackTimeline, type AudioInterval, type Re
 import { LivePlaybackMarker } from "./livePlaybackMarker";
 import { TimedAudioFrame, TimedTextFrame, TimedSpeechTracker } from "./timedSpeech";
 import { acquireRealtimeAudio, releaseRealtimeAudio, type PreparedRealtimeAudio } from "./realtimeAudioPreparation";
+import { waitForIceGathering } from "./iceGather";
 import { translate } from "@/i18n";
 
 export function buildAudioSocketUrl(ticket?: string | null): string {
@@ -96,8 +97,6 @@ export type BrowserRealtimeSupportIssue =
   | "secure_context"
   | "microphone_unavailable"
   | "audio_worklet_unavailable";
-
-const ICE_GATHER_TIMEOUT_MS = 1_500;
 
 /** Direct browser media for GPT-Live, or signalling-only for legacy PCM peers.
  * API Live uses a session.started datachannel acknowledgement. Subscription
@@ -233,25 +232,6 @@ export class RealtimeWebRtcTransport {
     this.player = null;
     peer?.close();
   }
-}
-
-async function waitForIceGathering(peer: RTCPeerConnection): Promise<void> {
-  if (peer.iceGatheringState === "complete") return;
-  await new Promise<void>((resolve) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      globalThis.clearTimeout(timeout);
-      peer.removeEventListener("icegatheringstatechange", onChange);
-      resolve();
-    };
-    const onChange = () => {
-      if (peer.iceGatheringState === "complete") finish();
-    };
-    const timeout = globalThis.setTimeout(finish, ICE_GATHER_TIMEOUT_MS);
-    peer.addEventListener("icegatheringstatechange", onChange);
-  });
 }
 
 export class RealtimeAudioSupportError extends Error {

@@ -5,7 +5,22 @@
     "subscription": "En la llamada habitual de Dodaios, el cliente oficial de Google gestiona la voz y usa tus herramientas habilitadas de Dodaios.",
     "entitlement": "Se comprueba tu plan personal de Google antes de abrir el micrófono. Los créditos adicionales están desactivados.",
     "load_error": "No se pudo cargar el acceso guardado. Vuelve a abrir la página cuando el servicio esté listo.",
-    "save_error": "No se pudo guardar el acceso de Gemini Live."
+    "save_error": "No se pudo guardar el acceso de Gemini Live.",
+    "options_load_error": "No se pudieron cargar las opciones de llamada.",
+    "options_save_error": "No se pudieron guardar las opciones de llamada.",
+    "voice_default": "Predeterminada de Google",
+    "interruptions": "Interrupciones",
+    "interruptions_hint": "Habla sobre la respuesta para interrumpirla. Usa auriculares; si no, el asistente se oye a sí mismo.",
+    "speed": "Velocidad de habla",
+    "speed_normal": "Normal",
+    "live_model": "Modelo en vivo",
+    "live_model_fixed": "Lo define Google",
+    "live_model_hint": "En las llamadas con tu suscripción, el cliente de Google elige el modelo de voz. Con una clave de API lo eliges tú.",
+    "thinking_fastest": "El más rápido (recomendado)",
+    "thinking_hint": "Las respuestas que necesitan una herramienta vienen de este modelo. Uno más rápido acorta la pausa.",
+    "instructions_none": "Ninguna",
+    "instructions_label": "Tus reglas para las llamadas con la suscripción",
+    "models_failed": "No se pudo cargar la lista de modelos del cliente de Google. Tu elección guardada sigue vigente."
   },
   "antigravity_voice": {
     "title": "Cuenta de Google",
@@ -367,7 +382,7 @@
     "pets": "Mis mascotas",
     "self_build": "Hecho para ti",
     "self_improvement": "Automejora",
-    "folio": "Folio",
+    "folio": "Ideas y desarrollo",
     "factory": "Fábrica",
     "notifications": "Notificaciones",
     "phone": "Teléfono"
@@ -401,6 +416,7 @@
     "character_empty": "SOUL.md aún no describe un carácter.",
     "character_missing": "SOUL.md aún no se ha creado. Aparece tras el primer inicio.",
     "memory_title": "Memoria",
+    "open_memory_vault": "Abrir memoria completa",
     "tab_memory": "Recordado",
     "tab_user": "Sobre ti",
     "tab_self": "Sobre sí",
@@ -1091,6 +1107,9 @@
     "delivery_failed": "Error",
     "placeholder": "Pregunta lo que quieras…",
     "placeholder_jarvis": "Pregunta lo que quieras, @ para mencionar, / para acciones",
+    "memories_used_one": "1 recuerdo usado",
+    "memories_used_many": "{n} recuerdos usados",
+    "memories_used_none": "Ningún recuerdo usado",
     "placeholder_working": "«stop» para detener…",
     "empty_subtitle": "{name} con teclado: el mismo asistente que atiende el micrófono. El modelo que elijas es sobre lo que corre {name} en este chat.",
     "empty_subtitle_agent": "Un agente de código trabaja en los archivos de esta carpeta, no en tu memoria, tu wiki ni tu calendario. Elige un modelo. Luego pregunta.",
@@ -3699,7 +3718,12 @@
       "orb": "Orbe de voz (predeterminado)",
       "by": "de {author}",
       "saved": "Aspecto cambiado.",
-      "failed": "Este aspecto no se inició, así que se muestra el orbe de voz."
+      "failed": "Este aspecto no se inició, así que se muestra el orbe de voz.",
+      "customize": "Personalizar aspecto",
+      "reset_defaults": "Restablecer valores",
+      "reset_size": "Restablecer tamaño",
+      "reset_placement": "Restablecer posición y tamaño",
+      "drag_resize_hint": "Arrastra para mover, rueda para cambiar el tamaño"
     },
     "node_live": {
       "title": "Nodos mientras se crean",
@@ -7970,6 +7994,15 @@
       "more_hidden_one": "{count} más",
       "more_hidden_other": "{count} más",
       "took": "Tardó {duration}"
+    },
+    "context_handover": {
+      "switched": "Contexto transferido · {from} → {to}",
+      "fresh": "Transferencia a sesión nueva · {to}",
+      "resume_lost": "Sesión anterior no disponible · contexto transferido a {to}",
+      "turn_one": "1 turno",
+      "turns_many": "{count} turnos",
+      "turns_partial": "{included} de {total} turnos",
+      "tokens": "~{tokens} tokens"
     }
   },
   "work_trace": {
@@ -8387,6 +8420,26 @@
       "unreachable_hint": "Comprueba la dirección o si el servidor está en marcha.",
       "searched": "La búsqueda de «{query}» se abrió en tu navegador.",
       "search_again": "Abrir de nuevo",
+      "new_tab": "Nueva pestaña",
+      "close_tab": "Cerrar pestaña",
+      "stop": "Detener carga",
+      "find": "Buscar en la página",
+      "find_placeholder": "Buscar en la página…",
+      "find_prev": "Coincidencia anterior",
+      "find_next": "Siguiente coincidencia",
+      "devtools": "Herramientas de desarrollo",
+      "zoom_reset": "Restablecer zoom",
+      "untitled_tab": "Nueva pestaña",
+      "upgrade": {
+        "available_title": "Navegador Chromium nativo disponible",
+        "available_hint": "Resolución completa del monitor, selección de texto, pestañas y sin retraso.",
+        "enable": "Activar",
+        "installing": "Instalando navegador Chromium nativo…",
+        "ready_title": "Navegador Chromium nativo listo",
+        "ready_hint": "Reinicia Dodaios para cambiar a la ventana nativa de Chromium.",
+        "restart_now": "Reiniciar y cambiar",
+        "dismiss": "Descartar"
+      },
       "native": {
         "opening": "Abriendo {browser}…",
         "opening_hint": "Aquí se abre tu propio navegador, con la sesión del perfil que elegiste.",
@@ -10685,6 +10738,14 @@
       "restore": "Mostrar la barra lateral",
       "close": "Cerrar hilo (pasa al archivo)"
     },
+    "export": {
+      "markdown": "Exportar como Markdown",
+      "failed": "No se pudo exportar {thread}. No se guardó nada; inténtalo de nuevo.",
+      "you": "Tú",
+      "agent": "Agente",
+      "attached": "Adjuntos: {files}",
+      "file_fallback": "conversacion"
+    },
     "agent_link": {
       "open": "Abrir {thread} ({agent}) en el Agentic IDE",
       "agent": "agente de código"
@@ -10805,6 +10866,10 @@
     "cloud_copy_teleport": "Copiar teleport",
     "cloud_teleport_copied": "Comando teleport copiado",
     "cloud_open_web": "Abrir",
+    "cloud_repo_select": "Seleccionar repositorio de GitHub",
+    "cloud_repo_search": "Buscar repositorios de GitHub",
+    "cloud_repos_heading": "Repositorios de GitHub",
+    "cloud_branch_heading": "Rama",
     "machine_computers": "Equipos",
     "machine_offline": "no disponible",
     "connect_computer": "Conectar un equipo",
@@ -10826,6 +10891,7 @@
     "in_worktree": "Trabaja en el worktree {worktree}",
     "started_by_lead": "Iniciado por {name}",
     "started_by_agent": "Iniciado por un agente de Dodaios",
+    "runs_in_cloud": "Se ejecuta en la nube del proveedor",
     "pr_state_open": "Abierto",
     "pr_state_draft": "Borrador",
     "pr_state_queued": "En la cola de fusión",
@@ -10913,6 +10979,18 @@
     "drop_mention": "Suelta aquí para nombrar a este agente en tu mensaje",
     "drop_replace": "Suelta para reemplazar este hilo",
     "close_column": "Cerrar {target}",
+    "overview": {
+      "label": "Resumen",
+      "aria": "Resumen de este hilo",
+      "show": "Mostrar resumen",
+      "hide": "Ocultar resumen",
+      "open_tab": "Abrir {tab} en el panel lateral",
+      "edited_files": "Archivos editados",
+      "show_todos": "Mostrar la lista de tareas",
+      "background_tasks": "Tareas en segundo plano",
+      "links": "Enlaces",
+      "open_agent": "Abrir la conversación de este agente"
+    },
     "plan_usage": {
       "heading": "Uso del plan",
       "session": "Sesión",
@@ -10949,6 +11027,36 @@
       "show_in_grid": "Mostrar en la cuadrícula",
       "close": "Volver al chat (el agente sigue funcionando)",
       "gone": "Este agente de terminal se cerró."
+    },
+    "hint_context_handover": "transferir contexto",
+    "hint_turn_running": "trabajando",
+    "cloud_managed_model": "{{cloud}} predeterminado",
+    "hint_cloud_managed_model": "Gestionado por {{cloud}} — cambia a Local para elegir un modelo",
+    "handover": {
+      "menu_item": "Transferir contexto…",
+      "dialog_title": "Transferir contexto",
+      "dialog_description": "Pasa el historial de conversación de este hilo a otro agente, modelo o sesión nueva.",
+      "target_label": "Agente y modelo de destino",
+      "where_label": "Dónde continuar",
+      "mode_in_place": "Este hilo",
+      "mode_in_place_hint": "Cambiar este hilo y llevar el contexto al siguiente mensaje.",
+      "mode_new_thread": "Hilo nuevo",
+      "mode_new_thread_hint": "Mantener este hilo intacto y abrir uno nuevo con su contexto.",
+      "new_worktree": "Iniciar en un nuevo worktree de git",
+      "new_title": "{thread} (traspaso)",
+      "prompt_label": "Siguiente instrucción (opcional)",
+      "prompt_placeholder": "Indica al nuevo agente qué hacer a continuación, o déjalo vacío para continuar…",
+      "action_prepare": "Preparar",
+      "action_continue": "Transferir y continuar",
+      "action_send": "Transferir y enviar",
+      "banner_switch": "Transferencia de contexto: {from} → {to}",
+      "banner_fresh": "Nueva sesión con contexto → {to}",
+      "banner_hint": "Tu próximo mensaje llevará el contexto de este hilo.",
+      "continue_now": "Continuar",
+      "chip_label": "Transferir",
+      "chip_title": "Transferir el contexto de este hilo a otro agente o modelo",
+      "search_placeholder": "Buscar agente o modelo…",
+      "no_connected": "Conecta primero un agente de código"
     }
   },
   "plan_review": {
@@ -11685,6 +11793,7 @@
     "quiet_hint": "Sin notificaciones entre estas horas.",
     "quiet_from": "Desde",
     "quiet_to": "Hasta",
+    "channels_title": "Aprobaciones en el chat",
     "telegram_title": "Aprobaciones en Telegram",
     "telegram_hint": "Una aprobación pendiente también llega a tu chat de Telegram, con botones de Permitir y Rechazar.",
     "telegram_not_connected": "Conecta Telegram en Plugins para usar esto.",
@@ -11920,7 +12029,7 @@
     "connect_detail": "Conecta {service} para que el trabajo continúe.",
     "connect_action": "Conectar",
     "reconnect_title": "{who} está desconectado",
-    "reconnect_detail": "El inicio de sesión caducó. Vuelve a conectar para usar {who} de nuevo.",
+    "reconnect_detail": "Vuelve a iniciar sesión para usar {who}.",
     "reconnect_action": "Volver a conectar",
     "plugin_error_title": "{who} informa de un problema",
     "plugin_error_detail": "Abre Plugins para ver qué pasa con {who}.",
@@ -11979,7 +12088,8 @@
       "kept_current": "se mantiene al día",
       "paused": "en pausa",
       "building": "Creando…",
-      "failed": "Falló"
+      "failed": "Falló",
+      "unfinished": "Sin terminar"
     },
     "new": {
       "request": "Créame un nuevo node de tipo {0}: {1}",
@@ -12324,6 +12434,9 @@
     },
     "live": {
       "working": "{author} está trabajando…",
+      "starting": "{author} está empezando…",
+      "step_progress": "{done}/{total}",
+      "step_next": "{done}/{total} · {next}",
       "card_building": "{name} lo está creando…",
       "jump": "Mostrar dónde trabaja {agent}"
     }
@@ -12408,6 +12521,10 @@
       "paper": {
         "name": "Papel",
         "description": "Papel crema cálido con tinta marrón, sin animación."
+      },
+      "winter": {
+        "name": "Invierno",
+        "description": "Azul ártico helado y nieve fresca con copos que caen despacio."
       }
     }
   },

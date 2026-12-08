@@ -159,10 +159,13 @@ class OpenAILiveProvider:
         from websockets.asyncio.client import connect
 
         from ._live_transport import (
+            _is_real_ws_connect,
             preparing_http_client,
+            preparing_tcp_socket,
             preparing_websocket_options,
             startup_http_trace,
             startup_websocket_options,
+            websocket_connect_kwargs,
             websocket_options,
         )
 
@@ -177,74 +180,82 @@ class OpenAILiveProvider:
         answer = ""
         url = "wss://api.openai.com/v1/live/sessions"
         try:
-            if offer:
-                # No automatic retries: session creation is a billed mutation.
-                started_at = time.monotonic()
-                # Construction can load certificates/proxy settings synchronously.
-                # Keep the application's existing HTTP trust/cache policy;
-                # never retain a billed or loop-bound idle voice connection.
-                async with (
-                    preparing_http_client(timeout=25) as preparation,
-                    preparing_websocket_options() as tls_preparation,
-                ):
-                    client = await asyncio.shield(preparation)
-                    mark("http_client_ready")
-                    response = await client.post(
-                        "https://api.openai.com/v1/live/sessions",
-                        headers=headers,
-                        json={"session": session, "transport": {"type": "webrtc", "sdp": offer}},
-                        extensions={"trace": startup_http_trace(mark)},
+            async with preparing_tcp_socket(
+                "api.openai.com", 443, enabled=bool(offer) and _is_real_ws_connect(connect),
+            ) as tcp_prep:
+                if offer:
+                    # No automatic retries: session creation is a billed mutation.
+                    started_at = time.monotonic()
+                    # Construction can load certificates/proxy settings synchronously.
+                    # Keep the application's existing HTTP trust/cache policy;
+                    # never retain a billed or loop-bound idle voice connection.
+                    async with (
+                        preparing_http_client(timeout=25) as preparation,
+                        preparing_websocket_options() as tls_preparation,
+                    ):
+                        client = await asyncio.shield(preparation)
+                        mark("http_client_ready")
+                        response = await client.post(
+                            "https://api.openai.com/v1/live/sessions",
+                            headers=headers,
+                            json={
+                                "session": session,
+                                "transport": {"type": "webrtc", "sdp": offer},
+                            },
+                            extensions={"trace": startup_http_trace(mark)},
+                        )
+                        if response.status_code >= 400:
+                            from dodaios.brain.provider_test import classify_provider_error
+
+                            # Only the classification leaves this scope, never the
+                            # provider's body (AP-34): "no_credits" and "rate_limited"
+                            # share HTTP 429 and need different words for the user.
+                            from dodaios.core.protocols import VoiceStartError
+
+                            cause = classify_provider_error(
+                                f"HTTP {response.status_code} {response.text[:2000]}"
+                            )
+                            code, sentence = _start_refusal(response.status_code, cause)
+                            raise VoiceStartError(
+                                "OpenAI Live session creation failed "
+                                f"(HTTP {response.status_code}, {cause}).",
+                                user_message=sentence,
+                                code=code,
+                            )
+                        payload = response.json()
+                        session_id = payload["session"]["id"]
+                        answer = payload["transport"]["sdp"]
+                        mark("session_response")
+                        on_transport_ready = getattr(cfg, "on_transport_ready", None)
+                        if answer and on_transport_ready is not None:
+                            await on_transport_ready(answer)
+                        options = await tls_preparation
+                        mark("control_tls_ready")
+                    log.info(
+                        "OpenAI Live session created in %.0f ms.",
+                        (time.monotonic() - started_at) * 1000.0,
                     )
-                    if response.status_code >= 400:
-                        from dodaios.brain.provider_test import classify_provider_error
-
-                        # Only the classification leaves this scope, never the
-                        # provider's body (AP-34): "no_credits" and "rate_limited"
-                        # share HTTP 429 and need different words for the user.
-                        from dodaios.core.protocols import VoiceStartError
-
-                        cause = classify_provider_error(
-                            f"HTTP {response.status_code} {response.text[:2000]}"
-                        )
-                        code, sentence = _start_refusal(response.status_code, cause)
-                        raise VoiceStartError(
-                            "OpenAI Live session creation failed "
-                            f"(HTTP {response.status_code}, {cause}).",
-                            user_message=sentence,
-                            code=code,
-                        )
-                    payload = response.json()
-                    session_id = payload["session"]["id"]
-                    answer = payload["transport"]["sdp"]
-                    mark("session_response")
-                    on_transport_ready = getattr(cfg, "on_transport_ready", None)
-                    if answer and on_transport_ready is not None:
-                        await on_transport_ready(answer)
-                    options = await tls_preparation
+                    url += f"/{quote(session_id, safe='')}/attach"
+                else:
+                    session["audio"] = {
+                        **session.get("audio", {}),
+                        "format": {"type": "audio/pcm", "rate": 24000},
+                    }
+                    options = await websocket_options()
                     mark("control_tls_ready")
-                log.info(
-                    "OpenAI Live session created in %.0f ms.",
-                    (time.monotonic() - started_at) * 1000.0,
+                attach_started_at = time.monotonic()
+                mark("control_connect_started")
+                pre_sock = await tcp_prep.take(wait_s=0.15) if offer else None
+                socket = await connect(
+                    url, additional_headers=headers, open_timeout=25, max_size=8_000_000,
+                    **options,
+                    **websocket_connect_kwargs(connect, sock=pre_sock),
+                    **startup_websocket_options(mark),
                 )
-                url += f"/{quote(session_id, safe='')}/attach"
-            else:
-                session["audio"] = {
-                    **session.get("audio", {}),
-                    "format": {"type": "audio/pcm", "rate": 24000},
-                }
-                options = await websocket_options()
-                mark("control_tls_ready")
-            attach_started_at = time.monotonic()
-            mark("control_connect_started")
-            socket = await connect(
-                url, additional_headers=headers, open_timeout=25, max_size=8_000_000,
-                **options,
-                **startup_websocket_options(mark),
-            )
-            log.info(
-                "OpenAI Live transport attached in %.0f ms.",
-                (time.monotonic() - attach_started_at) * 1000.0,
-            )
+                log.info(
+                    "OpenAI Live transport attached in %.0f ms.",
+                    (time.monotonic() - attach_started_at) * 1000.0,
+                )
         except BaseException:
             if session_id:
                 # Cancellation after creation owns the billed session too.

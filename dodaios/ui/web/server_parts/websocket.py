@@ -12,6 +12,13 @@ from loguru import logger
 from pydantic import ValidationError
 
 from dodaios import __version__
+from dodaios.channels.ws_schema import (
+    WSAudioLevel,
+    WSCommand,
+    WSMessageIn,
+    WSWelcome,
+    event_to_ws_envelope,
+)
 from dodaios.core.events import (
     ErrorOccurred,
     Event,
@@ -23,14 +30,6 @@ from dodaios.core.events import (
     TerminalSpawned,
 )
 from dodaios.terminal import get_shell
-
-from ..schema import (
-    WSAudioLevel,
-    WSCommand,
-    WSMessageIn,
-    WSWelcome,
-    event_to_ws_envelope,
-)
 
 if TYPE_CHECKING:
     pass
@@ -412,6 +411,8 @@ class WebSocketMixin(_HostBase):
             self._handle_terminal_close(cmd.payload)
         elif cmd.action == "stt_dictate":
             await self._handle_dictation(cmd.payload)
+        elif cmd.action == "dictation_delivery":
+            self._handle_dictation_delivery(cmd.payload)
         elif cmd.action == "mission.inject":
             await self._handle_mission_inject(session_id, cmd.payload)
 
@@ -446,6 +447,19 @@ class WebSocketMixin(_HostBase):
                 source_layer=MISSION_INJECT_SOURCE_LAYER,
             )
         )
+
+    def _handle_dictation_delivery(self, payload: dict[str, Any]) -> None:
+        """Pass on what a window did with a dictation routed into the app.
+
+        The pipeline waits for these answers (``dodaios.dictation.delivery``).
+        Without a pipeline nothing was dictated, so there is nobody to tell.
+        """
+        from dodaios.core.runtime_refs import get_speech_pipeline
+
+        pipeline = get_speech_pipeline()
+        report = getattr(pipeline, "report_dictation_delivery", None)
+        if report is not None:
+            report(str(payload.get("id") or ""), str(payload.get("result") or ""))
 
     async def _handle_dictation(self, payload: dict[str, Any]) -> None:
         """Start/stop chat mic-dictation on the live SpeechPipeline.

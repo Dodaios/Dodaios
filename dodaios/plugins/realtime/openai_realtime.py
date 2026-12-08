@@ -1435,19 +1435,18 @@ class OpenAIRealtimeProvider:
     async def can_open_duplex_session(self) -> bool:
         return bool(self._api_key)
 
+    @staticmethod
+    async def warm_transport(cfg: Any = None) -> None:
+        from ._live_transport import warm_openai_realtime_transport
+        await warm_openai_realtime_transport(_import_async_openai)
+
     async def open_session(self, cfg: Any) -> _OpenAIRealtimeSession:
         if not self._api_key:
             raise RuntimeError("OpenAI Realtime API key is not configured")
-
-        # lazy (AP-26), and imported OFF the loop: the first `import openai` in
-        # the process reads hundreds of modules from a possibly cold disk —
-        # done inline it is a BUG-189-class loop stall. Later calls hit
-        # sys.modules and pay nothing.
-        client_cls = await asyncio.to_thread(_import_async_openai)
-
-        client = client_cls(api_key=self._api_key)
-        connect_model = str(getattr(cfg, "model", "") or _MODEL)
-        return await _open_realtime_session(client, cfg, model=connect_model)
+        from ._live_transport import build_openai_realtime_client
+        client = await build_openai_realtime_client(_import_async_openai, self._api_key)
+        model = str(getattr(cfg, "model", "") or _MODEL)
+        return await _open_realtime_session(client, cfg, model=model)
 
 
 # ---------------------------------------------------------------------------

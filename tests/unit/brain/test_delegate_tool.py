@@ -145,8 +145,6 @@ async def test_bare_agent_target_lets_the_lead_pick() -> None:
 
 
 async def test_coding_agent_target_creates_a_new_agent_with_the_model_asked_for(tmp_path) -> None:
-    # Live 2026-11-12: "a Fable 5.2 agent on max in the new folder" had no
-    # target here, so the lead opened a grid workspace through a raw app route.
     folder = str(tmp_path / "web Chip")
     workspace = Fake(
         "workspace-orchestrate",
@@ -155,26 +153,29 @@ async def test_coding_agent_target_creates_a_new_agent_with_the_model_asked_for(
             {
                 "status": "created",
                 "mode": "chat",
-                "agents": [{"terminal_id": "thread:abc", "name": "Claude Code"}],
+                "agents": [{"terminal_id": "thread:abc", "name": "Codex"}],
                 "deliveries": [{"status": "accepted", "job_id": "job_thread1"}],
             },
         ),
     )
     result = await _tool(workspace).execute(
         {
-            "target": "coding_agent:Claude Code",
+            "target": "coding_agent:Codex",
             "task": "design a chip",
             "completion_criteria": "the testbench passes",
-            "options": {"model": "Fable 5.2", "effort": "max", "folder": folder},
+            "options": {
+                "model": "GPT 6.2 Astra", "effort": "medium", "speed": "Fast", "folder": folder,
+            },
         },
         _ctx(),
     )
     assert result.success and result.output["job_id"] == "job_thread1"
     assert result.output["state"] == "queued"
-    assert result.output["target"] == "coding_agent:Claude Code"
+    assert result.output["target"] == "coding_agent:Codex"
     [call] = workspace.calls
-    assert call["action"] == "create" and call["cli"] == "Claude Code"
-    assert call["model"] == "Fable 5.2" and call["effort"] == "max"
+    assert call["action"] == "create" and call["cli"] == "Codex"
+    assert call["model"] == "GPT 6.2 Astra" and call["effort"] == "medium"
+    assert call["speed"] == "Fast"
     assert call["folder"] == folder
     assert "design a chip" in call["prompt"] and "the testbench passes" in call["prompt"]
     # Chat is the default: the grid is asked for, never assumed.

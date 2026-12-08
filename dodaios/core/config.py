@@ -30,6 +30,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from .ack_brain_config import AckBrainConfig
 from .branding import KEYRING_SERVICE_NAME, LEGACY_KEYRING_SERVICE_NAMES
 from .env_prefix import accepted_names
+from .google_auth_config import GoogleAuthConfig
 from .identity_boot import resolve_config_file
 from .instance import current_instance, data_dir_source, resolve_data_dir
 from .live_config import LiveConfig
@@ -715,7 +716,7 @@ _PET_ID_SHAPE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 #: The voice orb itself, the default "look" (docs/looks.md).
 ORB_LOOK_ID = "orb"
 
-#: The SHAPE of a look id (``dodaios.ui.looks.manifest.LOOK_ID_RE``) or "orb".
+#: The SHAPE of a look id (``dodaios.looks.manifest.LOOK_ID_RE``) or "orb".
 _LOOK_ID_SHAPE = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
 
 
@@ -1508,7 +1509,7 @@ class UIConfig(BaseModel):
     # sanitizes corruption.
     bar_size_scale: float = 1.0
     # Follow the mouse across monitors, keeping the SAME relative spot; hosts without per-monitor
-    # geometry stay single-monitor (dodaios/ui/dodaiosbar/interaction.py).
+    # geometry stay single-monitor (dodaios/desktop_shell/bar_placement.py).
     bar_follow_cursor_monitor: bool = True
     # Active pet (docs/pets.md): built-in or user-created ``u...`` id. A missing id falls back where
     # it is resolved; the validator sanitizes only the SHAPE. Old desktop-pet keys are ignored
@@ -2327,8 +2328,8 @@ class DictationConfig(BaseModel):
 
     #: Too short and the app has not read the clipboard yet.
     paste_delay_after_ms: int = Field(default=120, ge=0, le=2000)
-
     restore_clipboard: bool = True
+    sound: bool = True  # A cue at recording start and stop; ``[ui].sound_effects`` mutes it too.
 
     #: Remove fillers with the deterministic rules in ``dodaios.dictation.cleanup``; no model call.
     remove_fillers: bool = True
@@ -2742,26 +2743,6 @@ class AgenticIdeConfig(BaseModel):
         if not text or not text[0].isalpha():
             return "auto"
         return text if text.replace("-", "").replace("_", "").isalnum() else "auto"
-
-
-class GoogleAuthConfig(BaseModel):
-    """Google credential routing: AI Studio vs Vertex express mode (``core.google_genai``).
-
-    Newer AI Studio keys also start with ``AQ.``, so ``auto`` probes an ambiguous key once per
-    process; ``always``/``never`` force the route. The ``vertex_*`` fields are the FULL Vertex
-    path (a Cloud project, ADC); it excludes express mode (``genai.Client`` refuses ``api_key``
-    with ``project``), so a ``vertex_project`` selects it and empty keeps the express key.
-    """
-    model_config = ConfigDict(extra="allow")
-
-    live_access: Literal["api_key", "subscription"] = "api_key"
-    vertex_mode: Literal["auto", "always", "never"] = "auto"
-    vertex_project: str | None = None
-    vertex_location: str = "global"
-    #: Region for the Live socket (``global`` opens none). Empty = ``vertex_location`` if a region.
-    vertex_realtime_location: str | None = None
-    #: Service-account JSON (exported as ``GOOGLE_APPLICATION_CREDENTIALS``); None = ambient ADC.
-    service_account_path: str | None = None
 
 
 #: Voices the local voice engine can load today (ADR-0037). Pocket TTS is the
@@ -4334,7 +4315,7 @@ def set_secret(key: str, value: str) -> bool:
         # raises even though _ensure_keyring_backend saw a viable backend. Degrade
         # to the 0600 file store and retry once, so in-app key save never 500s and
         # the credential actually persists (recoverable in-app, AGENTS.md).
-        if _install_file_cred_backend(f"keyring write failed: {exc!r}"):
+        if _install_file_cred_backend(f"keyring write failed: {type(exc).__name__}"):
             try:
                 import keyring
 

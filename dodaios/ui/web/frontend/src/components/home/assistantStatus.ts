@@ -64,17 +64,16 @@ export function useVoiceModeSwitch() {
     home.setCallProblem(null);
     home.setCallPending(true);
     const release = () => window.setTimeout(() => useHomeStore.getState().setCallPending(false), CALL_PENDING_GRACE_MS);
-    void bindVoiceChat(chat.activeSessionId, voiceThread)
-      .catch((err: unknown) => {
-        // The call still starts; it just lands in the one conversation.
-        console.info("Voice chat binding failed.", err);
-      })
-      .finally(() => void toggleCall().finally(release));
+    void bindVoiceChat(chat.activeSessionId, voiceThread).catch((err: unknown) => {
+      // The call still starts; it just lands in the one conversation.
+      console.info("Voice chat binding failed.", err);
+    });
+    void toggleCall({ sessionId: chat.activeSessionId, voiceSessionId: voiceThread }).finally(release);
   }, [active, busy, connected, connecting, setActiveSection, toggleCall]);
 
   const exit = useCallback(() => {
     if (active && !busy) void toggleCall();
   }, [active, busy, toggleCall]);
 
-  return { on: live, live, busy, enter, exit, toggle: live ? exit : enter };
+  return { on: live, live, active, busy, enter, exit, toggle: live ? exit : enter };
 }

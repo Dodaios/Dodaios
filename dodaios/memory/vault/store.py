@@ -245,10 +245,12 @@ class MemoryVault:
                 # The same sentence the user marked work or private is not new.
                 existing = self._current_by_hash_any_scope(digest, now)
             if existing is not None:
+                pinned_changed = False
                 if pinned and not existing.pinned:
                     self.pin(existing.id, True)
                     existing = self.get(existing.id)
-                return WriteResult("existing", existing)
+                    pinned_changed = True
+                return WriteResult("existing", existing, pinned_changed=pinned_changed)
             if self._is_tombstoned(digest):
                 if origin != "user":
                     return WriteResult("blocked", reason="the user asked to forget this")

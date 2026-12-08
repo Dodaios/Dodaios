@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Archive, Check, FileDiff, FolderGit2, GitBranch, GitFork, Hash, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, SquarePlus, X } from "lucide-react";
+import { lazy, Suspense, useMemo, useRef, useState, type ReactNode } from "react";
+import { Archive, ArrowLeftRight, Check, FileDiff, FileDown, FolderGit2, GitBranch, GitFork, Hash, LayoutList, Loader2, Maximize2, Minimize2, MoreHorizontal, Pencil, Plus, SquarePlus, X } from "lucide-react";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { patchAgentChatSession, type AgentChatSession } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
@@ -19,22 +19,27 @@ import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "./ThreadPopo
 import { copyThreadCode, shownThreadCode } from "./threadCode";
 import { threadTitle, useThreadChatStore } from "./threadModel";
 
+const ContextHandoverDialog = lazy(() => import("./ContextHandoverDialog").then((m) => ({ default: m.ContextHandoverDialog })));
+
 const ACTION = cn(
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors",
   "hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
   "disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent",
 );
 
-function Action({ label, onClick, disabled, pressed, testId, onPointerEnter, children }: {
+function Action({ label, onClick, disabled, pressed, busy, testId, onPointerEnter, children }: {
   label: string;
   onClick: () => void;
   disabled?: boolean;
   pressed?: boolean;
+  /** Its action is under way: said to a screen reader, and no second click starts another. */
+  busy?: boolean;
   testId: string;
   onPointerEnter?: () => void;
   children: ReactNode;
 }) {
-  return <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled} aria-pressed={pressed}
+  return <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled || busy} aria-pressed={pressed}
+    aria-busy={busy || undefined}
     data-testid={testId} onPointerEnter={onPointerEnter} className={cn(ACTION, pressed && "bg-secondary text-foreground")}>
     {children}
   </button>;
@@ -43,17 +48,20 @@ function Action({ label, onClick, disabled, pressed, testId, onPointerEnter, chi
 /**
  * The open thread's title bar: the same controls a grid pane's header has,
  * for a conversation instead of a terminal. Review the changes in the
- * thread's folder, show them in the Git tab, more actions, make room by
- * folding the sidebar, start another thread, and close this one (it moves to
- * the archive, where the sidebar can bring it back).
+ * thread's folder, show them in the Git tab, save the conversation as a
+ * Markdown file, show or fold the thread's overview card, more actions, make
+ * room by folding the sidebar, start another thread, and close this one (it
+ * moves to the archive, where the sidebar can bring it back).
  */
-export function ThreadHeader({ session, projectId, folder, workspaceId }: {
+export function ThreadHeader({ session, projectId, folder, workspaceId, overview }: {
   session: AgentChatSession;
   projectId: string;
   /** Where the thread's agent works: the project's checkout or the thread's worktree. */
   folder: string;
   /** The IDE's active workspace, which the Git tab shows. */
   workspaceId: string | null;
+  /** The thread's overview card, while it can show (no side panel is open): whether it does, and its switch. */
+  overview?: { shown: boolean; onToggle: () => void };
 }) {
   const t = useT();
   const pushToast = useEventStore((state) => state.pushToast);
@@ -68,14 +76,14 @@ export function ThreadHeader({ session, projectId, folder, workspaceId }: {
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [changesOpen, setChangesOpen] = useState(false);
+  const [handoverOpen, setHandoverOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const title = threadTitle(listed ?? session);
   // What the person gives Dodaios to name this agent ("look at #3f9a2c").
   const code = shownThreadCode(listed ?? session);
-  const mark = useMemo(() => {
-    const provider = catalog?.providers.find((row) => row.id === session.provider);
-    return provider?.agent ? { agent: provider.agent, label: provider.label } : null;
-  }, [catalog, session.provider]);
+  const provider = useMemo(() => catalog?.providers.find((row) => row.id === session.provider) ?? null, [catalog, session.provider]);
+  const mark = useMemo(() => (provider?.agent ? { agent: provider.agent, label: provider.label } : null), [provider]);
   // Archiving a thread mid-turn or mid-approval would hide work that needs the person.
   const busy = Boolean((listed ?? session).running) || Boolean((listed ?? session).pending_approvals?.length);
   const target = { workspaceId: workspaceId ?? "", pane: "", folder };
@@ -99,6 +107,26 @@ export function ThreadHeader({ session, projectId, folder, workspaceId }: {
       useIdeThreadsStore.getState().openThread(copy.session_id, projectId);
     } catch (error) {
       pushToast("error", error instanceof Error ? error.message : String(error));
+    }
+  };
+  // The whole conversation as one Markdown file; the code loads at the click.
+  const exportMarkdown = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const { exportThreadMarkdown } = await import("./exportThread");
+      // The agent's messages read under its own name, whether or not it has a mark.
+      const saved = await exportThreadMarkdown({ sessionId: session.session_id, title, agentLabel: provider?.label ?? "" });
+      // The desktop app says where the file is; a browser shows its own download.
+      if (saved.savedPath) {
+        pushToast("success", `${t("session_detail.saved_to_downloads")} ${saved.savedPath}`, { filePath: saved.savedPath, filename: saved.filename });
+      }
+    } catch (error) {
+      // The person reads what to do; the cause is for whoever looks into it.
+      console.warn("thread export failed", error);
+      pushToast("error", fill(t("ide_threads.export.failed"), { thread: title }));
+    } finally {
+      setExporting(false);
     }
   };
   const reviewChanges = () => setChangesOpen(true);
@@ -143,6 +171,13 @@ export function ThreadHeader({ session, projectId, folder, workspaceId }: {
         <Action label={t("ide_threads.header.show_in_git")} onClick={showInGit} testId="thread-header-show-in-git">
           <FolderGit2 className="h-[15px] w-[15px]" />
         </Action>
+        <Action label={t("ide_threads.export.markdown")} onClick={() => void exportMarkdown()} busy={exporting} testId="thread-header-export-markdown">
+          {exporting ? <Loader2 aria-hidden className="h-[15px] w-[15px] animate-spin motion-reduce:animate-none" /> : <FileDown aria-hidden className="h-[15px] w-[15px]" />}
+        </Action>
+        {overview && <Action label={t(overview.shown ? "ide_threads.overview.hide" : "ide_threads.overview.show")} onClick={overview.onToggle}
+          pressed={overview.shown} testId="thread-header-overview">
+          <LayoutList className="h-[15px] w-[15px]" />
+        </Action>}
         <button ref={moreRef} type="button" aria-label={fill(t("ide_threads.header.more"), { thread: title })} title={fill(t("ide_threads.header.more"), { thread: title })}
           aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)} data-testid="thread-header-more" className={ACTION}>
           <MoreHorizontal className="h-4 w-4" />
@@ -166,6 +201,8 @@ export function ThreadHeader({ session, projectId, folder, workspaceId }: {
           onSelect={() => { setMenuOpen(false); setRenaming(title); }} />
         <ThreadMenuItem icon={<SquarePlus className="h-3.5 w-3.5" />} label={t("ide_threads.new_thread_here")}
           onSelect={() => { setMenuOpen(false); newThread(); }} />
+        <ThreadMenuItem icon={<ArrowLeftRight className="h-3.5 w-3.5" />} label={t("ide_threads.handover.menu_item")} disabled={busy}
+          onSelect={() => { setMenuOpen(false); setHandoverOpen(true); }} />
         <ThreadMenuItem icon={<GitFork className="h-3.5 w-3.5" />} label={t("ide_threads.fork")} disabled={busy}
           onSelect={() => { setMenuOpen(false); void fork(false); }} />
         <ThreadMenuItem icon={<GitBranch className="h-3.5 w-3.5" />} label={t("ide_threads.fork_worktree")} disabled={busy || !folder}
@@ -177,6 +214,8 @@ export function ThreadHeader({ session, projectId, folder, workspaceId }: {
           onSelect={() => { setMenuOpen(false); reviewChanges(); }} />
         <ThreadMenuItem icon={<FolderGit2 className="h-3.5 w-3.5" />} label={t("ide_threads.header.show_in_git")}
           onSelect={() => { setMenuOpen(false); showInGit(); }} />
+        <ThreadMenuItem icon={<FileDown className="h-3.5 w-3.5" />} label={t("ide_threads.export.markdown")} disabled={exporting}
+          onSelect={() => { setMenuOpen(false); void exportMarkdown(); }} />
         <ThreadMenuSeparator />
         <ThreadMenuItem icon={<Archive className="h-3.5 w-3.5" />} label={t("ide_threads.archive")} disabled={busy}
           onSelect={() => { setMenuOpen(false); close(); }} />
@@ -184,6 +223,9 @@ export function ThreadHeader({ session, projectId, folder, workspaceId }: {
     </ThreadPopover>
     {folder && <PaneChangesDialog open={changesOpen} onOpenChange={setChangesOpen} workspaceId={workspaceId ?? ""} pane=""
       folder={folder} title={title} />}
+    {handoverOpen && <Suspense fallback={null}>
+      <ContextHandoverDialog open={handoverOpen} onOpenChange={setHandoverOpen} session={session} projectId={projectId} title={title} folder={folder} />
+    </Suspense>}
   </>;
 }
 

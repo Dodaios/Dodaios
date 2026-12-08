@@ -2,7 +2,7 @@
 
 export const STANDARD_DESIGN_ID = "standard";
 
-export type BackgroundStyle = "none" | "glow" | "waves" | "stars" | "gradient";
+export type BackgroundStyle = "none" | "glow" | "waves" | "stars" | "snow" | "gradient";
 export type BackgroundSpeed = "slow" | "medium" | "fast";
 
 export interface DesignPalette {

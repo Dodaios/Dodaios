@@ -8,7 +8,8 @@
     "missing_cli": "Instala la CLI de Antigravity en este equipo para hablar con tu suscripción.",
     "audio_unavailable": "Antigravity necesita un micrófono y altavoces en este equipo.",
     "local_only": "Abre Dodaios en el equipo que tiene el micrófono y los altavoces.",
-    "busy": "Ya hay una llamada con Antigravity abierta."
+    "busy": "Ya hay una llamada con Antigravity abierta.",
+    "greeting": "Hola, soy {assistant}. ¿En qué te puedo ayudar?"
   },
   "brain": {
     "cli_failure": {
@@ -533,6 +534,15 @@
     }
   },
   "clis": {
+    "cloud": {
+      "no_output": "El turno en la nube terminó sin respuesta ni cambios en los archivos.",
+      "unavailable": "Dodaios no pudo leer el último turno. Abre la tarea en la nube y comprueba su estado y la cuenta utilizada.",
+      "busy": "El turno anterior sigue en curso en la nube. Espera a que termine antes de enviar otro mensaje.",
+      "unconfirmed": "El servicio en la nube no confirmó la entrega. Comprueba la tarea en el portal del proveedor antes de volver a enviar el mensaje.",
+      "stopped_waiting": "Dodaios dejó de esperar. La tarea puede continuar en la nube.",
+      "check_progress": "El resultado aún no está disponible. Abre la tarea en la nube o actualiza su estado.",
+      "failed": "El turno en la nube falló."
+    },
     "capability": {
       "refusal_hints": {
         "installed": " {name} está instalado, pero aún no está conectado — dímelo y lo configuramos.",
@@ -667,7 +677,7 @@
       "local_review": "El cambio espera tu revisión en la rama local {branch}.",
       "pull_opened": "Se abrió el pull request #{number}.",
       "pull_adopted": "El agente abrió el pull request #{number} por su cuenta; adoptado.",
-      "pull_held": "El pull request se mantiene como borrador y sin fusión automática, para que nada se fusione sin verlo.",
+      "pull_held": "Fusión automática desactivada en el pull request abierto, para que nada se fusione sin verlo.",
       "ci_failed": "Fallaron comprobaciones del pull request ({checks}); de vuelta al agente.",
       "merge_refused": "No fusionado: {reason}",
       "merged": "Fusionado tal como se construyó.",
@@ -685,7 +695,7 @@
       "sealed": "Iniciada porque la aprobaste.",
       "only": "Elegida porque es la única propuesta que puede empezar por sí sola ahora mismo.",
       "new": "Elegida porque aquí todavía no ha terminado ninguna ejecución de este tipo de trabajo.",
-      "fewest": "Elegida porque este es el tipo de trabajo que Folio menos conoce aquí. Ejecuciones de este tipo terminadas hasta ahora: {n}.",
+      "fewest": "Elegida porque aquí se han completado menos ejecuciones de este tipo. Hasta ahora: {n}.",
       "uncertain": "Elegida porque el resultado de este tipo de trabajo es el más incierto aquí: {clean} de {n} ejecuciones fusionadas sin cambios.",
       "unmastered": "Elegida porque cualquier otro tipo de trabajo que podría empezar ya está dominado aquí. Ejecuciones de este tipo terminadas hasta ahora: {n}.",
       "mastered": "Elegida aunque este tipo de trabajo ya está dominado aquí ({clean} de las últimas {n} ejecuciones fusionadas sin cambios): nada más puede empezar por sí solo.",

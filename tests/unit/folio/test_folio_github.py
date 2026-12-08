@@ -1,0 +1,140 @@
+"""Folio's pull requests on GitHub: opened ready for review, checks read honestly."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from dodaios.folio.github import OUTCOMES, Pull, Pulls, outcome
+
+HEAD = "a" * 40
+OLD = "b" * 40
+
+
+def run(name: str, status: str, conclusion: str | None = None) -> dict[str, Any]:
+    return {
+        "__typename": "CheckRun",
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "detailsUrl": f"https://ci/{name}",
+    }
+
+
+def rollup(*nodes: dict[str, Any], total: int | None = None) -> dict[str, Any]:
+    return {
+        "state": "PENDING",
+        "contexts": {"totalCount": len(nodes) if total is None else total, "nodes": list(nodes)},
+    }
+
+
+def node(rolled: dict[str, Any] | None, *, commit: str = HEAD, **more: Any) -> dict[str, Any]:
+    return {
+        "id": "PR_1",
+        "number": 7,
+        "url": "https://github.com/me/proj/pull/7",
+        "state": "OPEN",
+        "isDraft": False,
+        "headRefOid": HEAD,
+        "autoMergeRequest": None,
+        "commits": {"nodes": [{"commit": {"oid": commit, "statusCheckRollup": rolled}}]},
+        **more,
+    }
+
+
+class FakeApi:
+    """The code loop's GitHub client: records every query and pull request it opens."""
+
+    def __init__(self, answer: dict[str, Any] | None = None) -> None:
+        self.answer = answer or {}
+        self.queries: list[str] = []
+        self.opened: list[dict[str, Any]] = []
+
+    def _q(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        self.queries.append(query)
+        return self.answer
+
+    def create_pull(self, repo: str, **fields: Any) -> Any:
+        self.opened.append(fields)
+        return type("Made", (), {"id": "PR_1", "number": 7, "url": "https://x/7"})()
+
+
+def read(rolled: dict[str, Any] | None, **more: Any) -> Pull:
+    answer = {"data": {"repository": {"pullRequest": node(rolled, **more)}}}
+    return Pulls(FakeApi(answer)).get("me/proj", 7)
+
+
+def test_only_checks_that_all_passed_on_the_head_are_passing() -> None:
+    pull = read(rollup(run("tests", "COMPLETED", "SUCCESS"), run("lint", "COMPLETED", "SKIPPED")))
+    assert pull.checks == "passing" and pull.passing
+    assert (pull.passed, pull.total, pull.checked) == (2, 2, HEAD)
+    assert pull.to_json()["checks"] == "passing" and pull.to_json()["checked"] == HEAD[:12]
+
+
+def test_a_failed_check_is_failing_and_named() -> None:
+    pull = read(rollup(run("tests", "COMPLETED", "SUCCESS"), run("lint", "COMPLETED", "FAILURE")))
+    assert pull.checks == "failing" and not pull.passing
+    assert pull.failing == ("lint",)
+    assert pull.checks_url == "https://ci/lint"
+
+
+@pytest.mark.parametrize(
+    ("status", "word"),
+    [("IN_PROGRESS", "running"), ("QUEUED", "pending"), ("WAITING", "pending")],
+)
+def test_a_check_still_running_or_waiting_is_not_passing(status: str, word: str) -> None:
+    pull = read(rollup(run("tests", "COMPLETED", "SUCCESS"), run("build", status)))
+    assert pull.checks == word and not pull.passing
+
+
+def test_a_pull_request_without_checks_is_none_not_passing() -> None:
+    for rolled in (None, rollup()):
+        pull = read(rolled)
+        assert pull.checks == "none" and not pull.passing
+        assert pull.failing == ()
+
+
+def test_checks_of_an_older_commit_do_not_count_for_the_head() -> None:
+    pull = read(rollup(run("tests", "COMPLETED", "SUCCESS")), commit=OLD)
+    assert pull.checks == "pending" and not pull.passing
+    assert pull.checked == OLD
+
+
+def test_a_partial_page_of_green_checks_is_never_passing() -> None:
+    pull = read(rollup(run("tests", "COMPLETED", "SUCCESS"), total=140))
+    assert not pull.passing
+
+
+@pytest.mark.parametrize("conclusion", ["CANCELLED", "STALE"])
+def test_a_cancelled_or_stale_check_waits_and_is_not_passing(conclusion: str) -> None:
+    pull = read(rollup(run("tests", "COMPLETED", "SUCCESS"), run("e2e", "COMPLETED", conclusion)))
+    assert pull.checks == "pending" and not pull.passing
+
+
+def test_every_outcome_word_is_one_the_page_knows() -> None:
+    assert set(OUTCOMES) == {"passing", "failing", "running", "pending", "none"}
+    for rolled, commit in ((None, HEAD), (rollup(run("t", "IN_PROGRESS")), HEAD)):
+        assert outcome(rolled, commit, HEAD)["checks"] in OUTCOMES
+
+
+def test_a_pull_request_is_opened_ready_for_review_and_held_without_a_draft() -> None:
+    api = FakeApi()
+    pulls = Pulls(api)
+    made = pulls.create("me/proj", head="dodaios/x", base="main", title="t", body="b", draft=False)
+    assert api.opened[0]["draft"] is False and made.draft is False
+
+    held = pulls.hold(Pull(id="PR_1", number=7, url="u", state="OPEN", auto_merge=True))
+    assert held.auto_merge is False and held.draft is False
+    assert len(api.queries) == 1 and "disablePullRequestAutoMerge" in api.queries[0]
+    assert not any("convertPullRequestToDraft" in query for query in api.queries)
+
+    assert pulls.hold(held) is held, "nothing to switch off: no call"
+    assert len(api.queries) == 1
+
+
+def test_a_draft_is_marked_ready_for_review() -> None:
+    api = FakeApi()
+    ready = Pulls(api).ready(Pull(id="PR_1", number=7, url="u", state="OPEN", draft=True))
+    assert ready.draft is False
+    assert "markPullRequestReadyForReview" in api.queries[0]

@@ -33,7 +33,7 @@ import {
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, Ellipsis, LayoutGrid, List, ListFilter, Loader2, Plus, Search, Shapes, Star, X } from "lucide-react";
+import { Check, Ellipsis, LayoutGrid, List, ListFilter, Plus, Search, Shapes, Star, X } from "lucide-react";
 
 import { useRunLocale } from "@/components/runs/format";
 import { Button } from "@/components/ui/button";
@@ -61,6 +61,7 @@ import { NewNodeMenu } from "./NewNodeMenu";
 import { startNodeInChat } from "./askDodaios";
 import { NodeTypeRow } from "./NodeTypeRow";
 import { NODE_MENU_WIDTH, cardIsWorking, useNodeCardActions, type NodeCardActions } from "./NodeCardMenu";
+import { NodeCardState as CardState } from "./NodeCardState";
 import { NodeCover } from "./NodeCover";
 import { NODE_TYPES, type NodeCard, type NodeType } from "./nodeModel";
 import { NODE_TYPE_LABEL_KEY } from "./nodeTheme";
@@ -799,41 +800,6 @@ function useCardInteractions(
   };
 
   return { pending, dragProps, onContextMenu, onKeyDown, onMore };
-}
-
-/** What a card says about itself besides its date: being built, failed, kept current. */
-function CardState({ card }: { card: NodeCard }) {
-  const t = useT();
-  if (cardIsWorking(card)) {
-    return (
-      <span className="inline-flex min-w-0 items-center gap-1.5" data-testid="node-card-state" data-state="building">
-        <Loader2 className="h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
-        <span className="truncate">{t("nodes.card.building")}</span>
-      </span>
-    );
-  }
-  if (card.status === "error") {
-    return (
-      <span className="inline-flex min-w-0 items-center gap-1.5" data-testid="node-card-state" data-state="error">
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-destructive" aria-hidden />
-        <span className="truncate">{t("nodes.card.failed")}</span>
-      </span>
-    );
-  }
-  if (!card.kept_current) return null;
-  return (
-    <span
-      className="inline-flex min-w-0 items-center gap-1.5"
-      data-testid="node-card-state"
-      data-state={card.refreshing ? "kept" : "paused"}
-    >
-      <span
-        className={cn("h-1.5 w-1.5 shrink-0 rounded-full", card.refreshing ? "bg-success" : "bg-foreground-faint")}
-        aria-hidden
-      />
-      <span className="truncate">{t(card.refreshing ? "nodes.card.kept_current" : "nodes.card.paused")}</span>
-    </span>
-  );
 }
 
 function FavoriteButton({

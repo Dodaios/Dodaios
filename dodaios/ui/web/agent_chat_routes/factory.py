@@ -42,7 +42,7 @@ from dodaios.agent_chat.media import MAX_PAGE_BYTES, MEDIA_TYPES, temp_roots
 from dodaios.agent_chat.store import AgentChatSession, AgentChatStore
 from dodaios.agentic_ide import thread_finder
 from dodaios.ui.web import agent_chat_routes as _r
-from dodaios.ui.web.agent_chat_routes.factory_disk import DiskChanges
+from dodaios.ui.web.agent_chat_routes.factory_disk import DiskChanges, GitLines
 from dodaios.ui.web.artifact_view import ARTIFACT_PAGE_CSP, VIEW_HEADER_CSP
 
 router = APIRouter()
@@ -155,6 +155,7 @@ class _Trackers:
 
 _TRACKERS = _Trackers()
 _DISK = DiskChanges()
+_GIT_LINES = GitLines()
 
 
 # ---------------------------------------------------------------- artifacts
@@ -297,6 +298,34 @@ def _disk_revisions(session: AgentChatSession, reading: _Reading) -> list[dict[s
     )
 
 
+def _with_git_lines(session: AgentChatSession, snapshot: dict[str, Any]) -> None:
+    """Give a change whose call named only the file Git's lines of that file.
+
+    The snapshot's revisions are copies made for this reply; the tracker's own
+    are left as they are.
+    """
+    changed = snapshot.get("changed") or []
+    named_only = [r for r in changed if r.get("named_only") and r.get("path")]
+    folder = _folder_of(session) if named_only else None
+    if folder is None:
+        return
+    by_id: dict[str, dict[str, Any]] = {}
+    for revision in named_only:
+        read = _GIT_LINES.of(folder, str(revision["path"]))
+        if read is None:
+            continue
+        lines, added, removed = read
+        by_id[str(revision["id"])] = {
+            **revision, "lines": lines, "added": added, "removed": removed, "lines_from": "git",
+        }
+    if not by_id:
+        return
+    snapshot["changed"] = [by_id.get(str(r.get("id")), r) for r in snapshot["changed"]]
+    latest = snapshot.get("revision")
+    if isinstance(latest, dict) and str(latest.get("id")) in by_id:
+        snapshot["revision"] = by_id[str(latest["id"])]
+
+
 def _with_disk(snapshot: dict[str, Any], disk: list[dict[str, Any]], last_tool_ms: int) -> None:
     """Add the command-written files to an order, and say whether its check is current.
 
@@ -368,6 +397,7 @@ def _digest(svc: Any, session: AgentChatSession) -> dict[str, Any]:
     reading = _TRACKERS.read(svc.store, session)
     snapshot = dict(reading.snapshot)
     snapshot.pop("mentions", None)
+    _with_git_lines(session, snapshot)
     _with_disk(snapshot, _disk_revisions(session, reading), reading.last_change_ms)
     running = _r._reported_running(svc, session_id)
     question = _waiting_card(svc, session_id, reading.cards)

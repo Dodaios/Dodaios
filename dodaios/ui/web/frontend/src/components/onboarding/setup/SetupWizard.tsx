@@ -8,7 +8,7 @@
  * window blocks: every step past the name can be left for later.
  */
 import { ArrowLeft, ArrowRight, Check, Loader2 } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -27,6 +27,8 @@ import { TOUR_LAYER_ATTR } from "../tourEvents";
 import { QuietAction } from "../ui";
 import { ConnectStep } from "./ConnectStep";
 import { WIZARD_STEP_IDS, type WizardStepId } from "./setupSteps";
+
+const OnboardingVoiceProviders = lazy(() => import("@/views/apikeys/VoiceProviderSetup"));
 
 const LANGS: UiLanguage[] = ["en", "de", "es", "zh", "pt"];
 // Each language names itself, so a reader finds theirs before they can read
@@ -75,7 +77,7 @@ export function SetupWizard({
         aria-labelledby={titleId}
         data-testid="setup-card"
         data-step={step}
-        className="flex max-h-[calc(100vh-32px)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-float"
+        className="relative flex max-h-[calc(100vh-32px)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-float"
       >
         <header className="shrink-0 space-y-4 px-6 pb-4 pt-5">
           <div className="flex items-center gap-2.5">
@@ -511,6 +513,9 @@ function VoiceStep({ preview, onBack, onFinish }: { preview: boolean; onBack: ()
   return (
     <>
       <StepHead title={t("first_run.voice.title")} lede={t("first_run.voice.lede")} />
+      <div className="mt-5">
+        <Suspense fallback={<Loader2 className="h-4 w-4 animate-spin" />}><OnboardingVoiceProviders /></Suspense>
+      </div>
       <div className="mt-5 divide-y divide-border overflow-hidden rounded-lg border border-border bg-popover">
         <SettingRow
           testId="setup-voice-wake"

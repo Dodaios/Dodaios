@@ -33,6 +33,7 @@ import zipfile
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +170,23 @@ def expand_archive(name: str, data: bytes) -> list[tuple[str, bytes]]:
     raise UploadRejected(f"{name!r} is not a supported archive (.zip, .tar.gz, .tgz).")
 
 
+def _read_bounded(stream: Any, path: str, remaining_total: int) -> bytes:
+    """Read at most ``min(MAX_UPLOAD_FILE_BYTES, remaining_total)`` actual bytes."""
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        chunk = stream.read(65536)
+        if not chunk:
+            break
+        size += len(chunk)
+        if size > MAX_UPLOAD_FILE_BYTES:
+            raise UploadRejected(_file_too_large_message(path))
+        if size > remaining_total:
+            raise UploadRejected(_total_too_large_message())
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def _expand_zip(name: str, data: bytes) -> list[tuple[str, bytes]]:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
@@ -181,9 +199,13 @@ def _expand_zip(name: str, data: bytes) -> list[tuple[str, bytes]]:
             [(info.filename, info.file_size) for info in members], name
         )
         out: list[tuple[str, bytes]] = []
+        remaining = MAX_UPLOAD_TOTAL_BYTES
         for info in members:
             try:
-                out.append((info.filename, archive.read(info)))
+                with archive.open(info, "r") as handle:
+                    content = _read_bounded(handle, info.filename, remaining)
+                remaining -= len(content)
+                out.append((info.filename, content))
             except (OSError, zipfile.BadZipFile) as exc:
                 raise UploadRejected(
                     f"{name!r} could not be unpacked: {exc}"
@@ -205,12 +227,16 @@ def _expand_tar(name: str, data: bytes) -> list[tuple[str, bytes]]:
         members = [member for member in archive.getmembers() if member.isfile()]
         _check_declared_sizes([(member.name, member.size) for member in members], name)
         out: list[tuple[str, bytes]] = []
+        remaining = MAX_UPLOAD_TOTAL_BYTES
         for member in members:
             handle = archive.extractfile(member)
             if handle is None:  # unreadable member — skip, do not fail the upload
                 logger.warning("upload: skipping unreadable tar member %r", member.name)
                 continue
-            out.append((member.name, handle.read()))
+            with handle:
+                content = _read_bounded(handle, member.name, remaining)
+            remaining -= len(content)
+            out.append((member.name, content))
     return out
 
 

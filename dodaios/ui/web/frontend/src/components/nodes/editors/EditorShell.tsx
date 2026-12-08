@@ -28,6 +28,7 @@ import { NodeBar, NodeBarDivider, NodeBarEnd, NodeBarMore } from "../bar/NodeBar
 import { MenuDivider, MenuItem } from "./controls";
 import { useLeaveGuard } from "./leaveGuard";
 import { LiveBuildLayer } from "../live/LiveBuildLayer";
+import { useNodeLive } from "../live/liveStore";
 import type { NodeSpecEditor } from "./useNodeSpecEditor";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -58,6 +59,7 @@ export interface EditorShellProps {
 export function EditorShell({ editor, title, toolbar, more, side, bodyClassName, barInset = 0, children }: EditorShellProps) {
   const t = useT();
   const body = useRef<HTMLDivElement>(null);
+  const liveBuilding = useNodeLive((s) => s.nodes[editor.nodeId]?.building === true);
   const [leaving, setLeaving] = useState<"idle" | "saving" | "stuck">("idle");
   const leaveAnyway = useRef<(() => void) | null>(null);
   const flushRef = useRef(editor.flush);
@@ -151,13 +153,25 @@ export function EditorShell({ editor, title, toolbar, more, side, bodyClassName,
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {/* The body, with the agent's presence laid over it while it builds the node. */}
           <div className="relative flex min-h-0 min-w-0 flex-1">
-            <div ref={body} className={cn("min-h-0 min-w-0 flex-1 overflow-auto", bodyClassName)} data-testid="node-editor-body">
+            <div
+              ref={body}
+              className={cn("min-h-0 min-w-0 flex-1 overflow-auto", bodyClassName)}
+              data-live-building={liveBuilding ? "true" : undefined}
+              data-testid="node-editor-body"
+            >
               {children}
             </div>
             <LiveBuildLayer editor={editor} body={body} />
           </div>
           <NodeBar label={t("nodes.editor.toolbar")} inset={barInset}>
-            {toolbar}
+            {toolbar && (
+              <div
+                aria-disabled={liveBuilding || undefined}
+                className={cn("flex items-center gap-0.5", liveBuilding && "pointer-events-none opacity-50")}
+              >
+                {toolbar}
+              </div>
+            )}
             {toolbar && <NodeBarDivider />}
             <SaveStatus editor={editor} leaving={leaving === "saving"} />
             <NodeBarMore testId="node-editor-more">

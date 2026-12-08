@@ -6,18 +6,21 @@ import type { ProviderCard } from "@/components/providers/tier/ProviderCard";
 import { AuthWidget, ProviderTestControl } from "@/components/providers/tier/ProviderControls";
 import { Button } from "@/components/ui/button";
 import { switchRealtimeProvider } from "@/hooks/useProviders";
+import { useRestartApp } from "@/hooks/useRestartApp";
 import { useT } from "@/i18n";
+import { GeminiSubscriptionOptions } from "./GeminiSubscriptionOptions";
 import { Segmented, SettingsGroup, SettingsRow, SettingsSection } from "./settingsUi";
 
 type Access = "api_key" | "subscription";
-type Profile = { mode: Access; installed: boolean };
+type Profile = { mode: Access; installed: boolean; supportsSubscription?: boolean };
 const queryKey = ["gemini-live-access"] as const;
 const refusals = new Set(["missing_cli", "update_cli", "sign_in", "plan_required",
   "quota_exhausted", "unavailable", "local_only", "audio_unavailable", "busy"]);
 
-export function GeminiLiveAccess({ descriptor, onChanged }: ComponentProps<typeof ProviderCard>) {
+export function GeminiLiveAccess({ descriptor, onChanged, preferConnectedSubscription }: ComponentProps<typeof ProviderCard> & { preferConnectedSubscription?: boolean }) {
   const t = useT();
   const cache = useQueryClient();
+  const restart = useRestartApp();
   const [draft, setDraft] = useState<Access | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -25,24 +28,33 @@ export function GeminiLiveAccess({ descriptor, onChanged }: ComponentProps<typeo
     queryKey,
     queryFn: async ({ signal }) => {
       const r = await fetch("/api/voice/gemini/access", { signal, cache: "no-store" });
+      if (r.status === 404) {
+        // An older backend predates /api/voice/gemini/access (e.g. a hot-reloaded
+        // frontend bundle before a restart). API-key mode still works on it;
+        // subscription mode asks for a restart, matching LiveProfile.
+        return { mode: "api_key", installed: false, supportsSubscription: false };
+      }
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return r.json();
+      const data = (await r.json()) as { mode: Access; installed: boolean };
+      return { ...data, supportsSubscription: true };
     },
     retry: false,
   });
-  const mode = draft ?? profile.data?.mode ?? "api_key";
-  const pending = draft !== null && draft !== profile.data?.mode;
+  const supportsSubscription = profile.data?.supportsSubscription !== false;
   const keyReady = descriptor.secret_keys.some((k) =>
     descriptor.secrets_effective?.[k] || descriptor.secrets_set?.[k]) || descriptor.configured;
+  const suggestSubscription = preferConnectedSubscription && supportsSubscription && !keyReady && !descriptor.active;
+  const mode = draft ?? (suggestSubscription ? "subscription" : profile.data?.mode ?? "api_key");
+  const pending = mode !== profile.data?.mode;
   const saved = Boolean(profile.data && !pending && descriptor.active);
   const subscription = mode === "subscription";
 
   async function save() {
-    if (saving || !profile.data) return;
+    if (saving || !profile.data || (subscription && !supportsSubscription)) return;
     setSaving(true);
     setMessage("");
     try {
-      const result = await switchRealtimeProvider(descriptor.id, false, mode);
+      const result = await switchRealtimeProvider(descriptor.id, false, supportsSubscription ? mode : undefined);
       cache.setQueryData<Profile>(queryKey, { ...profile.data, mode });
       setDraft(null);
       setMessage(result.access_status && refusals.has(result.access_status)
@@ -63,7 +75,7 @@ export function GeminiLiveAccess({ descriptor, onChanged }: ComponentProps<typeo
           {descriptor.label}
         </h2>
         {saved ? <span className="text-xs text-muted-foreground">{t("google_live.selected")}</span> : (
-          <Button size="sm" variant="outline" disabled={!profile.data || saving || (!subscription && !keyReady)}
+          <Button size="sm" variant="outline" disabled={!profile.data || saving || (subscription ? !supportsSubscription : !keyReady)}
             onClick={() => void save()}>{t("google_live.save")}</Button>
         )}
       </div>
@@ -78,17 +90,32 @@ export function GeminiLiveAccess({ descriptor, onChanged }: ComponentProps<typeo
             ]} />
         } />
         {subscription ? (
-          <SettingsRow title={t("antigravity_voice.title")}
-            description={t("google_live.subscription")}
-            status={profile.data?.installed ? t("google_live.entitlement") : t("antigravity_voice.missing_cli")} />
+          supportsSubscription ? (
+            <SettingsRow title={t("antigravity_voice.title")}
+              description={t("google_live.subscription")}
+              status={profile.data?.installed ? t("google_live.entitlement") : t("antigravity_voice.missing_cli")} />
+          ) : (
+            <SettingsRow title={t("antigravity_voice.title")}
+              status={t("settings_view.wake_word.restart_required")}
+              control={<Button size="sm" disabled={restart.restarting} onClick={() => void restart.restart()}>{restart.buttonLabel}</Button>} />
+          )
         ) : (
           <div className="px-4 py-3">
             <AuthWidget descriptor={descriptor} onChanged={onChanged} />
           </div>
         )}
       </SettingsGroup>
-      {profile.isError && <p role="alert" className="text-xs text-destructive">{t("google_live.load_error")}</p>}
-      {(message || pending) && <p role="status" className="text-xs text-muted-foreground">{message || t("live.billing_pending")}</p>}
+      {profile.isError && (
+        <div role="alert" className="flex items-center gap-2 text-xs text-destructive">
+          <span>{t("google_live.load_error")}</span>
+          <Button size="sm" variant="ghost" className="h-auto px-2 py-0.5 text-xs"
+            onClick={() => void profile.refetch()}>{t("apikeys_view.retry")}</Button>
+        </div>
+      )}
+      {(message || (pending && (!subscription || supportsSubscription))) && (
+        <p role="status" className="text-xs text-muted-foreground">{message || t("live.billing_pending")}</p>
+      )}
+      {subscription && supportsSubscription && <GeminiSubscriptionOptions />}
       {!subscription && keyReady && (
         <SettingsSection title={t("live.conversation_heading")}>
           <div className="px-4 py-3"><RealtimeOptionsControl providerId={descriptor.id} healthActive={descriptor.active} /></div>

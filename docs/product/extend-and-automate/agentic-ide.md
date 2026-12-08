@@ -50,7 +50,7 @@ This documentation uses **Dodaios-Agents** for that separate feature.
 
 ## Open Your First Workspace
 
-1. Open **Agentic IDE** from the sidebar and choose **New workspace**.
+1. In the sidebar, open your project's menu and choose **New terminal workspace**.
 2. Select or paste the project folder, or pick a GitHub repository under
    **GitHub**. Agent briefs use this folder as context.
 3. Choose the workspace shape and number of panes.
@@ -68,7 +68,7 @@ files they wrote remain.
 
 ### Every Coding CLI, as a Chat
 
-Chat mode's provider picker lists the same coding CLIs the pane step does —
+A coding chat's agent picker lists the same coding CLIs the pane step does —
 Claude Code, Codex, OpenCode, Kimi Code, GLM Coding Plan, Grok Build,
 Antigravity, DeepSeek Harness and Devin — under **Coding CLIs**, each with the
 models, effort levels and permission modes that CLI actually takes. Each
@@ -162,7 +162,7 @@ For several panes, say whether they should receive the same work or divide it:
 - “Have T1 and T2 split the accessibility audit” creates separate assignments.
 
 When you ask Dodaios for a new coding agent ("start a Claude Code agent in this
-project and let it fix the tests"), the agent opens as a chat in Chat mode, in
+project and let it fix the tests"), the agent opens as a coding chat in
 that project's folder. Say that you want a terminal, a pane, or the grid to get
 a pane instead. Dodaios tells you when the agent finishes or needs you.
 
