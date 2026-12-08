@@ -352,7 +352,8 @@ async def browser_voice_ws(ws: WebSocket) -> None:
         bus=bus, pipeline=pipeline, send_json=_send_json, send_binary=_send_binary,
         volume=float(getattr(getattr(cfg, "tts", None), "volume", 1.0)),
     )
-    session = _build_browser_session(
+    session = await asyncio.to_thread(
+        _build_browser_session,
         state=state,
         cfg=cfg,
         bus=bus,

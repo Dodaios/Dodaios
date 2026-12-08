@@ -867,6 +867,28 @@ interface DictationTranscriptPayload {
   text?: string;
   is_final?: boolean;
   target?: string;
+  /** Set when the backend waits to hear what this window did with the text. */
+  delivery_id?: string;
+}
+
+/** What this window did with a dictation routed into the app. */
+type DictationDeliveryAnswer = "field" | "terminal" | "composer" | "inactive" | "none";
+
+/**
+ * Tell the backend what became of a routed transcript.
+ *
+ * The backend acts on the answers: when no window of the app has the keyboard
+ * (`inactive` from all of them), it pastes the text into whatever does. So a
+ * window answers every transcript that carries an id, and answers truthfully:
+ * `inactive` from the window that did insert would paste the text twice.
+ */
+function answerDictationDelivery(
+  payload: DictationTranscriptPayload,
+  result: DictationDeliveryAnswer,
+): void {
+  const id = typeof payload.delivery_id === "string" ? payload.delivery_id : "";
+  if (!id) return;
+  getWSClient()?.send({ type: "command", action: "dictation_delivery", payload: { id, result } });
 }
 
 /**
@@ -915,12 +937,23 @@ function routeDictationTranscript(payload: DictationTranscriptPayload): void {
     if (text.trim()) store.finishDictation(text, "text");
     return;
   }
-  if (!documentOwnsDictation() || !isForThisWindow(payload, false)) return;
-  if (deliverDictationText(text) !== "none") return;
+  if (!isForThisWindow(payload, false)) return;
+  if (!documentOwnsDictation()) {
+    answerDictationDelivery(payload, "inactive");
+    return;
+  }
+  const delivered = deliverDictationText(text);
+  if (delivered !== "none") {
+    answerDictationDelivery(payload, delivered);
+    return;
+  }
   store.finishDictation(text, "text");
   if (!document.querySelector("[data-jarvis-chat-input]")) {
     store.pushToast("info", translate("use_web_socket.dictation_nowhere"));
+    answerDictationDelivery(payload, "none");
+    return;
   }
+  answerDictationDelivery(payload, "composer");
 }
 
 function isVoiceState(v: unknown): v is VoiceState {

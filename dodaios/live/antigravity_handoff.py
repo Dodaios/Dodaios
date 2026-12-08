@@ -382,7 +382,7 @@ async def _await_entitlement(manager: PtyManager, tid: str, screen: _Screen, sta
             result = _entitlement(status)
             if result != "checking":
                 return result
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0.05)
     return screen.error or ("sign_in" if screen.signed_out else "unavailable")
 
 
@@ -477,7 +477,7 @@ async def _open_ready(
     yet and the call may start a fresh client.
     """
     manager.write(tid, "/voice live")
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0.05)
     manager.write(tid, "\r")
     try:
         await asyncio.wait_for(screen.ready.wait(), _READY_START)

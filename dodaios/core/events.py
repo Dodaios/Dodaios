@@ -132,6 +132,9 @@ class DictationTranscript(Event):
     #: Resolved route, never ``auto``: ``insert`` (foreign app) or ``chat`` (Jarvis's window); empty
     #: = older backend.
     target: str = ""
+    #: Set when the windows are asked to answer what they did with the text
+    #: (``dodaios.dictation.delivery``); empty = no answer wanted.
+    delivery_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)

@@ -601,10 +601,16 @@ class GrokRealtimeProvider:
         from websockets.asyncio.client import connect
         from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-        from ._live_transport import websocket_options
+        from ._live_transport import (
+            _is_real_ws_connect,
+            claim_staged_tcp_socket,
+            websocket_connect_kwargs,
+            websocket_options,
+        )
 
         model = str(getattr(cfg, "model", "") or "").strip() or _MODEL
         url = f"{_ENDPOINT}?model={quote(model, safe='')}"
+        pre_sock = claim_staged_tcp_socket(_HOST, 443) if _is_real_ws_connect(connect) else None
         try:
             socket = await connect(
                 url,
@@ -612,6 +618,7 @@ class GrokRealtimeProvider:
                 open_timeout=_OPEN_TIMEOUT_S,
                 max_size=_MAX_MESSAGE_BYTES,
                 **await websocket_options(),
+                **websocket_connect_kwargs(connect, sock=pre_sock),
             )
         except InvalidStatus as exc:
             status = int(getattr(exc.response, "status_code", 0) or 0)
