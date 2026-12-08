@@ -357,8 +357,9 @@ def test_a_cell_names_its_last_five_settled_runs_the_newest_first() -> None:
 async def test_the_page_holds_every_run_a_kind_of_work_names_however_old(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A cell's last runs open on the page: each comes with the overview, with its proposal,
-    even when newer runs and proposals of other work have filled the page's window."""
+    """A cell's last runs open on the page, each named by its work, even when newer runs and
+    proposals of other work have filled the page's window. They come apart from the window
+    (``named_runs``), so the history stays a whole slice of the newest runs."""
     key = await ready(world, tmp_path, mode=1)
     store = world.store
     ticks = iter(range(store_mod.now_ms() + 1, store_mod.now_ms() + 10_000))
@@ -388,12 +389,79 @@ async def test_the_page_holds_every_run_a_kind_of_work_names_however_old(
     )
     assert [entry["id"] for entry in fix["last"]] == [run.id for run in reversed(old_runs)]
     shown = [run["id"] for run in page["runs"]]
-    assert len(shown) == len(set(shown)), "a run is on the page once"
-    assert {run.id for run in old_runs} <= set(shown), "every run the cell names can be opened"
-    assert len(shown) == loop.PAGE_RUNS + len(old_runs)
+    newest = {run.id for run in store.runs(limit=loop.PAGE_RUNS)}
+    assert len(shown) == loop.PAGE_RUNS and set(shown) == newest, "the history: the newest, whole"
+    named = {run["id"]: run for run in page["named_runs"]}
+    assert set(named) == {run.id for run in old_runs}, "every run the cell names can be opened"
+    assert not set(named) & set(shown), "a run is on the page once"
+    assert {run["title"] for run in named.values()} == {"Sort by the day written"}, (
+        "and named by its work"
+    )
     titles = {p["id"]: p["title"] for p in page["proposals"]}
-    assert titles.get(old.id) == "Sort by the day written", "and named by its work"
-    assert "Add a mul function" not in titles.values(), "the window still holds for the rest"
+    assert len(titles) == loop.PAGE_PROPOSALS and old.id not in titles, (
+        "the proposals' window holds as well"
+    )
+
+
+async def test_a_settled_run_comes_as_its_history_entry_and_the_page_stays_bounded(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page carries the window of the newest runs and, apart from it, at most the last
+    runs of each kind of work. A settled run, in either, is an entry of the history: it comes
+    without its journal and review facts, and its journal is not even read. Work in hand and
+    in review keeps them: its detail shows them."""
+    key = await ready(world, tmp_path, mode=1)
+    store = world.store
+    ticks = iter(range(store_mod.now_ms() + 1, store_mod.now_ms() + 10_000))
+    monkeypatch.setattr(store_mod, "now_ms", lambda: next(ticks))
+    monkeypatch.setattr(loop, "PAGE_RUNS", 4)
+
+    def work(title: str, kind: str, ends: str, runs: int) -> list[Run]:
+        added = store.add_proposal(
+            Proposal(id="", project=key, source="scout", kind=kind, title=title, prompt="p")
+        )
+        assert added is not None
+        made = [store.save_run(store.open_run(added, 1), state=ends) for _ in range(runs)]
+        for run in made:
+            store.write(run.id, "stage", f"{title}: a line of its journal")
+            store.write(run.id, "note", f"{title}: why it ended")
+        return made
+
+    fixes = work("Sort by the day written", "fix", "merged", 5)
+    docs = work("Say how to back up", "docs", "failed", 7)
+    (building,) = work("Add a mul function", "feature", "building", 1)
+    (review,) = work("Name the export", "chore", "review", 1)
+    read: list[str] = []
+    journal = store.journal
+
+    def reading(run_id: str, limit: int = 80) -> list[dict[str, Any]]:
+        read.append(run_id)
+        return journal(run_id, limit)
+
+    monkeypatch.setattr(store, "journal", reading)
+    page = await world.folio.overview()
+
+    shown = {run["id"]: run for run in page["runs"]}
+    assert set(shown) == {review.id, building.id, docs[-1].id, docs[-2].id}, "the window, whole"
+    named = {run["id"]: run for run in page["named_runs"]}
+    last_docs = [run.id for run in reversed(docs)][: record.LAST_RUNS]
+    assert set(named) == {run.id for run in fixes} | set(last_docs[2:]), (
+        "the runs a kind of work names that the window lacks, and no other"
+    )
+    (known,) = [known for known in page["record"] if known["project"] == key]
+    cells = known["cells"]
+    assert {entry["id"] for cell in cells for entry in cell["last"]} <= set(shown) | set(named)
+    assert len(named) <= record.LAST_RUNS * len(cells)
+
+    for run in [*shown.values(), *named.values()]:
+        if run["state"] in store_mod.RUN_SETTLED:
+            assert not set(loop.REVIEW_FACTS) & set(run), f"{run['id']} is a history entry"
+    for run in (shown[building.id], shown[review.id]):
+        assert set(loop.REVIEW_FACTS) <= set(run), "work in hand and in review keep their facts"
+        assert [line["kind"] for line in run["journal"]] == ["stage", "note"]
+    assert sorted(read) == sorted([building.id, review.id]), "a settled run's journal is not read"
+    assert {named[run.id]["title"] for run in fixes} == {"Sort by the day written"}
+    assert named[fixes[0].id]["state"] == "merged" and named[fixes[0].id]["updated_ms"] > 0
 
 
 # ------------------------------------------------------------------ a source rests

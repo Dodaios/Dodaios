@@ -299,6 +299,18 @@ def test_cloud_capability_contract_covers_every_runner_honestly() -> None:
         assert cloud_mod.cloud_capability(runner) is None
 
 
+def test_cloud_session_url_follows_each_cloud_s_session_prefix() -> None:
+    """The thread list's cloud mark and the backend build one session's page alike."""
+    assert cloud_mod.cloud_session_url("claude-cli", "session_01ABC") == "https://claude.ai/code/session_01ABC"
+    assert cloud_mod.cloud_session_url("codex-cli", "task_e_1") == "https://chatgpt.com/codex/tasks/task_e_1"
+    assert cloud_mod.cloud_session_url("devin-cli", "d1") == "https://app.devin.ai/sessions/d1"
+    assert cloud_mod.cloud_session_url("devin-cli", "https://app.devin.ai/sessions/d2") == "https://app.devin.ai/sessions/d2"
+    assert cloud_mod.cloud_session_url("claude-cli", "") == ""
+    assert cloud_mod.cloud_session_url("opencode-cli", "x") == ""
+    for runner, cap in cloud_mod.RUNNER_CLOUD.items():
+        assert cap.to_dict()["session_url_prefix"].startswith(cap.portal_url), runner
+
+
 def test_cloud_target_and_repo_validation() -> None:
     assert cloud_mod.is_cloud_target("cloud") is True
     assert cloud_mod.is_cloud_target("cloud:env_abc") is True

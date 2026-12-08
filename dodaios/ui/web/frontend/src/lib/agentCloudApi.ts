@@ -11,6 +11,8 @@ export interface CloudCapability {
   requires_env: boolean;
   supports_env: boolean;
   portal_url: string;
+  /** One session's web page is this prefix plus the vendor's session id. */
+  session_url_prefix?: string;
   supports_apply: boolean;
   supports_diff: boolean;
   supports_model?: boolean;
@@ -63,6 +65,23 @@ export interface CloudSyncResponse {
   ok: boolean;
   syncing: boolean;
   running: boolean;
+}
+
+/**
+ * The web page of one cloud session (Claude Cloud, Codex Cloud, Devin Cloud):
+ * the vendor's own address when it reported one, else the capability's session
+ * prefix plus its id, else the cloud's home page. Empty when nothing is known.
+ */
+export function cloudSessionUrl(cloud: CloudCapability | null | undefined, vendorSession?: string | null): string {
+  if (!cloud) return "";
+  const sid = (vendorSession ?? "").trim();
+  if (sid.startsWith("https://") || sid.startsWith("http://")) return sid;
+  if (sid && cloud.session_url_prefix) return `${cloud.session_url_prefix}${encodeURIComponent(sid)}`;
+  const portal = cloud.portal_url ?? "";
+  // A catalog from before `session_url_prefix` still gives the usual address.
+  if (sid && portal && cloud.mode === "session") return `${portal.replace(/\/$/, "")}/${encodeURIComponent(sid)}`;
+  if (sid && portal && cloud.mode === "task") return `${portal.replace(/\/$/, "")}/tasks/${encodeURIComponent(sid)}`;
+  return portal;
 }
 
 export const CLOUD_TARGET = "cloud";

@@ -1,6 +1,7 @@
 import { Cloud } from "lucide-react";
 import { JARVIS_LOGO_PATH } from "@/components/brand/dodaiosLogoPath";
-import { useT } from "@/i18n";
+import { fill, useT } from "@/i18n";
+import { openExternalUrl } from "@/lib/openExternal";
 
 /** The lead's agent id (``dodaios.society.roster.LEAD_AGENT_ID``): Dodaios itself. */
 export const LEAD_AGENT_ID = "jarvis";
@@ -22,16 +23,31 @@ export function StartedByBadge({ startedBy, testId }: { startedBy: string; testI
 }
 
 /**
- * The cloud mark at the right end of a thread row, beside its pull request and
- * worktree marks: this thread runs in its provider's cloud (Claude Cloud, Codex
- * Cloud, Devin Cloud), not on this computer. A plain outline in the row's muted
- * colour, so it reads like the other marks there.
+ * The cloud mark at the right end of a thread row: this thread runs in its
+ * provider's cloud (Claude Cloud, Codex Cloud, Devin Cloud), not on this
+ * computer. A plain outline in the row's muted colour. With `href` it is a
+ * link: a click opens the session in the cloud's own web app, in the person's
+ * real browser (the desktop WebView drops `target="_blank"`).
  */
-export function CloudMark({ testId }: { testId?: string }) {
+export function CloudMark({ testId, href, cloudLabel }: { testId?: string; href?: string; cloudLabel?: string }) {
   const t = useT();
-  const label = t("ide_threads.runs_in_cloud");
-  return <span role="img" aria-label={label} title={label} data-testid={testId}
-    className="flex shrink-0 items-center">
-    <Cloud aria-hidden className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
-  </span>;
+  const runs = t("ide_threads.runs_in_cloud");
+  const icon = <Cloud aria-hidden className="h-3.5 w-3.5" strokeWidth={1.75} />;
+  if (!href) {
+    return <span role="img" aria-label={runs} title={runs} data-testid={testId}
+      className="flex shrink-0 items-center p-1 text-muted-foreground">
+      {icon}
+    </span>;
+  }
+  const open = fill(t("ide_threads.open_cloud_session"), { cloud: cloudLabel || runs });
+  return <a href={href} target="_blank" rel="noreferrer" aria-label={open} title={open} data-testid={testId}
+    draggable={false}
+    onClick={(event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void openExternalUrl(href);
+    }}
+    className="flex shrink-0 items-center rounded p-1 text-muted-foreground hover:bg-background/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    {icon}
+  </a>;
 }
