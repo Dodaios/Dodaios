@@ -1,9 +1,13 @@
 /**
- * The charter of a project: reached from the project's head, it says first
- * whether anything is in force, shows every drafted line with the passage and
- * the file it rests on, and sends each of the person's changes and their
- * confirmation with the stamp of what they read. A refusal is said in words
- * beside the buttons.
+ * The charter of a project, as one plain list: reached from the project's
+ * head, it says in one quiet line of facts whether anything is in force and
+ * counts what the draft kept as "x of n". Under the decision stands one field
+ * for a line of the person's own, a row of small buttons that picks a list,
+ * and the five lists, each a quiet label over one bordered container whose
+ * rows are a state icon, the line and one line of facts, the newest first. A
+ * row opens over the list with the passage and the file it rests on, and the
+ * person's reword and remove. Every change is sent with the stamp of what the
+ * person read; a refusal is said in words beside the control that caused it.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -17,18 +21,23 @@ import { workingOverview } from "@/views/folio/testFixtures";
 
 type Call = { url: string; method: string; body: Record<string, unknown> | undefined };
 
-const drafted = (id: string, text: string, quote: string): CharterLine => ({
+const MINUTE = 60_000;
+
+const drafted = (id: string, text: string, quote: string, at_ms = Date.now() - MINUTE): CharterLine => ({
   id,
   text,
   by: "folio",
   file: "README.md",
   quote,
   change: "",
+  at_ms,
 });
 
+const noLines = () => Object.fromEntries(CHARTER_SECTIONS.map((s) => [s, []])) as unknown as Charter["sections"];
+
 function charterOf(state: Charter["state"], over: Partial<Charter> = {}): Charter {
-  const none = () => Object.fromEntries(CHARTER_SECTIONS.map((s) => [s, []])) as unknown as Charter["sections"];
-  const sections = none();
+  const sections = noLines();
+  const madeAt = Date.now() - MINUTE;
   if (state !== "none") {
     sections.audience = [drafted("a1", "Field engineers who work offline.", "field engineers who work without a network")];
     sections.limits = [
@@ -36,6 +45,7 @@ function charterOf(state: Charter["state"], over: Partial<Charter> = {}): Charte
       drafted("l2", "Every feature works on three operating systems.", "It works on Windows, macOS and Linux."),
     ];
   }
+  const waits = state === "draft" || state === "amendment";
   return {
     project: "harbor-notes",
     state,
@@ -43,9 +53,10 @@ function charterOf(state: Charter["state"], over: Partial<Charter> = {}): Charte
     stamp: 100,
     revision: "a".repeat(40),
     confirmed_ms: state === "confirmed" || state === "amendment" ? Date.now() - 3_600_000 : 0,
-    drafted_ms: state === "none" ? 0 : Date.now() - 60_000,
+    drafted_ms: state === "none" ? 0 : madeAt,
+    changed_ms: waits ? madeAt : 0,
     sections,
-    removed: none(),
+    removed: noLines(),
     missing: state === "none" ? [] : ["docs_index", "decisions"],
     drafted: state === "none" ? 0 : 4,
     kept: state === "none" ? 0 : 3,
@@ -57,6 +68,7 @@ let charter: Charter;
 let calls: Call[];
 let failing: Record<string, [number, string]>;
 
+/** The charter routes as the backend answers them (dodaios/folio/charter.py), in memory. */
 function backend() {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -71,8 +83,11 @@ function backend() {
     const match = /^\/api\/folio\/projects\/([^/]+)\/charter(\/\w+)?$/.exec(url);
     if (!match) return json({ detail: "Not found" }, 404);
     if (match[1] !== "harbor-notes") return json(charterOf("none", { project: match[1] }));
+    const now = Date.now();
     if (method === "POST" && match[2] === "/draft") charter = charterOf("draft", { stamp: charter.stamp + 1 });
-    if (method === "POST" && match[2] === "/confirm") charter = { ...charter, state: "confirmed", in_force: true, confirmed_ms: Date.now(), stamp: charter.stamp + 1 };
+    if (method === "POST" && match[2] === "/confirm") {
+      charter = { ...charter, state: "confirmed", in_force: true, confirmed_ms: now, changed_ms: 0, removed: noLines(), stamp: charter.stamp + 1 };
+    }
     if (method === "POST" && match[2] === "/discard") charter = charterOf(charter.in_force ? "confirmed" : "none");
     if (method === "PUT") {
       const sent = body!.sections as Record<string, { id: string; text: string }[]>;
@@ -84,11 +99,19 @@ function backend() {
             const old = before.get(row.id);
             return old && old.text === row.text
               ? old
-              : { id: row.id || `${s}-own-${n}`, text: row.text, by: "person", file: old?.file ?? "", quote: old?.quote ?? "", change: "" };
+              : {
+                  id: row.id || `${s}-own-${n}`,
+                  text: row.text,
+                  by: "person",
+                  file: old?.file ?? "",
+                  quote: old?.quote ?? "",
+                  change: charter.in_force ? (old ? "changed" : "new") : "",
+                  at_ms: now,
+                };
           }),
         ]),
       ) as Charter["sections"];
-      charter = { ...charter, state: charter.in_force ? "amendment" : "draft", sections, stamp: charter.stamp + 1 };
+      charter = { ...charter, state: charter.in_force ? "amendment" : "draft", sections, changed_ms: now, stamp: charter.stamp + 1 };
     }
     return json(charter);
   });
@@ -107,15 +130,26 @@ async function openCharter(): Promise<HTMLElement> {
   renderView();
   fireEvent.click(await screen.findByTestId("folio-charter-open"));
   const page = await screen.findByTestId("folio-charter");
-  await within(page).findByTestId("folio-charter-lead");
+  await within(page).findByTestId("folio-charter-facts");
   return page;
 }
 
 const sent = (suffix: string) => calls.filter((c) => c.method !== "GET" && c.url.endsWith(suffix));
-const lineTexts = (section: HTMLElement) =>
-  within(section)
-    .queryAllByTestId("folio-charter-line")
-    .map((line) => line.querySelector("p")?.textContent?.trim());
+const section = (page: HTMLElement, name: string) => within(page).getByTestId(`folio-charter-${name}`);
+const rows = (list: HTMLElement) => within(list).queryAllByTestId("folio-charter-line");
+/** A row's line as a sighted person reads it: the screen reader's state word left out. */
+const title = (row: HTMLElement) => {
+  const node = within(row).getByTestId("folio-charter-line-title").cloneNode(true) as HTMLElement;
+  node.querySelectorAll(".sr-only").forEach((hidden) => hidden.remove());
+  return node.textContent?.trim();
+};
+const titles = (list: HTMLElement) => rows(list).map(title);
+const meta = (row: HTMLElement) => within(row).getByTestId("folio-charter-line-meta").textContent;
+
+async function openLine(list: HTMLElement, at: number): Promise<HTMLElement> {
+  fireEvent.click(rows(list)[at]);
+  return screen.findByTestId("folio-charter-detail");
+}
 
 /** A catalog key that reached the screen unresolved. */
 function rawKeys(): string[] {
@@ -169,63 +203,233 @@ describe("the way to the charter", () => {
   });
 });
 
-describe("a draft", () => {
-  it("says that nothing is in force, and shows each line with its passage and file", async () => {
+describe("the page reads as one list", () => {
+  it("says in one line of facts that nothing is in force, and counts what the draft kept as x of n", async () => {
     const page = await openCharter();
-    const lead = within(page).getByTestId("folio-charter-lead");
-    expect(lead.dataset.state).toBe("draft");
-    expect(lead.textContent).toContain("Nothing in it is in force until you confirm it");
-    const limits = within(page).getByTestId("folio-charter-limits");
+    const facts = within(page).getByTestId("folio-charter-facts");
+    expect(facts.dataset.state).toBe("draft");
+    expect(facts.textContent).toBe(
+      "Harbor Notes · A draft waits for you · nothing in force until you confirm it · 3 of 4 drafted lines kept · drafted 1 minute ago",
+    );
+    expect(within(page).getByTestId("folio-charter-missing").textContent).toBe(
+      "Not found in this project: an index of the docs, decision records.",
+    );
+    // No explanatory paragraph and no percentage on the page.
+    expect(page.textContent).not.toMatch(/%/);
+    // The only sentences outside the lists are the two lines of facts; an empty list says so in its container.
+    const paragraphs = [...page.querySelectorAll("p")].map((p) => p.dataset.testid);
+    expect(paragraphs.filter((id) => id !== "folio-charter-empty")).toEqual(["folio-charter-facts", "folio-charter-missing"]);
+    expect(rawKeys()).toEqual([]);
+  });
+
+  it("shows every list as a quiet label over one container, a line as one row with an icon, a title and a line of facts", async () => {
+    const page = await openCharter();
+    const limits = section(page, "limits");
     expect(within(limits).getByRole("heading", { name: "Hard limits" })).toBeTruthy();
-    expect(lineTexts(limits)).toEqual(["No change may need a server of our own.", "Every feature works on three operating systems."]);
-    const evidence = within(limits).getAllByTestId("folio-charter-evidence")[0];
+    expect(titles(limits)).toEqual(["No change may need a server of our own.", "Every feature works on three operating systems."]);
+    const first = rows(limits)[0];
+    expect(meta(first)).toBe("README.md · drafted 1 minute ago");
+    expect(within(first).getByTestId("folio-charter-line-title").textContent).toBe("Waits for you: No change may need a server of our own.");
+    expect(within(first).getByTestId("folio-charter-line-icon").querySelector("svg")).toBeTruthy();
+    // A row is one button: nothing to press inside it, and the passage waits in its detail.
+    expect(first.tagName).toBe("BUTTON");
+    expect(first.querySelectorAll("button, a, input").length).toBe(0);
+    expect(limits.textContent).not.toContain("It runs without servers of our own.");
+    // A list without a line says so inside its container.
+    expect(within(section(page, "jobs")).getByTestId("folio-charter-empty").textContent).toBe("No line yet.");
+    expect(within(page).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual([
+      "Who it is for",
+      "Jobs it takes off people",
+      "What it stands for",
+      "Hard limits",
+      "What it deliberately is not",
+    ]);
+    expect(rawKeys()).toEqual([]);
+  });
+
+  it("puts the newest line first and a line without a time last", async () => {
+    const now = Date.now();
+    charter = charterOf("draft");
+    charter.sections.limits = [
+      drafted("old", "An old line.", "It runs without servers of our own.", now - 3 * 86_400_000),
+      drafted("timeless", "A line stored before lines had a time.", "It works on Windows, macOS and Linux.", 0),
+      { ...drafted("own", "Your newest line.", "", now - 5 * MINUTE), by: "person", file: "", quote: "" },
+      drafted("mid", "A line from yesterday.", "It works on Windows, macOS and Linux.", now - 86_400_000),
+    ];
+    const page = await openCharter();
+    const limits = section(page, "limits");
+    expect(titles(limits)).toEqual(["Your newest line.", "A line from yesterday.", "An old line.", "A line stored before lines had a time."]);
+    expect(rows(limits).map(meta)).toEqual([
+      "Your line · written 5 minutes ago",
+      "README.md · drafted yesterday",
+      "README.md · drafted 3 days ago",
+      "README.md",
+    ]);
+  });
+
+  it("shows six rows of a list until the person asks for all of them", async () => {
+    charter = charterOf("draft");
+    charter.sections.principles = Array.from({ length: 8 }, (_, n) =>
+      drafted(`p${n}`, `Principle ${n + 1}.`, "Proj is a pocket calculator.", Date.now() - (n + 1) * MINUTE),
+    );
+    const page = await openCharter();
+    const principles = section(page, "principles");
+    expect(titles(principles)).toEqual(["Principle 1.", "Principle 2.", "Principle 3.", "Principle 4.", "Principle 5.", "Principle 6."]);
+    // Only a list with more than six rows has the link.
+    expect(within(page).getAllByTestId("folio-charter-view-all")).toHaveLength(1);
+    const all = within(principles).getByTestId("folio-charter-view-all");
+    expect(all.textContent).toBe("View all");
+    fireEvent.click(all);
+    expect(rows(principles)).toHaveLength(8);
+    expect(all.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(within(principles).getByTestId("folio-charter-view-all"));
+    expect(rows(principles)).toHaveLength(6);
+  });
+
+  it("filters by one small button at a time, and the field adds to the list it picked", async () => {
+    const page = await openCharter();
+    const pills = within(page).getAllByTestId("folio-charter-pill");
+    expect(pills.map((pill) => pill.textContent)).toEqual(["All", "Audience", "Jobs", "Principles", "Hard limits", "Is not"]);
+    expect(pills.filter((pill) => pill.getAttribute("aria-pressed") === "true").map((pill) => pill.dataset.section)).toEqual(["all"]);
+    // No count on a pill.
+    for (const pill of pills) expect(pill.textContent).not.toMatch(/\d/);
+
+    fireEvent.click(pills[1]);
+    expect(within(page).getByTestId("folio-charter-lists").querySelectorAll("section")).toHaveLength(1);
+    expect(titles(section(page, "audience"))).toEqual(["Field engineers who work offline."]);
+    expect(within(page).queryByTestId("folio-charter-limits")).toBeNull();
+    expect(within(page).getByTestId("folio-charter-add-list").dataset.value).toBe("audience");
+    expect(within(page).getByTestId("folio-charter-add-text").getAttribute("placeholder")).toBe("The people this project is made for.");
+
+    fireEvent.click(pills[0]);
+    expect(within(page).getByTestId("folio-charter-lists").querySelectorAll("section")).toHaveLength(5);
+    // "All" leaves the field on the list it was on.
+    expect(within(page).getByTestId("folio-charter-add-list").dataset.value).toBe("audience");
+    expect(rawKeys()).toEqual([]);
+  });
+});
+
+describe("a line opens over the list", () => {
+  it("with the passage and the file it rests on, and a rewording goes out as one request with the stamp", async () => {
+    const page = await openCharter();
+    const detail = await openLine(section(page, "limits"), 0);
+    expect(within(detail).getByTestId("folio-charter-detail-text").textContent).toContain("No change may need a server of our own.");
+    expect(within(detail).getByTestId("folio-charter-detail-meta").textContent).toBe("Hard limits · README.md · drafted 1 minute ago");
+    const evidence = within(detail).getByTestId("folio-charter-evidence");
+    expect(evidence.textContent).toContain("The passage it rests on");
     expect(evidence.textContent).toContain("It runs without servers of our own.");
     expect(evidence.textContent).toContain("README.md");
-    // The counts of the draft, as "x of n", and what was not found.
-    const facts = within(page).getByTestId("folio-charter-facts").textContent;
-    expect(facts).toContain("3 of 4 drafted lines were kept");
-    expect(facts).toContain("Not found in this project: an index of the docs, decision records.");
-    expect(within(within(page).getByTestId("folio-charter-jobs")).getByTestId("folio-charter-empty")).toBeTruthy();
-    expect(rawKeys()).toEqual([]);
-  });
+    // The list stays under it.
+    expect(screen.getByTestId("folio-charter")).toBeTruthy();
 
-  it("is confirmed with the stamp of what was read", async () => {
-    const page = await openCharter();
-    fireEvent.click(within(page).getByTestId("folio-charter-confirm"));
-    await waitFor(() => expect(within(page).getByTestId("folio-charter-lead").dataset.state).toBe("confirmed"));
-    expect(sent("/charter/confirm").map((c) => c.body)).toEqual([{ seen: 100 }]);
-    expect(within(page).getByTestId("folio-charter-lead").textContent).toContain("You confirmed this charter");
-    expect(within(page).queryByTestId("folio-charter-confirm")).toBeNull();
-    expect(rawKeys()).toEqual([]);
-  });
-
-  it("keeps the person's rewording, their own line and their removal as one request each", async () => {
-    const page = await openCharter();
-    const limits = () => within(page).getByTestId("folio-charter-limits");
-
-    fireEvent.click(within(limits()).getAllByTestId("folio-charter-edit")[0]);
-    fireEvent.change(within(limits()).getByTestId("folio-charter-edit-text"), { target: { value: "Nothing may need a server we run." } });
-    fireEvent.click(within(limits()).getByTestId("folio-charter-save"));
-    await waitFor(() => expect(lineTexts(limits())[0]).toBe("Nothing may need a server we run."));
-    const first = sent("/charter")[0];
-    expect(first.method).toBe("PUT");
-    expect(first.body!.seen).toBe(100);
-    expect((first.body!.sections as Record<string, unknown>).limits).toEqual([
+    fireEvent.click(within(detail).getByTestId("folio-charter-edit"));
+    fireEvent.change(within(detail).getByTestId("folio-charter-edit-text"), { target: { value: "Nothing may  need a server we run." } });
+    fireEvent.click(within(detail).getByTestId("folio-charter-save"));
+    await waitFor(() =>
+      expect(within(screen.getByTestId("folio-charter-detail")).getByTestId("folio-charter-detail-text").textContent).toContain(
+        "Nothing may need a server we run.",
+      ),
+    );
+    const [put] = sent("/charter");
+    expect(put.method).toBe("PUT");
+    expect(put.body!.seen).toBe(100);
+    expect((put.body!.sections as Record<string, unknown>).limits).toEqual([
       { id: "l1", text: "Nothing may need a server we run." },
       { id: "l2", text: "Every feature works on three operating systems." },
     ]);
-    expect((first.body!.sections as Record<string, unknown>).audience).toEqual([{ id: "a1", text: "Field engineers who work offline." }]);
-    expect(within(limits()).getAllByTestId("folio-charter-line")[0].dataset.by).toBe("person");
-    expect(within(limits()).getByTestId("folio-charter-yours").textContent).toBe("Your line");
+    expect((put.body!.sections as Record<string, unknown>).audience).toEqual([{ id: "a1", text: "Field engineers who work offline." }]);
+    const after = screen.getByTestId("folio-charter-detail");
+    expect(within(after).getByTestId("folio-charter-detail-meta").textContent).toBe("Hard limits · Your line · written now");
+    expect(within(after).getByTestId("folio-charter-evidence").textContent).toContain("The passage it was first drafted from");
+    // The reworded line is the newest: it stands first.
+    expect(titles(section(page, "limits"))[0]).toBe("Nothing may need a server we run.");
+    expect(rawKeys()).toEqual([]);
+  });
 
-    fireEvent.change(within(limits()).getByTestId("folio-charter-add-text"), { target: { value: "No telemetry." } });
-    fireEvent.click(within(limits()).getByTestId("folio-charter-add"));
-    await waitFor(() => expect(lineTexts(limits())).toHaveLength(3));
-    expect(sent("/charter")[1].body!.seen).toBe(101);
-    expect((within(limits()).getByTestId("folio-charter-add-text") as HTMLInputElement).value).toBe("");
+  it("a removal goes out without the line, and the detail gives way to the list", async () => {
+    const page = await openCharter();
+    const detail = await openLine(section(page, "limits"), 1);
+    fireEvent.click(within(detail).getByTestId("folio-charter-remove"));
+    await waitFor(() => expect(screen.queryByTestId("folio-charter-detail")).toBeNull());
+    expect((sent("/charter")[0].body!.sections as Record<string, unknown>).limits).toEqual([
+      { id: "l1", text: "No change may need a server of our own." },
+    ]);
+    await waitFor(() => expect(titles(section(page, "limits"))).toEqual(["No change may need a server of our own."]));
+  });
 
-    fireEvent.click(within(limits()).getAllByTestId("folio-charter-remove")[1]);
-    await waitFor(() => expect(lineTexts(limits())).toEqual(["Nothing may need a server we run.", "No telemetry."]));
+  it("says a refusal in words inside the detail, not on the page's head", async () => {
+    failing = { "/charter": [409, "charter_changed"] };
+    const page = await openCharter();
+    const detail = await openLine(section(page, "limits"), 1);
+    fireEvent.click(within(detail).getByTestId("folio-charter-remove"));
+    const error = await within(detail).findByTestId("folio-charter-line-error");
+    expect(error.textContent).toBe("The charter changed since you read it. Look at it once more, then decide.");
+    expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
+    expect(screen.getByTestId("folio-charter-detail")).toBeTruthy();
+  });
+});
+
+describe("the field at the top", () => {
+  it("adds a line of the person's own with Enter; it stands first and waits for confirmation", async () => {
+    const page = await openCharter();
+    expect(within(page).getByTestId("folio-charter-add-list").dataset.value).toBe("limits");
+    const field = within(page).getByTestId("folio-charter-add-text");
+    expect(field.getAttribute("aria-label")).toBe("A line of your own for: Hard limits");
+    fireEvent.change(field, { target: { value: "No telemetry." } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(titles(section(page, "limits"))).toHaveLength(3));
+    const [put] = sent("/charter");
+    expect(put.body!.seen).toBe(100);
+    expect((put.body!.sections as Record<string, { id: string; text: string }[]>).limits.at(-1)).toEqual({ id: "", text: "No telemetry." });
+    expect((field as HTMLTextAreaElement).value).toBe("");
+    expect(within(page).getByTestId("folio-charter-added").textContent).toBe("Added to Hard limits. It waits for your confirmation.");
+    const first = rows(section(page, "limits"))[0];
+    expect(title(first)).toBe("No telemetry.");
+    expect(meta(first)).toBe("Your line · written now");
+    expect(first.dataset.by).toBe("person");
+    // Once confirmed, nothing waits any more, and the field no longer says it does.
+    fireEvent.click(within(page).getByTestId("folio-charter-confirm"));
+    await waitFor(() => expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("confirmed"));
+    expect(within(page).queryByTestId("folio-charter-added")).toBeNull();
+  });
+
+  it("sends to the list picked beside the send button", async () => {
+    const page = await openCharter();
+    fireEvent.click(within(page).getByTestId("folio-charter-add-list"));
+    fireEvent.click(await screen.findByRole("option", { name: "Jobs it takes off people" }));
+    expect(within(page).getByTestId("folio-charter-add-list").dataset.value).toBe("jobs");
+    fireEvent.change(within(page).getByTestId("folio-charter-add-text"), { target: { value: "Sums a column of readings in the field." } });
+    fireEvent.click(within(page).getByTestId("folio-charter-add"));
+    await waitFor(() => expect(titles(section(page, "jobs"))).toEqual(["Sums a column of readings in the field."]));
+    expect((sent("/charter")[0].body!.sections as Record<string, unknown>).jobs).toEqual([
+      { id: "", text: "Sums a column of readings in the field." },
+    ]);
+  });
+
+  it("says when the list is full and sends nothing, so no line is dropped unsaid", async () => {
+    charter = charterOf("draft");
+    charter.sections.limits = Array.from({ length: 12 }, (_, n) => drafted(`f${n}`, `Limit ${n + 1}.`, "It runs without servers of our own."));
+    const page = await openCharter();
+    fireEvent.change(within(page).getByTestId("folio-charter-add-text"), { target: { value: "One more." } });
+    expect((within(page).getByTestId("folio-charter-add") as HTMLButtonElement).disabled).toBe(true);
+    expect(within(page).getByTestId("folio-charter-full").textContent).toBe(
+      "Hard limits holds 12 lines, the most one list can hold. Remove one first.",
+    );
+    fireEvent.keyDown(within(page).getByTestId("folio-charter-add-text"), { key: "Enter" });
+    expect(sent("/charter")).toHaveLength(0);
+  });
+});
+
+describe("the decision", () => {
+  it("is confirmed with the stamp of what was read, and then every line is in force", async () => {
+    const page = await openCharter();
+    fireEvent.click(within(page).getByTestId("folio-charter-confirm"));
+    await waitFor(() => expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("confirmed"));
+    expect(sent("/charter/confirm").map((c) => c.body)).toEqual([{ seen: 100 }]);
+    expect(within(page).getByTestId("folio-charter-facts").textContent).toBe("Harbor Notes · In force · confirmed now");
+    expect(within(page).queryByTestId("folio-charter-confirm")).toBeNull();
+    expect(within(page).queryByTestId("folio-charter-discard")).toBeNull();
+    expect(within(rows(section(page, "limits"))[0]).getByTestId("folio-charter-line-title").textContent).toContain("In force:");
     expect(rawKeys()).toEqual([]);
   });
 
@@ -244,26 +448,29 @@ describe("a draft", () => {
 });
 
 describe("the other states", () => {
-  it("a project without a charter offers a draft and room for the person's own lines", async () => {
+  it("a project without a charter offers a draft and the field for the person's own lines", async () => {
     charter = charterOf("none");
     const page = await openCharter();
-    expect(within(page).getByTestId("folio-charter-lead").textContent).toContain("This project has no charter yet. Nova can draft one");
+    expect(within(page).getByTestId("folio-charter-facts").textContent).toBe("Harbor Notes · No charter yet");
     expect(within(page).queryByTestId("folio-charter-confirm")).toBeNull();
-    expect(within(page).queryByTestId("folio-charter-facts")).toBeNull();
-    expect(within(page).getAllByTestId("folio-charter-add")).toHaveLength(5);
+    expect(within(page).queryByTestId("folio-charter-missing")).toBeNull();
+    expect(within(page).getAllByTestId("folio-charter-empty")).toHaveLength(5);
+    expect(within(page).getByTestId("folio-charter-add-text")).toBeTruthy();
     fireEvent.click(within(page).getByTestId("folio-charter-draft"));
-    await waitFor(() => expect(within(page).getByTestId("folio-charter-lead").dataset.state).toBe("draft"));
+    await waitFor(() => expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("draft"));
     expect(sent("/charter/draft")).toHaveLength(1);
     expect(rawKeys()).toEqual([]);
   });
 
   it("a draft for a project without a README is short, says what was not found and cannot be confirmed empty", async () => {
     const empty = charterOf("none");
-    charter = { ...empty, state: "draft", drafted_ms: Date.now(), missing: ["readme", "docs_index", "decisions", "instructions"] };
+    charter = { ...empty, state: "draft", drafted_ms: Date.now(), changed_ms: Date.now(), missing: ["readme", "docs_index", "decisions", "instructions"] };
     const page = await openCharter();
-    expect(within(page).getByTestId("folio-charter-facts").textContent).toBe(
+    expect(within(page).getByTestId("folio-charter-missing").textContent).toBe(
       "Not found in this project: a README, an index of the docs, decision records, instruction files for coding agents.",
     );
+    // Nothing was drafted, so there is nothing to count.
+    expect(within(page).getByTestId("folio-charter-facts").textContent).not.toContain("drafted lines kept");
     expect(within(page).queryAllByTestId("folio-charter-line")).toHaveLength(0);
     expect((within(page).getByTestId("folio-charter-confirm") as HTMLButtonElement).disabled).toBe(true);
     expect(rawKeys()).toEqual([]);
@@ -271,24 +478,41 @@ describe("the other states", () => {
 
   it("an amendment shows what would be new and what would go, and that the confirmed charter still stands", async () => {
     const base = charterOf("amendment");
+    const now = Date.now();
     charter = {
       ...base,
+      // The amendment came from a draft: it was made when the files were read.
+      drafted_ms: now - 2 * MINUTE,
+      changed_ms: now - 2 * MINUTE,
       sections: {
         ...base.sections,
-        limits: [base.sections.limits[0], { ...drafted("l3", "No account is needed.", "It needs no account."), change: "new" }],
+        limits: [
+          drafted("l1", "No change may need a server of our own.", "It runs without servers of our own.", now - 3 * 86_400_000),
+          { ...drafted("l3", "No account is needed.", "It needs no account.", now - 2 * MINUTE), change: "new" },
+        ],
       },
-      removed: { ...base.removed, limits: [base.sections.limits[1]] },
+      removed: { ...base.removed, limits: [drafted("l2", "Every feature works on three operating systems.", "It works on Windows, macOS and Linux.", now - 3 * 86_400_000)] },
     };
     const page = await openCharter();
-    expect(within(page).getByTestId("folio-charter-lead").textContent).toContain("The charter you confirmed stays in force until you confirm them");
-    const limits = within(page).getByTestId("folio-charter-limits");
-    expect(within(limits).getByTestId("folio-charter-change").textContent).toBe("New");
-    const removed = within(limits).getByTestId("folio-charter-removed");
-    expect(removed.textContent).toContain("Would be removed");
-    expect(removed.textContent).toContain("Every feature works on three operating systems.");
+    expect(within(page).getByTestId("folio-charter-facts").textContent).toBe(
+      "Harbor Notes · Changes wait for you · the confirmed charter stays in force until then · 3 of 4 drafted lines kept · drafted 2 minutes ago",
+    );
+    const limits = section(page, "limits");
+    expect(rows(limits).map((row) => [title(row), meta(row), row.dataset.change])).toEqual([
+      ["No account is needed.", "New · README.md · drafted 2 minutes ago", "new"],
+      ["Every feature works on three operating systems.", "Would be removed · README.md · 2 minutes ago", "removed"],
+      ["No change may need a server of our own.", "README.md · drafted 3 days ago", ""],
+    ]);
+    // A line that would go is read, not edited: confirming or discarding decides it.
+    const detail = await openLine(limits, 1);
+    expect(within(detail).queryByTestId("folio-charter-edit")).toBeNull();
+    expect(within(detail).queryByTestId("folio-charter-remove")).toBeNull();
+    fireEvent.click(within(detail).getByTestId("folio-charter-detail-back"));
+    await waitFor(() => expect(screen.queryByTestId("folio-charter-detail")).toBeNull());
+
     expect(within(page).getByTestId("folio-charter-confirm").textContent).toBe("Confirm the changes");
     fireEvent.click(within(page).getByTestId("folio-charter-discard"));
-    await waitFor(() => expect(within(page).getByTestId("folio-charter-lead").dataset.state).toBe("confirmed"));
+    await waitFor(() => expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("confirmed"));
     expect(sent("/charter/discard").map((c) => c.body)).toEqual([{ seen: 100 }]);
     expect(rawKeys()).toEqual([]);
   });
@@ -307,5 +531,22 @@ describe("the other states", () => {
     const error = await screen.findByTestId("folio-charter-error");
     expect(error.textContent).toContain("The charter could not be read. Not found");
     expect(rawKeys()).toEqual([]);
+  });
+});
+
+describe("every language", () => {
+  it.each(["de", "es", "pt", "zh"])("%s: the list page holds no key that did not resolve", async (lang) => {
+    setUiLanguage(lang as "de");
+    await loadLocaleChunk("folio");
+    try {
+      const page = await openCharter();
+      await openLine(section(page, "limits"), 0);
+      fireEvent.click(within(page).getByTestId("folio-charter-add-list"));
+      await screen.findByTestId("folio-charter-add-list-panel");
+      expect(rawKeys()).toEqual([]);
+      expect(within(page).getByTestId("folio-charter-facts").textContent).not.toContain("nothing in force");
+    } finally {
+      setUiLanguage("en");
+    }
   });
 });

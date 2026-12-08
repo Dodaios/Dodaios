@@ -25,6 +25,8 @@ export interface CharterLine {
   quote: string;
   /** In an amendment: what confirming would change about this line. */
   change: "" | "new" | "changed";
+  /** When the line got its present words; 0 for a line stored before lines had a time. */
+  at_ms: number;
 }
 
 export interface Charter {
@@ -36,6 +38,8 @@ export interface Charter {
   revision: string;
   confirmed_ms: number;
   drafted_ms: number;
+  /** When what waits for the person was made (a draft, their edits, an amendment); 0 when nothing waits. */
+  changed_ms: number;
   sections: Record<CharterSection, CharterLine[]>;
   /** In an amendment: confirmed lines that confirming would remove. */
   removed: Record<CharterSection, CharterLine[]>;
@@ -60,6 +64,7 @@ function lines(raw: unknown): CharterLine[] {
       file: text(row.file),
       quote: text(row.quote),
       change: row.change === "new" || row.change === "changed" ? row.change : "",
+      at_ms: count(row.at_ms),
     }));
 }
 
@@ -82,6 +87,7 @@ export function normalizeCharter(raw: unknown): Charter {
     revision: text(data.revision),
     confirmed_ms: count(data.confirmed_ms),
     drafted_ms: count(data.drafted_ms),
+    changed_ms: count(data.changed_ms),
     sections: lists(data.sections),
     removed: lists(data.removed),
     missing: Array.isArray(data.missing) ? data.missing.filter((kind): kind is string => typeof kind === "string") : [],

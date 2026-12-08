@@ -262,19 +262,38 @@
         "confirmed": "In Kraft",
         "amendment": "Änderungen warten auf dich"
       },
-      "lead": {
-        "none": "Dieses Projekt hat noch kein Leitbild. {name} kann eines aus den eigenen Dateien des Projekts entwerfen, oder du schreibst die Zeilen selbst. Ein Leitbild sagt, für wen das Projekt da ist, wofür es steht und welche Grenzen kein Vorschlag überschreiten darf.",
-        "draft": "Das ist ein Entwurf. Nichts davon gilt, bevor du es bestätigst. Du kannst jede Zeile umformulieren, entfernen und eigene hinzufügen.",
-        "confirmed": "Du hast dieses Leitbild {when} bestätigt. Es bleibt, wie es ist, bis du eine Änderung bestätigst.",
-        "amendment": "Diese Änderungen warten auf dich. Das Leitbild, das du bestätigt hast, gilt weiter, bis du sie bestätigst."
+      "force": {
+        "draft": "nichts gilt, bis du es bestätigst",
+        "amendment": "bis dahin gilt das bestätigte Leitbild"
       },
+      "at": {
+        "drafted": "entworfen {when}",
+        "changed": "geändert {when}",
+        "confirmed": "bestätigt {when}",
+        "folio": "entworfen {when}",
+        "person": "geschrieben {when}"
+      },
+      "line": {
+        "in_force": "In Kraft",
+        "waits": "Wartet auf dich"
+      },
+      "lists": "Die Listen des Leitbilds",
+      "all": "Alle",
+      "back_to_list": "Zurück zum Leitbild",
+      "passage": {
+        "folio": "Die Stelle, auf der sie beruht",
+        "person": "Die Stelle, aus der sie zuerst entworfen wurde"
+      },
+      "add_list": "Die Liste, in die die Zeile kommt",
+      "added": "Zu „{what}“ hinzugefügt. Sie wartet auf deine Bestätigung.",
+      "full": "„{what}“ hat {n} Zeilen, mehr fasst eine Liste nicht. Entferne zuerst eine.",
       "draft": "Aus den Dateien des Projekts entwerfen",
       "redraft": "Die Dateien erneut lesen",
       "confirm": "Leitbild bestätigen",
       "confirm_changes": "Änderungen bestätigen",
       "discard": "Entwurf verwerfen",
       "discard_changes": "Änderungen verwerfen",
-      "kept": "{n} von {total} entworfenen Zeilen wurden behalten. Eine Zeile fällt weg, wenn die zitierte Stelle nicht in der genannten Datei steht.",
+      "kept": "{n} von {total} entworfenen Zeilen behalten",
       "missing": "In diesem Projekt nicht gefunden: {what}.",
       "missing_kind": {
         "readme": "eine README",
@@ -285,22 +304,27 @@
       "section": {
         "audience": {
           "title": "Für wen es da ist",
+          "short": "Für wen",
           "hint": "Die Menschen, für die dieses Projekt gemacht ist."
         },
         "jobs": {
           "title": "Aufgaben, die es Menschen abnimmt",
+          "short": "Aufgaben",
           "hint": "Was jemand damit erledigt, in den eigenen Worten."
         },
         "principles": {
           "title": "Wofür es steht",
+          "short": "Grundsätze",
           "hint": "Woran sich das Projekt hält, wenn eine Entscheidung schwer ist."
         },
         "limits": {
           "title": "Harte Grenzen",
+          "short": "Grenzen",
           "hint": "Je ein Satz, an dem sich ein Vorschlag messen lässt. Kein Vorschlag darf eine überschreiten."
         },
         "not": {
           "title": "Was es bewusst nicht ist",
+          "short": "Ist nicht",
           "hint": "Was das Projekt mit Absicht weglässt."
         }
       },
@@ -318,7 +342,6 @@
       "cancel": "Abbrechen",
       "add": "Zeile hinzufügen",
       "add_label": "Eine eigene Zeile für: {what}",
-      "add_placeholder": "Eine eigene Zeile",
       "error": {
         "load": "Das Leitbild konnte nicht gelesen werden. {detail}",
         "charter_changed": "Das Leitbild hat sich geändert, seit du es gelesen hast. Sieh es dir noch einmal an und entscheide dann.",

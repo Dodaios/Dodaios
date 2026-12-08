@@ -262,19 +262,38 @@
         "confirmed": "Em vigor",
         "amendment": "Há alterações à sua espera"
       },
-      "lead": {
-        "none": "Este projeto ainda não tem carta. {name} pode redigir uma a partir dos ficheiros do próprio projeto, ou pode escrever as linhas por si. Uma carta diz para quem é o projeto, o que defende e que limites nenhuma proposta pode ultrapassar.",
-        "draft": "Isto é um rascunho. Nada nele está em vigor até o confirmar. Pode reformular cada linha, removê-la e acrescentar as suas.",
-        "confirmed": "Confirmou esta carta {when}. Fica como está até confirmar uma alteração.",
-        "amendment": "Estas alterações esperam por si. A carta que confirmou continua em vigor até as confirmar."
+      "force": {
+        "draft": "nada está em vigor até o confirmar",
+        "amendment": "até lá, a carta confirmada continua em vigor"
       },
+      "at": {
+        "drafted": "redigido {when}",
+        "changed": "alterado {when}",
+        "confirmed": "confirmada {when}",
+        "folio": "redigida {when}",
+        "person": "escrita {when}"
+      },
+      "line": {
+        "in_force": "Em vigor",
+        "waits": "Espera por si"
+      },
+      "lists": "As listas da carta",
+      "all": "Todas",
+      "back_to_list": "Voltar à carta",
+      "passage": {
+        "folio": "A passagem em que se baseia",
+        "person": "A passagem de que foi redigida primeiro"
+      },
+      "add_list": "A lista para onde vai a linha",
+      "added": "Acrescentada a «{what}». Aguarda a sua confirmação.",
+      "full": "«{what}» tem {n} linhas, o máximo de uma lista. Remova uma primeiro.",
       "draft": "Redigir a partir dos ficheiros do projeto",
       "redraft": "Ler os ficheiros outra vez",
       "confirm": "Confirmar a carta",
       "confirm_changes": "Confirmar as alterações",
       "discard": "Descartar o rascunho",
       "discard_changes": "Descartar as alterações",
-      "kept": "Foram mantidas {n} de {total} linhas redigidas. Uma linha é descartada quando a passagem que cita não está no ficheiro que indica.",
+      "kept": "{n} de {total} linhas redigidas mantidas",
       "missing": "Não encontrado neste projeto: {what}.",
       "missing_kind": {
         "readme": "um README",
@@ -285,22 +304,27 @@
       "section": {
         "audience": {
           "title": "Para quem é",
+          "short": "Para quem",
           "hint": "As pessoas para quem este projeto é feito."
         },
         "jobs": {
           "title": "Tarefas que tira às pessoas",
+          "short": "Tarefas",
           "hint": "O que alguém consegue fazer com ele, nas suas próprias palavras."
         },
         "principles": {
           "title": "O que defende",
+          "short": "Princípios",
           "hint": "Aquilo a que o projeto se mantém fiel quando uma escolha é difícil."
         },
         "limits": {
           "title": "Limites firmes",
+          "short": "Limites",
           "hint": "Uma frase cada, para que uma proposta possa ser verificada contra ela. Nenhuma proposta pode ultrapassar um."
         },
         "not": {
           "title": "O que deliberadamente não é",
+          "short": "Não é",
           "hint": "O que o projeto deixa de fora de propósito."
         }
       },
@@ -318,7 +342,6 @@
       "cancel": "Cancelar",
       "add": "Acrescentar a linha",
       "add_label": "Uma linha sua para: {what}",
-      "add_placeholder": "Uma linha sua",
       "error": {
         "load": "Não foi possível ler a carta. {detail}",
         "charter_changed": "A carta mudou desde que a leu. Veja-a outra vez e decida depois.",
