@@ -19,6 +19,9 @@ call. From then on one pass every :data:`TICK_S`:
 
 The mode of a project decides how far a run goes (docs/folio.md). Mode 1 is
 the default: a proposal waits until the person seals it.
+
+Every run Folio starts by itself is written into its decision log with what it
+could have started (:mod:`.decisions`); a later pass attaches how it ended.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ import asyncio
 import contextlib
 import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final, TypeVar
 
@@ -41,6 +45,7 @@ from . import (
     charter,
     checks,
     critic,
+    decisions,
     explore,
     goals,
     library,
@@ -120,6 +125,8 @@ class Folio:
         self._team_talk = team_talk
         self._research = research.Research(deps, occupied_seats=occupied_seats)
         self._capabilities = capabilities.CapabilityMap(deps.store)
+        #: Every run Folio chose by itself, with what it could have chosen (:mod:`.decisions`).
+        self.decisions = decisions.DecisionLog(deps.store)
         self._research_task: asyncio.Task[None] | None = None
         self._research_project = ""
         self._research_wait = ""
@@ -258,6 +265,8 @@ class Folio:
         """Blocking: bring one project's rests and goals up to date. True when one changed."""
         runs, proposals = self._facts(project.key)
         rested = record.sync_rests(self.store, project.key, proposals, stamp)
+        # How each run Folio chose by itself ended goes into its decision log.
+        self.decisions.settle(project.key, runs)
         return goals.review(self.store, project.key, runs, proposals, stamp) or rested
 
     def learn(self) -> bool:
@@ -649,7 +658,9 @@ class Folio:
             for place, project in enumerate(projects.values())
             for candidate in self._free(project, place, stamp)
         ]
-        return choose(free)
+        chosen = choose(free)
+        # What it was chosen among, and when: the decision log keeps both.
+        return replace(chosen, among=tuple(free), at_ms=stamp) if chosen is not None else None
 
     async def changes(self, run_id: str, text: str) -> None:
         run = self.store.run(run_id)
@@ -771,6 +782,8 @@ class Folio:
             return {"note": "nothing to start", "key": "idle"}
         why = deps.say(f"choice.{chosen.reason}", **chosen.fields)
         run = self._begin(chosen.proposal, chosen.project, why)
+        # Folio's own choice is written down with what it could have chosen; a seal is not.
+        self.decisions.record(chosen, run)
         return {"note": f"started {run.id}", "key": ""}
 
     # ------------------------------------------------------------ the page
