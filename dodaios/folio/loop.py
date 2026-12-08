@@ -11,7 +11,8 @@ call. From then on one pass every :data:`TICK_S`:
 3. carry on runs an app restart interrupted;
 4. count what the settled runs say (:meth:`Folio.learn`): which sources of
    proposals are rested, which of Folio's own goals are met or missed, which
-   goal the record asks for next;
+   goal the record asks for next; at most once a day, also the learning round
+   of Folio's own rules (:func:`.policy.learn`);
 5. while not paused: look for new work in one project (:meth:`Folio.scout`),
    then start the next run, one at a time: first what the person approved,
    then, in a project at mode 2 or 3, the proposal within the project's level
@@ -49,6 +50,7 @@ from . import (
     explore,
     goals,
     library,
+    policy,
     record,
     research,
     review,
@@ -110,8 +112,12 @@ class Folio:
         team_talk: Callable[[str], Awaitable[list[str]]] = signals.team_talk,
         occupied_seats: Callable[[], set[str]] | None = None,
         publish: Publish | None = None,
+        policy_round: Callable[[int], dict[str, Any] | None] | None = None,
     ) -> None:
         self.deps = deps
+        #: The learning round of Folio's own rules (:func:`.policy.learn`), given the moment;
+        #: ``None`` where nothing may change them (tests, a headless tool).
+        self._policy_round = policy_round
         self.store = deps.store
         self._library_projects = library_projects
         self._library_threads = library_threads
@@ -272,9 +278,25 @@ class Folio:
                 changed = self._give_up(project, stamp) or changed
             elif project.enabled and not project.blocked:
                 changed = self._learn(project, stamp) or changed
+        changed = self._learn_rules(stamp) or changed
         if changed:
             self.changed()
         return changed
+
+    def _learn_rules(self, stamp: int) -> bool:
+        """Blocking: the learning round of Folio's rules, when one is due. True when a value
+        moved (let in, taken back, kept or proposed)."""
+        if self._policy_round is None:
+            return False
+        try:
+            report = self._policy_round(stamp)
+        except Exception:  # noqa: BLE001  # broad-except: a failed round changes nothing; the next one runs again
+            logger.opt(exception=True).warning("folio: the learning round of its rules failed")
+            return False
+        if not report:
+            return False
+        moved = [*report.get("checked", ()), *report.get("decided", ())]
+        return any(r.get("outcome") != "proposed" for r in moved) or bool(report.get("proposed"))
 
     def _give_up(self, project: Project, stamp: int) -> bool:
         """Blocking: a project that is gone or switched off fills no window any more, so its
@@ -986,6 +1008,34 @@ def _library_threads(project_id: str) -> list[Any]:
     return list(library.list_threads(project_id)) if project_id else []
 
 
+def _install_rules(data_dir: Path) -> None:
+    """Read the learned values of Folio's rules (the self-change registry's wiring usually
+    did already). A file that cannot be read costs them, never the start."""
+    if policy.installed() is not None:
+        return
+    try:
+        policy.install(data_dir)
+    except Exception:  # noqa: BLE001  # broad-except: learned values are an improvement; the fixed rules apply
+        logger.opt(exception=True).warning("folio: learned rule values unreadable; defaults apply")
+        policy.install(None)
+
+
+def _rules_round(store: FolioStore, app_state: Any) -> Callable[[int], dict[str, Any] | None]:
+    """The learning round of Folio's rules in the running app: through the self-change
+    registry, and only while self-improvement runs and neither it nor Folio is stopped."""
+
+    def run(stamp: int) -> dict[str, Any] | None:
+        from dodaios import __version__
+        from dodaios.self_change import current as registry_of_app
+
+        service = getattr(app_state, "self_improvement", None)
+        night = getattr(service, "night", None)
+        stopped = night is None or bool(night.paused()) or store.meta(META_PAUSED) == "1"
+        return policy.learn(store, registry_of_app(), now=stamp, app=__version__, stopped=stopped)
+
+    return run
+
+
 def install(
     data_dir: Path,
     config: Callable[[], Any],
@@ -1005,6 +1055,7 @@ def install(
 
     store = FolioStore(Path(data_dir) / DB_NAME)
     code_store = CodeStore(Path(data_dir) / CODE_DB)
+    _install_rules(Path(data_dir))
     github = code_loop._cached_github()
 
     def host() -> Any:
@@ -1047,6 +1098,7 @@ def install(
         chat_threads=chat_threads,
         occupied_seats=lambda: capacity.occupied(chat()) if app_state else set(),
         publish=publish,
+        policy_round=_rules_round(store, app_state),
     )
     folio.start()
     _current = folio

@@ -482,7 +482,7 @@
         "same": "Sem mudança: {recent} das últimas {of} execuções integradas sem alterações, {before} das {of} anteriores."
       },
       "nudges": "ordens de seguimento por execução, mediana: {value}",
-      "mastered_title": "Pelo menos quatro das suas últimas cinco execuções foram integradas sem alterações. {name} começa primeiro outros tipos de trabalho.",
+      "mastered_title": "Pelo menos {clean} das suas últimas {of} execuções foram integradas sem alterações. {name} começa primeiro outros tipos de trabalho.",
       "sources": "De onde vêm as propostas",
       "source": {
         "proposed": "propostas: {n}",

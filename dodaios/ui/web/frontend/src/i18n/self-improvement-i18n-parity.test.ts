@@ -3,8 +3,9 @@
  * lazy `self_improvement` chunk holds exactly the keys English holds and keeps
  * every placeholder, the nav label is in every main dictionary, every literal
  * key the page asks for exists, and every parameter the kernel can tune
- * (dodaios/rsi/params/catalog.py) has a plain title and sentence — so a
- * parameter added there without its words fails here, not in front of a person.
+ * (dodaios/rsi/params/catalog.py) has a plain title and sentence, and every value of
+ * Folio's own rules (dodaios/folio/policy.py) a title — so a parameter added there
+ * without its words fails here, not in front of a person.
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -101,6 +102,19 @@ describe("self-improvement strings", () => {
     }
   });
 
+  it("every value of Folio's rules has a title, and every name in its orders a word", () => {
+    const policy = readFileSync(join(REPO, "dodaios", "folio", "policy.py"), "utf-8");
+    const names = [...policy.matchAll(/Setting\(\s*"([\w.]+)"/g)].map((m) => m[1]);
+    expect(names).toContain("cell.mastered_span");
+    expect(names.length).toBeGreaterThanOrEqual(15);
+    for (const name of names) expect(source.get(`self_improvement.folio.setting.${paramKey(name)}`), name).toBeTruthy();
+    const orders = [...policy.matchAll(/Setting\(\s*"[\w.]+",\s*\(([^)]*)\)/g)].flatMap((m) =>
+      [...m[1].matchAll(/"(\w+)"/g)].map((item) => item[1]),
+    );
+    expect(orders).toEqual(expect.arrayContaining(["fewest", "uncertain", "issue", "scout", "signal", "idea"]));
+    for (const item of orders) expect(source.get(`self_improvement.folio.item.${item}`), item).toBeTruthy();
+  });
+
   it("every area of coding work a policy can be for has a word", () => {
     const domains = readFileSync(join(REPO, "dodaios", "rsi", "domains.py"), "utf-8");
     const tuple = /DOMAINS: Final\[tuple\[str, \.\.\.\]\] = \(([^)]*)\)/.exec(domains);
@@ -133,7 +147,9 @@ describe("self-improvement strings", () => {
       "self_improvement.state_word.": ["proposed", "trial", "live", "reverted", "blocked"],
       "self_improvement.outcome.": ["admitted", "declined", "waiting", "kept", "taken_back"],
       "self_improvement.resting.": ["restale", "dormant"],
-      "self_improvement.author.": ["tuner", "owner", "memory-learner", "rsi-selector"],
+      "self_improvement.author.": ["tuner", "owner", "memory-learner", "rsi-selector", "folio-learner"],
+      // Folio's own rules (views/selfImprovement/folioRules.ts): where a replay's range lies.
+      "self_improvement.folio.range_": ["better", "worse", "unclear"],
       // How coding agents are steered (dodaios/rsi/overview.py, `_policy`).
       "self_improvement.policy.claim_": ["pass", "cost", "p"],
       "self_improvement.stack.": ["kinds", "note_title", "note_gone", "not_measured"],

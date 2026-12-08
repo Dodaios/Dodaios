@@ -2,7 +2,8 @@
 
 Endpoints (all under ``/api/self-improvement``)::
 
-    GET  ""                      What was measured, what is in effect, what the nights did
+    GET  ""                      What was measured, what is in effect, what the nights did,
+                                 and Folio's own rules (``folio_policy``)
     POST /pause                  ``{"paused": true}`` is the person's stop; ``false`` lifts it
     POST /changes/{id}/undo      Take one learned change back (the exact earlier value)
     POST /locks                  ``{"surface", "target"}``: what is locked, the assistant leaves
@@ -56,10 +57,32 @@ def _service(request: Request) -> NightService:
     return service
 
 
+def _folio_rules(request: Request, service: NightService) -> dict[str, Any] | None:
+    """Folio's own rules: the learned values against the fixed rule, in counts
+    (:func:`dodaios.folio.policy.overview`); ``None`` while Folio is not running."""
+    from dodaios.folio import current as current_folio
+    from dodaios.folio import policy
+
+    folio = getattr(request.app.state, "folio", None) or current_folio()
+    if folio is None:
+        return None
+    try:
+        return policy.overview(folio.store, service.night.registry)
+    except Exception:  # noqa: BLE001  # broad-except: one section unreadable must not cost the page
+        log.warning("self-improvement: Folio's rules could not be read", exc_info=True)
+        return None
+
+
+def _overview(request: Request, service: NightService) -> dict[str, Any]:
+    found = overview.build(service.night, chat_db=service.chat_db)
+    found["folio_policy"] = _folio_rules(request, service)
+    return found
+
+
 @router.get("")
 async def get_overview(request: Request) -> dict[str, Any]:
     service = _service(request)
-    return await asyncio.to_thread(overview.build, service.night, chat_db=service.chat_db)
+    return await asyncio.to_thread(_overview, request, service)
 
 
 @router.post("/pause")
@@ -82,7 +105,8 @@ async def undo(change_id: str, request: Request) -> dict[str, Any]:
 
 @router.post("/locks", openapi_extra=_NOT_AN_APP_ACTION)
 async def lock(body: LockBody, request: Request) -> dict[str, Any]:
-    """Lock a setting or a coding policy: the assistant stops changing it."""
+    """Lock a setting, a coding policy or a value of Folio's rules: the assistant stops
+    changing it."""
     service = _service(request)
     registry = service.night.registry
     try:

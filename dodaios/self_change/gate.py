@@ -261,10 +261,25 @@ def param_valid(draft: Draft, gate: Gate) -> CheckResult:
     return CheckResult("parameter", PASS, "a declared parameter within its limits")
 
 
+def folio_policy_valid(draft: Draft, gate: Gate) -> CheckResult:
+    """A value of Folio's rules names a setting the decision log can measure and keeps
+    within its limits (``dodaios/folio/policy.py``, a kernel path)."""
+    from dodaios.folio import policy
+
+    try:
+        policy.check(draft.target, draft.after)
+    except policy.PolicyError as exc:  # reported as the check's failure, which blocks it
+        return CheckResult("folio_policy", FAIL, f"not a valid value: {exc}"[:200])
+    if draft.after is None:
+        return CheckResult("folio_policy", PASS, "the learned value is removed")
+    return CheckResult("folio_policy", PASS, "a setting of Folio's rules within its limits")
+
+
 #: Surfaces whose changes are let in by measurement, never by passing these
 #: checks alone. Passing them only proves a candidate is well formed; whether it
-#: is better is for the benchmark to say (docs/self-improvement.md).
-MEASURED_SURFACES: Final[frozenset[Surface]] = frozenset({Surface.PARAMETER})
+#: is better is for the benchmark to say (docs/self-improvement.md), and for a value
+#: of Folio's rules, for the replay of its decision log (dodaios/folio/policy.py).
+MEASURED_SURFACES: Final[frozenset[Surface]] = frozenset({Surface.PARAMETER, Surface.FOLIO_POLICY})
 
 DEFAULT_CHECKS: Final[dict[Surface, tuple[Check, ...]]] = {
     Surface.SKILL: (hygiene, skill_valid),
@@ -274,6 +289,7 @@ DEFAULT_CHECKS: Final[dict[Surface, tuple[Check, ...]]] = {
     Surface.CODE: (hygiene, code_tests),
     Surface.CODING_POLICY: (hygiene, policy_valid),
     Surface.PARAMETER: (hygiene, param_valid),
+    Surface.FOLIO_POLICY: (hygiene, folio_policy_valid),
 }
 
 

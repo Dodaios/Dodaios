@@ -93,6 +93,7 @@
       "surface_routine": "例行任务",
       "surface_agent": "智能体",
       "surface_coding_policy": "编码策略",
+      "surface_folio_policy": "Folio 的规则",
       "surface_parameter": "数值",
       "surface_lesson": "笔记",
       "change_keep": "保留",

@@ -98,7 +98,7 @@
       "values": "{before} → {after}",
       "since": "since {when}",
       "held": "held again on {n} tasks",
-      "kinds": "Three kinds of change: values it tuned and proved on tasks, how it steers coding agents, proved on half of your requests, and notes it wrote for itself, which are in effect but not measured yet.",
+      "kinds": "Four kinds of change: values it tuned and proved on tasks, how it steers coding agents, proved on half of your requests, the rules Folio picks its work by, proved on Folio's own decisions drawn by lot, and notes it wrote for itself, which are in effect but not measured yet.",
       "note_title": "A note it wrote for itself",
       "note_gone": "This note is gone from the memory.",
       "not_measured": "not measured yet"
@@ -154,7 +154,8 @@
       "owner": "You",
       "memory-learner": "The assistant, after a tool failed and a later call worked",
       "rsi-selector": "The steering learner, which tries one change at a time on half of your coding requests",
-      "lines": "The line learner, which tries your messages without one of their standing lines on practice tasks"
+      "lines": "The line learner, which tries your messages without one of their standing lines on practice tasks",
+      "folio-learner": "Folio's rule learner, which changes one value a round from Folio's own decision log"
     },
     "nights": {
       "title": "The last rounds",
@@ -351,6 +352,59 @@
         "v0": "as shipped",
         "v1": "shorter look-up",
         "v2": "no look-up"
+      }
+    },
+    "folio": {
+      "title": "Folio's own rules",
+      "intro": "Folio picks its next work by a few fixed numbers. A learner may change one of them a round, from Folio's own decision log. A change is let in only when, replayed on decisions drawn by lot that the learner never saw, it starts work that merges as built more often than the fixed rule, and never starts more work the fixed rule counts as mastered. It cannot change what it is measured with.",
+      "about": "One of the rules Folio picks its next work by. It was learned from Folio's decision log and is kept only while it does better than the fixed rule on decisions drawn by lot.",
+      "measure_title": "The rules in effect against the fixed rule",
+      "fixed_in_effect": "Folio runs on the fixed rule: no learned value is in effect.",
+      "counts": "merged as built in {learned} of {n} decisions drawn by lot, the fixed rule in {fixed} of {n}",
+      "too_few": "too few decisions drawn by lot to tell: {n} of {need}",
+      "range_better": "better than the fixed rule",
+      "range_worse": "worse than the fixed rule",
+      "range_unclear": "not certain yet",
+      "guard": "Would have started mastered work {learned} times in {of} decisions, the fixed rule {fixed} times: turned down whatever it scores.",
+      "waiting": "proposed {when}, waits for decisions drawn by lot to tell; not applied until then",
+      "claim": "let in only if it starts work that merges as built more often than the fixed rule",
+      "held": "held again on {n} decisions",
+      "trial": "On trial: compared with the fixed rule on every new decision. It is taken back by itself when it falls behind.",
+      "measured_on": "Replayed on {n} decisions drawn by lot that the learner never saw, {when}.",
+      "calibration_title": "How well goals were predicted",
+      "calibration_before": "within {band} of the result in {hit} of {of} goals before anything was learned",
+      "calibration_after": "{hit} of {of} since",
+      "calibration_none": "No goal has a result yet",
+      "calibration_note": "Shown only; it decides nothing.",
+      "log_title": "Folio's decision log",
+      "log": "{decisions} decisions, {lot} of them drawn by lot",
+      "round_last": "the learner last looked {when}",
+      "round_none": "the learner has not looked yet",
+      "then": ", then ",
+      "setting": {
+        "choice_order": "Which preference decides first",
+        "choice_sources": "Whose proposals start first among equal work",
+        "cell_mastered_span": "Last runs a kind of work is judged mastered over",
+        "cell_mastered_clean": "Of those, runs that must have merged as built",
+        "cell_progress_span": "Newest runs learning progress compares",
+        "rest_after": "Unwanted proposals in a row that rest a source",
+        "rest_days": "Days a rested source starts nothing by itself",
+        "goal_source_look": "Last proposals of a source a goal looks at",
+        "goal_source_open_at": "Unwanted ones among them that open a goal",
+        "goal_source_target": "Unwanted proposals that goal allows at most",
+        "goal_source_span": "Next proposals that goal is counted over",
+        "goal_nudges_look": "Last runs follow-up orders are counted over",
+        "goal_nudges_open_above": "Median of follow-up orders above which a goal opens",
+        "goal_nudges_target": "Median of follow-up orders that goal asks for at most",
+        "goal_nudges_span": "Next runs that goal is counted over"
+      },
+      "item": {
+        "fewest": "fewest settled runs",
+        "uncertain": "least certain",
+        "issue": "open issues",
+        "scout": "found in the code",
+        "signal": "team talk",
+        "idea": "ideas"
       }
     }
   }

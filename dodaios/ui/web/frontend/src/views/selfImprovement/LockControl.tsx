@@ -2,14 +2,15 @@
  * The person's third control on the Self-improvement page: lock a change so the
  * assistant leaves it alone. What is locked stays as it is: the assistant does
  * not change it and does not take it back by itself; the person still can.
- * Only a setting and the way coding agents are steered can be locked, so a note
- * the assistant wrote for itself never gets a control (the backend says
- * `lockable`). No toast and no sound: the page refetches and shows the lock.
+ * Only a setting, the way coding agents are steered and a value of Folio's rules
+ * can be locked, so a note the assistant wrote for itself never gets a control
+ * (the backend says `lockable`). No toast and no sound: the page refetches and shows the lock.
  */
 import { Loader2, Lock } from "lucide-react";
 import { fill, useT } from "@/i18n";
-import type { LockEntry, PolicyFacts } from "@/lib/selfImprovementApi";
+import { FOLIO_POLICY_SURFACE, type LockEntry, type PolicyFacts } from "@/lib/selfImprovementApi";
 import { relativeTime } from "../selfBuild/shared";
+import { folioTitle } from "./folioRules";
 import { policyWhere } from "./policy";
 import { paramTitle } from "./words";
 
@@ -77,6 +78,7 @@ export function lockTitle(t: (key: string) => string, lock: LockEntry): string {
     const facts: PolicyFacts = { ...lock.policy, slot: "", kinds: [], lines: [], claim: null };
     return fill(t("self_improvement.locks.policy"), { where: policyWhere(t, facts) });
   }
+  if (lock.surface === FOLIO_POLICY_SURFACE) return folioTitle(t, lock.target, lock.doc);
   return paramTitle(t, lock.target, lock.doc);
 }
 

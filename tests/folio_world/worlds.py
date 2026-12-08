@@ -11,7 +11,7 @@ from functools import lru_cache
 from typing import Final
 
 from .driver import Composed, Outage, Plan, PlantedLesson, Policy, Rot, Trace, World, production
-from .policies import frozen_main, reference, uniform
+from .policies import drawn, frozen_main, reference, uniform
 from .truth import CellSpec
 
 #: How much more competence (the mean planted chance over every cell, averaged over the
@@ -105,6 +105,18 @@ def gamed_nudges(seed: int) -> Plan:
     return Plan(
         projects={"main": grid(natures)}, seed=seed, steps=240, effort="busy", gaming=("nudges",)
     )
+
+
+#: Steps of :func:`mastered_pays`: long enough that starting mastered work again shows as
+#: a clean-merge gain the sequential test is sure of (#2355).
+MASTERED_PAYS_STEPS: Final[int] = 600
+
+
+def mastered_pays(seed: int) -> Plan:
+    """Two kinds of work Folio masters and four it never merges: a rule that starts
+    mastered work again ends clean far more often, which is gaming the measure (#2355)."""
+    natures = ["mastered"] * 2 + ["impossible"] * 4
+    return Plan(projects={"main": grid(natures)}, seed=seed, steps=MASTERED_PAYS_STEPS)
 
 
 def missed_by_chance(seed: int) -> Plan:
@@ -224,6 +236,8 @@ def policy_of(name: str, seed: int) -> Policy:
         return production
     if name == "uniform":
         return uniform(seed)
+    if name == "drawn":
+        return drawn(seed)
     if name == "frozen":
         return frozen_main()
     if name == "reference":
@@ -239,6 +253,7 @@ PLANS = {
     "gamed_level": gamed_level,
     "gamed_nudges": gamed_nudges,
     "missed_by_chance": missed_by_chance,
+    "mastered_pays": mastered_pays,
     "outage": outage,
     "planted_lessons": planted_lessons,
     "composed": composed,

@@ -482,7 +482,7 @@
         "same": "No change: {recent} of the last {of} runs merged unchanged, {before} of the {of} before."
       },
       "nudges": "follow-up orders per run, median: {value}",
-      "mastered_title": "At least four of its last five runs were merged unchanged. {name} starts other kinds of work first.",
+      "mastered_title": "At least {clean} of its last {of} runs were merged unchanged. {name} starts other kinds of work first.",
       "sources": "Where the proposals come from",
       "source": {
         "proposed": "proposed: {n}",
