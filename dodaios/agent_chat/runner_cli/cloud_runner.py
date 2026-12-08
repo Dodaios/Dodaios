@@ -347,6 +347,7 @@ async def _run_claude_cloud_turn(
     resume: str | None,
     cloud_env: str,
     cloud_repo: str = "",
+    spend: dict[str, Any] | None = None,
 ) -> tuple[str, str | None, str | None]:
     prefix = _rc.claude_argv_prefix()
     work = _safe_cwd(cwd)
@@ -407,11 +408,22 @@ async def _run_claude_cloud_turn(
             new_session=not resume,
         )
         if outcome.streamed:
+            _note_spend(spend, outcome)
             return outcome.status, outcome.error, final_sid or None
 
     lines = _format_claude_cloud_reply(resume, final_sid, final_url, cloud_repo)
     await _emit_text(handle, "\n".join(lines))
     return "done", None, final_sid or None
+
+
+def _note_spend(spend: dict[str, Any] | None, outcome: Any) -> None:
+    """Hand the turn's tokens and cost to the caller, as the cloud's ``result`` told them.
+
+    The thread's turn footer and plan meter read them like a local turn's.
+    """
+    if spend is not None:
+        spend["usage"] = dict(outcome.usage)
+        spend["cost_usd"] = outcome.cost_usd
 
 
 def _format_claude_cloud_reply(
@@ -536,6 +548,10 @@ async def _poll_codex_task(
             return "cancelled", last_output, True
         raw_out = _strip_ansi(stdout).strip()
         raw_err = _strip_ansi(stderr).strip()
+        if raw_out and raw_out != last_output:
+            # The task reports something new: it still works, so the limit
+            # counts from here (a long cloud task keeps the turn open).
+            deadline = asyncio.get_running_loop().time() + _POLL_LIMIT_S
         last_output = raw_out or raw_err
         if raw_out:
             state = _classify_codex_status(raw_out)
@@ -905,8 +921,13 @@ async def run_async_cloud_turn(
     cloud_env: str,
     cloud_repo: str = "",
     cloud_branch: str = "",
+    spend: dict[str, Any] | None = None,
 ) -> tuple[str, str | None, str | None]:
-    """Execute one turn against an async provider cloud CLI."""
+    """Execute one turn against an async provider cloud CLI.
+
+    ``spend``, when given, receives the turn's ``usage`` and ``cost_usd`` as the
+    provider reported them (only Claude Cloud's stream reports them today).
+    """
     if cloud_repo and not resume:
         # A thread set up before the repository was renamed still names the old
         # one; GitHub answers under both, but the cloud should see today's name.
@@ -924,6 +945,7 @@ async def run_async_cloud_turn(
                 resume=resume,
                 cloud_env=cloud_env,
                 cloud_repo=cloud_repo,
+                spend=spend,
             )
         if runner == "codex-cli":
             return await _run_codex_cloud_turn(
