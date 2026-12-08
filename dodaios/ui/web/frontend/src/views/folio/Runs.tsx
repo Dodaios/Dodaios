@@ -115,7 +115,8 @@ export function openRunThread(run: Pick<FolioRun, "thread" | "pr">): void {
   if (url && hasEmbeddedDesktopBridge()) void openLinkInIdeBrowser(url);
 }
 
-function ThreadLink({ run }: { run: FolioRun }) {
+/** The link to a run's coding thread, in a detail: nothing when the run has no thread yet. */
+export function ThreadLink({ run }: { run: Pick<FolioRun, "thread" | "pr"> }) {
   const t = useT();
   if (!run.thread) return null;
   return (
