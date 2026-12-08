@@ -2328,8 +2328,8 @@ class DictationConfig(BaseModel):
 
     #: Too short and the app has not read the clipboard yet.
     paste_delay_after_ms: int = Field(default=120, ge=0, le=2000)
-
     restore_clipboard: bool = True
+    sound: bool = True  # A cue at recording start and stop; ``[ui].sound_effects`` mutes it too.
 
     #: Remove fillers with the deterministic rules in ``dodaios.dictation.cleanup``; no model call.
     remove_fillers: bool = True

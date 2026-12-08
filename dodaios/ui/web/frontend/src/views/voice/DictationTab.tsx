@@ -26,6 +26,8 @@ export function DictationTab() {
   const {
     status,
     settings,
+    soundMaster,
+    saveSettings,
     entries,
     loading,
     error,
@@ -97,6 +99,13 @@ export function DictationTab() {
           loading={loading}
           busy={toggling}
           onToggle={() => void toggle()}
+          sound={settings ? settings.sound !== false : undefined}
+          soundMuted={!soundMaster}
+          onSoundChange={(sound) =>
+            void saveSettings({ sound }).catch(() =>
+              pushToast("error", t("voiceui.dictation.action_failed")),
+            )
+          }
         />
       )}
 
