@@ -24,6 +24,7 @@ from dodaios.core.voice_tool_context import voice_tool_scope
 from dodaios.core.work_board import BOARD_SOURCES, board_section
 from dodaios.live.brief_retry import current_voice_request
 from dodaios.live.coordination import NAMED_TOOLS
+from dodaios.live.launch_order import withdraws_launch, workspace_order
 from dodaios.live.state import LiveLedger
 from dodaios.live.tasks import BackgroundTask, TaskBoard
 from dodaios.safety.tool_executor import VOICE_CONFIRM_SENTINEL
@@ -944,7 +945,14 @@ class LiveTools:
         ):
             from dodaios.agentic_ide.dispatch_intent import is_coding_agent_inspection
 
-            if is_coding_agent_inspection(self.user_text):
+            user_order = workspace_order.get()[0] or self.user_text
+            if (canonical == "workspace-orchestrate" and args.get("action") in {
+                    "create", "open_workspace"} and withdraws_launch(self.user_text)):
+                return {
+                    "success": False, "executed": False, "status": "cancelled",
+                    "error": "The user withdrew the launch. Do not start it.",
+                }
+            if is_coding_agent_inspection(user_order):
                 return {
                     "success": False,
                     "executed": False,
@@ -1108,6 +1116,17 @@ class LiveTools:
             and call[1].get("action") in {"find", "observe"}
         )
 
+    def workspace_creation(self, name: str, args: dict) -> str:
+        tool, arguments = self._effect_of(name, args)
+        if tool != "workspace-orchestrate" or arguments.get("action") not in {
+            "create", "open_workspace",
+        }:
+            return ""
+        # A replanned call often invents a fresh request_id for the same
+        # assignment. Different requested agents or briefs keep separate keys.
+        return json.dumps({key: value for key, value in arguments.items() if key != "request_id"},
+                          sort_keys=True, ensure_ascii=False)
+
     def approval_effect_key(self, name: str, args: dict) -> str | None:
         """The pending effect's identity; the confirmation itself is never replayed."""
         call = self._replay_call(name, args)
@@ -1137,18 +1156,19 @@ class LiveTools:
         return "confirm" in verdicts and "veto" not in verdicts
 
     def _request(self, trace: UUID) -> SupervisorToolRequest:
+        utterance, segment = workspace_order.get()
         return SupervisorToolRequest(
             trace_id=trace,
             origin="realtime",
-            user_utterance=self.request_text,
+            user_utterance=utterance or self.request_text,
             cancel_token=self.cancel_token,
             config_snapshot={
                 "output_language": self.language,
                 "voice_confirm": True,
                 "live_backend_model": self.backend_model,
                 "live_session_id": self.session_id,
-                "task_revision": self.revision,
-                "workspace_user_utterance": self.user_text,
+                "task_revision": segment or self.revision,
+                "workspace_user_utterance": utterance or self.user_text,
             },
         )
 

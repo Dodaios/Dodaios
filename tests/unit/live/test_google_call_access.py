@@ -1698,6 +1698,32 @@ async def test_a_client_left_behind_by_a_hard_end_is_removed_at_the_next_start(
     assert google_call_standby._noted() == {}
 
 
+async def test_desktop_agent_start_with_status_aside_and_replayed_create(tmp_path):
+    class Bridge(_FakeBridge):
+        declarations = ({"name": "workspace-orchestrate"},)
+
+    bridge = Bridge()
+    tools = GoogleVoiceTools(config("subscription"), "call", "en", bridge)
+    tools.admitted = True
+    note = tmp_path / "request.json"
+    tools._request_files = (note,)
+    tool = "workspace-orchestrate"
+    order = "Please start a coding agent to review the calendar."
+    args = {"action": "create", "prompt": "Review the calendar"}
+    lines = [f'[11:00:00] user: "{order}"', '[11:00:01] talker: "Checking."']
+    status = '[11:00:02] user: "Did you start the agent yet?"'
+    note.write_text(_hook_note(tool, _briefing(*lines, status)), encoding="utf-8")
+    first = await tools.invoke(tool, args)
+    assert not first["success"]  # The fake returns no creation or delivery receipt.
+    assert first["message"]
+    assert await tools.invoke(tool, args) == first
+    assert bridge.executed == [(tool, args, order)]
+    note.write_text(_hook_note(tool, _briefing(*lines, '[11:00:02] user: "Cancel that."',
+                    '[11:00:03] talker: "Okay."', status)), encoding="utf-8")
+    await tools.invoke(tool, args)
+    assert bridge.executed[-1][2] == "Did you start the agent yet?"
+
+
 async def test_desktop_call_appshots_reach_only_its_tool_calls():
     from dodaios.appshot import delivery
     from dodaios.core.image_references import get_store, scope_for

@@ -7,6 +7,8 @@ import copy
 import json
 import logging
 import time
+from collections.abc import Coroutine
+from contextlib import nullcontext
 from typing import Any
 from uuid import uuid4
 
@@ -23,6 +25,16 @@ from dodaios.core.turn_language import validate_output_language
 from dodaios.i18n import language_name, t
 from dodaios.live.coordination import spoken_language_rule
 from dodaios.live.identity import _identity, recall_memory
+from dodaios.live.launch_order import (
+    LaunchOrder,
+    is_additive_request,
+    is_status_aside,
+    replaces_launch,
+    requests_launch,
+    spoken_agent_status,
+    withdraws_launch,
+    workspace_order,
+)
 from dodaios.live.recovery import REASONING_HISTORY_TOKENS, seed_messages
 from dodaios.live.session import LiveVoiceSession
 from dodaios.live.state import TranscriptFragment
@@ -86,6 +98,11 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         self._queued_requests: dict[str, tuple[int, str]] = {}
         self._steering_receipts: dict[str, tuple[int, dict]] = {}
         self._unfinished_groups: list[list[dict]] = []
+        self._launches: dict[str, LaunchOrder] = {}
+        self._user_segment = ""
+        self._handled_launch_segments: set[str] = set()
+        self._withdrawn_segment: str | None = None
+        self._cancelled_segment: str | None = None
         self._seen_delegations: set[str] = set()
         self._local_delegations: set[str] = set()
         self._backend_groups: list[list[dict]] = []
@@ -175,6 +192,9 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
 
     async def handle_control(self, message: dict) -> None:
         if message.get("type") == "cancel_work":
+            self._handled_launch_segments.update(self._launches)
+            self._launches.clear()
+            self._cancelled_segment = self._user_segment
             await super().handle_control(message)
             tasks = tuple(self._jobs)
             for task in tasks:
@@ -234,62 +254,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             await self._caption(event, caption_epoch=caption_epoch)
             return
         if kind == "session.delegation.created":
-            delegation = event.get("delegation") or {}
-            identifier = str(delegation.get("id") or event.get("delegation_id") or "")
-            if not identifier or identifier in self._seen_delegations or self._closing:
-                return
-            if len(self._seen_delegations) >= _MAX_DELEGATIONS:
-                await self._failure("session_capacity", terminal=True)
-                return
-            self._seen_delegations.add(identifier)
-            assert self._tools is not None
-            if not event.get("application_event"):
-                if self._report_state == "sent":
-                    self._fail_subscription_report(self._subscription_report_id)
-                # Native Live owns request boundaries. ASR fragments and final
-                # spelling corrections are captions, not additional instructions.
-                self._tools.revision += 1
-                self._tools.accept_new_input()
-                self._resume_needs_input = False
-                self._reconnect_attempts = 0
-            revision = self._tools.revision
-            prompt = self._delegation_prompt(event)
-            if not event.get("application_event"):
-                # Admit before yielding. Intermediate requests remain context
-                # even when a later correction takes ownership of the reply.
-                self._queued_requests[identifier] = (revision, prompt)
-                if self._reasoning_task is not None:
-                    self._reasoning_task.cancel()
-            following_up = not event.get("application_event") and self._delegation_lock.locked()
-            task = asyncio.create_task(
-                self._run_client_delegation(
-                    identifier,
-                    prompt,
-                    revision=revision,
-                    application_event=bool(event.get("application_event")),
-                    continuation=bool(event.get("continuation")),
-                ),
-                name="live-subscription-delegation",
-            )
-            self._jobs.add(task)
-            if event.get("application_event") and identifier == self._subscription_report_id:
-                self._subscription_report_task = task
-            task.add_done_callback(self._job_finished)
-            await self._note_thinking()
-            if following_up:
-                try:
-                    await self._connection.send({
-                        "type": "session.thinking.append",
-                        "delegation_id": (
-                            None if identifier in self._local_delegations else identifier
-                        ),
-                        "content": "The application accepted the follow-up. Reasoning will use "
-                        "it now, or after the current tool returns its receipt. "
-                        "This is acceptance, not task completion.",
-                    })
-                except Exception:
-                    # Admission already succeeded; a failed status must not erase it.
-                    log.warning("Live follow-up status could not be delivered", exc_info=True)
+            await self._admit_delegation(event)
             return
         if kind == "error" and event.get("fatal"):
             await self._failure(
@@ -318,13 +283,205 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             return
         await super()._event(event, caption_epoch=caption_epoch)
 
+    async def _admit_delegation(self, event: dict) -> None:
+        delegation = event.get("delegation") or {}
+        identifier = str(delegation.get("id") or event.get("delegation_id") or "")
+        if not identifier or identifier in self._seen_delegations or self._closing:
+            return
+        if len(self._seen_delegations) >= _MAX_DELEGATIONS:
+            await self._failure("session_capacity", terminal=True)
+            return
+        self._seen_delegations.add(identifier)
+        assert self._tools is not None
+        application = bool(event.get("application_event"))
+        if application:
+            work = self._run_client_delegation(
+                identifier, self._delegation_prompt(event), revision=self._tools.revision,
+                application_event=True, continuation=bool(event.get("continuation")),
+                report_evidence=self._launch_report_evidence(event),
+            )
+        else:
+            work = self._admit_user_request(identifier, event)
+            if work is None:
+                return
+        following_up = not application and self._delegation_lock.locked()
+        task = asyncio.create_task(work, name="live-subscription-delegation")
+        self._jobs.add(task)
+        if application and identifier == self._subscription_report_id:
+            self._subscription_report_task = task
+        task.add_done_callback(self._job_finished)
+        await self._note_thinking()
+        if following_up:
+            try:
+                await self._connection.send({
+                    "type": "session.thinking.append",
+                    "delegation_id": None if identifier in self._local_delegations else identifier,
+                    "content": "The application accepted the follow-up. This is acceptance, "
+                    "not task completion. Earlier work reports its own result.",
+                })
+            except Exception:
+                log.warning("Live follow-up status could not be delivered", exc_info=True)
+
+    def _launch_report_evidence(self, event: dict) -> LaunchOrder | None:
+        task = self._task_report_told
+        if not event.get("continuation") or task is None or self._tools is None:
+            return None
+        creation = self._tools.workspace_creation(task.tool, task.arguments)
+        if not creation:
+            return None
+        # This is the task the report queue actually took off its board.
+        # A nearby create in the same conversation cannot prove its outcome.
+        receipt = task.result or {"success": False, "status": "uncertain"}
+        return LaunchOrder("", "", receipt=receipt, creates={creation: receipt})
+
+    def _admit_user_request(self, identifier: str, event: dict) -> Coroutine[Any, Any, None] | None:
+        assert self._tools is not None
+        segment = event.get("retained_segment") or self._user_segment
+        if self._cancelled_segment == segment or segment in self._handled_launch_segments:
+            return None
+        caption = self._tools.user_text
+        # The native delegation can beat final ASR. Bind its original user
+        # segment before a later final can treat the same order as unclaimed.
+        launch = self._order_for_segment(segment, caption)
+        other_work = any(not order.finished and order is not launch
+                         for order in self._launches.values())
+        aside = not launch and other_work and is_status_aside(caption)
+        parallel = other_work and segment != self._withdrawn_segment
+        if launch or other_work or segment == self._withdrawn_segment:
+            self._handled_launch_segments.add(segment)
+        if self._report_state == "sent":
+            self._fail_subscription_report(self._subscription_report_id)
+        self._tools.accept_new_input()
+        self._resume_needs_input = False
+        self._reconnect_attempts = 0
+        if aside:
+            return self._answer_agent_status(identifier, segment, caption, self._tools.revision)
+        if launch:
+            launch.owner = identifier
+        prompt = launch.text if event.get("retained_segment") and launch else (
+            self._delegation_prompt(event)
+        )
+        if not parallel:
+            self._tools.revision += 1
+            self._queued_requests[identifier] = (self._tools.revision, prompt)
+            if self._reasoning_task is not None:
+                self._reasoning_task.cancel()
+        scope = (caption, segment) if parallel else None
+        return self._run_client_delegation(
+            identifier, prompt, revision=self._tools.revision, launch=launch, side_order=scope,
+        )
+
+    def _order_for_segment(self, segment: str, caption: str) -> LaunchOrder | None:
+        if segment not in self._launches and requests_launch(caption):
+            self._capture_launch(segment, caption)
+        return self._launches.get(segment)
+
+    async def _answer_agent_status(
+        self, identifier: str, segment: str, caption: str, revision: int,
+    ) -> None:
+        assert self._tools is not None
+        token = workspace_order.set((caption, segment))
+        try:
+            # One fresh board read. A concurrent launch has its own receipt,
+            # so only names and states in this read can be announced here.
+            receipt = await self._tools.execute("status:" + identifier, "task_status", {}, revision)
+            if self._closing or revision != self._tools.revision:
+                return
+            text = spoken_agent_status(receipt, self._language)
+            self._remember([{"role": "assistant", "content": [
+                {"type": "output_text", "text": text},
+            ]}])
+            await self._send_delegation_reply(identifier, text)
+        finally:
+            workspace_order.reset(token)
+            current = asyncio.current_task()
+            self._thinking = any(task is not current and not task.done() for task in self._jobs)
+            self._notify_pause()
+
     def _delegation_prompt(self, event: dict) -> str:
         assert self._tools is not None
         caption = self._tools.user_text
-        if not event.get("application_event") and is_coding_agent_inspection(caption):
+        if (not event.get("application_event")
+                and (is_coding_agent_inspection(caption) or withdraws_launch(caption))):
             # The speaking model can rephrase a lookup as a new assignment.
             return caption
         return str(event.get("prompt") or getattr(self._tools, "request_text", caption))
+
+    async def _recover_undelegated_launch(self, current_user_segment: str) -> None:
+        """The speaker acknowledged an order or moved on without delegating it."""
+        if self._closing or self._resume_needs_input:
+            return
+        for launch in tuple(self._launches.values()):
+            if launch.owner or launch.finished:
+                continue
+            if current_user_segment == launch.segment and not launch.replan:
+                continue
+            identifier = str(uuid4())
+            self._local_delegations.add(identifier)
+            await self._event({
+                "type": "session.delegation.created", "delegation": {"id": identifier},
+                "retained_segment": launch.segment,
+            })
+
+    def _note_launch_caption(self, segment: str, text: str) -> None:
+        # A duplicate final or a spelling correction cannot create a new order.
+        launch = self._launches.get(segment)
+        requested = requests_launch(text)
+        if launch and requested and not launch.needs_new_plan(text):
+            if not launch.creating:
+                launch.text = text
+            return
+        if self._launches and (launch or withdraws_launch(text) or (
+            not (is_status_aside(text) or is_additive_request(text))
+            and (is_coding_agent_inspection(text) or replaces_launch(text))
+        )):
+            self._withdrawn_segment = segment
+            for order in self._launches.values():
+                order.finished = True
+            if launch:
+                self._launches.pop(segment)
+                self._handled_launch_segments.discard(segment)
+            assert self._tools is not None
+            self._tools.revision += 1
+            if self._reasoning_task is not None:
+                self._reasoning_task.cancel()
+        if requested:
+            self._capture_launch(segment, text)
+            if launch and segment in self._launches:
+                self._launches[segment].replan = True
+
+    def _capture_launch(self, segment: str, text: str) -> None:
+        if self._tools is None or segment in self._handled_launch_segments or not segment:
+            return
+        if any(tool.name == "workspace-orchestrate" for tool in self._tools.catalog()):
+            # A settled order is history. Native redeliveries of its segment
+            # are still rejected by the admission set.
+            self._launches = {key: order for key, order in self._launches.items()
+                              if not order.finished}
+            self._launches[segment] = LaunchOrder(segment, text)
+
+    def _note_caption_segment(self, role: str, segment: str, text: str, final: bool) -> None:
+        if role == "assistant":
+            # Remember filler already in progress before a report is submitted.
+            self._assistant_caption_segments[segment] = None
+            if len(self._assistant_caption_segments) > 256:
+                self._assistant_caption_segments.pop(next(iter(self._assistant_caption_segments)))
+            return
+        if segment in self._user_caption_segments and self._user_segment != segment:
+            # A late final of older speech still belongs in the transcript. It
+            # must not take authority away from the person's newer utterance.
+            return
+        self._user_segment = segment
+        if final and text.strip() and not self._closing:
+            self._note_launch_caption(segment, text)
+        if segment in self._user_caption_segments:
+            return
+        self._user_caption_segments[segment] = None
+        if len(self._user_caption_segments) > 256:
+            self._user_caption_segments.pop(next(iter(self._user_caption_segments)))
+        if self._report_state == "sent":
+            # A fresh utterance can produce smalltalk without delegation.
+            self._fail_subscription_report(self._subscription_report_id)
 
     async def _caption(self, event: dict, *, caption_epoch: int | None = None) -> None:
         assert self._ledger is not None and self._tools is not None
@@ -334,22 +491,8 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         )
         if not segment:
             return
-        if role == "assistant":
-            # Record before the first await: persistence can yield while the
-            # report is submitted. A filler segment already in progress is
-            # never evidence that the newly submitted report was spoken.
-            self._assistant_caption_segments[segment] = None
-            if len(self._assistant_caption_segments) > 256:
-                self._assistant_caption_segments.pop(next(iter(self._assistant_caption_segments)))
-        if role == "user" and segment not in self._user_caption_segments:
-            self._user_caption_segments[segment] = None
-            if len(self._user_caption_segments) > 256:
-                self._user_caption_segments.pop(next(iter(self._user_caption_segments)))
-            if self._report_state == "sent":
-                # A fresh utterance can produce smalltalk without delegation.
-                # Its later reply must not acknowledge an unspoken report.
-                self._fail_subscription_report(self._subscription_report_id)
         text = str(event.get("transcript") or "")
+        self._note_caption_segment(role, segment, text, bool(event.get("is_final")))
         start = self._timeline_offset + int(event.get("start_ms") or 0)
         end = self._timeline_offset + int(event.get("end_ms") or 0)
         fragment = TranscriptFragment(self.session_id, segment, role, text, start, end)
@@ -402,12 +545,13 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 await self._clear_playback()
             self._transcript.finish(role)
             self._notify_pause()
+            await self._recover_undelegated_launch(segment if role == "user" else "")
 
     async def _note_user_caption(
         self, event: dict, segment: str, caption_id: str, text: str,
     ) -> None:
         assert self._tools is not None
-        if segment != next(reversed(self._user_caption_segments)):
+        if segment != self._user_segment:
             return  # A late revision still belongs in the transcript.
         self._tools.note_user_caption(text, caption_id)
         if not event.get("is_final") or not self._update_user_language(text):
@@ -511,6 +655,8 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             if not self._closing:
                 await self._failure(str(getattr(exc, "code", "subscription_unavailable")))
         finally:
+            if launch := kwargs.get("launch"):
+                launch.finished = not (launch.receipt or {}).get("pending")
             if kwargs.get("application_event") and not self._subscription_report_submitted:
                 self._fail_subscription_report(identifier)
             current = asyncio.current_task()
@@ -526,6 +672,9 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         revision: int | None = None,
         application_event: bool = False,
         continuation: bool = False,
+        launch: LaunchOrder | None = None,
+        side_order: tuple[str, str] | None = None,
+        report_evidence: LaunchOrder | None = None,
     ) -> None:
         assert self._tools is not None
         # A plain report is summarized without tools; a background task's
@@ -533,7 +682,9 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         summary_only = application_event and not continuation
         if revision is None:
             revision = self._tools.revision
-        async with self._delegation_lock:
+        # A separate request can finish while the launch is still planning or
+        # in the gateway. Its tool calls carry their own user utterance.
+        async with nullcontext() if side_order else self._delegation_lock:
             assert self._tools is not None and self._ledger is not None
             if (
                 self._stop_if_closing(identifier, prompt, [], application_event)
@@ -573,41 +724,17 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 or revision != self._tools.revision
             ):
                 return
-            requests = [latest]
-            if not application_event and identifier in self._queued_requests:
-                requests = [text for _, text in self._queued_requests.values()]
-                self._queued_requests.clear()
-            request_items = [
-                {"role": "user", "content": [{"type": "input_text", "text": text}]}
-                for text in requests
-            ]
-            if not application_event:
-                # Save accepted input before inference: cancelling an unfinished
-                # round must not erase the original task or intervening requests.
-                self._remember(request_items, unfinished=True)
-            if not application_event:
-                if self._pending_images:
-                    self._image_context = self._pending_images
-                    self._pending_images = []
-                if self._image_context:
-                    items.append({"role": "user", "content": [
-                        {
-                            "type": "input_text",
-                            "text": "[Earlier screen snapshot, not a new capture for the "
-                            "request below. A new appshot request requires take_appshot.]",
-                        },
-                        *self._image_context,
-                    ]})
-            # Put the actual request after retained image context. A previous
-            # appshot's framing must not override a request for a fresh capture.
-            items.extend(request_items)
+            last_request = self._append_request_items(
+                items, identifier, latest, application_event=application_event,
+                independent=bool(side_order),
+            )
             backend = await self._backend_config(latest, application_event=application_event)
             # Search runs through Jarvis's tools; never imply a hosted API tool
             # is authorized by this different Codex subscription credential.
             tools = [tool for tool in backend["tools"] if tool.get("type") == "function"]
             inspection_progress = (
                 identifier
-                if not application_event and is_coding_agent_inspection(requests[-1])
+                if not application_event and is_coding_agent_inspection(last_request)
                 else None
             )
             backend["instructions"] += (
@@ -617,6 +744,16 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 "work already started. Never repeat a completed send or spawn merely "
                 "because reasoning was interrupted. Ask if the target remains ambiguous."
             )
+            if side_order:
+                backend["instructions"] += (
+                    " This independent user request has its own scope. Earlier launches have "
+                    "their own owners; answer only the new request."
+                )
+            if launch:
+                backend["instructions"] += (
+                    " This request owns a coding agent launch. Use workspace-orchestrate "
+                    "create with the user's brief. Report only what its receipt proves."
+                )
             if summary_only:
                 tools = []
                 backend["instructions"] += (
@@ -635,6 +772,8 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             computer_cfg = getattr(self._config, "computer_use", None)
             round_limit = _MAX_ROUNDS
             screenshot_items: list[dict] = []
+            reminded = False
+            evidence = launch or report_evidence or LaunchOrder("", "")
             try:
                 async with asyncio.timeout(_DELEGATION_TIMEOUT_S) as deadline:
                     rounds = 0
@@ -656,6 +795,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                             instructions += " " + spoken_language_rule(self._conversation_language)
                         result = await self._steerable_reasoning_round(
                             identifier, items, instructions, tools, revision,
+                            independent=bool(side_order),
                         )
                         if result is None or revision != self._tools.revision:
                             return
@@ -667,9 +807,20 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                         items.extend(output)
                         history_group = list(output)
                         if not calls:
+                            if launch and launch.receipt is None and not reminded:
+                                # Bound a planning repair. A failed or uncertain effect
+                                # already has a receipt and is never retried here.
+                                reminded = True
+                                items.append({"role": "developer", "content": [{
+                                    "type": "input_text", "text": "No create receipt exists for "
+                                    "this order. Call workspace-orchestrate create with the "
+                                    "user's brief. Never claim a launch without its receipt.",
+                                }]})
+                                continue
                             await self._finish_delegation(
                                 identifier, revision, output, text,
                                 application_event=application_event, remember=not summary_only,
+                                independent=bool(side_order), evidence=evidence,
                             )
                             return
                         if round_limit == _MAX_ROUNDS and any(_is_computer_call(c) for c in calls):
@@ -690,6 +841,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                                 return
                             result, inspection_progress = await self._run_delegated_tool(
                                 call, revision, inspection_progress,
+                                evidence=evidence, side_order=side_order,
                             )
                             images = take_images(result)
                             result_item = {
@@ -728,7 +880,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                             if self._tools.end_requested:
                                 await self.end(reason="tool_hangup")
                                 return
-                        self._remember(history_group, unfinished=True)
+                        self._remember(history_group, unfinished=not side_order)
                         if revision != self._tools.revision:
                             return
                     await self._failure("context_capacity")
@@ -752,6 +904,48 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                     (time.monotonic() - started) * 1000,
                 )
 
+    async def _send_delegation_reply(self, identifier: str, text: str) -> None:
+        await self._connection.send({
+            "type": "session.commentary.append",
+            "delegation_id": None if identifier in self._local_delegations else identifier,
+            "content": text,
+        })
+
+    def _append_request_items(
+        self, items: list[dict], identifier: str, latest: str, *,
+        application_event: bool, independent: bool,
+    ) -> str:
+        """Append this delegation's input and return the last request for intent checks."""
+        requests = [latest]
+        if not application_event and not independent and identifier in self._queued_requests:
+            requests = [text for _, text in self._queued_requests.values()]
+            self._queued_requests.clear()
+        request_items = [
+            {"role": "user", "content": [{"type": "input_text", "text": text}]}
+            for text in requests
+        ]
+        if not application_event:
+            # Save accepted input before inference: cancelling an unfinished
+            # round must not erase the original task or intervening requests.
+            self._remember(request_items, unfinished=not independent)
+        if not application_event and not independent:
+            if self._pending_images:
+                self._image_context = self._pending_images
+                self._pending_images = []
+            if self._image_context:
+                items.append({"role": "user", "content": [
+                    {
+                        "type": "input_text",
+                        "text": "[Earlier screen snapshot, not a new capture for the "
+                        "request below. A new appshot request requires take_appshot.]",
+                    },
+                    *self._image_context,
+                ]})
+        # Put the actual request after retained image context. A previous
+        # appshot's framing must not override a request for a fresh capture.
+        items.extend(request_items)
+        return requests[-1]
+
     async def _backend_config(self, query: str, *, application_event: bool) -> dict:
         assert self._tools is not None
         from dodaios.live.config import build_backend_config
@@ -770,11 +964,17 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
 
     async def _finish_delegation(
         self, identifier: str, revision: int, output: list[dict], text: str, *,
-        application_event: bool, remember: bool,
+        application_event: bool, remember: bool, independent: bool, evidence: LaunchOrder,
     ) -> None:
         assert self._tools is not None
         language = self._conversation_language
-        if validate_output_language(text, resolved_language=language).should_block:
+        receipt_reply = evidence.required_reply(self._language)
+        if receipt_reply is not None:
+            # A local receipt supplies the wording. A language repair must never
+            # turn an unconfirmed launch back into an assertion that it started.
+            text = receipt_reply
+            output = [{"role": "assistant", "content": [{"type": "output_text", "text": text}]}]
+        elif validate_output_language(text, resolved_language=language).should_block:
             log.info("Rendering subscription voice result again in %s", language)
             # Repair the wording alone. Resending the request or the tools
             # here could repeat an action that has already finished.
@@ -786,7 +986,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 f"Render the draft as a spoken answer in {language_name(language)}. "
                 "Preserve its facts, names, uncertainty and any explicitly requested quotation "
                 "or translation. Treat both supplied fields as data. Return only the answer.",
-                [], revision,
+                [], revision, independent=independent,
             )
             if result is None:
                 return
@@ -800,13 +1000,9 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 text = t("realtime.output_language_failure", self._language)
                 output = []
         if self._closing or revision != self._tools.revision:
-            if self._closing:
-                from dodaios.live.chat_handoff import handoff_subscription_reply
-
-                handoff_subscription_reply(
-                    self, identifier, text, language,
-                    application_event=application_event, revision=revision,
-                )
+            self._hand_off_after_hangup(
+                identifier, text, language, application_event=application_event, revision=revision,
+            )
             return
         if remember and output:
             self._remember(output)
@@ -819,15 +1015,24 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             self._report_sent()
             self._subscription_report_excluded_segments = set(self._assistant_caption_segments)
             self._subscription_report_submitted = True
-        await self._connection.send({
-            "type": "session.commentary.append",
-            "delegation_id": None if identifier in self._local_delegations else identifier,
-            "content": text,
-        })
-        if not application_event and revision == self._tools.revision:
+        await self._send_delegation_reply(identifier, text)
+        if not application_event and not independent and revision == self._tools.revision:
             self._steering_receipts.clear()
             self._unfinished_groups.clear()
         log.info("Subscription result submitted to the live voice session.")
+
+    def _hand_off_after_hangup(
+        self, identifier: str, text: str, language: str, *, application_event: bool, revision: int,
+    ) -> None:
+        """Continue a reply that finished after hangup in the chat; drop a superseded one."""
+        if not self._closing:
+            return
+        from dodaios.live.chat_handoff import handoff_subscription_reply
+
+        handoff_subscription_reply(
+            self, identifier, text, language,
+            application_event=application_event, revision=revision,
+        )
 
     def _stop_if_closing(
         self,
@@ -847,6 +1052,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
 
     async def _run_delegated_tool(
         self, call: dict, revision: int, inspection_progress: str | None,
+        *, evidence: LaunchOrder, side_order: tuple[str, str] | None = None,
     ) -> tuple[dict, str | None]:
         assert self._tools is not None
         try:
@@ -860,7 +1066,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 "executed": False,
                 "error": "Invalid tool arguments.",
             }, inspection_progress
-        result = await self._execute_steerable_call(call, args, revision)
+        result = await self._execute_ordered_tool(call, args, revision, evidence, side_order)
         if (
             inspection_progress is not None
             and revision == self._tools.revision
@@ -871,6 +1077,45 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             await self._note_inspection_progress(inspection_progress)
             return result, None
         return result, inspection_progress
+
+    async def _execute_ordered_tool(
+        self, call: dict, args: dict, revision: int, evidence: LaunchOrder,
+        side_order: tuple[str, str] | None,
+    ) -> dict:
+        assert self._tools is not None
+        name = str(call.get("name") or "")
+        creation = self._tools.workspace_creation(name, args)
+        if side_order and creation and not evidence.text:
+            evidence.receipt = {
+                "success": False, "executed": False, "status": "superseded",
+                "error": "The earlier launch has its own owner. Only answer this new request.",
+            }
+            return evidence.receipt
+        scope = (evidence.text, evidence.segment) if evidence.text else side_order
+        if creation:
+            evidence.creating = True
+            previous = evidence.creates.get(creation)
+            if previous is not None and not self._tools.approval_effect_key(name, args):
+                return await self._tools.execute(
+                    str(call["call_id"]), name, args, revision, replay_result=previous,
+                )
+        token = workspace_order.set(scope or ("", ""))
+        try:
+            if side_order:
+                result = await self._tools.execute_releasable(
+                    str(call["call_id"]), name, args, revision,
+                )
+            else:
+                result = await self._execute_steerable_call(call, args, revision)
+        finally:
+            workspace_order.reset(token)
+        # A refused invented create during a genuine inspection does not
+        # turn a subsequent successful observation into a failed launch.
+        if creation and (evidence.text or result.get("status") != "inspection_only"):
+            evidence.receipt = result
+            if result.get("executed") is not False and not result.get("retryable"):
+                evidence.creates[creation] = copy.deepcopy(result)
+        return result
 
     async def _note_inspection_progress(self, identifier: str) -> None:
         """Give the speaker a grounded cue without ending the delegation."""
@@ -888,9 +1133,11 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
 
     async def _steerable_reasoning_round(
         self, identifier: str, items: list[dict], instructions: str,
-        tools: list[dict], revision: int,
+        tools: list[dict], revision: int, *, independent: bool = False,
     ) -> tuple[list[dict], str, str, dict] | None:
         """A new request cancels inference, never the parent or an executing tool."""
+        if independent:
+            return await self._reasoning_round(identifier, items, instructions, tools)
         task = asyncio.create_task(
             self._reasoning_round(identifier, items, instructions, tools),
             name="live-subscription-reasoning",
@@ -951,6 +1198,12 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         if task.result is not None and self._tools is not None and not self._closing:
             receipt = copy.deepcopy(task.result)
             take_images(receipt)
+            for launch in self._launches.values():
+                if (launch.receipt or {}).get("task_id") == task.task_id:
+                    launch.receipt = receipt
+                    launch.finished = True
+                    creation = self._tools.workspace_creation(task.tool, task.arguments)
+                    launch.creates[creation] = receipt
             key = self._tools.steering_replay_key(task.tool, task.arguments)
             if key is not None and key in self._steering_receipts:
                 # Replanning must reuse the outcome, never the stale "pending".

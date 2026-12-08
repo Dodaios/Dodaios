@@ -226,6 +226,8 @@ class GoogleVoiceTools:
         self.used: list[tuple[int, str]] = used if used is not None else []
         self._request_files: tuple[Path, ...] = ()
         self._manager: Any = None
+        self._launch_lock = asyncio.Lock()
+        self._launch_results: dict[tuple[str, str], dict[str, Any]] = {}
         self._fulfilled_orders: set[tuple[str, str]] = set()
         #: In-flight tool executions retained across MCP teardown on hangup.
         self._inflight: set[asyncio.Task[Any]] = set()
@@ -237,6 +239,7 @@ class GoogleVoiceTools:
         ``used``.
         """
         self.call_id = call_id
+        self._launch_results.clear()
         self.used = used
         self._fulfilled_orders.clear()
         if self.bridge is not None:
@@ -446,6 +449,42 @@ class GoogleVoiceTools:
                     **({"available_images": images} if images else {})}
         if not self.bridge or not any(d["name"] == name for d in self.declarations):
             return {"success": False, "error": "This tool is unavailable in this call."}
+        briefing = self._client_briefing(name)
+        if name == "workspace-orchestrate" and arguments.get("action") == "create":
+            from dodaios.live.client_launch import launch_from_turns
+
+            launch = launch_from_turns(_spoken_turns(briefing))
+            if launch:
+                async with self._launch_lock:
+                    if launch in self._launch_results:
+                        return self._launch_results[launch]
+                    # If the transport disappears after dispatch the outcome is
+                    # unknown. Replaying a status question cannot create twice.
+                    self._launch_results[launch] = {
+                        "success": False, "error": "Launch unconfirmed. Inspect the work board.",
+                    }
+                    result = await self._execute(name, arguments, launch[1][:16000], launch)
+                    output = result.get("output")
+                    pre_dispatch = {"image_selection_required", "needs_revision"}
+                    if (isinstance(output, dict)
+                            and output.get("status") in pre_dispatch
+                            and not output.get("agents") and not output.get("deliveries")):
+                        # Both are pre-dispatch checks. The corrected selection
+                        # or brief still belongs to this spoken order.
+                        del self._launch_results[launch]
+                    else:
+                        self._launch_results[launch] = result
+                    return result
+        client_prompt, order_key = self._resolve_client_prompt(briefing)
+        return await self._execute(name, arguments, client_prompt, order_key)
+
+    async def _execute(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        client_prompt: str,
+        order_key: tuple[str, str] | None,
+    ) -> dict[str, Any]:
         from dodaios.core.voice_handoff import (
             InflightVoiceWork,
             mark_inflight_delivered,
@@ -454,7 +493,6 @@ class GoogleVoiceTools:
             track_inflight_work,
         )
 
-        client_prompt, order_key = self._resolve_client_prompt(self._client_briefing(name))
         call_id = self.call_id
         work_id = f"google:{call_id}:{secrets.token_hex(6)}"
 
@@ -463,6 +501,14 @@ class GoogleVoiceTools:
                 _, tool_result = await self.bridge.execute_client_tool(
                     name, arguments, client_prompt=client_prompt,
                 )
+            if name == "workspace-orchestrate" and arguments.get("action") == "create":
+                from dodaios.live.launch_order import LaunchOrder
+
+                reply = LaunchOrder("", client_prompt, receipt=tool_result).required_reply(
+                    self.language,
+                )
+                if reply:
+                    tool_result = {**tool_result, "success": False, "message": reply}
             if tool_result.get("success"):
                 self.used.append((time.time_ns(), name))
                 if order_key is not None and self._is_consequential_call(name, arguments):
