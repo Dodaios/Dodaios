@@ -353,4 +353,29 @@ describe("a thread's approval card", () => {
     expect(card.querySelector("[role=alert]")?.textContent).toBe("server error");
     expect((screen.getByTestId("thread-approve") as HTMLButtonElement).disabled).toBe(false);
   });
+
+  it("renders cloud setup detail and hides Always allow when allow_always is false", async () => {
+    await openThread();
+    feed([[
+      "approval_required",
+      {
+        turn_id: "t1",
+        approval_id: "cloud-1",
+        call_id: "cloud-env-1",
+        name: "CloudEnvironmentSetup",
+        input: {
+          provider: "Codex Cloud",
+          repository: "Dodaios/Dodaios",
+          detail: "Repository: Dodaios/Dodaios\nBranch: main",
+          allow_always: false,
+        },
+        summary: "Create and configure a new Codex Cloud environment for Dodaios/Dodaios?",
+      },
+    ]]);
+    const card = screen.getByTestId("thread-approval");
+    expect(card.textContent).toContain("Repository: Dodaios/Dodaios");
+    expect(screen.queryByText("Always allow")).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByTestId("thread-approve")); });
+    expect(api.resolveAgentChatApproval).toHaveBeenCalledWith("s1", "cloud-1", "allow");
+  });
 });
