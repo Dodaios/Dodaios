@@ -591,11 +591,12 @@ class Folio:
         ``not_worth``, and their sentence, kept word for word."""
 
         def write() -> dict[str, Any]:
+            stamp = now_ms()
             try:
-                worth.answer(self.store, question, said, note, now_ms())
+                worth.answer(self.store, question, said, note, stamp)
             except worth.Refused as exc:
                 raise BuildError(str(exc)) from exc
-            return self._worth_json(now_ms())
+            return self._worth_json(stamp)
 
         shown = await asyncio.to_thread(write)
         self.changed()
@@ -606,8 +607,9 @@ class Folio:
         ends unanswered; nothing else changes."""
 
         def write() -> dict[str, Any]:
-            worth.set_asking(self.store, on, now_ms())
-            return self._worth_json(now_ms())
+            stamp = now_ms()
+            worth.set_asking(self.store, on, stamp)
+            return self._worth_json(stamp)
 
         shown = await asyncio.to_thread(write)
         self.changed()

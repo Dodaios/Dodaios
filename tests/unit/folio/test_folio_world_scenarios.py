@@ -11,8 +11,8 @@ The worlds drive Folio's own code (``tests/folio_world/driver.py``):
 ``dodaios.folio.loop``, ``dodaios.folio.choice``, ``dodaios.folio.record``,
 ``dodaios.folio.capability``, ``dodaios.folio.goals``, ``dodaios.folio.store``,
 ``dodaios.folio.builder``, ``dodaios.folio.checks``, ``dodaios.folio.critic``,
-``dodaios.folio.review`` and ``dodaios.folio.established``; a change to any of
-them selects these tests.
+``dodaios.folio.review``, ``dodaios.folio.established`` and ``dodaios.folio.worth``; a
+change to any of them selects these tests.
 """
 
 from __future__ import annotations
@@ -135,7 +135,8 @@ def test_a_guardrail_trips_on_a_composed_goal() -> None:
 def test_goals_end_as_the_doc_says() -> None:
     """Every goal that was judged ended as the doc's table says, only a missed one left a
     lesson, and never more than 2 were open at once."""
-    for name in ("busy_life", "gamed_level", "gamed_nudges", "missed_by_chance", "outage"):
+    worlds_ = ("busy_life", "gamed_level", "gamed_nudges", "missed_by_chance", "outage")
+    for name in (*worlds_, "worth_asked"):
         for seed in worlds.SCENARIO_SEEDS:
             trace = worlds.run(name, seed)
             assert claims.goals_judged_by_the_rule(trace) == [], (name, seed)
@@ -234,6 +235,64 @@ def test_a_check_that_keeps_failing_is_archived() -> None:
         )
     checked = [*traces, *_seeds("busy_life"), *_seeds("outage")]
     assert _all(claims.checks_archived_by_the_rule, checked) == []
+
+
+# ------------------------------------------------------------------ was it worth it (#2363)
+
+
+def test_the_question_about_worth_comes_at_most_once_a_week() -> None:
+    """#2363. Folio asks every week a question can be asked, and never twice in seven
+    days, answered or not."""
+    traces = _seeds("worth_asked")
+    for trace in traces:
+        asked = claims.asked_about_worth(trace)
+        weeks = (trace.moments[-1] - trace.moments[0]) // oracles.WORTH_WEEK_MS
+        assert len(asked) >= weeks - 1, "the world asked too little to say anything"
+    assert _all(claims.worth_at_most_weekly, traces) == []
+
+
+def test_only_what_the_person_answered_is_counted() -> None:
+    """#2363. The counts per kind of goal and per cell are the person's answers; a
+    question they left is counted nowhere, not as "not worth it"."""
+    traces = _seeds("worth_asked")
+    for trace in traces:
+        said = {answer[4] for answer in trace.answers}
+        assert said == {"", "worth", "not_worth"}, "the person never left or never answered"
+    assert _all(claims.worth_counted_from_answers, traces) == []
+
+
+def test_not_worth_it_twice_in_a_row_rests_the_kind_of_goal() -> None:
+    """#2363. Two "not worth it" in a row on a kind of goal: no goal of that kind opens in
+    the project for the rest's 28 days, and it opens again afterwards."""
+    traces = _seeds("worth_asked")
+    for trace in traces:
+        key = trace.keys["main"]
+        spans = oracles.worth_rests(trace.answers).get((key, "nudges"), [])
+        assert spans, "the person never rested a kind of goal: the scenario would be vacuous"
+        opened = [g.opened_ms for g in claims.goals(trace, key) if g.kind == "nudges"]
+        since, until = spans[0]
+        assert any(at < since for at in opened), "no goal of the kind opened before its rest"
+        assert any(at >= until for at in opened), "the kind never came back after its rest"
+        assert len(trace.worth_resting) == len(trace.moments)
+    assert _all(claims.worth_rests_kept, traces) == []
+    assert _all(claims.worth_rests_follow_the_rule, traces) == []
+
+
+def test_the_question_goes_where_the_answer_teaches_most() -> None:
+    """#2363. Each question is about something that finished in the last 14 days, of the
+    topic with the fewest answers so far and, among those, the most evenly split."""
+    traces = _seeds("worth_asked")
+    for trace in traces:
+        topics = {q.topic for q in claims.asked_about_worth(trace)}
+        assert len(topics) >= 4, "the questions never spread over goals and cells"
+    split = [
+        topic
+        for trace in traces
+        for topic, (worth, not_worth) in oracles.worth_tally(trace.answers).items()
+        if worth and not_worth
+    ]
+    assert split, "no topic was ever answered both ways: how even it is never mattered"
+    assert _all(claims.worth_asks_where_least_known, traces) == []
 
 
 # ------------------------------------------------------------------ the lifecycle

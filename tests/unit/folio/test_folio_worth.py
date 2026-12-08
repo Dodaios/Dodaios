@@ -154,15 +154,20 @@ def plain(tmp_path: Path) -> Iterator[FolioStore]:
 
 
 def test_never_more_than_one_question_in_seven_days(tmp_path: Path, clock: SimClock) -> None:
-    """Folio's pass, every hour for nine weeks, with a new merged run every hour to ask
-    about: one question a week, never two within seven days, and not one fewer."""
+    """Folio's pass every three hours for nine weeks, with a new merged run each time to ask
+    about, and a person who answers every other question at once: one question a week,
+    never two within seven days, and not one fewer."""
     store = _store(tmp_path)
     _project(store)
     folio = _folio(store)
-    for hour in range(9 * 7 * 24):
-        _merge(store, hour, kind=("fix", "test", "chore")[hour % 3])
+    tick = 3 * HOUR
+    for n in range(9 * worth.WEEK_MS // tick):
+        _merge(store, n, kind=("fix", "test", "chore")[n % 3])
         folio.learn()
-        clock.advance(HOUR)
+        shown = worth.shown(store, clock(), {KEY})
+        if shown is not None and len(worth.questions(store)) % 2:
+            worth.answer(store, shown.id, "worth", "", clock())
+        clock.advance(tick)
     asked = sorted(q.asked_ms for q in worth.questions(store))
     gaps = [later - earlier for earlier, later in zip(asked, asked[1:], strict=False)]
     assert len(asked) == 9, "one question in each of the nine weeks"
@@ -170,6 +175,8 @@ def test_never_more_than_one_question_in_seven_days(tmp_path: Path, clock: SimCl
     for start in asked:
         within = [at for at in asked if start <= at < start + worth.WEEK_MS]
         assert within == [start], "never two questions in seven days"
+    states = [q.state for q in worth.questions(store)]
+    assert sorted(set(states)) == ["answered", "unanswered"]
 
 
 def test_the_next_question_waits_the_whole_week(plain: FolioStore) -> None:
@@ -423,7 +430,7 @@ def test_no_question_while_a_run_waits_for_the_persons_review(plain: FolioStore)
     another = plain.open_run(proposals[1], 1)
     plain.save_run(another, state="review")
     assert worth.shown(plain, now + 3, {KEY}) is None
-    assert worth.page(plain, now + 3, {KEY}) == {"asking": True, "question": None}
+    assert worth.page(plain, now + 3, {KEY}) == {"asking": True, "question": None, "rest_days": 28}
     plain.save_run(another, state="closed")
     assert worth.shown(plain, now + 4, {KEY}) == asked
     # A question about a project Folio no longer looks after is not shown.
@@ -473,7 +480,7 @@ def test_the_switch_turns_the_question_off_and_changes_nothing_else(plain: Folio
     assert worth.set_asking(plain, False, at) is True
     assert worth.asking(plain) is False
     assert worth.question(plain, open_one.id).state == "unanswered"  # type: ignore[union-attr]
-    assert worth.page(plain, at, {KEY}) == {"asking": False, "question": None}
+    assert worth.page(plain, at, {KEY}) == {"asking": False, "question": None, "rest_days": 28}
     # Off: nothing is asked, however long it stays off ...
     _met(plain, "g4", "level", at + worth.WEEK_MS)
     assert worth.step(plain, _here(), _facts([], []), at + 2 * worth.WEEK_MS) is False
@@ -541,7 +548,7 @@ def test_only_the_person_answers_and_the_answer_counts(
     assert worth.question(store, question["id"]).state == "open"  # type: ignore[union-attr]
     answered = http.post("/api/folio/worth", json=body)
     assert answered.status_code == 200
-    assert answered.json() == {"asking": True, "question": None}
+    assert answered.json() == {"asking": True, "question": None, "rest_days": 28}
     kept = worth.question(store, question["id"])
     assert kept is not None and (kept.answer, kept.note) == ("worth", "Saved me an hour.")
     (known,) = http.get("/api/folio").json()["record"]
@@ -568,8 +575,16 @@ def test_the_route_takes_an_answer_or_the_switch(
     assert agent.post("/api/folio/worth", json={"asking": False}).status_code == 403
     assert worth.asking(store) is True
     off = http.post("/api/folio/worth", json={"asking": False})
-    assert off.status_code == 200 and off.json() == {"asking": False, "question": None}
+    assert off.status_code == 200 and off.json() == {
+        "asking": False,
+        "question": None,
+        "rest_days": 28,
+    }
     assert worth.asking(store) is False
-    assert http.get("/api/folio").json()["worth"] == {"asking": False, "question": None}
+    assert http.get("/api/folio").json()["worth"] == {
+        "asking": False,
+        "question": None,
+        "rest_days": 28,
+    }
     on = http.post("/api/folio/worth", json={"asking": True})
     assert on.status_code == 200 and on.json()["asking"] is True

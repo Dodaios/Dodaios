@@ -51,17 +51,18 @@ from typing import Any, Final
 
 from .store import FolioStore, Project, Proposal, Run, _loads
 
+_DAY_MS: Final[int] = 86_400_000
 #: Seven days: the most the person is asked, counted from the last question asked.
-WEEK_MS: Final[int] = 7 * 86_400_000
+WEEK_MS: Final[int] = 7 * _DAY_MS
 #: An unanswered question disappears after three days: long enough to be seen on the
 #: visits of an ordinary week, short enough never to stand beside the next one.
-OPEN_MS: Final[int] = 3 * 86_400_000
+OPEN_MS: Final[int] = 3 * _DAY_MS
 #: What finished in the last fourteen days can be asked about: two weekly questions, so a
 #: week in which no question could be shown (a run waited for review) loses nothing.
-PERIOD_MS: Final[int] = 14 * 86_400_000
+PERIOD_MS: Final[int] = 14 * _DAY_MS
 #: How long a kind of goal rests after two "not worth it" in a row: four weekly
 #: questions. Longer than a source rests (14 days), because the person said it twice.
-REST_MS: Final[int] = 28 * 86_400_000
+REST_MS: Final[int] = 28 * _DAY_MS
 #: "Not worth it" this many times in a row on a kind of goal rests it.
 REST_AFTER: Final[int] = 2
 #: Fewer answers on a topic than this, and the page and the API say it is too few to
@@ -543,6 +544,11 @@ def to_json(asked: Question) -> dict[str, Any]:
 
 
 def page(store: FolioStore, now: int, projects: Collection[str]) -> dict[str, Any]:
-    """What the page gets: whether the question is on, and the question it shows, if any."""
+    """What the page gets: whether the question is on, the question it shows, if any, and
+    how many days a kind of goal rests (the page says so beside the answers)."""
     asked = shown(store, now, projects)
-    return {"asking": asking(store), "question": to_json(asked) if asked is not None else None}
+    return {
+        "asking": asking(store),
+        "question": to_json(asked) if asked is not None else None,
+        "rest_days": REST_MS // _DAY_MS,
+    }

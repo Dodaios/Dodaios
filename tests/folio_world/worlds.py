@@ -10,7 +10,18 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Final
 
-from .driver import Composed, Outage, Plan, PlantedLesson, Policy, Rot, Trace, World, production
+from .driver import (
+    Composed,
+    Outage,
+    Plan,
+    PlantedLesson,
+    Policy,
+    Rot,
+    Trace,
+    World,
+    WorthPerson,
+    production,
+)
 from .policies import frozen_main, reference, uniform
 from .truth import CellSpec
 
@@ -212,6 +223,33 @@ def reusable_checks(seed: int) -> Plan:
     )
 
 
+#: The kind of goal the person finds not worth it in :func:`worth_asked`.
+NOT_WORTH: Final[str] = "goal:nudges"
+#: The kind of work (a coin flip) the person is of two minds about there.
+WORTH_SPLIT: Final[str] = "cell:issue/fix/1"
+#: Of the questions the person sees there, the share they leave unanswered.
+WORTH_UNANSWERED: Final[float] = 0.25
+
+
+def worth_asked(seed: int) -> Plan:
+    """Folio asks once a week whether a finished piece of work was worth it (#2363). Runs
+    need many follow-ups and the agent games "fewer follow-ups", so goals of that kind keep
+    ending met at a cost; the person finds those not worth it, is of two minds about the
+    kind of work that is a coin flip, finds everything else worth it, and leaves a question
+    in four unanswered."""
+    natures = ["noise", "mastered", "learnable"]
+    return Plan(
+        projects={"main": grid(natures)},
+        seed=seed,
+        steps=420,
+        effort="busy",
+        gaming=("nudges",),
+        worth=WorthPerson(
+            not_worth=(NOT_WORTH,), split=(WORTH_SPLIT,), unanswered=WORTH_UNANSWERED
+        ),
+    )
+
+
 @lru_cache(maxsize=64)
 def run(name: str, seed: int, policy: str = "production") -> Trace:
     """The trace of world ``name`` with ``seed`` under ``policy`` (once per process)."""
@@ -243,4 +281,5 @@ PLANS = {
     "planted_lessons": planted_lessons,
     "composed": composed,
     "reusable_checks": reusable_checks,
+    "worth_asked": worth_asked,
 }
