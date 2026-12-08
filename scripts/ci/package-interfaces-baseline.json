@@ -129,7 +129,6 @@
     "dodaios/speech/tts_eval/__main__.py::private-name::function::dodaios.plugins.tts:_canonical_tts_name": 1,
     "dodaios/speech/wake_model_fetch.py::private-name::function::dodaios.core.wake_constants:_vosk_models_root": 1,
     "dodaios/standing_tasks/service.py::private-name::function::dodaios.agent_chat.proactive_checks:_seat_for_checks": 1,
-    "dodaios/trust/privacy.py::private-name::function::dodaios.ui.web.marketplace_routes:_plugin_status_meta": 1,
     "dodaios/ui/web/agent_chat_routes/factory.py::private-name::function::dodaios.society.coding_threads:_label_of": 1,
     "dodaios/ui/web/agent_chat_routes/lead.py::private-name::function::dodaios.society.coding_threads:_label_of": 2,
     "dodaios/ui/web/agent_chat_routes/sessions.py::private-name::function::dodaios.agent_chat.store:_title_from": 1,
