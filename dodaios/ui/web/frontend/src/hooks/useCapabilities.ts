@@ -25,6 +25,11 @@ export interface Capabilities {
 let _cache: Capabilities | null = null;
 let _inflight: Promise<Capabilities> | null = null;
 
+export function resetCapabilitiesForTests(): void {
+  _cache = null;
+  _inflight = null;
+}
+
 /**
  * The capabilities for a caller outside React (an action that runs on a
  * click): the same cached, shared request the hook reads.
@@ -58,10 +63,20 @@ export function loadCapabilities(): Promise<Capabilities> {
 export function useCapabilities(): { data: Capabilities | undefined } {
   const [data, setData] = useState<Capabilities | undefined>(_cache ?? undefined);
   useEffect(() => {
+    if (_cache) {
+      setData(_cache);
+      return;
+    }
     let alive = true;
-    loadCapabilities()
+    const pending = _inflight
+      ? _inflight
+      : bootSettled().then(() => {
+          if (!alive) return undefined;
+          return loadCapabilities();
+        });
+    pending
       .then((c) => {
-        if (alive) setData(c);
+        if (alive && c) setData(c);
       })
       .catch(() => {
         // Treated as "not native" by callers — they fall back to the browser

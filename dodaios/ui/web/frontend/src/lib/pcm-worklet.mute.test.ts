@@ -1,6 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetModules();
+});
 
 it("flushes queued PCM on mute and never replays samples received while muted", async () => {
   const processors = new Map<string, new () => {
@@ -14,6 +17,7 @@ it("flushes queued PCM on mute and never replays samples received while muted", 
   vi.stubGlobal("AudioWorkletProcessor", class {
     port = { onmessage: null, postMessage: vi.fn() };
   });
+  vi.resetModules();
   await import("./pcm-worklet");
   const playback = new (processors.get("pcm-playback")!)();
   const send = (data: unknown) => playback.port.onmessage({ data });

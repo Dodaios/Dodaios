@@ -1,48 +1,62 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatProvider, AgentChatSession } from "@/lib/agentChatApi";
 import type { CloudCapability } from "@/lib/agentCloudApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { useEventStore } from "@/store/events";
 
-const cloudApi = vi.hoisted(() => ({
+const cloudApi = {
   fetchSessionCloudStatus: vi.fn(),
   fetchSessionCloudDiff: vi.fn(),
   applySessionCloudResult: vi.fn(),
   syncSessionCloud: vi.fn(),
-}));
-vi.mock("@/lib/agentCloudApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/agentCloudApi")>()),
-  ...cloudApi,
-}));
-
-const computers = vi.hoisted(() => ({ rows: [] as unknown[] }));
-vi.mock("@/hooks/useComputers", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/useComputers")>()),
-  useComputerChoiceList: () => ({ computers: computers.rows, loaded: true }),
-}));
-
-const git = vi.hoisted(() => ({
+};
+const computers = { rows: [] as unknown[] };
+const git = {
   inspectGit: vi.fn(),
   prepareGit: vi.fn(),
   fetchLinkedRepos: vi.fn(),
   cloneGitHubRepo: vi.fn(),
   fetchGitHubBranches: vi.fn(),
-}));
-vi.mock("@/lib/gitApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/gitApi")>()),
-  ...git,
-}));
+};
+const ghOverview = { fetchGitHubRepos: vi.fn() };
 
-const ghOverview = vi.hoisted(() => ({ fetchGitHubRepos: vi.fn() }));
-vi.mock("@/components/agentic/sidePanel/git/gitOverviewApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/components/agentic/sidePanel/git/gitOverviewApi")>()),
-  ...ghOverview,
-}));
+let useEventStore: typeof import("@/store/events").useEventStore;
+let ThreadBranchBar: typeof import("./ThreadBranchBar").ThreadBranchBar;
+let ThreadCloudBar: typeof import("./ThreadCloudBar").ThreadCloudBar;
+let ThreadMachineChip: typeof import("./ThreadMachineChip").ThreadMachineChip;
 
-import { ThreadBranchBar } from "./ThreadBranchBar";
-import { ThreadCloudBar } from "./ThreadCloudBar";
-import { ThreadMachineChip } from "./ThreadMachineChip";
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agentCloudApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/agentCloudApi")>()),
+    ...cloudApi,
+  }));
+  vi.doMock("@/hooks/useComputers", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/hooks/useComputers")>()),
+    useComputerChoiceList: () => ({ computers: computers.rows, loaded: true }),
+  }));
+  vi.doMock("@/lib/gitApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/gitApi")>()),
+    ...git,
+  }));
+  vi.doMock("@/components/agentic/sidePanel/git/gitOverviewApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/components/agentic/sidePanel/git/gitOverviewApi")>()),
+    ...ghOverview,
+  }));
+
+  ({ useEventStore } = await import("@/store/events"));
+  ({ ThreadBranchBar } = await import("./ThreadBranchBar"));
+  ({ ThreadCloudBar } = await import("./ThreadCloudBar"));
+  ({ ThreadMachineChip } = await import("./ThreadMachineChip"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agentCloudApi");
+  vi.doUnmock("@/hooks/useComputers");
+  vi.doUnmock("@/lib/gitApi");
+  vi.doUnmock("@/components/agentic/sidePanel/git/gitOverviewApi");
+  vi.resetModules();
+});
 
 const CLAUDE_CLOUD: CloudCapability = {
   label: "Claude Cloud",

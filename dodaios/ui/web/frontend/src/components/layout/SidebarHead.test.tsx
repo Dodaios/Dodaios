@@ -1,26 +1,43 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-import { SidebarHead } from "@/components/layout/SidebarHead";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { useAgentChatStore } from "@/store/agentChat";
-import { useEventStore } from "@/store/events";
-import { useHomeStore } from "@/store/home";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { useQuickSwitcher } from "@/store/quickSwitcher";
-import { useQuickSwitchSettings } from "@/store/quickSwitchSettings";
-import { useThreadSearchStore } from "@/store/threadSearch";
 
-vi.mock("@/hooks/useVoiceMode", () => ({
-  useVoiceMode: () => ({ activeProvider: null, activeProviderLabel: null, activeModel: null, sessionActive: false, activeSessionProvider: "", activeSessionModel: "" }),
-}));
+let SidebarHead: typeof import("@/components/layout/SidebarHead").SidebarHead;
+let useAgentChatStore: typeof import("@/store/agentChat").useAgentChatStore;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useHomeStore: typeof import("@/store/home").useHomeStore;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let useQuickSwitcher: typeof import("@/store/quickSwitcher").useQuickSwitcher;
+let useQuickSwitchSettings: typeof import("@/store/quickSwitchSettings").useQuickSwitchSettings;
+let useThreadSearchStore: typeof import("@/store/threadSearch").useThreadSearchStore;
 
 const project = (id: string, more: Partial<IdeProject> = {}) => ({ id, path: `/work/${id}`, name: id, color: null, pinned: false, archived: false, scratch: false,
   created_at: 0, last_opened_at: 0, exists: true, chats: 0, workspaces: [], ...more }) as unknown as IdeProject;
 
 // The menu is its own chunk; fetching it once here keeps its first load out of a test's time limit.
-beforeAll(async () => { await import("@/components/layout/SidebarMenu"); });
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useVoiceMode", () => ({
+    useVoiceMode: () => ({ activeProvider: null, activeProviderLabel: null, activeModel: null, sessionActive: false, activeSessionProvider: "", activeSessionModel: "" }),
+  }));
+  ({ SidebarHead } = await import("@/components/layout/SidebarHead"));
+  ({ useAgentChatStore } = await import("@/store/agentChat"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useHomeStore } = await import("@/store/home"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ useQuickSwitcher } = await import("@/store/quickSwitcher"));
+  ({ useQuickSwitchSettings } = await import("@/store/quickSwitchSettings"));
+  ({ useThreadSearchStore } = await import("@/store/threadSearch"));
+  await import("@/components/layout/SidebarMenu");
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useVoiceMode");
+  vi.resetModules();
+});
 beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -36,6 +53,14 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  useIdeThreadsStore.setState({
+    layout: "threads",
+    selection: { projectId: "", sessionId: null },
+    beforeTeamDraft: null,
+    pane: null,
+    split: [],
+    mainAt: 0,
+  });
 });
 
 const openMenu = async () => {

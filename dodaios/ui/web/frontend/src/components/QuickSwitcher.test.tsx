@@ -10,14 +10,6 @@ class ResizeObserverPolyfill {
   unobserve() {}
   disconnect() {}
 }
-if (typeof (globalThis as { ResizeObserver?: unknown }).ResizeObserver === "undefined") {
-  (globalThis as unknown as { ResizeObserver: typeof ResizeObserverPolyfill }).ResizeObserver =
-    ResizeObserverPolyfill;
-}
-if (typeof Element !== "undefined" && !("scrollIntoView" in Element.prototype)) {
-  // @ts-expect-error -- jsdom shim
-  Element.prototype.scrollIntoView = () => {};
-}
 
 import { QuickSwitcher } from "./QuickSwitcher";
 import { useEventStore } from "@/store/events";
@@ -36,11 +28,30 @@ function renderOpen() {
 }
 
 describe("QuickSwitcher", () => {
+  let hadScrollIntoView = false;
+  let origScrollIntoView: unknown;
   beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", ResizeObserverPolyfill);
+    if (typeof Element !== "undefined") {
+      hadScrollIntoView = Object.prototype.hasOwnProperty.call(Element.prototype, "scrollIntoView");
+      origScrollIntoView = Element.prototype.scrollIntoView;
+      if (!("scrollIntoView" in Element.prototype)) {
+        // @ts-expect-error -- jsdom shim
+        Element.prototype.scrollIntoView = () => {};
+      }
+    }
     useEventStore.getState().setActiveSection("chats");
     useSettingsJump.setState({ target: null });
   });
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    if (typeof Element !== "undefined" && !hadScrollIntoView) {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    } else if (typeof Element !== "undefined" && hadScrollIntoView) {
+      Element.prototype.scrollIntoView = origScrollIntoView as () => void;
+    }
+  });
 
   it("shows the field alone until something is typed", () => {
     renderOpen();

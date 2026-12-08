@@ -8,7 +8,7 @@
  * The server is a stand-in `fetch`: the preview route answers with a tiny
  * stylesheet (and a figure for a chart), the spec route saves.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import type { NodeCard } from "../../nodeModel";
@@ -16,17 +16,32 @@ import { resetDeckPageCache } from "./deckPage";
 import SlidesEditor from "./index";
 import { barItem } from "../testBar";
 
-// jsdom has no PointerEvent; a mouse event with a pointer id carries what the strip reads.
-if (typeof window.PointerEvent === "undefined") {
-  class TestPointerEvent extends MouseEvent {
-    readonly pointerId: number;
-    constructor(type: string, init: PointerEventInit = {}) {
-      super(type, init);
-      this.pointerId = init.pointerId ?? 1;
+let originalPointerEventDescriptor: PropertyDescriptor | undefined;
+let installedPointerEvent = false;
+
+beforeAll(() => {
+  if (typeof window.PointerEvent === "undefined") {
+    // jsdom has no PointerEvent; a mouse event with a pointer id carries what the strip reads.
+    originalPointerEventDescriptor = Object.getOwnPropertyDescriptor(window, "PointerEvent");
+    class TestPointerEvent extends MouseEvent {
+      readonly pointerId: number;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 1;
+      }
     }
+    (window as unknown as { PointerEvent: typeof TestPointerEvent }).PointerEvent = TestPointerEvent;
+    installedPointerEvent = true;
   }
-  (window as unknown as { PointerEvent: typeof TestPointerEvent }).PointerEvent = TestPointerEvent;
-}
+});
+
+afterAll(() => {
+  if (installedPointerEvent) {
+    if (originalPointerEventDescriptor) Object.defineProperty(window, "PointerEvent", originalPointerEventDescriptor);
+    else Reflect.deleteProperty(window, "PointerEvent");
+    installedPointerEvent = false;
+  }
+});
 
 const NODE = {
   key: "k",

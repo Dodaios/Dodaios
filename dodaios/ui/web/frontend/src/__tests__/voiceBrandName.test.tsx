@@ -18,102 +18,118 @@
  * into what they render or into any string of the section's locale files.
  */
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import enJson from "@/i18n/locales/en.json";
 import deJson from "@/i18n/locales/de.json";
 import esJson from "@/i18n/locales/es.json";
 import ptJson from "@/i18n/locales/pt.json";
+import type { ProviderDescriptor } from "@/hooks/useProviders";
 
-// usePluginAttention polls /api/marketplace/plugins — mocked so the rail
-// renders without a fetch.
-vi.mock("@/hooks/usePluginAttention", () => ({
-  usePluginAttention: () => ({ count: 0, names: [] }),
-}));
+let ApiKeysTab: typeof import("@/views/voice/ApiKeysTab").ApiKeysTab;
+let LanguageTab: typeof import("@/views/voice/LanguageTab").LanguageTab;
+let loadLocaleChunk: typeof import("@/i18n").loadLocaleChunk;
+let useEventStore: typeof import("@/store/events").useEventStore;
 
-// useVoiceMode fetches /api/settings/voice-mode — same reason.
-vi.mock("@/hooks/useVoiceMode", () => ({
-  useVoiceMode: () => ({
-    realtimeAvailable: false,
-    statusKnown: true,
-    transitioning: false,
-    isLoading: false,
-    activeProvider: null,
-    activeProviderLabel: null,
-    activeModel: null,
-    sessionActive: false,
-    activeSessionProvider: "",
-    activeSessionModel: "",
-  }),
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  // usePluginAttention polls /api/marketplace/plugins — mocked so the rail
+  // renders without a fetch.
+  vi.doMock("@/hooks/usePluginAttention", () => ({
+    usePluginAttention: () => ({ count: 0, names: [] }),
+  }));
 
-// Only the two data hooks are replaced; `sectionHealthForSubject` and the
-// provider-switch helpers stay real, so the rendered markup is the production
-// one and the assertions below describe what a user actually sees.
-vi.mock("@/hooks/useProviders", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/hooks/useProviders")>();
-  // Stable identities: `useTierHealth` memoises on the health map, and a fresh
-  // object literal per render would invalidate it on every pass.
-  const noop = vi.fn();
-  const emptyHealth = { health: {} };
-  // Built on first call, not here: the fixture below is still in its temporal
-  // dead zone while this factory runs.
-  let providers: (typeof STT_PROVIDER)[] | null = null;
-  return {
-    ...actual,
-    useProviders: () => ({
-      providers: (providers ??= [STT_PROVIDER]),
+  // useVoiceMode fetches /api/settings/voice-mode — same reason.
+  vi.doMock("@/hooks/useVoiceMode", () => ({
+    useVoiceMode: () => ({
+      realtimeAvailable: false,
+      statusKnown: true,
+      transitioning: false,
+      isLoading: false,
+      activeProvider: null,
+      activeProviderLabel: null,
+      activeModel: null,
+      sessionActive: false,
+      activeSessionProvider: "",
+      activeSessionModel: "",
+    }),
+  }));
+
+  // Only the two data hooks are replaced; `sectionHealthForSubject` and the
+  // provider-switch helpers stay real, so the rendered markup is the production
+  // one and the assertions below describe what a user actually sees.
+  vi.doMock("@/hooks/useProviders", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/hooks/useProviders")>();
+    // Stable identities: `useTierHealth` memoises on the health map, and a fresh
+    // object literal per render would invalidate it on every pass.
+    const noop = vi.fn();
+    const emptyHealth = { health: {} };
+    // Built on first call, not here: the fixture below is still in its temporal
+    // dead zone while this factory runs.
+    let providers: (typeof STT_PROVIDER)[] | null = null;
+    return {
+      ...actual,
+      useProviders: () => ({
+        providers: (providers ??= [STT_PROVIDER]),
+        loading: false,
+        error: null,
+        refetch: noop,
+        setActiveOptimistic: noop,
+      }),
+      useSectionHealth: () => emptyHealth,
+    };
+  });
+
+  // The Language tab reads the dictation settings. Every option is on and a
+  // company's model answers, so each sentence the tab can show is on screen.
+  vi.doMock("@/hooks/useDictation", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/hooks/useDictation")>();
+    const state = {
+      settings: {
+        language: "en",
+        polish: true,
+        polish_provider: "auto",
+        polish_model: "",
+        polish_precision: true,
+        polish_conversation: true,
+        prompt_mode: true,
+        translate: true,
+        translate_target: "en",
+      },
+      choices: {
+        language: ["auto", "de", "en"],
+        polish_provider: ["auto", "test-model"],
+        translate_target: ["de", "en"],
+      },
+      wordingProvider: {
+        family: "test-model",
+        label: "Test Model Service",
+        spec_id: "test-model-polish",
+        secret_key: "TEST_MODEL_API_KEY",
+        needs_key: true,
+        ready: true,
+      },
       loading: false,
       error: null,
-      refetch: noop,
-      setActiveOptimistic: noop,
-    }),
-    useSectionHealth: () => emptyHealth,
-  };
+      saveSettings: vi.fn(),
+      refetch: vi.fn(),
+    };
+    return { ...actual, useDictation: () => state };
+  });
+
+  ({ ApiKeysTab } = await import("@/views/voice/ApiKeysTab"));
+  ({ LanguageTab } = await import("@/views/voice/LanguageTab"));
+  ({ loadLocaleChunk } = await import("@/i18n"));
+  ({ useEventStore } = await import("@/store/events"));
 });
 
-// The Language tab reads the dictation settings. Every option is on and a
-// company's model answers, so each sentence the tab can show is on screen.
-vi.mock("@/hooks/useDictation", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/hooks/useDictation")>();
-  const state = {
-    settings: {
-      language: "en",
-      polish: true,
-      polish_provider: "auto",
-      polish_model: "",
-      polish_precision: true,
-      polish_conversation: true,
-      prompt_mode: true,
-      translate: true,
-      translate_target: "en",
-    },
-    choices: {
-      language: ["auto", "de", "en"],
-      polish_provider: ["auto", "test-model"],
-      translate_target: ["de", "en"],
-    },
-    wordingProvider: {
-      family: "test-model",
-      label: "Test Model Service",
-      spec_id: "test-model-polish",
-      secret_key: "TEST_MODEL_API_KEY",
-      needs_key: true,
-      ready: true,
-    },
-    loading: false,
-    error: null,
-    saveSettings: vi.fn(),
-    refetch: vi.fn(),
-  };
-  return { ...actual, useDictation: () => state };
+afterAll(() => {
+  vi.doUnmock("@/hooks/usePluginAttention");
+  vi.doUnmock("@/hooks/useVoiceMode");
+  vi.doUnmock("@/hooks/useProviders");
+  vi.doUnmock("@/hooks/useDictation");
+  vi.resetModules();
 });
-
-import { ApiKeysTab } from "@/views/voice/ApiKeysTab";
-import { LanguageTab } from "@/views/voice/LanguageTab";
-import type { ProviderDescriptor } from "@/hooks/useProviders";
-import { loadLocaleChunk } from "@/i18n";
-import { useEventStore } from "@/store/events";
 
 /**
  * A deliberately name-free speech-to-text provider: every occurrence of the

@@ -1,19 +1,32 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { BrowserTab } from "./BrowserTab";
-import { openLinkInIdeBrowser, useIdeBrowserLinkStore } from "./ideBrowserLinks";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-const view = vi.hoisted(() => ({
+const view = {
   control: vi.fn(),
   hook: vi.fn(),
   state: { ready: true, connected: true, manual: true, tabs: [], url: "about:blank" },
-}));
-vi.mock("@/components/society/card/useBrowserView", () => ({
-  useBrowserView: (...args: unknown[]) => {
-    view.hook(...args);
-    return { canvas: { current: null }, state: view.state, control: view.control };
-  },
-}));
+};
+
+let BrowserTab: typeof import("./BrowserTab").BrowserTab;
+let openLinkInIdeBrowser: typeof import("./ideBrowserLinks").openLinkInIdeBrowser;
+let useIdeBrowserLinkStore: typeof import("./ideBrowserLinks").useIdeBrowserLinkStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/components/society/card/useBrowserView", () => ({
+    useBrowserView: (...args: unknown[]) => {
+      view.hook(...args);
+      return { canvas: { current: null }, state: view.state, control: view.control };
+    },
+  }));
+  ({ BrowserTab } = await import("./BrowserTab"));
+  ({ openLinkInIdeBrowser, useIdeBrowserLinkStore } = await import("./ideBrowserLinks"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/components/society/card/useBrowserView");
+  vi.resetModules();
+});
 
 beforeEach(() => {
   localStorage.clear();

@@ -15,29 +15,41 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import { AgentInstallDialog } from "./AgentInstallDialog";
-
-// xterm wants a canvas and a device-pixel ratio jsdom has not got. What the
-// installer prints is WorkspaceTerminal's own test; this file is about what
-// the dialog concludes from the probe.
-vi.mock("../workspace/WorkspaceTerminal", () => ({
-  WorkspaceTerminal: ({
-    installName,
-    banner,
-  }: {
-    installName?: string;
-    banner?: string;
-  }) => (
-    <div data-testid={`stub-install-pty-${installName}`} data-banner={banner} />
-  ),
-}));
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const recheckAgent = vi.fn();
-vi.mock("@/lib/agenticIdeApi", () => ({
-  recheckAgent: (name: string) => recheckAgent(name),
-}));
+
+let AgentInstallDialog: typeof import("./AgentInstallDialog").AgentInstallDialog;
+
+beforeAll(async () => {
+  vi.resetModules();
+  // xterm wants a canvas and a device-pixel ratio jsdom has not got. What the
+  // installer prints is WorkspaceTerminal's own test; this file is about what
+  // the dialog concludes from the probe.
+  vi.doMock("../workspace/WorkspaceTerminal", () => ({
+    WorkspaceTerminal: ({
+      installName,
+      banner,
+    }: {
+      installName?: string;
+      banner?: string;
+    }) => (
+      <div data-testid={`stub-install-pty-${installName}`} data-banner={banner} />
+    ),
+  }));
+
+  vi.doMock("@/lib/agenticIdeApi", () => ({
+    recheckAgent: (name: string) => recheckAgent(name),
+  }));
+
+  ({ AgentInstallDialog } = await import("./AgentInstallDialog"));
+});
+
+afterAll(() => {
+  vi.doUnmock("../workspace/WorkspaceTerminal");
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.resetModules();
+});
 
 function open(onClose = vi.fn()) {
   render(

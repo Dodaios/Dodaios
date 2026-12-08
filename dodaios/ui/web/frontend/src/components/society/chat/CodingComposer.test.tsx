@@ -1,21 +1,34 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SocietyAgent } from "../data";
-import { fetchIdeAgents } from "@/lib/agenticIdeApi";
-import { Composer } from "./AgentChatPanel";
 import codexLogo from "@/assets/agents/codex.svg?url";
 
-vi.mock("../data", async (load) => ({
-  ...await load<typeof import("../data")>(),
-  useSocietyCapabilities: () => ({ data: [], isLoading: false }),
-}));
-vi.mock("@/lib/agenticIdeApi", async (load) => ({
-  ...await load<typeof import("@/lib/agenticIdeApi")>(), fetchIdeAgents: vi.fn(),
-}));
-vi.mock("@/components/agentic/FolderPicker", () => ({
-  FolderPicker: ({ onSelect }: { onSelect: (path: string) => void }) =>
-    <button onClick={() => onSelect("/projects/chosen")}>Example project</button>,
-}));
+let fetchIdeAgents: typeof import("@/lib/agenticIdeApi").fetchIdeAgents;
+let Composer: typeof import("./AgentChatPanel").Composer;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("../data", async (load) => ({
+    ...await load<typeof import("../data")>(),
+    useSocietyCapabilities: () => ({ data: [], isLoading: false }),
+  }));
+  vi.doMock("@/lib/agenticIdeApi", async (load) => ({
+    ...await load<typeof import("@/lib/agenticIdeApi")>(), fetchIdeAgents: vi.fn(),
+  }));
+  vi.doMock("@/components/agentic/FolderPicker", () => ({
+    FolderPicker: ({ onSelect }: { onSelect: (path: string) => void }) =>
+      <button onClick={() => onSelect("/projects/chosen")}>Example project</button>,
+  }));
+  ({ fetchIdeAgents } = await import("@/lib/agenticIdeApi"));
+  ({ Composer } = await import("./AgentChatPanel"));
+});
+
+afterAll(() => {
+  vi.doUnmock("../data");
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.doUnmock("@/components/agentic/FolderPicker");
+  vi.resetModules();
+});
 
 afterEach(cleanup);
 beforeEach(() => {

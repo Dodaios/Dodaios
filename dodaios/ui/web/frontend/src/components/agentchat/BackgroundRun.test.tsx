@@ -1,24 +1,37 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import en from "@/i18n/locales/en.json";
-import { useRoutineNavigation } from "@/components/society/chat/routineNavigation";
 
-import { BackgroundRun } from "./BackgroundRun";
 import type { BackgroundRunItem } from "./backgroundLine";
 import type { RunFace } from "./InternalMessageRun";
 import type { NoticeItem } from "./reduce";
 
-const strings = vi.hoisted(() => ({ overrides: {} as Record<string, string> }));
+const strings = { overrides: {} as Record<string, string> };
 
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => strings.overrides[key] ?? (en.agent_chat as Record<string, string>)[key.split(".")[1]] ?? key,
-}));
+let useRoutineNavigation: typeof import("@/components/society/chat/routineNavigation").useRoutineNavigation;
+let BackgroundRun: typeof import("./BackgroundRun").BackgroundRun;
 
-// The memory file viewer loads the file from the backend; a stand-in says which receipt it opened.
-vi.mock("@/components/society/chat/MemoryUpdateNotice", async (original) => ({
-  ...(await original<typeof import("@/components/society/chat/MemoryUpdateNotice")>()),
-  MemoryNoticeViewer: ({ item }: { item: NoticeItem }) => <div data-testid="memory-viewer">{item.id}</div>,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => strings.overrides[key] ?? (en.agent_chat as Record<string, string>)[key.split(".")[1]] ?? key,
+  }));
+
+  // The memory file viewer loads the file from the backend; a stand-in says which receipt it opened.
+  vi.doMock("@/components/society/chat/MemoryUpdateNotice", async (original) => ({
+    ...(await original<typeof import("@/components/society/chat/MemoryUpdateNotice")>()),
+    MemoryNoticeViewer: ({ item }: { item: NoticeItem }) => <div data-testid="memory-viewer">{item.id}</div>,
+  }));
+
+  ({ useRoutineNavigation } = await import("@/components/society/chat/routineNavigation"));
+  ({ BackgroundRun } = await import("./BackgroundRun"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/components/society/chat/MemoryUpdateNotice");
+  vi.resetModules();
+});
 
 beforeEach(() => useRoutineNavigation.setState({ target: null }));
 afterEach(() => {

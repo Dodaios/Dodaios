@@ -1,32 +1,50 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatCatalog, AgentChatSession } from "@/lib/agentChatApi";
 
-vi.mock("../PaneChangesDialog", () => ({ PaneChangesDialog: () => null }));
-vi.mock("../useSessionGitHub", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../useSessionGitHub")>()),
-  useThreadGitHub: () => ({ status: null, pending: false }),
-}));
-vi.mock("../usePaneDoneGate", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../usePaneDoneGate")>()),
-  usePaneDoneGate: () => null,
-}));
 // The desktop app writes the file itself; a browser takes a download.
-const shell = vi.hoisted(() => ({ native: true }));
-vi.mock("@/hooks/useCapabilities", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/hooks/useCapabilities")>();
-  const caps = () => ({ native_file_actions: shell.native, platform: "darwin" as const });
-  return { ...actual, loadCapabilities: () => Promise.resolve(caps()), useCapabilities: () => ({ data: caps() }) };
-});
+const shell = { native: true };
 
-vi.resetModules();
-const { EMPTY_TIMELINE, reduceEvents } = await import("@/components/agentchat/reduce");
-const { formatTimestamp } = await import("@/lib/conversationMarkdown");
-const { useEventStore } = await import("@/store/events");
-const { ThreadHeader } = await import("./ThreadHeader");
-const { INTERNAL_MARKS, LOADED_EVENTS, STAMPED_MS, THREAD_EVENTS, THREAD_TITLE, expectedMarkdown } = await import("./exportThread.fixture");
-const { useRecalledMessages } = await import("./recalledMessages");
-const { useThreadChatStore } = await import("./threadModel");
+let EMPTY_TIMELINE: typeof import("@/components/agentchat/reduce").EMPTY_TIMELINE;
+let reduceEvents: typeof import("@/components/agentchat/reduce").reduceEvents;
+let formatTimestamp: typeof import("@/lib/conversationMarkdown").formatTimestamp;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let ThreadHeader: typeof import("./ThreadHeader").ThreadHeader;
+let INTERNAL_MARKS: typeof import("./exportThread.fixture").INTERNAL_MARKS;
+let LOADED_EVENTS: typeof import("./exportThread.fixture").LOADED_EVENTS;
+let STAMPED_MS: typeof import("./exportThread.fixture").STAMPED_MS;
+let THREAD_EVENTS: typeof import("./exportThread.fixture").THREAD_EVENTS;
+let expectedMarkdown: typeof import("./exportThread.fixture").expectedMarkdown;
+let useRecalledMessages: typeof import("./recalledMessages").useRecalledMessages;
+let useThreadChatStore: typeof import("./threadModel").useThreadChatStore;
+let WHOLE_FILE: string;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("../PaneChangesDialog", () => ({ PaneChangesDialog: () => null }));
+  vi.doMock("../useSessionGitHub", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../useSessionGitHub")>()),
+    useThreadGitHub: () => ({ status: null, pending: false }),
+  }));
+  vi.doMock("../usePaneDoneGate", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../usePaneDoneGate")>()),
+    usePaneDoneGate: () => null,
+  }));
+  vi.doMock("@/hooks/useCapabilities", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/hooks/useCapabilities")>();
+    const caps = () => ({ native_file_actions: shell.native, platform: "darwin" as const });
+    return { ...actual, loadCapabilities: () => Promise.resolve(caps()), useCapabilities: () => ({ data: caps() }) };
+  });
+
+  ({ EMPTY_TIMELINE, reduceEvents } = await import("@/components/agentchat/reduce"));
+  ({ formatTimestamp } = await import("@/lib/conversationMarkdown"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ ThreadHeader } = await import("./ThreadHeader"));
+  ({ INTERNAL_MARKS, LOADED_EVENTS, STAMPED_MS, THREAD_EVENTS, expectedMarkdown } = await import("./exportThread.fixture"));
+  ({ useRecalledMessages } = await import("./recalledMessages"));
+  ({ useThreadChatStore } = await import("./threadModel"));
+  WHOLE_FILE = expectedMarkdown(STAMPED_MS.map((ms) => formatTimestamp(ms)));
+});
 
 afterAll(() => {
   vi.doUnmock("../PaneChangesDialog");
@@ -38,7 +56,7 @@ afterAll(() => {
 
 const SESSION = {
   session_id: "s1",
-  title: THREAD_TITLE,
+  title: "Reverse a list",
   cli_title: "",
   provider: "claude",
   cwd: "/repo",
@@ -48,8 +66,6 @@ const SESSION = {
 
 const CATALOG = { providers: [{ id: "claude", label: "Claude Code", runner: "claude-cli", agent: "claude" }] } as unknown as AgentChatCatalog;
 const SAVED_PATH = "/Users/u/Downloads/Reverse a list.md";
-/** The file in the zone of the machine that runs the test: what a real export stamps. */
-const WHOLE_FILE = expectedMarkdown(STAMPED_MS.map((ms) => formatTimestamp(ms)));
 
 interface Call { url: string; method: string; body: string }
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type {
@@ -7,8 +7,10 @@ import type {
   DictationWordingProvider,
 } from "@/hooks/useDictation";
 import type { ProviderDescriptor } from "@/hooks/useProviders";
-import { loadLocaleChunk, useI18nStore } from "@/i18n";
-import { LanguageTab } from "@/views/voice/LanguageTab";
+
+let loadLocaleChunk: typeof import("@/i18n").loadLocaleChunk;
+let useI18nStore: typeof import("@/i18n").useI18nStore;
+let LanguageTab: typeof import("@/views/voice/LanguageTab").LanguageTab;
 
 const SETTINGS = {
   language: "auto",
@@ -100,7 +102,7 @@ const PROVIDERS: ProviderDescriptor[] = [
   }),
 ];
 
-const dictation = vi.hoisted(() => ({
+const dictation = {
   state: {
     settings: null as unknown,
     choices: null as unknown,
@@ -111,30 +113,11 @@ const dictation = vi.hoisted(() => ({
     refetch: vi.fn(),
   },
   test: vi.fn(),
-}));
+};
 
-const catalog = vi.hoisted(() => ({
+const catalog = {
   state: { providers: [] as unknown[], refetch: vi.fn() },
-}));
-
-// The two data hooks and the sample request are replaced. The key helpers of
-// the provider hook stay real and talk to the fake `fetch` below.
-vi.mock("@/hooks/useDictation", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/useDictation")>()),
-  useDictation: () => dictation.state,
-  testDictationPolish: () => dictation.test(),
-}));
-
-vi.mock("@/hooks/useProviders", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/useProviders")>()),
-  useProviders: () => ({
-    providers: catalog.state.providers,
-    loading: false,
-    error: null,
-    refetch: catalog.state.refetch,
-    setActiveOptimistic: vi.fn(),
-  }),
-}));
+};
 
 const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => ({
   ok: true,
@@ -181,8 +164,36 @@ function pending<T>() {
 }
 
 beforeAll(async () => {
+  vi.resetModules();
+  // The two data hooks and the sample request are replaced. The key helpers of
+  // the provider hook stay real and talk to the fake `fetch` below.
+  vi.doMock("@/hooks/useDictation", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/hooks/useDictation")>()),
+    useDictation: () => dictation.state,
+    testDictationPolish: () => dictation.test(),
+  }));
+
+  vi.doMock("@/hooks/useProviders", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/hooks/useProviders")>()),
+    useProviders: () => ({
+      providers: catalog.state.providers,
+      loading: false,
+      error: null,
+      refetch: catalog.state.refetch,
+      setActiveOptimistic: vi.fn(),
+    }),
+  }));
+
+  ({ loadLocaleChunk, useI18nStore } = await import("@/i18n"));
+  ({ LanguageTab } = await import("@/views/voice/LanguageTab"));
   useI18nStore.setState({ ui: "en" });
   await loadLocaleChunk("voice");
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useDictation");
+  vi.doUnmock("@/hooks/useProviders");
+  vi.resetModules();
 });
 
 beforeEach(() => {

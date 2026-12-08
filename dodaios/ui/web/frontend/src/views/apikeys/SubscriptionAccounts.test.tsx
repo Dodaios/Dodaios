@@ -1,9 +1,18 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+let SubscriptionAccounts: typeof import("./SubscriptionAccounts").SubscriptionAccounts;
 
-import { SubscriptionAccounts } from "./SubscriptionAccounts";
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  ({ SubscriptionAccounts } = await import("./SubscriptionAccounts"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 const account = (id: string, label: string, email: string, extra: Record<string, unknown> = {}) => ({
   id,

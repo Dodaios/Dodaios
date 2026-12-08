@@ -1,12 +1,28 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { SocietyEnvelope } from "@/lib/societyApi";
-import { PairConversation, PairConversationBoundary, pairMessages } from "./PairConversation";
-import { InternalMessageBubble } from "./InternalMessageBubble";
-import { EMPTY_TIMELINE, reduceEvent } from "./reduce";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useI18nStore: { getState: () => ({ ui: "en" }) } }));
-vi.mock("@/hooks/useStickToBottom", () => ({ useStickToBottom: () => ({ rootRef: { current: null }, contentRef: { current: null }, atEnd: true, jumpToEnd: () => {}, follow: () => {} }) }));
+let PairConversation: typeof import("./PairConversation").PairConversation;
+let PairConversationBoundary: typeof import("./PairConversation").PairConversationBoundary;
+let pairMessages: typeof import("./PairConversation").pairMessages;
+let InternalMessageBubble: typeof import("./InternalMessageBubble").InternalMessageBubble;
+let EMPTY_TIMELINE: typeof import("./reduce").EMPTY_TIMELINE;
+let reduceEvent: typeof import("./reduce").reduceEvent;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useI18nStore: { getState: () => ({ ui: "en" }) } }));
+  vi.doMock("@/hooks/useStickToBottom", () => ({ useStickToBottom: () => ({ rootRef: { current: null }, contentRef: { current: null }, atEnd: true, jumpToEnd: () => {}, follow: () => {} }) }));
+  ({ PairConversation, PairConversationBoundary, pairMessages } = await import("./PairConversation"));
+  ({ InternalMessageBubble } = await import("./InternalMessageBubble"));
+  ({ EMPTY_TIMELINE, reduceEvent } = await import("./reduce"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/hooks/useStickToBottom");
+  vi.resetModules();
+});
 function envelope(seq: number, from: string, to: string | null, text = `Message ${seq}`): SocietyEnvelope {
   return { seq, event_id: `m${seq}`, msg_type: "SAY", from_agent: from, to_agent: to, trace_id: "trace", parent_event_id: null, ts_ms: seq * 1000, cost_usd: 0, payload: { text } };
 }

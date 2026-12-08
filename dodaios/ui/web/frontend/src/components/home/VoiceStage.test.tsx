@@ -7,46 +7,62 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { VoiceStage, hintFor } from "@/components/home/VoiceStage";
-import { NEAR_END_PX, isNearEnd } from "@/hooks/useStickToBottom";
-import { greetingKey } from "@/components/home/Greeting";
-import { useHomeStore } from "@/store/home";
-import { useEventStore } from "@/store/events";
 import type { TranscriptLine } from "@/lib/homeTranscript";
 
 const t = (key: string) => key;
+const call = { active: false };
 
-// The composer owns hooks of its own (engine, Prompt Mode); the stage's
-// scrolling is what these tests are about, so it stands in as a marker.
-vi.mock("@/components/home/VoiceComposer", () => ({
-  VoiceComposer: ({ hint }: { hint: string }) => <div data-testid="voice-composer">{hint}</div>,
-}));
-const call = vi.hoisted(() => ({ active: false }));
-vi.mock("@/components/agentic/useVoiceCall", () => ({
-  useVoiceCall: () => ({ active: call.active, busy: false, connecting: false, toggleCall: () => {} }),
-}));
-vi.mock("@/hooks/useVoiceReadiness", () => ({
-  useVoiceReadiness: () => ({
-    connected: true,
-    warming: false,
-    ready: true,
-    voiceWarming: false,
-    bootWarming: false,
-  }),
-}));
-vi.mock("@/hooks/useWakeWord", () => ({
-  useWakeWord: () => ({ config: { phrase: "Hey George" }, loading: false, error: null }),
-}));
+let VoiceStage: typeof import("@/components/home/VoiceStage").VoiceStage;
+let hintFor: typeof import("@/components/home/VoiceStage").hintFor;
+let NEAR_END_PX: typeof import("@/hooks/useStickToBottom").NEAR_END_PX;
+let isNearEnd: typeof import("@/hooks/useStickToBottom").isNearEnd;
+let greetingKey: typeof import("@/components/home/Greeting").greetingKey;
+let useHomeStore: typeof import("@/store/home").useHomeStore;
+let useEventStore: typeof import("@/store/events").useEventStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  // The composer owns hooks of its own (engine, Prompt Mode); the stage's
+  // scrolling is what these tests are about, so it stands in as a marker.
+  vi.doMock("@/components/home/VoiceComposer", () => ({
+    VoiceComposer: ({ hint }: { hint: string }) => <div data-testid="voice-composer">{hint}</div>,
+  }));
+  vi.doMock("@/components/agentic/useVoiceCall", () => ({
+    useVoiceCall: () => ({ active: call.active, busy: false, connecting: false, toggleCall: () => {} }),
+  }));
+  vi.doMock("@/hooks/useVoiceReadiness", () => ({
+    useVoiceReadiness: () => ({
+      connected: true,
+      warming: false,
+      ready: true,
+      voiceWarming: false,
+      bootWarming: false,
+    }),
+  }));
+  vi.doMock("@/hooks/useWakeWord", () => ({
+    useWakeWord: () => ({ config: { phrase: "Hey George" }, loading: false, error: null }),
+  }));
+  ({ VoiceStage, hintFor } = await import("@/components/home/VoiceStage"));
+  ({ NEAR_END_PX, isNearEnd } = await import("@/hooks/useStickToBottom"));
+  ({ greetingKey } = await import("@/components/home/Greeting"));
+  ({ useHomeStore } = await import("@/store/home"));
+  ({ useEventStore } = await import("@/store/events"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/components/home/VoiceComposer");
+  vi.doUnmock("@/components/agentic/useVoiceCall");
+  vi.doUnmock("@/hooks/useVoiceReadiness");
+  vi.doUnmock("@/hooks/useWakeWord");
+  vi.resetModules();
+});
 
 class NoopResizeObserver {
   observe() {}
   unobserve() {}
   disconnect() {}
-}
-if (typeof globalThis.ResizeObserver === "undefined") {
-  globalThis.ResizeObserver = NoopResizeObserver as unknown as typeof ResizeObserver;
 }
 
 /** The greeting reads the profile name (a query), so the stage mounts like the app. */
@@ -78,8 +94,13 @@ function viewport(): HTMLElement {
   return el as HTMLElement;
 }
 
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", NoopResizeObserver);
+});
+
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   call.active = false;
   useHomeStore.getState().resetTranscript();
   useEventStore.setState({ voiceState: "idle" });

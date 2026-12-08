@@ -1,12 +1,23 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { usePublishIdentity } from "./usePublishIdentity";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
-const modules = vi.hoisted(() => ({ publishingUi: 0 }));
-vi.mock("@/components/marketplace/PublishIdentity", () => {
-  modules.publishingUi += 1;
-  return {};
+const modules = { publishingUi: 0 };
+
+let usePublishIdentity: typeof import("./usePublishIdentity").usePublishIdentity;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/components/marketplace/PublishIdentity", () => {
+    modules.publishingUi += 1;
+    return {};
+  });
+  ({ usePublishIdentity } = await import("./usePublishIdentity"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/components/marketplace/PublishIdentity");
+  vi.resetModules();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 

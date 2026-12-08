@@ -2,13 +2,24 @@
  * The waiting comments: they collect, go out together, and a failed send
  * keeps them for another try.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ sendNodeComments: vi.fn(async (_card: unknown, _comments: unknown) => undefined) }));
-vi.mock("./askDodaios", () => api);
-
-import { useNodeCommentDraft } from "./nodeCommentDraft";
 import type { NodeCard } from "./nodeModel";
+
+const api = { sendNodeComments: vi.fn(async (_card: unknown, _comments: unknown) => undefined) };
+
+let useNodeCommentDraft: typeof import("./nodeCommentDraft").useNodeCommentDraft;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("./askDodaios", () => api);
+  ({ useNodeCommentDraft } = await import("./nodeCommentDraft"));
+});
+
+afterAll(() => {
+  vi.doUnmock("./askDodaios");
+  vi.resetModules();
+});
 
 const CARD = { id: "n-1", key: "node:n-1", title: "Brief" } as unknown as NodeCard;
 const draft = () => useNodeCommentDraft.getState();

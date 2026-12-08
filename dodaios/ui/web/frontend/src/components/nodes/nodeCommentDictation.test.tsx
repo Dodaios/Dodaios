@@ -5,20 +5,36 @@
  */
 import { useRef } from "react";
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import { useEventStore } from "@/store/events";
-import {
-  NODE_DICTATE_MESSAGE,
-  NODE_DICTATION_STATE_MESSAGE,
-  NODE_DICTATION_TEXT_MESSAGE,
-  NODE_READY_MESSAGE,
-  parseNodeDictate,
-} from "./nodeBridge";
-import { useNodeCommentDictation } from "./nodeCommentDictation";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sentToBackend = vi.fn();
-vi.mock("@/hooks/useWebSocket", () => ({ getWSClient: () => ({ send: sentToBackend }) }));
+
+let useEventStore: typeof import("@/store/events").useEventStore;
+let NODE_DICTATE_MESSAGE: typeof import("./nodeBridge").NODE_DICTATE_MESSAGE;
+let NODE_DICTATION_STATE_MESSAGE: typeof import("./nodeBridge").NODE_DICTATION_STATE_MESSAGE;
+let NODE_DICTATION_TEXT_MESSAGE: typeof import("./nodeBridge").NODE_DICTATION_TEXT_MESSAGE;
+let NODE_READY_MESSAGE: typeof import("./nodeBridge").NODE_READY_MESSAGE;
+let parseNodeDictate: typeof import("./nodeBridge").parseNodeDictate;
+let useNodeCommentDictation: typeof import("./nodeCommentDictation").useNodeCommentDictation;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useWebSocket", () => ({ getWSClient: () => ({ send: sentToBackend }) }));
+  ({ useEventStore } = await import("@/store/events"));
+  ({
+    NODE_DICTATE_MESSAGE,
+    NODE_DICTATION_STATE_MESSAGE,
+    NODE_DICTATION_TEXT_MESSAGE,
+    NODE_READY_MESSAGE,
+    parseNodeDictate,
+  } = await import("./nodeBridge"));
+  ({ useNodeCommentDictation } = await import("./nodeCommentDictation"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.resetModules();
+});
 
 function Harness({ active = true }: { active?: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);

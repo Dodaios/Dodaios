@@ -14,46 +14,70 @@
  * - previous / next walk the pages this conversation made,
  * - "Open in Nodes" hands the node to the section.
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { readComposerDraft } from "@/components/agentchat/composerDrafts";
-import { EMPTY_TIMELINE, type TimelineItem } from "@/components/agentchat/reduce";
-import { useNodeCommentDraft } from "@/components/nodes/nodeCommentDraft";
+import type { TimelineItem } from "@/components/agentchat/reduce";
 import type { NodeCard } from "@/components/nodes/nodeModel";
-import { nodesResponse, typedNodeCard } from "@/components/nodes/testCards";
 import type { ArtifactSummary, OutputSummary } from "@/hooks/useOutputs";
-import { useAgentChatStore } from "@/store/agentChat";
-import { useEventStore } from "@/store/events";
-import { openNodePeek, useNodePeek } from "@/store/nodePeek";
-import { NodePeekHost } from "./NodePeekHost";
 
-vi.mock("@/hooks/useWebSocket", () => ({ getWSClient: () => null }));
+let readComposerDraft: typeof import("@/components/agentchat/composerDrafts").readComposerDraft;
+let EMPTY_TIMELINE: typeof import("@/components/agentchat/reduce").EMPTY_TIMELINE;
+let useNodeCommentDraft: typeof import("@/components/nodes/nodeCommentDraft").useNodeCommentDraft;
+let nodesResponse: typeof import("@/components/nodes/testCards").nodesResponse;
+let typedNodeCard: typeof import("@/components/nodes/testCards").typedNodeCard;
+let useAgentChatStore: typeof import("@/store/agentChat").useAgentChatStore;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let openNodePeek: typeof import("@/store/nodePeek").openNodePeek;
+let useNodePeek: typeof import("@/store/nodePeek").useNodePeek;
+let NodePeekHost: typeof import("./NodePeekHost").NodePeekHost;
+let DOC: NodeCard;
+let DOC_REF: string;
 
-// These tests pin the window around the node, on the node's page (its bar,
-// comments, menu, keys); a typed node opening straight in its native editor
-// is pinned in views/VisualizationView.editors.test.tsx.
-vi.mock("@/components/nodes/editors/types", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/components/nodes/editors/types")>()),
-  isEditableType: () => false,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useWebSocket", () => ({ getWSClient: () => null }));
+  // These tests pin the window around the node, on the node's page (its bar,
+  // comments, menu, keys); a typed node opening straight in its native editor
+  // is pinned in views/VisualizationView.editors.test.tsx.
+  vi.doMock("@/components/nodes/editors/types", async () => ({
+    ...(await vi.importActual<typeof import("@/components/nodes/editors/types")>("@/components/nodes/editors/types")),
+    isEditableType: () => false,
+  }));
+  // The conversation is the front page's own stage; here it only has to show
+  // which chat store it was handed.
+  vi.doMock("@/components/home/ChatStage", async () => {
+    const { useAgentChat } = await import("@/components/agentchat/AgentChatStoreContext");
+    return {
+      ChatStage: () => {
+        const surface = useAgentChat((s) => s.surface);
+        return (
+          <div data-testid="chat-stage-stub" data-surface={surface}>
+            {/* A textarea: jsdom does not know `isContentEditable`, the composer's own kind of field. */}
+            <textarea data-jarvis-chat-input="" />
+          </div>
+        );
+      },
+    };
+  });
+  ({ readComposerDraft } = await import("@/components/agentchat/composerDrafts"));
+  ({ EMPTY_TIMELINE } = await import("@/components/agentchat/reduce"));
+  ({ useNodeCommentDraft } = await import("@/components/nodes/nodeCommentDraft"));
+  ({ nodesResponse, typedNodeCard } = await import("@/components/nodes/testCards"));
+  ({ useAgentChatStore } = await import("@/store/agentChat"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ openNodePeek, useNodePeek } = await import("@/store/nodePeek"));
+  ({ NodePeekHost } = await import("./NodePeekHost"));
+  DOC = typedNodeCard("doc-1", { title: "Launch notes", type: "docs" });
+  DOC_REF = `${DOC.slug}::${DOC.path}`;
+});
 
-// The conversation is the front page's own stage; here it only has to show
-// which chat store it was handed.
-vi.mock("@/components/home/ChatStage", async () => {
-  const { useAgentChat } = await import("@/components/agentchat/AgentChatStoreContext");
-  return {
-    ChatStage: () => {
-      const surface = useAgentChat((s) => s.surface);
-      return (
-        <div data-testid="chat-stage-stub" data-surface={surface}>
-          {/* A textarea: jsdom does not know `isContentEditable`, the composer's own kind of field. */}
-          <textarea data-jarvis-chat-input="" />
-        </div>
-      );
-    },
-  };
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.doUnmock("@/components/nodes/editors/types");
+  vi.doUnmock("@/components/home/ChatStage");
+  vi.resetModules();
 });
 
 const PLAN_RUN: OutputSummary = { slug: "run-1", status: "success", utterance: "Write the business plan" } as OutputSummary;
@@ -62,8 +86,6 @@ const PLAN_FILE: ArtifactSummary = {
   preview: "<title>Business plan v1</title>", title: "Business plan v1",
 } as ArtifactSummary;
 const PLAN = `run-1::${PLAN_FILE.path}`;
-const DOC = typedNodeCard("doc-1", { title: "Launch notes", type: "docs" });
-const DOC_REF = `${DOC.slug}::${DOC.path}`;
 
 function installFetchMock(typed: NodeCard[] = []) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

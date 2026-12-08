@@ -1,17 +1,22 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import en from "@/i18n/locales/onboarding/en.json";
 import { resumeStep, SETUP_STEP_IDS, WALK_STOPS, walkStopsFor, WIZARD_STEP_IDS } from "./setupSteps";
 
 const SRC = join(__dirname, "..", "..", "..");
+const ONBOARDING_DIR = join(SRC, "components", "onboarding");
 
 function sources(dir: string): string[] {
   const out: string[] = [];
-  for (const name of readdirSync(dir)) {
-    const full = join(dir, name);
-    if (statSync(full).isDirectory()) out.push(...sources(full));
-    else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name)) out.push(full);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (full === ONBOARDING_DIR) continue;
+      out.push(...sources(full));
+    } else if (entry.isFile() && /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+      out.push(full);
+    }
   }
   return out;
 }
@@ -22,7 +27,7 @@ describe("setup steps", () => {
     const block = /ONBOARDING_STEPS: list\[str\] = \[([\s\S]*?)\]/.exec(py);
     expect(block).not.toBeNull();
     expect([...block![1].matchAll(/"([a-z-]+)"/g)].map((m) => m[1])).toEqual([...SETUP_STEP_IDS]);
-  });
+  }, 15_000);
 
   it("show three steps in the window, then the walk", () => {
     expect([...WIZARD_STEP_IDS]).toEqual(["name", "connect", "voice"]);
@@ -57,19 +62,19 @@ describe("the walk", () => {
   });
 
   it("points only at anchors the app actually sets", () => {
-    const code = sources(SRC)
-      .filter((f) => !f.includes(join("components", "onboarding")))
+    const tourTexts = sources(SRC)
       .map((f) => readFileSync(f, "utf8"))
-      .join("\n");
+      .filter((text) => text.includes("data-tour"));
+    const has = (needle: string) => tourTexts.some((text) => text.includes(needle));
     for (const stop of WALK_STOPS) {
       if (!stop.anchor) continue;
-      const literal = code.includes(`data-tour="${stop.anchor}"`);
+      const literal = has(`data-tour="${stop.anchor}"`);
       // Sidebar rows and Settings groups get theirs from a template.
-      const nav = stop.anchor.startsWith("nav-") && code.includes("data-tour={`nav-${item.id}`}");
-      const group = stop.anchor.startsWith("settings-") && code.includes("data-tour={`settings-${section.id}`}");
+      const nav = stop.anchor.startsWith("nav-") && has("data-tour={`nav-${item.id}`}");
+      const group = stop.anchor.startsWith("settings-") && has("data-tour={`settings-${section.id}`}");
       expect(literal || nav || group, stop.anchor).toBe(true);
     }
-  });
+  }, 15_000);
 
   it("ends on the chat", () => {
     const last = WALK_STOPS[WALK_STOPS.length - 1];

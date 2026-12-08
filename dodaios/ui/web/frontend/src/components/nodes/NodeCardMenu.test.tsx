@@ -14,22 +14,37 @@
  * - a delete the server refuses with 409 says "still being worked on" in
  *   the question itself, which stays open.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { useArtifactFavorites } from "@/hooks/useArtifactFavorites";
-import { NodeCardMenu, cardBrowserUrl, useNodeCardActions, type NodeCardMenuProps } from "./NodeCardMenu";
+import type { NodeCardMenuProps } from "./NodeCardMenu";
 import type { NodeCard } from "./nodeModel";
 
-const chat = vi.hoisted(() => ({
+const chat = {
   requestNewNode: vi.fn(async () => undefined),
   askDodaiosToChange: vi.fn(async (_card: unknown) => undefined),
-}));
-vi.mock("./askDodaios", () => chat);
+};
+const external = { openExternalUrl: vi.fn(async (_url: string) => true) };
 
-const external = vi.hoisted(() => ({ openExternalUrl: vi.fn(async (_url: string) => true) }));
-vi.mock("@/lib/openExternal", () => external);
+let useArtifactFavorites: typeof import("@/hooks/useArtifactFavorites").useArtifactFavorites;
+let NodeCardMenu: typeof import("./NodeCardMenu").NodeCardMenu;
+let cardBrowserUrl: typeof import("./NodeCardMenu").cardBrowserUrl;
+let useNodeCardActions: typeof import("./NodeCardMenu").useNodeCardActions;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("./askDodaios", () => chat);
+  vi.doMock("@/lib/openExternal", () => external);
+  ({ useArtifactFavorites } = await import("@/hooks/useArtifactFavorites"));
+  ({ NodeCardMenu, cardBrowserUrl, useNodeCardActions } = await import("./NodeCardMenu"));
+});
+
+afterAll(() => {
+  vi.doUnmock("./askDodaios");
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 function card(key: string, over: Partial<NodeCard> = {}): NodeCard {
   return {

@@ -47,8 +47,7 @@ function stubFetch(responses: Record<string, unknown>) {
     if (!key) return jsonResponse({ detail: "unexpected call" }, false, 404);
     return jsonResponse(responses[key]);
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
 }
 
 function withClient(node: ReactElement) {
@@ -80,6 +79,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

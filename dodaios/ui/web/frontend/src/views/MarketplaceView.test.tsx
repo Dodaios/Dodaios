@@ -11,18 +11,31 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { CommunityResponse } from "@/views/PluginsCommunity";
 
 const openExternalUrl = vi.fn();
-vi.mock("@/lib/openExternal", () => ({
-  openExternalUrl: (url: string) => openExternalUrl(url),
-}));
 
-import { MarketplaceView } from "@/views/MarketplaceView";
-import { MARKETPLACE_WEB_URL } from "@/lib/branding";
-import { setUiLanguage } from "@/i18n";
-import { useEventStore } from "@/store/events";
-import type { CommunityResponse } from "@/views/PluginsCommunity";
+let MarketplaceView: typeof import("@/views/MarketplaceView").MarketplaceView;
+let MARKETPLACE_WEB_URL: typeof import("@/lib/branding").MARKETPLACE_WEB_URL;
+let setUiLanguage: typeof import("@/i18n").setUiLanguage;
+let useEventStore: typeof import("@/store/events").useEventStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/openExternal", () => ({
+    openExternalUrl: (url: string) => openExternalUrl(url),
+  }));
+  ({ MarketplaceView } = await import("@/views/MarketplaceView"));
+  ({ MARKETPLACE_WEB_URL } = await import("@/lib/branding"));
+  ({ setUiLanguage } = await import("@/i18n"));
+  ({ useEventStore } = await import("@/store/events"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 const INDEX: CommunityResponse = {
   status: "fresh",

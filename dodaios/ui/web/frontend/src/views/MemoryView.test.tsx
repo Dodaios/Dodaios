@@ -87,7 +87,7 @@ function stubFetch() {
             : { action: "added", item: ITEMS[0], ok: true, forgotten: 1, undo_token: "tok1", restored: 1 };
     return { ok: true, status: 200, json: async () => body } as Response;
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
 }
 
 /** Opens a branded select and picks an option by its label. */
@@ -110,7 +110,11 @@ beforeAll(async () => {
   await loadLocaleChunk("memory");
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("MemoryView", () => {
   it("groups memories by kind and inspects one with its timeline", async () => {

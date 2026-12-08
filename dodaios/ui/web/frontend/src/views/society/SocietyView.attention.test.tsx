@@ -6,31 +6,31 @@ let useAgentNavigation: typeof import("./agentNavigation").useAgentNavigation;
 let LAST_AGENT_STORAGE_KEY: typeof import("./lastAgent").LAST_AGENT_STORAGE_KEY;
 let SocietyView: typeof import("./SocietyView").SocietyView;
 
-const reveal = vi.hoisted(() => ({ calls: [] as unknown[] }));
-vi.mock("./agentNavigation", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./agentNavigation")>();
-  return { ...actual, revealCard: vi.fn(async (target: unknown) => { reveal.calls.push(target); return true; }) };
-});
-vi.mock("@/hooks/useAppInstance", () => ({ useAppInstance: () => ({ name: "default", isDev: false }) }));
-vi.mock("@tanstack/react-query", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQueryClient: () => ({ invalidateQueries: async () => undefined }),
-}));
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true, fill: (t: string) => t, translate: (k: string) => k }));
-vi.mock("@/components/society/chat/useModelMenuData", () => ({ useModelMenuData: () => undefined }));
-vi.mock("@/lib/societyChatGroups", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/societyChatGroups")>()),
-  useSocietyChatGroups: () => ({ data: [], isSuccess: true, isError: false, failureCount: 0 }),
-}));
-vi.mock("@/components/society/data", () => ({ useQuickCreateAgent: () => vi.fn(), useSocietyRoster: () => ({ data: { sample: false, agents: [
-  { agentId: "jarvis", name: "Lead", tier: "lead", state: "idle" },
-  { agentId: "scout", name: "Scout", tier: "specialist", state: "waiting" },
-] }, isLoading: false }) }));
-vi.mock("@/components/society/card/AgentCardOverlay", () => ({ AgentCardOverlay: ({ agent }: any) => <div data-testid="workspace">{agent.name}</div> }));
-vi.mock("@/components/society/roster/RosterRail", () => ({ RosterRail: () => <div data-testid="roster" /> }));
+const reveal = { calls: [] as unknown[] };
 
 beforeAll(async () => {
   vi.resetModules();
+  vi.doMock("./agentNavigation", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("./agentNavigation")>();
+    return { ...actual, revealCard: vi.fn(async (target: unknown) => { reveal.calls.push(target); return true; }) };
+  });
+  vi.doMock("@/hooks/useAppInstance", () => ({ useAppInstance: () => ({ name: "default", isDev: false }) }));
+  vi.doMock("@tanstack/react-query", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@tanstack/react-query")>()),
+    useQueryClient: () => ({ invalidateQueries: async () => undefined }),
+  }));
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true, fill: (t: string) => t, translate: (k: string) => k }));
+  vi.doMock("@/components/society/chat/useModelMenuData", () => ({ useModelMenuData: () => undefined }));
+  vi.doMock("@/lib/societyChatGroups", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/societyChatGroups")>()),
+    useSocietyChatGroups: () => ({ data: [], isSuccess: true, isError: false, failureCount: 0 }),
+  }));
+  vi.doMock("@/components/society/data", () => ({ useQuickCreateAgent: () => vi.fn(), useSocietyRoster: () => ({ data: { sample: false, agents: [
+    { agentId: "jarvis", name: "Lead", tier: "lead", state: "idle" },
+    { agentId: "scout", name: "Scout", tier: "specialist", state: "waiting" },
+  ] }, isLoading: false }) }));
+  vi.doMock("@/components/society/card/AgentCardOverlay", () => ({ AgentCardOverlay: ({ agent }: any) => <div data-testid="workspace">{agent.name}</div> }));
+  vi.doMock("@/components/society/roster/RosterRail", () => ({ RosterRail: () => <div data-testid="roster" /> }));
   ({ useEventStore } = await import("@/store/events"));
   ({ useAgentNavigation } = await import("./agentNavigation"));
   ({ LAST_AGENT_STORAGE_KEY } = await import("./lastAgent"));
@@ -44,6 +44,15 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 afterAll(() => {
+  vi.doUnmock("./agentNavigation");
+  vi.doUnmock("@/hooks/useAppInstance");
+  vi.doUnmock("@tanstack/react-query");
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/components/society/chat/useModelMenuData");
+  vi.doUnmock("@/lib/societyChatGroups");
+  vi.doUnmock("@/components/society/data");
+  vi.doUnmock("@/components/society/card/AgentCardOverlay");
+  vi.doUnmock("@/components/society/roster/RosterRail");
   vi.resetModules();
 });
 

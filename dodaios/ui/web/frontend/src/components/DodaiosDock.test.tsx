@@ -1,14 +1,28 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, vi, beforeAll, beforeEach, afterAll, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 
 const send = vi.fn();
 const playDropConfirm = vi.fn();
-vi.mock("@/hooks/useWebSocket", () => ({ getWSClient: () => ({ send }) }));
-vi.mock("@/lib/sound", () => ({ playDropConfirm: () => playDropConfirm() }));
 
-import { DodaiosDock, MISSION_DND_MIME } from "./DodaiosDock";
-import { useEventStore } from "@/store/events";
-import { useMissionDrag } from "@/store/missionDrag";
+let DodaiosDock: typeof import("./DodaiosDock").DodaiosDock;
+let MISSION_DND_MIME: typeof import("./DodaiosDock").MISSION_DND_MIME;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useMissionDrag: typeof import("@/store/missionDrag").useMissionDrag;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useWebSocket", () => ({ getWSClient: () => ({ send }) }));
+  vi.doMock("@/lib/sound", () => ({ playDropConfirm: () => playDropConfirm() }));
+  ({ DodaiosDock, MISSION_DND_MIME } = await import("./DodaiosDock"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useMissionDrag } = await import("@/store/missionDrag"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.doUnmock("@/lib/sound");
+  vi.resetModules();
+});
 
 function fakeDataTransfer(json: string) {
   return {
@@ -21,7 +35,13 @@ function fakeDataTransfer(json: string) {
 }
 
 describe("DodaiosDock", () => {
+  let origEnsureActiveThread: typeof useEventStore extends { getState(): infer S }
+    ? S extends { ensureActiveThread: infer F }
+      ? F
+      : unknown
+    : unknown;
   beforeEach(() => {
+    origEnsureActiveThread ??= useEventStore.getState().ensureActiveThread;
     send.mockClear();
     playDropConfirm.mockClear();
     useMissionDrag.getState().end();
@@ -30,7 +50,10 @@ describe("DodaiosDock", () => {
       ensureActiveThread: async () => "thread-9",
     } as never);
   });
-  afterEach(() => cleanup());
+  afterEach(() => {
+    cleanup();
+    useEventStore.setState({ ensureActiveThread: origEnsureActiveThread } as never);
+  });
 
   it("sends a mission.inject command on a valid drop", async () => {
     render(<DodaiosDock />);

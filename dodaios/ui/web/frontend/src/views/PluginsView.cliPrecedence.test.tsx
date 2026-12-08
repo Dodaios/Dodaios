@@ -41,14 +41,18 @@ function plugin(over: Partial<Plugin> = {}): Plugin {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("CLI precedence hint", () => {
   it("names the CLI and the plugin on a connected plugin row", async () => {
-    (globalThis as unknown as { fetch: typeof fetch }).fetch = vi.fn(async () => ({
-      ok: true, status: 200, json: async () => CATALOG,
-    }) as Response) as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true, status: 200, json: async () => CATALOG,
+      }) as Response),
+    );
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>

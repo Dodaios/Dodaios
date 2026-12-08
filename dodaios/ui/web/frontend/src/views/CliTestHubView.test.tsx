@@ -10,7 +10,7 @@
  * request error. The backend is built concurrently, so every test drives the
  * view through a mocked fetch surface — no real network.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -20,15 +20,25 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { CliTestHubView } from "@/views/CliTestHubView";
-import { useEventStore } from "@/store/events";
+let CliTestHubView: typeof import("@/views/CliTestHubView").CliTestHubView;
+let useEventStore: typeof import("@/store/events").useEventStore;
 
-// ChatInput (pulled in via ViewHeader's module) lazily grabs a WS client in a
-// send handler; null keeps it a deterministic no-op in jsdom.
-vi.mock("@/hooks/useWebSocket", () => ({
-  getWSClient: () => null,
-  useWebSocket: () => undefined,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  // ChatInput (pulled in via ViewHeader's module) lazily grabs a WS client in a
+  // send handler; null keeps it a deterministic no-op in jsdom.
+  vi.doMock("@/hooks/useWebSocket", () => ({
+    getWSClient: () => null,
+    useWebSocket: () => undefined,
+  }));
+  ({ CliTestHubView } = await import("@/views/CliTestHubView"));
+  ({ useEventStore } = await import("@/store/events"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.resetModules();
+});
 
 function freshClient(): QueryClient {
   return new QueryClient({
@@ -76,8 +86,7 @@ function installFetchMock(routes: Record<string, () => RouteResult>) {
     }
     throw new Error(`unexpected fetch ${url}`);
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
 
@@ -134,6 +143,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   useEventStore.setState({ assistantName: prevAssistantName });
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

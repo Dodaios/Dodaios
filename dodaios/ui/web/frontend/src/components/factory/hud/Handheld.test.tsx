@@ -1,8 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 import type { NewOrder, OrderSource } from "../data/source";
-import { Handheld } from "./Handheld";
 
 /**
  * A new order goes to the folder the person chose on the handheld. The folders
@@ -10,23 +9,36 @@ import { Handheld } from "./Handheld";
  * folder in use when that one is no project yet.
  */
 
-vi.mock("@/components/agentic/AgentMark", () => ({ AgentMark: () => null }));
 /** What the next reads of the agent list give; the last entry repeats. */
-const reads = vi.hoisted(() => ({ next: [] as (() => Promise<unknown>)[] }));
+const reads = { next: [] as (() => Promise<unknown>)[] };
 const CATALOG = { providers: [{ id: "provider-a", label: "Agent A", agent: "agent-a" }], default_cwd: "C:\\work\\scratch\\" };
 
-vi.mock("@/lib/agentChatApi", () => ({
-  fetchAgentChatCatalog: () => (reads.next.length > 1 ? reads.next.shift()! : reads.next[0])(),
-  pickAgentChatFolder: async () => "D:\\elsewhere\\picked",
-}));
-vi.mock("@/lib/agenticIdeApi", () => ({
-  fetchIdeProjects: async () => ({
-    projects: [
-      { id: "p1", name: "Site", path: "C:\\work\\site", archived: false },
-      { id: "p2", name: "Old", path: "C:\\work\\old", archived: true },
-    ],
-  }),
-}));
+let Handheld: typeof import("./Handheld").Handheld;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/components/agentic/AgentMark", () => ({ AgentMark: () => null }));
+  vi.doMock("@/lib/agentChatApi", () => ({
+    fetchAgentChatCatalog: () => (reads.next.length > 1 ? reads.next.shift()! : reads.next[0])(),
+    pickAgentChatFolder: async () => "D:\\elsewhere\\picked",
+  }));
+  vi.doMock("@/lib/agenticIdeApi", () => ({
+    fetchIdeProjects: async () => ({
+      projects: [
+        { id: "p1", name: "Site", path: "C:\\work\\site", archived: false },
+        { id: "p2", name: "Old", path: "C:\\work\\old", archived: true },
+      ],
+    }),
+  }));
+  ({ Handheld } = await import("./Handheld"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/components/agentic/AgentMark");
+  vi.doUnmock("@/lib/agentChatApi");
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.resetModules();
+});
 
 beforeEach(() => { reads.next = [async () => CATALOG]; });
 afterEach(() => { cleanup(); vi.useRealTimers(); });

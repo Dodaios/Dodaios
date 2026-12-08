@@ -1,9 +1,20 @@
 import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
-import { LiveProfile, type LiveAuthMode, type LiveProfileValue } from "./LiveProfile";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import type { LiveAuthMode, LiveProfileValue } from "./LiveProfile";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+let LiveProfile: typeof import("./LiveProfile").LiveProfile;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  ({ LiveProfile } = await import("./LiveProfile"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it("requires an explicit thinking model and sends one coherent selection", async () => {

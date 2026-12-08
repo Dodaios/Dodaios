@@ -44,7 +44,7 @@ function installFetchMock(routes: Record<string, () => RouteResult>) {
     }
     throw new Error(`unexpected fetch ${method} ${url}`);
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return calls;
 }
 
@@ -75,6 +75,7 @@ const GITHUB_PROFILE = {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

@@ -16,7 +16,10 @@ const FULL = {
   restart_required: true,
 };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("useKeybinds", () => {
   it("loads keybinds from the API", async () => {

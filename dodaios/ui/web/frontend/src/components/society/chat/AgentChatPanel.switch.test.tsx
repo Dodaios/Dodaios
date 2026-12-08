@@ -1,70 +1,104 @@
-import { useTranscriptViewStore } from "./useTranscriptView";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-import { EMPTY_TIMELINE, reduceEvents, type Timeline, type UserItem } from "@/components/agentchat/reduce";
+import type { Timeline, UserItem } from "@/components/agentchat/reduce";
 import type { SocietyAgent } from "../data";
-import {
-  AgentChatPanel,
-  UserBubble,
-  itemsForOpenSession,
-  useSocietyChatStore,
-  setJarvisCardMode,
-} from "./AgentChatPanel";
-import { useAgentChatStore } from "@/store/agentChat";
-import { useEventStore } from "@/store/events";
 import type { AgentChatEvent, AgentChatSession } from "@/lib/agentChatApi";
 import type { ChatAttachment } from "@/lib/agentChatApi";
-import { useHomeStore } from "@/store/home";
-import { DodaiosHistoryRail } from "./DodaiosHistoryRail";
-import { useRoutineNavigation } from "./routineNavigation";
-import * as cardData from "../cardData";
 
-const attachmentState = vi.hoisted(() => ({
+const attachmentState = {
   current: [] as ChatAttachment[],
   clear: vi.fn(),
   restore: vi.fn(),
-}));
+};
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, fill: (text: string) => text, useUiLanguage: () => "en", useI18nStore: { getState: () => ({ ui: "en" }) } }));
-vi.mock("./AgentModelPicker", () => ({ AgentModelPicker: () => null }));
-vi.mock("@/components/home/VoiceComposer", () => ({ VoiceComposer: ({ onExit }: { onExit?: () => void }) => (
-  <div data-testid="voice-composer">{onExit ? <button type="button" data-testid="voice-mode-exit" onClick={onExit} /> : null}</div>
-) }));
-vi.mock("@/components/home/Greeting", () => ({ Greeting: () => <div>Greeting</div> }));
-const toggleCall = vi.hoisted(() => vi.fn(async () => undefined));
-vi.mock("@/components/agentic/useVoiceCall", () => ({
-  useVoiceCall: () => ({ active: false, connecting: false, busy: false, toggleCall }),
-}));
-vi.mock("@/hooks/useVoiceReadiness", () => ({ useVoiceReadiness: () => ({ connected: true, warming: false }) }));
-vi.mock("@/hooks/useWakeWord", () => ({ useWakeWord: () => ({ config: { phrase: "Hey Jarvis" } }) }));
-vi.mock("../data", async (original) => ({
-  ...(await original<typeof import("../data")>()),
-  useSocietyCapabilities: () => ({ isLoading: false, data: [] }),
-}));
-vi.mock("@/components/agentchat/useComposerDictation", () => ({
-  useComposerDictation: () => ({ dictating: false, stop() {}, toggle() {} }),
-}));
-vi.mock("@/components/agentchat/DictationButton", () => ({ DictationButton: () => null }));
-vi.mock("@/components/agentchat/useChatAttachments", async (importOriginal) => ({
-  // The pure helpers (attachmentMedia, ...) stay real; only the hook is scripted.
-  ...(await importOriginal<typeof import("@/components/agentchat/useChatAttachments")>()),
-  restoreHeldFiles: (_owner: object, _key: string, files: { attachments: ChatAttachment[] }) => {
-    attachmentState.current = files.attachments;
-    attachmentState.restore(files);
-  },
-  useChatAttachments: () => ({
-    attachments: attachmentState.current,
-    analyzing: 0,
-    dragging: false,
-    dragHandlers: {},
-    clear: attachmentState.clear,
-    take: () => { const attachments = attachmentState.current; attachmentState.clear(); return { attachments, previews: {} }; },
-    restore: (files: { attachments: ChatAttachment[] }) => { attachmentState.current = files.attachments; attachmentState.restore(files); },
-    remove() {},
-    attachFiles() {},
-  }),
-}));
+const toggleCall = vi.fn(async () => undefined);
+
+let useTranscriptViewStore: typeof import("./useTranscriptView").useTranscriptViewStore;
+let EMPTY_TIMELINE: typeof import("@/components/agentchat/reduce").EMPTY_TIMELINE;
+let reduceEvents: typeof import("@/components/agentchat/reduce").reduceEvents;
+let AgentChatPanel: typeof import("./AgentChatPanel").AgentChatPanel;
+let UserBubble: typeof import("./AgentChatPanel").UserBubble;
+let itemsForOpenSession: typeof import("./AgentChatPanel").itemsForOpenSession;
+let useSocietyChatStore: typeof import("./AgentChatPanel").useSocietyChatStore;
+let setJarvisCardMode: typeof import("./AgentChatPanel").setJarvisCardMode;
+let useAgentChatStore: typeof import("@/store/agentChat").useAgentChatStore;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useHomeStore: typeof import("@/store/home").useHomeStore;
+let DodaiosHistoryRail: typeof import("./DodaiosHistoryRail").DodaiosHistoryRail;
+let useRoutineNavigation: typeof import("./routineNavigation").useRoutineNavigation;
+let cardData: typeof import("../cardData");
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, fill: (text: string) => text, useUiLanguage: () => "en", useI18nStore: { getState: () => ({ ui: "en" }) } }));
+  vi.doMock("./AgentModelPicker", () => ({ AgentModelPicker: () => null }));
+  vi.doMock("@/components/home/VoiceComposer", () => ({ VoiceComposer: ({ onExit }: { onExit?: () => void }) => (
+    <div data-testid="voice-composer">{onExit ? <button type="button" data-testid="voice-mode-exit" onClick={onExit} /> : null}</div>
+  ) }));
+  vi.doMock("@/components/home/Greeting", () => ({ Greeting: () => <div>Greeting</div> }));
+  vi.doMock("@/components/agentic/useVoiceCall", () => ({
+    useVoiceCall: () => ({ active: false, connecting: false, busy: false, toggleCall }),
+  }));
+  vi.doMock("@/hooks/useVoiceReadiness", () => ({ useVoiceReadiness: () => ({ connected: true, warming: false }) }));
+  vi.doMock("@/hooks/useWakeWord", () => ({ useWakeWord: () => ({ config: { phrase: "Hey Jarvis" } }) }));
+  vi.doMock("../data", async (original) => ({
+    ...(await original<typeof import("../data")>()),
+    useSocietyCapabilities: () => ({ isLoading: false, data: [] }),
+  }));
+  vi.doMock("@/components/agentchat/useComposerDictation", () => ({
+    useComposerDictation: () => ({ dictating: false, stop() {}, toggle() {} }),
+  }));
+  vi.doMock("@/components/agentchat/DictationButton", () => ({ DictationButton: () => null }));
+  vi.doMock("@/components/agentchat/useChatAttachments", async (importOriginal) => ({
+    // The pure helpers (attachmentMedia, ...) stay real; only the hook is scripted.
+    ...(await importOriginal<typeof import("@/components/agentchat/useChatAttachments")>()),
+    restoreHeldFiles: (_owner: object, _key: string, files: { attachments: ChatAttachment[] }) => {
+      attachmentState.current = files.attachments;
+      attachmentState.restore(files);
+    },
+    useChatAttachments: () => ({
+      attachments: attachmentState.current,
+      analyzing: 0,
+      dragging: false,
+      dragHandlers: {},
+      clear: attachmentState.clear,
+      take: () => { const attachments = attachmentState.current; attachmentState.clear(); return { attachments, previews: {} }; },
+      restore: (files: { attachments: ChatAttachment[] }) => { attachmentState.current = files.attachments; attachmentState.restore(files); },
+      remove() {},
+      attachFiles() {},
+    }),
+  }));
+
+  ({ useTranscriptViewStore } = await import("./useTranscriptView"));
+  ({ EMPTY_TIMELINE, reduceEvents } = await import("@/components/agentchat/reduce"));
+  ({ AgentChatPanel, UserBubble, itemsForOpenSession, useSocietyChatStore, setJarvisCardMode } = await import("./AgentChatPanel"));
+  ({ useAgentChatStore } = await import("@/store/agentChat"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useHomeStore } = await import("@/store/home"));
+  ({ DodaiosHistoryRail } = await import("./DodaiosHistoryRail"));
+  ({ useRoutineNavigation } = await import("./routineNavigation"));
+  cardData = await import("../cardData");
+});
+
+afterAll(() => {
+  useAgentChatStore?.getState().disconnect();
+  useAgentChatStore?.setState({ catalog: null, connections: [] });
+  useSocietyChatStore?.getState().disconnect();
+  useSocietyChatStore?.setState({ catalog: null, connections: [] });
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("./AgentModelPicker");
+  vi.doUnmock("@/components/home/VoiceComposer");
+  vi.doUnmock("@/components/home/Greeting");
+  vi.doUnmock("@/components/agentic/useVoiceCall");
+  vi.doUnmock("@/hooks/useVoiceReadiness");
+  vi.doUnmock("@/hooks/useWakeWord");
+  vi.doUnmock("../data");
+  vi.doUnmock("@/components/agentchat/useComposerDictation");
+  vi.doUnmock("@/components/agentchat/DictationButton");
+  vi.doUnmock("@/components/agentchat/useChatAttachments");
+  vi.resetModules();
+});
 
 class FakeSocket {
   onopen: (() => void) | null = null;
@@ -127,6 +161,7 @@ function reasoningTurn(): Timeline {
 
 const visual = agent({ agentId: "visual-qa", name: "Visual QA" });
 const gmail = agent({ agentId: "gmail-agent", name: "Gmail Agent" });
+const originalScrollIntoView = Element.prototype.scrollIntoView;
 
 beforeEach(() => {
   attachmentState.current = [];
@@ -144,6 +179,7 @@ beforeEach(() => {
     "fetch",
     vi.fn(async () => new Response(JSON.stringify({ providers: [], sessions: [], mapping: [], events: [] }), { status: 200 })),
   );
+  useAgentChatStore.getState().disconnect();
   useSocietyChatStore.getState().disconnect();
   useSocietyChatStore.setState({
     activeSessionId: null,
@@ -156,6 +192,9 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  Element.prototype.scrollIntoView = originalScrollIntoView;
+  useAgentChatStore.getState().disconnect();
+  useSocietyChatStore.getState().disconnect();
   vi.unstubAllGlobals();
 });
 

@@ -18,15 +18,10 @@ async function runUntilTerminal(
   requirement: boolean | null,
 ): Promise<{ issues: PublishedIssue[]; asked: number }> {
   const issues: PublishedIssue[] = [];
-  vi.stubGlobal("window", {
-    location: { protocol: "https:", host: "app.example" },
-    dispatchEvent: (event: Event) => {
-      if (event.type === REALTIME_TRANSPORT_ISSUE_EVENT) {
-        issues.push((event as CustomEvent<RealtimeTransportIssueDetail>).detail.issue);
-      }
-      return true;
-    },
-  });
+  const onIssue = (event: Event) => {
+    issues.push((event as CustomEvent<RealtimeTransportIssueDetail>).detail.issue);
+  };
+  window.addEventListener(REALTIME_TRANSPORT_ISSUE_EVENT, onIssue);
 
   let asked = 0;
   const pending: Array<() => void> = [];
@@ -50,17 +45,25 @@ async function runUntilTerminal(
     cancelSchedule: () => undefined,
   });
 
-  broker.start();
-  while (pending.length > 0) pending.shift()?.();
-  await vi.waitFor(() => expect(asked).toBe(1));
-  // Let `publishFailure` resume past its await before the assertions read the
-  // published list.
-  await Promise.resolve();
-  await Promise.resolve();
-  return { issues, asked };
+  try {
+    broker.start();
+    while (pending.length > 0) pending.shift()?.();
+    await vi.waitFor(() => expect(asked).toBe(1));
+    // Let `publishFailure` resume past its await before the assertions read the
+    // published list.
+    await Promise.resolve();
+    await Promise.resolve();
+    return { issues, asked };
+  } finally {
+    broker.stop();
+    window.removeEventListener(REALTIME_TRANSPORT_ISSUE_EVENT, onIssue);
+  }
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("realtime transport issue gate", () => {
   it("withholds the accusation when no provider needs a browser offer", async () => {

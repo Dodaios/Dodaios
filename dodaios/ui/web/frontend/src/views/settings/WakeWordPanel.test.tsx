@@ -6,62 +6,82 @@
  *   - The phrase input starts empty when the backend returns phrase == "".
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
-// i18n mock: use the real strings from en.json via a pass-through so we can
-// assert on actual English copy rather than key strings.
-// ---------------------------------------------------------------------------
-vi.mock("@/i18n", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/i18n")>();
-  return {
-    ...actual,
-    useT: () => actual.useT(),
-    useUiLanguage: () => "en",
-    useReplyLanguage: () => "auto",
-  };
+let SettingsView: typeof import("@/views/SettingsView").SettingsView;
+
+beforeAll(async () => {
+  vi.resetModules();
+  // ---------------------------------------------------------------------------
+  // i18n mock: use the real strings from en.json via a pass-through so we can
+  // assert on actual English copy rather than key strings.
+  // ---------------------------------------------------------------------------
+  vi.doMock("@/i18n", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/i18n")>();
+    return {
+      ...actual,
+      useT: () => actual.useT(),
+      useUiLanguage: () => "en",
+      useReplyLanguage: () => "auto",
+    };
+  });
+
+  // ---------------------------------------------------------------------------
+  // Silence hooks that make real network calls unrelated to wake-word:
+  //   useWebSocket, useBrainStatus, useKeybinds, useProviders,
+  //   useAutostart, and the event store's pushToast.
+  // ---------------------------------------------------------------------------
+  vi.doMock("@/hooks/useWebSocket", () => ({ useWebSocket: vi.fn() }));
+  vi.doMock("@/hooks/useBrainStatus", () => ({ useBrainStatus: vi.fn() }));
+  vi.doMock("@/hooks/useHotkey", () => ({
+    useKeybinds: () => ({
+      config: null,
+      loading: true,
+      error: null,
+      saveKeybind: vi.fn(),
+    }),
+    chordToCombo: vi.fn(),
+    codeToKeyToken: vi.fn(),
+    composeCombo: vi.fn(() => ""),
+    comboTokens: vi.fn(() => new Set<string>()),
+    validateCombo: vi.fn(() => ({ status: "empty" })),
+  }));
+
+  // Silence settings sub-groups that hit their own endpoints.
+  vi.doMock("@/views/settings/OverlayTaskbarGroup", () => ({
+    OverlayTaskbarGroup: () => null,
+  }));
+  vi.doMock("@/views/settings/LanguagesGroup", () => ({
+    LanguagesGroup: () => null,
+  }));
+  vi.doMock("@/views/settings/AppSettingsGroup", () => ({
+    AppSettingsGroup: () => null,
+  }));
+
+  // Silence the onboarding gate so it doesn't interfere with SettingsView tests.
+  vi.doMock("@/components/onboarding/OnboardingGate", () => ({
+    OnboardingGate: () => null,
+  }));
+
+  ({ SettingsView } = await import("@/views/SettingsView"));
 });
 
-// ---------------------------------------------------------------------------
-// Silence hooks that make real network calls unrelated to wake-word:
-//   useWebSocket, useBrainStatus, useKeybinds, useProviders,
-//   useAutostart, and the event store's pushToast.
-// ---------------------------------------------------------------------------
-vi.mock("@/hooks/useWebSocket", () => ({ useWebSocket: vi.fn() }));
-vi.mock("@/hooks/useBrainStatus", () => ({ useBrainStatus: vi.fn() }));
-vi.mock("@/hooks/useHotkey", () => ({
-  useKeybinds: () => ({
-    config: null,
-    loading: true,
-    error: null,
-    saveKeybind: vi.fn(),
-  }),
-  chordToCombo: vi.fn(),
-  codeToKeyToken: vi.fn(),
-  composeCombo: vi.fn(() => ""),
-  comboTokens: vi.fn(() => new Set<string>()),
-  validateCombo: vi.fn(() => ({ status: "empty" })),
-}));
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.doUnmock("@/hooks/useBrainStatus");
+  vi.doUnmock("@/hooks/useHotkey");
+  vi.doUnmock("@/views/settings/OverlayTaskbarGroup");
+  vi.doUnmock("@/views/settings/LanguagesGroup");
+  vi.doUnmock("@/views/settings/AppSettingsGroup");
+  vi.doUnmock("@/components/onboarding/OnboardingGate");
+  vi.resetModules();
+});
 
-// Silence settings sub-groups that hit their own endpoints.
-vi.mock("@/views/settings/OverlayTaskbarGroup", () => ({
-  OverlayTaskbarGroup: () => null,
-}));
-vi.mock("@/views/settings/LanguagesGroup", () => ({
-  LanguagesGroup: () => null,
-}));
-vi.mock("@/views/settings/AppSettingsGroup", () => ({
-  AppSettingsGroup: () => null,
-}));
-
-// Silence the onboarding gate so it doesn't interfere with SettingsView tests.
-vi.mock("@/components/onboarding/OnboardingGate", () => ({
-  OnboardingGate: () => null,
-}));
-
-import { SettingsView } from "@/views/SettingsView";
-
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 function makeWakeWordGET(phrase: string) {
   return {

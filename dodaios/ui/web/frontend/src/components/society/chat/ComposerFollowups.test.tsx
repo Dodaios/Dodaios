@@ -1,16 +1,30 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
-import { readComposerDraft } from "@/components/agentchat/composerDrafts";
-import { createAgentChatStore } from "@/store/agentChat";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { SocietyAgent } from "../data";
-import { Composer } from "./AgentChatPanel";
 
-vi.mock("../data", async (load) => ({
-  ...await load<typeof import("../data")>(),
-  useSocietyCapabilities: () => ({ data: [], isLoading: false }),
-}));
-vi.mock("./AgentModelPicker", () => ({ AgentModelPicker: () => null }));
+let AgentChatStoreProvider: typeof import("@/components/agentchat/AgentChatStoreContext").AgentChatStoreProvider;
+let readComposerDraft: typeof import("@/components/agentchat/composerDrafts").readComposerDraft;
+let createAgentChatStore: typeof import("@/store/agentChat").createAgentChatStore;
+let Composer: typeof import("./AgentChatPanel").Composer;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("../data", async (load) => ({
+    ...await load<typeof import("../data")>(),
+    useSocietyCapabilities: () => ({ data: [], isLoading: false }),
+  }));
+  vi.doMock("./AgentModelPicker", () => ({ AgentModelPicker: () => null }));
+  ({ AgentChatStoreProvider } = await import("@/components/agentchat/AgentChatStoreContext"));
+  ({ readComposerDraft } = await import("@/components/agentchat/composerDrafts"));
+  ({ createAgentChatStore } = await import("@/store/agentChat"));
+  ({ Composer } = await import("./AgentChatPanel"));
+});
+
+afterAll(() => {
+  vi.doUnmock("../data");
+  vi.doUnmock("./AgentModelPicker");
+  vi.resetModules();
+});
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ commands: [] }))));

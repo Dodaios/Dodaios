@@ -1,18 +1,35 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
-import { AgentAppearanceDialog } from "./AgentAppearanceDialog";
-import { SAMPLE_ROSTER } from "../mockRoster";
-import { DEFAULT_PETS, defaultCompanion } from "./appearance";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
-vi.mock("./CompanionPreview", () => ({ CompanionPreview: () => <div data-testid="preview" /> }));
-vi.mock("../figures/AgentFigureViewer", () => ({ AgentFigureViewer: () => <div data-testid="character-preview" /> }));
+let AgentAppearanceDialog: typeof import("./AgentAppearanceDialog").AgentAppearanceDialog;
+let SAMPLE_ROSTER: typeof import("../mockRoster").SAMPLE_ROSTER;
+let DEFAULT_PETS: typeof import("./appearance").DEFAULT_PETS;
+let defaultCompanion: typeof import("./appearance").defaultCompanion;
+
+let PETS: { active: string; pets: Array<{ id: string; name: string; description: string; builtin: boolean; frame_size: number; animations: { idle: { row: number; frames: number; fps: number; loop: boolean } }; sheet_url: string }> };
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  vi.doMock("./CompanionPreview", () => ({ CompanionPreview: () => <div data-testid="preview" /> }));
+  vi.doMock("../figures/AgentFigureViewer", () => ({ AgentFigureViewer: () => <div data-testid="character-preview" /> }));
+  ({ AgentAppearanceDialog } = await import("./AgentAppearanceDialog"));
+  ({ SAMPLE_ROSTER } = await import("../mockRoster"));
+  ({ DEFAULT_PETS, defaultCompanion } = await import("./appearance"));
+  PETS = { active: "gigi", pets: ["gigi", ...DEFAULT_PETS].map(id => ({
+    id, name: id, description: "", builtin: true, frame_size: 48, animations: { idle: { row: 0, frames: 1, fps: 1, loop: true } }, sheet_url: `/api/pets/${id}/sheet.png`,
+  })) };
+}, 30_000);
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("./CompanionPreview");
+  vi.doUnmock("../figures/AgentFigureViewer");
+  vi.resetModules();
+});
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const PETS = { active: "gigi", pets: ["gigi", ...DEFAULT_PETS].map(id => ({
-  id, name: id, description: "", builtin: true, frame_size: 48, animations: { idle: { row: 0, frames: 1, fps: 1, loop: true } }, sheet_url: `/api/pets/${id}/sheet.png`,
-})) };
 
 function setup(fail = false, legacy = false, companion: Record<string, unknown> = { pet: "ember" }) {
   const original = SAMPLE_ROSTER.find(a => a.tier !== "lead")!;

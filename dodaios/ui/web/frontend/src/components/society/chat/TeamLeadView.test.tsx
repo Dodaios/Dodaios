@@ -1,12 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { SocietyChatGroup, SocietyTeam, SocietyTeamGoal } from "@/lib/societyChatGroups";
 import type { SocietyAgent } from "../data";
-import { TeamLeadView } from "./TeamLeadView";
 
-const api = vi.hoisted(() => ({
+const api = {
   team: null as unknown,
   setLead: vi.fn(),
   createLead: vi.fn(),
@@ -14,10 +13,10 @@ const api = vi.hoisted(() => ({
   setCheckin: vi.fn(),
   resume: vi.fn(),
   cancel: vi.fn(),
-}));
+};
 
 /** The lead's chat store: what the action row reads and where it sends. */
-const chat = vi.hoisted(() => {
+const chat = (() => {
   const state = {
     busy: false,
     running: false,
@@ -27,41 +26,58 @@ const chat = vi.hoisted(() => {
   };
   const hook = Object.assign((selector: (value: typeof state) => unknown) => selector(state), { getState: () => state });
   return { state, hook, namespaces: [] as string[] };
+})();
+
+let TeamLeadView: typeof import("./TeamLeadView").TeamLeadView;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  vi.doMock("@/components/agentchat/reduce", () => ({ runningTurn: () => (chat.state.running ? { id: "t1" } : null) }));
+  vi.doMock("../AgentSwatch", () => ({ AgentSwatch: () => <i data-testid="swatch" /> }));
+  vi.doMock("@/store/agentChat", () => ({
+    createAgentChatStore: (_surface: string, namespace: string) => {
+      chat.namespaces.push(namespace);
+      return chat.hook;
+    },
+  }));
+  vi.doMock("./AgentChatPanel", () => ({
+    CHAT_MEASURE: "measure",
+    Prose: ({ text }: { text: string }) => <p>{text}</p>,
+    AgentChatPanel: ({ agent, composerExtras }: { agent: SocietyAgent; composerExtras?: ReactNode }) => (
+      <div data-testid={`chat-${agent.agentId}`}>{composerExtras}</div>
+    ),
+  }));
+  vi.doMock("@/components/ui/select", () => ({
+    BrandedSelect: ({ options, onValueChange, testId, value }: {
+      options: { value: string; label: string }[]; onValueChange: (value: string) => void; testId: string; value: string;
+    }) => <div data-testid={testId} data-value={value}>
+      {options.map((option) => <button key={option.value} type="button" onClick={() => onValueChange(option.value)}>{option.label}</button>)}
+    </div>,
+  }));
+  vi.doMock("@/lib/societyChatGroups", () => ({
+    TEAM_GOAL_OPEN: ["queued", "running", "needs_input", "paused"],
+    useSocietyTeam: () => ({ data: api.team, isLoading: false, isError: false, error: null }),
+    setSocietyTeamLead: api.setLead,
+    createSocietyTeamLead: api.createLead,
+    setSocietyTeamMission: api.setMission,
+    setSocietyTeamCheckin: api.setCheckin,
+    resumeSocietyTeamGoal: api.resume,
+    cancelSocietyTeamGoal: api.cancel,
+  }));
+  ({ TeamLeadView } = await import("./TeamLeadView"));
 });
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/components/agentchat/reduce", () => ({ runningTurn: () => (chat.state.running ? { id: "t1" } : null) }));
-vi.mock("../AgentSwatch", () => ({ AgentSwatch: () => <i data-testid="swatch" /> }));
-vi.mock("@/store/agentChat", () => ({
-  createAgentChatStore: (_surface: string, namespace: string) => {
-    chat.namespaces.push(namespace);
-    return chat.hook;
-  },
-}));
-vi.mock("./AgentChatPanel", () => ({
-  CHAT_MEASURE: "measure",
-  Prose: ({ text }: { text: string }) => <p>{text}</p>,
-  AgentChatPanel: ({ agent, composerExtras }: { agent: SocietyAgent; composerExtras?: ReactNode }) => (
-    <div data-testid={`chat-${agent.agentId}`}>{composerExtras}</div>
-  ),
-}));
-vi.mock("@/components/ui/select", () => ({
-  BrandedSelect: ({ options, onValueChange, testId, value }: {
-    options: { value: string; label: string }[]; onValueChange: (value: string) => void; testId: string; value: string;
-  }) => <div data-testid={testId} data-value={value}>
-    {options.map((option) => <button key={option.value} type="button" onClick={() => onValueChange(option.value)}>{option.label}</button>)}
-  </div>,
-}));
-vi.mock("@/lib/societyChatGroups", () => ({
-  TEAM_GOAL_OPEN: ["queued", "running", "needs_input", "paused"],
-  useSocietyTeam: () => ({ data: api.team, isLoading: false, isError: false, error: null }),
-  setSocietyTeamLead: api.setLead,
-  createSocietyTeamLead: api.createLead,
-  setSocietyTeamMission: api.setMission,
-  setSocietyTeamCheckin: api.setCheckin,
-  resumeSocietyTeamGoal: api.resume,
-  cancelSocietyTeamGoal: api.cancel,
-}));
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/components/agentchat/reduce");
+  vi.doUnmock("../AgentSwatch");
+  vi.doUnmock("@/store/agentChat");
+  vi.doUnmock("./AgentChatPanel");
+  vi.doUnmock("@/components/ui/select");
+  vi.doUnmock("@/lib/societyChatGroups");
+  vi.resetModules();
+});
 
 const agent = (agentId: string, name: string, tier = "specialist") => ({
   agentId, name, tier, title: `${name} title`, lifecycle: "active", state: "idle", chatSessionId: `society:${agentId}`,

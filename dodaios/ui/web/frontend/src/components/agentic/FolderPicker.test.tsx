@@ -1,50 +1,85 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GitHubClone } from "@/lib/gitApi";
+import type { GitHubRepoChoice } from "./sidePanel/git/gitOverviewApi";
 
-vi.mock("@/lib/agenticIdeApi", () => ({
-  fetchFolders: vi.fn(),
-  searchFolders: vi.fn(),
-  fetchRecents: vi.fn(),
-  forgetRecent: vi.fn(),
-  resolveDroppedFolder: vi.fn(),
-  fetchNativePickerSupport: vi.fn(),
-  openNativePicker: vi.fn(),
-  createFolder: vi.fn(),
-}));
-vi.mock("@/lib/gitApi", () => ({
-  cloneGitHubRepo: vi.fn(),
-  fetchLinkedFolders: vi.fn(),
-}));
-vi.mock("./sidePanel/git/gitOverviewApi", () => ({
-  fetchGitHubRepos: vi.fn(),
-}));
+let FolderPicker: typeof import("./FolderPicker").FolderPicker;
+let extractDropPayload: typeof import("./FolderPicker").extractDropPayload;
+let isAbsolutePath: typeof import("./FolderPicker").isAbsolutePath;
+let joinPath: typeof import("./FolderPicker").joinPath;
+let lastUsedLabel: typeof import("./FolderPicker").lastUsedLabel;
+let leafName: typeof import("./FolderPicker").leafName;
+let looksLikePath: typeof import("./FolderPicker").looksLikePath;
+let normalizeTypedPath: typeof import("./FolderPicker").normalizeTypedPath;
+let pathCrumbs: typeof import("./FolderPicker").pathCrumbs;
+let resolveTypedPath: typeof import("./FolderPicker").resolveTypedPath;
+let separatorOf: typeof import("./FolderPicker").separatorOf;
+let splitTypedPath: typeof import("./FolderPicker").splitTypedPath;
+let foldCrumbs: typeof import("./folderPaths").foldCrumbs;
+let gitHubRepoFromAddress: typeof import("./folderPaths").gitHubRepoFromAddress;
+let isFolderName: typeof import("./folderPaths").isFolderName;
+let matchByName: typeof import("./folderPaths").matchByName;
+let matchRepos: typeof import("./folderPaths").matchRepos;
+let parentPath: typeof import("./folderPaths").parentPath;
+let typedParts: typeof import("./folderPaths").typedParts;
+let api: typeof import("@/lib/agenticIdeApi");
+let gitApi: typeof import("@/lib/gitApi");
+let githubApi: typeof import("./sidePanel/git/gitOverviewApi");
 
-import {
-  FolderPicker,
-  extractDropPayload,
-  isAbsolutePath,
-  joinPath,
-  lastUsedLabel,
-  leafName,
-  looksLikePath,
-  normalizeTypedPath,
-  pathCrumbs,
-  resolveTypedPath,
-  separatorOf,
-  splitTypedPath,
-} from "./FolderPicker";
-import {
-  foldCrumbs,
-  gitHubRepoFromAddress,
-  isFolderName,
-  matchByName,
-  matchRepos,
-  parentPath,
-  typedParts,
-} from "./folderPaths";
-import * as api from "@/lib/agenticIdeApi";
-import * as gitApi from "@/lib/gitApi";
-import * as githubApi from "./sidePanel/git/gitOverviewApi";
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agenticIdeApi", () => ({
+    fetchFolders: vi.fn(),
+    searchFolders: vi.fn(),
+    fetchRecents: vi.fn(),
+    forgetRecent: vi.fn(),
+    resolveDroppedFolder: vi.fn(),
+    fetchNativePickerSupport: vi.fn(),
+    openNativePicker: vi.fn(),
+    createFolder: vi.fn(),
+  }));
+  vi.doMock("@/lib/gitApi", () => ({
+    cloneGitHubRepo: vi.fn(),
+    fetchLinkedFolders: vi.fn(),
+  }));
+  vi.doMock("./sidePanel/git/gitOverviewApi", () => ({
+    fetchGitHubRepos: vi.fn(),
+  }));
+
+  ({
+    FolderPicker,
+    extractDropPayload,
+    isAbsolutePath,
+    joinPath,
+    lastUsedLabel,
+    leafName,
+    looksLikePath,
+    normalizeTypedPath,
+    pathCrumbs,
+    resolveTypedPath,
+    separatorOf,
+    splitTypedPath,
+  } = await import("./FolderPicker"));
+  ({
+    foldCrumbs,
+    gitHubRepoFromAddress,
+    isFolderName,
+    matchByName,
+    matchRepos,
+    parentPath,
+    typedParts,
+  } = await import("./folderPaths"));
+  api = await import("@/lib/agenticIdeApi");
+  gitApi = await import("@/lib/gitApi");
+  githubApi = await import("./sidePanel/git/gitOverviewApi");
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.doUnmock("@/lib/gitApi");
+  vi.doUnmock("./sidePanel/git/gitOverviewApi");
+  vi.resetModules();
+});
 
 const HOME = "/home/ruben";
 
@@ -1035,7 +1070,7 @@ describe("reading a GitHub address", () => {
 });
 
 describe("GitHub repositories as folders", () => {
-  const repo = (name: string, extra: Partial<githubApi.GitHubRepoChoice> = {}) => ({
+  const repo = (name: string, extra: Partial<GitHubRepoChoice> = {}) => ({
     name,
     description: "",
     private: false,
@@ -1045,7 +1080,7 @@ describe("GitHub repositories as folders", () => {
     ...extra,
   });
 
-  function connected(repos: githubApi.GitHubRepoChoice[]) {
+  function connected(repos: GitHubRepoChoice[]) {
     vi.mocked(githubApi.fetchGitHubRepos).mockResolvedValue({
       connected: true,
       source: "gh",
@@ -1127,7 +1162,7 @@ describe("GitHub repositories as folders", () => {
 
   it("downloads a repository that is not here and chooses its folder", async () => {
     connected([repo("ruben/blog")]);
-    let finish: (value: gitApi.GitHubClone) => void = () => {};
+    let finish: (value: GitHubClone) => void = () => {};
     vi.mocked(gitApi.cloneGitHubRepo).mockReturnValue(
       new Promise((resolve) => {
         finish = resolve;

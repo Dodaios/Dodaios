@@ -18,28 +18,42 @@
  * - loading, an empty library, an empty tab and a failed load each have
  *   their own state.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { MISSION_DND_MIME } from "@/lib/missionDnd";
 import type { NodeCard } from "./nodeModel";
-import { NodesLibrary } from "./NodesLibrary";
-import { useNodesLibrary } from "./useNodesLibrary";
 
-const chat = vi.hoisted(() => ({
+const chat = {
   requestNewNode: vi.fn(async (_type: string, _text: string, _analytics?: unknown) => undefined),
   askDodaiosToChange: vi.fn(async () => undefined),
   startNodeInChat: vi.fn(async (_type: string) => undefined),
-}));
-// The real module opens the chat store; the library only needs its calls.
-vi.mock("./askDodaios", () => chat);
-// The covers are another component's business (and its own tests).
-vi.mock("./NodeCover", () => ({
-  NodeCover: ({ card, peek }: { card: NodeCard; peek?: boolean }) => (
-    <div data-testid="node-cover" data-node-type={card.type} data-peek={peek || undefined} />
-  ),
-}));
+};
+
+let MISSION_DND_MIME: typeof import("@/lib/missionDnd").MISSION_DND_MIME;
+let NodesLibrary: typeof import("./NodesLibrary").NodesLibrary;
+let useNodesLibrary: typeof import("./useNodesLibrary").useNodesLibrary;
+
+beforeAll(async () => {
+  vi.resetModules();
+  // The real module opens the chat store; the library only needs its calls.
+  vi.doMock("./askDodaios", () => chat);
+  // The covers are another component's business (and its own tests).
+  vi.doMock("./NodeCover", () => ({
+    NodeCover: ({ card, peek }: { card: NodeCard; peek?: boolean }) => (
+      <div data-testid="node-cover" data-node-type={card.type} data-peek={peek || undefined} />
+    ),
+  }));
+  ({ MISSION_DND_MIME } = await import("@/lib/missionDnd"));
+  ({ NodesLibrary } = await import("./NodesLibrary"));
+  ({ useNodesLibrary } = await import("./useNodesLibrary"));
+});
+
+afterAll(() => {
+  vi.doUnmock("./askDodaios");
+  vi.doUnmock("./NodeCover");
+  vi.resetModules();
+});
 
 function card(key: string, over: Partial<NodeCard> = {}): NodeCard {
   return {

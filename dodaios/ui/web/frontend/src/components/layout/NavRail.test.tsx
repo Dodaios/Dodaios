@@ -1,16 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
-vi.mock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
+import type { StatusLightData, StatusRow } from "@/components/layout/statusLightStore";
 
-import { NavRail } from "@/components/layout/NavRail";
-import { railNotices } from "@/components/layout/railNotices";
-import { useStatusLightStore, type StatusLightData, type StatusRow } from "@/components/layout/statusLightStore";
-import { translate } from "@/i18n";
-import { useEventStore } from "@/store/events";
-import { useIdeChatStore } from "@/store/ideChat";
-import { useNavSidebarStore } from "@/store/navSidebar";
+let NavRail: typeof import("@/components/layout/NavRail").NavRail;
+let railNotices: typeof import("@/components/layout/railNotices").railNotices;
+let useStatusLightStore: typeof import("@/components/layout/statusLightStore").useStatusLightStore;
+let translate: typeof import("@/i18n").translate;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useIdeChatStore: typeof import("@/store/ideChat").useIdeChatStore;
+let useNavSidebarStore: typeof import("@/store/navSidebar").useNavSidebarStore;
 
 type Plugin = { id: string; display_name: string; status: string; reauth_at?: string | null; logo_url?: string };
 
@@ -81,7 +81,23 @@ function renderRail() {
 }
 
 // The tiles are a lazy chunk; fetching it once here keeps its first load out of a test's own time limit.
-beforeAll(async () => { await import("@/components/layout/RailNoticeTiles"); });
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
+  ({ NavRail } = await import("@/components/layout/NavRail"));
+  ({ railNotices } = await import("@/components/layout/railNotices"));
+  ({ useStatusLightStore } = await import("@/components/layout/statusLightStore"));
+  ({ translate } = await import("@/i18n"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useIdeChatStore } = await import("@/store/ideChat"));
+  ({ useNavSidebarStore } = await import("@/store/navSidebar"));
+  await import("@/components/layout/RailNoticeTiles");
+}, 60_000);
+
+afterAll(() => {
+  vi.doUnmock("@/lib/bootStagger");
+  vi.resetModules();
+});
 
 beforeEach(() => {
   plugins = [];

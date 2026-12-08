@@ -1,22 +1,32 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-// Identity translator so rendered text equals the i18n key.
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => key,
-}));
+let BrainModelSelector: typeof import("./BrainModelSelector").BrainModelSelector;
+let openExternalUrl: typeof import("@/lib/openExternal").openExternalUrl;
 
-vi.mock("@/store/events", () => ({
-  useEventStore: (selector: (s: { pushToast: () => void }) => unknown) =>
-    selector({ pushToast: vi.fn() }),
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  // Identity translator so rendered text equals the i18n key.
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => key,
+  }));
+  vi.doMock("@/store/events", () => ({
+    useEventStore: (selector: (s: { pushToast: () => void }) => unknown) =>
+      selector({ pushToast: vi.fn() }),
+  }));
+  vi.doMock("@/lib/openExternal", () => ({
+    openExternalUrl: vi.fn(),
+  }));
+  ({ BrainModelSelector } = await import("./BrainModelSelector"));
+  ({ openExternalUrl } = await import("@/lib/openExternal"));
+});
 
-vi.mock("@/lib/openExternal", () => ({
-  openExternalUrl: vi.fn(),
-}));
-
-import { BrainModelSelector } from "./BrainModelSelector";
-import { openExternalUrl } from "@/lib/openExternal";
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/store/events");
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 const MODELS = {
   provider: "gemini",

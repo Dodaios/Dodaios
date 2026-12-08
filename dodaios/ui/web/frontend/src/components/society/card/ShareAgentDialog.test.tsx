@@ -6,23 +6,35 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn() }));
-// The chat column's store: sending is observed, never run.
-const send = vi.fn(async () => "sent" as const);
-vi.mock("../chat/AgentChatPanel", () => {
-  const state = { activeSessionId: "society:release-scribe", send: (...args: unknown[]) => send(...(args as [])) };
-  return { useSocietyChatStore: (selector: (s: typeof state) => unknown) => selector(state) };
-});
-// Shiki is not what is under test; the plain code text is.
-vi.mock("@/components/docs/CodeBlock", () => ({
-  CodeBlock: ({ code }: { code: string }) => <pre data-testid="code">{code}</pre>,
-}));
-
-import { ShareAgentDialog } from "@/components/society/card/ShareAgentDialog";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SocietyAgent } from "@/components/society/data";
 import type { ShareDraftWire } from "@/lib/agentShare";
+
+// The chat column's store: sending is observed, never run.
+const send = vi.fn(async () => "sent" as const);
+
+let ShareAgentDialog: typeof import("@/components/society/card/ShareAgentDialog").ShareAgentDialog;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn() }));
+  vi.doMock("../chat/AgentChatPanel", () => {
+    const state = { activeSessionId: "society:release-scribe", send: (...args: unknown[]) => send(...(args as [])) };
+    return { useSocietyChatStore: (selector: (s: typeof state) => unknown) => selector(state) };
+  });
+  // Shiki is not what is under test; the plain code text is.
+  vi.doMock("@/components/docs/CodeBlock", () => ({
+    CodeBlock: ({ code }: { code: string }) => <pre data-testid="code">{code}</pre>,
+  }));
+  ({ ShareAgentDialog } = await import("@/components/society/card/ShareAgentDialog"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/openExternal");
+  vi.doUnmock("../chat/AgentChatPanel");
+  vi.doUnmock("@/components/docs/CodeBlock");
+  vi.resetModules();
+});
 
 const AGENT = {
   agentId: "release-scribe",

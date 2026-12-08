@@ -1,44 +1,63 @@
 import { useState } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { SessionState } from "@/lib/agenticIdeApi";
-const api = vi.hoisted(() => ({ move: vi.fn(), rename: vi.fn(), toast: vi.fn(), weights: vi.fn() }));
-vi.mock("@/lib/agenticIdeApi", () => ({ moveTerminal: api.move, renameTerminal: api.rename, saveLayoutWeights: api.weights }));
-vi.mock("@/store/events", () => ({ useEventStore: Object.assign(
-  (select: (state: unknown) => unknown) => select({ pushToast: api.toast }),
-  { getState: () => ({ pushToast: api.toast, assistantName: "Jarvis" }) },
-) }));
-vi.mock("./AgenticTerminal", () => ({ AgenticTerminal: (props: {
-  name: string; onToggleMaximize: () => void; onRestart: () => void; restartToken: number;
-  onFocus: () => void;
-  active?: boolean; focused?: boolean;
-  onSwapWithFocused?: () => void;
-  onArrangeStart?: (event: React.PointerEvent) => void;
-  headerMode?: string; markFocus?: boolean;
-}) => <div onMouseDown={props.onFocus} data-testid={`pane-${props.name}`} data-header-mode={props.headerMode} data-mark-focus={String(props.markFocus)} data-active={String(props.active)} data-focused={String(props.focused)}>
-  <button onClick={props.onToggleMaximize}>Maximize {props.name}</button>
-  <button disabled={!props.onSwapWithFocused} onClick={props.onSwapWithFocused}>Swap {props.name}</button>
-  <button type="button" data-ide-drag-handle="true" onPointerDown={props.onArrangeStart}>Move {props.name}</button>
-  <button onClick={props.onRestart}>Restart {props.name}</button>
-  <output data-testid={`restart-${props.name}`}>{props.restartToken}</output>
-  <textarea aria-label={`Terminal input ${props.name}`} />
-</div> }));
-vi.mock("@/hooks/useTheme", () => ({ useThemeValue: () => "dark" }));
-import { WorkspaceTerminalGrid } from "./WorkspaceTerminalGrid";
-import { useIdeSidePanelStore } from "@/store/ideSidePanel";
-import { useIdeChatStore } from "@/store/ideChat";
-import { balancedLayout, previewDock } from "./workspaceDocking";
+const api = { move: vi.fn(), rename: vi.fn(), toast: vi.fn(), weights: vi.fn() };
+
+let WorkspaceTerminalGrid: typeof import("./WorkspaceTerminalGrid").WorkspaceTerminalGrid;
+let useIdeSidePanelStore: typeof import("@/store/ideSidePanel").useIdeSidePanelStore;
+let useIdeChatStore: typeof import("@/store/ideChat").useIdeChatStore;
+let balancedLayout: typeof import("./workspaceDocking").balancedLayout;
+let previewDock: typeof import("./workspaceDocking").previewDock;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agenticIdeApi", () => ({ moveTerminal: api.move, renameTerminal: api.rename, saveLayoutWeights: api.weights }));
+  vi.doMock("@/store/events", () => ({ useEventStore: Object.assign(
+    (select: (state: unknown) => unknown) => select({ pushToast: api.toast }),
+    { getState: () => ({ pushToast: api.toast, assistantName: "Jarvis" }) },
+  ) }));
+  vi.doMock("./AgenticTerminal", () => ({ AgenticTerminal: (props: {
+    name: string; onToggleMaximize: () => void; onRestart: () => void; restartToken: number;
+    onFocus: () => void;
+    active?: boolean; focused?: boolean;
+    onSwapWithFocused?: () => void;
+    onArrangeStart?: (event: React.PointerEvent) => void;
+    headerMode?: string; markFocus?: boolean;
+  }) => <div onMouseDown={props.onFocus} data-testid={`pane-${props.name}`} data-header-mode={props.headerMode} data-mark-focus={String(props.markFocus)} data-active={String(props.active)} data-focused={String(props.focused)}>
+    <button onClick={props.onToggleMaximize}>Maximize {props.name}</button>
+    <button disabled={!props.onSwapWithFocused} onClick={props.onSwapWithFocused}>Swap {props.name}</button>
+    <button type="button" data-ide-drag-handle="true" onPointerDown={props.onArrangeStart}>Move {props.name}</button>
+    <button onClick={props.onRestart}>Restart {props.name}</button>
+    <output data-testid={`restart-${props.name}`}>{props.restartToken}</output>
+    <textarea aria-label={`Terminal input ${props.name}`} />
+  </div> }));
+  vi.doMock("@/hooks/useTheme", () => ({ useThemeValue: () => "dark" }));
+  ({ WorkspaceTerminalGrid } = await import("./WorkspaceTerminalGrid"));
+  ({ useIdeSidePanelStore } = await import("@/store/ideSidePanel"));
+  ({ useIdeChatStore } = await import("@/store/ideChat"));
+  ({ balancedLayout, previewDock } = await import("./workspaceDocking"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.doUnmock("@/store/events");
+  vi.doUnmock("./AgenticTerminal");
+  vi.doUnmock("@/hooks/useTheme");
+  vi.resetModules();
+});
 
 class ResizeObserverStub { observe() {} disconnect() {} }
 class PointerEventStub extends MouseEvent {
   pointerId: number;
   constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 1; }
 }
-vi.stubGlobal("ResizeObserver", ResizeObserverStub);
-vi.stubGlobal("PointerEvent", PointerEventStub);
-const makeSession = (names = ["T1", "T2", "T3", "T4"]) => ({
-  id: "w1", layout: balancedLayout(names), terminals: names.map((name) => ({ name, key: name, history_id: name, display_name: "Codex", agent: "codex" })),
-}) as SessionState;
+let makeSession: (names?: string[]) => SessionState;
+beforeAll(() => {
+  makeSession = (names = ["T1", "T2", "T3", "T4"]) => ({
+    id: "w1", layout: balancedLayout(names), terminals: names.map((name) => ({ name, key: name, history_id: name, display_name: "Codex", agent: "codex" })),
+  }) as SessionState;
+});
 const props = { onChanged: vi.fn(), onAdd: vi.fn(), onClose: vi.fn(), onSelect: vi.fn(), selected: "", fontSize: 13, appearance: null };
 const order = () => [...document.querySelectorAll<HTMLElement>("[data-session-id]")].map((node) => node.dataset.sessionId);
 const geometry = () => document.querySelectorAll<HTMLElement>("[data-session-id]").forEach((node, index) => {
@@ -55,8 +74,15 @@ function Controlled() {
   const [session, setSession] = useState(makeSession());
   return <WorkspaceTerminalGrid {...props} session={session} onChanged={setSession} />;
 }
-beforeEach(() => { vi.clearAllMocks(); });
-afterEach(cleanup);
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+  vi.stubGlobal("PointerEvent", PointerEventStub);
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 it("parks retained terminals and releases keyboard focus while their workspace is inactive", () => {
   const session = makeSession(["T1"]);

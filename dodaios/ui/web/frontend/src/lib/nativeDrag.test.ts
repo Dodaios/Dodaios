@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { canNativeDrag, startNativeFileDrag } from "./nativeDrag";
 
@@ -15,6 +15,11 @@ const host = window as NativeHostWindow;
 
 describe("native file drag bridge", () => {
   beforeEach(() => {
+    delete host.chrome;
+    delete host.webkit;
+  });
+
+  afterEach(() => {
     delete host.chrome;
     delete host.webkit;
   });

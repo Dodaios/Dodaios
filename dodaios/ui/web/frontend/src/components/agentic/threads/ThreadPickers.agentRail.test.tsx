@@ -1,16 +1,20 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
 
-vi.mock("@/i18n", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/i18n")>()),
-  useT: () => (key: string) => key,
-  useLocaleChunk: () => true,
-}));
+let useAgentRailPreferences: typeof import("@/components/agentchat/agentRailPreferences").useAgentRailPreferences;
+let AgentModelPicker: typeof import("./ThreadPickers").AgentModelPicker;
 
-vi.resetModules();
-const { useAgentRailPreferences } = await import("@/components/agentchat/agentRailPreferences");
-const { AgentModelPicker } = await import("./ThreadPickers");
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/i18n")>()),
+    useT: () => (key: string) => key,
+    useLocaleChunk: () => true,
+  }));
+  ({ useAgentRailPreferences } = await import("@/components/agentchat/agentRailPreferences"));
+  ({ AgentModelPicker } = await import("./ThreadPickers"));
+});
 
 afterEach(() => {
   cleanup();

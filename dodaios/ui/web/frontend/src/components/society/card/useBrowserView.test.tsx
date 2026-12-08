@@ -1,13 +1,26 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
-import { useBrowserView } from "./useBrowserView";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { BROWSER_PROFILE_CHANGED_EVENT } from "@/lib/browserProfiles";
 
-const { connect, ticket } = vi.hoisted(() => ({ connect: vi.fn(), ticket: vi.fn(async () => "fresh-ticket") }));
-vi.mock("@/lib/ws", () => ({ mintWsTicket: ticket }));
-vi.mock("@/lib/connectBudget", () => ({
-  requestConnect: connect, jitteredDelay: () => 1000,
-}));
+const connect = vi.fn();
+const ticket = vi.fn(async () => "fresh-ticket");
+
+let useBrowserView: typeof import("./useBrowserView").useBrowserView;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/ws", () => ({ mintWsTicket: ticket }));
+  vi.doMock("@/lib/connectBudget", () => ({
+    requestConnect: connect, jitteredDelay: () => 1000,
+  }));
+  ({ useBrowserView } = await import("./useBrowserView"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/ws");
+  vi.doUnmock("@/lib/connectBudget");
+  vi.resetModules();
+});
 
 class Socket {
   static OPEN = 1;

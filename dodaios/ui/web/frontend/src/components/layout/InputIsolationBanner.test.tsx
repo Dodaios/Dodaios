@@ -1,24 +1,33 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { InputIsolationReport } from "@/hooks/useInputIsolation";
 
 const pushToast = vi.fn();
 let mockReport: InputIsolationReport | null = null;
 
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => key,
-}));
+let InputIsolationBanner: typeof import("./InputIsolationBanner").InputIsolationBanner;
 
-vi.mock("@/store/events", () => ({
-  useEventStore: (selector: (state: { pushToast: typeof pushToast }) => unknown) =>
-    selector({ pushToast }),
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => key,
+  }));
+  vi.doMock("@/store/events", () => ({
+    useEventStore: (selector: (state: { pushToast: typeof pushToast }) => unknown) =>
+      selector({ pushToast }),
+  }));
+  vi.doMock("@/hooks/useInputIsolation", () => ({
+    useInputIsolation: () => ({ report: mockReport, refetch: vi.fn() }),
+  }));
+  ({ InputIsolationBanner } = await import("./InputIsolationBanner"));
+});
 
-vi.mock("@/hooks/useInputIsolation", () => ({
-  useInputIsolation: () => ({ report: mockReport, refetch: vi.fn() }),
-}));
-
-import { InputIsolationBanner } from "./InputIsolationBanner";
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/store/events");
+  vi.doUnmock("@/hooks/useInputIsolation");
+  vi.resetModules();
+});
 
 function blocked(overrides: Partial<InputIsolationReport> = {}): InputIsolationReport {
   return {

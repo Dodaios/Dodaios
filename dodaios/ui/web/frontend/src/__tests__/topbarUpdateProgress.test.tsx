@@ -12,12 +12,22 @@
  * it is what the user decides "is this stuck?" from.
  */
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { UpdateButton } from "@/components/layout/TopBar";
-import { useEventStore } from "@/store/events";
+let UpdateButton: typeof import("@/components/layout/TopBar").UpdateButton;
+let useEventStore: typeof import("@/store/events").useEventStore;
 
-vi.mock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
+  ({ UpdateButton } = await import("@/components/layout/TopBar"));
+  ({ useEventStore } = await import("@/store/events"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/bootStagger");
+  vi.resetModules();
+});
 
 const OFFER = {
   managed: true,

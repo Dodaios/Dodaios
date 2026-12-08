@@ -49,7 +49,11 @@ describe("useT name substitution", () => {
     useEventStore.setState({ assistantName: "Assistant" });
     useI18nStore.getState().setUi("en", { push: false });
   });
-  afterEach(() => cleanup());
+  afterEach(() => {
+    cleanup();
+    useEventStore.setState({ assistantName: "Assistant" });
+    useI18nStore.getState().setUi("en", { push: false });
+  });
 
   it("renders the configured assistant name inside a {name} locale string", () => {
     useEventStore.setState({ assistantName: "Ruben" });

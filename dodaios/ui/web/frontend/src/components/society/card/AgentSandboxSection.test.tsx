@@ -1,10 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { SocietyAgent } from "../data";
-import { AgentSandboxSection } from "./AgentSandboxSection";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+let AgentSandboxSection: typeof import("./AgentSandboxSection").AgentSandboxSection;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  ({ AgentSandboxSection } = await import("./AgentSandboxSection"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const agent = { agentId: "sandbox-user", runtime: "jarvis", executionEnvironment: "sandbox" } as SocietyAgent;
 function mount(value = agent) {

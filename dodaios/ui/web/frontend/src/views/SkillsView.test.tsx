@@ -53,8 +53,7 @@ function installFetchMock(routes: Record<string, () => RouteResult>): Call[] {
     }
     throw new Error(`unexpected fetch ${method} ${url}`);
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return calls;
 }
 
@@ -95,6 +94,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

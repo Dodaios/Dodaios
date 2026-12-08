@@ -9,17 +9,26 @@
  * that stops mid-word is never shown as if it were finished, and the raw file
  * opens as a sub-page. The dead review queue stays deleted.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { ProfileView } from "@/views/ProfileView";
+let ProfileView: typeof import("@/views/ProfileView").ProfileView;
 
-// SourceCard subscribes to a WS client in a useEffect; null keeps the effect a
-// deterministic no-op in jsdom.
-vi.mock("@/hooks/useWebSocket", () => ({
-  getWSClient: () => null,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  // SourceCard subscribes to a WS client in a useEffect; null keeps the effect a
+  // deterministic no-op in jsdom.
+  vi.doMock("@/hooks/useWebSocket", () => ({
+    getWSClient: () => null,
+  }));
+  ({ ProfileView } = await import("@/views/ProfileView"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.resetModules();
+});
 
 function renderWithClient(node: React.ReactNode) {
   const client = new QueryClient({
@@ -55,7 +64,7 @@ function installFetchMock(routes: Record<string, () => RouteResult>) {
     }
     throw new Error(`unexpected fetch ${url}`);
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
 
@@ -179,6 +188,7 @@ async function openMemory() {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

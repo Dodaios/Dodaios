@@ -1,28 +1,37 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 
-vi.mock("../PaneChangesDialog", () => ({
-  PaneChangesDialog: ({ open, folder, title }: { open: boolean; folder: string; title: string }) =>
-    open ? <div data-testid="thread-changes" data-folder={folder}>{title}</div> : null,
-}));
+const badges = { github: { status: null as unknown, pending: false }, gate: null as unknown };
 
-const badges = vi.hoisted(() => ({ github: { status: null as unknown, pending: false }, gate: null as unknown }));
-vi.mock("../useSessionGitHub", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../useSessionGitHub")>()),
-  useThreadGitHub: () => badges.github,
-}));
-vi.mock("../usePaneDoneGate", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../usePaneDoneGate")>()),
-  usePaneDoneGate: () => badges.gate,
-}));
+let useIdeSidePanelStore: typeof import("@/store/ideSidePanel").useIdeSidePanelStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let useNavSidebarStore: typeof import("@/store/navSidebar").useNavSidebarStore;
+let ThreadHeader: typeof import("./ThreadHeader").ThreadHeader;
+let useThreadChatStore: typeof import("./threadModel").useThreadChatStore;
 
-vi.resetModules();
-const { useIdeSidePanelStore } = await import("@/store/ideSidePanel");
-const { useIdeThreadsStore } = await import("@/store/ideThreads");
-const { useNavSidebarStore } = await import("@/store/navSidebar");
-const { ThreadHeader } = await import("./ThreadHeader");
-const { useThreadChatStore } = await import("./threadModel");
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("../PaneChangesDialog", () => ({
+    PaneChangesDialog: ({ open, folder, title }: { open: boolean; folder: string; title: string }) =>
+      open ? <div data-testid="thread-changes" data-folder={folder}>{title}</div> : null,
+  }));
+
+  vi.doMock("../useSessionGitHub", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../useSessionGitHub")>()),
+    useThreadGitHub: () => badges.github,
+  }));
+  vi.doMock("../usePaneDoneGate", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../usePaneDoneGate")>()),
+    usePaneDoneGate: () => badges.gate,
+  }));
+
+  ({ useIdeSidePanelStore } = await import("@/store/ideSidePanel"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ useNavSidebarStore } = await import("@/store/navSidebar"));
+  ({ ThreadHeader } = await import("./ThreadHeader"));
+  ({ useThreadChatStore } = await import("./threadModel"));
+});
 
 afterAll(() => {
   vi.doUnmock("../PaneChangesDialog");

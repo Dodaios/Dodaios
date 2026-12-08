@@ -1,16 +1,31 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SUBSCRIPTION_CHANGED } from "@/lib/providerFamilies";
-import { connectSubscription, useSubscriptionLogins } from "@/lib/subscriptionLogin";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
-import { useEventStore } from "@/store/events";
-import { AgentModelPicker } from "./ThreadPickers";
 
-const chunk = vi.hoisted(() => ({ ready: true, asked: [] as string[] }));
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => key,
-  useLocaleChunk: (name: string) => { chunk.asked.push(name); return chunk.ready; },
-}));
+const chunk = { ready: true, asked: [] as string[] };
+
+let SUBSCRIPTION_CHANGED: typeof import("@/lib/providerFamilies").SUBSCRIPTION_CHANGED;
+let connectSubscription: typeof import("@/lib/subscriptionLogin").connectSubscription;
+let useSubscriptionLogins: typeof import("@/lib/subscriptionLogin").useSubscriptionLogins;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let AgentModelPicker: typeof import("./ThreadPickers").AgentModelPicker;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => key,
+    useLocaleChunk: (name: string) => { chunk.asked.push(name); return chunk.ready; },
+  }));
+  ({ SUBSCRIPTION_CHANGED } = await import("@/lib/providerFamilies"));
+  ({ connectSubscription, useSubscriptionLogins } = await import("@/lib/subscriptionLogin"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ AgentModelPicker } = await import("./ThreadPickers"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 const row = (id: string, runner: string, more: Partial<ProviderOption> = {}) => ({
   id, label: id, runner, family: id, cli_installed: true, connected: true,

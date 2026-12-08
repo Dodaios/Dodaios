@@ -1,8 +1,8 @@
 import { act, cleanup, render } from "@testing-library/react";
 import type { Terminal } from "@xterm/xterm";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const harness = vi.hoisted(() => ({
+const harness = {
   terminal: null as Terminal | null,
   handlers: null as null | {
     onOutput(text: string): void;
@@ -10,59 +10,62 @@ const harness = vi.hoisted(() => ({
     onGeometry(size: { cols: number; rows: number }): void;
   },
   size: { cols: 80, rows: 24 },
-}));
+};
 
-// Exercise the installed xterm parser and buffer, without starting a browser or
-// renderer. Only browser measurement and the PTY transport are stand-ins.
-vi.mock("@xterm/xterm", async (importOriginal) => {
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-  const original = await importOriginal<typeof import("@xterm/xterm")>();
-  return {
-    ...original,
-    Terminal: class extends original.Terminal {
-      constructor(options: ConstructorParameters<typeof original.Terminal>[0]) {
-        super(options);
-        harness.terminal = this;
-      }
-      open() {}
-      loadAddon() {}
-      focus() {}
-      getSelection() { return ""; }
-      onSelectionChange = () => ({ dispose() {} });
+let AgenticTerminal: typeof import("./AgenticTerminal").AgenticTerminal;
+
+beforeAll(async () => {
+  vi.resetModules();
+  // Exercise the installed xterm parser and buffer, without starting a browser or
+  // renderer. Only browser measurement and the PTY transport are stand-ins.
+  vi.doMock("@xterm/xterm", async (importOriginal) => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const original = await importOriginal<typeof import("@xterm/xterm")>();
+    return {
+      ...original,
+      Terminal: class extends original.Terminal {
+        constructor(options: ConstructorParameters<typeof original.Terminal>[0]) {
+          super(options);
+          harness.terminal = this;
+        }
+        open() {}
+        loadAddon() {}
+        focus() {}
+        getSelection() { return ""; }
+        onSelectionChange = () => ({ dispose() {} });
+      },
+    };
+  });
+  vi.doMock("@xterm/addon-fit", () => ({
+    FitAddon: class {
+      proposeDimensions() { return { ...harness.size }; }
+      fit() { harness.terminal?.resize(harness.size.cols, harness.size.rows); }
     },
-  };
+  }));
+  vi.doMock("./terminalRenderer", () => ({
+    attachTerminalRenderer: () => ({ dispose() {} }),
+    clearTerminalTextureAtlas() {},
+  }));
+  vi.doMock("@/lib/terminalFont", async (importOriginal) => ({
+    ...await importOriginal<typeof import("@/lib/terminalFont")>(),
+    alignTerminalCells() {},
+    terminalFontSettled: () => true,
+    syncTerminalFont: () => () => undefined,
+  }));
+  vi.doMock("./paneSocket", () => ({
+    openPaneSocket: (options: { cols: number; rows: number }, handlers: typeof harness.handlers) => {
+      // The real socket reads the handshake size into its URL on connect.
+      void [options.cols, options.rows];
+      harness.handlers = handlers;
+      return { send: () => true, close() {} };
+    },
+  }));
+  vi.doMock("./paneFileDrag", () => ({
+    usePaneFileDrag: () => ({ dragging: false, handlers: {} }),
+  }));
+  vi.doMock("@/lib/editActions", () => ({ attachTerminalBridge() {} }));
+  ({ AgenticTerminal } = await import("./AgenticTerminal"));
 });
-vi.mock("@xterm/addon-fit", () => ({
-  FitAddon: class {
-    proposeDimensions() { return { ...harness.size }; }
-    fit() { harness.terminal?.resize(harness.size.cols, harness.size.rows); }
-  },
-}));
-vi.mock("./terminalRenderer", () => ({
-  attachTerminalRenderer: () => ({ dispose() {} }),
-  clearTerminalTextureAtlas() {},
-}));
-vi.mock("@/lib/terminalFont", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/terminalFont")>(),
-  alignTerminalCells() {},
-  terminalFontSettled: () => true,
-  syncTerminalFont: () => () => undefined,
-}));
-vi.mock("./paneSocket", () => ({
-  openPaneSocket: (options: { cols: number; rows: number }, handlers: typeof harness.handlers) => {
-    // The real socket reads the handshake size into its URL on connect.
-    void [options.cols, options.rows];
-    harness.handlers = handlers;
-    return { send: () => true, close() {} };
-  },
-}));
-vi.mock("./paneFileDrag", () => ({
-  usePaneFileDrag: () => ({ dragging: false, handlers: {} }),
-}));
-vi.mock("@/lib/editActions", () => ({ attachTerminalBridge() {} }));
-
-vi.resetModules();
-const { AgenticTerminal } = await import("./AgenticTerminal");
 
 afterAll(() => {
   vi.doUnmock("@xterm/xterm");

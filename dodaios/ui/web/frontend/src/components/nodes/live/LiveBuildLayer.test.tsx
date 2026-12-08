@@ -1,14 +1,27 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { useRef } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, fill: (s: string) => s }));
-vi.mock("@/hooks/useTheme", () => ({ useThemeValue: () => "dark" }));
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 import type { NodeSpecEditor, RemoteRevision } from "../editors/useNodeSpecEditor";
-import { LiveBuildLayer } from "./LiveBuildLayer";
-import { parseNodeChange } from "./liveChanges";
-import { useNodeLive } from "./liveStore";
+
+let LiveBuildLayer: typeof import("./LiveBuildLayer").LiveBuildLayer;
+let parseNodeChange: typeof import("./liveChanges").parseNodeChange;
+let useNodeLive: typeof import("./liveStore").useNodeLive;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, fill: (s: string) => s }));
+  vi.doMock("@/hooks/useTheme", () => ({ useThemeValue: () => "dark" }));
+  ({ LiveBuildLayer } = await import("./LiveBuildLayer"));
+  ({ parseNodeChange } = await import("./liveChanges"));
+  ({ useNodeLive } = await import("./liveStore"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/hooks/useTheme");
+  vi.resetModules();
+});
 
 const REF = "20261118T100000__node__abc123def456::tasks/node/artifacts/files/notes.html";
 

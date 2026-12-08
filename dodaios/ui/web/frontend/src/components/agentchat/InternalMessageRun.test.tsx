@@ -1,13 +1,27 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import en from "@/i18n/locales/en.json";
 
-import { InternalMessageRun, groupInternalRuns, rosterFaces, runCounterparts, type InternalRunItem } from "./InternalMessageRun";
+import type { InternalRunItem } from "./InternalMessageRun";
 import type { InternalMessageItem, TimelineItem } from "./reduce";
 
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => (en.agent_chat as Record<string, string>)[key.split(".")[1]] ?? key,
-}));
+let InternalMessageRun: typeof import("./InternalMessageRun").InternalMessageRun;
+let groupInternalRuns: typeof import("./InternalMessageRun").groupInternalRuns;
+let rosterFaces: typeof import("./InternalMessageRun").rosterFaces;
+let runCounterparts: typeof import("./InternalMessageRun").runCounterparts;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => (en.agent_chat as Record<string, string>)[key.split(".")[1]] ?? key,
+  }));
+  ({ InternalMessageRun, groupInternalRuns, rosterFaces, runCounterparts } = await import("./InternalMessageRun"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 afterEach(cleanup);
 

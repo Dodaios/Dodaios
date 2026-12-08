@@ -1,14 +1,30 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GitOverviewTab, resetGitOverviewCache } from "./GitOverviewTab";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FollowMain, GraphPage, ScmFile, ScmStatus } from "./scm/scmApi";
-import { useCodeEditorStore } from "@/store/codeEditor";
-import { useEventStore } from "@/store/events";
-import { useIdeChatStore } from "@/store/ideChat";
-import { useGitSessionStore } from "@/store/gitSession";
-import { useWorkspacePanesStore } from "@/store/workspacePanes";
 
-vi.mock("./scm/MonacoDiff", () => ({ default: () => <div data-testid="scm-diff-editor" /> }));
+let GitOverviewTab: typeof import("./GitOverviewTab").GitOverviewTab;
+let resetGitOverviewCache: typeof import("./GitOverviewTab").resetGitOverviewCache;
+let useCodeEditorStore: typeof import("@/store/codeEditor").useCodeEditorStore;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useIdeChatStore: typeof import("@/store/ideChat").useIdeChatStore;
+let useGitSessionStore: typeof import("@/store/gitSession").useGitSessionStore;
+let useWorkspacePanesStore: typeof import("@/store/workspacePanes").useWorkspacePanesStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("./scm/MonacoDiff", () => ({ default: () => <div data-testid="scm-diff-editor" /> }));
+  ({ GitOverviewTab, resetGitOverviewCache } = await import("./GitOverviewTab"));
+  ({ useCodeEditorStore } = await import("@/store/codeEditor"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useIdeChatStore } = await import("@/store/ideChat"));
+  ({ useGitSessionStore } = await import("@/store/gitSession"));
+  ({ useWorkspacePanesStore } = await import("@/store/workspacePanes"));
+});
+
+afterAll(() => {
+  vi.doUnmock("./scm/MonacoDiff");
+  vi.resetModules();
+});
 
 const file = (path: string, letter: ScmFile["letter"], status: string): ScmFile => ({ path, letter, status, original: "" });
 

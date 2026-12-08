@@ -2,21 +2,35 @@
  * The assistant's drawing, placed piece by piece on the shared live timing,
  * with the presence told where each piece lands.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("@excalidraw/excalidraw", () => ({
-  CaptureUpdateAction: { NEVER: "NEVER" },
-  getCommonBounds: (elements: Array<{ x: number; y: number; width: number; height: number }>) => [
-    Math.min(...elements.map((e) => e.x)),
-    Math.min(...elements.map((e) => e.y)),
-    Math.max(...elements.map((e) => e.x + e.width)),
-    Math.max(...elements.map((e) => e.y + e.height)),
-  ],
-}));
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BoardElement } from "../boardApi";
-import { LIVE_TIMING } from "../../live/playback";
-import { LiveBuild, partialElement, strokeOf, type BuildListener, type GrowPiece } from "./liveBuild";
+import type { BuildListener, GrowPiece } from "./liveBuild";
+
+let LIVE_TIMING: typeof import("../../live/playback").LIVE_TIMING;
+let LiveBuild: typeof import("./liveBuild").LiveBuild;
+let partialElement: typeof import("./liveBuild").partialElement;
+let strokeOf: typeof import("./liveBuild").strokeOf;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@excalidraw/excalidraw", () => ({
+    CaptureUpdateAction: { NEVER: "NEVER" },
+    getCommonBounds: (elements: Array<{ x: number; y: number; width: number; height: number }>) => [
+      Math.min(...elements.map((e) => e.x)),
+      Math.min(...elements.map((e) => e.y)),
+      Math.max(...elements.map((e) => e.x + e.width)),
+      Math.max(...elements.map((e) => e.y + e.height)),
+    ],
+  }));
+  ({ LIVE_TIMING } = await import("../../live/playback"));
+  ({ LiveBuild, partialElement, strokeOf } = await import("./liveBuild"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@excalidraw/excalidraw");
+  vi.resetModules();
+});
 
 function el(id: string, over: Record<string, unknown> = {}): BoardElement {
   return { id, type: "rectangle", x: 0, y: 0, width: 10, height: 10, version: 1, versionNonce: 1, isDeleted: false, ...over } as unknown as BoardElement;

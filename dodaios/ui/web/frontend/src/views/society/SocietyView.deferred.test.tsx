@@ -4,26 +4,35 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 let SocietyView: typeof import("./SocietyView").SocietyView;
 
-const quick = vi.hoisted(() => ({ create: vi.fn(async () => ({ agentId: "lead" })) }));
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true }));
-vi.mock("@/components/society/chat/useModelMenuData", () => ({ useModelMenuData: () => undefined }));
-vi.mock("@/lib/societyChatGroups", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/societyChatGroups")>()), useSocietyChatGroups: () => ({ data: [], isSuccess: true, isError: false, failureCount: 0 }) }));
-vi.mock("@/components/society/chat/ChatGroupPanel", () => ({ ChatGroupPanel: () => null }));
-vi.mock("@/components/society/chat/AgentChatPanel", () => ({ useSocietyChatStore: { getState: () => ({ disconnect: () => undefined }) } }));
-vi.mock("@/components/society/data", () => ({ useQuickCreateAgent: () => quick.create,
-  useSocietyRoster: () => ({ data: { sample: false,
-  agents: [{ agentId: "lead", name: "Lead", tier: "lead", state: "idle" }] }, isLoading: false }) }));
-vi.mock("@/components/society/roster/RosterRail", () => ({ RosterRail: () => null }));
-vi.mock("@/components/society/roster/useRosterActivity", () => ({ useRosterActivity: () => new Map() }));
-vi.mock("@/components/society/card/AgentCardOverlay", () => ({ AgentCardOverlay: ({ onCreate }: { onCreate: () => void }) => (
-  <><input aria-label="Existing chat draft" /><button onClick={onCreate}>Create agent</button></>
-) }));
+const quick = { create: vi.fn(async () => ({ agentId: "lead" })) };
 beforeAll(async () => {
   vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true }));
+  vi.doMock("@/components/society/chat/useModelMenuData", () => ({ useModelMenuData: () => undefined }));
+  vi.doMock("@/lib/societyChatGroups", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/societyChatGroups")>()), useSocietyChatGroups: () => ({ data: [], isSuccess: true, isError: false, failureCount: 0 }) }));
+  vi.doMock("@/components/society/chat/ChatGroupPanel", () => ({ ChatGroupPanel: () => null }));
+  vi.doMock("@/components/society/chat/AgentChatPanel", () => ({ useSocietyChatStore: { getState: () => ({ disconnect: () => undefined }) } }));
+  vi.doMock("@/components/society/data", () => ({ useQuickCreateAgent: () => quick.create,
+    useSocietyRoster: () => ({ data: { sample: false,
+    agents: [{ agentId: "lead", name: "Lead", tier: "lead", state: "idle" }] }, isLoading: false }) }));
+  vi.doMock("@/components/society/roster/RosterRail", () => ({ RosterRail: () => null }));
+  vi.doMock("@/components/society/roster/useRosterActivity", () => ({ useRosterActivity: () => new Map() }));
+  vi.doMock("@/components/society/card/AgentCardOverlay", () => ({ AgentCardOverlay: ({ onCreate }: { onCreate: () => void }) => (
+    <><input aria-label="Existing chat draft" /><button onClick={onCreate}>Create agent</button></>
+  ) }));
   ({ SocietyView } = await import("./SocietyView"));
 }, 30_000);
 afterEach(cleanup);
 afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/components/society/chat/useModelMenuData");
+  vi.doUnmock("@/lib/societyChatGroups");
+  vi.doUnmock("@/components/society/chat/ChatGroupPanel");
+  vi.doUnmock("@/components/society/chat/AgentChatPanel");
+  vi.doUnmock("@/components/society/data");
+  vi.doUnmock("@/components/society/roster/RosterRail");
+  vi.doUnmock("@/components/society/roster/useRosterActivity");
+  vi.doUnmock("@/components/society/card/AgentCardOverlay");
   vi.resetModules();
 });
 

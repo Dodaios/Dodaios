@@ -31,7 +31,7 @@ function installFetch(routes: Record<string, (body: unknown) => unknown>) {
       json: async () => handler(body),
     } as Response;
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return calls;
 }
 
@@ -55,7 +55,11 @@ function mount() {
   );
 }
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("PhoneView", () => {
   it("mints a code and shows the QR with its LAN link", async () => {

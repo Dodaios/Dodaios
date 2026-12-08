@@ -38,16 +38,18 @@ class MockWebSocket {
 }
 
 describe("WSClient", () => {
-  const OriginalWS = globalThis.WebSocket;
+  let prevToken: string | undefined;
 
   beforeEach(() => {
-    (globalThis as any).WebSocket = MockWebSocket;
-    (globalThis as any).window = globalThis;
-    (window as any).location = { protocol: "http:", host: "localhost:5173" };
+    prevToken = window.__JARVIS_TOKEN;
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    vi.stubGlobal("location", new URL("http://localhost:5173/"));
   });
 
   afterEach(() => {
-    (globalThis as any).WebSocket = OriginalWS;
+    if (prevToken === undefined) delete window.__JARVIS_TOKEN;
+    else window.__JARVIS_TOKEN = prevToken;
+    vi.unstubAllGlobals();
     MockWebSocket.last = null;
   });
 
@@ -124,19 +126,13 @@ describe("WSClient", () => {
   // not attach the HttpOnly session cookie to WS handshakes (BUG-065), so the
   // client must prove its session over plain HTTP and retry with the ticket.
   describe("4401 one-time-ticket retry (WebKit cookie-less handshake)", () => {
-    const originalFetch = globalThis.fetch;
-
-    afterEach(() => {
-      (globalThis as any).fetch = originalFetch;
-    });
-
     it("mints a ticket, reports authRetryPending, and reconnects with ?ticket=", async () => {
       vi.useFakeTimers();
       const fetchMock = vi.fn().mockResolvedValue({
         ok: true,
         json: () => Promise.resolve({ ticket: "one-time-abc", expires_in: 60 }),
       });
-      (globalThis as any).fetch = fetchMock;
+      vi.stubGlobal("fetch", fetchMock);
       try {
         const onClose = vi.fn();
         const client = new WSClient({ onClose });
@@ -168,10 +164,13 @@ describe("WSClient", () => {
 
     it("stops fast-retrying after persistent 4401s and reports honest offline", async () => {
       vi.useFakeTimers();
-      (globalThis as any).fetch = vi.fn().mockResolvedValue({
-        ok: true,
-        json: () => Promise.resolve({ ticket: "one-time-abc", expires_in: 60 }),
-      });
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue({
+          ok: true,
+          json: () => Promise.resolve({ ticket: "one-time-abc", expires_in: 60 }),
+        }),
+      );
       try {
         const onClose = vi.fn();
         const client = new WSClient({ onClose });
@@ -196,7 +195,7 @@ describe("WSClient", () => {
 
     it("reports a dead session honestly when the mint fails", async () => {
       vi.useFakeTimers();
-      (globalThis as any).fetch = vi.fn().mockResolvedValue({ ok: false });
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
       try {
         const onClose = vi.fn();
         const client = new WSClient({ onClose });

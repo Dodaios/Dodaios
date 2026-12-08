@@ -1,48 +1,63 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockState } = vi.hoisted(() => ({
-  mockState: {
-    activeSection: "dictation" as string,
-    setActiveSection: vi.fn(),
-    chunkReady: true,
-  },
-}));
-
-vi.mock("@/store/events", () => ({
-  useEventStore: (selector: (s: typeof mockState) => unknown) => selector(mockState),
-}));
-
-vi.mock("@/components/layout/tiling/tileSection", () => ({
-  useStageSection: () => mockState.activeSection,
-}));
-
-vi.mock("@/i18n", () => ({
-  // Identity translator: a label is its key, so assertions match exactly.
-  useT: () => (key: string) => key,
-  useLocaleChunk: () => mockState.chunkReady,
-}));
-
-// ViewHeader lives in ChatsView, which pulls in the whole chat surface.
-vi.mock("@/views/ChatsView", () => ({
-  ViewHeader: ({ title, subtitle }: { title: string; subtitle?: string }) => (
-    <header data-testid="view-header">
-      <span data-testid="view-header-title">{title}</span>
-      <span data-testid="view-header-subtitle">{subtitle}</span>
-    </header>
-  ),
-}));
+const mockState = {
+  activeSection: "dictation" as string,
+  setActiveSection: vi.fn(),
+  chunkReady: true,
+};
 
 function stub(name: string) {
   return () => <div data-testid={name}>{name}</div>;
 }
 
-vi.mock("@/views/voice/DictationTab", () => ({ DictationTab: stub("DICTATION") }));
-vi.mock("@/views/voice/DictionaryTab", () => ({ DictionaryTab: stub("DICTIONARY") }));
-vi.mock("@/views/voice/LanguageTab", () => ({ LanguageTab: stub("LANGUAGE") }));
-vi.mock("@/views/voice/ApiKeysTab", () => ({ ApiKeysTab: stub("API_KEYS") }));
+let VoiceHubView: typeof import("@/views/VoiceHubView").VoiceHubView;
 
-import { VoiceHubView } from "@/views/VoiceHubView";
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/store/events", () => ({
+    useEventStore: (selector: (s: typeof mockState) => unknown) => selector(mockState),
+  }));
+
+  vi.doMock("@/components/layout/tiling/tileSection", () => ({
+    useStageSection: () => mockState.activeSection,
+  }));
+
+  vi.doMock("@/i18n", () => ({
+    // Identity translator: a label is its key, so assertions match exactly.
+    useT: () => (key: string) => key,
+    useLocaleChunk: () => mockState.chunkReady,
+  }));
+
+  // ViewHeader lives in ChatsView, which pulls in the whole chat surface.
+  vi.doMock("@/views/ChatsView", () => ({
+    ViewHeader: ({ title, subtitle }: { title: string; subtitle?: string }) => (
+      <header data-testid="view-header">
+        <span data-testid="view-header-title">{title}</span>
+        <span data-testid="view-header-subtitle">{subtitle}</span>
+      </header>
+    ),
+  }));
+
+  vi.doMock("@/views/voice/DictationTab", () => ({ DictationTab: stub("DICTATION") }));
+  vi.doMock("@/views/voice/DictionaryTab", () => ({ DictionaryTab: stub("DICTIONARY") }));
+  vi.doMock("@/views/voice/LanguageTab", () => ({ LanguageTab: stub("LANGUAGE") }));
+  vi.doMock("@/views/voice/ApiKeysTab", () => ({ ApiKeysTab: stub("API_KEYS") }));
+
+  ({ VoiceHubView } = await import("@/views/VoiceHubView"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/store/events");
+  vi.doUnmock("@/components/layout/tiling/tileSection");
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/views/ChatsView");
+  vi.doUnmock("@/views/voice/DictationTab");
+  vi.doUnmock("@/views/voice/DictionaryTab");
+  vi.doUnmock("@/views/voice/LanguageTab");
+  vi.doUnmock("@/views/voice/ApiKeysTab");
+  vi.resetModules();
+});
 
 const TAB_LABELS = [
   "nav.dictation",

@@ -1,26 +1,37 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspacePaneRow } from "@/lib/agenticIdeApi";
 
-// The live terminal is tested on its own; here only what it is told matters.
-vi.mock("../AgenticTerminal", () => ({
-  AgenticTerminal: (props: Record<string, unknown>) => (
-    <div data-testid="terminal" data-name={String(props.name)} data-workspace={String(props.workspaceId)}
-      data-lead={String(props.sizeLead)} data-header={String(props.headerMode)} data-active={String(props.active)}
-      data-restart={String(props.restartToken)}>
-      <button type="button" onClick={props.onRestart as () => void}>restart</button>
-    </div>
-  ),
-}));
+let useIdeChatStore: typeof import("@/store/ideChat").useIdeChatStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let usePaneRecapsStore: typeof import("@/store/paneRecaps").usePaneRecapsStore;
+let usePaneReviewsStore: typeof import("@/store/paneReviews").usePaneReviewsStore;
+let useThreadTerminalsStore: typeof import("@/store/threadTerminals").useThreadTerminalsStore;
+let resetWorkspacePanesPoll: typeof import("@/store/workspacePanes").resetWorkspacePanesPoll;
+let useWorkspacePanesStore: typeof import("@/store/workspacePanes").useWorkspacePanesStore;
+let PaneColumn: typeof import("./PaneColumn").PaneColumn;
 
-vi.resetModules();
-const { useIdeChatStore } = await import("@/store/ideChat");
-const { useIdeThreadsStore } = await import("@/store/ideThreads");
-const { usePaneRecapsStore } = await import("@/store/paneRecaps");
-const { usePaneReviewsStore } = await import("@/store/paneReviews");
-const { useThreadTerminalsStore } = await import("@/store/threadTerminals");
-const { resetWorkspacePanesPoll, useWorkspacePanesStore } = await import("@/store/workspacePanes");
-const { PaneColumn } = await import("./PaneColumn");
+beforeAll(async () => {
+  vi.resetModules();
+  // The live terminal is tested on its own; here only what it is told matters.
+  vi.doMock("../AgenticTerminal", () => ({
+    AgenticTerminal: (props: Record<string, unknown>) => (
+      <div data-testid="terminal" data-name={String(props.name)} data-workspace={String(props.workspaceId)}
+        data-lead={String(props.sizeLead)} data-header={String(props.headerMode)} data-active={String(props.active)}
+        data-restart={String(props.restartToken)}>
+        <button type="button" onClick={props.onRestart as () => void}>restart</button>
+      </div>
+    ),
+  }));
+
+  ({ useIdeChatStore } = await import("@/store/ideChat"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ usePaneRecapsStore } = await import("@/store/paneRecaps"));
+  ({ usePaneReviewsStore } = await import("@/store/paneReviews"));
+  ({ useThreadTerminalsStore } = await import("@/store/threadTerminals"));
+  ({ resetWorkspacePanesPoll, useWorkspacePanesStore } = await import("@/store/workspacePanes"));
+  ({ PaneColumn } = await import("./PaneColumn"));
+});
 
 afterAll(() => {
   vi.doUnmock("../AgenticTerminal");

@@ -1,31 +1,50 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ILink, ILinkProvider, Terminal } from "@xterm/xterm";
 
-vi.mock("@/lib/openExternal", () => ({
-  openExternalUrl: vi.fn(async () => undefined),
-}));
-vi.mock("@/lib/agenticIdeApi", () => ({
-  openTerminalTarget: vi.fn(async () => ({
-    opened: true,
-    kind: "file",
-    path: "src/main.ts",
-  })),
-}));
+let openTerminalTarget: typeof import("@/lib/agenticIdeApi").openTerminalTarget;
+let openExternalUrl: typeof import("@/lib/openExternal").openExternalUrl;
+let activateTerminalLink: typeof import("./terminalLinks").activateTerminalLink;
+let createTerminalLinkActivator: typeof import("./terminalLinks").createTerminalLinkActivator;
+let createTerminalOscLinkHandler: typeof import("./terminalLinks").createTerminalOscLinkHandler;
+let findTerminalPathMatches: typeof import("./terminalLinks").findTerminalPathMatches;
+let OPEN_PATH_EVENT: typeof import("./terminalLinks").OPEN_PATH_EVENT;
+let TERMINAL_OSC_LINK_HANDLER: typeof import("./terminalLinks").TERMINAL_OSC_LINK_HANDLER;
+let TerminalPathLinksAddon: typeof import("./terminalLinks").TerminalPathLinksAddon;
+let openExternal: ReturnType<typeof vi.mocked<typeof import("@/lib/openExternal").openExternalUrl>>;
+let openTarget: ReturnType<typeof vi.mocked<typeof import("@/lib/agenticIdeApi").openTerminalTarget>>;
 
-import { openTerminalTarget } from "@/lib/agenticIdeApi";
-import { openExternalUrl } from "@/lib/openExternal";
-import {
-  activateTerminalLink,
-  createTerminalLinkActivator,
-  createTerminalOscLinkHandler,
-  findTerminalPathMatches,
-  OPEN_PATH_EVENT,
-  TERMINAL_OSC_LINK_HANDLER,
-  TerminalPathLinksAddon,
-} from "./terminalLinks";
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/openExternal", () => ({
+    openExternalUrl: vi.fn(async () => undefined),
+  }));
+  vi.doMock("@/lib/agenticIdeApi", () => ({
+    openTerminalTarget: vi.fn(async () => ({
+      opened: true,
+      kind: "file",
+      path: "src/main.ts",
+    })),
+  }));
+  ({ openTerminalTarget } = await import("@/lib/agenticIdeApi"));
+  ({ openExternalUrl } = await import("@/lib/openExternal"));
+  ({
+    activateTerminalLink,
+    createTerminalLinkActivator,
+    createTerminalOscLinkHandler,
+    findTerminalPathMatches,
+    OPEN_PATH_EVENT,
+    TERMINAL_OSC_LINK_HANDLER,
+    TerminalPathLinksAddon,
+  } = await import("./terminalLinks"));
+  openExternal = vi.mocked(openExternalUrl);
+  openTarget = vi.mocked(openTerminalTarget);
+});
 
-const openExternal = vi.mocked(openExternalUrl);
-const openTarget = vi.mocked(openTerminalTarget);
+afterAll(() => {
+  vi.doUnmock("@/lib/openExternal");
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.resetModules();
+});
 
 function click(options: MouseEventInit = {}): MouseEvent {
   return new MouseEvent("mouseup", { button: 0, ...options });

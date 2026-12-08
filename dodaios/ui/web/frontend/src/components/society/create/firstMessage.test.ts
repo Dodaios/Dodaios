@@ -1,11 +1,24 @@
-import { describe, expect, test, vi } from "vitest";
-import { readComposerDraft, writeComposerDraft } from "@/components/agentchat/composerDrafts";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import type { AgentChatStoreHook } from "@/store/agentChat";
 import type { SocietyAgent } from "../data";
-import { seedFirstMessage } from "./firstMessage";
 
-const { store } = vi.hoisted(() => ({ store: {} as object }));
-vi.mock("../chat/AgentChatPanel", () => ({ useSocietyChatStore: store }));
+const store = {} as object;
+
+let readComposerDraft: typeof import("@/components/agentchat/composerDrafts").readComposerDraft;
+let writeComposerDraft: typeof import("@/components/agentchat/composerDrafts").writeComposerDraft;
+let seedFirstMessage: typeof import("./firstMessage").seedFirstMessage;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("../chat/AgentChatPanel", () => ({ useSocietyChatStore: store }));
+  ({ readComposerDraft, writeComposerDraft } = await import("@/components/agentchat/composerDrafts"));
+  ({ seedFirstMessage } = await import("./firstMessage"));
+});
+
+afterAll(() => {
+  vi.doUnmock("../chat/AgentChatPanel");
+  vi.resetModules();
+});
 
 const chat = store as unknown as AgentChatStoreHook;
 const agent = (agentId: string, chatSessionId: string | null = `society:${agentId}`) =>

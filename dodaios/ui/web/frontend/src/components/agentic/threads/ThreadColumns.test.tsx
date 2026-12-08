@@ -1,24 +1,33 @@
 import { act, cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Each column shows which thread its own store would open; the real view is tested on its own.
-vi.mock("./ThreadView", () => ({
-  ThreadView: ({ column, onScreen }: { column?: { sessionId: string }; onScreen: boolean }) => {
-    const store = useThreadChat();
-    return <div data-testid="view" data-thread={column?.sessionId ?? "main"} data-store={String(Boolean(store))} data-on-screen={String(onScreen)} />;
-  },
-}));
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let ThreadColumns: typeof import("./ThreadColumns").ThreadColumns;
+let THREAD_DRAG_MIME: typeof import("./threadModel").THREAD_DRAG_MIME;
+let THREAD_PROJECT_DRAG_MIME: typeof import("./threadModel").THREAD_PROJECT_DRAG_MIME;
+let setDraggedThread: typeof import("./threadModel").setDraggedThread;
+let useThreadChat: typeof import("./threadModel").useThreadChat;
 
-vi.mock("./PaneColumn", () => ({
-  PaneColumn: ({ pane, onScreen }: { pane: { name: string }; onScreen: boolean }) =>
-    <div data-testid="pane" data-name={pane.name} data-on-screen={String(onScreen)} />,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  // Each column shows which thread its own store would open; the real view is tested on its own.
+  vi.doMock("./ThreadView", () => ({
+    ThreadView: ({ column, onScreen }: { column?: { sessionId: string }; onScreen: boolean }) => {
+      const store = useThreadChat();
+      return <div data-testid="view" data-thread={column?.sessionId ?? "main"} data-store={String(Boolean(store))} data-on-screen={String(onScreen)} />;
+    },
+  }));
 
-vi.resetModules();
-const { useIdeThreadsStore } = await import("@/store/ideThreads");
-const { ThreadColumns } = await import("./ThreadColumns");
-const { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, setDraggedThread, useThreadChat } = await import("./threadModel");
+  vi.doMock("./PaneColumn", () => ({
+    PaneColumn: ({ pane, onScreen }: { pane: { name: string }; onScreen: boolean }) =>
+      <div data-testid="pane" data-name={pane.name} data-on-screen={String(onScreen)} />,
+  }));
+
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ ThreadColumns } = await import("./ThreadColumns"));
+  ({ THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, setDraggedThread, useThreadChat } = await import("./threadModel"));
+});
 
 afterAll(() => {
   vi.doUnmock("./ThreadView");

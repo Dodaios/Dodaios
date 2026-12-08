@@ -1,68 +1,98 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EMPTY_TIMELINE, type TimelineItem } from "@/components/agentchat/reduce";
-import { takePluginFocus } from "@/lib/customConnector";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TimelineItem } from "@/components/agentchat/reduce";
 import { RITUAL_LIMITS, ritual, ritualDay } from "@/lib/ritualsApi.testkit";
-import { useAgentChatStore } from "@/store/agentChat";
-import { useEventStore } from "@/store/events";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { useNodePeek } from "@/store/nodePeek";
-import { useSettingsJump } from "@/store/settingsJump";
 
-const chats = vi.hoisted(() => ({
+const chats = {
   rows: [] as { kind: "voice" | "agent"; id: string; title: string; preview: string; updatedMs: number; messageCount: number; provider: string; raw: null }[],
   active: "",
   open: vi.fn(),
-}));
-vi.mock("@/components/home/chatRows", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/components/home/chatRows")>()),
-  useChatRows: () => ({ rows: chats.rows, isActive: (row: { id: string }) => row.id === chats.active, open: chats.open, remove: vi.fn() }),
-}));
-vi.mock("@/components/home/AssistantRoutineDialog", () => ({
-  default: ({ routineId, onClose }: { routineId: string; onClose: () => void }) => (
-    <div data-testid="routine-dialog">{routineId}<button onClick={onClose}>Close routine</button></div>
-  ),
-}));
-vi.mock("@/components/home/AssistantFileDialog", () => ({
-  default: ({ fileId }: { fileId: string }) => <div data-testid="file-dialog">{fileId}</div>,
-}));
-vi.mock("@/components/home/RitualDialog", () => ({
-  default: ({ ritualId, onClose }: { ritualId: string | null; onClose: () => void }) => (
-    <div data-testid="ritual-dialog">{ritualId ?? "a new one"}<button onClick={onClose}>Close ritual</button></div>
-  ),
-}));
-vi.mock("@/components/pets/PetMark", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/components/pets/PetMark")>()),
-  PetMark: ({ state }: { state?: string }) => <span data-testid="pet" data-state={state} />,
-}));
-vi.mock("@/hooks/useVoiceEngineDisplay", () => ({
-  useVoiceEngineDisplay: () => ({ providerId: "test", providerLabel: "Test Voice", model: "m1" }),
-}));
-vi.mock("@/views/assistant/api", () => ({
-  useSoulProfile: () => ({ isLoading: false, data: { name: "Nova", wake_phrase: "Hey Nova", learning: true, files: [
-    { id: "soul", filename: "SOUL.md" }, { id: "instructions", filename: "Nova.md" },
-    { id: "memory", filename: "MEMORY.md" }, { id: "user", filename: "USER.md" },
-  ] } }),
-}));
-const skills = vi.hoisted(() => ({ list: [] as { name: string; state: string }[], set: vi.fn() }));
-vi.mock("@/hooks/useSkills", () => ({
-  useSkillsList: () => ({ isLoading: false, data: { skills: skills.list } }),
-  useSetSkillEnabled: () => ({ isPending: false, mutate: skills.set }),
-}));
-const tasks = vi.hoisted(() => ({ setTaskEnabled: vi.fn(async () => undefined) }));
-vi.mock("@/lib/tasksApi", () => ({ setTaskEnabled: tasks.setTaskEnabled }));
-const call = vi.hoisted(() => ({ live: false, busy: false, toggle: vi.fn() }));
-vi.mock("@/components/home/assistantStatus", () => ({
-  useVoiceModeSwitch: () => ({ on: call.live, live: call.live, busy: call.busy, enter: call.toggle, exit: call.toggle, toggle: call.toggle }),
-}));
-vi.mock("@/lib/voiceApi", () => ({ warmVoiceCall: vi.fn() }));
-const external = vi.hoisted(() => ({ open: vi.fn(async () => true) }));
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: external.open }));
-const local = vi.hoisted(() => ({ open: vi.fn(async () => true) }));
-vi.mock("@/lib/openLocalPath", () => ({ openLocalPath: local.open }));
+};
+const skills = { list: [] as { name: string; state: string }[], set: vi.fn() };
+const tasks = { setTaskEnabled: vi.fn(async () => undefined) };
+const call = { live: false, busy: false, toggle: vi.fn() };
+const external = { open: vi.fn(async () => true) };
+const local = { open: vi.fn(async () => true) };
 
-import AssistantPanel from "./AssistantPanel";
+let EMPTY_TIMELINE: typeof import("@/components/agentchat/reduce").EMPTY_TIMELINE;
+let takePluginFocus: typeof import("@/lib/customConnector").takePluginFocus;
+let useAgentChatStore: typeof import("@/store/agentChat").useAgentChatStore;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let useNodePeek: typeof import("@/store/nodePeek").useNodePeek;
+let useSettingsJump: typeof import("@/store/settingsJump").useSettingsJump;
+let AssistantPanel: typeof import("./AssistantPanel").default;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/components/home/chatRows", async () => ({
+    ...(await vi.importActual<typeof import("@/components/home/chatRows")>("@/components/home/chatRows")),
+    useChatRows: () => ({ rows: chats.rows, isActive: (row: { id: string }) => row.id === chats.active, open: chats.open, remove: vi.fn() }),
+  }));
+  vi.doMock("@/components/home/AssistantRoutineDialog", () => ({
+    default: ({ routineId, onClose }: { routineId: string; onClose: () => void }) => (
+      <div data-testid="routine-dialog">{routineId}<button onClick={onClose}>Close routine</button></div>
+    ),
+  }));
+  vi.doMock("@/components/home/AssistantFileDialog", () => ({
+    default: ({ fileId }: { fileId: string }) => <div data-testid="file-dialog">{fileId}</div>,
+  }));
+  vi.doMock("@/components/home/RitualDialog", () => ({
+    default: ({ ritualId, onClose }: { ritualId: string | null; onClose: () => void }) => (
+      <div data-testid="ritual-dialog">{ritualId ?? "a new one"}<button onClick={onClose}>Close ritual</button></div>
+    ),
+  }));
+  vi.doMock("@/components/pets/PetMark", async () => ({
+    ...(await vi.importActual<typeof import("@/components/pets/PetMark")>("@/components/pets/PetMark")),
+    PetMark: ({ state }: { state?: string }) => <span data-testid="pet" data-state={state} />,
+  }));
+  vi.doMock("@/hooks/useVoiceEngineDisplay", () => ({
+    useVoiceEngineDisplay: () => ({ providerId: "test", providerLabel: "Test Voice", model: "m1" }),
+  }));
+  vi.doMock("@/views/assistant/api", () => ({
+    useSoulProfile: () => ({ isLoading: false, data: { name: "Nova", wake_phrase: "Hey Nova", learning: true, files: [
+      { id: "soul", filename: "SOUL.md" }, { id: "instructions", filename: "Nova.md" },
+      { id: "memory", filename: "MEMORY.md" }, { id: "user", filename: "USER.md" },
+    ] } }),
+  }));
+  vi.doMock("@/hooks/useSkills", () => ({
+    useSkillsList: () => ({ isLoading: false, data: { skills: skills.list } }),
+    useSetSkillEnabled: () => ({ isPending: false, mutate: skills.set }),
+  }));
+  vi.doMock("@/lib/tasksApi", () => ({ setTaskEnabled: tasks.setTaskEnabled }));
+  vi.doMock("@/components/home/assistantStatus", () => ({
+    useVoiceModeSwitch: () => ({ on: call.live, live: call.live, busy: call.busy, enter: call.toggle, exit: call.toggle, toggle: call.toggle }),
+  }));
+  vi.doMock("@/lib/voiceApi", () => ({ warmVoiceCall: vi.fn() }));
+  vi.doMock("@/lib/openExternal", () => ({ openExternalUrl: external.open }));
+  vi.doMock("@/lib/openLocalPath", () => ({ openLocalPath: local.open }));
+  ({ EMPTY_TIMELINE } = await import("@/components/agentchat/reduce"));
+  ({ takePluginFocus } = await import("@/lib/customConnector"));
+  ({ useAgentChatStore } = await import("@/store/agentChat"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ useNodePeek } = await import("@/store/nodePeek"));
+  ({ useSettingsJump } = await import("@/store/settingsJump"));
+  ({ default: AssistantPanel } = await import("./AssistantPanel"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/components/home/chatRows");
+  vi.doUnmock("@/components/home/AssistantRoutineDialog");
+  vi.doUnmock("@/components/home/AssistantFileDialog");
+  vi.doUnmock("@/components/home/RitualDialog");
+  vi.doUnmock("@/components/pets/PetMark");
+  vi.doUnmock("@/hooks/useVoiceEngineDisplay");
+  vi.doUnmock("@/views/assistant/api");
+  vi.doUnmock("@/hooks/useSkills");
+  vi.doUnmock("@/lib/tasksApi");
+  vi.doUnmock("@/components/home/assistantStatus");
+  vi.doUnmock("@/lib/voiceApi");
+  vi.doUnmock("@/lib/openExternal");
+  vi.doUnmock("@/lib/openLocalPath");
+  vi.resetModules();
+});
 
 function chat(id: string, title: string, updatedMs: number) {
   return { kind: "agent" as const, id, title, preview: "", updatedMs, messageCount: 2, provider: "", raw: null };

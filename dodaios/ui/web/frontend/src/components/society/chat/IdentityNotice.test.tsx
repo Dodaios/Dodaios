@@ -1,15 +1,26 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
 import type { NoticeItem } from "@/components/agentchat/reduce";
 import type { SocietyAgent } from "../data";
-import { Transcript } from "./AgentChatPanel";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, fill: (text: string) => text }));
-vi.mock("../data", async (original) => ({
-  ...(await original<typeof import("../data")>()),
-  useResolveProposal: () => async () => undefined,
-}));
+let Transcript: typeof import("./AgentChatPanel").Transcript;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, fill: (text: string) => text }));
+  vi.doMock("../data", async (original) => ({
+    ...(await original<typeof import("../data")>()),
+    useResolveProposal: () => async () => undefined,
+  }));
+  ({ Transcript } = await import("./AgentChatPanel"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("../data");
+  vi.resetModules();
+});
 afterEach(cleanup);
 
 const agent = { agentId: "agent-1a2b3c4d", name: "Mail Desk", tier: "worker" } as unknown as SocietyAgent;

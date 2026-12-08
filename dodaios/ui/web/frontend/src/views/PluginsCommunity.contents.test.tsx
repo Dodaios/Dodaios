@@ -67,8 +67,7 @@ function installFetchMock() {
     }
     throw new Error(`unexpected fetch ${method} ${url}`);
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
 
@@ -83,6 +82,7 @@ function renderTab() {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -108,8 +108,7 @@ describe("reading an entry before installing it", () => {
       }
       return { ok: false, status: 502, json: async () => ({}) } as Response;
     });
-    (globalThis as unknown as { fetch: typeof fetch }).fetch =
-      fetchMock as unknown as typeof fetch;
+    vi.stubGlobal("fetch", fetchMock);
     renderTab();
 
     fireEvent.click(await screen.findByTitle(/Read what Three Point Check/i));

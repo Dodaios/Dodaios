@@ -1,27 +1,45 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatCatalog, AgentChatSession } from "@/lib/agentChatApi";
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { AgentModelPicker } from "./ThreadPickers";
-import { ThreadComposer } from "./ThreadComposer";
-import { ThreadHandoverChip } from "./ThreadHandoverChip";
-import { ContextHandoverDialog } from "./ContextHandoverDialog";
-import { ThreadTimeline } from "./ThreadTimeline";
-import { useThreadChatStore } from "./threadModel";
-import {
-  CONTEXT_HANDOVER_KIND,
-  DEFAULT_HANDOVER_CONTINUE_PROMPT,
-} from "@/components/agentchat/contextHandover";
-import { EMPTY_TIMELINE, type Timeline, type TimelineItem } from "@/components/agentchat/reduce";
+import type { Timeline, TimelineItem } from "@/components/agentchat/reduce";
 
-const handoverApi = vi.hoisted(() => ({
+const handoverApi = {
   handoverAgentChatSession: vi.fn(),
-}));
-vi.mock("@/lib/threadSessionsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/threadSessionsApi")>()),
-  ...handoverApi,
-}));
+};
+
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let AgentModelPicker: typeof import("./ThreadPickers").AgentModelPicker;
+let ThreadComposer: typeof import("./ThreadComposer").ThreadComposer;
+let ThreadHandoverChip: typeof import("./ThreadHandoverChip").ThreadHandoverChip;
+let ContextHandoverDialog: typeof import("./ContextHandoverDialog").ContextHandoverDialog;
+let ThreadTimeline: typeof import("./ThreadTimeline").ThreadTimeline;
+let useThreadChatStore: typeof import("./threadModel").useThreadChatStore;
+let CONTEXT_HANDOVER_KIND: typeof import("@/components/agentchat/contextHandover").CONTEXT_HANDOVER_KIND;
+let DEFAULT_HANDOVER_CONTINUE_PROMPT: typeof import("@/components/agentchat/contextHandover").DEFAULT_HANDOVER_CONTINUE_PROMPT;
+let EMPTY_TIMELINE: typeof import("@/components/agentchat/reduce").EMPTY_TIMELINE;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/threadSessionsApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/threadSessionsApi")>()),
+    ...handoverApi,
+  }));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ AgentModelPicker } = await import("./ThreadPickers"));
+  ({ ThreadComposer } = await import("./ThreadComposer"));
+  ({ ThreadHandoverChip } = await import("./ThreadHandoverChip"));
+  ({ ContextHandoverDialog } = await import("./ContextHandoverDialog"));
+  ({ ThreadTimeline } = await import("./ThreadTimeline"));
+  ({ useThreadChatStore } = await import("./threadModel"));
+  ({ CONTEXT_HANDOVER_KIND, DEFAULT_HANDOVER_CONTINUE_PROMPT } = await import("@/components/agentchat/contextHandover"));
+  ({ EMPTY_TIMELINE } = await import("@/components/agentchat/reduce"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/threadSessionsApi");
+  vi.resetModules();
+});
 
 const PROVIDERS = [
   {

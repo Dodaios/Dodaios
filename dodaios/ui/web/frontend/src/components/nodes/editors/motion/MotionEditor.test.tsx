@@ -2,29 +2,51 @@
  * The clip editor as a whole: the bin, the timeline's keys, the inspector,
  * one shared undo history, and the preview steered and answered.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { NodeCard } from "../../nodeModel";
-import MotionEditor, { accentToHex, hexToAccent } from "./index";
-import { barItem } from "../testBar";
 
-vi.mock("@/i18n", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/i18n")>();
-  return { ...actual, useT: () => (key: string) => key, useUiLanguage: () => "en" };
-});
+let MotionEditor: typeof import("./index").default;
+let accentToHex: typeof import("./index").accentToHex;
+let hexToAccent: typeof import("./index").hexToAccent;
+let barItem: typeof import("../testBar").barItem;
 
-// jsdom has no PointerEvent; a mouse event with a pointer id carries what the timeline reads.
-if (typeof window.PointerEvent === "undefined") {
-  class TestPointerEvent extends MouseEvent {
-    readonly pointerId: number;
-    constructor(type: string, init: PointerEventInit = {}) {
-      super(type, init);
-      this.pointerId = init.pointerId ?? 1;
+let originalPointerEventDescriptor: PropertyDescriptor | undefined;
+let installedPointerEvent = false;
+
+beforeAll(async () => {
+  if (typeof window.PointerEvent === "undefined") {
+    // jsdom has no PointerEvent; a mouse event with a pointer id carries what the timeline reads.
+    originalPointerEventDescriptor = Object.getOwnPropertyDescriptor(window, "PointerEvent");
+    class TestPointerEvent extends MouseEvent {
+      readonly pointerId: number;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 1;
+      }
     }
+    (window as unknown as { PointerEvent: typeof TestPointerEvent }).PointerEvent = TestPointerEvent;
+    installedPointerEvent = true;
   }
-  (window as unknown as { PointerEvent: typeof TestPointerEvent }).PointerEvent = TestPointerEvent;
-}
+  vi.resetModules();
+  vi.doMock("@/i18n", async () => {
+    const actual = await vi.importActual<typeof import("@/i18n")>("@/i18n");
+    return { ...actual, useT: () => (key: string) => key, useUiLanguage: () => "en" };
+  });
+  ({ default: MotionEditor, accentToHex, hexToAccent } = await import("./index"));
+  ({ barItem } = await import("../testBar"));
+}, 60_000);
+
+afterAll(() => {
+  if (installedPointerEvent) {
+    if (originalPointerEventDescriptor) Object.defineProperty(window, "PointerEvent", originalPointerEventDescriptor);
+    else Reflect.deleteProperty(window, "PointerEvent");
+    installedPointerEvent = false;
+  }
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 const NODE = {
   key: "k",

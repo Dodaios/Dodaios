@@ -3,15 +3,35 @@
  * one click away as a table; a block that is still arriving holds its place,
  * and one that is no chart stays the code it is.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
+import { useI18nStore } from "@/i18n";
 import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
 import { LeadReply, splitReply } from "@/components/agentchat/LeadReply";
 import { MarkdownProse } from "@/components/outputs/MarkdownProse";
 import { SERIES_COLORS } from "@/components/outputs/ChartFence";
 
-afterEach(() => cleanup());
+let hadResizeObserver = false;
+let savedResizeObserver: unknown;
+
+beforeEach(() => {
+  useI18nStore.getState().setUi("en", { push: false });
+  hadResizeObserver = Object.prototype.hasOwnProperty.call(globalThis, "ResizeObserver");
+  savedResizeObserver = globalThis.ResizeObserver;
+  delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+});
+
+afterEach(() => {
+  cleanup();
+  if (hadResizeObserver && savedResizeObserver !== undefined) {
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = savedResizeObserver;
+  } else {
+    delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+  }
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 const PRICE = {
   type: "line",

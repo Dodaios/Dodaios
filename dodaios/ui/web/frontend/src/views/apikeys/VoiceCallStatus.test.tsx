@@ -5,14 +5,24 @@
  *
  * No jest-dom in this repo — assertions use plain values.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
-import { VoiceCallStatus } from "@/views/apikeys/VoiceCallStatus";
-
 /** What `useVoiceMode` reports; a test sets it before rendering. */
-const voice = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
-vi.mock("@/hooks/useVoiceMode", () => ({ useVoiceMode: () => voice.state }));
+const voice = { state: {} as Record<string, unknown> };
+
+let VoiceCallStatus: typeof import("@/views/apikeys/VoiceCallStatus").VoiceCallStatus;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useVoiceMode", () => ({ useVoiceMode: () => voice.state }));
+  ({ VoiceCallStatus } = await import("@/views/apikeys/VoiceCallStatus"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useVoiceMode");
+  vi.resetModules();
+});
 
 afterEach(() => cleanup());
 

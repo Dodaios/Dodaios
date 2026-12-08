@@ -1,43 +1,57 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 
-const api = vi.hoisted(() => ({
+const api = {
   deleteProject: vi.fn(),
   patchProject: vi.fn(),
   openProjectIn: vi.fn(),
   fetchProjectLaunchers: vi.fn(),
   removeWorkspace: vi.fn(),
   sessions: vi.fn(),
-}));
-vi.mock("@/lib/chatLibraryApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/chatLibraryApi")>()),
-  deleteProject: api.deleteProject,
-  patchProject: api.patchProject,
-  openProjectIn: api.openProjectIn,
-  fetchProjectLaunchers: api.fetchProjectLaunchers,
-}));
-vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
-  removeWorkspace: api.removeWorkspace,
-}));
-vi.mock("@/lib/agentChatApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/agentChatApi")>()),
-  fetchAgentChatCatalog: vi.fn().mockResolvedValue({ default_cwd: "/", shell: "bash", selection: null, providers: [] }),
-  fetchAgentChatSessions: api.sessions,
-}));
-vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
-  useTeamThreads: () => ({ data: [] }),
-}));
+};
 
-vi.resetModules();
-const { useEventStore } = await import("@/store/events");
-const { useIdeProjectsStore } = await import("@/store/ideProjects");
-const { useIdeThreadsStore } = await import("@/store/ideThreads");
-const { useThreadChatStore } = await import("./threadModel");
-const { resetLauncherCacheForTests } = await import("../projectLaunchers");
-const { ThreadTree } = await import("./ThreadTree");
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let useThreadChatStore: typeof import("./threadModel").useThreadChatStore;
+let resetLauncherCacheForTests: typeof import("../projectLaunchers").resetLauncherCacheForTests;
+let ThreadTree: typeof import("./ThreadTree").ThreadTree;
+
+let useI18nStore: typeof import("@/i18n").useI18nStore;
+
+beforeAll(async () => {
+  localStorage.clear();
+  vi.resetModules();
+  vi.doMock("@/lib/chatLibraryApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/chatLibraryApi")>()),
+    deleteProject: api.deleteProject,
+    patchProject: api.patchProject,
+    openProjectIn: api.openProjectIn,
+    fetchProjectLaunchers: api.fetchProjectLaunchers,
+  }));
+  vi.doMock("@/lib/agenticIdeApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
+    removeWorkspace: api.removeWorkspace,
+  }));
+  vi.doMock("@/lib/agentChatApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/agentChatApi")>()),
+    fetchAgentChatCatalog: vi.fn().mockResolvedValue({ default_cwd: "/", shell: "bash", selection: null, providers: [] }),
+    fetchAgentChatSessions: api.sessions,
+  }));
+  vi.doMock("@/lib/teamThreadsApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
+    useTeamThreads: () => ({ data: [] }),
+  }));
+
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ useThreadChatStore } = await import("./threadModel"));
+  ({ resetLauncherCacheForTests } = await import("../projectLaunchers"));
+  ({ ThreadTree } = await import("./ThreadTree"));
+  ({ useI18nStore } = await import("@/i18n"));
+});
 
 afterAll(() => {
   vi.doUnmock("@/lib/chatLibraryApi");
@@ -54,6 +68,7 @@ function folder(id: string, name: string, extra: Partial<IdeProject> = {}): IdeP
 
 beforeEach(() => {
   localStorage.clear();
+  useI18nStore.getState().setUi("en", { push: false });
   // These are about a project's own rows: its folder is open, the thread view is on screen,
   // and the store holds the projects (the list reads them itself only while no view does).
   localStorage.setItem("jarvis.ide.threadExpansion.v2", JSON.stringify({ p1: true, p2: true, p3: true }));
@@ -73,6 +88,7 @@ beforeEach(() => {
     projects: [folder("p1", "Dodaios"), folder("p2", "Marketing")],
     activeWorkspaceId: null,
     refreshRequest: null,
+    viewLive: true,
   });
   useIdeThreadsStore.setState({ layout: "threads", selection: { projectId: "p1", sessionId: null }, projectOf: {}, seen: {}, archived: {} });
   useThreadChatStore.setState({ sessions: [] });
@@ -81,6 +97,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const openMenu = async (id: string) => {

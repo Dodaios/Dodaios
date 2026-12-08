@@ -7,12 +7,26 @@
  * limit), and what is sent names the target pane by identity. There is no
  * hidden "automatic" place: the map always shows one.
  */
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-const api = vi.hoisted(() => ({ layout: vi.fn() }));
-vi.mock("@/lib/agenticIdeApi", () => ({ fetchWorkspaceLayout: api.layout }));
-import { MovePaneDialog, type MovePaneRequest } from "./MovePaneDialog";
-import { balancedLayout } from "./workspaceDocking";
+import type { MovePaneRequest } from "./MovePaneDialog";
+
+const api = { layout: vi.fn() };
+
+let MovePaneDialog: typeof import("./MovePaneDialog").MovePaneDialog;
+let balancedLayout: typeof import("./workspaceDocking").balancedLayout;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agenticIdeApi", () => ({ fetchWorkspaceLayout: api.layout }));
+  ({ MovePaneDialog } = await import("./MovePaneDialog"));
+  ({ balancedLayout } = await import("./workspaceDocking"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.resetModules();
+});
 
 const pane = (name: string) => ({ key: name.toLowerCase(), name, agent: "codex", display_name: "Codex", history_id: `h-${name}`, title: `Work of ${name}` });
 const workspace = (names: string[], layout = balancedLayout(names.map((name) => name.toLowerCase()))) =>

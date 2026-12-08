@@ -22,50 +22,79 @@
  * - `?run=<slug>` opens that run's artifact straight away,
  * - only files the WebView can draw are offered (`classifyVisual`).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { SectionStage } from "@/App";
-import { nodesResponse, typedNodeCard } from "@/components/nodes/testCards";
 import type { NodeCard } from "@/components/nodes/nodeModel";
 import type { NodeState } from "@/components/nodes/useNodes";
-import { parseArtifactUtterance } from "@/components/visualization/galleryModel";
-import { useNodeCommentDraft } from "@/components/nodes/nodeCommentDraft";
-import { VisualizationView } from "@/views/VisualizationView";
-import {
-  classifyVisual,
-  pageTitleFromPreview,
-  visualUrl,
-} from "@/hooks/useVisualArtifacts";
 import type {
   ArtifactSummary,
   OutputSummary,
   PlanResponse,
 } from "@/hooks/useOutputs";
 
-// ViewHeader lives in ChatsView, which subscribes to a WS client on mount —
-// null keeps that a deterministic no-op in jsdom.
-vi.mock("@/hooks/useWebSocket", () => ({
-  getWSClient: () => null,
-}));
-
 // "Ask for a change" opens the lead conversation with a draft; the section
 // only has to hand it the node.
-const chat = vi.hoisted(() => ({
+const chat = {
   requestNewNode: vi.fn(async () => undefined),
   askDodaiosToChange: vi.fn(async (_card: unknown) => undefined),
   sendNodeComments: vi.fn(async (_card: unknown, _comments: unknown) => undefined),
-}));
-vi.mock("@/components/nodes/askDodaios", () => chat);
+};
 
-// These tests pin the page's own Edit (typing into its texts), which stays the
-// fallback for a node without a native editor; the swap to the native editors
-// is pinned in VisualizationView.editors.test.tsx.
-vi.mock("@/components/nodes/editors/types", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/components/nodes/editors/types")>()),
-  isEditableType: () => false,
-}));
+let SectionStage: typeof import("@/App").SectionStage;
+let nodesResponse: typeof import("@/components/nodes/testCards").nodesResponse;
+let typedNodeCard: typeof import("@/components/nodes/testCards").typedNodeCard;
+let parseArtifactUtterance: typeof import("@/components/visualization/galleryModel").parseArtifactUtterance;
+let useNodeCommentDraft: typeof import("@/components/nodes/nodeCommentDraft").useNodeCommentDraft;
+let VisualizationView: typeof import("@/views/VisualizationView").VisualizationView;
+let classifyVisual: typeof import("@/hooks/useVisualArtifacts").classifyVisual;
+let pageTitleFromPreview: typeof import("@/hooks/useVisualArtifacts").pageTitleFromPreview;
+let visualUrl: typeof import("@/hooks/useVisualArtifacts").visualUrl;
+
+let NODE: NodeCard;
+let NODE_RUN: OutputSummary;
+let NODE_FILES: Record<string, ReturnType<typeof file>[]>;
+
+beforeAll(async () => {
+  vi.resetModules();
+  // ViewHeader lives in ChatsView, which subscribes to a WS client on mount —
+  // null keeps that a deterministic no-op in jsdom.
+  vi.doMock("@/hooks/useWebSocket", () => ({
+    getWSClient: () => null,
+  }));
+
+  vi.doMock("@/components/nodes/askDodaios", () => chat);
+
+  // These tests pin the page's own Edit (typing into its texts), which stays the
+  // fallback for a node without a native editor; the swap to the native editors
+  // is pinned in VisualizationView.editors.test.tsx.
+  vi.doMock("@/components/nodes/editors/types", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/components/nodes/editors/types")>()),
+    isEditableType: () => false,
+  }));
+
+  ({ SectionStage } = await import("@/App"));
+  ({ nodesResponse, typedNodeCard } = await import("@/components/nodes/testCards"));
+  ({ parseArtifactUtterance } = await import("@/components/visualization/galleryModel"));
+  ({ useNodeCommentDraft } = await import("@/components/nodes/nodeCommentDraft"));
+  ({ VisualizationView } = await import("@/views/VisualizationView"));
+  ({ classifyVisual, pageTitleFromPreview, visualUrl } = await import("@/hooks/useVisualArtifacts"));
+  NODE = typedNodeCard("n1", {
+    title: "Website brief",
+    created_at: 1_700_000_000,
+    updated_at: 1_700_000_000,
+  });
+  NODE_RUN = { slug: NODE.slug, utterance: "Website brief", status: "success" };
+  NODE_FILES = { [NODE.slug]: [file("index.html", { is_text: true })] };
+}, 30_000);
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.doUnmock("@/components/nodes/askDodaios");
+  vi.doUnmock("@/components/nodes/editors/types");
+  vi.resetModules();
+});
 
 beforeEach(() => {
   // The library remembers its tab, order and view, and the stars.
@@ -74,6 +103,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
@@ -305,13 +335,6 @@ describe("parseArtifactUtterance", () => {
 const DASH_KEY = `mission_dash::${DASH_FILE.path}`;
 
 /** A typed node: a run of its own on disk, and a card with an id in the library. */
-const NODE = typedNodeCard("n1", {
-  title: "Website brief",
-  created_at: 1_700_000_000,
-  updated_at: 1_700_000_000,
-});
-const NODE_RUN: OutputSummary = { slug: NODE.slug, utterance: "Website brief", status: "success" };
-const NODE_FILES = { [NODE.slug]: [file("index.html", { is_text: true })] };
 
 function nodeState(over: Partial<NodeState> = {}): NodeState {
   return {
@@ -598,9 +621,16 @@ describe("VisualizationView", () => {
   });
 
   it("copies a link that opens exactly this artifact in the person's Dodaios", async () => {
+  const prevClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const prevExecCommand = Object.getOwnPropertyDescriptor(document, "execCommand");
+  try {
     installFetchMock([DASH_RUN], { mission_dash: [DASH_FILE] });
     const writeText = vi.fn(async () => undefined);
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+      writable: true,
+    });
     document.execCommand = vi.fn(() => false) as typeof document.execCommand;
 
     renderView();
@@ -615,6 +645,12 @@ describe("VisualizationView", () => {
     expect(link.searchParams.get("view")).toBe("visualization");
     expect(link.searchParams.get("run")).toBe("mission_dash");
     expect(link.searchParams.get("artifact")).toBe("tasks/t1/artifacts/files/umsatz-dashboard.html");
+  } finally {
+    if (prevClipboard) Object.defineProperty(navigator, "clipboard", prevClipboard);
+    else delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+    if (prevExecCommand) Object.defineProperty(document, "execCommand", prevExecCommand);
+    else delete (document as unknown as { execCommand?: unknown }).execCommand;
+  }
   });
 
   it("hands a page to the macOS share sheet as PDF, named after its title", async () => {

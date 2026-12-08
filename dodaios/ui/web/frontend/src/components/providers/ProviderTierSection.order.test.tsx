@@ -51,19 +51,23 @@ function order(): string[] {
 }
 
 beforeEach(() => {
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = vi.fn(
-    async () =>
-      ({
-        ok: true,
-        status: 200,
-        json: async () => ({}),
-        text: async () => "{}",
-      }) as Response,
-  ) as unknown as typeof fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => ({}),
+          text: async () => "{}",
+        }) as Response,
+    ),
+  );
 });
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

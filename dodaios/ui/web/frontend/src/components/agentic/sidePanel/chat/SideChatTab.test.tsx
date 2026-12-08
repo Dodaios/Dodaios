@@ -48,6 +48,11 @@ function seed(items: TimelineItem[], extra: Record<string, unknown> = {}) {
   return { send, cancel };
 }
 
+const origSideChatMethods = (() => {
+  const s = useSideChatStore.getState();
+  return { send: s.send, cancel: s.cancel, loadCatalog: s.loadCatalog, loadSessions: s.loadSessions, setDraft: s.setDraft };
+})();
+
 beforeEach(() => {
   localStorage.clear();
   useEventStore.getState().resetDictation();
@@ -58,6 +63,7 @@ afterEach(() => {
   cleanup();
   // Held files outlive the tab; one test's file must not leak into the next.
   forgetHeldFiles(useSideChatStore);
+  useSideChatStore.setState(origSideChatMethods);
   vi.unstubAllGlobals();
 });
 

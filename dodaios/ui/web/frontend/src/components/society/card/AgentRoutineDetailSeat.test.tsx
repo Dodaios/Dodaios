@@ -1,17 +1,27 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
-import { AgentRoutineDetail } from "./AgentRoutineDetail";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { TaskDetail } from "@/lib/tasksApi";
 import en from "@/i18n/locales/society/en.json";
 
-vi.mock("@/components/agentchat/AgentTimeline", () => ({ AgentTimeline: () => null }));
+let AgentRoutineDetail: typeof import("./AgentRoutineDetail").AgentRoutineDetail;
 
-vi.mock("@/i18n", () => ({
-  useLocaleChunk: () => {},
-  useUiLanguage: () => "en",
-  useT: () => (key: string) => key.split(".").reduce<unknown>((value, part) => (value as Record<string, unknown>)?.[part], en) ?? key,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/components/agentchat/AgentTimeline", () => ({ AgentTimeline: () => null }));
+  vi.doMock("@/i18n", () => ({
+    useLocaleChunk: () => {},
+    useUiLanguage: () => "en",
+    useT: () => (key: string) => key.split(".").reduce<unknown>((value, part) => (value as Record<string, unknown>)?.[part], en) ?? key,
+  }));
+  ({ AgentRoutineDetail } = await import("./AgentRoutineDetail"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/components/agentchat/AgentTimeline");
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 afterEach(() => {
   cleanup();

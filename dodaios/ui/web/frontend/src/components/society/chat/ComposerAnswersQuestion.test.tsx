@@ -1,17 +1,32 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
-import { EMPTY_TIMELINE, reduceEvents } from "@/components/agentchat/reduce";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { AgentChatEvent } from "@/lib/agentChatApi";
-import { createAgentChatStore } from "@/store/agentChat";
 import type { SocietyAgent } from "../data";
-import { Composer } from "./AgentChatPanel";
 
-vi.mock("../data", async (load) => ({
-  ...await load<typeof import("../data")>(),
-  useSocietyCapabilities: () => ({ data: [], isLoading: false }),
-}));
-vi.mock("./AgentModelPicker", () => ({ AgentModelPicker: () => null }));
+let AgentChatStoreProvider: typeof import("@/components/agentchat/AgentChatStoreContext").AgentChatStoreProvider;
+let EMPTY_TIMELINE: typeof import("@/components/agentchat/reduce").EMPTY_TIMELINE;
+let reduceEvents: typeof import("@/components/agentchat/reduce").reduceEvents;
+let createAgentChatStore: typeof import("@/store/agentChat").createAgentChatStore;
+let Composer: typeof import("./AgentChatPanel").Composer;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("../data", async (load) => ({
+    ...await load<typeof import("../data")>(),
+    useSocietyCapabilities: () => ({ data: [], isLoading: false }),
+  }));
+  vi.doMock("./AgentModelPicker", () => ({ AgentModelPicker: () => null }));
+  ({ AgentChatStoreProvider } = await import("@/components/agentchat/AgentChatStoreContext"));
+  ({ EMPTY_TIMELINE, reduceEvents } = await import("@/components/agentchat/reduce"));
+  ({ createAgentChatStore } = await import("@/store/agentChat"));
+  ({ Composer } = await import("./AgentChatPanel"));
+});
+
+afterAll(() => {
+  vi.doUnmock("../data");
+  vi.doUnmock("./AgentModelPicker");
+  vi.resetModules();
+});
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ commands: [] }))));

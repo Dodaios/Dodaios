@@ -1,9 +1,19 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { TasksCapturedCard } from "./TasksCapturedCard";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { NoticeItem } from "../reduce";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useUiLanguage: () => "en" }));
+let TasksCapturedCard: typeof import("./TasksCapturedCard").TasksCapturedCard;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useUiLanguage: () => "en" }));
+  ({ TasksCapturedCard } = await import("./TasksCapturedCard"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const notice = (items: unknown[]): NoticeItem => ({

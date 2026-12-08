@@ -1,32 +1,50 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import type { TeamThread } from "@/lib/teamThreadsApi";
-import { TEAM_DRAFT, useIdeThreadsStore } from "@/store/ideThreads";
-import { buildBoard, gist, type StepBand } from "./board";
-import { closeAllMemberStreams } from "./memberStreams";
-import { TeamThreadView } from "./TeamThreadView";
+import type { StepBand } from "./board";
 
-// The canvas draws with a graph library that needs a real layout engine; this
-// stand-in keeps its contract: a button per node and per line.
-vi.mock("./TeamCanvas", () => ({
-  default: ({ graph, onOpenNode, onOpenEdge, selectedNode, selectedEdge }: {
-    graph: { nodes: { id: string }[]; edges: { id: string; tier: string }[] };
-    onOpenNode: (id: string) => void; onOpenEdge: (id: string) => void; selectedNode: string | null; selectedEdge: string | null;
-  }) => <div data-testid="team-canvas">
-    {graph.nodes.map((node) => <button key={node.id} type="button" data-testid={`team-node-${node.id}`}
-      aria-pressed={selectedNode === node.id} onClick={() => onOpenNode(node.id)}>{node.id}</button>)}
-    {graph.edges.map((line) => <button key={line.id} type="button" data-testid={`team-edge-${line.id}`} data-tier={line.tier}
-      aria-pressed={selectedEdge === line.id} onClick={() => onOpenEdge(line.id)}>{line.id}</button>)}
-  </div>,
-}));
+let TEAM_DRAFT: typeof import("@/store/ideThreads").TEAM_DRAFT;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let buildBoard: typeof import("./board").buildBoard;
+let gist: typeof import("./board").gist;
+let closeAllMemberStreams: typeof import("./memberStreams").closeAllMemberStreams;
+let TeamThreadView: typeof import("./TeamThreadView").TeamThreadView;
 
-vi.mock("@/i18n", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/i18n")>()),
-  useT: () => (key: string) => key,
-  fill: (template: string, vars: Record<string, unknown>) => `${template} ${JSON.stringify(vars)}`,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  // The canvas draws with a graph library that needs a real layout engine; this
+  // stand-in keeps its contract: a button per node and per line.
+  vi.doMock("./TeamCanvas", () => ({
+    default: ({ graph, onOpenNode, onOpenEdge, selectedNode, selectedEdge }: {
+      graph: { nodes: { id: string }[]; edges: { id: string; tier: string }[] };
+      onOpenNode: (id: string) => void; onOpenEdge: (id: string) => void; selectedNode: string | null; selectedEdge: string | null;
+    }) => <div data-testid="team-canvas">
+      {graph.nodes.map((node) => <button key={node.id} type="button" data-testid={`team-node-${node.id}`}
+        aria-pressed={selectedNode === node.id} onClick={() => onOpenNode(node.id)}>{node.id}</button>)}
+      {graph.edges.map((line) => <button key={line.id} type="button" data-testid={`team-edge-${line.id}`} data-tier={line.tier}
+        aria-pressed={selectedEdge === line.id} onClick={() => onOpenEdge(line.id)}>{line.id}</button>)}
+    </div>,
+  }));
+
+  vi.doMock("@/i18n", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/i18n")>()),
+    useT: () => (key: string) => key,
+    fill: (template: string, vars: Record<string, unknown>) => `${template} ${JSON.stringify(vars)}`,
+  }));
+
+  ({ TEAM_DRAFT, useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ buildBoard, gist } = await import("./board"));
+  ({ closeAllMemberStreams } = await import("./memberStreams"));
+  ({ TeamThreadView } = await import("./TeamThreadView"));
+});
+
+afterAll(() => {
+  vi.doUnmock("./TeamCanvas");
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 /** A member's own thread socket, driven by hand. */
 class FakeSocket {
@@ -45,7 +63,19 @@ beforeEach(() => {
   FakeSocket.instances = [];
   vi.stubGlobal("WebSocket", FakeSocket);
 });
-afterEach(() => { cleanup(); closeAllMemberStreams(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  cleanup();
+  closeAllMemberStreams();
+  vi.unstubAllGlobals();
+  useIdeThreadsStore.setState({
+    layout: "threads",
+    selection: { projectId: "", sessionId: null },
+    beforeTeamDraft: null,
+    pane: null,
+    split: [],
+    mainAt: 0,
+  });
+});
 
 const project = { id: "p1", name: "Shop", path: "/work/shop", workspaces: [] } as unknown as IdeProject;
 

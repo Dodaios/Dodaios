@@ -5,21 +5,36 @@
  * instead of an empty input, and deleting a slot other surfaces read needs a
  * second, named confirmation.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import { ApiKeyForm } from "@/components/ApiKeyForm";
-import { deleteSecret, postSecret } from "@/hooks/useProviders";
+let ApiKeyForm: typeof import("@/components/ApiKeyForm").ApiKeyForm;
+type ProvidersModule = typeof import("@/hooks/useProviders");
+const mockDeleteSecret = vi.fn<ProvidersModule["deleteSecret"]>(async () => undefined);
+const mockPostSecret = vi.fn<ProvidersModule["postSecret"]>(async (key: string) => ({ ok: true, key, written: [key] }));
+const deleteSecret = mockDeleteSecret;
+const postSecret = mockPostSecret;
 
-vi.mock("@/hooks/useProviders", () => ({
-  deleteSecret: vi.fn(async () => undefined),
-  postSecret: vi.fn(async (key: string) => ({ ok: true, key, written: [key] })),
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useProviders", () => ({
+    deleteSecret: mockDeleteSecret,
+    postSecret: mockPostSecret,
+  }));
+  ({ ApiKeyForm } = await import("@/components/ApiKeyForm"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useProviders");
+  vi.resetModules();
+});
 
 afterEach(cleanup);
 beforeEach(() => {
-  vi.mocked(deleteSecret).mockClear();
-  vi.mocked(postSecret).mockClear();
+  mockDeleteSecret.mockReset().mockResolvedValue(undefined);
+  mockPostSecret
+    .mockReset()
+    .mockImplementation(async (key: string) => ({ ok: true, key, written: [key] }));
 });
 
 describe("ApiKeyForm one-key-per-family scope question", () => {

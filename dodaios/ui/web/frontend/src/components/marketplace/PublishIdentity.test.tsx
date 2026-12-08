@@ -11,24 +11,35 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { PublishIdentityWire } from "@/components/marketplace/PublishIdentity";
 
 const openExternalUrl = vi.fn();
-vi.mock("@/lib/openExternal", () => ({
-  openExternalUrl: (url: string) => openExternalUrl(url),
-}));
 const robustCopy = vi.fn(async (_text: string) => true);
-vi.mock("@/lib/clipboard", () => ({
-  robustCopy: (text: string) => robustCopy(text),
-}));
 
-import {
-  GithubSignInDialog,
-  PublisherChip,
-  type PublishIdentityWire,
-} from "@/components/marketplace/PublishIdentity";
-import { setUiLanguage } from "@/i18n";
-import { usePublishIdentity } from "@/hooks/usePublishIdentity";
+let GithubSignInDialog: typeof import("@/components/marketplace/PublishIdentity").GithubSignInDialog;
+let PublisherChip: typeof import("@/components/marketplace/PublishIdentity").PublisherChip;
+let setUiLanguage: typeof import("@/i18n").setUiLanguage;
+let usePublishIdentity: typeof import("@/hooks/usePublishIdentity").usePublishIdentity;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/openExternal", () => ({
+    openExternalUrl: (url: string) => openExternalUrl(url),
+  }));
+  vi.doMock("@/lib/clipboard", () => ({
+    robustCopy: (text: string) => robustCopy(text),
+  }));
+  ({ GithubSignInDialog, PublisherChip } = await import("@/components/marketplace/PublishIdentity"));
+  ({ setUiLanguage } = await import("@/i18n"));
+  ({ usePublishIdentity } = await import("@/hooks/usePublishIdentity"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/openExternal");
+  vi.doUnmock("@/lib/clipboard");
+  vi.resetModules();
+});
 
 const SIGNED_OUT: PublishIdentityWire = { enabled: true, signed_in: false };
 const SIGNED_IN: PublishIdentityWire = {

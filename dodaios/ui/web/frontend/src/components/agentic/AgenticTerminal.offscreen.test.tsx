@@ -7,19 +7,17 @@
  * of the pane being typed into. These pin the contract: withhold while hidden,
  * replay in ONE write on return, in order.
  */
-import { render } from "@testing-library/react";
+import { cleanup, render } from "@testing-library/react";
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * Recorded in `writes` rather than counted separately, because the ORDER is the
  * contract: a reset after the replay wipes the screen it was supposed to draw.
- *
- * Hoisted because `vi.mock` factories run before the module body.
  */
-const RESET = vi.hoisted(() => "<reset>");
+const RESET = "<reset>";
 
-const harness = vi.hoisted(() => ({
+const harness = {
   writes: [] as string[],
   handlers: null as null | {
     onOutput: (text: string) => void;
@@ -30,97 +28,118 @@ const harness = vi.hoisted(() => ({
   },
   observed: [] as Element[],
   fire: null as null | ((intersecting: boolean) => void),
-}));
+};
 
-vi.mock("@xterm/xterm", () => ({
-  Terminal: class {
-    cols = 80;
-    rows = 24;
-    options: Record<string, unknown> = {};
-    unicode = { activeVersion: "" };
-    buffer = {
-      active: { type: "normal", baseY: 0, viewportY: 0, cursorX: 0, cursorY: 0, getLine: () => undefined },
-    };
-    // A pane takes over the terminal's protocol replies on mount, because the
-    // backend answers those instead (see ./terminalQueries). A stand-in without
-    // a parser is a terminal xterm never shipped.
-    parser = {
-      registerOscHandler: () => ({ dispose() {} }),
-      registerCsiHandler: () => ({ dispose() {} }),
-      registerEscHandler: () => ({ dispose() {} }),
-    };
+let AgenticTerminal: typeof import("./AgenticTerminal").AgenticTerminal;
+let OFFSCREEN_MAX_HOLD_MS: typeof import("./offscreenBuffer").OFFSCREEN_MAX_HOLD_MS;
+let presentTerminal: typeof import("@/lib/liveTerminals").presentTerminal;
 
-    loadAddon() {}
-    open() {}
-    focus() {}
-    paste() {}
-    // The pane claims keystrokes on mount (paste, and the newline chord in
-    // ./terminalNewline) — a stand-in without these is a terminal xterm never
-    // shipped either.
-    attachCustomKeyEventHandler() {}
-    attachCustomWheelEventHandler() {}
-    input() {}
-    getSelection() {
-      return "";
-    }
-    getSelectionPosition() { return undefined; }
-    onSelectionChange() { return { dispose() {} }; }
-    onRender() { return { dispose() {} }; }
-    onData() {
-      return { dispose() {} };
-    }
-    // The callback is answered, as the real xterm answers it: the pane counts
-    // what is still being parsed so a fit cannot reflow the buffer under a
-    // half-drawn screen (see RESIZE_PARSE_WAIT_MS). A stand-in that swallowed
-    // it would leave every pane here believing it is permanently mid-parse.
-    write(text: string, callback?: () => void) {
-      harness.writes.push(text);
-      callback?.();
-    }
-    scrollToBottom() {}
-    scrollToLine() {}
-    reset() {
-      harness.writes.push(RESET);
-    }
-    resize() {}
-    refresh() {}
-    dispose() {}
-    clearTextureAtlas() {}
-  },
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@xterm/xterm", () => ({
+    Terminal: class {
+      cols = 80;
+      rows = 24;
+      options: Record<string, unknown> = {};
+      unicode = { activeVersion: "" };
+      buffer = {
+        active: { type: "normal", baseY: 0, viewportY: 0, cursorX: 0, cursorY: 0, getLine: () => undefined },
+      };
+      // A pane takes over the terminal's protocol replies on mount, because the
+      // backend answers those instead (see ./terminalQueries). A stand-in without
+      // a parser is a terminal xterm never shipped.
+      parser = {
+        registerOscHandler: () => ({ dispose() {} }),
+        registerCsiHandler: () => ({ dispose() {} }),
+        registerEscHandler: () => ({ dispose() {} }),
+      };
 
-vi.mock("@xterm/addon-fit", () => ({
-  FitAddon: class {
-    fit() {}
-    // The pane measures before it applies (see `sendResize`) — answer with the
-    // stand-in terminal's own 80x24 so every fit stays above the floors.
-    proposeDimensions() {
-      return { cols: 80, rows: 24 };
-    }
-  },
-}));
-vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
-vi.mock("@xterm/addon-canvas", () => ({ CanvasAddon: class {} }));
-vi.mock("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
+      loadAddon() {}
+      open() {}
+      focus() {}
+      paste() {}
+      // The pane claims keystrokes on mount (paste, and the newline chord in
+      // ./terminalNewline) — a stand-in without these is a terminal xterm never
+      // shipped either.
+      attachCustomKeyEventHandler() {}
+      attachCustomWheelEventHandler() {}
+      input() {}
+      getSelection() {
+        return "";
+      }
+      getSelectionPosition() { return undefined; }
+      onSelectionChange() { return { dispose() {} }; }
+      onRender() { return { dispose() {} }; }
+      onData() {
+        return { dispose() {} };
+      }
+      // The callback is answered, as the real xterm answers it: the pane counts
+      // what is still being parsed so a fit cannot reflow the buffer under a
+      // half-drawn screen (see RESIZE_PARSE_WAIT_MS). A stand-in that swallowed
+      // it would leave every pane here believing it is permanently mid-parse.
+      write(text: string, callback?: () => void) {
+        harness.writes.push(text);
+        callback?.();
+      }
+      scrollToBottom() {}
+      scrollToLine() {}
+      reset() {
+        harness.writes.push(RESET);
+      }
+      resize() {}
+      refresh() {}
+      dispose() {}
+      clearTextureAtlas() {}
+    },
+  }));
 
-vi.mock("./paneSocket", () => ({
-  openPaneSocket: (_opts: unknown, handlers: typeof harness.handlers) => {
-    harness.handlers = handlers;
-    return { send() {}, close() {} };
-  },
-}));
-vi.mock("./terminalPaste", () => ({
-  installPasteBridge: () => () => undefined,
-}));
-vi.mock("./paneFileDrag", () => ({
-  usePaneFileDrag: () => ({ dragging: false, handlers: {} }),
-}));
-vi.mock("@/lib/editActions", () => ({ attachTerminalBridge: () => undefined }));
-vi.mock("@/lib/agenticIdeApi", () => ({ attachToTerminal: vi.fn() }));
+  vi.doMock("@xterm/addon-fit", () => ({
+    FitAddon: class {
+      fit() {}
+      // The pane measures before it applies (see `sendResize`) — answer with the
+      // stand-in terminal's own 80x24 so every fit stays above the floors.
+      proposeDimensions() {
+        return { cols: 80, rows: 24 };
+      }
+    },
+  }));
+  vi.doMock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
+  vi.doMock("@xterm/addon-canvas", () => ({ CanvasAddon: class {} }));
+  vi.doMock("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
 
-import { AgenticTerminal } from "./AgenticTerminal";
-import { OFFSCREEN_MAX_HOLD_MS } from "./offscreenBuffer";
-import { presentTerminal } from "@/lib/liveTerminals";
+  vi.doMock("./paneSocket", () => ({
+    openPaneSocket: (_opts: unknown, handlers: typeof harness.handlers) => {
+      harness.handlers = handlers;
+      return { send() {}, close() {} };
+    },
+  }));
+  vi.doMock("./terminalPaste", () => ({
+    installPasteBridge: () => () => undefined,
+  }));
+  vi.doMock("./paneFileDrag", () => ({
+    usePaneFileDrag: () => ({ dragging: false, handlers: {} }),
+  }));
+  vi.doMock("@/lib/editActions", () => ({ attachTerminalBridge: () => undefined }));
+  vi.doMock("@/lib/agenticIdeApi", () => ({ attachToTerminal: vi.fn() }));
+
+  ({ AgenticTerminal } = await import("./AgenticTerminal"));
+  ({ OFFSCREEN_MAX_HOLD_MS } = await import("./offscreenBuffer"));
+  ({ presentTerminal } = await import("@/lib/liveTerminals"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@xterm/xterm");
+  vi.doUnmock("@xterm/addon-fit");
+  vi.doUnmock("@xterm/addon-web-links");
+  vi.doUnmock("@xterm/addon-canvas");
+  vi.doUnmock("@xterm/addon-unicode11");
+  vi.doUnmock("./paneSocket");
+  vi.doUnmock("./terminalPaste");
+  vi.doUnmock("./paneFileDrag");
+  vi.doUnmock("@/lib/editActions");
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.resetModules();
+});
 
 class ResizeObserverHarness implements ResizeObserver {
   constructor(_callback: ResizeObserverCallback) {}
@@ -171,12 +190,13 @@ describe("AgenticTerminal off-screen output", () => {
     harness.handlers = null;
     harness.observed = [];
     harness.fire = null;
-    globalThis.ResizeObserver = ResizeObserverHarness;
-    globalThis.IntersectionObserver =
-      IntersectionObserverHarness as unknown as typeof IntersectionObserver;
+    vi.stubGlobal("ResizeObserver", ResizeObserverHarness);
+    vi.stubGlobal("IntersectionObserver", IntersectionObserverHarness);
   });
 
   afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -480,8 +500,7 @@ describe("AgenticTerminal off-screen output", () => {
   it("stays visible where IntersectionObserver does not exist", () => {
     // Old engines and bare test environments: the pane must keep drawing
     // rather than go permanently silent.
-    // @ts-expect-error - deliberately removing the API
-    delete globalThis.IntersectionObserver;
+    vi.stubGlobal("IntersectionObserver", undefined);
     mount();
     act(() => harness.handlers?.onOutput("still drawn"));
     expect(harness.writes).toContain("still drawn");

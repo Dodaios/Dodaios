@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentChatApiError, type AgentChatEvent } from "@/lib/agentChatApi";
-import { createAgentChatStore } from "@/store/agentChat";
+import { createAgentChatStore as rawCreateAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { AgentChatStoreProvider } from "./AgentChatStoreContext";
 import { QuestionCard } from "./QuestionCard";
@@ -61,9 +61,18 @@ function questionOf(events: AgentChatEvent[]): QuestionState {
   return (turn.blocks.find((b) => b.kind === "tool" && (b as ToolBlock).question) as ToolBlock).question!;
 }
 
+const createdStores: Array<ReturnType<typeof rawCreateAgentChatStore>> = [];
+function createAgentChatStore(...args: Parameters<typeof rawCreateAgentChatStore>) {
+  const store = rawCreateAgentChatStore(...args);
+  createdStores.push(store);
+  return store;
+}
+
 afterEach(() => {
   cleanup();
+  for (const store of createdStores.splice(0)) store.getState().disconnect();
   seq = 0;
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
   useQuestionDrafts.setState({ drafts: {} });
@@ -510,19 +519,24 @@ describe("QuestionCard", () => {
   });
 
   it("says when the assistant answered for the person", () => {
+    const previousAssistantName = useEventStore.getState().assistantName;
     useEventStore.setState({ assistantName: "Nova" });
-    draw(questionOf(asking([
-      ev("question_resolved", {
-        turn_id: "t1", question_id: "q1",
-        answers: [{ answer: "SQLite", option_index: 0, source: "delegator" }],
-      }),
-    ], [DB])));
-    const card = screen.getByTestId("question-card");
-    expect(card.getAttribute("data-state")).toBe("delegator");
-    expect(card.textContent).toContain("SQLite");
-    fireEvent.click(within(card).getByRole("button", { name: /show the answers/i }));
-    expect(card.textContent).toContain("Nova answered this for you.");
-    expect(card.textContent).not.toMatch(/no answer came|recommendation/i);
+    try {
+      draw(questionOf(asking([
+        ev("question_resolved", {
+          turn_id: "t1", question_id: "q1",
+          answers: [{ answer: "SQLite", option_index: 0, source: "delegator" }],
+        }),
+      ], [DB])));
+      const card = screen.getByTestId("question-card");
+      expect(card.getAttribute("data-state")).toBe("delegator");
+      expect(card.textContent).toContain("SQLite");
+      fireEvent.click(within(card).getByRole("button", { name: /show the answers/i }));
+      expect(card.textContent).toContain("Nova answered this for you.");
+      expect(card.textContent).not.toMatch(/no answer came|recommendation/i);
+    } finally {
+      useEventStore.setState({ assistantName: previousAssistantName });
+    }
   });
 
   it("reads a dismissed card as muted", () => {
@@ -645,9 +659,10 @@ describe("answering from the composer", () => {
   }
 
   it("routes a message to the open card and reports whether the turn took it", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ ok: true, consumed: true, question_id: "q1" }), { status: 200 }),
     );
+    vi.stubGlobal("fetch", fetchMock);
     const store = storeWith(asking([], [DB]));
     await expect(store.getState().answerByMessage!("Postgres please")).resolves.toBe(true);
     const [url, init] = fetchMock.mock.calls[0];
@@ -656,7 +671,8 @@ describe("answering from the composer", () => {
   });
 
   it("sends nothing special without an open card, and falls back on a failed route", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
     const closed = storeWith(asking([ev("turn_finished", { turn_id: "t1", status: "done" })], [DB]));
     await expect(closed.getState().answerByMessage!("hello")).resolves.toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -678,9 +694,10 @@ describe("answering from the composer", () => {
 
 describe("the reviewed submit", () => {
   it("posts the answers and treats a closed card as done", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ detail: "no such open question" }), { status: 404 }),
     );
+    vi.stubGlobal("fetch", fetchMock);
     const store = createAgentChatStore("society");
     store.setState({ activeSessionId: "s1" });
     await act(async () => {

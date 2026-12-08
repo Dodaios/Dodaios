@@ -5,16 +5,27 @@
  * is an image, and the selected file's source stays one click away. The rail
  * lists every file; picking one swaps the pane.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { ArtifactViewer, resolveSiblingPath } from "@/components/outputs/ArtifactViewer";
 import type { ArtifactSummary } from "@/hooks/useOutputs";
 
-vi.mock("@/lib/openExternal", () => ({
-  openExternalUrl: vi.fn(async () => {}),
-}));
+let ArtifactViewer: typeof import("@/components/outputs/ArtifactViewer").ArtifactViewer;
+let resolveSiblingPath: typeof import("@/components/outputs/ArtifactViewer").resolveSiblingPath;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/openExternal", () => ({
+    openExternalUrl: vi.fn(async () => {}),
+  }));
+  ({ ArtifactViewer, resolveSiblingPath } = await import("@/components/outputs/ArtifactViewer"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 afterEach(() => {
   cleanup();

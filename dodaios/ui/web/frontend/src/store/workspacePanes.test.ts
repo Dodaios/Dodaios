@@ -57,6 +57,7 @@ const finished = (name: string, workspace = "w1") => ({
 });
 
 describe("the pane store follows the socket's word", () => {
+  const origLoad = useWorkspacePanesStore.getState().load;
   beforeEach(() => {
     resetWorkspacePanesPoll();
     useWorkspacePanesStore.setState({
@@ -66,7 +67,10 @@ describe("the pane store follows the socket's word", () => {
       load: async () => {},
     });
   });
-  afterEach(() => resetWorkspacePanesPoll());
+  afterEach(() => {
+    resetWorkspacePanesPoll();
+    useWorkspacePanesStore.setState({ load: origLoad });
+  });
 
   it("patches exactly the row the change names — by workspace AND call-sign", () => {
     useWorkspacePanesStore.getState().applyActivity(finished("T1", "w2"));

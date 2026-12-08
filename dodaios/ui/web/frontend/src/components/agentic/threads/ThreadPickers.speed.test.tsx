@@ -1,15 +1,18 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
 
-vi.mock("@/i18n", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/i18n")>()),
-  useT: () => (key: string) => key,
-}));
+let EffortPicker: typeof import("./ThreadPickers").EffortPicker;
 
-vi.resetModules();
-const { EffortPicker } = await import("./ThreadPickers");
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/i18n")>()),
+    useT: () => (key: string) => key,
+  }));
+  ({ EffortPicker } = await import("./ThreadPickers"));
+});
 
 afterEach(cleanup);
 afterAll(() => {

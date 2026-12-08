@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CONVERSATION_CLEARED } from "@/components/agentchat/reduce";
-import { createAgentChatStore } from "@/store/agentChat";
+import { createAgentChatStore as rawCreateAgentChatStore } from "@/store/agentChat";
+
+const createdStores: Array<ReturnType<typeof rawCreateAgentChatStore>> = [];
+const createAgentChatStore: typeof rawCreateAgentChatStore = (...args) => {
+  const store = rawCreateAgentChatStore(...args);
+  createdStores.push(store);
+  return store;
+};
 
 /**
  * `/clear` in a coding thread starts its conversation over (maintainer,
@@ -45,7 +52,10 @@ describe("/clear in a coding thread", () => {
     window.localStorage.clear();
     vi.stubGlobal("WebSocket", FakeSocket);
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    for (const store of createdStores.splice(0)) store.getState().disconnect();
+    vi.unstubAllGlobals();
+  });
 
   it("goes to the backend without a message drawn on its way, and no turn is awaited", async () => {
     const calls = answering({ turn_id: "", session_id: "t1", cleared: true });

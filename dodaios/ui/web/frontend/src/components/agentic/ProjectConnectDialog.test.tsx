@@ -1,18 +1,22 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({
+const api = {
   fetchFolders: vi.fn(), fetchRecents: vi.fn(), fetchNativePickerSupport: vi.fn(),
   searchFolders: vi.fn(), createFolder: vi.fn(), forgetRecent: vi.fn(),
   openNativePicker: vi.fn(), resolveDroppedFolder: vi.fn(),
-}));
-vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
-  ...api,
-}));
+};
 
-vi.resetModules();
-const { ProjectConnectDialog } = await import("./ProjectConnectDialog");
+let ProjectConnectDialog: typeof import("./ProjectConnectDialog").ProjectConnectDialog;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agenticIdeApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
+    ...api,
+  }));
+  ({ ProjectConnectDialog } = await import("./ProjectConnectDialog"));
+});
 
 afterAll(() => {
   vi.doUnmock("@/lib/agenticIdeApi");

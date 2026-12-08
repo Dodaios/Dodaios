@@ -19,28 +19,45 @@
  * - a library card can be dragged onto the dock with the mission payload,
  * - the retired "outputs" id still resolves to this section.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { nodesResponse } from "@/components/nodes/testCards";
-import { VisualizationView } from "@/views/VisualizationView";
-import { MISSION_DND_MIME } from "@/lib/missionDnd";
-import { initialSectionFromSearch, resolveSectionId } from "@/store/events";
 import type { ArtifactSummary, OutputSummary } from "@/hooks/useOutputs";
 
-// ViewHeader pulls in ChatsView, which subscribes to a WS client; null keeps
-// that effect a deterministic no-op in jsdom.
-vi.mock("@/hooks/useWebSocket", () => ({
-  getWSClient: () => null,
-}));
+let nodesResponse: typeof import("@/components/nodes/testCards").nodesResponse;
+let VisualizationView: typeof import("@/views/VisualizationView").VisualizationView;
+let MISSION_DND_MIME: typeof import("@/lib/missionDnd").MISSION_DND_MIME;
+let initialSectionFromSearch: typeof import("@/store/events").initialSectionFromSearch;
+let resolveSectionId: typeof import("@/store/events").resolveSectionId;
+let openExternalUrl: typeof import("@/lib/openExternal").openExternalUrl;
 
-// The "Browser" opener must reach the user's real browser via the open-external
-// bridge (WebView2 drops a bare window.open) — spy on it, not on window.open.
-vi.mock("@/lib/openExternal", () => ({
-  openExternalUrl: vi.fn(async () => {}),
-}));
-import { openExternalUrl } from "@/lib/openExternal";
+beforeAll(async () => {
+  vi.resetModules();
+  // ViewHeader pulls in ChatsView, which subscribes to a WS client; null keeps
+  // that effect a deterministic no-op in jsdom.
+  vi.doMock("@/hooks/useWebSocket", () => ({
+    getWSClient: () => null,
+  }));
+
+  // The "Browser" opener must reach the user's real browser via the open-external
+  // bridge (WebView2 drops a bare window.open) — spy on it, not on window.open.
+  vi.doMock("@/lib/openExternal", () => ({
+    openExternalUrl: vi.fn(async () => {}),
+  }));
+
+  ({ nodesResponse } = await import("@/components/nodes/testCards"));
+  ({ VisualizationView } = await import("@/views/VisualizationView"));
+  ({ MISSION_DND_MIME } = await import("@/lib/missionDnd"));
+  ({ initialSectionFromSearch, resolveSectionId } = await import("@/store/events"));
+  ({ openExternalUrl } = await import("@/lib/openExternal"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 beforeEach(() => {
   // The library remembers the tab it was left on.
@@ -49,6 +66,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });

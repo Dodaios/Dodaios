@@ -10,32 +10,49 @@
  * - on the library's whiteboard shelf, "New whiteboard" makes a blank board
  *   at once and opens it; the other types still open the dialog.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { nodesResponse, typedNodeCard } from "@/components/nodes/testCards";
 import type { NodeCard } from "@/components/nodes/nodeModel";
 import type { NodeState } from "@/components/nodes/useNodes";
 import type { OutputSummary } from "@/hooks/useOutputs";
-import { VisualizationView } from "@/views/VisualizationView";
 
-vi.mock("@/hooks/useWebSocket", () => ({ getWSClient: () => null }));
-vi.mock("@/components/nodes/askDodaios", () => ({
-  requestNewNode: vi.fn(async () => undefined),
-  askDodaiosToChange: vi.fn(async () => undefined),
-}));
+let nodesResponse: typeof import("@/components/nodes/testCards").nodesResponse;
+let typedNodeCard: typeof import("@/components/nodes/testCards").typedNodeCard;
+let VisualizationView: typeof import("@/views/VisualizationView").VisualizationView;
+let BOARD: NodeCard;
+let BOARD_RUN: OutputSummary;
+let FILES: Record<string, Array<{ path: string; size: number; mtime: number; is_text: boolean; preview: null }>>;
 
-// The editor needs a canvas: a stand-in that shows what the stage hands it.
-vi.mock("@/components/nodes/whiteboard/WhiteboardEditor", () => ({
-  default: ({ nodeId, title, revision }: { nodeId: string; title: string; revision: number | null }) => (
-    <div data-testid="whiteboard-editor-stub" data-node={nodeId} data-title={title} data-revision={String(revision)} />
-  ),
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useWebSocket", () => ({ getWSClient: () => null }));
+  vi.doMock("@/components/nodes/askDodaios", () => ({
+    requestNewNode: vi.fn(async () => undefined),
+    askDodaiosToChange: vi.fn(async () => undefined),
+  }));
 
-const BOARD = typedNodeCard("w1", { type: "whiteboard", title: "Launch plan", updated_at: 1_700_000_000 });
-const BOARD_RUN: OutputSummary = { slug: BOARD.slug, utterance: "Launch plan", status: "success" };
-const FILES = { [BOARD.slug]: [{ path: "index.html", size: 10, mtime: 1, is_text: true, preview: null }] };
+  // The editor needs a canvas: a stand-in that shows what the stage hands it.
+  vi.doMock("@/components/nodes/whiteboard/WhiteboardEditor", () => ({
+    default: ({ nodeId, title, revision }: { nodeId: string; title: string; revision: number | null }) => (
+      <div data-testid="whiteboard-editor-stub" data-node={nodeId} data-title={title} data-revision={String(revision)} />
+    ),
+  }));
+
+  ({ nodesResponse, typedNodeCard } = await import("@/components/nodes/testCards"));
+  ({ VisualizationView } = await import("@/views/VisualizationView"));
+  BOARD = typedNodeCard("w1", { type: "whiteboard", title: "Launch plan", updated_at: 1_700_000_000 });
+  BOARD_RUN = { slug: BOARD.slug, utterance: "Launch plan", status: "success" };
+  FILES = { [BOARD.slug]: [{ path: "index.html", size: 10, mtime: 1, is_text: true, preview: null }] };
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.doUnmock("@/components/nodes/askDodaios");
+  vi.doUnmock("@/components/nodes/whiteboard/WhiteboardEditor");
+  vi.resetModules();
+});
 
 function boardState(over: Partial<NodeState> = {}): NodeState {
   return {

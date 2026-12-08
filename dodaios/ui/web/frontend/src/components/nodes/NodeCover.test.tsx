@@ -13,17 +13,28 @@
  * - an adopted file is shown as itself: a picture, a PDF sheet, a live page;
  *   the live page is a sandboxed frame that mounts only near the viewport.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-import { runningTime } from "./covers/typed";
-import { NodeCover } from "./NodeCover";
 import type { CardType, NodeCard, NodePreviewByType } from "./nodeModel";
 
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => key,
-  useUiLanguage: () => "en",
-}));
+let runningTime: typeof import("./covers/typed").runningTime;
+let NodeCover: typeof import("./NodeCover").NodeCover;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => key,
+    useUiLanguage: () => "en",
+  }));
+  ({ runningTime } = await import("./covers/typed"));
+  ({ NodeCover } = await import("./NodeCover"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 afterEach(() => {
   cleanup();

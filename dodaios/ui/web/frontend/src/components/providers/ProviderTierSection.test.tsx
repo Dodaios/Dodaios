@@ -84,8 +84,10 @@ function installFetchMock(testResult: ProviderTestResult = OK_TEST, status = 200
       text: async () => JSON.stringify(body),
     } as Response;
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal(
+    "fetch",
+    fetchMock as unknown as typeof fetch,
+  );
   return calls;
 }
 
@@ -179,7 +181,11 @@ function polishPin(calls: Call[]): Record<string, unknown> {
 }
 
 describe("ProviderCard selected without credentials", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    useI18nStore.getState().setUi("en", { push: false });
+  });
 
   it.each(["gemini", "openai", "claude-api"])("shows missing credentials for selected %s", (id) => {
     const calls = installFetchMock();
@@ -214,6 +220,8 @@ describe("ProviderCard — dictation polish activation", () => {
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
+    useI18nStore.getState().setUi("en", { push: false });
   });
 
   it("leaves continuous voice selection to its coherent profile form", async () => {
@@ -325,6 +333,8 @@ describe("ProviderCard — a switched-to polish provider proves it works", () =>
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
+    useI18nStore.getState().setUi("en", { push: false });
   });
 
   it("verifies the provider after switching to it", async () => {
@@ -397,8 +407,10 @@ describe("ProviderCard — a switched-to polish provider proves it works", () =>
         text: async () => "{}",
       } as Response;
     });
-    (globalThis as unknown as { fetch: typeof fetch }).fetch =
-      failingProbe as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      failingProbe as unknown as typeof fetch,
+    );
 
     renderCard(dictationCard());
     fireEvent.click(screen.getByRole("radio"));
@@ -427,6 +439,8 @@ describe("ProviderCard: ChatGPT subscription Realtime", () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+    useI18nStore.getState().setUi("en", { push: false });
   });
 
   it("shows login setup without rendering an API key field", () => {
@@ -947,6 +961,8 @@ describe("ProviderCard — an unavailable card does not build a warning wall", (
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
+    useI18nStore.getState().setUi("en", { push: false });
   });
 
   function unconnectedSubscriptionCard(): ProviderDescriptor {
@@ -1014,7 +1030,11 @@ describe("managed local realtime model setup", () => {
     useI18nStore.getState().setUi("en", { push: false });
   });
 
-  afterEach(() => cleanup());
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    useI18nStore.getState().setUi("en", { push: false });
+  });
 
   function localRealtimeCard(): ProviderDescriptor {
     return {

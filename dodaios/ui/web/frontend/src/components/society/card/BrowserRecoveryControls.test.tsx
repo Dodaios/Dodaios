@@ -1,8 +1,18 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, test, vi } from "vitest";
-import { BrowserRecoveryControls } from "./BrowserRecoveryControls";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key.split(".").at(-1) }));
+let BrowserRecoveryControls: typeof import("./BrowserRecoveryControls").BrowserRecoveryControls;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key.split(".").at(-1) }));
+  ({ BrowserRecoveryControls } = await import("./BrowserRecoveryControls"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("browser recovery", () => {

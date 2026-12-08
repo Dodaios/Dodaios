@@ -148,7 +148,10 @@ def test_unrelated_paths_leave_the_macos_lane_off(path):
 
 def test_the_macos_lane_gate_names_the_new_paths_it_adds_to_the_prefix_tables():
     """Guard the data, not just the outcome: a refactor must not drop an entry."""
-    assert {"packaging/dodaios.spec", "dodaios/core/macos_privacy_strings.py"} <= classify_changes._MACOS_FILES
+    assert {
+        "packaging/dodaios.spec",
+        "dodaios/core/macos_privacy_strings.py",
+    } <= classify_changes._MACOS_FILES
     assert "dodaios/ui/web/permissions_routes.py" in classify_changes._MACOS_FILES
     assert {
         "dodaios/plugins/tool/screen_snapshot.py",

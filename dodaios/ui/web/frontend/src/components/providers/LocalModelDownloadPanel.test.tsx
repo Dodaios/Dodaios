@@ -12,7 +12,7 @@
  *    runs models the RAM rule calls tight;
  *  - a started download reports real progress instead of freezing on a spinner.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -21,35 +21,45 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-import { LocalModelDownloadPanel } from "@/components/providers/ProviderTierSection";
 import type { ProviderDescriptor } from "@/hooks/useProviders";
 
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) =>
-    ({
-      "apikeys_model_pull.title": "Models on this machine",
-      "apikeys_model_pull.memory": "{0} GB RAM",
-      "apikeys_model_pull.size": "~{0} GB",
-      "apikeys_model_pull.installed": "Installed",
-      "apikeys_model_pull.download": "Download",
-      "apikeys_model_pull.custom_placeholder":
-        "Search the library, or type an exact name…",
-      "apikeys_model_pull.library_title": "Every model in the Ollama library",
-      "apikeys_model_pull.library_searching": "Searching the library…",
-      "apikeys_model_pull.library_no_results":
-        "No models found for that search.",
-      "apikeys_model_pull.library_loading_versions": "Loading versions…",
-      "apikeys_model_pull.library_hosted": "Hosted",
-      "apikeys_model_pull.library_context": "{0} context",
-      "apikeys_model_pull.library_size_unknown": "size unknown",
-      "apikeys_model_pull.hardware_gpu": "{0} GB graphics memory",
-      "apikeys_model_pull.best_for_machine": "Best for your machine",
-      "apikeys_model_pull.role_chat": "Chat and voice",
-      "apikeys_model_pull.role_vision": "Sees your screen",
-      "apikeys_model_pull.role_coder": "Coding worker",
-      "apikeys_model_pull.role_embedding": "Search embeddings",
-    })[key] ?? key,
-}));
+let LocalModelDownloadPanel: typeof import("@/components/providers/ProviderTierSection").LocalModelDownloadPanel;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) =>
+      ({
+        "apikeys_model_pull.title": "Models on this machine",
+        "apikeys_model_pull.memory": "{0} GB RAM",
+        "apikeys_model_pull.size": "~{0} GB",
+        "apikeys_model_pull.installed": "Installed",
+        "apikeys_model_pull.download": "Download",
+        "apikeys_model_pull.custom_placeholder":
+          "Search the library, or type an exact name…",
+        "apikeys_model_pull.library_title": "Every model in the Ollama library",
+        "apikeys_model_pull.library_searching": "Searching the library…",
+        "apikeys_model_pull.library_no_results":
+          "No models found for that search.",
+        "apikeys_model_pull.library_loading_versions": "Loading versions…",
+        "apikeys_model_pull.library_hosted": "Hosted",
+        "apikeys_model_pull.library_context": "{0} context",
+        "apikeys_model_pull.library_size_unknown": "size unknown",
+        "apikeys_model_pull.hardware_gpu": "{0} GB graphics memory",
+        "apikeys_model_pull.best_for_machine": "Best for your machine",
+        "apikeys_model_pull.role_chat": "Chat and voice",
+        "apikeys_model_pull.role_vision": "Sees your screen",
+        "apikeys_model_pull.role_coder": "Coding worker",
+        "apikeys_model_pull.role_embedding": "Search embeddings",
+      })[key] ?? key,
+  }));
+  ({ LocalModelDownloadPanel } = await import("@/components/providers/ProviderTierSection"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 const PULL_CARD: ProviderDescriptor = {
   id: "ollama",
@@ -120,13 +130,13 @@ function installFetchMock(
       } as Response;
     },
   );
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

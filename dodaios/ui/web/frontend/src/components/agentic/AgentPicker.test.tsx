@@ -1,21 +1,25 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-/*
- * The install dialog embeds a real xterm pane, and xterm needs a canvas and a
- * device-pixel ratio jsdom does not have. Stubbed here because these tests are
- * about the MENU — whether the offer appears, for which entries, and what it
- * reports back. What the terminal itself does is WorkspaceTerminal's own test.
- */
-vi.mock("../workspace/WorkspaceTerminal", () => ({
-  WorkspaceTerminal: ({ installName }: { installName?: string }) => (
-    <div data-testid={`stub-install-pty-${installName}`} />
-  ),
-}));
+let AgentPickerMenu: typeof import("./AgentPicker").AgentPickerMenu;
+let offersAgentChoice: typeof import("./AgentPicker").offersAgentChoice;
 
-vi.resetModules();
-const { AgentPickerMenu, offersAgentChoice } = await import("./AgentPicker");
+beforeAll(async () => {
+  vi.resetModules();
+  /*
+   * The install dialog embeds a real xterm pane, and xterm needs a canvas and a
+   * device-pixel ratio jsdom does not have. Stubbed here because these tests are
+   * about the MENU — whether the offer appears, for which entries, and what it
+   * reports back. What the terminal itself does is WorkspaceTerminal's own test.
+   */
+  vi.doMock("../workspace/WorkspaceTerminal", () => ({
+    WorkspaceTerminal: ({ installName }: { installName?: string }) => (
+      <div data-testid={`stub-install-pty-${installName}`} />
+    ),
+  }));
+  ({ AgentPickerMenu, offersAgentChoice } = await import("./AgentPicker"));
+});
 
 afterEach(cleanup);
 afterAll(() => {

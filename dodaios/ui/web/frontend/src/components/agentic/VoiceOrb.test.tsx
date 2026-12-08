@@ -1,20 +1,26 @@
 import { cleanup, render } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  clearVoiceInputLevel,
-  setBrowserVoiceInputOwnership,
-  setVoiceInputLevel,
-} from "@/lib/voiceInputLevel";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { documentState } = vi.hoisted(() => ({
-  documentState: { visible: true },
-}));
+const documentState = { visible: true };
 
-vi.mock("@/hooks/useDocumentVisible", () => ({
-  useDocumentVisible: () => documentState.visible,
-}));
+let clearVoiceInputLevel: typeof import("@/lib/voiceInputLevel").clearVoiceInputLevel;
+let setBrowserVoiceInputOwnership: typeof import("@/lib/voiceInputLevel").setBrowserVoiceInputOwnership;
+let setVoiceInputLevel: typeof import("@/lib/voiceInputLevel").setVoiceInputLevel;
+let VoiceOrb: typeof import("./VoiceOrb").VoiceOrb;
 
-import { VoiceOrb } from "./VoiceOrb";
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useDocumentVisible", () => ({
+    useDocumentVisible: () => documentState.visible,
+  }));
+  ({ clearVoiceInputLevel, setBrowserVoiceInputOwnership, setVoiceInputLevel } = await import("@/lib/voiceInputLevel"));
+  ({ VoiceOrb } = await import("./VoiceOrb"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useDocumentVisible");
+  vi.resetModules();
+});
 
 function fakeCanvasContext() {
   return {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { FactoryOrder } from "./orders";
 
@@ -12,16 +12,24 @@ import type { FactoryOrder } from "./orders";
 const calls: [string, ...unknown[]][] = [];
 let consumed = false;
 
-vi.mock("@/lib/agentChatApi", () => ({
-  answerAgentChatQuestion: async (...args: unknown[]) => { calls.push(["answer", ...args]); },
-  submitAgentChatQuestion: async (...args: unknown[]) => { calls.push(["submit", ...args]); },
-  resolveAgentChatApproval: async (...args: unknown[]) => { calls.push(["approval", ...args]); },
-  replyToAgentChatQuestion: async (...args: unknown[]) => { calls.push(["reply", ...args]); return { consumed, question_id: "q1" }; },
-  sendAgentChatMessage: async (...args: unknown[]) => { calls.push(["send", ...args]); return { turn_id: "t" }; },
-  createAgentChatSession: async (input: unknown) => { calls.push(["create", input]); return { session_id: "new-thread" }; },
-  fetchLeadSession: async () => { calls.push(["lead"]); return { session_id: "lead-thread" }; },
-  json: async () => ({ orders: [] }),
-}));
+beforeAll(() => {
+  vi.resetModules();
+  vi.doMock("@/lib/agentChatApi", () => ({
+    answerAgentChatQuestion: async (...args: unknown[]) => { calls.push(["answer", ...args]); },
+    submitAgentChatQuestion: async (...args: unknown[]) => { calls.push(["submit", ...args]); },
+    resolveAgentChatApproval: async (...args: unknown[]) => { calls.push(["approval", ...args]); },
+    replyToAgentChatQuestion: async (...args: unknown[]) => { calls.push(["reply", ...args]); return { consumed, question_id: "q1" }; },
+    sendAgentChatMessage: async (...args: unknown[]) => { calls.push(["send", ...args]); return { turn_id: "t" }; },
+    createAgentChatSession: async (input: unknown) => { calls.push(["create", input]); return { session_id: "new-thread" }; },
+    fetchLeadSession: async () => { calls.push(["lead"]); return { session_id: "lead-thread" }; },
+    json: async () => ({ orders: [] }),
+  }));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agentChatApi");
+  vi.resetModules();
+});
 
 function order(over: Partial<FactoryOrder> = {}): FactoryOrder {
   return {

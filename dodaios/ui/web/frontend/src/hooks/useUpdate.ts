@@ -121,12 +121,16 @@ export function useUpdate() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     // Non-critical: the first status check waits out the boot burst.
-    void bootSettled().then(() => refresh());
+    void bootSettled().then(() => {
+      if (!cancelled) void refresh();
+    });
     const id = window.setInterval(() => void refresh(), POLL_INTERVAL_MS);
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
     return () => {
+      cancelled = true;
       window.clearInterval(id);
       window.removeEventListener("focus", onFocus);
     };

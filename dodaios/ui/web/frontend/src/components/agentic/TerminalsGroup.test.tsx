@@ -1,15 +1,28 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { useEventStore } from "@/store/events";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { TerminalsGroup } from "./TerminalsGroup";
 
-vi.mock("./projectLaunchers", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./projectLaunchers")>()),
-  loadLaunchers: vi.fn().mockResolvedValue(null),
-}));
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let TerminalsGroup: typeof import("./TerminalsGroup").TerminalsGroup;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("./projectLaunchers", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("./projectLaunchers")>()),
+    loadLaunchers: vi.fn().mockResolvedValue(null),
+  }));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ TerminalsGroup } = await import("./TerminalsGroup"));
+});
+
+afterAll(() => {
+  vi.doUnmock("./projectLaunchers");
+  vi.resetModules();
+});
 
 const workspace = (id: string, name: string, status: "open" | "closed" = "open") =>
   ({ id, name, status, live_terminals: status === "open" ? 2 : 0, terminals: 2, restorable: true });

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { render } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, render } from "@testing-library/react";
 import en from "@/i18n/locales/society/en.json";
 import de from "@/i18n/locales/society/de.json";
 import es from "@/i18n/locales/society/es.json";
@@ -12,6 +12,8 @@ import {
 import { COMPANION_SHAPES, companionSchema, resolveCompanion } from "./appearance";
 
 type Labels = { society: { companion: { items: Record<string, string>; slots: Record<string, string> } } };
+
+afterEach(cleanup);
 
 describe("agent symbol accessories", () => {
   it("labels every item and slot in every society locale", () => {

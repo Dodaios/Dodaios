@@ -65,8 +65,10 @@ function installCatalogFetchMock() {
     }
     throw new Error(`unexpected fetch ${url}`);
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal(
+    "fetch",
+    fetchMock as unknown as typeof fetch,
+  );
 }
 
 function renderPluginsView() {
@@ -118,6 +120,7 @@ function renderRow(
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -155,11 +158,14 @@ describe("PluginsView lists the catalog in sections", () => {
       auth: { mode: "pat_paste" },
       status: "not_connected",
     }));
-    (globalThis as unknown as { fetch: typeof fetch }).fetch = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ version: 1, schema_version: "t", total: 8, connected: 0, plugins }),
-    })) as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ version: 1, schema_version: "t", total: 8, connected: 0, plugins }),
+      })),
+    );
 
     renderPluginsView();
 
@@ -397,8 +403,10 @@ describe("PkceConnectDialog own-client + production hint", () => {
 
   it("proceeds without writing secrets when no client is entered", async () => {
     const fetchMock = vi.fn();
-    (globalThis as unknown as { fetch: typeof fetch }).fetch =
-      fetchMock as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      fetchMock as unknown as typeof fetch,
+    );
     const onProceed = vi.fn(() => Promise.resolve());
     render(
       <PkceConnectDialog plugin={gmail} onClose={() => {}} onProceed={onProceed} />,
@@ -416,8 +424,10 @@ describe("PkceConnectDialog own-client + production hint", () => {
       calls.push(String(input));
       return { ok: true, status: 200, json: async () => ({}) } as Response;
     });
-    (globalThis as unknown as { fetch: typeof fetch }).fetch =
-      fetchMock as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      fetchMock as unknown as typeof fetch,
+    );
     const onProceed = vi.fn(() => Promise.resolve());
     render(
       <PkceConnectDialog plugin={gmail} onClose={() => {}} onProceed={onProceed} />,
@@ -474,13 +484,16 @@ describe("PkceConnectDialog own-client + production hint", () => {
       },
     } as unknown as Parameters<typeof PkceConnectDialog>[0]["plugin"];
     const calls: { url: string; body: string }[] = [];
-    (globalThis as unknown as { fetch: typeof fetch }).fetch = (async (
-      input: RequestInfo | URL,
-      init?: RequestInit,
-    ) => {
-      calls.push({ url: String(input), body: String(init?.body ?? "") });
-      return { ok: true, status: 200, json: async () => ({ opened: true }) } as Response;
-    }) as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      (async (
+        input: RequestInfo | URL,
+        init?: RequestInit,
+      ) => {
+        calls.push({ url: String(input), body: String(init?.body ?? "") });
+        return { ok: true, status: 200, json: async () => ({ opened: true }) } as Response;
+      }) as unknown as typeof fetch,
+    );
     render(
       <PkceConnectDialog plugin={slack} onClose={() => {}} onProceed={() => {}} />,
     );
@@ -541,8 +554,10 @@ describe("PluginsView opens the PKCE pre-connect dialog", () => {
       // behaviour) — make that an explicit failure.
       throw new Error(`unexpected fetch ${url}`);
     });
-    (globalThis as unknown as { fetch: typeof fetch }).fetch =
-      fetchMock as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      fetchMock as unknown as typeof fetch,
+    );
 
     renderPluginsView();
     // Wait for the real row's Connect button rather than the "Gmail" text: the
@@ -602,8 +617,10 @@ describe("PluginsView own OAuth client entry point", () => {
       // showing the form.
       throw new Error(`unexpected fetch ${url}`);
     });
-    (globalThis as unknown as { fetch: typeof fetch }).fetch =
-      fetchMock as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      fetchMock as unknown as typeof fetch,
+    );
 
     renderPluginsView();
     await waitFor(() =>
@@ -699,8 +716,10 @@ describe("PluginsView publishes OAuth success immediately", () => {
       }
       throw new Error(`unexpected fetch ${url}`);
     });
-    (globalThis as unknown as { fetch: typeof fetch }).fetch =
-      fetchMock as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      fetchMock as unknown as typeof fetch,
+    );
 
     renderPluginsView();
     await waitFor(() =>
@@ -775,8 +794,10 @@ describe("PluginsView publishes OAuth success immediately", () => {
       }
       throw new Error(`unexpected fetch ${url}`);
     });
-    (globalThis as unknown as { fetch: typeof fetch }).fetch =
-      fetchMock as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      fetchMock as unknown as typeof fetch,
+    );
 
     renderPluginsView();
     await waitFor(() =>
@@ -848,8 +869,10 @@ function installImmediateConnectionFetch(
     }
     throw new Error(`unexpected fetch ${url}`);
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal(
+    "fetch",
+    fetchMock as unknown as typeof fetch,
+  );
   return probe;
 }
 
@@ -974,8 +997,10 @@ describe("PluginsView keeps revoked plugins visible", () => {
       }
       throw new Error(`unexpected fetch ${String(input)}`);
     });
-    (globalThis as unknown as { fetch: typeof fetch }).fetch =
-      fetchMock as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      fetchMock as unknown as typeof fetch,
+    );
 
     renderPluginsView();
 
@@ -1069,8 +1094,10 @@ describe("PluginsView category sections are data-driven", () => {
       }
       throw new Error(`unexpected fetch ${String(input)}`);
     });
-    (globalThis as unknown as { fetch: typeof fetch }).fetch =
-      fetchMock as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      fetchMock as unknown as typeof fetch,
+    );
   }
 
   const row = (id: string, category: string, extra: Record<string, unknown> = {}) => ({
@@ -1352,8 +1379,10 @@ describe("PluginsView search and scope controls", () => {
       }
       throw new Error(`unexpected fetch ${String(input)}`);
     });
-    (globalThis as unknown as { fetch: typeof fetch }).fetch =
-      fetchMock as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      fetchMock as unknown as typeof fetch,
+    );
     renderPluginsView();
 
     await waitFor(() => {
@@ -1392,14 +1421,17 @@ describe("PluginsView search and scope controls", () => {
     // The carousel used to put GitHub on screen a second time, and the
     // Coming-soon strip listed names that had long had real catalog entries.
     // A featured plugin leads under Popular and is not repeated below.
-    (globalThis as unknown as { fetch: typeof fetch }).fetch = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        ...CATALOG,
-        plugins: CATALOG.plugins.map((p) => ({ ...p, featured: p.id === "github" })),
-      }),
-    })) as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ...CATALOG,
+          plugins: CATALOG.plugins.map((p) => ({ ...p, featured: p.id === "github" })),
+        }),
+      })),
+    );
     renderPluginsView();
 
     await waitFor(() => {
@@ -1448,7 +1480,7 @@ describe("plugin page", () => {
       }
       throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${url}`);
     });
-    (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+    vi.stubGlobal("fetch", fetchMock);
     renderPluginsView();
     return fetchMock;
   }
@@ -1570,11 +1602,14 @@ describe("PluginsView breadcrumbs", () => {
       source: "local",
     };
     let reads = 0;
-    (globalThis as unknown as { fetch: typeof fetch }).fetch = vi.fn(async () => {
-      reads += 1;
-      const plugins = reads === 1 ? [...CATALOG.plugins, added] : CATALOG.plugins;
-      return { ok: true, status: 200, json: async () => ({ ...CATALOG, plugins }) };
-    }) as unknown as typeof fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        reads += 1;
+        const plugins = reads === 1 ? [...CATALOG.plugins, added] : CATALOG.plugins;
+        return { ok: true, status: 200, json: async () => ({ ...CATALOG, plugins }) };
+      }),
+    );
     renderPluginsView();
 
     fireEvent.click(await screen.findByRole("tab", { name: "Yours" }));

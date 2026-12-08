@@ -1,20 +1,37 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AssistantRow, openAssistantConversation } from "@/components/layout/AssistantRow";
-import { resetAssistantActivityForTests } from "@/components/layout/assistantActivity";
-import { EMPTY_TIMELINE } from "@/components/agentchat/reduce";
 import type { AgentChatSession } from "@/lib/agentChatApi";
-import { useAgentChatStore } from "@/store/agentChat";
-import { useEventStore } from "@/store/events";
-import { useHomeStore } from "@/store/home";
 
-vi.mock("@/hooks/useVoiceMode", () => ({
-  useVoiceMode: () => ({ activeProvider: null, activeProviderLabel: null, activeModel: null, sessionActive: false, activeSessionProvider: "", activeSessionModel: "" }),
-}));
+let AssistantRow: typeof import("@/components/layout/AssistantRow").AssistantRow;
+let openAssistantConversation: typeof import("@/components/layout/AssistantRow").openAssistantConversation;
+let resetAssistantActivityForTests: typeof import("@/components/layout/assistantActivity").resetAssistantActivityForTests;
+let EMPTY_TIMELINE: typeof import("@/components/agentchat/reduce").EMPTY_TIMELINE;
+let useAgentChatStore: typeof import("@/store/agentChat").useAgentChatStore;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useHomeStore: typeof import("@/store/home").useHomeStore;
+let original: ReturnType<typeof import("@/store/agentChat").useAgentChatStore.getState>["newChat"];
 
 const newChat = vi.fn();
-const original = useAgentChatStore.getState().newChat;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useVoiceMode", () => ({
+    useVoiceMode: () => ({ activeProvider: null, activeProviderLabel: null, activeModel: null, sessionActive: false, activeSessionProvider: "", activeSessionModel: "" }),
+  }));
+  ({ AssistantRow, openAssistantConversation } = await import("@/components/layout/AssistantRow"));
+  ({ resetAssistantActivityForTests } = await import("@/components/layout/assistantActivity"));
+  ({ EMPTY_TIMELINE } = await import("@/components/agentchat/reduce"));
+  ({ useAgentChatStore } = await import("@/store/agentChat"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useHomeStore } = await import("@/store/home"));
+  original = useAgentChatStore.getState().newChat;
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useVoiceMode");
+  vi.resetModules();
+});
 
 /** The conversation as the chat store holds it: its session, how far its events go, whether a turn runs. */
 function conversation(seq: number, more: { running?: boolean; opening?: boolean; sessionId?: string | null } = {}) {

@@ -1,10 +1,12 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { ProviderDescriptor, SectionHealth } from "@/hooks/useProviders";
-import { loadLocaleChunk, useI18nStore } from "@/i18n";
-import { useProviderTestStore } from "@/store/providerTests";
-import { ApiKeysTab } from "@/views/voice/ApiKeysTab";
+
+let loadLocaleChunk: typeof import("@/i18n").loadLocaleChunk;
+let useI18nStore: typeof import("@/i18n").useI18nStore;
+let useProviderTestStore: typeof import("@/store/providerTests").useProviderTestStore;
+let ApiKeysTab: typeof import("@/views/voice/ApiKeysTab").ApiKeysTab;
 
 function provider(overrides: Partial<ProviderDescriptor>): ProviderDescriptor {
   return {
@@ -85,7 +87,7 @@ const GROQ_WORDING = provider({
   polish_family: "groq",
 });
 
-const hooks = vi.hoisted(() => ({
+const hooks = {
   state: {
     providers: [] as unknown[],
     loading: false,
@@ -94,15 +96,7 @@ const hooks = vi.hoisted(() => ({
     setActiveOptimistic: vi.fn(),
   },
   health: {} as Record<string, unknown>,
-}));
-
-// The two data hooks are replaced. The save, remove, switch, check and install
-// helpers stay real and talk to the fake `fetch` below.
-vi.mock("@/hooks/useProviders", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/useProviders")>()),
-  useProviders: () => hooks.state,
-  useSectionHealth: () => ({ health: hooks.health, reload: vi.fn() }),
-}));
+};
 
 interface Reply {
   status?: number;
@@ -165,8 +159,24 @@ function typeKey(id: string, value: string) {
 }
 
 beforeAll(async () => {
+  vi.resetModules();
+  // The two data hooks are replaced. The save, remove, switch, check and install
+  // helpers stay real and talk to the fake `fetch` below.
+  vi.doMock("@/hooks/useProviders", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/hooks/useProviders")>()),
+    useProviders: () => hooks.state,
+    useSectionHealth: () => ({ health: hooks.health, reload: vi.fn() }),
+  }));
+  ({ loadLocaleChunk, useI18nStore } = await import("@/i18n"));
+  ({ useProviderTestStore } = await import("@/store/providerTests"));
+  ({ ApiKeysTab } = await import("@/views/voice/ApiKeysTab"));
   useI18nStore.setState({ ui: "en" });
   await loadLocaleChunk("voice");
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useProviders");
+  vi.resetModules();
 });
 
 beforeEach(() => {

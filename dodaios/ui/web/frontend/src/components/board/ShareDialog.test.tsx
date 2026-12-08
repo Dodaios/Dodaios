@@ -9,7 +9,7 @@
  *
  * html-to-image is mocked so no real canvas work happens in jsdom.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
@@ -18,14 +18,27 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-import { ShareDialog } from "@/components/board/ShareDialog";
-import { REPO_LABEL, shareToX } from "@/lib/shareImage";
-import { uiLocale } from "@/lib/boardInsights";
-import { toBlob } from "html-to-image";
+let ShareDialog: typeof import("@/components/board/ShareDialog").ShareDialog;
+let REPO_LABEL: typeof import("@/lib/shareImage").REPO_LABEL;
+let shareToX: typeof import("@/lib/shareImage").shareToX;
+let uiLocale: typeof import("@/lib/boardInsights").uiLocale;
+let toBlob: typeof import("html-to-image").toBlob;
 
-vi.mock("html-to-image", () => ({
-  toBlob: vi.fn(async () => new Blob(["png"], { type: "image/png" })),
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("html-to-image", () => ({
+    toBlob: vi.fn(async () => new Blob(["png"], { type: "image/png" })),
+  }));
+  ({ ShareDialog } = await import("@/components/board/ShareDialog"));
+  ({ REPO_LABEL, shareToX } = await import("@/lib/shareImage"));
+  ({ uiLocale } = await import("@/lib/boardInsights"));
+  ({ toBlob } = await import("html-to-image"));
+});
+
+afterAll(() => {
+  vi.doUnmock("html-to-image");
+  vi.resetModules();
+});
 
 const STATS = {
   userWords: 10874,
@@ -35,6 +48,12 @@ const STATS = {
   longestStreak: 23,
 };
 
+const originalNavigatorProps = {
+  clipboard: Object.getOwnPropertyDescriptor(navigator, "clipboard"),
+  canShare: Object.getOwnPropertyDescriptor(navigator, "canShare"),
+  share: Object.getOwnPropertyDescriptor(navigator, "share"),
+};
+
 function installImageClipboard(): ReturnType<typeof vi.fn> {
   const write = vi.fn(async () => {});
   (globalThis as unknown as { ClipboardItem: unknown }).ClipboardItem = class {
@@ -42,6 +61,7 @@ function installImageClipboard(): ReturnType<typeof vi.fn> {
   };
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
+    writable: true,
     value: { write },
   });
   return write;
@@ -66,10 +86,9 @@ afterEach(() => {
   vi.restoreAllMocks();
   (globalThis as unknown as { ClipboardItem: unknown }).ClipboardItem = undefined;
   for (const property of ["clipboard", "canShare", "share"] as const) {
-    Object.defineProperty(navigator, property, {
-      configurable: true,
-      value: undefined,
-    });
+    const desc = originalNavigatorProps[property];
+    if (desc) Object.defineProperty(navigator, property, desc);
+    else delete (navigator as unknown as Record<string, unknown>)[property];
   }
   try {
     localStorage.clear();
@@ -168,10 +187,12 @@ describe("ShareDialog", () => {
     );
     Object.defineProperty(navigator, "canShare", {
       configurable: true,
+      writable: true,
       value: vi.fn(() => true),
     });
     Object.defineProperty(navigator, "share", {
       configurable: true,
+      writable: true,
       value: share,
     });
     const open = vi.spyOn(globalThis, "open");

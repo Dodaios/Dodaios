@@ -1,14 +1,27 @@
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentStatus, LaunchPreset } from "@/lib/agenticIdeApi";
-import * as api from "@/lib/agenticIdeApi";
-import { WorkspacePresets, expandPreset, lineupOf } from "./WorkspacePresets";
 
-vi.mock("@/lib/agenticIdeApi", () => ({
-  fetchLaunchPresets: vi.fn(),
-  saveLaunchPresets: vi.fn(),
-}));
+let api: typeof import("@/lib/agenticIdeApi");
+let WorkspacePresets: typeof import("./WorkspacePresets").WorkspacePresets;
+let expandPreset: typeof import("./WorkspacePresets").expandPreset;
+let lineupOf: typeof import("./WorkspacePresets").lineupOf;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agenticIdeApi", () => ({
+    fetchLaunchPresets: vi.fn(),
+    saveLaunchPresets: vi.fn(),
+  }));
+  api = await import("@/lib/agenticIdeApi");
+  ({ WorkspacePresets, expandPreset, lineupOf } = await import("./WorkspacePresets"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.resetModules();
+});
 
 const agents: AgentStatus[] = [
   { name: "claude", display_name: "Claude Code", installed: true, version: null, install_command: null },

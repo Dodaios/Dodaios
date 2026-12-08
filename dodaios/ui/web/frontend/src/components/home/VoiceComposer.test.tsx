@@ -1,31 +1,51 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-
-import { VoiceComposer } from "@/components/home/VoiceComposer";
-import { EditContextMenu } from "@/components/EditContextMenu";
-import { forgetHeldFiles } from "@/components/agentchat/useChatAttachments";
-import { useHomeStore } from "@/store/home";
-import { attachChatFilesIn } from "@/lib/agentChatApi";
-import { fetchVoiceComposerSession, submitVoiceComposer } from "@/lib/voiceApi";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 const call = { active: false, busy: false, connecting: false, toggleCall: vi.fn() };
 
-vi.mock("@/components/agentic/useVoiceCall", () => ({ useVoiceCall: () => call }));
-vi.mock("@/hooks/useVoiceReadiness", () => ({ useVoiceReadiness: () => ({ connected: true }) }));
-vi.mock("@/hooks/useVoiceEngineDisplay", () => ({
-  useVoiceEngineDisplay: () => ({ providerLabel: "OpenAI Realtime", model: "gpt-realtime" }),
-}));
-vi.mock("@/hooks/usePromptMode", () => ({
-  usePromptMode: () => ({ enabled: null, busy: false, toggle: async () => {} }),
-}));
-vi.mock("@/lib/voiceApi", () => ({
-  fetchVoiceComposerSession: vi.fn(),
-  submitVoiceComposer: vi.fn(),
-}));
-vi.mock("@/lib/agentChatApi", async (load) => ({
-  ...(await load<typeof import("@/lib/agentChatApi")>()),
-  attachChatFilesIn: vi.fn(),
-}));
+let VoiceComposer: typeof import("@/components/home/VoiceComposer").VoiceComposer;
+let EditContextMenu: typeof import("@/components/EditContextMenu").EditContextMenu;
+let forgetHeldFiles: typeof import("@/components/agentchat/useChatAttachments").forgetHeldFiles;
+let useHomeStore: typeof import("@/store/home").useHomeStore;
+let attachChatFilesIn: typeof import("@/lib/agentChatApi").attachChatFilesIn;
+let fetchVoiceComposerSession: typeof import("@/lib/voiceApi").fetchVoiceComposerSession;
+let submitVoiceComposer: typeof import("@/lib/voiceApi").submitVoiceComposer;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/components/agentic/useVoiceCall", () => ({ useVoiceCall: () => call }));
+  vi.doMock("@/hooks/useVoiceReadiness", () => ({ useVoiceReadiness: () => ({ connected: true }) }));
+  vi.doMock("@/hooks/useVoiceEngineDisplay", () => ({
+    useVoiceEngineDisplay: () => ({ providerLabel: "OpenAI Realtime", model: "gpt-realtime" }),
+  }));
+  vi.doMock("@/hooks/usePromptMode", () => ({
+    usePromptMode: () => ({ enabled: null, busy: false, toggle: async () => {} }),
+  }));
+  vi.doMock("@/lib/voiceApi", () => ({
+    fetchVoiceComposerSession: vi.fn(),
+    submitVoiceComposer: vi.fn(),
+  }));
+  vi.doMock("@/lib/agentChatApi", async () => ({
+    ...(await vi.importActual<typeof import("@/lib/agentChatApi")>("@/lib/agentChatApi")),
+    attachChatFilesIn: vi.fn(),
+  }));
+  ({ VoiceComposer } = await import("@/components/home/VoiceComposer"));
+  ({ EditContextMenu } = await import("@/components/EditContextMenu"));
+  ({ forgetHeldFiles } = await import("@/components/agentchat/useChatAttachments"));
+  ({ useHomeStore } = await import("@/store/home"));
+  ({ attachChatFilesIn } = await import("@/lib/agentChatApi"));
+  ({ fetchVoiceComposerSession, submitVoiceComposer } = await import("@/lib/voiceApi"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/components/agentic/useVoiceCall");
+  vi.doUnmock("@/hooks/useVoiceReadiness");
+  vi.doUnmock("@/hooks/useVoiceEngineDisplay");
+  vi.doUnmock("@/hooks/usePromptMode");
+  vi.doUnmock("@/lib/voiceApi");
+  vi.doUnmock("@/lib/agentChatApi");
+  vi.resetModules();
+});
 
 afterEach(() => {
   delete (window as unknown as { __JARVIS_EMBEDDED_DESKTOP?: boolean }).__JARVIS_EMBEDDED_DESKTOP;

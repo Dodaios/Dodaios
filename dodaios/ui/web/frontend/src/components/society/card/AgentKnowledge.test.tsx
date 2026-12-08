@@ -1,9 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { AgentMemoryFiles, LearnedInstructions } from "./AgentKnowledge";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useUiLanguage: () => "en" }));
+let AgentMemoryFiles: typeof import("./AgentKnowledge").AgentMemoryFiles;
+let LearnedInstructions: typeof import("./AgentKnowledge").LearnedInstructions;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useUiLanguage: () => "en" }));
+  ({ AgentMemoryFiles, LearnedInstructions } = await import("./AgentKnowledge"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 

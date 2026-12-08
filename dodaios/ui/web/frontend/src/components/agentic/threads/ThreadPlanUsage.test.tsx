@@ -1,18 +1,22 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountUsage, AgentAccountsResponse } from "@/lib/agentAccountsApi";
 
-const api = vi.hoisted(() => ({ fetchAgentAccounts: vi.fn(), fetchAgentUsage: vi.fn() }));
-vi.mock("@/lib/agentAccountsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/agentAccountsApi")>()), ...api,
-}));
-vi.mock("@/store/tiling", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/store/tiling")>()),
-  isSectionOnScreen: () => true,
-}));
+const api = { fetchAgentAccounts: vi.fn(), fetchAgentUsage: vi.fn() };
 
-vi.resetModules();
-const { ThreadPlanUsage } = await import("./ThreadPlanUsage");
+let ThreadPlanUsage: typeof import("./ThreadPlanUsage").ThreadPlanUsage;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agentAccountsApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/agentAccountsApi")>()), ...api,
+  }));
+  vi.doMock("@/store/tiling", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/store/tiling")>()),
+    isSectionOnScreen: () => true,
+  }));
+  ({ ThreadPlanUsage } = await import("./ThreadPlanUsage"));
+});
 
 afterAll(() => {
   vi.doUnmock("@/lib/agentAccountsApi");

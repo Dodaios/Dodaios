@@ -1,31 +1,39 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Mutable mock store state — hoisted so the vi.mock factory below can close over
-// it. Each test sets `activeSection` before rendering and inspects the
-// `setActiveSection` spy.
-const { mockState } = vi.hoisted(() => ({
-  mockState: {
-    activeSection: "clis" as string,
-    setActiveSection: vi.fn(),
-  },
-}));
+const mockState = {
+  activeSection: "clis" as string,
+  setActiveSection: vi.fn(),
+};
 
-vi.mock("@/store/events", () => ({
-  useEventStore: (selector: (s: typeof mockState) => unknown) => selector(mockState),
-}));
+let ClisHubView: typeof import("@/views/ClisHubView").ClisHubView;
 
-vi.mock("@/i18n", () => ({
-  // Identity translator: returns the key so assertions can match exact labels.
-  useT: () => (key: string) => key,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/store/events", () => ({
+    useEventStore: (selector: (s: typeof mockState) => unknown) => selector(mockState),
+  }));
 
-// Stub the two embedded views — ClisHubView is a thin tab wrapper; we only
-// assert which child it renders, not the children's own behaviour.
-vi.mock("@/views/ClisView", () => ({ ClisView: () => <div>CLIS_CONTENT</div> }));
-vi.mock("@/views/CliTestHubView", () => ({ CliTestHubView: () => <div>CLI_TEST_CONTENT</div> }));
+  vi.doMock("@/i18n", () => ({
+    // Identity translator: returns the key so assertions can match exact labels.
+    useT: () => (key: string) => key,
+  }));
 
-import { ClisHubView } from "@/views/ClisHubView";
+  // Stub the two embedded views — ClisHubView is a thin tab wrapper; we only
+  // assert which child it renders, not the children's own behaviour.
+  vi.doMock("@/views/ClisView", () => ({ ClisView: () => <div>CLIS_CONTENT</div> }));
+  vi.doMock("@/views/CliTestHubView", () => ({ CliTestHubView: () => <div>CLI_TEST_CONTENT</div> }));
+
+  ({ ClisHubView } = await import("@/views/ClisHubView"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/store/events");
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/views/ClisView");
+  vi.doUnmock("@/views/CliTestHubView");
+  vi.resetModules();
+});
 
 beforeEach(() => {
   mockState.activeSection = "clis";

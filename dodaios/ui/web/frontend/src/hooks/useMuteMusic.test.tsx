@@ -1,9 +1,18 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
-import { useMuteMusic } from "./useMuteMusic";
+let useMuteMusic: typeof import("./useMuteMusic").useMuteMusic;
 
-vi.mock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
+  ({ useMuteMusic } = await import("./useMuteMusic"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/bootStagger");
+  vi.resetModules();
+});
 
 afterEach(() => {
   cleanup();

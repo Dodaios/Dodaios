@@ -9,21 +9,32 @@
  * minute. So "no usage route here" is treated as a capability answer, not an
  * error, and the whole block disappears instead.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import { AgentAccountsPanel } from "@/components/AgentAccountsPanel";
-import { fetchAgentAccounts, fetchAgentUsage } from "@/lib/agentAccountsApi";
+let AgentAccountsPanel: typeof import("@/components/AgentAccountsPanel").AgentAccountsPanel;
+let fetchAgentAccounts: typeof import("@/lib/agentAccountsApi").fetchAgentAccounts;
+let fetchAgentUsage: typeof import("@/lib/agentAccountsApi").fetchAgentUsage;
 
-vi.mock("@/lib/agentAccountsApi", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/agentAccountsApi")>(
-    "@/lib/agentAccountsApi",
-  );
-  return {
-    ...actual,
-    fetchAgentAccounts: vi.fn(),
-    fetchAgentUsage: vi.fn(),
-  };
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agentAccountsApi", async () => {
+    const actual = await vi.importActual<typeof import("@/lib/agentAccountsApi")>(
+      "@/lib/agentAccountsApi",
+    );
+    return {
+      ...actual,
+      fetchAgentAccounts: vi.fn(),
+      fetchAgentUsage: vi.fn(),
+    };
+  });
+  ({ AgentAccountsPanel } = await import("@/components/AgentAccountsPanel"));
+  ({ fetchAgentAccounts, fetchAgentUsage } = await import("@/lib/agentAccountsApi"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agentAccountsApi");
+  vi.resetModules();
 });
 
 const ACCOUNTS = {

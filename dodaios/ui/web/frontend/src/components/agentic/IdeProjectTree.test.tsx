@@ -1,36 +1,58 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { IdeProjectTree, resetLauncherCacheForTests } from "./IdeProjectTree";
-import { useEventStore } from "@/store/events";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { IdeApiError, type IdeProject } from "@/lib/agenticIdeApi";
-import { ChatLibraryError } from "@/lib/chatLibraryApi";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import type { IdeProject } from "@/lib/agenticIdeApi";
 
-const patchProject = vi.hoisted(() => vi.fn());
-const openProject = vi.hoisted(() => vi.fn());
-const deleteProject = vi.hoisted(() => vi.fn());
-const reorderProjects = vi.hoisted(() => vi.fn());
-const revealProject = vi.hoisted(() => vi.fn());
-const fetchProjectLaunchers = vi.hoisted(() => vi.fn());
-const openProjectIn = vi.hoisted(() => vi.fn());
-const robustCopy = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/clipboard", () => ({ robustCopy }));
-vi.mock("@/lib/chatLibraryApi", () => ({ patchProject, openProject, deleteProject, reorderProjects, revealProject, fetchProjectLaunchers, openProjectIn,
-  ChatLibraryError: class extends Error { constructor(message: string, readonly status: number) { super(message); } },
-}));
+const patchProject = vi.fn();
+const openProject = vi.fn();
+const deleteProject = vi.fn();
+const reorderProjects = vi.fn();
+const revealProject = vi.fn();
+const fetchProjectLaunchers = vi.fn();
+const openProjectIn = vi.fn();
+const robustCopy = vi.fn();
 
-const renameWorkspace = vi.hoisted(() => vi.fn());
-const closeWorkspace = vi.hoisted(() => vi.fn());
-const removeWorkspace = vi.hoisted(() => vi.fn());
-const reorderWorkspaces = vi.hoisted(() => vi.fn());
-const addTerminal = vi.hoisted(() => vi.fn());
-const fetchWorkspacePanes = vi.hoisted(() => vi.fn());
-const interruptTerminal = vi.hoisted(() => vi.fn());
-const startIdeSession = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/agenticIdeApi", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/agenticIdeApi")>();
-  return { ...actual, renameWorkspace, closeWorkspace, removeWorkspace, reorderWorkspaces, addTerminal, fetchWorkspacePanes, interruptTerminal, startIdeSession };
+const renameWorkspace = vi.fn();
+const closeWorkspace = vi.fn();
+const removeWorkspace = vi.fn();
+const reorderWorkspaces = vi.fn();
+const addTerminal = vi.fn();
+const fetchWorkspacePanes = vi.fn();
+const interruptTerminal = vi.fn();
+const startIdeSession = vi.fn();
+
+let IdeProjectTree: typeof import("./IdeProjectTree").IdeProjectTree;
+let resetLauncherCacheForTests: typeof import("./IdeProjectTree").resetLauncherCacheForTests;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let IdeApiError: typeof import("@/lib/agenticIdeApi").IdeApiError;
+let ChatLibraryError: typeof import("@/lib/chatLibraryApi").ChatLibraryError;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/clipboard", () => ({ robustCopy }));
+  vi.doMock("@/lib/chatLibraryApi", () => ({
+    patchProject, openProject, deleteProject, reorderProjects, revealProject, fetchProjectLaunchers, openProjectIn,
+    ChatLibraryError: class extends Error { constructor(message: string, readonly status: number) { super(message); } },
+  }));
+  vi.doMock("@/lib/agenticIdeApi", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/lib/agenticIdeApi")>();
+    return { ...actual, renameWorkspace, closeWorkspace, removeWorkspace, reorderWorkspaces, addTerminal, fetchWorkspacePanes, interruptTerminal, startIdeSession };
+  });
+
+  ({ IdeProjectTree, resetLauncherCacheForTests } = await import("./IdeProjectTree"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ IdeApiError } = await import("@/lib/agenticIdeApi"));
+  ({ ChatLibraryError } = await import("@/lib/chatLibraryApi"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/clipboard");
+  vi.doUnmock("@/lib/chatLibraryApi");
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.resetModules();
 });
 
 const project = (id = "p1", pinned = false) => ({ id, path: `/${id}`, name: id === "p1" ? "App" : "New App",
@@ -292,14 +314,19 @@ it("asks for confirmation before deleting a project with no open workspaces", as
 
 it("says to restart when the backend predates workspace removal", async () => {
   const { useEventStore } = await import("@/store/events");
+  const origPushToast = useEventStore.getState().pushToast;
   const pushToast = vi.fn();
   useEventStore.setState({ pushToast } as never);
-  removeWorkspace.mockRejectedValue(new IdeApiError("Not Found", 404));
-  render(<IdeProjectTree />);
-  fireEvent.contextMenu(screen.getByTestId("ide-workspace-row-p1-w1"));
-  fireEvent.click(screen.getByTestId("ide-workspace-menu-close"));
-  fireEvent.click(screen.getByTestId("ide-workspace-confirm-close-confirm"));
-  await waitFor(() => expect(pushToast).toHaveBeenCalledWith("error", expect.stringContaining("restart the app")));
+  try {
+    removeWorkspace.mockRejectedValue(new IdeApiError("Not Found", 404));
+    render(<IdeProjectTree />);
+    fireEvent.contextMenu(screen.getByTestId("ide-workspace-row-p1-w1"));
+    fireEvent.click(screen.getByTestId("ide-workspace-menu-close"));
+    fireEvent.click(screen.getByTestId("ide-workspace-confirm-close-confirm"));
+    await waitFor(() => expect(pushToast).toHaveBeenCalledWith("error", expect.stringContaining("restart the app")));
+  } finally {
+    useEventStore.setState({ pushToast: origPushToast } as never);
+  }
 });
 
 it("removes open workspaces when a project is deleted", async () => {
@@ -361,15 +388,20 @@ it("has the editors ready the moment the menu opens", async () => {
 it("says at once that the editor is opening, and when it could not start", async () => {
   const pushToast = vi.fn();
   const { useEventStore } = await import("@/store/events");
+  const origPushToast = useEventStore.getState().pushToast;
   useEventStore.setState({ pushToast } as never);
-  render(<IdeProjectTree />);
-  fireEvent.click(screen.getByRole("button", { name: "Project actions for App" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Open in VS Code" }));
-  expect(pushToast).toHaveBeenCalledWith("info", "Opening VS Code…");
-  openProjectIn.mockResolvedValueOnce(false);
-  fireEvent.click(screen.getByRole("button", { name: "Project actions for App" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Open in VS Code" }));
-  await waitFor(() => expect(pushToast).toHaveBeenCalledWith("error", "VS Code could not be started"));
+  try {
+    render(<IdeProjectTree />);
+    fireEvent.click(screen.getByRole("button", { name: "Project actions for App" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Open in VS Code" }));
+    expect(pushToast).toHaveBeenCalledWith("info", "Opening VS Code…");
+    openProjectIn.mockResolvedValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: "Project actions for App" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Open in VS Code" }));
+    await waitFor(() => expect(pushToast).toHaveBeenCalledWith("error", "VS Code could not be started"));
+  } finally {
+    useEventStore.setState({ pushToast: origPushToast } as never);
+  }
 });
 
 it("hides launchers the backend cannot offer", async () => {

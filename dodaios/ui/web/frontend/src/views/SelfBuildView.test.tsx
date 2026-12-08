@@ -142,7 +142,7 @@ function installFetch(status: SelfBuildStatus = STATUS, kill = false, builds: Bu
     const payload = handler(body);
     return { ok: true, status: 200, json: async () => payload } as Response;
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return calls;
 }
 
@@ -158,6 +158,7 @@ describe("SelfBuildView", () => {
   });
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 

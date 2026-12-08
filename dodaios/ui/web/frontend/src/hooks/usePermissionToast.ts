@@ -22,9 +22,16 @@ export function usePermissionToast(): {
 } {
   const { restart } = useRestartApp();
   const restartRef = useRef(restart);
+  const mountedRef = useRef(true);
   useEffect(() => {
     restartRef.current = restart;
   }, [restart]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const deps = useCallback(
     () => ({
@@ -39,7 +46,9 @@ export function usePermissionToast(): {
   const seed = useCallback(() => {
     // Read-only, and behind the boot burst (AP-26): never part of the launch path.
     bootSettled()
-      .then(() => seedPermissionToasts(deps()))
+      .then(() => {
+        if (mountedRef.current) return seedPermissionToasts(deps());
+      })
       .catch((error) => console.warn("Permission toast seed failed:", error));
   }, [deps]);
   return { onEvent, seed };

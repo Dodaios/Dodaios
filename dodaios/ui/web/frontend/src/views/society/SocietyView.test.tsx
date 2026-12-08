@@ -1,39 +1,59 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LAST_AGENT_STORAGE_KEY } from "./lastAgent";
-import { SocietyView } from "./SocietyView";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-const app = vi.hoisted(() => ({ instance: { name: "default", isDev: false } }));
-const groupsState = vi.hoisted(() => ({ groups: [] as Array<{ group_id: string; name: string; members: string[] }> }));
-const quick = vi.hoisted(() => ({ create: vi.fn(async (): Promise<{ agentId: string }> => ({ agentId: "specialist" })) }));
-vi.mock("@/hooks/useAppInstance", () => ({ useAppInstance: () => app.instance }));
+const app = { instance: { name: "default", isDev: false } };
+const groupsState = { groups: [] as Array<{ group_id: string; name: string; members: string[] }> };
+const quick = { create: vi.fn(async (): Promise<{ agentId: string }> => ({ agentId: "specialist" })) };
+
+let LAST_AGENT_STORAGE_KEY: typeof import("./lastAgent").LAST_AGENT_STORAGE_KEY;
+let SocietyView: typeof import("./SocietyView").SocietyView;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useAppInstance", () => ({ useAppInstance: () => app.instance }));
+  vi.doMock("@tanstack/react-query", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@tanstack/react-query")>()),
+    useQueryClient: () => ({ invalidateQueries: async () => undefined }),
+  }));
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true }));
+  vi.doMock("@/components/society/chat/useModelMenuData", () => ({ useModelMenuData: () => undefined }));
+  vi.doMock("@/lib/societyChatGroups", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/societyChatGroups")>()), useSocietyChatGroups: () => ({ data: groupsState.groups, isSuccess: true, isError: false, failureCount: 0 }) }));
+  vi.doMock("@/components/society/chat/ChatGroupPanel", () => ({ ChatGroupPanel: ({ group, onOpenAgent }: any) => <div data-testid="group-workspace">{group.name}<button onClick={() => onOpenAgent("specialist")}>Open member</button></div> }));
+  vi.doMock("@/components/society/data", () => ({ useQuickCreateAgent: () => quick.create, useSocietyRoster: () => ({ data: { sample: false, agents: [
+    { agentId: "lead", name: "Lead", tier: "lead", state: "idle" },
+    { agentId: "specialist", name: "Specialist", tier: "specialist", state: "idle" },
+  ] }, isLoading: false }) }));
+  vi.doMock("@/components/society/card/AgentCardOverlay", () => ({ AgentCardOverlay: ({ agent, embedded, onSelectAgent, onSelectGroup, onCreate, railHeader }: any) => (
+    <div data-testid="workspace" data-embedded={String(embedded)}>
+      {railHeader}
+      <span>{agent.name}</span><input aria-label="Draft" />
+      <button onClick={() => onSelectAgent("specialist")}>Select specialist</button>
+      <button onClick={() => onSelectGroup?.("team")}>Open group</button>
+      <button onClick={onCreate}>Create agent</button>
+    </div>
+  ) }));
+  vi.doMock("@/components/society/roster/RosterRail", () => ({ RosterRail: () => <div data-testid="roster" /> }));
+  ({ LAST_AGENT_STORAGE_KEY } = await import("./lastAgent"));
+  ({ SocietyView } = await import("./SocietyView"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useAppInstance");
+  vi.doUnmock("@tanstack/react-query");
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/components/society/chat/useModelMenuData");
+  vi.doUnmock("@/lib/societyChatGroups");
+  vi.doUnmock("@/components/society/chat/ChatGroupPanel");
+  vi.doUnmock("@/components/society/data");
+  vi.doUnmock("@/components/society/card/AgentCardOverlay");
+  vi.doUnmock("@/components/society/roster/RosterRail");
+  vi.resetModules();
+});
+
 beforeEach(() => {
   app.instance = { name: "default", isDev: false }; groupsState.groups = [];
   quick.create.mockReset(); quick.create.mockResolvedValue({ agentId: "specialist" });
 });
-
-vi.mock("@tanstack/react-query", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-query")>()),
-  useQueryClient: () => ({ invalidateQueries: async () => undefined }),
-}));
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true }));
-vi.mock("@/components/society/chat/useModelMenuData", () => ({ useModelMenuData: () => undefined }));
-vi.mock("@/lib/societyChatGroups", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/societyChatGroups")>()), useSocietyChatGroups: () => ({ data: groupsState.groups, isSuccess: true, isError: false, failureCount: 0 }) }));
-vi.mock("@/components/society/chat/ChatGroupPanel", () => ({ ChatGroupPanel: ({ group, onOpenAgent }: any) => <div data-testid="group-workspace">{group.name}<button onClick={() => onOpenAgent("specialist")}>Open member</button></div> }));
-vi.mock("@/components/society/data", () => ({ useQuickCreateAgent: () => quick.create, useSocietyRoster: () => ({ data: { sample: false, agents: [
-  { agentId: "lead", name: "Lead", tier: "lead", state: "idle" },
-  { agentId: "specialist", name: "Specialist", tier: "specialist", state: "idle" },
-] }, isLoading: false }) }));
-vi.mock("@/components/society/card/AgentCardOverlay", () => ({ AgentCardOverlay: ({ agent, embedded, onSelectAgent, onSelectGroup, onCreate, railHeader }: any) => (
-  <div data-testid="workspace" data-embedded={String(embedded)}>
-    {railHeader}
-    <span>{agent.name}</span><input aria-label="Draft" />
-    <button onClick={() => onSelectAgent("specialist")}>Select specialist</button>
-    <button onClick={() => onSelectGroup?.("team")}>Open group</button>
-    <button onClick={onCreate}>Create agent</button>
-  </div>
-) }));
-vi.mock("@/components/society/roster/RosterRail", () => ({ RosterRail: () => <div data-testid="roster" /> }));
 
 const initialUrl = window.location.href;
 afterEach(() => { cleanup(); window.history.replaceState(null, "", initialUrl); localStorage.removeItem(LAST_AGENT_STORAGE_KEY); });

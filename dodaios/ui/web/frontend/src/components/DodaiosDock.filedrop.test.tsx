@@ -1,14 +1,28 @@
-import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, vi, beforeAll, beforeEach, afterAll, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 
 const send = vi.fn();
 const playDropConfirm = vi.fn();
-vi.mock("@/hooks/useWebSocket", () => ({ getWSClient: () => ({ send }) }));
-vi.mock("@/lib/sound", () => ({ playDropConfirm: () => playDropConfirm() }));
 
-import { DodaiosDock, MISSION_DND_MIME } from "./DodaiosDock";
-import { useEventStore } from "@/store/events";
-import { useMissionDrag } from "@/store/missionDrag";
+let DodaiosDock: typeof import("./DodaiosDock").DodaiosDock;
+let MISSION_DND_MIME: typeof import("./DodaiosDock").MISSION_DND_MIME;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useMissionDrag: typeof import("@/store/missionDrag").useMissionDrag;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useWebSocket", () => ({ getWSClient: () => ({ send }) }));
+  vi.doMock("@/lib/sound", () => ({ playDropConfirm: () => playDropConfirm() }));
+  ({ DodaiosDock, MISSION_DND_MIME } = await import("./DodaiosDock"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useMissionDrag } = await import("@/store/missionDrag"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.doUnmock("@/lib/sound");
+  vi.resetModules();
+});
 
 /** A minimal DataTransfer stand-in for native (OS) drags. `files` carries real
  *  File parts; `data` backs getData for text/URL drags. `types` mirrors what a
@@ -34,17 +48,21 @@ function nativeDataTransfer(opts: {
 }
 
 describe("DodaiosDock — native OS file/text drop", () => {
+  let origEnsureActiveThread: unknown;
   beforeEach(() => {
+    origEnsureActiveThread ??= useEventStore.getState().ensureActiveThread;
     send.mockClear();
     playDropConfirm.mockClear();
     useMissionDrag.getState().end();
     useEventStore.setState({
       ensureActiveThread: async () => "thread-9",
     } as never);
-    global.fetch = vi.fn(async () => ({ ok: true, status: 200 })) as never;
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200 })));
   });
   afterEach(() => {
     cleanup();
+    useEventStore.setState({ ensureActiveThread: origEnsureActiveThread } as never);
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 

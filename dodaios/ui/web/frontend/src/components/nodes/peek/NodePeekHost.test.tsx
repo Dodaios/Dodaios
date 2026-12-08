@@ -7,19 +7,30 @@
  * from the entry bundle. Here the chunk never arrives, which is the slowest
  * case there is.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-import { useNodePeek } from "@/store/nodePeek";
+let useNodePeek: typeof import("@/store/nodePeek").useNodePeek;
+let NodePeekHost: typeof import("./NodePeekHost").NodePeekHost;
+let PEEK_FRAME_CLASS: typeof import("./peekFrame").PEEK_FRAME_CLASS;
+let PEEK_HOST_CLASS: typeof import("./peekFrame").PEEK_HOST_CLASS;
 
-vi.mock("./peekFrame", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./peekFrame")>()),
-  // Never resolves: the window's content does not arrive in these tests.
-  loadNodePeekWindow: () => new Promise(() => undefined),
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("./peekFrame", async () => ({
+    ...(await vi.importActual<typeof import("./peekFrame")>("./peekFrame")),
+    // Never resolves: the window's content does not arrive in these tests.
+    loadNodePeekWindow: () => new Promise(() => undefined),
+  }));
+  ({ useNodePeek } = await import("@/store/nodePeek"));
+  ({ NodePeekHost } = await import("./NodePeekHost"));
+  ({ PEEK_FRAME_CLASS, PEEK_HOST_CLASS } = await import("./peekFrame"));
+});
 
-import { NodePeekHost } from "./NodePeekHost";
-import { PEEK_FRAME_CLASS, PEEK_HOST_CLASS } from "./peekFrame";
+afterAll(() => {
+  vi.doUnmock("./peekFrame");
+  vi.resetModules();
+});
 
 const PLAN = "run-1::tasks/report/artifacts/files/plan.html";
 

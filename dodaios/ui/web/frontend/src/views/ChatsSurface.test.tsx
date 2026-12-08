@@ -1,26 +1,42 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterAll, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { ChatsSurface } from "@/views/ChatsSurface";
-import { useHomeStore } from "@/store/home";
-import { readHomeSurface } from "@/lib/homeSurface";
-import { useEventStore } from "@/store/events";
-import { useAgentChatStore } from "@/store/agentChat";
 
-/**
- * The front page is ONE conversation, and a call happens inside it: the chat
- * stays on screen while the call runs. What is under test is the shell; the
- * composer's voice button and the call window are ChatStage's own tests.
- */
-vi.mock("@/components/home/ChatStage", () => ({
-  ChatStage: () => <div data-testid="chat">chat</div>,
-}));
-// The browser beside the chat has its own tests (components/home/chatBrowser).
-vi.mock("@/components/home/chatBrowser/ChatBrowserStage", () => ({
-  ChatWithBrowser: ({ children }: { children: import("react").ReactNode }) => <>{children}</>,
-}));
-vi.mock("@/components/home/HomeAgentChat", () => ({
-  default: ({ agentId }: { agentId: string }) => <div data-testid="agent-chat">{agentId}</div>,
-}));
+let ChatsSurface: typeof import("@/views/ChatsSurface").ChatsSurface;
+let useHomeStore: typeof import("@/store/home").useHomeStore;
+let readHomeSurface: typeof import("@/lib/homeSurface").readHomeSurface;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useAgentChatStore: typeof import("@/store/agentChat").useAgentChatStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  /**
+   * The front page is ONE conversation, and a call happens inside it: the chat
+   * stays on screen while the call runs. What is under test is the shell; the
+   * composer's voice button and the call window are ChatStage's own tests.
+   */
+  vi.doMock("@/components/home/ChatStage", () => ({
+    ChatStage: () => <div data-testid="chat">chat</div>,
+  }));
+  // The browser beside the chat has its own tests (components/home/chatBrowser).
+  vi.doMock("@/components/home/chatBrowser/ChatBrowserStage", () => ({
+    ChatWithBrowser: ({ children }: { children: import("react").ReactNode }) => <>{children}</>,
+  }));
+  vi.doMock("@/components/home/HomeAgentChat", () => ({
+    default: ({ agentId }: { agentId: string }) => <div data-testid="agent-chat">{agentId}</div>,
+  }));
+  ({ ChatsSurface } = await import("@/views/ChatsSurface"));
+  ({ useHomeStore } = await import("@/store/home"));
+  ({ readHomeSurface } = await import("@/lib/homeSurface"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useAgentChatStore } = await import("@/store/agentChat"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/components/home/ChatStage");
+  vi.doUnmock("@/components/home/chatBrowser/ChatBrowserStage");
+  vi.doUnmock("@/components/home/HomeAgentChat");
+  vi.resetModules();
+});
 
 const STORAGE_KEY = "jarvis.home.surface.v2";
 

@@ -1,15 +1,31 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GitPanelDialog } from "./GitPanelDialog";
-import { GitCheckoutPicker } from "./GitCheckoutPicker";
-import { GitApiError, KEEP_CHECKOUT, type GitRepoInfo } from "@/lib/gitApi";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GitRepoInfo } from "@/lib/gitApi";
 
-const git = vi.hoisted(() => ({
+const git = {
   inspectGit: vi.fn(), commitAll: vi.fn(), pushBranch: vi.fn(), fetchRemotes: vi.fn(), openPullRequest: vi.fn(),
   mergeBack: vi.fn(), removeWorktree: vi.fn(), pruneWorktrees: vi.fn(), prepareGit: vi.fn(),
-}));
-vi.mock("@/lib/gitApi", async (importOriginal) => ({ ...(await importOriginal<object>()), ...git }));
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn() }));
+};
+
+let GitPanelDialog: typeof import("./GitPanelDialog").GitPanelDialog;
+let GitCheckoutPicker: typeof import("./GitCheckoutPicker").GitCheckoutPicker;
+let GitApiError: typeof import("@/lib/gitApi").GitApiError;
+let KEEP_CHECKOUT: typeof import("@/lib/gitApi").KEEP_CHECKOUT;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/gitApi", async (importOriginal) => ({ ...(await importOriginal<object>()), ...git }));
+  vi.doMock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn() }));
+  ({ GitPanelDialog } = await import("./GitPanelDialog"));
+  ({ GitCheckoutPicker } = await import("./GitCheckoutPicker"));
+  ({ GitApiError, KEEP_CHECKOUT } = await import("@/lib/gitApi"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/gitApi");
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 const worktree = { path: "/code/app/.worktrees/agent-x", branch: "agent/x", head: "def", main: false, detached: false, locked: false, prunable: false, current: false };
 const info: GitRepoInfo = {

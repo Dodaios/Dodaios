@@ -2,13 +2,25 @@
  * The shelf of node types: a tile narrows the library to its type and never
  * makes a node.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-import { NODE_TYPES, type NodeType } from "./nodeModel";
-import { NodeTypeRow } from "./NodeTypeRow";
+import type { NodeType } from "./nodeModel";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+let NODE_TYPES: typeof import("./nodeModel").NODE_TYPES;
+let NodeTypeRow: typeof import("./NodeTypeRow").NodeTypeRow;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  ({ NODE_TYPES } = await import("./nodeModel"));
+  ({ NodeTypeRow } = await import("./NodeTypeRow"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 afterEach(() => {
   cleanup();

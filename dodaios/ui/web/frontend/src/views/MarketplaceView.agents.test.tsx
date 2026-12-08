@@ -7,14 +7,24 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn() }));
-
-import { MarketplaceView } from "@/views/MarketplaceView";
-import { useCreateAgentDialog } from "@/components/society/create/createAgentStore";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { SocietyAgent } from "@/components/society/data";
 import type { CommunityResponse } from "@/views/PluginsCommunity";
+
+let MarketplaceView: typeof import("@/views/MarketplaceView").MarketplaceView;
+let useCreateAgentDialog: typeof import("@/components/society/create/createAgentStore").useCreateAgentDialog;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn() }));
+  ({ MarketplaceView } = await import("@/views/MarketplaceView"));
+  ({ useCreateAgentDialog } = await import("@/components/society/create/createAgentStore"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 const TEMPLATE = {
   schema: 1 as const,

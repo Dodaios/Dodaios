@@ -29,6 +29,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+  store?.getState().disconnect();
   vi.doUnmock("@/i18n");
   vi.doUnmock("../society/card/AgentRoutinesList");
   vi.resetModules();

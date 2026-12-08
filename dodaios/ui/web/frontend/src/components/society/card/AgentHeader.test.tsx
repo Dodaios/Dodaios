@@ -1,12 +1,25 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { SocietyAgent } from "../data";
-import { modeSupported, runnerFor } from "./approvalModes";
-import { AgentHeader, ApprovalModePicker } from "./AgentHeader";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useUiLanguage: () => "en" }));
+let modeSupported: typeof import("./approvalModes").modeSupported;
+let runnerFor: typeof import("./approvalModes").runnerFor;
+let AgentHeader: typeof import("./AgentHeader").AgentHeader;
+let ApprovalModePicker: typeof import("./AgentHeader").ApprovalModePicker;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useUiLanguage: () => "en" }));
+  ({ modeSupported, runnerFor } = await import("./approvalModes"));
+  ({ AgentHeader, ApprovalModePicker } = await import("./AgentHeader"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 function agent(over: Partial<SocietyAgent> = {}): SocietyAgent {
   return {

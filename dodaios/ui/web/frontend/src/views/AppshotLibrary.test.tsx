@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { extractPaneDrop, WORKSPACE_PATH_TYPE } from "@/components/agentic/paneDrop";
@@ -87,9 +87,17 @@ describe("AppshotLibrary", () => {
     vi.stubGlobal("fetch", fetchMock);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    delete document.documentElement.dataset.appshotDrag;
+    useAppshotEditor.setState({ openId: null, revision: 0 });
+    useEventStore.setState({ events: [], toasts: [], assistantName: "Jarvis" });
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
   });
 
   it("shows two full rows first, then more and less on request", async () => {

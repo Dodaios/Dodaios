@@ -16,4 +16,26 @@ if (typeof jsdom !== "undefined") {
       else Reflect.deleteProperty(globalThis, key);
     });
   }
+
+  afterAll(async () => {
+    if (typeof document !== "undefined" && document.hasFocus()) {
+      const active = document.activeElement as HTMLElement | null;
+      if (active && active !== document.body && typeof active.blur === "function") active.blur();
+      if (document.hasFocus() && document.body) {
+        const sentinel = document.createElement("button");
+        document.body.appendChild(sentinel);
+        sentinel.focus();
+        sentinel.blur();
+        sentinel.remove();
+      }
+    }
+    const [{ resetBootStaggerForTests }, { resetCapabilitiesForTests }, { resetAgentChatPeersForTests }] = await Promise.all([
+      import("@/lib/bootStagger"),
+      import("@/hooks/useCapabilities"),
+      import("@/store/agentChatPeers"),
+    ]);
+    resetBootStaggerForTests?.();
+    resetCapabilitiesForTests?.();
+    resetAgentChatPeersForTests?.();
+  });
 }

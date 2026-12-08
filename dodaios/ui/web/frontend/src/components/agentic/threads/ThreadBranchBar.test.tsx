@@ -1,41 +1,50 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import type { GitRepoInfo } from "@/lib/gitApi";
-
-const git = vi.hoisted(() => ({ inspectGit: vi.fn(), prepareGit: vi.fn(), fetchLinkedRepos: vi.fn(), cloneGitHubRepo: vi.fn() }));
-vi.mock("@/lib/gitApi", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/gitApi")>()), ...git }));
-const github = vi.hoisted(() => ({ fetchGitHubRepos: vi.fn() }));
-vi.mock("@/components/agentic/sidePanel/git/gitOverviewApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/components/agentic/sidePanel/git/gitOverviewApi")>()), ...github,
-}));
-const library = vi.hoisted(() => ({ openProject: vi.fn() }));
-vi.mock("@/lib/chatLibraryApi", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/chatLibraryApi")>()), ...library }));
-const ide = vi.hoisted(() => ({ fetchIdeProjects: vi.fn() }));
-vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()), ...ide }));
-const computers = vi.hoisted(() => ({ rows: [] as unknown[] }));
-vi.mock("@/hooks/useComputers", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/useComputers")>()),
-  useComputerChoiceList: () => ({ computers: computers.rows, loaded: true }),
-}));
-vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
-  useTeamThreads: () => ({ data: [] }),
-}));
-vi.mock("../useSessionGitHub", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../useSessionGitHub")>()),
-  useThreadGitHub: () => ({ status: null, pending: false }),
-}));
-
 import type { AgentChatSession } from "@/lib/agentChatApi";
 
-vi.resetModules();
-const { useEventStore } = await import("@/store/events");
-const { useIdeProjectsStore } = await import("@/store/ideProjects");
-const { useIdeThreadsStore } = await import("@/store/ideThreads");
-const { ThreadBranchBar } = await import("./ThreadBranchBar");
-const { ThreadTree } = await import("./ThreadTree");
-const { useThreadChatStore } = await import("./threadModel");
+const git = { inspectGit: vi.fn(), prepareGit: vi.fn(), fetchLinkedRepos: vi.fn(), cloneGitHubRepo: vi.fn() };
+const github = { fetchGitHubRepos: vi.fn() };
+const library = { openProject: vi.fn() };
+const ide = { fetchIdeProjects: vi.fn() };
+const computers = { rows: [] as unknown[] };
+
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let ThreadBranchBar: typeof import("./ThreadBranchBar").ThreadBranchBar;
+let ThreadTree: typeof import("./ThreadTree").ThreadTree;
+let useThreadChatStore: typeof import("./threadModel").useThreadChatStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/gitApi", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/gitApi")>()), ...git }));
+  vi.doMock("@/components/agentic/sidePanel/git/gitOverviewApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/components/agentic/sidePanel/git/gitOverviewApi")>()), ...github,
+  }));
+  vi.doMock("@/lib/chatLibraryApi", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/chatLibraryApi")>()), ...library }));
+  vi.doMock("@/lib/agenticIdeApi", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()), ...ide }));
+  vi.doMock("@/hooks/useComputers", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/hooks/useComputers")>()),
+    useComputerChoiceList: () => ({ computers: computers.rows, loaded: true }),
+  }));
+  vi.doMock("@/lib/teamThreadsApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
+    useTeamThreads: () => ({ data: [] }),
+  }));
+  vi.doMock("../useSessionGitHub", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../useSessionGitHub")>()),
+    useThreadGitHub: () => ({ status: null, pending: false }),
+  }));
+
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ ThreadBranchBar } = await import("./ThreadBranchBar"));
+  ({ ThreadTree } = await import("./ThreadTree"));
+  ({ useThreadChatStore } = await import("./threadModel"));
+});
 
 afterAll(() => {
   vi.doUnmock("@/lib/gitApi");

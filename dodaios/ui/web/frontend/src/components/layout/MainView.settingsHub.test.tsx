@@ -1,20 +1,33 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MainView } from "./MainView";
-import { useEventStore, type SectionId } from "@/store/events";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SectionId } from "@/store/events";
 
-// The hub's own tab behaviour is covered by SettingsHubView.test — here only
-// the ROUTING matters: every hub id must mount the hub as a dialog over the
-// last regular section, and nothing else may.
-vi.mock("@/views/ChatsSurface", () => ({
-  ChatsSurface: () => <div data-testid="chats-surface" />,
-}));
-vi.mock("@/views/SettingsHubView", () => ({
-  SettingsHubView: () => <div data-testid="standalone-settings" />,
-  SettingsHubDialog: ({ onClose }: { onClose: () => void }) => (
-    <button type="button" data-testid="settings-hub" onClick={onClose}>close</button>
-  ),
-}));
+let MainView: typeof import("./MainView").MainView;
+let useEventStore: typeof import("@/store/events").useEventStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  // The hub's own tab behaviour is covered by SettingsHubView.test — here only
+  // the ROUTING matters: every hub id must mount the hub as a dialog over the
+  // last regular section, and nothing else may.
+  vi.doMock("@/views/ChatsSurface", () => ({
+    ChatsSurface: () => <div data-testid="chats-surface" />,
+  }));
+  vi.doMock("@/views/SettingsHubView", () => ({
+    SettingsHubView: () => <div data-testid="standalone-settings" />,
+    SettingsHubDialog: ({ onClose }: { onClose: () => void }) => (
+      <button type="button" data-testid="settings-hub" onClick={onClose}>close</button>
+    ),
+  }));
+  ({ MainView } = await import("./MainView"));
+  ({ useEventStore } = await import("@/store/events"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/views/ChatsSurface");
+  vi.doUnmock("@/views/SettingsHubView");
+  vi.resetModules();
+});
 
 beforeEach(() => {
   useEventStore.setState({ activeSection: "chats", solo: false });

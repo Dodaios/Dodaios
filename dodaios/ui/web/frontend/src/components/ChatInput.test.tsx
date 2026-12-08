@@ -1,16 +1,29 @@
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { ChatInput } from "@/components/ChatInput";
-import { useEventStore, type DictationOutcome } from "@/store/events";
+import type { DictationOutcome } from "@/store/events";
 
 /** Stands in for the socket, so what the composer sends can be read. */
-const wsSend = vi.hoisted(() => vi.fn());
-vi.mock("@/hooks/useWebSocket", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hooks/useWebSocket")>()),
-  getWSClient: () => ({ send: wsSend }),
-}));
+const wsSend = vi.fn();
+
+let ChatInput: typeof import("@/components/ChatInput").ChatInput;
+let useEventStore: typeof import("@/store/events").useEventStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useWebSocket", async () => ({
+    ...(await vi.importActual<typeof import("@/hooks/useWebSocket")>("@/hooks/useWebSocket")),
+    getWSClient: () => ({ send: wsSend }),
+  }));
+  ({ ChatInput } = await import("@/components/ChatInput"));
+  ({ useEventStore } = await import("@/store/events"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.resetModules();
+});
 
 // The composer mounts under a query client like the app.
 function render(ui: React.ReactElement) {

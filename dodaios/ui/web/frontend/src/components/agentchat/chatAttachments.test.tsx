@@ -153,6 +153,10 @@ describe("chat composer attachments", () => {
     vi.restoreAllMocks();
   });
 
+  afterAll(() => {
+    useAgentChatStore.setState({ catalog: null, connections: [] });
+  });
+
   it("takes a pasted image and shows it without a read receipt", async () => {
     composer();
     const box = screen.getByTestId("composer-chip-field");

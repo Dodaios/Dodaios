@@ -3,7 +3,7 @@
  * `onboarding` locale chunk. Every key the code asks for must exist in
  * English, and German and Spanish must carry exactly the keys English does.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SETUP_STEP_IDS } from "@/components/onboarding/setup/setupSteps";
@@ -32,10 +32,10 @@ const SRC = join(__dirname, "..");
 
 function sources(dir: string): string[] {
   const out: string[] = [];
-  for (const name of readdirSync(dir)) {
-    const full = join(dir, name);
-    if (statSync(full).isDirectory()) out.push(...sources(full));
-    else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name)) out.push(full);
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...sources(full));
+    else if (entry.isFile() && /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) out.push(full);
   }
   return out;
 }
@@ -61,7 +61,7 @@ describe("onboarding locale chunk", () => {
     expect(used.size).toBeGreaterThan(40);
     const missing = [...used].filter((k) => !enKeys.has(k));
     expect(missing).toEqual([]);
-  });
+  }, 60_000);
 
   it("gives every setup step its title and lede", () => {
     for (const step of SETUP_STEP_IDS) {

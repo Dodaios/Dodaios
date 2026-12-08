@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { FactoryOrder } from "@/components/factory/data/orders";
 import type { OrderSource } from "@/components/factory/data/source";
@@ -30,9 +30,22 @@ const source: OrderSource = {
   askAssistant: async () => undefined,
 };
 
-vi.mock("@/lib/graphDimension", () => ({ useWebglSupported: () => false, reportWebglLost: () => undefined }));
-vi.mock("@/components/factory/data/source", () => ({ fixtureWanted: () => true, orderSource: () => source }));
-vi.mock("@/components/factory/FactoryWorld", () => ({ FactoryWorld: () => { throw new Error("the world must not be built without WebGL"); } }));
+let FactoryView: typeof import("./FactoryView").FactoryView;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/graphDimension", () => ({ useWebglSupported: () => false, reportWebglLost: () => undefined }));
+  vi.doMock("@/components/factory/data/source", () => ({ fixtureWanted: () => true, orderSource: () => source }));
+  vi.doMock("@/components/factory/FactoryWorld", () => ({ FactoryWorld: () => { throw new Error("the world must not be built without WebGL"); } }));
+  ({ FactoryView } = await import("./FactoryView"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/graphDimension");
+  vi.doUnmock("@/components/factory/data/source");
+  vi.doUnmock("@/components/factory/FactoryWorld");
+  vi.resetModules();
+});
 
 afterEach(() => {
   cleanup();
@@ -41,7 +54,6 @@ afterEach(() => {
 
 describe("Factory without 3D graphics", () => {
   it("says so, lists the orders on the handheld and sends an answer to the thread that asked", async () => {
-    const { FactoryView } = await import("./FactoryView");
     render(<FactoryView />);
     await waitFor(() => expect(screen.getByTestId("factory-fallback")).toBeTruthy(), { timeout: 8000 });
     expect(screen.queryByTestId("factory-world")).toBeNull();

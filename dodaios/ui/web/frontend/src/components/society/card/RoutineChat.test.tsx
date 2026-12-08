@@ -1,12 +1,25 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { TimelineItem } from "@/components/agentchat/reduce";
-import RoutineChat, { splitOpening } from "./RoutineChat";
 import type { RoutineChatTarget } from "../chat/routineExecution";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useUiLanguage: () => "en" }));
-vi.mock("@/components/agentchat/ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => <p>{text}</p> }));
-vi.mock("@/components/agentchat/AgentTimeline", () => ({ AgentTimeline: ({ items }: { items: TimelineItem[] }) => <pre data-testid="selected-transcript">{JSON.stringify(items)}</pre> }));
+let RoutineChat: typeof import("./RoutineChat").default;
+let splitOpening: typeof import("./RoutineChat").splitOpening;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useUiLanguage: () => "en" }));
+  vi.doMock("@/components/agentchat/ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => <p>{text}</p> }));
+  vi.doMock("@/components/agentchat/AgentTimeline", () => ({ AgentTimeline: ({ items }: { items: TimelineItem[] }) => <pre data-testid="selected-transcript">{JSON.stringify(items)}</pre> }));
+  ({ default: RoutineChat, splitOpening } = await import("./RoutineChat"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/components/agentchat/ChatMarkdown");
+  vi.doUnmock("@/components/agentchat/AgentTimeline");
+  vi.resetModules();
+});
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 

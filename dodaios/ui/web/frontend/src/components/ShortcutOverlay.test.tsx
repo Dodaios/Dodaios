@@ -3,9 +3,8 @@
  * with. That is the difference between a useful list and a misleading one, so
  * the rebind case is the test that matters most here.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { ShortcutOverlay } from "./ShortcutOverlay";
 
 const keybindsState = {
   config: null as null | {
@@ -20,18 +19,29 @@ const keybindsState = {
   saveKeybind: vi.fn(),
 };
 
-vi.mock("@/hooks/useHotkey", () => ({
-  useKeybinds: () => keybindsState,
-}));
+let ShortcutOverlay: typeof import("./ShortcutOverlay").ShortcutOverlay;
 
-vi.mock("@/views/settings/keyboardLayout", () => ({
-  detectKeyboardPlatform: () => "pc",
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useHotkey", () => ({
+    useKeybinds: () => keybindsState,
+  }));
+  vi.doMock("@/views/settings/keyboardLayout", () => ({
+    detectKeyboardPlatform: () => "pc",
+  }));
+  vi.doMock("@/i18n", () => ({
+    // Render the key itself so assertions read against a stable string.
+    useT: () => (key: string) => key,
+  }));
+  ({ ShortcutOverlay } = await import("./ShortcutOverlay"));
+});
 
-vi.mock("@/i18n", () => ({
-  // Render the key itself so assertions read against a stable string.
-  useT: () => (key: string) => key,
-}));
+afterAll(() => {
+  vi.doUnmock("@/hooks/useHotkey");
+  vi.doUnmock("@/views/settings/keyboardLayout");
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 afterEach(() => {
   cleanup();

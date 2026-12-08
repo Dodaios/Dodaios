@@ -1,20 +1,26 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { SessionGitHubStatus } from "../useSessionGitHub";
 
-const github = vi.hoisted(() => ({ status: null as SessionGitHubStatus | null }));
-vi.mock("../useSessionGitHub", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../useSessionGitHub")>()),
-  useThreadGitHub: () => ({ status: github.status, pending: false }),
-}));
-const opened = vi.hoisted(() => vi.fn());
-vi.mock("@/components/agentic/sidePanel/browser/ideBrowserLinks", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/components/agentic/sidePanel/browser/ideBrowserLinks")>()),
-  openLinkInIdeBrowser: opened,
-}));
+const github = { status: null as SessionGitHubStatus | null };
+const opened = vi.fn();
 
-vi.resetModules();
-const { ThreadPullRequests, cardPosition, pullRequestsOf } = await import("./ThreadPullRequests");
+let ThreadPullRequests: typeof import("./ThreadPullRequests").ThreadPullRequests;
+let cardPosition: typeof import("./ThreadPullRequests").cardPosition;
+let pullRequestsOf: typeof import("./ThreadPullRequests").pullRequestsOf;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("../useSessionGitHub", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../useSessionGitHub")>()),
+    useThreadGitHub: () => ({ status: github.status, pending: false }),
+  }));
+  vi.doMock("@/components/agentic/sidePanel/browser/ideBrowserLinks", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/components/agentic/sidePanel/browser/ideBrowserLinks")>()),
+    openLinkInIdeBrowser: opened,
+  }));
+  ({ ThreadPullRequests, cardPosition, pullRequestsOf } = await import("./ThreadPullRequests"));
+});
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); github.status = null; });
 afterAll(() => {

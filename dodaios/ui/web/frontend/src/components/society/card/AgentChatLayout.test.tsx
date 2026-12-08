@@ -1,10 +1,23 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { AgentChatLayout, useDetailsPane } from "./AgentChatLayout";
-import { CHAT_MIN, ROSTER_DEFAULT, ROSTER_RAIL } from "./shellLayout";
+let AgentChatLayout: typeof import("./AgentChatLayout").AgentChatLayout;
+let useDetailsPane: typeof import("./AgentChatLayout").useDetailsPane;
+let CHAT_MIN: typeof import("./shellLayout").CHAT_MIN;
+let ROSTER_DEFAULT: typeof import("./shellLayout").ROSTER_DEFAULT;
+let ROSTER_RAIL: typeof import("./shellLayout").ROSTER_RAIL;
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true }));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true }));
+  ({ AgentChatLayout, useDetailsPane } = await import("./AgentChatLayout"));
+  ({ CHAT_MIN, ROSTER_DEFAULT, ROSTER_RAIL } = await import("./shellLayout"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 const STORE = "society.shell.layout.v2";
 

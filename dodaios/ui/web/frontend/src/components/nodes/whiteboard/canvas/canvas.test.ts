@@ -10,19 +10,39 @@
  * - only what the assistant drew in the last moments plays again on opening,
  * - the inspector offers each kind of element only the styles it has.
  */
-import { describe, expect, it, vi } from "vitest";
-
-vi.mock("@excalidraw/excalidraw", () => ({
-  CaptureUpdateAction: { IMMEDIATELY: "IMMEDIATELY", NEVER: "NEVER" },
-  getCommonBounds: () => [0, 0, 0, 0],
-  newElementWith: (element: object, update: object) => ({ ...element, ...update }),
-  restoreElements: (elements: unknown[]) => elements,
-}));
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { BoardElement } from "../boardApi";
-import { FRESH_MS, freshAssistantIds, groupPieces, planPieces } from "./liveBuild";
-import { currentItemState, keysFor } from "./styleOps";
-import { MAX_ZOOM, MIN_ZOOM, clampZoom, isNotch, zoomAround } from "./viewport";
+
+let FRESH_MS: typeof import("./liveBuild").FRESH_MS;
+let freshAssistantIds: typeof import("./liveBuild").freshAssistantIds;
+let groupPieces: typeof import("./liveBuild").groupPieces;
+let planPieces: typeof import("./liveBuild").planPieces;
+let currentItemState: typeof import("./styleOps").currentItemState;
+let keysFor: typeof import("./styleOps").keysFor;
+let MAX_ZOOM: typeof import("./viewport").MAX_ZOOM;
+let MIN_ZOOM: typeof import("./viewport").MIN_ZOOM;
+let clampZoom: typeof import("./viewport").clampZoom;
+let isNotch: typeof import("./viewport").isNotch;
+let zoomAround: typeof import("./viewport").zoomAround;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@excalidraw/excalidraw", () => ({
+    CaptureUpdateAction: { IMMEDIATELY: "IMMEDIATELY", NEVER: "NEVER" },
+    getCommonBounds: () => [0, 0, 0, 0],
+    newElementWith: (element: object, update: object) => ({ ...element, ...update }),
+    restoreElements: (elements: unknown[]) => elements,
+  }));
+  ({ FRESH_MS, freshAssistantIds, groupPieces, planPieces } = await import("./liveBuild"));
+  ({ currentItemState, keysFor } = await import("./styleOps"));
+  ({ MAX_ZOOM, MIN_ZOOM, clampZoom, isNotch, zoomAround } = await import("./viewport"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@excalidraw/excalidraw");
+  vi.resetModules();
+});
 
 function el(id: string, over: Partial<BoardElement> & Record<string, unknown> = {}): BoardElement {
   return { id, type: "rectangle", version: 1, versionNonce: 1, isDeleted: false, ...over } as BoardElement;

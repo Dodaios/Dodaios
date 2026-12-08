@@ -1,15 +1,30 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn(async () => true) }));
-
-import { openExternalUrl } from "@/lib/openExternal";
 import type { ReminderRow } from "@/lib/remindersApi";
-import { useEventStore } from "@/store/events";
-
 import type { NoticeItem, TimelineItem } from "../reduce";
-import { dueNow, useDueRemindersStore } from "./dueReminders";
-import { foldReminderNotices, noticeRow, ReminderDueMessage } from "./ReminderDueMessage";
+
+let openExternalUrl: typeof import("@/lib/openExternal").openExternalUrl;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let dueNow: typeof import("./dueReminders").dueNow;
+let useDueRemindersStore: typeof import("./dueReminders").useDueRemindersStore;
+let foldReminderNotices: typeof import("./ReminderDueMessage").foldReminderNotices;
+let noticeRow: typeof import("./ReminderDueMessage").noticeRow;
+let ReminderDueMessage: typeof import("./ReminderDueMessage").ReminderDueMessage;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn(async () => true) }));
+  ({ openExternalUrl } = await import("@/lib/openExternal"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ dueNow, useDueRemindersStore } = await import("./dueReminders"));
+  ({ foldReminderNotices, noticeRow, ReminderDueMessage } = await import("./ReminderDueMessage"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 /** The payload `dodaios/notify/reminders.py` posts: the item's fields plus its memory id. */
 function told(id: string, fields: Record<string, unknown>): NoticeItem {

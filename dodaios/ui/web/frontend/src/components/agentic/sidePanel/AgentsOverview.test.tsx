@@ -1,63 +1,88 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentsOverview } from "./AgentsOverview";
-import { useIdeChatStore } from "@/store/ideChat";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeSidePanelStore } from "@/store/ideSidePanel";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { usePaneRecapsStore } from "@/store/paneRecaps";
-import { usePaneReviewsStore } from "@/store/paneReviews";
-import { resetWorkspacePanesPoll, useWorkspacePanesStore } from "@/store/workspacePanes";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject, TerminalRecap, WorkspacePaneRow } from "@/lib/agenticIdeApi";
-import { useThreadChatStore } from "../threads/threadModel";
 import type { GitHubTarget, SessionGitHubStatus } from "../useSessionGitHub";
 import type { AgentSearchRequest, AgentSearchResponse } from "./agentSearch";
 
 // What GitHub says about each thread (`thread:<id>`) and pane (`<workspace>/<pane>`).
-const github = vi.hoisted(() => ({ statuses: {} as Record<string, unknown>, quiet: [] as string[] }));
-const opened = vi.hoisted(() => ({ urls: [] as string[] }));
+const github = { statuses: {} as Record<string, unknown>, quiet: [] as string[] };
+const opened = { urls: [] as string[] };
 
-vi.mock("../useSessionGitHub", async (original) => {
-  const actual = await original<typeof import("../useSessionGitHub")>();
-  const name = (target: Pick<GitHubTarget, "key" | "pane">) =>
-    target.key.startsWith("thread:") ? target.key : `${target.key}/${target.pane}`;
-  const reading = (target: Pick<GitHubTarget, "key" | "pane">) => ({
-    status: (github.statuses[name(target)] ?? null) as SessionGitHubStatus | null,
-    pending: false, answered: name(target) in github.statuses, readAt: 5_000,
+let AgentsOverview: typeof import("./AgentsOverview").AgentsOverview;
+let useIdeChatStore: typeof import("@/store/ideChat").useIdeChatStore;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeSidePanelStore: typeof import("@/store/ideSidePanel").useIdeSidePanelStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let usePaneRecapsStore: typeof import("@/store/paneRecaps").usePaneRecapsStore;
+let usePaneReviewsStore: typeof import("@/store/paneReviews").usePaneReviewsStore;
+let resetWorkspacePanesPoll: typeof import("@/store/workspacePanes").resetWorkspacePanesPoll;
+let useWorkspacePanesStore: typeof import("@/store/workspacePanes").useWorkspacePanesStore;
+let useThreadChatStore: typeof import("../threads/threadModel").useThreadChatStore;
+let useI18nStore: typeof import("@/i18n").useI18nStore;
+
+beforeAll(async () => {
+  localStorage.clear();
+  vi.resetModules();
+  vi.doMock("../useSessionGitHub", async (original) => {
+    const actual = await original<typeof import("../useSessionGitHub")>();
+    const name = (target: Pick<GitHubTarget, "key" | "pane">) =>
+      target.key.startsWith("thread:") ? target.key : `${target.key}/${target.pane}`;
+    const reading = (target: Pick<GitHubTarget, "key" | "pane">) => ({
+      status: (github.statuses[name(target)] ?? null) as SessionGitHubStatus | null,
+      pending: false, answered: name(target) in github.statuses, readAt: 5_000,
+    });
+    return {
+      ...actual,
+      peekGitHubReading: reading,
+      useGitHubReadings: (targets: GitHubTarget[]) => {
+        github.quiet = targets.filter((target) => target.quiet).map(name);
+        return new Map(targets.map((target) => [actual.gitHubTargetId(target), reading(target)]));
+      },
+    };
   });
-  return {
-    ...actual,
-    peekGitHubReading: reading,
-    useGitHubReadings: (targets: GitHubTarget[]) => {
-      github.quiet = targets.filter((target) => target.quiet).map(name);
-      return new Map(targets.map((target) => [actual.gitHubTargetId(target), reading(target)]));
-    },
-  };
+
+  // The 3D scene needs a GPU; the board's half of the contract is what it hands over.
+  vi.doMock("./sim/AgentSimulation", () => ({
+    default: ({ agents, selectedId, onOpen, columnNames }: {
+      agents: { id: string; agent: string; agentLabel: string; place: string; activity: string; stateLabel: string }[];
+      selectedId: string | null;
+      onOpen: (id: string) => void;
+      columnNames: Record<string, string>;
+    }) => (
+      <ul data-testid="sim-stub" data-selected={selectedId ?? ""} data-columns={Object.values(columnNames).join("|")}>
+        {agents.map((agent) => (
+          <li key={agent.id} data-figure={agent.id} data-agent={agent.agent} data-place={agent.place}
+            data-activity={agent.activity} onClick={() => onOpen(agent.id)}>
+            {agent.agentLabel}: {agent.stateLabel}
+          </li>
+        ))}
+      </ul>
+    ),
+  }));
+
+  vi.doMock("./browser/ideBrowserLinks", () => ({
+    openLinkInIdeBrowser: async (url: string) => { opened.urls.push(url); return true; },
+  }));
+
+  ({ AgentsOverview } = await import("./AgentsOverview"));
+  ({ useIdeChatStore } = await import("@/store/ideChat"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeSidePanelStore } = await import("@/store/ideSidePanel"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ usePaneRecapsStore } = await import("@/store/paneRecaps"));
+  ({ usePaneReviewsStore } = await import("@/store/paneReviews"));
+  ({ resetWorkspacePanesPoll, useWorkspacePanesStore } = await import("@/store/workspacePanes"));
+  ({ useThreadChatStore } = await import("../threads/threadModel"));
+  ({ useI18nStore } = await import("@/i18n"));
 });
 
-// The 3D scene needs a GPU; the board's half of the contract is what it hands over.
-vi.mock("./sim/AgentSimulation", () => ({
-  default: ({ agents, selectedId, onOpen, columnNames }: {
-    agents: { id: string; agent: string; agentLabel: string; place: string; activity: string; stateLabel: string }[];
-    selectedId: string | null;
-    onOpen: (id: string) => void;
-    columnNames: Record<string, string>;
-  }) => (
-    <ul data-testid="sim-stub" data-selected={selectedId ?? ""} data-columns={Object.values(columnNames).join("|")}>
-      {agents.map((agent) => (
-        <li key={agent.id} data-figure={agent.id} data-agent={agent.agent} data-place={agent.place}
-          data-activity={agent.activity} onClick={() => onOpen(agent.id)}>
-          {agent.agentLabel}: {agent.stateLabel}
-        </li>
-      ))}
-    </ul>
-  ),
-}));
-
-vi.mock("./browser/ideBrowserLinks", () => ({
-  openLinkInIdeBrowser: async (url: string) => { opened.urls.push(url); return true; },
-}));
+afterAll(() => {
+  vi.doUnmock("../useSessionGitHub");
+  vi.doUnmock("./sim/AgentSimulation");
+  vi.doUnmock("./browser/ideBrowserLinks");
+  vi.resetModules();
+});
 
 function pane(name: string, workspaceId: string, overrides: Partial<WorkspacePaneRow> = {}): WorkspacePaneRow {
   return {
@@ -131,6 +156,7 @@ const setThreads = (sessions: AgentChatSession[]) => act(() => useThreadChatStor
 
 beforeEach(() => {
   localStorage.clear();
+  useI18nStore.getState().setUi("en", { push: false });
   github.statuses = {};
   github.quiet = [];
   opened.urls = [];
@@ -569,6 +595,8 @@ describe("AgentsOverview hybrid search", () => {
     }
   }
   beforeEach(() => {
+    SearchWorker.latest = undefined as unknown as SearchWorker;
+    vi.useRealTimers();
     vi.useFakeTimers();
     vi.stubGlobal("Worker", SearchWorker);
     useWorkspacePanesStore.setState({ panes: [
@@ -577,7 +605,7 @@ describe("AgentsOverview hybrid search", () => {
       pane("T1", "w3", { recap: "External login", folder: "/code/blog" }),
     ] });
   });
-  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
   const search = () => {
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "fix expired sign-ins" } });
     act(() => vi.advanceTimersByTime(300));

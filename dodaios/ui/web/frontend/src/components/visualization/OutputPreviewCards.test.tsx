@@ -12,6 +12,7 @@ import type { ArtifactSummary, OutputSummary } from "@/hooks/useOutputs";
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

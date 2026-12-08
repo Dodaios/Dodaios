@@ -15,28 +15,41 @@
  * - the request goes into the lead conversation as the reader's own message;
  *   a change request only drafts, in that conversation's composer.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { readComposerDraft } from "@/components/agentchat/composerDrafts";
-import { useEventStore } from "@/store/events";
-import { NewNodeDialog } from "./NewNodeDialog";
 import type { NodeCard, NodeType } from "./nodeModel";
 
-const chat = vi.hoisted(() => ({
+const chat = {
   requestNewNode: vi.fn(async (_type: string, _text: string, _analytics?: unknown) => undefined),
   askDodaiosToChange: vi.fn(async () => undefined),
-}));
-vi.mock("./askDodaios", () => chat);
-
+};
 // The front page's chat store, reduced to what a draft needs.
-const chatStore = vi.hoisted(() => {
+const chatStore = (() => {
   const state = { activeSessionId: null as string | null, openSession: vi.fn() };
   const hook = Object.assign(() => state, { getState: () => state });
   return { state, hook };
+})();
+
+let readComposerDraft: typeof import("@/components/agentchat/composerDrafts").readComposerDraft;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let NewNodeDialog: typeof import("./NewNodeDialog").NewNodeDialog;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("./askDodaios", () => chat);
+  vi.doMock("@/store/agentChat", () => ({ useAgentChatStore: chatStore.hook }));
+  ({ readComposerDraft } = await import("@/components/agentchat/composerDrafts"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ NewNodeDialog } = await import("./NewNodeDialog"));
 });
-vi.mock("@/store/agentChat", () => ({ useAgentChatStore: chatStore.hook }));
+
+afterAll(() => {
+  vi.doUnmock("./askDodaios");
+  vi.doUnmock("@/store/agentChat");
+  vi.resetModules();
+});
 
 const CREATED: NodeCard = {
   key: "2026-11-13__node__abc::index.html",

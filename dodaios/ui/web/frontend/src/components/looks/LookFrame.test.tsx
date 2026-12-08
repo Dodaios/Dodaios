@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LookFrame, READY_TIMEOUT_MS } from "@/components/looks/LookFrame";
 import { setUiLanguage } from "@/i18n";
@@ -54,6 +54,7 @@ describe("LookFrame", () => {
     });
   });
   afterEach(() => {
+    cleanup();
     vi.useRealTimers();
     setUiLanguage("en");
   });

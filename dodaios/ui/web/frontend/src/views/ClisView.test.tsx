@@ -7,17 +7,26 @@
  * command badge, and the subtitle carries only the description (no
  * "display_name · description" prefix, which would duplicate the title).
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-import { ClisView } from "@/views/ClisView";
+let ClisView: typeof import("@/views/ClisView").ClisView;
 
-// ViewHeader pulls in ChatsView, which subscribes to a WS client; null keeps
-// that effect a deterministic no-op in jsdom (same pattern as ProfileView.test).
-vi.mock("@/hooks/useWebSocket", () => ({
-  getWSClient: () => null,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  // ViewHeader pulls in ChatsView, which subscribes to a WS client; null keeps
+  // that effect a deterministic no-op in jsdom (same pattern as ProfileView.test).
+  vi.doMock("@/hooks/useWebSocket", () => ({
+    getWSClient: () => null,
+  }));
+  ({ ClisView } = await import("@/views/ClisView"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.resetModules();
+});
 
 function renderWithClient(node: React.ReactNode) {
   const client = new QueryClient({
@@ -65,13 +74,13 @@ function installFetchMock() {
     }
     throw new Error(`unexpected fetch ${url}`);
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

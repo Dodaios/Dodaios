@@ -1,30 +1,40 @@
 import { cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CuratedModel } from "@/lib/agentChatApi";
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
 
-vi.mock("@/i18n", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/i18n")>()),
-  useT: () => (key: string) => key,
-}));
+let useAgentRailPreferences: typeof import("@/components/agentchat/agentRailPreferences").useAgentRailPreferences;
+let modelAccessFamily: typeof import("@/lib/modelAccess").modelAccessFamily;
+let AgentModelPicker: typeof import("./ThreadPickers").AgentModelPicker;
 
-vi.resetModules();
-const { useAgentRailPreferences } = await import("@/components/agentchat/agentRailPreferences");
-const { modelAccessFamily } = await import("@/lib/modelAccess");
-const { AgentModelPicker } = await import("./ThreadPickers");
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/i18n")>()),
+    useT: () => (key: string) => key,
+  }));
+  ({ useAgentRailPreferences } = await import("@/components/agentchat/agentRailPreferences"));
+  ({ modelAccessFamily } = await import("@/lib/modelAccess"));
+  ({ AgentModelPicker } = await import("./ThreadPickers"));
+});
 
-const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+const originalScrollIntoViewDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
 
 beforeEach(() => {
   window.localStorage.clear();
-  HTMLElement.prototype.scrollIntoView = vi.fn();
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    writable: true,
+    value: vi.fn(),
+  });
 });
 
 afterEach(() => {
   cleanup();
   useAgentRailPreferences.setState({ favoritesOnly: false, favorites: [], hidden: [] });
   window.localStorage.clear();
-  HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+  if (originalScrollIntoViewDesc) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", originalScrollIntoViewDesc);
+  else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   vi.restoreAllMocks();
 });
 afterAll(() => {

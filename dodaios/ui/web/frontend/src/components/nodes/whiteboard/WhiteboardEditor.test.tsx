@@ -15,13 +15,13 @@
  * - what the person draws next is clean (no sketchy lines, the normal font),
  * - a key pressed in the canvas never reaches the app's window shortcuts.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 
 import type { BoardElement, SceneRead } from "./boardApi";
 
-const pkg = vi.hoisted(() => {
+const pkg = (() => {
   const state = {
     props: null as null | Record<string, unknown>,
     elements: [] as Array<Record<string, unknown>>,
@@ -39,13 +39,20 @@ const pkg = vi.hoisted(() => {
     return [...byId.values()];
   });
   return { state, restoreElements, reconcileElements };
-});
+})();
 
-const external = vi.hoisted(() => ({ openExternalUrl: vi.fn(async (_url: string) => undefined) }));
-vi.mock("@/lib/openExternal", () => external);
-vi.mock("@excalidraw/excalidraw/index.css", () => ({}));
-vi.mock("./whiteboard.css", () => ({}));
-vi.mock("@excalidraw/excalidraw", async () => {
+const external = { openExternalUrl: vi.fn(async (_url: string) => undefined) };
+
+let WhiteboardEditor: typeof import("./WhiteboardEditor").default;
+let settleBoard: typeof import("./WhiteboardEditor").settleBoard;
+let SAVE_DEBOUNCE_MS: typeof import("./boardSync").SAVE_DEBOUNCE_MS;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/openExternal", () => external);
+  vi.doMock("@excalidraw/excalidraw/index.css", () => ({}));
+  vi.doMock("./whiteboard.css", () => ({}));
+  vi.doMock("@excalidraw/excalidraw", async () => {
   const React = await import("react");
   const named = (name: string) => {
     const component = ({ children }: { children?: ReactNode }) =>
@@ -132,10 +139,18 @@ vi.mock("@excalidraw/excalidraw", async () => {
     loadFromBlob: vi.fn(),
     viewportCoordsToSceneCoords: ({ clientX, clientY }: { clientX: number; clientY: number }) => ({ x: clientX, y: clientY }),
   };
+  });
+  ({ default: WhiteboardEditor, settleBoard } = await import("./WhiteboardEditor"));
+  ({ SAVE_DEBOUNCE_MS } = await import("./boardSync"));
 });
 
-import WhiteboardEditor, { settleBoard } from "./WhiteboardEditor";
-import { SAVE_DEBOUNCE_MS } from "./boardSync";
+afterAll(() => {
+  vi.doUnmock("@/lib/openExternal");
+  vi.doUnmock("@excalidraw/excalidraw/index.css");
+  vi.doUnmock("./whiteboard.css");
+  vi.doUnmock("@excalidraw/excalidraw");
+  vi.resetModules();
+});
 
 function el(id: string, version = 1, over: Partial<BoardElement> = {}): BoardElement {
   return { id, type: "rectangle", version, versionNonce: version, isDeleted: false, ...over };
@@ -318,11 +333,16 @@ describe("WhiteboardEditor", () => {
     await screen.findByText("Saved");
 
     change([{ ...el("a", 3) }]);
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
-    act(() => {
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    try {
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    } finally {
+      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility);
+      else Reflect.deleteProperty(document, "visibilityState");
+    }
     await waitFor(() => expect(puts(fetchMock)).toHaveLength(2));
   });
 
@@ -419,25 +439,34 @@ describe("WhiteboardEditor", () => {
 describe("opening a board", () => {
   it("measures the texts again once their fonts are in, then fits the whole board in view", async () => {
     const load = vi.fn(async () => []);
-    vi.stubGlobal("document", Object.assign(document, { fonts: { load } }));
-    const elements: Array<Record<string, unknown>> = [
-      { id: "box", type: "rectangle", version: 3, versionNonce: 7, isDeleted: false },
-      { id: "label", type: "text", text: "Customer signs up", fontFamily: 5, version: 2, versionNonce: 9, isDeleted: false },
-    ];
-    const editor = {
-      getSceneElements: vi.fn(() => elements),
-      getSceneElementsIncludingDeleted: vi.fn(() => elements),
-      updateScene: vi.fn(),
-      scrollToContent: vi.fn(),
-    };
-    await settleBoard(editor as never, () => true);
-    expect(load).toHaveBeenCalledWith('20px "Excalifont"', "Customer signs up");
-    expect(editor.updateScene).toHaveBeenCalledWith(expect.objectContaining({ captureUpdate: "NEVER" }));
-    expect(editor.scrollToContent).toHaveBeenCalledWith(
-      undefined,
-      expect.objectContaining({ fitToViewport: true, animate: false, maxZoom: 1 }),
-    );
-    vi.unstubAllGlobals();
+    const originalFonts = Object.getOwnPropertyDescriptor(document, "fonts");
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      writable: true,
+      value: { load },
+    });
+    try {
+      const elements: Array<Record<string, unknown>> = [
+        { id: "box", type: "rectangle", version: 3, versionNonce: 7, isDeleted: false },
+        { id: "label", type: "text", text: "Customer signs up", fontFamily: 5, version: 2, versionNonce: 9, isDeleted: false },
+      ];
+      const editor = {
+        getSceneElements: vi.fn(() => elements),
+        getSceneElementsIncludingDeleted: vi.fn(() => elements),
+        updateScene: vi.fn(),
+        scrollToContent: vi.fn(),
+      };
+      await settleBoard(editor as never, () => true);
+      expect(load).toHaveBeenCalledWith('20px "Excalifont"', "Customer signs up");
+      expect(editor.updateScene).toHaveBeenCalledWith(expect.objectContaining({ captureUpdate: "NEVER" }));
+      expect(editor.scrollToContent).toHaveBeenCalledWith(
+        undefined,
+        expect.objectContaining({ fitToViewport: true, animate: false, maxZoom: 1 }),
+      );
+    } finally {
+      if (originalFonts) Object.defineProperty(document, "fonts", originalFonts);
+      else Reflect.deleteProperty(document, "fonts");
+    }
   });
 
   it("leaves a board alone that was closed while its fonts loaded", async () => {

@@ -1,26 +1,46 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LiveSubscriptionAccount } from "./LiveSubscriptionAccount";
-import { cancelLoginFlow, getLoginFlow, startLoginFlow, type AccountPlatformGroup, type LoginFlowState } from "@/lib/agentAccountsApi";
-import { recheckAgent } from "@/lib/agenticIdeApi";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import type { AccountPlatformGroup, LoginFlowState } from "@/lib/agentAccountsApi";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/lib/agentAccountsApi", () => ({
-  cancelLoginFlow: vi.fn(), getLoginFlow: vi.fn(), startLoginFlow: vi.fn(), submitLoginFlowCode: vi.fn(),
-}));
-vi.mock("@/lib/agenticIdeApi", () => ({ recheckAgent: vi.fn() }));
-const helperFetch = vi.hoisted(() => vi.fn());
-const restartApp = vi.hoisted(() => vi.fn());
-vi.mock("@/hooks/useRestartApp", () => ({ useRestartApp: () => ({
-  restart: restartApp, restarting: false, buttonLabel: "Restart application",
-}) }));
-vi.mock("@/lib/connectBudget", () => ({
-  spreadDelay: () => 5,
-  requestConnect: (callback: () => void, delay: number) => {
-    const timer = setTimeout(callback, delay);
-    return () => clearTimeout(timer);
-  },
-}));
+const helperFetch = vi.fn();
+const restartApp = vi.fn();
+
+let LiveSubscriptionAccount: typeof import("./LiveSubscriptionAccount").LiveSubscriptionAccount;
+let cancelLoginFlow: typeof import("@/lib/agentAccountsApi").cancelLoginFlow;
+let getLoginFlow: typeof import("@/lib/agentAccountsApi").getLoginFlow;
+let startLoginFlow: typeof import("@/lib/agentAccountsApi").startLoginFlow;
+let recheckAgent: typeof import("@/lib/agenticIdeApi").recheckAgent;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  vi.doMock("@/lib/agentAccountsApi", () => ({
+    cancelLoginFlow: vi.fn(), getLoginFlow: vi.fn(), startLoginFlow: vi.fn(), submitLoginFlowCode: vi.fn(),
+  }));
+  vi.doMock("@/lib/agenticIdeApi", () => ({ recheckAgent: vi.fn() }));
+  vi.doMock("@/hooks/useRestartApp", () => ({ useRestartApp: () => ({
+    restart: restartApp, restarting: false, buttonLabel: "Restart application",
+  }) }));
+  vi.doMock("@/lib/connectBudget", () => ({
+    spreadDelay: () => 5,
+    requestConnect: (callback: () => void, delay: number) => {
+      const timer = setTimeout(callback, delay);
+      return () => clearTimeout(timer);
+    },
+  }));
+  ({ LiveSubscriptionAccount } = await import("./LiveSubscriptionAccount"));
+  ({ cancelLoginFlow, getLoginFlow, startLoginFlow } = await import("@/lib/agentAccountsApi"));
+  ({ recheckAgent } = await import("@/lib/agenticIdeApi"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/lib/agentAccountsApi");
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.doUnmock("@/hooks/useRestartApp");
+  vi.doUnmock("@/lib/connectBudget");
+  vi.resetModules();
+});
 
 const group: AccountPlatformGroup = {
   platform: "codex", active_account: "codex:default", accounts: [{

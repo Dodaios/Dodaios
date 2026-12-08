@@ -3,9 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatEvent, AgentChatProvider, AgentChatSession } from "@/lib/agentChatApi";
 import { providerKind } from "@/components/agentchat/AgentComposer";
 import { EMPTY_TIMELINE, type Timeline, type UserItem } from "@/components/agentchat/reduce";
-import { FRAME_IDLE_MS, TURN_START_GRACE_MS, createAgentChatStore, draftKey, joinProviderOptions, runningForTimeline } from "@/store/agentChat";
+import { FRAME_IDLE_MS, TURN_START_GRACE_MS, createAgentChatStore as rawCreateAgentChatStore, draftKey, joinProviderOptions, runningForTimeline } from "@/store/agentChat";
 import { invalidateAgentChatSessions } from "@/lib/agentChatApi";
 import { captureComposerDraftTarget, readComposerDraft, writeComposerDraft } from "@/components/agentchat/composerDrafts";
+
+// Disconnect every test store so peer visibility/focus listeners never leak across files.
+const createdStores: Array<ReturnType<typeof rawCreateAgentChatStore>> = [];
+const createAgentChatStore: typeof rawCreateAgentChatStore = (...args) => {
+  const store = rawCreateAgentChatStore(...args);
+  createdStores.push(store);
+  return store;
+};
+
+afterEach(() => {
+  for (const store of createdStores.splice(0)) store.getState().disconnect();
+});
 
 /**
  * The store knows its surface: the front page's store speaks for the typed

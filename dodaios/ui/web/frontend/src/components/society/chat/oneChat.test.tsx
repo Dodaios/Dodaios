@@ -1,9 +1,24 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { EMPTY_TIMELINE, reduceEvents } from "@/components/agentchat/reduce";
 import type { AgentChatEvent } from "@/lib/agentChatApi";
-import { DelegationActivity, assignmentOf } from "./ChatActivity";
+
+let EMPTY_TIMELINE: typeof import("@/components/agentchat/reduce").EMPTY_TIMELINE;
+let reduceEvents: typeof import("@/components/agentchat/reduce").reduceEvents;
+let DelegationActivity: typeof import("./ChatActivity").DelegationActivity;
+let assignmentOf: typeof import("./ChatActivity").assignmentOf;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, fill: (text: string) => text }));
+  ({ EMPTY_TIMELINE, reduceEvents } = await import("@/components/agentchat/reduce"));
+  ({ DelegationActivity, assignmentOf } = await import("./ChatActivity"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 let seq = 0;
 function notice(payload: Record<string, unknown>): AgentChatEvent {
@@ -11,7 +26,6 @@ function notice(payload: Record<string, unknown>): AgentChatEvent {
   return { seq, ts_ms: 1_000 + seq, kind: "notice", payload };
 }
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, fill: (text: string) => text }));
 afterEach(cleanup);
 
 const FRAMED = [

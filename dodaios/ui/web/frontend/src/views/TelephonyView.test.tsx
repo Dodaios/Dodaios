@@ -63,8 +63,7 @@ function installFetchMock(routes: Record<string, () => RouteResult>) {
     }
     throw new Error(`unexpected fetch ${url}`);
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   // jsdom has no clipboard by default; stub so copy buttons never throw.
   Object.assign(navigator, {
     clipboard: { writeText: vi.fn(async () => undefined) },
@@ -143,6 +142,7 @@ function okRoutes(): Record<string, () => RouteResult> {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

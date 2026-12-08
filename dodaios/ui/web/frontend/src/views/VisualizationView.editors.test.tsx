@@ -9,24 +9,23 @@
  * - a node started blank opens straight in its editor;
  * - Comment still works on the page.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { nodesResponse, typedNodeCard } from "@/components/nodes/testCards";
 import type { NodeCard } from "@/components/nodes/nodeModel";
 import type { NodeState } from "@/components/nodes/useNodes";
 import type { NodeEditorProps } from "@/components/nodes/editors/types";
-import { useRevisionSource } from "@/components/nodes/editors/editorContext";
 import type { OutputSummary } from "@/hooks/useOutputs";
-import { VisualizationView } from "@/views/VisualizationView";
 
-vi.mock("@/hooks/useWebSocket", () => ({ getWSClient: () => null }));
-vi.mock("@/components/nodes/askDodaios", () => ({
-  requestNewNode: vi.fn(async () => undefined),
-  askDodaiosToChange: vi.fn(async () => undefined),
-}));
+let nodesResponse: typeof import("@/components/nodes/testCards").nodesResponse;
+let typedNodeCard: typeof import("@/components/nodes/testCards").typedNodeCard;
+let useRevisionSource: typeof import("@/components/nodes/editors/editorContext").useRevisionSource;
+let VisualizationView: typeof import("@/views/VisualizationView").VisualizationView;
+let DOC: NodeCard;
+let DOC_RUN: OutputSummary;
+let FILES: Record<string, Array<{ path: string; size: number; mtime: number; is_text: boolean; preview: null }>>;
 
 /* Every type's editor: a stand-in that shows what the stage hands it and
  * the revisions it hears. */
@@ -49,16 +48,34 @@ function StubEditor({ node, initial, onDone }: NodeEditorProps) {
     </div>
   );
 }
-vi.mock("@/components/nodes/editors/registry", () => {
-  const load = async () => ({ default: StubEditor });
-  return {
-    NODE_EDITORS: { docs: load, slides: load, sheets: load, design: load, data: load, motion: load },
-  };
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useWebSocket", () => ({ getWSClient: () => null }));
+  vi.doMock("@/components/nodes/askDodaios", () => ({
+    requestNewNode: vi.fn(async () => undefined),
+    askDodaiosToChange: vi.fn(async () => undefined),
+  }));
+  vi.doMock("@/components/nodes/editors/registry", () => {
+    const load = async () => ({ default: StubEditor });
+    return {
+      NODE_EDITORS: { docs: load, slides: load, sheets: load, design: load, data: load, motion: load },
+    };
+  });
+  ({ nodesResponse, typedNodeCard } = await import("@/components/nodes/testCards"));
+  ({ useRevisionSource } = await import("@/components/nodes/editors/editorContext"));
+  ({ VisualizationView } = await import("@/views/VisualizationView"));
+  DOC = typedNodeCard("d1", { type: "docs", title: "Brief", updated_at: 1_700_000_000 });
+  DOC_RUN = { slug: DOC.slug, utterance: "Brief", status: "success" };
+  FILES = { [DOC.slug]: [{ path: "index.html", size: 10, mtime: 1, is_text: true, preview: null }] };
 });
 
-const DOC = typedNodeCard("d1", { type: "docs", title: "Brief", updated_at: 1_700_000_000 });
-const DOC_RUN: OutputSummary = { slug: DOC.slug, utterance: "Brief", status: "success" };
-const FILES = { [DOC.slug]: [{ path: "index.html", size: 10, mtime: 1, is_text: true, preview: null }] };
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.doUnmock("@/components/nodes/askDodaios");
+  vi.doUnmock("@/components/nodes/editors/registry");
+  vi.resetModules();
+});
 
 function state(id: string, slug: string, over: Partial<NodeState> = {}): NodeState {
   return {

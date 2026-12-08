@@ -1,14 +1,28 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_DRAWER_HEIGHT, MAX_FOLDER_SHELLS, useThreadTerminalsStore } from "@/store/threadTerminals";
-import { ThreadTerminalDrawer } from "./ThreadTerminalDrawer";
-import { ThreadTerminalToggle } from "./ThreadTerminalToggle";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/components/workspace/WorkspaceTerminal", () => ({
-  WorkspaceTerminal: ({ paneKey, folder, active, title }: { paneKey: string; folder: string; active: boolean; title: string }) => (
-    <div data-testid={`shell-${paneKey}`} data-folder={folder} data-active={String(active)}>{title}</div>
-  ),
-}));
+let DEFAULT_DRAWER_HEIGHT: typeof import("@/store/threadTerminals").DEFAULT_DRAWER_HEIGHT;
+let MAX_FOLDER_SHELLS: typeof import("@/store/threadTerminals").MAX_FOLDER_SHELLS;
+let useThreadTerminalsStore: typeof import("@/store/threadTerminals").useThreadTerminalsStore;
+let ThreadTerminalDrawer: typeof import("./ThreadTerminalDrawer").ThreadTerminalDrawer;
+let ThreadTerminalToggle: typeof import("./ThreadTerminalToggle").ThreadTerminalToggle;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/components/workspace/WorkspaceTerminal", () => ({
+    WorkspaceTerminal: ({ paneKey, folder, active, title }: { paneKey: string; folder: string; active: boolean; title: string }) => (
+      <div data-testid={`shell-${paneKey}`} data-folder={folder} data-active={String(active)}>{title}</div>
+    ),
+  }));
+  ({ DEFAULT_DRAWER_HEIGHT, MAX_FOLDER_SHELLS, useThreadTerminalsStore } = await import("@/store/threadTerminals"));
+  ({ ThreadTerminalDrawer } = await import("./ThreadTerminalDrawer"));
+  ({ ThreadTerminalToggle } = await import("./ThreadTerminalToggle"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/components/workspace/WorkspaceTerminal");
+  vi.resetModules();
+});
 
 function Harness({ onScreen = true }: { onScreen?: boolean }) {
   return (

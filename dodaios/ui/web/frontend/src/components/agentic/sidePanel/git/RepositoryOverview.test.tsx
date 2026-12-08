@@ -1,13 +1,27 @@
 import { StrictMode } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RepositoryOverview, resetGitOverviewCache } from "./RepositoryOverview";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BranchRow, Checkout, CiStatus, PullRequest, RepoOverview } from "./gitOverviewApi";
-import { openExternalUrl } from "@/lib/openExternal";
-import { useEventStore } from "@/store/events";
-import { useIdeChatStore } from "@/store/ideChat";
 
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn(async () => true) }));
+let RepositoryOverview: typeof import("./RepositoryOverview").RepositoryOverview;
+let resetGitOverviewCache: typeof import("./RepositoryOverview").resetGitOverviewCache;
+let openExternalUrl: typeof import("@/lib/openExternal").openExternalUrl;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useIdeChatStore: typeof import("@/store/ideChat").useIdeChatStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn(async () => true) }));
+  ({ RepositoryOverview, resetGitOverviewCache } = await import("./RepositoryOverview"));
+  ({ openExternalUrl } = await import("@/lib/openExternal"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useIdeChatStore } = await import("@/store/ideChat"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 const noCi: CiStatus = { state: "none", url: "", total: 0, passed: 0, failed: 0, running: 0, pending: 0, commit: "", names: [] };
 

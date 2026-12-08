@@ -66,16 +66,12 @@ function handlers() {
 }
 
 describe("openPaneSocket", () => {
-  const originalWs = globalThis.WebSocket;
-  const originalFetch = globalThis.fetch;
+  let prevHidden: PropertyDescriptor | undefined;
 
   beforeEach(() => {
-    (globalThis as unknown as { WebSocket: unknown }).WebSocket = MockWebSocket;
-    (globalThis as unknown as { window: unknown }).window = globalThis;
-    (window as unknown as { location: unknown }).location = {
-      protocol: "http:",
-      host: "localhost:5173",
-    };
+    prevHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    vi.stubGlobal("location", new URL("http://localhost:5173/"));
     MockWebSocket.last = null;
     MockWebSocket.opened = [];
     vi.useFakeTimers();
@@ -90,9 +86,11 @@ describe("openPaneSocket", () => {
   });
 
   afterEach(() => {
+    if (prevHidden) Object.defineProperty(document, "hidden", prevHidden);
+    else Reflect.deleteProperty(document, "hidden");
     vi.useRealTimers();
-    (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWs;
-    (globalThis as unknown as { fetch: unknown }).fetch = originalFetch;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("addresses the pane by size and by the workspace holding it", () => {
@@ -124,7 +122,7 @@ describe("openPaneSocket", () => {
       ok: true,
       json: () => Promise.resolve({ ticket: "one-time-abc", expires_in: 60 }),
     });
-    (globalThis as unknown as { fetch: unknown }).fetch = fetchMock;
+    vi.stubGlobal("fetch", fetchMock);
     const cb = handlers();
     const socket = openPaneSocket({ name: "Mika", cols: 80, rows: 24 }, cb);
     const first = MockWebSocket.last;
@@ -426,15 +424,9 @@ describe("openPaneSocket", () => {
  * had no way to check.
  */
 describe("openPaneSocket delivery receipts", () => {
-  const originalWs = globalThis.WebSocket;
-
   beforeEach(() => {
-    (globalThis as unknown as { WebSocket: unknown }).WebSocket = MockWebSocket;
-    (globalThis as unknown as { window: unknown }).window = globalThis;
-    (window as unknown as { location: unknown }).location = {
-      protocol: "http:",
-      host: "localhost:5173",
-    };
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    vi.stubGlobal("location", new URL("http://localhost:5173/"));
     MockWebSocket.last = null;
     MockWebSocket.opened = [];
     vi.useFakeTimers();
@@ -450,7 +442,8 @@ describe("openPaneSocket delivery receipts", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWs;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("reports a prompt the moment the server says it landed", () => {
@@ -599,15 +592,9 @@ describe("openPaneSocket delivery receipts", () => {
 });
 
 describe("openPaneSocket geometry reconciliation", () => {
-  const originalWs = globalThis.WebSocket;
-
   beforeEach(() => {
-    (globalThis as unknown as { WebSocket: unknown }).WebSocket = MockWebSocket;
-    (globalThis as unknown as { window: unknown }).window = globalThis;
-    (window as unknown as { location: unknown }).location = {
-      protocol: "http:",
-      host: "localhost:5173",
-    };
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    vi.stubGlobal("location", new URL("http://localhost:5173/"));
     MockWebSocket.last = null;
     MockWebSocket.opened = [];
     vi.useFakeTimers();
@@ -623,7 +610,8 @@ describe("openPaneSocket geometry reconciliation", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    (globalThis as unknown as { WebSocket: unknown }).WebSocket = originalWs;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("passes on the size the agent really got when a resize was refused", () => {

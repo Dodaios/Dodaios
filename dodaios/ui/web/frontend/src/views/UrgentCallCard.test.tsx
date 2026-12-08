@@ -1,9 +1,19 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { UrgentCallCard } from "./UrgentCallCard";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { UrgentCallSettings } from "@/lib/remindersApi";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+let UrgentCallCard: typeof import("./UrgentCallCard").UrgentCallCard;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  ({ UrgentCallCard } = await import("./UrgentCallCard"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 afterEach(cleanup);
 
 const OFF: UrgentCallSettings = {

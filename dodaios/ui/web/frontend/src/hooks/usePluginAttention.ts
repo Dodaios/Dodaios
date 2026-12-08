@@ -31,6 +31,7 @@ let generation = 0;
 const listeners = new Set<() => void>();
 
 async function check(run: number): Promise<void> {
+  if (run !== generation) return;
   try {
     const res = await fetch("/api/marketplace/plugins", { cache: "no-store" });
     if (!res.ok) return;

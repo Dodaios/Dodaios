@@ -10,14 +10,25 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn() }));
-vi.mock("@/lib/clipboard", () => ({ robustCopy: vi.fn(async () => true) }));
-
-import { PublishStudio } from "@/components/marketplace/PublishStudio";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PublishIdentityWire } from "@/components/marketplace/PublishIdentity";
-import { setUiLanguage } from "@/i18n";
+
+let PublishStudio: typeof import("@/components/marketplace/PublishStudio").PublishStudio;
+let setUiLanguage: typeof import("@/i18n").setUiLanguage;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn() }));
+  vi.doMock("@/lib/clipboard", () => ({ robustCopy: vi.fn(async () => true) }));
+  ({ PublishStudio } = await import("@/components/marketplace/PublishStudio"));
+  ({ setUiLanguage } = await import("@/i18n"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/openExternal");
+  vi.doUnmock("@/lib/clipboard");
+  vi.resetModules();
+});
 
 const SIGNED_IN: PublishIdentityWire = {
   enabled: true,

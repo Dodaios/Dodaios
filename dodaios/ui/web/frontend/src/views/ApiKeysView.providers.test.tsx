@@ -4,30 +4,43 @@
  * with one entry per company — any number on at once, each reached by its
  * subscription or its key — beside the selected company's settings.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
-vi.mock("@/hooks/useVoiceMode", () => ({
-  useVoiceMode: () => ({
-    realtimeAvailable: true,
-    statusKnown: true,
-    isLoading: false,
-    sessionActive: false,
-  }),
-}));
+let _resetProvidersCacheForTests: typeof import("@/hooks/useProviders")._resetProvidersCacheForTests;
+let ApiKeysView: typeof import("@/views/ApiKeysView").ApiKeysView;
 
-// The sections below the providers own their data sources and have their own
-// tests; here they only need to stay out of the way.
-vi.mock("@/components/AgentAccountsPanel", () => ({ AgentAccountsPanel: () => null }));
-// GPT-Live's own form has its own tests; here it only has to place the key row.
-vi.mock("@/components/providers/LiveProfile", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/components/providers/LiveProfile")>()),
-  LiveProfile: ({ keyField }: { keyField?: React.ReactNode }) => <div data-testid="live-profile">{keyField}</div>,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useVoiceMode", () => ({
+    useVoiceMode: () => ({
+      realtimeAvailable: true,
+      statusKnown: true,
+      isLoading: false,
+      sessionActive: false,
+    }),
+  }));
 
-import { _resetProvidersCacheForTests } from "@/hooks/useProviders";
-import { ApiKeysView } from "@/views/ApiKeysView";
+  // The sections below the providers own their data sources and have their own
+  // tests; here they only need to stay out of the way.
+  vi.doMock("@/components/AgentAccountsPanel", () => ({ AgentAccountsPanel: () => null }));
+  // GPT-Live's own form has its own tests; here it only has to place the key row.
+  vi.doMock("@/components/providers/LiveProfile", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/components/providers/LiveProfile")>()),
+    LiveProfile: ({ keyField }: { keyField?: React.ReactNode }) => <div data-testid="live-profile">{keyField}</div>,
+  }));
+
+  ({ _resetProvidersCacheForTests } = await import("@/hooks/useProviders"));
+  ({ ApiKeysView } = await import("@/views/ApiKeysView"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useVoiceMode");
+  vi.doUnmock("@/components/AgentAccountsPanel");
+  vi.doUnmock("@/components/providers/LiveProfile");
+  vi.resetModules();
+});
 
 const PROVIDERS = [
   { id: "claude-api", label: "Claude (API-Key)", tier: "brain", auth_mode: "api_key", secret_keys: ["anthropic_api_key"], secrets_set: {}, configured: false, active: false, billing: "api" },

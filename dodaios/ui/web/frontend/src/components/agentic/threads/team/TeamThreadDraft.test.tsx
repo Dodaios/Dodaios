@@ -1,37 +1,41 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 
-vi.mock("@/i18n", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/i18n")>()),
-  useT: () => (key: string) => key,
-  fill: (template: string, vars: Record<string, unknown>) => `${template} ${JSON.stringify(vars)}`,
-}));
+let TeamThreadDraft: typeof import("./TeamThreadDraft").TeamThreadDraft;
 
-// Plain stand-ins for the pickers, so a test can pick an option by its words.
-vi.mock("@/components/ui/select", () => ({
-  BrandedSelect: ({ options, onValueChange, testId, value, disabled }: {
-    options: { value: string; label: string }[]; onValueChange: (value: string) => void; testId: string; value: string; disabled?: boolean;
-  }) => <div data-testid={testId} data-value={value} data-disabled={disabled ? "true" : "false"}>
-    {options.map((option) => <button key={option.value} type="button" onClick={() => onValueChange(option.value)}>{option.label}</button>)}
-  </div>,
-}));
-vi.mock("@/components/ui/combobox", () => ({
-  Combobox: ({ groups, onChange, testId, value, fallbackLabel }: {
-    groups: { id: string; label?: string; options: { value: string; label: string; hint?: string }[] }[];
-    onChange: (value: string) => void; testId: string; value: string; fallbackLabel?: string;
-  }) => <div data-testid={testId} data-value={value} data-label={fallbackLabel}>
-    {groups.map((group) => <div key={group.id} data-testid={`${testId}-group-${group.id}`}>
-      {group.options.map((option) => <button key={option.value} type="button" onClick={() => onChange(option.value)}>
-        {option.label}{option.hint ? ` (${option.hint})` : ""}
-      </button>)}
-    </div>)}
-  </div>,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/i18n")>()),
+    useT: () => (key: string) => key,
+    fill: (template: string, vars: Record<string, unknown>) => `${template} ${JSON.stringify(vars)}`,
+  }));
 
-vi.resetModules();
-const { TeamThreadDraft } = await import("./TeamThreadDraft");
+  // Plain stand-ins for the pickers, so a test can pick an option by its words.
+  vi.doMock("@/components/ui/select", () => ({
+    BrandedSelect: ({ options, onValueChange, testId, value, disabled }: {
+      options: { value: string; label: string }[]; onValueChange: (value: string) => void; testId: string; value: string; disabled?: boolean;
+    }) => <div data-testid={testId} data-value={value} data-disabled={disabled ? "true" : "false"}>
+      {options.map((option) => <button key={option.value} type="button" onClick={() => onValueChange(option.value)}>{option.label}</button>)}
+    </div>,
+  }));
+  vi.doMock("@/components/ui/combobox", () => ({
+    Combobox: ({ groups, onChange, testId, value, fallbackLabel }: {
+      groups: { id: string; label?: string; options: { value: string; label: string; hint?: string }[] }[];
+      onChange: (value: string) => void; testId: string; value: string; fallbackLabel?: string;
+    }) => <div data-testid={testId} data-value={value} data-label={fallbackLabel}>
+      {groups.map((group) => <div key={group.id} data-testid={`${testId}-group-${group.id}`}>
+        {group.options.map((option) => <button key={option.value} type="button" onClick={() => onChange(option.value)}>
+          {option.label}{option.hint ? ` (${option.hint})` : ""}
+        </button>)}
+      </div>)}
+    </div>,
+  }));
+
+  ({ TeamThreadDraft } = await import("./TeamThreadDraft"));
+});
 
 afterAll(() => {
   vi.doUnmock("@/i18n");

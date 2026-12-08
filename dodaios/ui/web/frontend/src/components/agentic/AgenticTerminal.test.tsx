@@ -1,7 +1,7 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const terminalHarness = vi.hoisted(() => ({
+const terminalHarness = {
   open: vi.fn(),
   host: { current: null as HTMLElement | null },
   observe: vi.fn(),
@@ -62,174 +62,204 @@ const terminalHarness = vi.hoisted(() => ({
    * list makes the newest instance reachable from a test.
    */
   instances: [] as { options: Record<string, unknown> }[],
-}));
+};
 
-vi.mock("@xterm/xterm", () => ({
-  Terminal: class {
-    get cols() {
-      return terminalHarness.gridCols ?? terminalHarness.size.cols;
-    }
-    get rows() {
-      return terminalHarness.size.rows;
-    }
-    get modes() {
-      return terminalHarness.modes;
-    }
-    get buffer() {
-      return {
-        active: { type: terminalHarness.bufferType, ...terminalHarness.viewport, cursorX: 0, cursorY: 0, getLine: () => undefined },
-      };
-    }
-    scrollLines(amount: number) {
-      terminalHarness.scrollLines(amount);
-    }
-    options: Record<string, unknown>;
-    unicode = { activeVersion: "" };
+let AgenticTerminal: typeof import("./AgenticTerminal").AgenticTerminal;
+let CURTAIN_MAX_MS: typeof import("./AgenticTerminal").CURTAIN_MAX_MS;
+let DRAG_REFIT_MS: typeof import("./AgenticTerminal").DRAG_REFIT_MS;
+let NARROW_SETTLE_MS: typeof import("./AgenticTerminal").NARROW_SETTLE_MS;
+let REBUILD_QUIET_MS: typeof import("./AgenticTerminal").REBUILD_QUIET_MS;
+let REBUILD_SETTLE_MAX_MS: typeof import("./AgenticTerminal").REBUILD_SETTLE_MAX_MS;
+let REPAINT_WAIT_MAX_MS: typeof import("./AgenticTerminal").REPAINT_WAIT_MAX_MS;
+let RESIZE_PARSE_WAIT_MS: typeof import("./AgenticTerminal").RESIZE_PARSE_WAIT_MS;
+let RETURN_REPAINT_NUDGE_MS: typeof import("./AgenticTerminal").RETURN_REPAINT_NUDGE_MS;
+let UNMEASURED_SIZE: typeof import("./AgenticTerminal").UNMEASURED_SIZE;
+let FONT_WAIT_MS: typeof import("@/lib/terminalFont").FONT_WAIT_MS;
+let PANE_CHROME: typeof import("./terminalThemes").PANE_CHROME;
+let PAST_REBUILD: number;
 
-    constructor(options: Record<string, unknown> = {}) {
-      this.options = { ...options };
-      terminalHarness.instances.push(this);
-    }
-
-    // The pane silences xterm's own answers to the agent's protocol queries
-    // (see ./terminalQueries). The double only has to accept the handlers.
-    parser = {
-      registerOscHandler: () => ({ dispose() {} }),
-      registerEscHandler: () => ({ dispose() {} }),
-      registerCsiHandler: (
-        id: { prefix?: string; final: string },
-        callback: (params: (number | number[])[]) => boolean,
-      ) => {
-        const entry = { id, callback };
-        terminalHarness.csiHandlers.push(entry);
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@xterm/xterm", () => ({
+    Terminal: class {
+      get cols() {
+        return terminalHarness.gridCols ?? terminalHarness.size.cols;
+      }
+      get rows() {
+        return terminalHarness.size.rows;
+      }
+      get modes() {
+        return terminalHarness.modes;
+      }
+      get buffer() {
         return {
-          dispose() {
-            const index = terminalHarness.csiHandlers.indexOf(entry);
-            if (index >= 0) terminalHarness.csiHandlers.splice(index, 1);
-          },
+          active: { type: terminalHarness.bufferType, ...terminalHarness.viewport, cursorX: 0, cursorY: 0, getLine: () => undefined },
         };
-      },
-    };
+      }
+      scrollLines(amount: number) {
+        terminalHarness.scrollLines(amount);
+      }
+      options: Record<string, unknown>;
+      unicode = { activeVersion: "" };
 
-    loadAddon() {}
-    open(host: HTMLElement) {
-      terminalHarness.open(host);
-      terminalHarness.spacingAtOpen.push(this.options.letterSpacing);
-      terminalHarness.host.current = host;
-    }
-    focus() {
-      terminalHarness.focus();
-    }
-    paste() {}
-    attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean) {
-      terminalHarness.keys.current = handler;
-    }
-    attachCustomWheelEventHandler(handler: (event: WheelEvent) => boolean) {
-      terminalHarness.wheel.current = handler;
-    }
-    input(data: string) {
-      terminalHarness.input(data);
-    }
-    getSelection() {
-      return "";
-    }
-    getSelectionPosition() { return undefined; }
-    onSelectionChange() { return { dispose() {} }; }
-    onRender() { return { dispose() {} }; }
-    onData() {
-      return { dispose() {} };
-    }
-    write(text: string, callback?: () => void) {
-      terminalHarness.write(text);
-      terminalHarness.visibilityAtWrite.push(
-        terminalHarness.host.current?.style.visibility ?? "",
-      );
-      if (!callback) return;
-      if (terminalHarness.deferWrite) terminalHarness.writeCallbacks.push(callback);
-      else callback();
-    }
-    scrollToBottom() {
-      terminalHarness.scrollToBottom();
-      terminalHarness.viewport.viewportY = terminalHarness.viewport.baseY;
-    }
-    scrollToLine(line: number) {
-      terminalHarness.scrollToLine(line);
-      terminalHarness.viewport.viewportY = line;
-    }
-    reset() {}
-    resize(cols: number, rows: number) {
-      terminalHarness.resize(cols, rows);
-    }
-    dispose() {}
-    clearTextureAtlas() { terminalHarness.clearTextureAtlas(this); }
-  },
-}));
+      constructor(options: Record<string, unknown> = {}) {
+        this.options = { ...options };
+        terminalHarness.instances.push(this);
+      }
 
-vi.mock("@xterm/addon-fit", () => ({
-  FitAddon: class {
-    fit() {
-      terminalHarness.fit();
-    }
-    // The pane measures before it applies (see `sendResize`), so the double
-    // answers with whatever size the test has staged — the same value fit()
-    // would land on.
-    proposeDimensions() {
-      return { ...terminalHarness.size };
-    }
-  },
-}));
-vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
-vi.mock("@xterm/addon-canvas", () => ({ CanvasAddon: class {} }));
-vi.mock("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
+      // The pane silences xterm's own answers to the agent's protocol queries
+      // (see ./terminalQueries). The double only has to accept the handlers.
+      parser = {
+        registerOscHandler: () => ({ dispose() {} }),
+        registerEscHandler: () => ({ dispose() {} }),
+        registerCsiHandler: (
+          id: { prefix?: string; final: string },
+          callback: (params: (number | number[])[]) => boolean,
+        ) => {
+          const entry = { id, callback };
+          terminalHarness.csiHandlers.push(entry);
+          return {
+            dispose() {
+              const index = terminalHarness.csiHandlers.indexOf(entry);
+              if (index >= 0) terminalHarness.csiHandlers.splice(index, 1);
+            },
+          };
+        },
+      };
 
-vi.mock("./paneSocket", () => ({
-  openPaneSocket: (
-    options: unknown,
-    handlers: Record<string, (...args: never[]) => void>,
-  ) => {
-    terminalHarness.opened.current = options as Record<string, unknown>;
-    terminalHarness.handlers.current = handlers;
-    const record = { options: options as Record<string, unknown>, handlers, sent: [] as unknown[] };
-    terminalHarness.sockets.push(record);
-    return {
-      send: (payload: unknown) => {
-        record.sent.push(payload);
-        return terminalHarness.send(payload);
-      },
-      close() {},
-    };
-  },
-}));
-vi.mock("./terminalPaste", () => ({
-  installPasteBridge: () => () => undefined,
-}));
-vi.mock("./paneFileDrag", () => ({
-  usePaneFileDrag: () => ({ dragging: false, handlers: {} }),
-}));
-vi.mock("@/lib/editActions", () => ({ attachTerminalBridge: () => undefined }));
-vi.mock("@/lib/agenticIdeApi", () => ({ attachToTerminal: vi.fn() }));
+      loadAddon() {}
+      open(host: HTMLElement) {
+        terminalHarness.open(host);
+        terminalHarness.spacingAtOpen.push(this.options.letterSpacing);
+        terminalHarness.host.current = host;
+      }
+      focus() {
+        terminalHarness.focus();
+      }
+      paste() {}
+      attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean) {
+        terminalHarness.keys.current = handler;
+      }
+      attachCustomWheelEventHandler(handler: (event: WheelEvent) => boolean) {
+        terminalHarness.wheel.current = handler;
+      }
+      input(data: string) {
+        terminalHarness.input(data);
+      }
+      getSelection() {
+        return "";
+      }
+      getSelectionPosition() { return undefined; }
+      onSelectionChange() { return { dispose() {} }; }
+      onRender() { return { dispose() {} }; }
+      onData() {
+        return { dispose() {} };
+      }
+      write(text: string, callback?: () => void) {
+        terminalHarness.write(text);
+        terminalHarness.visibilityAtWrite.push(
+          terminalHarness.host.current?.style.visibility ?? "",
+        );
+        if (!callback) return;
+        if (terminalHarness.deferWrite) terminalHarness.writeCallbacks.push(callback);
+        else callback();
+      }
+      scrollToBottom() {
+        terminalHarness.scrollToBottom();
+        terminalHarness.viewport.viewportY = terminalHarness.viewport.baseY;
+      }
+      scrollToLine(line: number) {
+        terminalHarness.scrollToLine(line);
+        terminalHarness.viewport.viewportY = line;
+      }
+      reset() {}
+      resize(cols: number, rows: number) {
+        terminalHarness.resize(cols, rows);
+      }
+      dispose() {}
+      clearTextureAtlas() { terminalHarness.clearTextureAtlas(this); }
+    },
+  }));
 
-import {
-  AgenticTerminal,
-  CURTAIN_MAX_MS,
-  DRAG_REFIT_MS,
-  NARROW_SETTLE_MS,
-  REBUILD_QUIET_MS,
-  REBUILD_SETTLE_MAX_MS,
-  REPAINT_WAIT_MAX_MS,
-  RESIZE_PARSE_WAIT_MS,
-  RETURN_REPAINT_NUDGE_MS,
-  UNMEASURED_SIZE,
-} from "./AgenticTerminal";
-import { FONT_WAIT_MS } from "@/lib/terminalFont";
-import { PANE_CHROME } from "./terminalThemes";
+  vi.doMock("@xterm/addon-fit", () => ({
+    FitAddon: class {
+      fit() {
+        terminalHarness.fit();
+      }
+      // The pane measures before it applies (see `sendResize`), so the double
+      // answers with whatever size the test has staged — the same value fit()
+      // would land on.
+      proposeDimensions() {
+        return { ...terminalHarness.size };
+      }
+    },
+  }));
+  vi.doMock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
+  vi.doMock("@xterm/addon-canvas", () => ({ CanvasAddon: class {} }));
+  vi.doMock("@xterm/addon-unicode11", () => ({ Unicode11Addon: class {} }));
 
-/**
- * Past the quiet window a rebuilt pane waits out, plus the reveal frame behind
- * it. Bound to the real constant so tuning the window cannot silently turn
- * these assertions into "revealed eventually".
- */
-const PAST_REBUILD = REBUILD_QUIET_MS + 40;
+  vi.doMock("./paneSocket", () => ({
+    openPaneSocket: (
+      options: unknown,
+      handlers: Record<string, (...args: never[]) => void>,
+    ) => {
+      terminalHarness.opened.current = options as Record<string, unknown>;
+      terminalHarness.handlers.current = handlers;
+      const record = { options: options as Record<string, unknown>, handlers, sent: [] as unknown[] };
+      terminalHarness.sockets.push(record);
+      return {
+        send: (payload: unknown) => {
+          record.sent.push(payload);
+          return terminalHarness.send(payload);
+        },
+        close() {},
+      };
+    },
+  }));
+  vi.doMock("./terminalPaste", () => ({
+    installPasteBridge: () => () => undefined,
+  }));
+  vi.doMock("./paneFileDrag", () => ({
+    usePaneFileDrag: () => ({ dragging: false, handlers: {} }),
+  }));
+  vi.doMock("@/lib/editActions", () => ({ attachTerminalBridge: () => undefined }));
+  vi.doMock("@/lib/agenticIdeApi", () => ({ attachToTerminal: vi.fn() }));
+
+  ({
+    AgenticTerminal,
+    CURTAIN_MAX_MS,
+    DRAG_REFIT_MS,
+    NARROW_SETTLE_MS,
+    REBUILD_QUIET_MS,
+    REBUILD_SETTLE_MAX_MS,
+    REPAINT_WAIT_MAX_MS,
+    RESIZE_PARSE_WAIT_MS,
+    RETURN_REPAINT_NUDGE_MS,
+    UNMEASURED_SIZE,
+  } = await import("./AgenticTerminal"));
+  ({ FONT_WAIT_MS } = await import("@/lib/terminalFont"));
+  ({ PANE_CHROME } = await import("./terminalThemes"));
+  PAST_REBUILD = REBUILD_QUIET_MS + 40;
+});
+
+afterAll(() => {
+  vi.doUnmock("@xterm/xterm");
+  vi.doUnmock("@xterm/addon-fit");
+  vi.doUnmock("@xterm/addon-web-links");
+  vi.doUnmock("@xterm/addon-canvas");
+  vi.doUnmock("@xterm/addon-unicode11");
+  vi.doUnmock("./paneSocket");
+  vi.doUnmock("./terminalPaste");
+  vi.doUnmock("./paneFileDrag");
+  vi.doUnmock("@/lib/editActions");
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.resetModules();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 class ResizeObserverHarness implements ResizeObserver {
   constructor(_callback: ResizeObserverCallback) {}
@@ -258,7 +288,7 @@ describe("AgenticTerminal layout", () => {
     terminalHarness.modes.mouseTrackingMode = "none";
     terminalHarness.bufferType = "normal";
     terminalHarness.scrollLines.mockClear();
-    globalThis.ResizeObserver = ResizeObserverHarness;
+    vi.stubGlobal("ResizeObserver", ResizeObserverHarness);
   });
 
   afterEach(() => {
@@ -955,7 +985,7 @@ describe("pane keyboard", () => {
   beforeEach(() => {
     terminalHarness.input.mockClear();
     terminalHarness.keys.current = null;
-    globalThis.ResizeObserver = ResizeObserverHarness;
+    vi.stubGlobal("ResizeObserver", ResizeObserverHarness);
   });
 
   afterEach(() => {
@@ -1025,7 +1055,7 @@ describe("pane keyboard", () => {
 
 describe("pane header recap", () => {
   beforeEach(() => {
-    globalThis.ResizeObserver = ResizeObserverHarness;
+    vi.stubGlobal("ResizeObserver", ResizeObserverHarness);
   });
 
   afterEach(() => {
@@ -1138,7 +1168,7 @@ describe("pane header recap", () => {
 
 describe("pane header actions", () => {
   beforeEach(() => {
-    globalThis.ResizeObserver = ResizeObserverHarness;
+    vi.stubGlobal("ResizeObserver", ResizeObserverHarness);
   });
 
   afterEach(() => {
@@ -1363,7 +1393,7 @@ describe("pane split menu", () => {
   ];
 
   beforeEach(() => {
-    globalThis.ResizeObserver = ResizeObserverHarness;
+    vi.stubGlobal("ResizeObserver", ResizeObserverHarness);
   });
 
   afterEach(() => {
@@ -1479,7 +1509,7 @@ describe("pane refit", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    globalThis.ResizeObserver = ResizeObserverHarness;
+    vi.stubGlobal("ResizeObserver", ResizeObserverHarness);
     giveTheHostASize();
     terminalHarness.fit.mockClear();
     terminalHarness.send.mockClear();
@@ -2221,15 +2251,15 @@ describe("pane refit", () => {
     const clearSent = () => {
       for (const socket of terminalHarness.sockets) socket.sent.length = 0;
     };
-    const grid = <AgenticTerminal key="grid" name="Dana" displayName="Claude Code" appearance="dark" fontSize={13} />;
-    const office = <AgenticTerminal key="office" name="Dana" displayName="Claude Code" appearance="dark" fontSize={13} sizeLead headerMode="none" />;
+    const grid = () => <AgenticTerminal key="grid" name="Dana" displayName="Claude Code" appearance="dark" fontSize={13} />;
+    const office = () => <AgenticTerminal key="office" name="Dana" displayName="Claude Code" appearance="dark" fontSize={13} sizeLead headerMode="none" />;
 
     beforeEach(() => {
       terminalHarness.sockets = [];
     });
 
     it("leaves the size with the lead instead of taking it back on a gesture", () => {
-      render(<>{grid}{office}</>);
+      render(<>{grid()}{office()}</>);
       open(0);
       open(1);
       settle();
@@ -2246,14 +2276,14 @@ describe("pane refit", () => {
     });
 
     it("hands the size back to the grid when the lead closes", async () => {
-      const view = render(<>{grid}{office}</>);
+      const view = render(<>{grid()}{office()}</>);
       open(0);
       open(1);
       settle();
       displace(0);
       clearSent();
 
-      view.rerender(<>{grid}</>);
+      view.rerender(<>{grid()}</>);
       // The hand-over waits a microtask, so a lead that merely rebuilds keeps the size.
       await act(async () => {
         await Promise.resolve();
@@ -2267,7 +2297,7 @@ describe("pane refit", () => {
       const expanded = (maximized: boolean) => (
         <AgenticTerminal key="grid" name="Dana" displayName="Claude Code" appearance={appearance} fontSize={13} maximized={maximized} />
       );
-      const view = render(<>{expanded(false)}{office}</>);
+      const view = render(<>{expanded(false)}{office()}</>);
       open(0);
       open(1);
       settle();
@@ -2276,7 +2306,7 @@ describe("pane refit", () => {
       terminalHarness.size = { cols: 160, rows: 60 };
       const focused = document.activeElement;
 
-      view.rerender(<>{expanded(true)}{office}</>);
+      view.rerender(<>{expanded(true)}{office()}</>);
 
       // No observer, animation frame, timer, or second click may be needed.
       expect(claimsOn(0)).toEqual([{ t: "claim", cols: 160, rows: 60 }]);
@@ -2301,7 +2331,7 @@ describe("pane refit", () => {
     });
 
     it("gives the lead to the viewer the user presses", () => {
-      const view = render(<>{grid}{office}</>);
+      const view = render(<>{grid()}{office()}</>);
       open(0);
       open(1);
       settle();
@@ -2333,14 +2363,14 @@ describe("pane refit", () => {
       const pressed = (token: number) => (
         <AgenticTerminal key="grid" name="Dana" displayName="Claude Code" appearance="dark" fontSize={13} restartToken={token} />
       );
-      const view = render(<>{pressed(0)}{office}</>);
+      const view = render(<>{pressed(0)}{office()}</>);
       open(0);
       open(1);
       settle();
       fireEvent.mouseDown(view.getAllByTestId("agentic-terminal-host-Dana")[0]);
       settle();
 
-      view.rerender(<>{pressed(1)}{office}</>);
+      view.rerender(<>{pressed(1)}{office()}</>);
       await act(async () => {
         await Promise.resolve();
       });
@@ -2403,7 +2433,7 @@ describe("pane refit while the agent is drawing", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    globalThis.ResizeObserver = ResizeObserverHarness;
+    vi.stubGlobal("ResizeObserver", ResizeObserverHarness);
     giveTheHostASize();
     terminalHarness.fit.mockClear();
     terminalHarness.resize.mockClear();
@@ -2608,7 +2638,7 @@ describe("pane refit while the agent is drawing", () => {
  */
 describe("pane start-up feedback", () => {
   beforeEach(() => {
-    globalThis.ResizeObserver = ResizeObserverHarness;
+    vi.stubGlobal("ResizeObserver", ResizeObserverHarness);
     terminalHarness.handlers.current = null;
     terminalHarness.focus.mockClear();
   });
@@ -2700,7 +2730,7 @@ describe("pane start-up feedback", () => {
 
 describe("renaming a pane", () => {
   beforeEach(() => {
-    globalThis.ResizeObserver = ResizeObserverHarness;
+    vi.stubGlobal("ResizeObserver", ResizeObserverHarness);
   });
 
   afterEach(() => {
@@ -2833,7 +2863,7 @@ describe("terminal text size across a rebuild", () => {
     terminalHarness.instances.length = 0;
     terminalHarness.clearTextureAtlas.mockClear();
     terminalHarness.spacingAtOpen.length = 0;
-    globalThis.ResizeObserver = ResizeObserverHarness;
+    vi.stubGlobal("ResizeObserver", ResizeObserverHarness);
   });
 
   afterEach(() => {
@@ -3054,7 +3084,7 @@ describe("terminal text size across a rebuild", () => {
  */
 describe("pane status", () => {
   beforeEach(() => {
-    globalThis.ResizeObserver = ResizeObserverHarness;
+    vi.stubGlobal("ResizeObserver", ResizeObserverHarness);
     terminalHarness.handlers.current = null;
     terminalHarness.write.mockClear();
   });
@@ -3286,7 +3316,7 @@ describe("pane font readiness", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
-    globalThis.ResizeObserver = ResizeObserverHarness;
+    vi.stubGlobal("ResizeObserver", ResizeObserverHarness);
     terminalHarness.open.mockClear();
     terminalHarness.opened.current = null;
     fonts = fakeFonts();

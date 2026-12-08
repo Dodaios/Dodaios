@@ -5,8 +5,9 @@
  */
 import { beforeAll } from "vitest";
 
-import { loadLocaleChunk } from "@/i18n";
-
 beforeAll(async () => {
-  await loadLocaleChunk("node_editors");
-});
+  const { loadLocaleChunk } = await import("@/i18n");
+  if (typeof loadLocaleChunk === "function") {
+    await loadLocaleChunk("node_editors");
+  }
+}, 30_000);

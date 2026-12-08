@@ -1,21 +1,35 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { MainView } from "./MainView";
-import { useEventStore } from "@/store/events";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-vi.mock("@/views/ChatsSurface", () => ({
-  ChatsSurface: () => <input aria-label="Unsent message" defaultValue="A draft" />,
-}));
-vi.mock("@/views/PluginsView", () => ({
-  PluginsView: () => <div>Catalog</div>,
-  // The section sidebar lists installed plugins from the shared catalog.
-  usePluginCatalog: () => ({ plugins: [], isLoading: false, error: null, refetch: () => {} }),
-  BrandTile: () => null,
-  matchesQuery: () => true,
-  sortPluginsByName: () => 0,
-}));
-vi.mock("@/views/SkillsView", () => ({ SkillsView: () => <input aria-label="Skill search" /> }));
-vi.mock("@/views/McpsView", () => ({ McpsView: () => <div>MCP content</div> }));
+let MainView: typeof import("./MainView").MainView;
+let useEventStore: typeof import("@/store/events").useEventStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/views/ChatsSurface", () => ({
+    ChatsSurface: () => <input aria-label="Unsent message" defaultValue="A draft" />,
+  }));
+  vi.doMock("@/views/PluginsView", () => ({
+    PluginsView: () => <div>Catalog</div>,
+    // The section sidebar lists installed plugins from the shared catalog.
+    usePluginCatalog: () => ({ plugins: [], isLoading: false, error: null, refetch: () => {} }),
+    BrandTile: () => null,
+    matchesQuery: () => true,
+    sortPluginsByName: () => 0,
+  }));
+  vi.doMock("@/views/SkillsView", () => ({ SkillsView: () => <input aria-label="Skill search" /> }));
+  vi.doMock("@/views/McpsView", () => ({ McpsView: () => <div>MCP content</div> }));
+  ({ MainView } = await import("./MainView"));
+  ({ useEventStore } = await import("@/store/events"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/views/ChatsSurface");
+  vi.doUnmock("@/views/PluginsView");
+  vi.doUnmock("@/views/SkillsView");
+  vi.doUnmock("@/views/McpsView");
+  vi.resetModules();
+});
 
 beforeEach(() => { useEventStore.setState({ activeSection: "chats", solo: false }); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });

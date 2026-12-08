@@ -1,29 +1,34 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
-const load = vi.hoisted(() => {
-  let release!: () => void;
-  const ready = new Promise<void>((resolve) => { release = resolve; });
-  return { modules: 0, broken: false, ready, release };
-});
-vi.mock("@/i18n", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/i18n")>()),
-  useT: () => (key: string) => key,
-  translate: (key: string) => key,
-}));
-vi.mock("./threads/ThreadTree", async () => {
-  load.modules += 1;
-  await load.ready;
-  return { ThreadTree: () => {
-    if (load.broken) throw new Error("List render failed");
-    return <input aria-label="List filter" />;
-  } };
-});
+let release!: () => void;
+const ready = new Promise<void>((resolve) => { release = resolve; });
+const load = { modules: 0, broken: false, ready, release };
 
-vi.resetModules();
-const { LazyIdeProjectTree } = await import("./LazyIdeProjectTree");
-const { useEventStore } = await import("@/store/events");
-const { useIdeThreadsStore } = await import("@/store/ideThreads");
+let LazyIdeProjectTree: typeof import("./LazyIdeProjectTree").LazyIdeProjectTree;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/i18n")>()),
+    useT: () => (key: string) => key,
+    translate: (key: string) => key,
+  }));
+  vi.doMock("./threads/ThreadTree", async () => {
+    load.modules += 1;
+    await load.ready;
+    return { ThreadTree: () => {
+      if (load.broken) throw new Error("List render failed");
+      return <input aria-label="List filter" />;
+    } };
+  });
+
+  ({ LazyIdeProjectTree } = await import("./LazyIdeProjectTree"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+});
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 afterAll(() => {

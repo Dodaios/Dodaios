@@ -25,6 +25,7 @@ import { RerunButton } from "@/components/RerunButton";
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

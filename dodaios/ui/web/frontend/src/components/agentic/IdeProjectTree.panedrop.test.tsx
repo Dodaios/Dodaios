@@ -7,16 +7,28 @@
  * its single header, because that header is the workspace row there.
  */
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { IdeProjectTree } from "./IdeProjectTree";
-import { useIdeProjectsStore } from "@/store/ideProjects";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 
-vi.mock("@/lib/agenticIdeApi", () => ({ IdeApiError: class extends Error {} }));
-vi.mock("@/lib/chatLibraryApi", () => ({
-  ChatLibraryError: class extends Error {},
-  fetchProjectLaunchers: vi.fn(async () => ({ file_manager: false, editors: [], remote_url: null, remote_label: null })),
-}));
+let IdeProjectTree: typeof import("./IdeProjectTree").IdeProjectTree;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agenticIdeApi", () => ({ IdeApiError: class extends Error {} }));
+  vi.doMock("@/lib/chatLibraryApi", () => ({
+    ChatLibraryError: class extends Error {},
+    fetchProjectLaunchers: vi.fn(async () => ({ file_manager: false, editors: [], remote_url: null, remote_label: null })),
+  }));
+  ({ IdeProjectTree } = await import("./IdeProjectTree"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.doUnmock("@/lib/chatLibraryApi");
+  vi.resetModules();
+});
 
 function workspace(id: string, name: string, status: "open" | "closed" = "open") {
   return { id, name, status, live_terminals: 1, terminals: 1, restorable: true };

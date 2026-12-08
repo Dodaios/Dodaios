@@ -15,6 +15,7 @@ let exportStatus = 200;
 let client: QueryClient;
 let requests: string[];
 const copy = vi.fn(async (_text: string) => undefined);
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
 beforeEach(() => {
   detail = transcriptFixture();
@@ -24,7 +25,7 @@ beforeEach(() => {
   copy.mockClear();
   useI18nStore.setState({ ui: "en" });
   useEventStore.setState({ assistantName: "Assistant", events: [], activeSection: "sessions" });
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copy } });
+  Object.defineProperty(navigator, "clipboard", { configurable: true, writable: true, value: { writeText: copy } });
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const url = String(input);
     requests.push(url);
@@ -40,7 +41,13 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
 });
 
-afterEach(() => { cleanup(); client.clear(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  cleanup();
+  client.clear();
+  vi.unstubAllGlobals();
+  if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+  else delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+});
 
 function mount() { return render(<QueryClientProvider client={client}><SessionsView /></QueryClientProvider>); }
 async function openConversation() { fireEvent.click(await screen.findByRole("button", { name: /Find my meeting notes/ })); }

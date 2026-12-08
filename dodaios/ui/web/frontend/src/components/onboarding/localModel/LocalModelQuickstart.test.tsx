@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadLocaleChunk } from "@/i18n";
 import type { QuickstartPlan, RunQuickstartOptions } from "./localQuickstart";
 
@@ -13,16 +13,23 @@ const PLAN = {
 
 let behaviour: (opts: RunQuickstartOptions) => Promise<QuickstartPlan | null>;
 
-vi.mock("./localQuickstart", async (importOriginal) => {
-  const real = await importOriginal<typeof import("./localQuickstart")>();
-  return { ...real, runLocalQuickstart: (opts: RunQuickstartOptions) => behaviour(opts) };
-});
-
-const { LocalModelQuickstart } = await import("./LocalModelQuickstart");
-const { QuickstartError } = await import("./localQuickstart");
+let LocalModelQuickstart: typeof import("./LocalModelQuickstart").LocalModelQuickstart;
+let QuickstartError: typeof import("./localQuickstart").QuickstartError;
 
 beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("./localQuickstart", async () => {
+    const real = await vi.importActual<typeof import("./localQuickstart")>("./localQuickstart");
+    return { ...real, runLocalQuickstart: (opts: RunQuickstartOptions) => behaviour(opts) };
+  });
+  ({ LocalModelQuickstart } = await import("./LocalModelQuickstart"));
+  ({ QuickstartError } = await import("./localQuickstart"));
   await loadLocaleChunk("onboarding");
+});
+
+afterAll(() => {
+  vi.doUnmock("./localQuickstart");
+  vi.resetModules();
 });
 
 afterEach(cleanup);

@@ -1,11 +1,22 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn(async () => true) }));
+let PluginReconnectHost: typeof import("./PluginReconnectHost").PluginReconnectHost;
+let PluginReconnectNotices: typeof import("./PluginReconnectNotices").PluginReconnectNotices;
 
-import { PluginReconnectHost } from "./PluginReconnectHost";
-import { PluginReconnectNotices } from "./PluginReconnectNotices";
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
+  vi.doMock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn(async () => true) }));
+  ({ PluginReconnectHost } = await import("./PluginReconnectHost"));
+  ({ PluginReconnectNotices } = await import("./PluginReconnectNotices"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/bootStagger");
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 type Row = { id: string; display_name: string; status: string; reauth_at?: string | null };
 

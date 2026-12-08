@@ -3,19 +3,9 @@
  * rendered inside SettingsView).
  */
 import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/i18n", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/i18n")>();
-  return {
-    ...actual,
-    useT: () => actual.useT(),
-    useUiLanguage: () => "en",
-    useReplyLanguage: () => "auto",
-  };
-});
-
-const { saveKeybind, state } = vi.hoisted(() => {
+const { saveKeybind, state } = (() => {
   // The full backend action set (KEYBIND_ACTIONS). Settings renders only Call
   // and Hangup — every dictation shortcut lives in the voice section's
   // Shortcuts tab. The payload still carries all of them here on purpose: the
@@ -43,23 +33,44 @@ const { saveKeybind, state } = vi.hoisted(() => {
     restart_required: false,
   });
   return { saveKeybind, state: { config: defaultConfig, defaultConfig } };
+})();
+
+let KeybindsPanel: typeof import("@/views/SettingsView").KeybindsPanel;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/i18n")>();
+    return {
+      ...actual,
+      useT: () => actual.useT(),
+      useUiLanguage: () => "en",
+      useReplyLanguage: () => "auto",
+    };
+  });
+
+  vi.doMock("@/hooks/useHotkey", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/hooks/useHotkey")>();
+    return {
+      ...actual,
+      useKeybinds: () => ({
+        config: state.config,
+        loading: false,
+        error: null,
+        refetch: vi.fn(),
+        saveKeybind,
+      }),
+    };
+  });
+
+  ({ KeybindsPanel } = await import("@/views/SettingsView"));
 });
 
-vi.mock("@/hooks/useHotkey", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/hooks/useHotkey")>();
-  return {
-    ...actual,
-    useKeybinds: () => ({
-      config: state.config,
-      loading: false,
-      error: null,
-      refetch: vi.fn(),
-      saveKeybind,
-    }),
-  };
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/hooks/useHotkey");
+  vi.resetModules();
 });
-
-import { KeybindsPanel } from "@/views/SettingsView";
 
 afterEach(() => {
   cleanup();

@@ -1,7 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BrandedSelect } from "@/components/ui/select";
+
+afterEach(cleanup);
 
 describe("BrandedSelect", () => {
   it("renders the app-owned panel and selects with the keyboard", async () => {

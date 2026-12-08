@@ -1,38 +1,60 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AgenticIdeView } from "./AgenticIdeView";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeChatStore } from "@/store/ideChat";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { balancedLayout } from "@/components/agentic/workspaceDocking";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({
+const api = {
   fetchIdeState: vi.fn(), fetchIdeProjects: vi.fn(), fetchIdeAgents: vi.fn(),
   fetchFolders: vi.fn(async () => ({ path: "/code/app", parent: "/code", entries: [], error: null })),
   startIdeSession: vi.fn(), activateWorkspace: vi.fn(), restoreIdeWorkspace: vi.fn(),
   addTerminal: vi.fn(), closeTerminal: vi.fn(), closeWorkspace: vi.fn(), renameWorkspace: vi.fn(), reorderIdeTerminals: vi.fn(), pushToast: vi.fn(),
   syncAgenticIdeSurface: vi.fn(() => Promise.resolve()),
-}));
-const openProject = vi.hoisted(() => vi.fn());
-const computers = vi.hoisted(() => ({ list: vi.fn() }));
-vi.mock("@/lib/computersApi", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/computersApi")>();
-  return { ...actual, computersApi: { ...actual.computersApi, list: computers.list } };
+};
+const openProject = vi.fn();
+const computers = { list: vi.fn() };
+const git = { inspectGit: vi.fn(), prepareGit: vi.fn() };
+
+let AgenticIdeView: typeof import("./AgenticIdeView").AgenticIdeView;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeChatStore: typeof import("@/store/ideChat").useIdeChatStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let balancedLayout: typeof import("@/components/agentic/workspaceDocking").balancedLayout;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/computersApi", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/lib/computersApi")>();
+    return { ...actual, computersApi: { ...actual.computersApi, list: computers.list } };
+  });
+  vi.doMock("@/lib/gitApi", async (importOriginal) => ({ ...(await importOriginal<object>()), ...git }));
+  vi.doMock("@/lib/agenticIdeApi", () => api);
+  vi.doMock("@/lib/chatLibraryApi", () => ({ openProject }));
+  vi.doMock("@/store/events", () => ({
+    // The code editor's shortcuts read the store imperatively via getState().
+    useEventStore: Object.assign(
+      (select: (value: unknown) => unknown) => select({ pushToast: api.pushToast }),
+      { getState: () => ({ pushToast: api.pushToast }) },
+    ),
+  }));
+  vi.doMock("@/components/agentic/FolderPicker", () => ({ FolderPicker: ({ onSelect }: { onSelect: (path: string) => void }) => <button onClick={() => onSelect("/code/app")}>Pick folder</button> }));
+  vi.doMock("@/components/agentic/VoiceBubble", () => ({ VoiceBubble: () => null, storedVoiceBubbleOpen: () => false, storeVoiceBubbleOpen: vi.fn() }));
+  vi.doMock("@/components/agentic/WorkspaceTerminalGrid", () => ({ WorkspaceTerminalGrid: ({ session, onAdd }: { session: { id: string }; onAdd: () => void }) => <><div data-testid="live-grid">{session.id}</div><button onClick={onAdd}>Pane add</button></> }));
+  ({ AgenticIdeView } = await import("./AgenticIdeView"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeChatStore } = await import("@/store/ideChat"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ balancedLayout } = await import("@/components/agentic/workspaceDocking"));
+}, 60_000);
+
+afterAll(() => {
+  vi.doUnmock("@/lib/computersApi");
+  vi.doUnmock("@/lib/gitApi");
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.doUnmock("@/lib/chatLibraryApi");
+  vi.doUnmock("@/store/events");
+  vi.doUnmock("@/components/agentic/FolderPicker");
+  vi.doUnmock("@/components/agentic/VoiceBubble");
+  vi.doUnmock("@/components/agentic/WorkspaceTerminalGrid");
+  vi.resetModules();
 });
-const git = vi.hoisted(() => ({ inspectGit: vi.fn(), prepareGit: vi.fn() }));
-vi.mock("@/lib/gitApi", async (importOriginal) => ({ ...(await importOriginal<object>()), ...git }));
-vi.mock("@/lib/agenticIdeApi", () => api);
-vi.mock("@/lib/chatLibraryApi", () => ({ openProject }));
-vi.mock("@/store/events", () => ({
-  // The code editor's shortcuts read the store imperatively via getState().
-  useEventStore: Object.assign(
-    (select: (value: unknown) => unknown) => select({ pushToast: api.pushToast }),
-    { getState: () => ({ pushToast: api.pushToast }) },
-  ),
-}));
-vi.mock("@/components/agentic/FolderPicker", () => ({ FolderPicker: ({ onSelect }: { onSelect: (path: string) => void }) => <button onClick={() => onSelect("/code/app")}>Pick folder</button> }));
-vi.mock("@/components/agentic/VoiceBubble", () => ({ VoiceBubble: () => null, storedVoiceBubbleOpen: () => false, storeVoiceBubbleOpen: vi.fn() }));
-vi.mock("@/components/agentic/WorkspaceTerminalGrid", () => ({ WorkspaceTerminalGrid: ({ session, onAdd }: { session: { id: string }; onAdd: () => void }) => <><div data-testid="live-grid">{session.id}</div><button onClick={onAdd}>Pane add</button></> }));
 
 const emptyState = { active: false, session: null, max_terminals: 8, workspaces: [], active_id: null };
 const project = { id: "p1", path: "/code/app", name: "App", color: null, pinned: false, archived: false,

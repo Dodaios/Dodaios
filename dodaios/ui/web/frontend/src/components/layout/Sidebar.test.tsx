@@ -1,26 +1,102 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
-import {
-  Sidebar,
-  SIDEBAR_DEFAULT_WIDTH,
-  SIDEBAR_RAIL_AT_WIDTH,
-  SIDEBAR_RAIL_WIDTH,
-} from "@/components/layout/Sidebar";
-import { LISTED_NAV_GROUPS, NAV_FOOTER_ITEMS, SETTINGS_HUB_IDS } from "@/components/layout/navGroups";
-import { HUB_GROUPS } from "@/views/settings/hubNav";
-import { isSectionId, useEventStore } from "@/store/events";
-import { useAgentChatStore } from "@/store/agentChat";
-import { useHomeStore } from "@/store/home";
-import { useIdeChatStore } from "@/store/ideChat";
-import { useStatusLightStore } from "@/components/layout/statusLightStore";
-import { sectionPrefetch } from "@/lib/sectionPrefetch";
-import { SECTION_PREFETCH_DELAY_MS } from "@/hooks/useSectionPrefetch";
+const overlayMock = { style: "jarvis_bar" as string | null };
+const pluginAttentionMock = { needsReconnect: false };
+const voiceModeMock = {
+  value: {
+    activeProvider: null as string | null,
+    activeProviderLabel: null as string | null,
+    activeModel: null as string | null,
+    sessionActive: false,
+    activeSessionProvider: "",
+    activeSessionModel: "",
+  },
+};
 
-test.each([SIDEBAR_DEFAULT_WIDTH, SIDEBAR_RAIL_WIDTH])(
-  "sidebar intent warms a destination without navigating (width=%s)",
-  (width) => {
+let Sidebar: typeof import("@/components/layout/Sidebar").Sidebar;
+let SIDEBAR_DEFAULT_WIDTH: typeof import("@/components/layout/Sidebar").SIDEBAR_DEFAULT_WIDTH;
+let SIDEBAR_RAIL_AT_WIDTH: typeof import("@/components/layout/Sidebar").SIDEBAR_RAIL_AT_WIDTH;
+let SIDEBAR_RAIL_WIDTH: typeof import("@/components/layout/Sidebar").SIDEBAR_RAIL_WIDTH;
+let LISTED_NAV_GROUPS: typeof import("@/components/layout/navGroups").LISTED_NAV_GROUPS;
+let NAV_FOOTER_ITEMS: typeof import("@/components/layout/navGroups").NAV_FOOTER_ITEMS;
+let SETTINGS_HUB_IDS: typeof import("@/components/layout/navGroups").SETTINGS_HUB_IDS;
+let HUB_GROUPS: typeof import("@/views/settings/hubNav").HUB_GROUPS;
+let isSectionId: typeof import("@/store/events").isSectionId;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useAgentChatStore: typeof import("@/store/agentChat").useAgentChatStore;
+let useHomeStore: typeof import("@/store/home").useHomeStore;
+let useIdeChatStore: typeof import("@/store/ideChat").useIdeChatStore;
+let useStatusLightStore: typeof import("@/components/layout/statusLightStore").useStatusLightStore;
+let sectionPrefetch: typeof import("@/lib/sectionPrefetch").sectionPrefetch;
+let SECTION_PREFETCH_DELAY_MS: typeof import("@/hooks/useSectionPrefetch").SECTION_PREFETCH_DELAY_MS;
+
+beforeAll(async () => {
+  vi.resetModules();
+  // The list itself (threads, projects, terminals) has its own tests; here it is a
+  // stand-in, so these stay about the sidebar around it and read no network.
+  vi.doMock("@/components/agentic/LazyIdeProjectTree", () => ({
+    LazyIdeProjectTree: () => <div data-testid="ide-thread-tree" />,
+  }));
+  // The sidebar header avatar must mirror the chosen on-screen display style:
+  // the ghost mascot ONLY when the user explicitly picked "mascot"; the slim bar
+  // for "jarvis_bar"/"none" and while the style is still loading (config null).
+  // Mock the overlay-style hook so the test controls the style without a fetch.
+  vi.doMock("@/hooks/useOverlayStyle", () => ({
+    useOverlayStyle: () => ({
+      config: overlayMock.style
+        ? { style: overlayMock.style, options: ["jarvis_bar", "voice_orb", "none"] }
+        : null,
+      loading: false,
+      error: null,
+      refetch: () => {},
+      saveStyle: () => {},
+    }),
+  }));
+  // usePluginAttention polls /api/marketplace/plugins; mock it so the sidebar's
+  // plugin reconnect dot is driven by the test, not a fetch.
+  vi.doMock("@/hooks/usePluginAttention", () => ({
+    usePluginAttention: () =>
+      pluginAttentionMock.needsReconnect
+        ? { count: 1, names: ["Cloudflare"], items: [{ id: "cloudflare", name: "Cloudflare", status: "needs_reauth", reauthAt: null }] }
+        : { count: 0, names: [], items: [] },
+    refreshPluginAttention: () => Promise.resolve(),
+  }));
+  // useVoiceMode fetches /api/settings/voice-mode; mock it so the voice status
+  // is driven by the test, not a fetch. The default mirrors an idle install.
+  vi.doMock("@/hooks/useVoiceMode", () => ({
+    useVoiceMode: () => voiceModeMock.value,
+  }));
+  ({
+    Sidebar,
+    SIDEBAR_DEFAULT_WIDTH,
+    SIDEBAR_RAIL_AT_WIDTH,
+    SIDEBAR_RAIL_WIDTH,
+  } = await import("@/components/layout/Sidebar"));
+  ({ LISTED_NAV_GROUPS, NAV_FOOTER_ITEMS, SETTINGS_HUB_IDS } = await import("@/components/layout/navGroups"));
+  ({ HUB_GROUPS } = await import("@/views/settings/hubNav"));
+  ({ isSectionId, useEventStore } = await import("@/store/events"));
+  ({ useAgentChatStore } = await import("@/store/agentChat"));
+  ({ useHomeStore } = await import("@/store/home"));
+  ({ useIdeChatStore } = await import("@/store/ideChat"));
+  ({ useStatusLightStore } = await import("@/components/layout/statusLightStore"));
+  ({ sectionPrefetch } = await import("@/lib/sectionPrefetch"));
+  ({ SECTION_PREFETCH_DELAY_MS } = await import("@/hooks/useSectionPrefetch"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/components/agentic/LazyIdeProjectTree");
+  vi.doUnmock("@/hooks/useOverlayStyle");
+  vi.doUnmock("@/hooks/usePluginAttention");
+  vi.doUnmock("@/hooks/useVoiceMode");
+  vi.resetModules();
+});
+
+test.each(["default", "rail"] as const)(
+  "sidebar intent warms a destination without navigating (mode=%s)",
+  (mode) => {
+    const width = mode === "default" ? SIDEBAR_DEFAULT_WIDTH : SIDEBAR_RAIL_WIDTH;
     vi.useFakeTimers();
     const warm = vi.spyOn(sectionPrefetch, "prefetch").mockResolvedValue();
     try {
@@ -38,12 +114,6 @@ test.each([SIDEBAR_DEFAULT_WIDTH, SIDEBAR_RAIL_WIDTH])(
     }
   },
 );
-
-// The list itself (threads, projects, terminals) has its own tests; here it is a
-// stand-in, so these stay about the sidebar around it and read no network.
-vi.mock("@/components/agentic/LazyIdeProjectTree", () => ({
-  LazyIdeProjectTree: () => <div data-testid="ide-thread-tree" />,
-}));
 
 // The assistant's row opens its conversation when nothing has; here one is open.
 beforeEach(() => {
@@ -84,49 +154,7 @@ test("one sidebar on every page: beside the conversation and beside a coding thr
   }
 });
 
-// The sidebar header avatar must mirror the chosen on-screen display style:
-// the ghost mascot ONLY when the user explicitly picked "mascot"; the slim bar
-// for "jarvis_bar"/"none" and while the style is still loading (config null).
-// Mock the overlay-style hook so the test controls the style without a fetch.
-const overlayMock = vi.hoisted(() => ({ style: "jarvis_bar" as string | null }));
-vi.mock("@/hooks/useOverlayStyle", () => ({
-  useOverlayStyle: () => ({
-    config: overlayMock.style
-      ? { style: overlayMock.style, options: ["jarvis_bar", "voice_orb", "none"] }
-      : null,
-    loading: false,
-    error: null,
-    refetch: () => {},
-    saveStyle: () => {},
-  }),
-}));
 
-// usePluginAttention polls /api/marketplace/plugins; mock it so the sidebar's
-// plugin reconnect dot is driven by the test, not a fetch.
-const pluginAttentionMock = vi.hoisted(() => ({ needsReconnect: false }));
-vi.mock("@/hooks/usePluginAttention", () => ({
-  usePluginAttention: () =>
-    pluginAttentionMock.needsReconnect
-      ? { count: 1, names: ["Cloudflare"], items: [{ id: "cloudflare", name: "Cloudflare", status: "needs_reauth", reauthAt: null }] }
-      : { count: 0, names: [], items: [] },
-  refreshPluginAttention: () => Promise.resolve(),
-}));
-
-// useVoiceMode fetches /api/settings/voice-mode; mock it so the voice status
-// is driven by the test, not a fetch. The default mirrors an idle install.
-const voiceModeMock = vi.hoisted(() => ({
-  value: {
-    activeProvider: null as string | null,
-    activeProviderLabel: null as string | null,
-    activeModel: null as string | null,
-    sessionActive: false,
-    activeSessionProvider: "",
-    activeSessionModel: "",
-  },
-}));
-vi.mock("@/hooks/useVoiceMode", () => ({
-  useVoiceMode: () => voiceModeMock.value,
-}));
 
 function renderSidebar(width?: number) {
   const client = new QueryClient({

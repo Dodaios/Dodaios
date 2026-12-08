@@ -1,11 +1,9 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { DictionaryEntry } from "@/hooks/useDictionary";
-import { loadLocaleChunk, useI18nStore } from "@/i18n";
-import { DictionaryTab } from "@/views/voice/DictionaryTab";
 
-const hook = vi.hoisted(() => ({
+const hook = {
   state: {
     entries: [] as unknown[],
     loading: false,
@@ -15,11 +13,11 @@ const hook = vi.hoisted(() => ({
     updateEntry: vi.fn(),
     removeEntry: vi.fn(),
   },
-}));
+};
 
-vi.mock("@/hooks/useDictionary", () => ({
-  useDictionary: () => hook.state,
-}));
+let loadLocaleChunk: typeof import("@/i18n").loadLocaleChunk;
+let useI18nStore: typeof import("@/i18n").useI18nStore;
+let DictionaryTab: typeof import("@/views/voice/DictionaryTab").DictionaryTab;
 
 function entry(id: string, word: string, misheard: string[] = []): DictionaryEntry {
   return { id, word, misheard, created_at: "", updated_at: "" };
@@ -36,8 +34,19 @@ function type(testId: string, value: string) {
 }
 
 beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useDictionary", () => ({
+    useDictionary: () => hook.state,
+  }));
+  ({ loadLocaleChunk, useI18nStore } = await import("@/i18n"));
+  ({ DictionaryTab } = await import("@/views/voice/DictionaryTab"));
   useI18nStore.setState({ ui: "en" });
   await loadLocaleChunk("voice");
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useDictionary");
+  vi.resetModules();
 });
 
 beforeEach(() => {

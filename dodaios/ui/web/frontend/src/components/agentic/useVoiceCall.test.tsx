@@ -4,37 +4,42 @@
  * serve`) that says so hands the call to this browser (issue #399).
  */
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const fakes = vi.hoisted(() => ({
+const fakes = {
   requestVoiceCall: vi.fn(),
   requestVoiceHangup: vi.fn(),
   fetchVoiceRuntimeState: vi.fn(),
   startBrowserVoiceCall: vi.fn(),
   stopBrowserVoiceCall: vi.fn(),
-}));
+};
 
-vi.mock("@/i18n", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/i18n")>()),
-  useT: () => (key: string) => key,
-}));
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useVoiceCall: typeof import("./useVoiceCall").useVoiceCall;
 
-vi.mock("@/lib/voiceApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/voiceApi")>()),
-  requestVoiceCall: () => fakes.requestVoiceCall(),
-  requestVoiceHangup: () => fakes.requestVoiceHangup(),
-  fetchVoiceRuntimeState: () => fakes.fetchVoiceRuntimeState(),
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/i18n")>()),
+    useT: () => (key: string) => key,
+  }));
 
-vi.mock("@/lib/browserVoiceCall", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/browserVoiceCall")>()),
-  startBrowserVoiceCall: () => fakes.startBrowserVoiceCall(),
-  stopBrowserVoiceCall: () => fakes.stopBrowserVoiceCall(),
-}));
+  vi.doMock("@/lib/voiceApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/voiceApi")>()),
+    requestVoiceCall: () => fakes.requestVoiceCall(),
+    requestVoiceHangup: () => fakes.requestVoiceHangup(),
+    fetchVoiceRuntimeState: () => fakes.fetchVoiceRuntimeState(),
+  }));
 
-vi.resetModules();
-const { useEventStore } = await import("@/store/events");
-const { useVoiceCall } = await import("./useVoiceCall");
+  vi.doMock("@/lib/browserVoiceCall", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/browserVoiceCall")>()),
+    startBrowserVoiceCall: () => fakes.startBrowserVoiceCall(),
+    stopBrowserVoiceCall: () => fakes.stopBrowserVoiceCall(),
+  }));
+
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useVoiceCall } = await import("./useVoiceCall"));
+});
 
 afterAll(() => {
   vi.doUnmock("@/i18n");

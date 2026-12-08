@@ -1,12 +1,24 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { SAMPLE_ROSTER } from "../mockRoster";
-import { AgentProfileDialog } from "./AgentProfileDialog";
-import { RosterRail } from "../roster/RosterRail";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true, useUiLanguage: () => "en" }));
-vi.mock("../AgentSwatch", () => ({ AgentSwatch: () => <span /> }));
+let AgentProfileDialog: typeof import("./AgentProfileDialog").AgentProfileDialog;
+let RosterRail: typeof import("../roster/RosterRail").RosterRail;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true, useUiLanguage: () => "en" }));
+  vi.doMock("../AgentSwatch", () => ({ AgentSwatch: () => <span /> }));
+  ({ AgentProfileDialog } = await import("./AgentProfileDialog"));
+  ({ RosterRail } = await import("../roster/RosterRail"));
+}, 60_000);
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("../AgentSwatch");
+  vi.resetModules();
+});
 
 const agent = { ...SAMPLE_ROSTER[1], agentId: "research", name: "Research", title: "Researcher", description: "Check primary sources.", tier: "specialist" as const };
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });

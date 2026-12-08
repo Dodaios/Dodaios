@@ -3,16 +3,26 @@
  * backend did not report: the phase line, the self-test verdict and the
  * "not verified on this system" note all come from `/local-voice/status`.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import { LocalVoicePanel } from "@/components/providers/LocalVoicePanel";
 import type { LocalVoiceStatus } from "@/lib/localVoice";
 
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => key,
-  useUiLanguage: () => "en",
-}));
+let LocalVoicePanel: typeof import("@/components/providers/LocalVoicePanel").LocalVoicePanel;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => key,
+    useUiLanguage: () => "en",
+  }));
+  ({ LocalVoicePanel } = await import("@/components/providers/LocalVoicePanel"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 const NOT_INSTALLED: LocalVoiceStatus = {
   phase: "not_installed",
@@ -53,12 +63,13 @@ function serve(handler: (url: string, init?: RequestInit) => LocalVoiceStatus) {
     const body = handler(url, init);
     return { ok: true, status: 200, json: async () => body } as Response;
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return calls;
 }
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

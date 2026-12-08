@@ -1,22 +1,37 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { useThreadFlagsStore } from "@/store/threadFlags";
-import { useThreadChatStore } from "./threadModel";
 
-vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
-  useTeamThreads: () => ({ data: [] }),
-}));
-vi.mock("../useSessionGitHub", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../useSessionGitHub")>()),
-  useThreadGitHub: () => ({ status: null, pending: false }),
-}));
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let useThreadFlagsStore: typeof import("@/store/threadFlags").useThreadFlagsStore;
+let useThreadChatStore: typeof import("./threadModel").useThreadChatStore;
+let ThreadTree: typeof import("./ThreadTree").ThreadTree;
 
-import { ThreadTree } from "./ThreadTree";
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/teamThreadsApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
+    useTeamThreads: () => ({ data: [] }),
+  }));
+  vi.doMock("../useSessionGitHub", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../useSessionGitHub")>()),
+    useThreadGitHub: () => ({ status: null, pending: false }),
+  }));
+
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ useThreadFlagsStore } = await import("@/store/threadFlags"));
+  ({ useThreadChatStore } = await import("./threadModel"));
+  ({ ThreadTree } = await import("./ThreadTree"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/teamThreadsApi");
+  vi.doUnmock("../useSessionGitHub");
+  vi.resetModules();
+});
 
 const project = { id: "p1", path: "/work/app", name: "App", color: null, pinned: false, archived: false, scratch: false,
   created_at: 0, last_opened_at: 0, exists: true, chats: 0, workspaces: [] } as unknown as IdeProject;

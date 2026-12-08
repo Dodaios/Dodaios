@@ -1,26 +1,42 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { useEventStore } from "@/store/events";
 
-const reorderProjects = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/chatLibraryApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/chatLibraryApi")>()),
-  reorderProjects,
-}));
-vi.mock("@/lib/agentChatApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/agentChatApi")>()),
-  fetchAgentChatCatalog: vi.fn().mockResolvedValue({ default_cwd: "/", shell: "bash", selection: null, providers: [] }),
-  fetchAgentChatSessions: vi.fn().mockResolvedValue([]),
-}));
-vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
-  useTeamThreads: () => ({ data: [] }),
-}));
+const reorderProjects = vi.fn();
 
-import { ThreadTree } from "./ThreadTree";
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let ThreadTree: typeof import("./ThreadTree").ThreadTree;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/chatLibraryApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/chatLibraryApi")>()),
+    reorderProjects,
+  }));
+  vi.doMock("@/lib/agentChatApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/agentChatApi")>()),
+    fetchAgentChatCatalog: vi.fn().mockResolvedValue({ default_cwd: "/", shell: "bash", selection: null, providers: [] }),
+    fetchAgentChatSessions: vi.fn().mockResolvedValue([]),
+  }));
+  vi.doMock("@/lib/teamThreadsApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
+    useTeamThreads: () => ({ data: [] }),
+  }));
+
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ ThreadTree } = await import("./ThreadTree"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/chatLibraryApi");
+  vi.doUnmock("@/lib/agentChatApi");
+  vi.doUnmock("@/lib/teamThreadsApi");
+  vi.resetModules();
+});
 
 function folder(id: string, name: string, pinned = false): IdeProject {
   return { id, path: `/${id}`, name, color: null, pinned, archived: false, scratch: false,
@@ -107,10 +123,15 @@ it("keeps a pinned folder in its own section", () => {
 
 it("tells the person and reloads the stored order when saving fails", async () => {
   reorderProjects.mockRejectedValueOnce(new Error("stale list"));
+  const origPushToast = useEventStore.getState().pushToast;
   const pushToast = vi.fn();
   useEventStore.setState({ pushToast } as never);
-  render(<ThreadTree />);
-  fireEvent.keyDown(screen.getByRole("button", { name: "Collapse Dodaios" }), { key: "ArrowDown", altKey: true });
-  await waitFor(() => expect(pushToast).toHaveBeenCalledWith("error", "stale list"));
-  expect(useIdeProjectsStore.getState().refreshRequest?.nonce).toBe(1);
+  try {
+    render(<ThreadTree />);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Collapse Dodaios" }), { key: "ArrowDown", altKey: true });
+    await waitFor(() => expect(pushToast).toHaveBeenCalledWith("error", "stale list"));
+    expect(useIdeProjectsStore.getState().refreshRequest?.nonce).toBe(1);
+  } finally {
+    useEventStore.setState({ pushToast: origPushToast } as never);
+  }
 });

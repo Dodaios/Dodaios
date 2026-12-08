@@ -18,12 +18,24 @@
 const BOOT_SETTLE_MS = 4_000;
 
 let settled: Promise<void> | null = null;
+let settleTimer: number | null = null;
 
 export function bootSettled(): Promise<void> {
   if (!settled) {
     settled = new Promise((resolve) => {
-      window.setTimeout(resolve, BOOT_SETTLE_MS);
+      settleTimer = window.setTimeout(() => {
+        settleTimer = null;
+        resolve();
+      }, BOOT_SETTLE_MS);
     });
   }
   return settled;
+}
+
+export function resetBootStaggerForTests(): void {
+  if (settleTimer !== null && typeof window !== "undefined") {
+    window.clearTimeout(settleTimer);
+  }
+  settleTimer = null;
+  settled = null;
 }

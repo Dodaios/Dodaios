@@ -29,17 +29,20 @@ function installFetch() {
     settings: current,
     bounds: { max_builds_per_day: { min: 0, max: 50 } },
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (url === "/api/self-build/settings" && init?.method === "PUT") {
-      const body = JSON.parse(String(init.body));
-      puts.push(body);
-      current = { ...current, ...body };
-    } else if (url !== "/api/self-build/settings") {
-      return { ok: false, status: 404, json: async () => ({}) } as Response;
-    }
-    return { ok: true, status: 200, json: async () => payload() } as Response;
-  }) as unknown as typeof fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/self-build/settings" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        puts.push(body);
+        current = { ...current, ...body };
+      } else if (url !== "/api/self-build/settings") {
+        return { ok: false, status: 404, json: async () => ({}) } as Response;
+      }
+      return { ok: true, status: 200, json: async () => payload() } as Response;
+    }),
+  );
   return puts;
 }
 
@@ -56,6 +59,7 @@ describe("SelfBuildGroup", () => {
   beforeEach(() => setUiLanguage("en"));
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 

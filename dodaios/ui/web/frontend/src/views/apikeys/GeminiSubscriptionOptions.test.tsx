@@ -1,9 +1,20 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
-import { GeminiSubscriptionOptions, type GeminiCallOptions } from "./GeminiSubscriptionOptions";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import type { GeminiCallOptions } from "./GeminiSubscriptionOptions";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+let GeminiSubscriptionOptions: typeof import("./GeminiSubscriptionOptions").GeminiSubscriptionOptions;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  ({ GeminiSubscriptionOptions } = await import("./GeminiSubscriptionOptions"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const MODELS = [

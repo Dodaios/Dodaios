@@ -1,15 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-
-// Identity translator so assertions can match exact i18n keys.
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => key,
-}));
-
-vi.mock("@/store/events", () => ({
-  useEventStore: (selector: (s: { pushToast: () => void }) => unknown) =>
-    selector({ pushToast: vi.fn() }),
-}));
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 const save = vi.fn().mockResolvedValue({
   ok: true,
@@ -17,24 +7,47 @@ const save = vi.fn().mockResolvedValue({
   playback: "background",
   persisted: true,
 });
-vi.mock("@/hooks/useMusicSettings", () => ({
-  useMusicSettings: () => ({
-    settings: {
-      preferred_service: "auto",
-      playback: "background",
-      service_options: ["auto", "spotify", "youtube_music"],
-      playback_options: ["background", "browser"],
-      connected: ["spotify"],
-      background_player_available: false,
-    },
-    loading: false,
-    error: null,
-    refetch: vi.fn(),
-    save,
-  }),
-}));
 
-import { MusicGroup } from "@/views/settings/MusicGroup";
+let MusicGroup: typeof import("@/views/settings/MusicGroup").MusicGroup;
+
+beforeAll(async () => {
+  vi.resetModules();
+  // Identity translator so assertions can match exact i18n keys.
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => key,
+  }));
+
+  vi.doMock("@/store/events", () => ({
+    useEventStore: (selector: (s: { pushToast: () => void }) => unknown) =>
+      selector({ pushToast: vi.fn() }),
+  }));
+
+  vi.doMock("@/hooks/useMusicSettings", () => ({
+    useMusicSettings: () => ({
+      settings: {
+        preferred_service: "auto",
+        playback: "background",
+        service_options: ["auto", "spotify", "youtube_music"],
+        playback_options: ["background", "browser"],
+        connected: ["spotify"],
+        background_player_available: false,
+      },
+      loading: false,
+      error: null,
+      refetch: vi.fn(),
+      save,
+    }),
+  }));
+
+  ({ MusicGroup } = await import("@/views/settings/MusicGroup"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/store/events");
+  vi.doUnmock("@/hooks/useMusicSettings");
+  vi.resetModules();
+});
 
 afterEach(() => {
   cleanup();

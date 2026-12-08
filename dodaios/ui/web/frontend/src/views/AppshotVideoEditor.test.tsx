@@ -39,9 +39,15 @@ describe("the video editor", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ native_file_actions: true, platform: "win32" })));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    useEventStore.setState({ events: [], toasts: [], assistantName: "George" });
     window.history.replaceState(null, "", "/");
   });
 

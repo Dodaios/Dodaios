@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PaneConversationDialog } from "./PaneConversationDialog";
 import type { ConversationResponse } from "@/lib/agenticIdeApi";
@@ -32,6 +32,7 @@ function stubFetch(payload: unknown, ok = true): ReturnType<typeof vi.fn> {
 }
 
 afterEach(() => {
+  cleanup();
   vi.unstubAllGlobals();
 });
 

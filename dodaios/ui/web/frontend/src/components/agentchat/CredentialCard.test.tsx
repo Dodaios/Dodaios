@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThreadTurn } from "@/components/agentic/threads/ThreadTimeline";
 import type { AgentChatEvent } from "@/lib/agentChatApi";
-import { createAgentChatStore } from "@/store/agentChat";
+import { createAgentChatStore as rawCreateAgentChatStore } from "@/store/agentChat";
 import { AgentChatStoreProvider } from "./AgentChatStoreContext";
 import { EMPTY_TIMELINE, reduceEvents, type ToolBlock, type TurnItem } from "./reduce";
 
@@ -32,10 +32,19 @@ function asking(extra: AgentChatEvent[] = []): AgentChatEvent[] {
   ];
 }
 
+const createdStores: Array<ReturnType<typeof rawCreateAgentChatStore>> = [];
+function createAgentChatStore(...args: Parameters<typeof rawCreateAgentChatStore>) {
+  const store = rawCreateAgentChatStore(...args);
+  createdStores.push(store);
+  return store;
+}
+
 afterEach(() => {
   cleanup();
+  for (const store of createdStores.splice(0)) store.getState().disconnect();
   seq = 0;
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -75,9 +84,10 @@ describe("CredentialCard", () => {
   }
 
   it("sends the pasted value once and confirms saving without waiting for the event stream", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ ok: true, request_id: "r1", status: "saved" }), { status: 200 }),
     );
+    vi.stubGlobal("fetch", fetchMock);
     draw(asking());
     const card = screen.getByTestId("credential-card");
     // Small on purpose: the label is the only heading; the agent's reason is its
@@ -104,8 +114,11 @@ describe("CredentialCard", () => {
   });
 
   it("says why a refused value was not stored, in the person's words", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ detail: "the credential is empty" }), { status: 400 }),
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail: "the credential is empty" }), { status: 400 }),
+      ),
     );
     draw(asking());
     fireEvent.change(screen.getByLabelText("GitHub token"), { target: { value: "x" } });
@@ -122,9 +135,10 @@ describe("CredentialCard", () => {
   });
 
   it("declines without sending anything secret", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ ok: true, request_id: "r1", status: "declined" }), { status: 200 }),
     );
+    vi.stubGlobal("fetch", fetchMock);
     draw(asking());
     fireEvent.change(screen.getByLabelText("GitHub token"), { target: { value: SECRET } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -155,7 +169,8 @@ describe("CredentialCard", () => {
 
   it("stays open across elapsed time, blur, Escape and outside clicks", async () => {
     vi.useFakeTimers();
-    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
     draw(asking());
     const input = screen.getByLabelText("GitHub token") as HTMLInputElement;
     fireEvent.change(input, { target: { value: SECRET } });
@@ -175,9 +190,10 @@ describe("CredentialCard", () => {
     ["storage_failed", 503, "saved securely"],
     ["request_busy", 409, "already being checked"],
   ])("keeps %s failures retryable without rendering response secrets", async (code, status, message) => {
-    const fetchMock = vi.spyOn(globalThis, "fetch")
+    const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ detail: { code, message: SECRET } }), { status: Number(status) }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, request_id: "r1", status: "saved" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
     draw(asking());
     const input = screen.getByLabelText("GitHub token") as HTMLInputElement;
     fireEvent.change(input, { target: { value: SECRET } });
@@ -192,7 +208,7 @@ describe("CredentialCard", () => {
   });
 
   it("keeps transport errors visible and retryable", async () => {
-    vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     draw(asking());
     const input = screen.getByLabelText("GitHub token") as HTMLInputElement;
     fireEvent.change(input, { target: { value: SECRET } });
@@ -204,9 +220,12 @@ describe("CredentialCard", () => {
 
   it("bounds a hanging submission without expiring the input", async () => {
     vi.useFakeTimers();
-    vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => new Promise((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
-    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url, init) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+      })),
+    );
     draw(asking());
     const input = screen.getByLabelText("GitHub token") as HTMLInputElement;
     fireEvent.change(input, { target: { value: SECRET } });
@@ -218,7 +237,7 @@ describe("CredentialCard", () => {
   });
 
   it("does not claim a save when the response is unconfirmed", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 200 })));
     draw(asking());
     const input = screen.getByLabelText("GitHub token") as HTMLInputElement;
     fireEvent.change(input, { target: { value: SECRET } });

@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ReauthExplanation } from "@/views/PluginsView";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 /** Minimal plugin shaped like `adapt()` output; only the reauth bits matter. */
 function plugin(over: Record<string, unknown> = {}) {

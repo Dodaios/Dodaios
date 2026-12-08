@@ -74,8 +74,7 @@ function installFetchMock(overrides?: Partial<CommunityResponse>) {
     }
     throw new Error(`unexpected fetch ${method} ${url}`);
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
 
@@ -92,6 +91,7 @@ function renderTab(props?: { onInstalled?: (name: string) => void }) {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

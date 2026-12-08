@@ -1,46 +1,66 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
-const homeState = vi.hoisted(() => ({ agentChatId: null as string | null }));
-vi.mock("@/store/home", () => ({
-  useHomeStore: (selector: (s: { agentChatId: string | null }) => unknown) => selector(homeState),
-}));
-vi.mock("@/components/pets/PetMark", () => ({
-  PetMark: () => <span data-testid="pet-mark" />,
-}));
+const homeState = { agentChatId: null as string | null };
 /** Whether the conversation was in the page when it first laid itself out. */
 const placedAtMount: boolean[] = [];
-vi.mock("@/components/home/AssistantChat", async () => {
-  const { useLayoutEffect, useRef } = await import("react");
-  return {
-    AssistantChat: () => {
-      const ref = useRef<HTMLDivElement>(null);
-      useLayoutEffect(() => {
-        placedAtMount.push(document.body.contains(ref.current));
-      }, []);
-      return <div ref={ref} data-testid="assistant-chat" />;
-    },
-  };
-});
-vi.mock("@/components/home/AssistantPanel", () => ({
-  default: ({ onClose }: { onClose?: () => void }) => (
-    <aside data-testid="assistant-panel">
-      {onClose && (
-        <button type="button" data-testid="assistant-panel-close" onClick={onClose}>
-          close
-        </button>
-      )}
-    </aside>
-  ),
-}));
-vi.mock("@/lib/newChat", () => ({ startNewTextChat: vi.fn() }));
 
-import { useAgentChatStore } from "@/store/agentChat";
-import { ASSISTANT_PANEL_KEY, useAssistantPanelStore } from "@/store/assistantPanel";
-import { useEventStore } from "@/store/events";
-import { useNodePeek } from "@/store/nodePeek";
-import { HomeView } from "@/views/HomeView";
+let useAgentChatStore: typeof import("@/store/agentChat").useAgentChatStore;
+let ASSISTANT_PANEL_KEY: typeof import("@/store/assistantPanel").ASSISTANT_PANEL_KEY;
+let useAssistantPanelStore: typeof import("@/store/assistantPanel").useAssistantPanelStore;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useNodePeek: typeof import("@/store/nodePeek").useNodePeek;
+let HomeView: typeof import("@/views/HomeView").HomeView;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  vi.doMock("@/store/home", () => ({
+    useHomeStore: (selector: (s: { agentChatId: string | null }) => unknown) => selector(homeState),
+  }));
+  vi.doMock("@/components/pets/PetMark", () => ({
+    PetMark: () => <span data-testid="pet-mark" />,
+  }));
+  vi.doMock("@/components/home/AssistantChat", async () => {
+    const { useLayoutEffect, useRef } = await import("react");
+    return {
+      AssistantChat: () => {
+        const ref = useRef<HTMLDivElement>(null);
+        useLayoutEffect(() => {
+          placedAtMount.push(document.body.contains(ref.current));
+        }, []);
+        return <div ref={ref} data-testid="assistant-chat" />;
+      },
+    };
+  });
+  vi.doMock("@/components/home/AssistantPanel", () => ({
+    default: ({ onClose }: { onClose?: () => void }) => (
+      <aside data-testid="assistant-panel">
+        {onClose && (
+          <button type="button" data-testid="assistant-panel-close" onClick={onClose}>
+            close
+          </button>
+        )}
+      </aside>
+    ),
+  }));
+  vi.doMock("@/lib/newChat", () => ({ startNewTextChat: vi.fn() }));
+  ({ useAgentChatStore } = await import("@/store/agentChat"));
+  ({ ASSISTANT_PANEL_KEY, useAssistantPanelStore } = await import("@/store/assistantPanel"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useNodePeek } = await import("@/store/nodePeek"));
+  ({ HomeView } = await import("@/views/HomeView"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/store/home");
+  vi.doUnmock("@/components/pets/PetMark");
+  vi.doUnmock("@/components/home/AssistantChat");
+  vi.doUnmock("@/components/home/AssistantPanel");
+  vi.doUnmock("@/lib/newChat");
+  vi.resetModules();
+});
 
 beforeEach(() => {
   localStorage.clear();

@@ -1,45 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, test, vi } from "vitest";
-import { AgentBrowserPreview } from "./AgentBrowserPreview";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import type { SocietyAgent } from "../data";
-vi.mock("@/i18n", () => ({
-  useLocaleChunk: () => true,
-  useT: () => (key: string) => ({
-    "society.browser_live.take_control": "Take control",
-    "society.browser_live.address": "Website address",
-    "society.browser_live.back": "Back",
-    "society.browser_live.screen": "Live browser of {0}",
-    "society.browser_live.live": "Live",
-    "society.browser_live.off_hint": "Starts when {0} needs it",
-    "society.browser_live.open": "Open browser",
-    "society.browser_live.open_here": "Open here",
-    "society.browser_live.moved": "The shared browser is open for {0} now.",
-    "society.browser_live.busy_task": "{0} is using the shared browser for a task until {0} is done.",
-    "society.browser_live.stop_holder": "Stop {0}'s task",
-    "society.browser_profiles.chrome_offline": "Chrome disconnected",
-    "society.browser_profiles.profile_unavailable": "Profile disconnected — choose a profile",
-    "society.browser_profiles.title": "Browser profiles",
-    "society.browser_profiles.sign_in_chrome": "Sign in directly in Chrome",
-    "society.browser_profiles.preview_paused": "Sign in directly in Chrome. The preview is paused.",
-    "society.browser_live.return_control": "Return control",
-    "society.browser_takeover.requested": "The agent asks you to take over",
-    "society.browser_takeover.private_hint": "What you type goes only to the page.",
-    "society.browser_takeover.handed_back": "Handed back.",
-    "society.browser_takeover.handed_back_typed": "Handed back, typed text not shared.",
-    "society.browser_live.repair": "Repair browser",
-    "society.browser_profiles.google_signin_rejected": "Google declined this sign-in",
-    "society.browser_profiles.google_signin_recovery": "Sign in yourself in regular Chrome, then connect its profile.",
-    "society.browser_profiles.connect_supported_chrome": "Connect regular Chrome",
-    "society.browser_profiles.google_signin_help": "Google sign-in help",
-    "society.browser_profiles.inline_login": "Sign in",
-    "society.browser_profiles.inline_login_finish": "Hand back to agent",
-    "society.browser_profiles.inline_login_hint": "Sign in here in Chrome.",
-    "society.browser_profiles.inline_login_active": "Regular Chrome — manual browsing",
-    "society.browser_profiles.inline_login_not_ready": "Regular Chrome is not ready",
-  } as Record<string, string>)[key] ?? key,
-}));
-const { control, state, view, browser } = vi.hoisted(() => ({
+
+const { control, state, view, browser } = {
   control: vi.fn(),
   view: vi.fn(),
   browser: { open: true, mode: "own", connected: true, profileName: "" },
@@ -48,21 +12,72 @@ const { control, state, view, browser } = vi.hoisted(() => ({
     busy: undefined as undefined | { holderId: string; holderName: string; running: boolean }, movedTo: "",
     takeoverRequest: undefined as undefined | { id: string; reason: string },
     handback: undefined as undefined | { text: string; inputs: number; typed: boolean } },
-}));
-vi.mock("./useBrowserView", () => ({
-  useBrowserView: (agentId: string, enabled: boolean) => {
-    view(agentId, enabled);
-    return { canvas: { current: null }, state, control, approve: vi.fn() };
-  },
-}));
-vi.mock("../cardData", () => ({
-  useBrowserInstallStatus: () => ({ data: { installed: true, running: false } }),
-  useAgentBrowserOpen: () => ({ data: browser }),
-}));
-vi.mock("../browser/BrowserProfilesDialog", () => ({
-  default: ({ agentId, connectChrome }: { agentId?: string; connectChrome?: boolean }) =>
-    <div data-testid="chrome-recovery-dialog">{agentId}:{String(connectChrome)}</div>,
-}));
+};
+
+let AgentBrowserPreview: typeof import("./AgentBrowserPreview").AgentBrowserPreview;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useLocaleChunk: () => true,
+    useT: () => (key: string) => ({
+      "society.browser_live.take_control": "Take control",
+      "society.browser_live.address": "Website address",
+      "society.browser_live.back": "Back",
+      "society.browser_live.screen": "Live browser of {0}",
+      "society.browser_live.live": "Live",
+      "society.browser_live.off_hint": "Starts when {0} needs it",
+      "society.browser_live.open": "Open browser",
+      "society.browser_live.open_here": "Open here",
+      "society.browser_live.moved": "The shared browser is open for {0} now.",
+      "society.browser_live.busy_task": "{0} is using the shared browser for a task until {0} is done.",
+      "society.browser_live.stop_holder": "Stop {0}'s task",
+      "society.browser_profiles.chrome_offline": "Chrome disconnected",
+      "society.browser_profiles.profile_unavailable": "Profile disconnected — choose a profile",
+      "society.browser_profiles.title": "Browser profiles",
+      "society.browser_profiles.sign_in_chrome": "Sign in directly in Chrome",
+      "society.browser_profiles.preview_paused": "Sign in directly in Chrome. The preview is paused.",
+      "society.browser_live.return_control": "Return control",
+      "society.browser_takeover.requested": "The agent asks you to take over",
+      "society.browser_takeover.private_hint": "What you type goes only to the page.",
+      "society.browser_takeover.handed_back": "Handed back.",
+      "society.browser_takeover.handed_back_typed": "Handed back, typed text not shared.",
+      "society.browser_live.repair": "Repair browser",
+      "society.browser_profiles.google_signin_rejected": "Google declined this sign-in",
+      "society.browser_profiles.google_signin_recovery": "Sign in yourself in regular Chrome, then connect its profile.",
+      "society.browser_profiles.connect_supported_chrome": "Connect regular Chrome",
+      "society.browser_profiles.google_signin_help": "Google sign-in help",
+      "society.browser_profiles.inline_login": "Sign in",
+      "society.browser_profiles.inline_login_finish": "Hand back to agent",
+      "society.browser_profiles.inline_login_hint": "Sign in here in Chrome.",
+      "society.browser_profiles.inline_login_active": "Regular Chrome — manual browsing",
+      "society.browser_profiles.inline_login_not_ready": "Regular Chrome is not ready",
+    } as Record<string, string>)[key] ?? key,
+  }));
+  vi.doMock("./useBrowserView", () => ({
+    useBrowserView: (agentId: string, enabled: boolean) => {
+      view(agentId, enabled);
+      return { canvas: { current: null }, state, control, approve: vi.fn() };
+    },
+  }));
+  vi.doMock("../cardData", () => ({
+    useBrowserInstallStatus: () => ({ data: { installed: true, running: false } }),
+    useAgentBrowserOpen: () => ({ data: browser }),
+  }));
+  vi.doMock("../browser/BrowserProfilesDialog", () => ({
+    default: ({ agentId, connectChrome }: { agentId?: string; connectChrome?: boolean }) =>
+      <div data-testid="chrome-recovery-dialog">{agentId}:{String(connectChrome)}</div>,
+  }));
+  ({ AgentBrowserPreview } = await import("./AgentBrowserPreview"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("./useBrowserView");
+  vi.doUnmock("../cardData");
+  vi.doUnmock("../browser/BrowserProfilesDialog");
+  vi.resetModules();
+});
 const agent = { agentId: "scout", name: "Scout" } as SocietyAgent;
 function mount() {
   return render(<QueryClientProvider client={new QueryClient()}>

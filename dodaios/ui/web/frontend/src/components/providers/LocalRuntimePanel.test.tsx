@@ -12,24 +12,34 @@
  *  - keep polling to a finished state, because the download takes minutes and
  *    a card frozen on "Installing…" is its own kind of lie.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import { AuthWidget } from "@/components/providers/ProviderTierSection";
 import type { ProviderDescriptor } from "@/hooks/useProviders";
 
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) =>
-    ({
-      "apikeys_view.local_install_cta": "Install on this machine",
-      "apikeys_view.local_installing": "Installing…",
-      "apikeys_view.local_install_retry": "Try again",
-      "apikeys_view.local_install_hint": "This downloads a few gigabytes.",
-      "apikeys_view.gpu_libraries_install_cta": "Install GPU libraries (about 700 MB)",
-      "apikeys_view.gpu_libraries_installing": "Installing GPU libraries…",
-      "apikeys_view.gpu_libraries_install_hint": "This downloads about 700 MB once.",
-    })[key] ?? key,
-}));
+let AuthWidget: typeof import("@/components/providers/ProviderTierSection").AuthWidget;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) =>
+      ({
+        "apikeys_view.local_install_cta": "Install on this machine",
+        "apikeys_view.local_installing": "Installing…",
+        "apikeys_view.local_install_retry": "Try again",
+        "apikeys_view.local_install_hint": "This downloads a few gigabytes.",
+        "apikeys_view.gpu_libraries_install_cta": "Install GPU libraries (about 700 MB)",
+        "apikeys_view.gpu_libraries_installing": "Installing GPU libraries…",
+        "apikeys_view.gpu_libraries_install_hint": "This downloads about 700 MB once.",
+      })[key] ?? key,
+  }));
+  ({ AuthWidget } = await import("@/components/providers/ProviderTierSection"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 const LOCAL_CARD: ProviderDescriptor = {
   id: "faster-whisper",
@@ -79,13 +89,13 @@ function installFetchMock(handler: (url: string, init?: RequestInit) => unknown)
       text: async () => JSON.stringify(body),
     } as Response;
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });

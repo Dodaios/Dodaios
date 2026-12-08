@@ -12,7 +12,7 @@ let BrowserRealtimeControl: typeof import("./BrowserRealtimeControl").BrowserRea
 let localStartFailureKey: typeof import("./BrowserRealtimeControl").localStartFailureKey;
 let waveformPhase: typeof import("./BrowserRealtimeControl").waveformPhase;
 
-const fakes = vi.hoisted(() => ({
+const fakes = {
   prepareAudio: vi.fn(() => vi.fn()),
   native: false,
   available: true,
@@ -31,46 +31,46 @@ const fakes = vi.hoisted(() => ({
     onStatus?: (status: string, payload: Record<string, unknown>) => void;
   },
   options: null as null | { requiresWebRtcOffer?: boolean; browserAudio?: boolean; ringbackVolume?: number },
-}));
-
-vi.mock("@/lib/realtimeAudioPreparation", () => ({ registerRealtimeAudioPreparation: fakes.prepareAudio }));
-
-vi.mock("@/hooks/useCapabilities", () => ({
-  useCapabilities: () => ({ data: { native_file_actions: fakes.native, platform: "linux" } }),
-}));
-
-vi.mock("@/hooks/useVoiceMode", () => ({
-  useVoiceMode: () => ({
-    realtimeAvailable: fakes.available,
-    requiresWebRtcOffer: fakes.requiresWebRtcOffer,
-    browserAudio: fakes.browserAudio,
-    isLoading: false,
-  }),
-}));
-
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
-
-vi.mock("@/lib/realtimeAudio", () => ({
-  browserRealtimeSupportIssue: () => fakes.supportIssue,
-  RealtimeAudioSupportError: class extends Error {},
-  realtimeStartFailure: (error: unknown) =>
-    (error as { reason?: string } | null)?.reason ?? null,
-  RealtimeAudioClient: class {
-    constructor(
-      callbacks: NonNullable<typeof fakes.callbacks>,
-      options: NonNullable<typeof fakes.options>,
-    ) {
-      fakes.callbacks = callbacks;
-      fakes.options = options;
-    }
-
-    connect = fakes.connect;
-    disconnect = fakes.disconnect;
-  },
-}));
+};
 
 beforeAll(async () => {
   vi.resetModules();
+  vi.doMock("@/lib/realtimeAudioPreparation", () => ({ registerRealtimeAudioPreparation: fakes.prepareAudio }));
+
+  vi.doMock("@/hooks/useCapabilities", () => ({
+    useCapabilities: () => ({ data: { native_file_actions: fakes.native, platform: "linux" } }),
+  }));
+
+  vi.doMock("@/hooks/useVoiceMode", () => ({
+    useVoiceMode: () => ({
+      realtimeAvailable: fakes.available,
+      requiresWebRtcOffer: fakes.requiresWebRtcOffer,
+      browserAudio: fakes.browserAudio,
+      isLoading: false,
+    }),
+  }));
+
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+
+  vi.doMock("@/lib/realtimeAudio", () => ({
+    browserRealtimeSupportIssue: () => fakes.supportIssue,
+    RealtimeAudioSupportError: class extends Error {},
+    realtimeStartFailure: (error: unknown) =>
+      (error as { reason?: string } | null)?.reason ?? null,
+    RealtimeAudioClient: class {
+      constructor(
+        callbacks: NonNullable<typeof fakes.callbacks>,
+        options: NonNullable<typeof fakes.options>,
+      ) {
+        fakes.callbacks = callbacks;
+        fakes.options = options;
+      }
+
+      connect = fakes.connect;
+      disconnect = fakes.disconnect;
+    },
+  }));
+
   ({ useEventStore } = await import("@/store/events"));
   ({
     browserVoiceCallLive,
@@ -92,11 +92,17 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   delete (window as unknown as { pywebview?: unknown }).pywebview;
+  delete (window as unknown as { __JARVIS_EMBEDDED_DESKTOP?: boolean }).__JARVIS_EMBEDDED_DESKTOP;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 afterAll(() => {
+  vi.doUnmock("@/lib/realtimeAudioPreparation");
+  vi.doUnmock("@/hooks/useCapabilities");
+  vi.doUnmock("@/hooks/useVoiceMode");
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/lib/realtimeAudio");
   vi.resetModules();
 });
 
@@ -121,6 +127,8 @@ describe("localStartFailureKey", () => {
 
 describe("BrowserRealtimeControl", () => {
   beforeEach(() => {
+    localStorage.clear();
+    vi.stubGlobal("location", new URL("http://localhost:3000/"));
     fakes.prepareAudio.mockClear();
     fakes.native = false;
     fakes.available = true;
@@ -133,6 +141,7 @@ describe("BrowserRealtimeControl", () => {
     fakes.options = null;
     setBrowserVoiceInputOwnership(false);
     delete (window as unknown as { pywebview?: unknown }).pywebview;
+    delete (window as unknown as { __JARVIS_EMBEDDED_DESKTOP?: boolean }).__JARVIS_EMBEDDED_DESKTOP;
     useEventStore.setState({
       events: [],
       voiceState: "idle",
@@ -200,7 +209,11 @@ describe("BrowserRealtimeControl", () => {
       fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));
       vi.stubGlobal("fetch", fetchSpy);
     });
-    afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+    afterEach(() => {
+      cleanup();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
 
     it.each([200, 404])("reports only the current request once and preserves its error (HTTP %s)", async status => {
       fetchSpy.mockResolvedValueOnce(new Response("{}", { status }));
@@ -701,6 +714,7 @@ describe("BrowserRealtimeControl", () => {
       fakes.connect.mockRejectedValueOnce(new DOMException("denied", "NotAllowedError"));
     });
     afterEach(() => {
+      cleanup();
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
     });

@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createAgentChatStore } from "@/store/agentChat";
+import { createAgentChatStore as rawCreateAgentChatStore } from "@/store/agentChat";
 import { withOutbox } from "@/components/agentchat/outbox";
+
+const createdStores: Array<ReturnType<typeof rawCreateAgentChatStore>> = [];
+const createAgentChatStore: typeof rawCreateAgentChatStore = (...args) => {
+  const store = rawCreateAgentChatStore(...args);
+  createdStores.push(store);
+  return store;
+};
 
 /**
  * A sent message is in the chat the moment Enter is pressed: the backend
@@ -43,7 +50,10 @@ describe("the outbox", () => {
     window.localStorage.clear();
     vi.stubGlobal("WebSocket", FakeSocket);
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    for (const store of createdStores.splice(0)) store.getState().disconnect();
+    vi.unstubAllGlobals();
+  });
 
   it("draws the message and keeps the chat busy before the backend answers", async () => {
     const send = heldSend();

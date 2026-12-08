@@ -36,8 +36,13 @@ describe("the appshot editor window", () => {
     window.history.replaceState(null, "", "/?view=appshot-editor&solo=1&appshot=a1b2c3d4");
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     window.history.replaceState(null, "", "/");
   });
@@ -80,40 +85,49 @@ describe("the appshot editor window", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done: BlobCallback) =>
       done(new Blob(["png"], { type: "image/png" })),
     );
-    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => undefined }));
-    const calls: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string, init?: RequestInit) => {
-        calls.push(`${init?.method ?? "GET"} ${url}`);
-        return json({ native_file_actions: false, platform: "linux" });
-      }),
-    );
-    const flights: unknown[] = [];
-    const ids: string[] = [];
-    const closeWindow = vi.fn(async () => undefined);
-    render(
-      <AppshotEditorWindow
-        deps={{
-          returnCard: async (id, flyFrom) => {
-            ids.push(id);
-            flights.push(flyFrom);
-          },
-          closeWindow,
-        }}
-      />,
-    );
-    await screen.findByTestId("appshot-editor-canvas");
+    const origCreateObjectURL = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
+    const origRevokeObjectURL = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: () => "blob:x" });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: () => undefined });
+    try {
+      const calls: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string, init?: RequestInit) => {
+          calls.push(`${init?.method ?? "GET"} ${url}`);
+          return json({ native_file_actions: false, platform: "linux" });
+        }),
+      );
+      const flights: unknown[] = [];
+      const ids: string[] = [];
+      const closeWindow = vi.fn(async () => undefined);
+      render(
+        <AppshotEditorWindow
+          deps={{
+            returnCard: async (id, flyFrom) => {
+              ids.push(id);
+              flights.push(flyFrom);
+            },
+            closeWindow,
+          }}
+        />,
+      );
+      await screen.findByTestId("appshot-editor-canvas");
 
-    fireEvent.click(screen.getByTestId("appshot-editor-save"));
+      fireEvent.click(screen.getByTestId("appshot-editor-save"));
 
-    await waitFor(() => expect(closeWindow).toHaveBeenCalledTimes(1));
-    expect(calls).toContain("PUT /api/appshot/latest/image?id=a1b2c3d4");
-    expect(flights).toHaveLength(1);
-    expect(ids).toEqual(["a1b2c3d4"]);
-    const from = flights[0] as number[];
-    expect(Array.isArray(from) && from.length === 4).toBe(true);
-    vi.restoreAllMocks();
+      await waitFor(() => expect(closeWindow).toHaveBeenCalledTimes(1));
+      expect(calls).toContain("PUT /api/appshot/latest/image?id=a1b2c3d4");
+      expect(flights).toHaveLength(1);
+      expect(ids).toEqual(["a1b2c3d4"]);
+      const from = flights[0] as number[];
+      expect(Array.isArray(from) && from.length === 4).toBe(true);
+    } finally {
+      if (origCreateObjectURL) Object.defineProperty(URL, "createObjectURL", origCreateObjectURL);
+      else Reflect.deleteProperty(URL, "createObjectURL");
+      if (origRevokeObjectURL) Object.defineProperty(URL, "revokeObjectURL", origRevokeObjectURL);
+      else Reflect.deleteProperty(URL, "revokeObjectURL");
+    }
   });
 
   it("waits hidden without an appshot and opens one in place when pointed at it", async () => {

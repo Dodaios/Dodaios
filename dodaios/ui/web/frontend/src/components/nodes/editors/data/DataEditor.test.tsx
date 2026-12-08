@@ -18,41 +18,53 @@
  * - a kept-current dashboard says what its refresh does to values typed by hand
  *   (its status line is the stage's upkeep bar above the editor).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import type { NodeCard } from "../../nodeModel";
 
-vi.mock("../charts/ChartPreview", () => ({
-  ChartPreview: ({ chart }: { chart: { title?: string } }) => <div data-testid="chart-preview">{chart.title}</div>,
-}));
-vi.mock("../charts/ChartEditor", () => ({
-  ChartEditor: ({
-    open,
-    value,
-    onSave,
-    onCancel,
-  }: {
-    open: boolean;
-    value?: Record<string, unknown> | null;
-    onSave: (chart: Record<string, unknown>, binding: null) => void;
-    onCancel: () => void;
-  }) =>
-    open ? (
-      <div data-testid="chart-editor">
-        <span data-testid="chart-editor-title">{String(value?.title ?? "")}</span>
-        <button type="button" onClick={() => onSave({ type: "line", title: "Saved chart", x: ["a", "b"], series: [{ name: "", data: [1, 2] }] }, null)}>
-          save-chart
-        </button>
-        <button type="button" onClick={onCancel}>
-          cancel-chart
-        </button>
-      </div>
-    ) : null,
-}));
+let DataEditor: typeof import("./index").default;
+let barItem: typeof import("../testBar").barItem;
 
-import DataEditor from "./index";
-import { barItem } from "../testBar";
+beforeAll(async () => {
+  vi.resetModules();
+  await (await import("@/i18n")).loadLocaleChunk("node_editors");
+  vi.doMock("../charts/ChartPreview", () => ({
+    ChartPreview: ({ chart }: { chart: { title?: string } }) => <div data-testid="chart-preview">{chart.title}</div>,
+  }));
+  vi.doMock("../charts/ChartEditor", () => ({
+    ChartEditor: ({
+      open,
+      value,
+      onSave,
+      onCancel,
+    }: {
+      open: boolean;
+      value?: Record<string, unknown> | null;
+      onSave: (chart: Record<string, unknown>, binding: null) => void;
+      onCancel: () => void;
+    }) =>
+      open ? (
+        <div data-testid="chart-editor">
+          <span data-testid="chart-editor-title">{String(value?.title ?? "")}</span>
+          <button type="button" onClick={() => onSave({ type: "line", title: "Saved chart", x: ["a", "b"], series: [{ name: "", data: [1, 2] }] }, null)}>
+            save-chart
+          </button>
+          <button type="button" onClick={onCancel}>
+            cancel-chart
+          </button>
+        </div>
+      ) : null,
+  }));
+  ({ default: DataEditor } = await import("./index"));
+  ({ barItem } = await import("../testBar"));
+}, 30_000);
+
+afterAll(() => {
+  vi.doUnmock("../charts/ChartPreview");
+  vi.doUnmock("../charts/ChartEditor");
+  vi.resetModules();
+});
 
 const SPEC = {
   summary: "Sales through October.",

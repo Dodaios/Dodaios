@@ -98,6 +98,7 @@ describe("reply language wiring", () => {
     vi.resetModules();
   });
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 

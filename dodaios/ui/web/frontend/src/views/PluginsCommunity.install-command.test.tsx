@@ -53,8 +53,7 @@ function stubFetch() {
     async () =>
       ({ ok: false, status: 404, json: async () => ({}) }) as Response,
   );
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
 }
 
 /** The dialog carries a ContentsPanel, which is a query — so it needs a client. */
@@ -63,9 +62,14 @@ function renderDialog(ui: ReactElement) {
   return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+  else delete (navigator as unknown as { clipboard?: unknown }).clipboard;
 });
 
 describe("the install command inside the consent dialog", () => {
@@ -154,6 +158,7 @@ describe("the install command inside the consent dialog", () => {
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText },
       configurable: true,
+      writable: true,
     });
 
     renderDialog(

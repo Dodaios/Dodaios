@@ -15,57 +15,72 @@
  * - Insert chart stores a chart bound to the selected columns;
  * - what is saved is the spec the server accepts.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
-import { typedNodeCard } from "../../testCards";
 import type { ChartBinding, ChartJson, ChartSource } from "../charts/chartModel";
 import type { SheetsSpec } from "./model";
 
-const chartDialog = vi.hoisted(() => ({
+const chartDialog = {
   last: null as null | { source?: ChartSource; value?: ChartJson | null; binding?: ChartBinding | null },
-}));
+};
 
-vi.mock("../charts/ChartEditor", async () => {
-  const React = await import("react");
-  return {
-    ChartEditor: (props: {
-      open: boolean;
-      source?: ChartSource;
-      value?: ChartJson | null;
-      binding?: ChartBinding | null;
-      onSave: (chart: ChartJson, binding: ChartBinding | null) => void;
-      onCancel: () => void;
-    }) => {
-      if (!props.open) return null;
-      chartDialog.last = { source: props.source, value: props.value, binding: props.binding };
-      const source = props.source as ChartSource;
-      return React.createElement(
-        "button",
-        {
-          "data-testid": "chart-stand-in-save",
-          onClick: () =>
-            props.onSave(
-              {
-                type: "column",
-                title: "Amounts",
-                x: source.rows.map((row) => String(row[0])),
-                series: [{ name: source.columns[1].label, data: source.rows.map((row) => Number(row[1])) }],
-              },
-              { x: source.columns[0].key, series: [source.columns[1].key] },
-            ),
-        },
-        "save chart",
-      );
-    },
-  };
+let typedNodeCard: typeof import("../../testCards").typedNodeCard;
+let SheetsEditor: typeof import("./index").default;
+let barItem: typeof import("../testBar").barItem;
+let leave: typeof import("../testBar").leave;
+let renderEditor: typeof import("../testBar").renderEditor;
+
+beforeAll(async () => {
+  vi.resetModules();
+  await (await import("@/i18n")).loadLocaleChunk("node_editors");
+  vi.doMock("../charts/ChartEditor", async () => {
+    const React = await import("react");
+    return {
+      ChartEditor: (props: {
+        open: boolean;
+        source?: ChartSource;
+        value?: ChartJson | null;
+        binding?: ChartBinding | null;
+        onSave: (chart: ChartJson, binding: ChartBinding | null) => void;
+        onCancel: () => void;
+      }) => {
+        if (!props.open) return null;
+        chartDialog.last = { source: props.source, value: props.value, binding: props.binding };
+        const source = props.source as ChartSource;
+        return React.createElement(
+          "button",
+          {
+            "data-testid": "chart-stand-in-save",
+            onClick: () =>
+              props.onSave(
+                {
+                  type: "column",
+                  title: "Amounts",
+                  x: source.rows.map((row) => String(row[0])),
+                  series: [{ name: source.columns[1].label, data: source.rows.map((row) => Number(row[1])) }],
+                },
+                { x: source.columns[0].key, series: [source.columns[1].key] },
+              ),
+          },
+          "save chart",
+        );
+      },
+    };
+  });
+  vi.doMock("../charts/ChartPreview", () => ({
+    ChartPreview: ({ chart }: { chart: ChartJson }) => <div data-testid="chart-preview">{chart.series[0]?.data.join(",")}</div>,
+  }));
+  ({ typedNodeCard } = await import("../../testCards"));
+  ({ default: SheetsEditor } = await import("./index"));
+  ({ barItem, leave, renderEditor } = await import("../testBar"));
+}, 30_000);
+
+afterAll(() => {
+  vi.doUnmock("../charts/ChartEditor");
+  vi.doUnmock("../charts/ChartPreview");
+  vi.resetModules();
 });
-vi.mock("../charts/ChartPreview", () => ({
-  ChartPreview: ({ chart }: { chart: ChartJson }) => <div data-testid="chart-preview">{chart.series[0]?.data.join(",")}</div>,
-}));
-
-import SheetsEditor from "./index";
-import { barItem, leave, renderEditor } from "../testBar";
 
 function orders(): SheetsSpec {
   return {

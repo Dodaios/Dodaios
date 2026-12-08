@@ -1,13 +1,28 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { SocietyEnvelope } from "@/lib/societyApi";
-import { collectOutgoing, mergeOutgoingMessages, useOutgoingMessages } from "./useOutgoingMessages";
-import { InternalMessageBubble } from "./InternalMessageBubble";
-import { PairConversationBoundary } from "./PairConversation";
 import type { InternalMessageItem, TimelineItem } from "./reduce";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useI18nStore: { getState: () => ({ ui: "en" }) } }));
-vi.mock("@/hooks/useStickToBottom", () => ({ useStickToBottom: () => ({ rootRef: { current: null }, contentRef: { current: null }, atEnd: true, jumpToEnd: () => {}, follow: () => {} }) }));
+let collectOutgoing: typeof import("./useOutgoingMessages").collectOutgoing;
+let mergeOutgoingMessages: typeof import("./useOutgoingMessages").mergeOutgoingMessages;
+let useOutgoingMessages: typeof import("./useOutgoingMessages").useOutgoingMessages;
+let InternalMessageBubble: typeof import("./InternalMessageBubble").InternalMessageBubble;
+let PairConversationBoundary: typeof import("./PairConversation").PairConversationBoundary;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useI18nStore: { getState: () => ({ ui: "en" }) } }));
+  vi.doMock("@/hooks/useStickToBottom", () => ({ useStickToBottom: () => ({ rootRef: { current: null }, contentRef: { current: null }, atEnd: true, jumpToEnd: () => {}, follow: () => {} }) }));
+  ({ collectOutgoing, mergeOutgoingMessages, useOutgoingMessages } = await import("./useOutgoingMessages"));
+  ({ InternalMessageBubble } = await import("./InternalMessageBubble"));
+  ({ PairConversationBoundary } = await import("./PairConversation"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/hooks/useStickToBottom");
+  vi.resetModules();
+});
 const names = new Map([["jarvis", "Jarvis"], ["nala", "Nala"], ["scout", "Scout"]]);
 function row(seq: number, from = "nala", to: string | null = "jarvis", kind: SocietyEnvelope["msg_type"] = "ANSWER"): SocietyEnvelope {
   return { seq, event_id: `m${seq}`, msg_type: kind, from_agent: from, to_agent: to,

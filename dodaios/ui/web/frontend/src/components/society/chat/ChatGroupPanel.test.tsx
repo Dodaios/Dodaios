@@ -1,26 +1,42 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import type { SocietyAgent } from "../data";
-import { ChatGroupPanel } from "./ChatGroupPanel";
 
-const groupApi = vi.hoisted(() => ({ remove: vi.fn(async () => undefined) }));
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
-vi.mock("@/lib/societyChatGroups", () => ({ deleteSocietyChatGroup: groupApi.remove }));
-vi.mock("../roster/RosterRail", () => ({ RosterRail: ({ footer }: { footer?: ReactNode }) => <aside>{footer}</aside> }));
-vi.mock("./AgentChatPanel", () => ({
-  AgentChatPanel: ({ agent, chatStore }: { agent: SocietyAgent; chatStore: any }) => {
-    const session = chatStore((state: { activeSessionId: string | null }) => state.activeSessionId);
-    return <div data-testid={`chat-${agent.agentId}`} data-session={session ?? ""}>
-      <button onClick={() => chatStore.setState({ activeSessionId: agent.chatSessionId })}>
-        Open {agent.name}
-      </button>
-    </div>;
-  },
-}));
-vi.mock("./MeetingChat", () => ({ MeetingChat: () => <div data-testid="meeting" /> }));
-vi.mock("./TeamLeadView", () => ({ TeamLeadView: () => <div data-testid="lead-board" /> }));
+const groupApi = { remove: vi.fn(async () => undefined) };
+
+let ChatGroupPanel: typeof import("./ChatGroupPanel").ChatGroupPanel;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  vi.doMock("@/lib/societyChatGroups", () => ({ deleteSocietyChatGroup: groupApi.remove }));
+  vi.doMock("../roster/RosterRail", () => ({ RosterRail: ({ footer }: { footer?: ReactNode }) => <aside>{footer}</aside> }));
+  vi.doMock("./AgentChatPanel", () => ({
+    AgentChatPanel: ({ agent, chatStore }: { agent: SocietyAgent; chatStore: any }) => {
+      const session = chatStore((state: { activeSessionId: string | null }) => state.activeSessionId);
+      return <div data-testid={`chat-${agent.agentId}`} data-session={session ?? ""}>
+        <button onClick={() => chatStore.setState({ activeSessionId: agent.chatSessionId })}>
+          Open {agent.name}
+        </button>
+      </div>;
+    },
+  }));
+  vi.doMock("./MeetingChat", () => ({ MeetingChat: () => <div data-testid="meeting" /> }));
+  vi.doMock("./TeamLeadView", () => ({ TeamLeadView: () => <div data-testid="lead-board" /> }));
+  ({ ChatGroupPanel } = await import("./ChatGroupPanel"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/lib/societyChatGroups");
+  vi.doUnmock("../roster/RosterRail");
+  vi.doUnmock("./AgentChatPanel");
+  vi.doUnmock("./MeetingChat");
+  vi.doUnmock("./TeamLeadView");
+  vi.resetModules();
+});
 
 afterEach(() => { cleanup(); groupApi.remove.mockClear(); });
 

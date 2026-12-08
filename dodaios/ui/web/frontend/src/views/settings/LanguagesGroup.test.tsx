@@ -1,32 +1,41 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-// Identity translator + fixed language selections so the rendered text equals
-// the i18n keys — assertions can then match keys exactly.
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => key,
-  useUiLanguage: () => "en",
-  useReplyLanguage: () => "auto",
-  useSttLanguage: () => "auto",
-  // A wide list on purpose: the recogniser accepts far more languages than the
-  // three the interface is translated into, and the picker must show them.
-  // Long enough to be the real thing in miniature — the alphabetical head
-  // (Afrikaans, Albanian, Amharic, Armenian) that used to be the entire first
-  // screen is in here, which is what the shortlist band is measured against.
-  useSttLanguageOptions: () => [
-    "auto", "af", "am", "ar", "bn", "cs", "da", "de", "el", "en", "es", "fa",
-    "fi", "fr", "he", "hi", "hu", "id", "it", "ja", "ko", "nl", "no", "pl",
-    "pt", "ro", "ru", "sq", "sv", "th", "tr", "uk", "ur", "vi", "zh",
-  ],
-  setUiLanguage: vi.fn(),
-  setReplyLanguage: vi.fn(),
-  setSttLanguage: vi.fn(),
-  hydrateReplyLanguage: vi.fn(),
-  hydrateSttLanguage: vi.fn(),
-  hydrateUiLanguage: vi.fn(),
-}));
+let LanguagesGroup: typeof import("@/views/settings/LanguagesGroup").LanguagesGroup;
 
-import { LanguagesGroup } from "@/views/settings/LanguagesGroup";
+beforeAll(async () => {
+  vi.resetModules();
+  // Identity translator + fixed language selections so the rendered text equals
+  // the i18n keys — assertions can then match keys exactly.
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => key,
+    useUiLanguage: () => "en",
+    useReplyLanguage: () => "auto",
+    useSttLanguage: () => "auto",
+    // A wide list on purpose: the recogniser accepts far more languages than the
+    // three the interface is translated into, and the picker must show them.
+    // Long enough to be the real thing in miniature — the alphabetical head
+    // (Afrikaans, Albanian, Amharic, Armenian) that used to be the entire first
+    // screen is in here, which is what the shortlist band is measured against.
+    useSttLanguageOptions: () => [
+      "auto", "af", "am", "ar", "bn", "cs", "da", "de", "el", "en", "es", "fa",
+      "fi", "fr", "he", "hi", "hu", "id", "it", "ja", "ko", "nl", "no", "pl",
+      "pt", "ro", "ru", "sq", "sv", "th", "tr", "uk", "ur", "vi", "zh",
+    ],
+    setUiLanguage: vi.fn(),
+    setReplyLanguage: vi.fn(),
+    setSttLanguage: vi.fn(),
+    hydrateReplyLanguage: vi.fn(),
+    hydrateSttLanguage: vi.fn(),
+    hydrateUiLanguage: vi.fn(),
+  }));
+  ({ LanguagesGroup } = await import("@/views/settings/LanguagesGroup"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 afterEach(cleanup);
 

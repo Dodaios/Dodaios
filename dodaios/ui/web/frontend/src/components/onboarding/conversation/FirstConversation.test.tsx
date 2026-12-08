@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadLocaleChunk } from "@/i18n";
+import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { FirstConversation } from "./FirstConversation";
 import { _resetFirstConversationCache } from "./firstConversationApi";
@@ -46,16 +47,30 @@ beforeAll(async () => {
   await loadLocaleChunk("onboarding");
 });
 
+let prevScrollIntoView: PropertyDescriptor | undefined;
+let prevCatalog: ReturnType<typeof useAgentChatStore.getState>["catalog"];
+let prevConnections: ReturnType<typeof useAgentChatStore.getState>["connections"];
+
 beforeEach(() => {
   due = true;
   _resetFirstConversationCache();
+  prevCatalog = useAgentChatStore.getState().catalog;
+  prevConnections = useAgentChatStore.getState().connections;
+  useAgentChatStore.setState({ catalog: null, connections: [] });
   useEventStore.setState({ assistantName: "Nova" });
   stubFetch();
+  prevScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, writable: true, value: vi.fn() });
 });
 
 afterEach(() => {
   cleanup();
+  useAgentChatStore.setState({ catalog: prevCatalog, connections: prevConnections });
+  if (prevScrollIntoView) {
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", prevScrollIntoView);
+  } else {
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  }
   vi.unstubAllGlobals();
 });
 

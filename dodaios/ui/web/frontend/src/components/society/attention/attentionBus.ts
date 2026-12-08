@@ -141,6 +141,8 @@ export function currentFocus(): FocusReport {
 let lastSent = "";
 let debounce: ReturnType<typeof setTimeout> | null = null;
 let reporterStarted = false;
+let focusInterval: number | null = null;
+let focusUnsubs: Array<() => void> = [];
 
 function sendFocus(force = false): void {
   const report = currentFocus();
@@ -166,16 +168,38 @@ function startFocusReporter(): void {
   window.addEventListener("focus", scheduleFocus);
   window.addEventListener("blur", scheduleFocus);
   document.addEventListener("visibilitychange", scheduleFocus);
-  useAgentNavigation.subscribe((state, previous) => {
-    if (state.onScreen !== previous.onScreen) scheduleFocus();
-  });
-  useEventStore.subscribe((state, previous) => {
-    if (state.activeSection !== previous.activeSection) scheduleFocus();
-  });
-  useNotificationPrefs.subscribe((state, previous) => {
-    if (state.muted !== previous.muted) scheduleFocus();
-  });
-  window.setInterval(() => {
+  focusUnsubs = [
+    useAgentNavigation.subscribe((state, previous) => {
+      if (state.onScreen !== previous.onScreen) scheduleFocus();
+    }),
+    useEventStore.subscribe((state, previous) => {
+      if (state.activeSection !== previous.activeSection) scheduleFocus();
+    }),
+    useNotificationPrefs.subscribe((state, previous) => {
+      if (state.muted !== previous.muted) scheduleFocus();
+    }),
+  ];
+  focusInterval = window.setInterval(() => {
     if (currentFocus().appFocused) sendFocus(true);
   }, FOCUS_HEARTBEAT_MS);
+}
+
+/** Tear down focus-reporter listeners, timers, and subscriptions between tests. */
+export function resetFocusReporterForTests(): void {
+  if (typeof window !== "undefined") {
+    window.removeEventListener("focus", scheduleFocus);
+    window.removeEventListener("blur", scheduleFocus);
+    document.removeEventListener("visibilitychange", scheduleFocus);
+    if (focusInterval !== null) {
+      window.clearInterval(focusInterval);
+      focusInterval = null;
+    }
+  }
+  if (debounce) {
+    clearTimeout(debounce);
+    debounce = null;
+  }
+  for (const unsub of focusUnsubs.splice(0)) unsub();
+  reporterStarted = false;
+  lastSent = "";
 }

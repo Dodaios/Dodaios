@@ -85,7 +85,7 @@ function stubFetch() {
               : { ok: true, scope: "work" };
     return { ok: true, status: 200, json: async () => body } as Response;
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
 }
 
 function renderView() {
@@ -102,7 +102,11 @@ beforeAll(async () => {
   await loadLocaleChunk("memory");
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("Memory trust", () => {
   it("filters by work and private and marks the rows", async () => {

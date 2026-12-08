@@ -105,11 +105,16 @@ describe("a thread's code", () => {
   it("is copied with a word on what it is for", async () => {
     const writeText = vi.fn(async () => undefined);
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const origPushToast = useEventStore.getState().pushToast;
     const pushToast = vi.fn();
     useEventStore.setState({ pushToast });
-    await copyThreadCode("#3f9a2c");
-    expect(writeText).toHaveBeenCalledWith("#3f9a2c");
-    expect(pushToast).toHaveBeenCalledTimes(1);
-    expect(String(pushToast.mock.calls[0][1])).toContain("#3f9a2c");
+    try {
+      await copyThreadCode("#3f9a2c");
+      expect(writeText).toHaveBeenCalledWith("#3f9a2c");
+      expect(pushToast).toHaveBeenCalledTimes(1);
+      expect(String(pushToast.mock.calls[0][1])).toContain("#3f9a2c");
+    } finally {
+      useEventStore.setState({ pushToast: origPushToast });
+    }
   });
 });

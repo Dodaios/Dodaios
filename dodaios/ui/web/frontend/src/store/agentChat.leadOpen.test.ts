@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentChatSession } from "@/lib/agentChatApi";
-import { createAgentChatStore } from "@/store/agentChat";
+import { createAgentChatStore as rawCreateAgentChatStore } from "@/store/agentChat";
+
+const createdStores: Array<ReturnType<typeof rawCreateAgentChatStore>> = [];
+const createAgentChatStore: typeof rawCreateAgentChatStore = (...args) => {
+  const store = rawCreateAgentChatStore(...args);
+  createdStores.push(store);
+  return store;
+};
 
 /**
  * The front page opens the lead's one conversation. The route that names it
@@ -78,6 +85,7 @@ describe("opening the lead's conversation", () => {
     vi.stubGlobal("WebSocket", FakeSocket);
   });
   afterEach(() => {
+    for (const store of createdStores.splice(0)) store.getState().disconnect();
     vi.unstubAllGlobals();
     localStorage.clear();
   });
@@ -168,6 +176,7 @@ describe("coming back to the front page", () => {
     vi.stubGlobal("WebSocket", FakeSocket);
   });
   afterEach(() => {
+    for (const store of createdStores.splice(0)) store.getState().disconnect();
     vi.unstubAllGlobals();
     localStorage.clear();
   });

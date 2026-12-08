@@ -1,6 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetModules();
+});
 
 it("acknowledges the actual render quantum and catchup without sending pre-activation audio", async () => {
   type Processor = {
@@ -12,6 +15,7 @@ it("acknowledges the actual render quantum and catchup without sending pre-activ
   vi.stubGlobal("currentTime", 0);
   vi.stubGlobal("registerProcessor", (name: string, ctor: unknown) => processors.set(name, ctor as never));
   vi.stubGlobal("AudioWorkletProcessor", class { port = { onmessage: null, postMessage: vi.fn() }; });
+  vi.resetModules();
   await import("./pcm-worklet");
   const capture = new (processors.get("pcm-startup")!)();
   const block = new Float32Array(128).fill(0.02), output = new Float32Array(128);

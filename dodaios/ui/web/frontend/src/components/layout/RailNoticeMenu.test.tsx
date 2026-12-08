@@ -1,14 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
-vi.mock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
-
-import { NavRail } from "@/components/layout/NavRail";
-import { isDismissed, resetNoticeDismissals, SNOOZE_MS, UNSTAMPED_CLOSE_MS } from "@/components/layout/railNoticeDismiss";
 import type { RailNotice } from "@/components/layout/railNotices";
-import { useStatusLightStore } from "@/components/layout/statusLightStore";
-import { useEventStore } from "@/store/events";
+
+let NavRail: typeof import("@/components/layout/NavRail").NavRail;
+let isDismissed: typeof import("@/components/layout/railNoticeDismiss").isDismissed;
+let resetNoticeDismissals: typeof import("@/components/layout/railNoticeDismiss").resetNoticeDismissals;
+let SNOOZE_MS: typeof import("@/components/layout/railNoticeDismiss").SNOOZE_MS;
+let UNSTAMPED_CLOSE_MS: typeof import("@/components/layout/railNoticeDismiss").UNSTAMPED_CLOSE_MS;
+let useStatusLightStore: typeof import("@/components/layout/statusLightStore").useStatusLightStore;
+let useEventStore: typeof import("@/store/events").useEventStore;
 
 type Plugin = { id: string; display_name: string; status: string; reauth_at?: string | null };
 
@@ -34,7 +36,20 @@ function renderRail() {
 const GMAIL: Plugin = { id: "gmail", display_name: "Gmail", status: "needs_reauth", reauth_at: "2026-11-13T09:00:00+00:00" };
 const NOTION: Plugin = { id: "notion", display_name: "Notion", status: "needs_reauth", reauth_at: "2026-11-13T10:00:00+00:00" };
 
-beforeAll(async () => { await import("@/components/layout/RailNoticeTiles"); });
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
+  ({ NavRail } = await import("@/components/layout/NavRail"));
+  ({ isDismissed, resetNoticeDismissals, SNOOZE_MS, UNSTAMPED_CLOSE_MS } = await import("@/components/layout/railNoticeDismiss"));
+  ({ useStatusLightStore } = await import("@/components/layout/statusLightStore"));
+  ({ useEventStore } = await import("@/store/events"));
+  await import("@/components/layout/RailNoticeTiles");
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/bootStagger");
+  vi.resetModules();
+});
 
 beforeEach(() => {
   plugins = [];

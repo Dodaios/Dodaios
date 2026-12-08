@@ -32,8 +32,7 @@ function stubFetch() {
     async () =>
       ({ ok: false, status: 404, json: async () => ({}) }) as Response,
   );
-  (globalThis as unknown as { fetch: typeof fetch }).fetch =
-    fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
 }
 
 function renderDialog(ui: ReactElement) {
@@ -43,6 +42,7 @@ function renderDialog(ui: ReactElement) {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

@@ -35,7 +35,7 @@ function installFetch(routes: Record<string, (body: unknown) => unknown>) {
     const payload = handler(body);
     return { ok: true, status: 200, statusText: "OK", json: async () => payload } as Response;
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return calls;
 }
 
@@ -97,7 +97,11 @@ beforeEach(async () => {
   setUiLanguage("en");
   await loadLocaleChunk("computers");
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("machine kind", () => {
   it("reads the kind from where the machine came from and what it reported", () => {

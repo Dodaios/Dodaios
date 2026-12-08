@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { waitFor } from "@testing-library/react";
-import { createAgentChatStore, draftKey } from "./agentChat";
+import { createAgentChatStore as rawCreateAgentChatStore, draftKey } from "./agentChat";
+
+const createdStores: Array<ReturnType<typeof rawCreateAgentChatStore>> = [];
+const createAgentChatStore: typeof rawCreateAgentChatStore = (...args) => {
+  const store = rawCreateAgentChatStore(...args);
+  createdStores.push(store);
+  return store;
+};
 import type { AgentChatProvider, ChatSelection } from "@/lib/agentChatApi";
 
 const provider: AgentChatProvider = {
@@ -39,7 +46,10 @@ function backend(selection: ChatSelection | null = pick) {
 }
 
 beforeEach(() => { localStorage.clear(); vi.stubGlobal("WebSocket", Socket); });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  for (const store of createdStores.splice(0)) store.getState().disconnect();
+  vi.unstubAllGlobals();
+});
 
 describe("remembered Jarvis chat model", () => {
   it("restores the backend pick after local storage is cleared", async () => {

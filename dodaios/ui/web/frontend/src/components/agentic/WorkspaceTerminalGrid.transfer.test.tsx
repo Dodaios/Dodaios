@@ -9,38 +9,53 @@
  * when the pane arrived under another name. And only workspaces on the same
  * folder are offered at all: a pane never moves to another project's folder.
  */
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { SessionState } from "@/lib/agenticIdeApi";
-const api = vi.hoisted(() => ({ transfer: vi.fn(), move: vi.fn(), toast: vi.fn(), layout: vi.fn() }));
-vi.mock("@/lib/agenticIdeApi", () => ({ transferTerminal: api.transfer, moveTerminal: api.move, fetchWorkspaceLayout: api.layout }));
-vi.mock("@/store/events", () => ({ useEventStore: Object.assign(
-  (select: (state: unknown) => unknown) => select({ pushToast: api.toast }),
-  { getState: () => ({ pushToast: api.toast, assistantName: "Jarvis" }) },
-) }));
-vi.mock("./AgenticTerminal", () => ({ AgenticTerminal: (props: {
-  name: string;
-  onArrangeStart?: (event: React.PointerEvent) => void;
-  workspaceItems?: { label: string; run: () => void }[];
-}) => <div data-testid={`pane-${props.name}`}>
-  <button type="button" onPointerDown={props.onArrangeStart}>Move {props.name}</button>
-  {(props.workspaceItems ?? []).map((item) => <button key={item.label} type="button" onClick={item.run}>{props.name}: {item.label}</button>)}
-</div> }));
-vi.mock("@/hooks/useTheme", () => ({ useThemeValue: () => "dark" }));
-import { WorkspaceTerminalGrid } from "./WorkspaceTerminalGrid";
-import { balancedLayout } from "./workspaceDocking";
+const api = { transfer: vi.fn(), move: vi.fn(), toast: vi.fn(), layout: vi.fn() };
+
+let WorkspaceTerminalGrid: typeof import("./WorkspaceTerminalGrid").WorkspaceTerminalGrid;
+let balancedLayout: typeof import("./workspaceDocking").balancedLayout;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agenticIdeApi", () => ({ transferTerminal: api.transfer, moveTerminal: api.move, fetchWorkspaceLayout: api.layout }));
+  vi.doMock("@/store/events", () => ({ useEventStore: Object.assign(
+    (select: (state: unknown) => unknown) => select({ pushToast: api.toast }),
+    { getState: () => ({ pushToast: api.toast, assistantName: "Jarvis" }) },
+  ) }));
+  vi.doMock("./AgenticTerminal", () => ({ AgenticTerminal: (props: {
+    name: string;
+    onArrangeStart?: (event: React.PointerEvent) => void;
+    workspaceItems?: { label: string; run: () => void }[];
+  }) => <div data-testid={`pane-${props.name}`}>
+    <button type="button" onPointerDown={props.onArrangeStart}>Move {props.name}</button>
+    {(props.workspaceItems ?? []).map((item) => <button key={item.label} type="button" onClick={item.run}>{props.name}: {item.label}</button>)}
+  </div> }));
+  vi.doMock("@/hooks/useTheme", () => ({ useThemeValue: () => "dark" }));
+  ({ WorkspaceTerminalGrid } = await import("./WorkspaceTerminalGrid"));
+  ({ balancedLayout } = await import("./workspaceDocking"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.doUnmock("@/store/events");
+  vi.doUnmock("./AgenticTerminal");
+  vi.doUnmock("@/hooks/useTheme");
+  vi.resetModules();
+});
 
 class ResizeObserverStub { observe() {} disconnect() {} }
 class PointerEventStub extends MouseEvent {
   pointerId: number;
   constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 1; }
 }
-vi.stubGlobal("ResizeObserver", ResizeObserverStub);
-vi.stubGlobal("PointerEvent", PointerEventStub);
-
-const makeSession = (names = ["T1", "T2"]) => ({
-  id: "w1", folder: "C:/work/jarvis", layout: balancedLayout(names), terminals: names.map((name) => ({ name, key: name.toLowerCase(), history_id: `h-${name}`, display_name: "Claude Code", agent: "claude" })),
-}) as SessionState;
+let makeSession: (names?: string[]) => SessionState;
+beforeAll(() => {
+  makeSession = (names = ["T1", "T2"]) => ({
+    id: "w1", folder: "C:/work/jarvis", layout: balancedLayout(names), terminals: names.map((name) => ({ name, key: name.toLowerCase(), history_id: `h-${name}`, display_name: "Claude Code", agent: "claude" })),
+  }) as SessionState;
+});
 // Blog and VMs share this folder (spelled differently, as Windows allows);
 // Website is another project.
 const workspaces = [
@@ -67,8 +82,17 @@ function sidebarRow(id: string, name: string): HTMLElement {
 const blog = { id: "w2", name: "Blog", layout: { pane: "t1" },
   terminals: [{ key: "t1", name: "T1", agent: "claude", display_name: "Claude Code", history_id: "b-T1" }] };
 
-beforeEach(() => { vi.clearAllMocks(); api.layout.mockResolvedValue(blog); });
-afterEach(() => { cleanup(); document.body.innerHTML = ""; });
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+  vi.stubGlobal("PointerEvent", PointerEventStub);
+  api.layout.mockResolvedValue(blog);
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  document.body.innerHTML = "";
+});
 
 it("offers the other workspaces on this folder and moves the pane to the place picked", async () => {
   api.transfer.mockResolvedValue({ terminal: { name: "T3" }, state: { session: makeSession(["T1"]) } });

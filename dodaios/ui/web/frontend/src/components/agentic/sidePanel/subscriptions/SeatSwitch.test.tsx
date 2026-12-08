@@ -1,33 +1,45 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { AgentAccount, AutoSwitchState } from "@/lib/agentAccountsApi";
 
-vi.mock("@/lib/agentAccountsApi", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/agentAccountsApi")>("@/lib/agentAccountsApi");
-  return {
-    ...actual,
-    fetchAgentAccounts: vi.fn(),
-    fetchAgentUsage: vi.fn(),
-    fetchAutoSwitch: vi.fn(),
-    fetchModelFallback: vi.fn(),
-    switchSeat: vi.fn(),
-    updateAutoSwitch: vi.fn(),
-    updateModelFallback: vi.fn(),
-  };
-});
+let fetchAgentAccounts: typeof import("@/lib/agentAccountsApi").fetchAgentAccounts;
+let fetchAgentUsage: typeof import("@/lib/agentAccountsApi").fetchAgentUsage;
+let fetchAutoSwitch: typeof import("@/lib/agentAccountsApi").fetchAutoSwitch;
+let fetchModelFallback: typeof import("@/lib/agentAccountsApi").fetchModelFallback;
+let switchSeat: typeof import("@/lib/agentAccountsApi").switchSeat;
+let updateAutoSwitch: typeof import("@/lib/agentAccountsApi").updateAutoSwitch;
+let updateModelFallback: typeof import("@/lib/agentAccountsApi").updateModelFallback;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let SubscriptionsTab: typeof import("./SubscriptionsTab").SubscriptionsTab;
 
-vi.resetModules();
-const {
-  fetchAgentAccounts,
-  fetchAgentUsage,
-  fetchAutoSwitch,
-  fetchModelFallback,
-  switchSeat,
-  updateAutoSwitch,
-  updateModelFallback,
-} = await import("@/lib/agentAccountsApi");
-const { useEventStore } = await import("@/store/events");
-const { SubscriptionsTab } = await import("./SubscriptionsTab");
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agentAccountsApi", async () => {
+    const actual = await vi.importActual<typeof import("@/lib/agentAccountsApi")>("@/lib/agentAccountsApi");
+    return {
+      ...actual,
+      fetchAgentAccounts: vi.fn(),
+      fetchAgentUsage: vi.fn(),
+      fetchAutoSwitch: vi.fn(),
+      fetchModelFallback: vi.fn(),
+      switchSeat: vi.fn(),
+      updateAutoSwitch: vi.fn(),
+      updateModelFallback: vi.fn(),
+    };
+  });
+
+  ({
+    fetchAgentAccounts,
+    fetchAgentUsage,
+    fetchAutoSwitch,
+    fetchModelFallback,
+    switchSeat,
+    updateAutoSwitch,
+    updateModelFallback,
+  } = await import("@/lib/agentAccountsApi"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ SubscriptionsTab } = await import("./SubscriptionsTab"));
+});
 
 afterAll(() => {
   vi.doUnmock("@/lib/agentAccountsApi");

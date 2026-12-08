@@ -1,18 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatCatalog, AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { useEventStore } from "@/store/events";
-import { useThreadSearchStore } from "@/store/threadSearch";
-import { startCodingChat, startTeamChat } from "./startCodingChat";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeSidePanelStore } from "@/store/ideSidePanel";
-import { THREAD_OVERVIEW_HIDDEN_KEY, useThreadOverviewStore } from "@/store/threadOverview";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { useThreadSubagentsStore } from "@/store/threadSubagents";
 
-const api = vi.hoisted(() => ({
+const api = {
   fetchAgentChatCatalog: vi.fn(),
   fetchAgentConnections: vi.fn(),
   fetchProviderHealth: vi.fn(),
@@ -26,26 +18,61 @@ const api = vi.hoisted(() => ({
   fetchAgentChatQueue: vi.fn(),
   fetchTypeahead: vi.fn(),
   dismissAside: vi.fn(),
-}));
-vi.mock("@/lib/agentChatApi", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/agentChatApi")>()), ...api }));
-const teams = vi.hoisted(() => ({ rows: [] as unknown[] }));
-vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
-  useTeamThreads: () => ({ data: teams.rows }),
-}));
-vi.mock("@/lib/gitApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/gitApi")>()),
-  inspectGit: vi.fn().mockResolvedValue({ is_repo: false, branches: [], changes: [], remotes: [] }),
-  prepareGit: vi.fn(),
-}));
-vi.mock("@/lib/chatLibraryApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/chatLibraryApi")>()),
-  fetchProjectLaunchers: vi.fn().mockResolvedValue({ file_manager: true, editors: [{ id: "code", label: "VS Code" }], remote_url: null, remote_label: null }),
-}));
+};
+const teams = { rows: [] as unknown[] };
 
-import { ThreadView } from "./ThreadView";
-import { ThreadTree } from "./ThreadTree";
-import { setDraggedThread, useThreadChatStore } from "./threadModel";
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useThreadSearchStore: typeof import("@/store/threadSearch").useThreadSearchStore;
+let startCodingChat: typeof import("./startCodingChat").startCodingChat;
+let startTeamChat: typeof import("./startCodingChat").startTeamChat;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeSidePanelStore: typeof import("@/store/ideSidePanel").useIdeSidePanelStore;
+let THREAD_OVERVIEW_HIDDEN_KEY: typeof import("@/store/threadOverview").THREAD_OVERVIEW_HIDDEN_KEY;
+let useThreadOverviewStore: typeof import("@/store/threadOverview").useThreadOverviewStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let useThreadSubagentsStore: typeof import("@/store/threadSubagents").useThreadSubagentsStore;
+let ThreadView: typeof import("./ThreadView").ThreadView;
+let ThreadTree: typeof import("./ThreadTree").ThreadTree;
+let setDraggedThread: typeof import("./threadModel").setDraggedThread;
+let useThreadChatStore: typeof import("./threadModel").useThreadChatStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agentChatApi", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/agentChatApi")>()), ...api }));
+  vi.doMock("@/lib/teamThreadsApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
+    useTeamThreads: () => ({ data: teams.rows }),
+  }));
+  vi.doMock("@/lib/gitApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/gitApi")>()),
+    inspectGit: vi.fn().mockResolvedValue({ is_repo: false, branches: [], changes: [], remotes: [] }),
+    prepareGit: vi.fn(),
+  }));
+  vi.doMock("@/lib/chatLibraryApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/chatLibraryApi")>()),
+    fetchProjectLaunchers: vi.fn().mockResolvedValue({ file_manager: true, editors: [{ id: "code", label: "VS Code" }], remote_url: null, remote_label: null }),
+  }));
+
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useThreadSearchStore } = await import("@/store/threadSearch"));
+  ({ startCodingChat, startTeamChat } = await import("./startCodingChat"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeSidePanelStore } = await import("@/store/ideSidePanel"));
+  ({ THREAD_OVERVIEW_HIDDEN_KEY, useThreadOverviewStore } = await import("@/store/threadOverview"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ useThreadSubagentsStore } = await import("@/store/threadSubagents"));
+  ({ ThreadView } = await import("./ThreadView"));
+  ({ ThreadTree } = await import("./ThreadTree"));
+  ({ setDraggedThread, useThreadChatStore } = await import("./threadModel"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agentChatApi");
+  vi.doUnmock("@/lib/teamThreadsApi");
+  vi.doUnmock("@/lib/gitApi");
+  vi.doUnmock("@/lib/chatLibraryApi");
+  vi.resetModules();
+});
 
 class FakeSocket {
   static instances: FakeSocket[] = [];
@@ -103,6 +130,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useThreadChatStore.getState().disconnect();
   vi.unstubAllGlobals();
 });
 

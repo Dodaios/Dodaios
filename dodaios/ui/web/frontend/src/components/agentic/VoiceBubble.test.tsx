@@ -1,79 +1,83 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The store the bubble reads, as one mutable object a test can rewrite between
- * renders. Through `vi.hoisted` because the mock factory is lifted above
- * ordinary module code.
+ * renders.
  */
-const { pendingVoiceBatches, paneNotifications, storeState } = vi.hoisted(() => ({
-  pendingVoiceBatches: new Map<
-    string,
-    { batch_id: string; files: string[]; reserved?: boolean }
-  >(),
-  /** What the bell would be counting — the update card reads the same store. */
-  paneNotifications: [] as Array<Record<string, unknown>>,
-  storeState: {} as Record<string, unknown>,
-}));
+const pendingVoiceBatches = new Map<
+  string,
+  { batch_id: string; files: string[]; reserved?: boolean }
+>();
+/** What the bell would be counting — the update card reads the same store. */
+const paneNotifications = [] as Array<Record<string, unknown>>;
+const storeState = {} as Record<string, unknown>;
 
-vi.mock("@/store/events", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/store/events")>()),
-  useEventStore: (selector: (s: Record<string, unknown>) => unknown) =>
-    selector(storeState),
-}));
+let VoiceBubble: typeof import("./VoiceBubble").VoiceBubble;
+let resetDismissedNotices: typeof import("./VoiceBubbleNotice").resetDismissedNotices;
+let api: typeof import("@/lib/voiceApi");
+let ideApi: typeof import("@/lib/agenticIdeApi");
 
-vi.mock("@/lib/voiceApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/voiceApi")>()),
-  requestVoiceCall: vi.fn(async () => ({ armed: true })),
-  requestVoiceHangup: vi.fn(async () => ({ stopped: true })),
-  fetchSpeakerMute: vi.fn(async () => ({ muted: false, volume: 0.8, revision: 0 })),
-  toggleSpeakerMute: vi.fn(async () => ({ muted: true, volume: 0.8, revision: 1 })),
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/store/events", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/store/events")>()),
+    useEventStore: (selector: (s: Record<string, unknown>) => unknown) =>
+      selector(storeState),
+  }));
 
-vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
-  attachToTerminal: vi.fn(async (name: string, payload: { files?: File[] }) => {
-    const files = payload.files?.map((file) => file.name) ?? [];
-    pendingVoiceBatches.set("batch-1", { batch_id: "batch-1", files });
-    return {
-      terminal: name,
-      references: ["@.jarvis/drops/layout.png"],
-      files,
-      copied: 1,
-      submitted: false,
-      delivered: false,
-      staged_for_voice: 1,
-      voice_batch_id: "batch-1",
-      analysis: [],
-    };
-  }),
-  fetchAllVoiceAttachments: vi.fn(async () => ({
-    batches: Array.from(pendingVoiceBatches.values()).map((batch) => ({
-      ...batch,
-      terminal: "Mika",
-      reserved: batch.reserved ?? false,
+  vi.doMock("@/lib/voiceApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/voiceApi")>()),
+    requestVoiceCall: vi.fn(async () => ({ armed: true })),
+    requestVoiceHangup: vi.fn(async () => ({ stopped: true })),
+    fetchSpeakerMute: vi.fn(async () => ({ muted: false, volume: 0.8, revision: 0 })),
+    toggleSpeakerMute: vi.fn(async () => ({ muted: true, volume: 0.8, revision: 1 })),
+  }));
+
+  vi.doMock("@/lib/agenticIdeApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
+    attachToTerminal: vi.fn(async (name: string, payload: { files?: File[] }) => {
+      const files = payload.files?.map((file) => file.name) ?? [];
+      pendingVoiceBatches.set("batch-1", { batch_id: "batch-1", files });
+      return {
+        terminal: name,
+        references: ["@.jarvis/drops/layout.png"],
+        files,
+        copied: 1,
+        submitted: false,
+        delivered: false,
+        staged_for_voice: 1,
+        voice_batch_id: "batch-1",
+        analysis: [],
+      };
+    }),
+    fetchAllVoiceAttachments: vi.fn(async () => ({
+      batches: Array.from(pendingVoiceBatches.values()).map((batch) => ({
+        ...batch,
+        terminal: "Mika",
+        reserved: batch.reserved ?? false,
+      })),
     })),
-  })),
-  removeVoiceAttachment: vi.fn(async (_terminal: string, batchId: string) => {
-    pendingVoiceBatches.delete(batchId);
-  }),
-  fetchPaneNotifications: vi.fn(async () => ({
-    enabled: true,
-    unread: paneNotifications.filter((n) => !n.read).length,
-    notifications: paneNotifications,
-  })),
-}));
+    removeVoiceAttachment: vi.fn(async (_terminal: string, batchId: string) => {
+      pendingVoiceBatches.delete(batchId);
+    }),
+    fetchPaneNotifications: vi.fn(async () => ({
+      enabled: true,
+      unread: paneNotifications.filter((n) => !n.read).length,
+      notifications: paneNotifications,
+    })),
+  }));
 
-vi.mock("@/lib/sound", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/sound")>()),
-  playDropConfirm: vi.fn(),
-}));
+  vi.doMock("@/lib/sound", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/sound")>()),
+    playDropConfirm: vi.fn(),
+  }));
 
-vi.resetModules();
-const { VoiceBubble } = await import("./VoiceBubble");
-const { resetDismissedNotices } = await import("./VoiceBubbleNotice");
-const api = await import("@/lib/voiceApi");
-const ideApi = await import("@/lib/agenticIdeApi");
+  ({ VoiceBubble } = await import("./VoiceBubble"));
+  ({ resetDismissedNotices } = await import("./VoiceBubbleNotice"));
+  api = await import("@/lib/voiceApi");
+  ideApi = await import("@/lib/agenticIdeApi");
+});
 
 afterAll(() => {
   vi.doUnmock("@/store/events");

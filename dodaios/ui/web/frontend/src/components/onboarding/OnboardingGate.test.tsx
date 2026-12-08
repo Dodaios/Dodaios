@@ -1,36 +1,53 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
-vi.mock("./setup/SetupTour", () => ({
-  SetupTour: ({
-    preview,
-    startAt,
-    onFinished,
-  }: {
-    preview: boolean;
-    startAt?: string;
-    onFinished: () => void;
-  }) => (
-    <button type="button" data-testid="guide" data-preview={String(preview)} data-start={startAt ?? ""} onClick={onFinished}>
-      guide
-    </button>
-  ),
-}));
-vi.mock("./setup/SectionWalk", () => ({
-  SectionWalk: ({ onDone }: { onDone: () => void }) => (
-    <button type="button" data-testid="tour" onClick={onDone}>
-      tour
-    </button>
-  ),
-}));
+let OnboardingGate: typeof import("./OnboardingGate").OnboardingGate;
+let SETUP_REPLAY_EVENT: typeof import("./tourEvents").SETUP_REPLAY_EVENT;
+let TOUR_START_EVENT: typeof import("./tourEvents").TOUR_START_EVENT;
 
-import { OnboardingGate } from "./OnboardingGate";
-import { SETUP_REPLAY_EVENT, TOUR_START_EVENT } from "./tourEvents";
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("./setup/SetupTour", () => ({
+    SetupTour: ({
+      preview,
+      startAt,
+      onFinished,
+    }: {
+      preview: boolean;
+      startAt?: string;
+      onFinished: () => void;
+    }) => (
+      <button type="button" data-testid="guide" data-preview={String(preview)} data-start={startAt ?? ""} onClick={onFinished}>
+        guide
+      </button>
+    ),
+  }));
+  vi.doMock("./setup/SectionWalk", () => ({
+    SectionWalk: ({ onDone }: { onDone: () => void }) => (
+      <button type="button" data-testid="tour" onClick={onDone}>
+        tour
+      </button>
+    ),
+  }));
+  ({ OnboardingGate } = await import("./OnboardingGate"));
+  ({ SETUP_REPLAY_EVENT, TOUR_START_EVENT } = await import("./tourEvents"));
+});
 
-afterEach(() => {
+afterAll(() => {
+  vi.doUnmock("./setup/SetupTour");
+  vi.doUnmock("./setup/SectionWalk");
+  vi.resetModules();
+});
+
+afterEach(async () => {
   cleanup();
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
 });
 
 const base = {

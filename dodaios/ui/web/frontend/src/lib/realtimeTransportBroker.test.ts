@@ -47,12 +47,40 @@ class FakeSocket {
   }
 }
 
-afterEach(() => vi.unstubAllGlobals());
+const windowPropertyRestorers: Array<() => void> = [];
+
+function overrideWindowProperty(key: string, value: unknown): void {
+  const original = Object.getOwnPropertyDescriptor(window, key);
+  Object.defineProperty(window, key, {
+    configurable: true,
+    writable: true,
+    enumerable: true,
+    value,
+  });
+  windowPropertyRestorers.push(() => {
+    if (original) Object.defineProperty(window, key, original);
+    else Reflect.deleteProperty(window, key);
+  });
+}
+
+afterEach(async () => {
+  await Promise.resolve();
+  await Promise.resolve();
+  while (windowPropertyRestorers.length > 0) {
+    windowPropertyRestorers.pop()?.();
+  }
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("realtime transport broker", () => {
   it("builds the authenticated socket URL without exposing a session token", () => {
-    vi.stubGlobal("window", {
-      location: { protocol: "https:", host: "app.example" },
+    overrideWindowProperty("location", {
+      protocol: "https:",
+      host: "app.example",
+      hostname: "app.example",
+      origin: "https://app.example",
+      href: "https://app.example/",
     });
     expect(buildRealtimeTransportSocketUrl("single-use")).toBe(
       "wss://app.example/ws/realtime-transport?ticket=single-use",
@@ -60,8 +88,12 @@ describe("realtime transport broker", () => {
   });
 
   it("keeps an answered peer alive, then publishes a fresh offer after release", async () => {
-    vi.stubGlobal("window", {
-      location: { protocol: "https:", host: "app.example" },
+    overrideWindowProperty("location", {
+      protocol: "https:",
+      host: "app.example",
+      hostname: "app.example",
+      origin: "https://app.example",
+      href: "https://app.example/",
     });
     const sockets: FakeSocket[] = [];
     const transports: FakeTransport[] = [];
@@ -83,61 +115,70 @@ describe("realtime transport broker", () => {
       createOfferId: () => `offer-${++nextId}`,
     });
 
-    broker.start();
-    await vi.waitFor(() => expect(sockets).toHaveLength(1));
-    const socket = sockets[0];
-    socket.open();
-    await vi.waitFor(() => expect(socket.sent).toHaveLength(2));
-    expect(JSON.parse(socket.sent[0])).toEqual({
-      type: "authenticate",
-      desktop_capability: "desktop-only",
-    });
-    expect(JSON.parse(socket.sent[1])).toEqual({
-      type: "offer",
-      offer_id: "offer-1",
-      webrtc_offer_sdp: "offer-sdp-1",
-    });
+    try {
+      broker.start();
+      await vi.waitFor(() => expect(sockets).toHaveLength(1));
+      const socket = sockets[0];
+      socket.open();
+      await vi.waitFor(() => expect(socket.sent).toHaveLength(2));
+      expect(JSON.parse(socket.sent[0])).toEqual({
+        type: "authenticate",
+        desktop_capability: "desktop-only",
+      });
+      expect(JSON.parse(socket.sent[1])).toEqual({
+        type: "offer",
+        offer_id: "offer-1",
+        webrtc_offer_sdp: "offer-sdp-1",
+      });
 
-    socket.receive({
-      type: "answer",
-      offer_id: "offer-1",
-      webrtc_answer_sdp: "answer-sdp-1",
-    });
-    await vi.waitFor(() => expect(transports[0].answers).toEqual(["answer-sdp-1"]));
-    expect(transports[0].close).not.toHaveBeenCalled();
+      socket.receive({
+        type: "answer",
+        offer_id: "offer-1",
+        webrtc_answer_sdp: "answer-sdp-1",
+      });
+      await vi.waitFor(() => expect(transports[0].answers).toEqual(["answer-sdp-1"]));
+      expect(transports[0].close).not.toHaveBeenCalled();
 
-    socket.receive({ type: "release", offer_id: "offer-1" });
-    await vi.waitFor(() => expect(socket.sent).toHaveLength(3));
-    expect(transports[0].close).toHaveBeenCalledOnce();
-    expect(transports).toHaveLength(2);
-    expect(JSON.parse(socket.sent[2])).toEqual({
-      type: "offer",
-      offer_id: "offer-2",
-      webrtc_offer_sdp: "offer-sdp-2",
-    });
+      socket.receive({ type: "release", offer_id: "offer-1" });
+      await vi.waitFor(() => expect(socket.sent).toHaveLength(3));
+      expect(transports[0].close).toHaveBeenCalledOnce();
+      expect(transports).toHaveLength(2);
+      expect(JSON.parse(socket.sent[2])).toEqual({
+        type: "offer",
+        offer_id: "offer-2",
+        webrtc_offer_sdp: "offer-sdp-2",
+      });
 
-    socket.receive({
-      type: "answer",
-      offer_id: "offer-2",
-      webrtc_answer_sdp: "answer-sdp-2",
-    });
-    await vi.waitFor(() => expect(transports[1].answers).toEqual(["answer-sdp-2"]));
-    expect(transports[1].close).not.toHaveBeenCalled();
+      socket.receive({
+        type: "answer",
+        offer_id: "offer-2",
+        webrtc_answer_sdp: "answer-sdp-2",
+      });
+      await vi.waitFor(() => expect(transports[1].answers).toEqual(["answer-sdp-2"]));
+      expect(transports[1].close).not.toHaveBeenCalled();
 
-    broker.stop();
-    expect(transports[1].close).toHaveBeenCalledOnce();
-    expect(socket.close).toHaveBeenCalledOnce();
+      broker.stop();
+      expect(transports[1].close).toHaveBeenCalledOnce();
+      expect(socket.close).toHaveBeenCalledOnce();
+    } finally {
+      broker.stop();
+    }
   });
 
   it("reports an unavailable WebRTC capability without reconnecting forever", async () => {
-    vi.stubGlobal("window", {
-      location: { protocol: "https:", host: "app.example" },
+    overrideWindowProperty("location", {
+      protocol: "https:",
+      host: "app.example",
+      hostname: "app.example",
+      origin: "https://app.example",
+      href: "https://app.example/",
     });
     const socket = new FakeSocket("wss://app.example/ws/realtime-transport");
     const schedules: Array<() => void> = [];
     const broker = new RealtimeTransportBroker({
       mintTicket: vi.fn(async () => "ticket-1"),
       readDesktopCapability: () => "desktop-only",
+      readOfferRequirement: vi.fn(async () => true),
       createSocket: () => socket as unknown as WebSocket,
       createTransport: () => new FakeTransport(""),
       schedule: (callback) => {
@@ -146,15 +187,19 @@ describe("realtime transport broker", () => {
       },
     });
 
-    broker.start();
-    await vi.waitFor(() => expect(socket.onopen).not.toBeNull());
-    socket.open();
-    await vi.waitFor(() => expect(socket.close).toHaveBeenCalledOnce());
+    try {
+      broker.start();
+      await vi.waitFor(() => expect(socket.onopen).not.toBeNull());
+      socket.open();
+      await vi.waitFor(() => expect(socket.close).toHaveBeenCalledOnce());
 
-    expect(JSON.parse(socket.sent[1])).toEqual({
-      type: "unavailable",
-      reason: "webrtc_offer_unavailable",
-    });
-    expect(schedules).toHaveLength(0);
+      expect(JSON.parse(socket.sent[1])).toEqual({
+        type: "unavailable",
+        reason: "webrtc_offer_unavailable",
+      });
+      expect(schedules).toHaveLength(0);
+    } finally {
+      broker.stop();
+    }
   });
 });

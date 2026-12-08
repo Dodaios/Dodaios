@@ -1,15 +1,27 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import en from "@/i18n/locales/society/en.json";
 import type { BrowserLoginSource, BrowserProfilesSnapshot } from "@/lib/browserProfiles";
-import { BROWSER_PROFILE_CHANGED_EVENT, BROWSER_PROFILES_QUERY } from "@/lib/browserProfiles";
-import BrowserProfilesDialog from "./BrowserProfilesDialog";
 
-vi.mock("@/i18n", () => ({
-  useLocaleChunk: () => true,
-  useT: () => (key: string) => en.society.browser_profiles[key.replace("society.browser_profiles.", "") as keyof typeof en.society.browser_profiles] ?? key,
-}));
+let BROWSER_PROFILE_CHANGED_EVENT: typeof import("@/lib/browserProfiles").BROWSER_PROFILE_CHANGED_EVENT;
+let BROWSER_PROFILES_QUERY: typeof import("@/lib/browserProfiles").BROWSER_PROFILES_QUERY;
+let BrowserProfilesDialog: typeof import("./BrowserProfilesDialog").default;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useLocaleChunk: () => true,
+    useT: () => (key: string) => en.society.browser_profiles[key.replace("society.browser_profiles.", "") as keyof typeof en.society.browser_profiles] ?? key,
+  }));
+  ({ BROWSER_PROFILE_CHANGED_EVENT, BROWSER_PROFILES_QUERY } = await import("@/lib/browserProfiles"));
+  ({ default: BrowserProfilesDialog } = await import("./BrowserProfilesDialog"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 let snapshot: BrowserProfilesSnapshot;
 let calls: Array<{ path: string; method: string; body: Record<string, unknown> }>;

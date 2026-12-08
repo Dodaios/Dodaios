@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -19,12 +19,12 @@ const SRC = join(process.cwd(), "src");
 
 function sourceFiles(dir: string): string[] {
   const out: string[] = [];
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) {
-      if (name === "__fixtures__" || name === "node_modules") continue;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === "__fixtures__" || entry.name === "node_modules") continue;
       out.push(...sourceFiles(path));
-    } else if (/\.(tsx|ts)$/.test(name) && !/\.test\.(tsx|ts)$/.test(name)) {
+    } else if (entry.isFile() && /\.(tsx|ts)$/.test(entry.name) && !/\.test\.(tsx|ts)$/.test(entry.name)) {
       out.push(path);
     }
   }
@@ -40,6 +40,8 @@ function isDarkHex(hex: string): boolean {
 
 describe("no dark colour literal paints a surface", () => {
   const files = sourceFiles(SRC);
+  let cachedSources: { file: string; text: string }[] | null = null;
+  const readSources = () => (cachedSources ??= files.map((file) => ({ file, text: readFileSync(file, "utf8") })));
 
   it("finds the sources", () => {
     expect(files.length).toBeGreaterThan(100);
@@ -47,27 +49,27 @@ describe("no dark colour literal paints a surface", () => {
 
   it("has no dark hex background utility", () => {
     const hits: string[] = [];
-    for (const file of files) {
-      const text = readFileSync(file, "utf8");
+    for (const { file, text } of readSources()) {
       for (const m of text.matchAll(/\bbg-\[#([0-9a-fA-F]{3,8})\]/g)) {
         if (isDarkHex(m[1])) hits.push(`${relative(SRC, file)}: ${m[0]}`);
       }
     }
     expect(hits).toEqual([]);
-  });
+  }, 15_000);
 
   it("puts no black backdrop on a full-screen overlay", () => {
     const hits: string[] = [];
-    for (const file of files) {
-      const lines = readFileSync(file, "utf8").split("\n");
+    for (const { file, text } of readSources()) {
+      if (!text.includes("fixed inset-0")) continue;
+      // A presentation or video stage is black on purpose in both themes.
+      if (/PresentView|AppshotEditor/.test(file)) continue;
+      const lines = text.split("\n");
       lines.forEach((line, i) => {
         if (/fixed inset-0\b/.test(line) && /\bbg-black\/\d+/.test(line)) {
-          // A presentation or video stage is black on purpose in both themes.
-          if (/PresentView|AppshotEditor/.test(file)) return;
           hits.push(`${relative(SRC, file)}:${i + 1}`);
         }
       });
     }
     expect(hits).toEqual([]);
-  });
+  }, 15_000);
 });

@@ -1,32 +1,47 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { IdeProjectTree } from "./IdeProjectTree";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { IdeApiError, type IdeProject } from "@/lib/agenticIdeApi";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import type { IdeProject } from "@/lib/agenticIdeApi";
 
-const reorderWorkspaces = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/agenticIdeApi", () => {
-  class MockIdeApiError extends Error {
-    constructor(
-      message: string,
-      readonly status: number,
-    ) {
-      super(message);
-      this.name = "IdeApiError";
+const reorderWorkspaces = vi.fn();
+
+let IdeProjectTree: typeof import("./IdeProjectTree").IdeProjectTree;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let IdeApiError: typeof import("@/lib/agenticIdeApi").IdeApiError;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agenticIdeApi", () => {
+    class MockIdeApiError extends Error {
+      constructor(
+        message: string,
+        readonly status: number,
+      ) {
+        super(message);
+        this.name = "IdeApiError";
+      }
     }
-  }
-  return { reorderWorkspaces, IdeApiError: MockIdeApiError };
+    return { reorderWorkspaces, IdeApiError: MockIdeApiError };
+  });
+  vi.doMock("@/lib/chatLibraryApi", () => ({
+    patchProject: vi.fn(async () => ({})),
+    fetchProjectLaunchers: vi.fn(async () => ({ file_manager: false, editors: [], remote_url: null, remote_label: null })),
+    openProject: vi.fn(async () => ({ id: "p1" })),
+    ChatLibraryError: class extends Error {
+      constructor(message: string, readonly status: number) {
+        super(message);
+      }
+    },
+  }));
+  ({ IdeProjectTree } = await import("./IdeProjectTree"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ IdeApiError } = await import("@/lib/agenticIdeApi"));
 });
-vi.mock("@/lib/chatLibraryApi", () => ({
-  patchProject: vi.fn(async () => ({})),
-  fetchProjectLaunchers: vi.fn(async () => ({ file_manager: false, editors: [], remote_url: null, remote_label: null })),
-  openProject: vi.fn(async () => ({ id: "p1" })),
-  ChatLibraryError: class extends Error {
-    constructor(message: string, readonly status: number) {
-      super(message);
-    }
-  },
-}));
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.doUnmock("@/lib/chatLibraryApi");
+  vi.resetModules();
+});
 
 function workspace(id: string, name: string) {
   return { id, name, status: "open", live_terminals: 1, terminals: 1, restorable: true };
@@ -105,28 +120,38 @@ it("drags a workspace below its neighbour", async () => {
 it("shows a toast instead of reordering when the backend rejects", async () => {
   reorderWorkspaces.mockRejectedValueOnce(new Error("stale list"));
   const { useEventStore } = await import("@/store/events");
+  const origPushToast = useEventStore.getState().pushToast;
   const pushToast = vi.fn();
   useEventStore.setState({ pushToast } as never);
-  render(<IdeProjectTree />);
-  act(() => {
-    fireEvent.keyDown(screen.getByTestId("ide-workspace-w1"), { key: "ArrowDown", altKey: true });
-  });
-  await waitFor(() => expect(pushToast).toHaveBeenCalledWith("error", "stale list"));
+  try {
+    render(<IdeProjectTree />);
+    act(() => {
+      fireEvent.keyDown(screen.getByTestId("ide-workspace-w1"), { key: "ArrowDown", altKey: true });
+    });
+    await waitFor(() => expect(pushToast).toHaveBeenCalledWith("error", "stale list"));
+  } finally {
+    useEventStore.setState({ pushToast: origPushToast } as never);
+  }
 });
 
 it("names the restart when the backend predates the reorder endpoint", async () => {
   reorderWorkspaces.mockRejectedValueOnce(new IdeApiError("Method Not Allowed", 405));
   const { useEventStore } = await import("@/store/events");
+  const origPushToast = useEventStore.getState().pushToast;
   const pushToast = vi.fn();
   useEventStore.setState({ pushToast } as never);
-  render(<IdeProjectTree />);
-  act(() => {
-    fireEvent.keyDown(screen.getByTestId("ide-workspace-w1"), { key: "ArrowDown", altKey: true });
-  });
-  await waitFor(() =>
-    expect(pushToast).toHaveBeenCalledWith(
-      "error",
-      "This view is newer than the backend — restart the app and try again.",
-    ),
-  );
+  try {
+    render(<IdeProjectTree />);
+    act(() => {
+      fireEvent.keyDown(screen.getByTestId("ide-workspace-w1"), { key: "ArrowDown", altKey: true });
+    });
+    await waitFor(() =>
+      expect(pushToast).toHaveBeenCalledWith(
+        "error",
+        "This view is newer than the backend — restart the app and try again.",
+      ),
+    );
+  } finally {
+    useEventStore.setState({ pushToast: origPushToast } as never);
+  }
 });

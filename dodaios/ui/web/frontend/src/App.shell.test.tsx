@@ -1,70 +1,101 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import App from "@/App";
-import { useEventStore } from "@/store/events";
+let App: typeof import("@/App").default;
+let useEventStore: typeof import("@/store/events").useEventStore;
 
-vi.mock("@/hooks/useWebSocket", () => ({ useWebSocket: () => undefined }));
-vi.mock("@/hooks/useBrainStatus", () => ({ useBrainStatus: () => undefined }));
-vi.mock("@/hooks/useVoiceStatus", () => ({ useVoiceStatus: () => undefined }));
-vi.mock("@/hooks/useAssistantNameSeed", () => ({
-  useAssistantNameSeed: () => undefined,
-}));
-vi.mock("@/hooks/useCodingMode", () => ({ useCodingMode: () => undefined }));
-vi.mock("@/hooks/useSocietyWarmup", () => ({ useSocietyWarmup: () => undefined }));
-vi.mock("@/hooks/useResizablePane", () => ({
-  useResizablePane: () => ({
-    size: 280,
-    isResizing: false,
-    startResize: vi.fn(),
-    reset: vi.fn(),
-    nudge: vi.fn(),
-  }),
-}));
-vi.mock("@/lib/dictationTarget", () => ({
-  installDictationFocusTracker: () => vi.fn(),
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useWebSocket", () => ({ useWebSocket: () => undefined }));
+  vi.doMock("@/hooks/useBrainStatus", () => ({ useBrainStatus: () => undefined }));
+  vi.doMock("@/hooks/useVoiceStatus", () => ({ useVoiceStatus: () => undefined }));
+  vi.doMock("@/hooks/useAssistantNameSeed", () => ({
+    useAssistantNameSeed: () => undefined,
+  }));
+  vi.doMock("@/hooks/useCodingMode", () => ({ useCodingMode: () => undefined }));
+  vi.doMock("@/hooks/useSocietyWarmup", () => ({ useSocietyWarmup: () => undefined }));
+  vi.doMock("@/hooks/useResizablePane", () => ({
+    useResizablePane: () => ({
+      size: 280,
+      isResizing: false,
+      startResize: vi.fn(),
+      reset: vi.fn(),
+      nudge: vi.fn(),
+    }),
+  }));
+  vi.doMock("@/lib/dictationTarget", () => ({
+    installDictationFocusTracker: () => vi.fn(),
+  }));
 
-vi.mock("@/components/layout/Sidebar", () => ({
-  SIDEBAR_DEFAULT_WIDTH: 280,
-  SIDEBAR_RAIL_WIDTH: 56,
-  SIDEBAR_RAIL_AT_WIDTH: 168,
-  // App.tsx remembers the sidebar width under this key, so the mock has to
-  // carry it too or the shell throws before it renders anything.
-  SIDEBAR_WIDTH_STORAGE_KEY: "jarvis.sidebar.width.v3",
-  Sidebar: () => <aside data-testid="sidebar" />,
-}));
-vi.mock("@/components/layout/PaneResizer", () => ({
-  PaneResizer: () => <div data-testid="sidebar-resizer" />,
-}));
-vi.mock("@/components/layout/TopBar", () => ({
-  TopBar: () => <div data-testid="topbar" />,
-}));
-vi.mock("@/components/layout/MainView", () => ({
-  MainView: () => <div data-testid="main-view" />,
-}));
-vi.mock("@/components/layout/InputIsolationBanner", () => ({
-  InputIsolationBanner: () => null,
-}));
-vi.mock("@/components/layout/VoiceWarmingBanner", () => ({
-  VoiceWarmingBanner: () => null,
-}));
-vi.mock("@/components/voice/SubscriptionRealtimeTransportBroker", () => ({
-  SubscriptionRealtimeTransportBroker: () => null,
-}));
-vi.mock("@/components/voice/BrowserRealtimeControl", () => ({
-  BrowserRealtimeControl: () => null,
-  hasEmbeddedDesktopBridge: () => false,
-}));
-vi.mock("@/components/ToastLayer", () => ({ ToastLayer: () => null }));
-vi.mock("@/components/EditContextMenu", () => ({ EditContextMenu: () => null }));
-vi.mock("@/components/DodaiosDock", () => ({ DodaiosDock: () => null }));
-vi.mock("@/components/CliConnectPoller", () => ({ CliConnectPoller: () => null }));
-vi.mock("@/components/onboarding/OnboardingGate", () => ({
-  OnboardingGate: () => null,
-}));
+  vi.doMock("@/components/layout/Sidebar", () => ({
+    SIDEBAR_DEFAULT_WIDTH: 280,
+    SIDEBAR_RAIL_WIDTH: 56,
+    SIDEBAR_RAIL_AT_WIDTH: 168,
+    // App.tsx remembers the sidebar width under this key, so the mock has to
+    // carry it too or the shell throws before it renders anything.
+    SIDEBAR_WIDTH_STORAGE_KEY: "jarvis.sidebar.width.v3",
+    Sidebar: () => <aside data-testid="sidebar" />,
+  }));
+  vi.doMock("@/components/layout/PaneResizer", () => ({
+    PaneResizer: () => <div data-testid="sidebar-resizer" />,
+  }));
+  vi.doMock("@/components/layout/TopBar", () => ({
+    TopBar: () => <div data-testid="topbar" />,
+  }));
+  vi.doMock("@/components/layout/MainView", () => ({
+    MainView: () => <div data-testid="main-view" />,
+  }));
+  vi.doMock("@/components/layout/InputIsolationBanner", () => ({
+    InputIsolationBanner: () => null,
+  }));
+  vi.doMock("@/components/layout/VoiceWarmingBanner", () => ({
+    VoiceWarmingBanner: () => null,
+  }));
+  vi.doMock("@/components/voice/SubscriptionRealtimeTransportBroker", () => ({
+    SubscriptionRealtimeTransportBroker: () => null,
+  }));
+  vi.doMock("@/components/voice/BrowserRealtimeControl", () => ({
+    BrowserRealtimeControl: () => null,
+    hasEmbeddedDesktopBridge: () => false,
+  }));
+  vi.doMock("@/components/ToastLayer", () => ({ ToastLayer: () => null }));
+  vi.doMock("@/components/EditContextMenu", () => ({ EditContextMenu: () => null }));
+  vi.doMock("@/components/DodaiosDock", () => ({ DodaiosDock: () => null }));
+  vi.doMock("@/components/CliConnectPoller", () => ({ CliConnectPoller: () => null }));
+  vi.doMock("@/components/onboarding/OnboardingGate", () => ({
+    OnboardingGate: () => null,
+  }));
+  ({ default: App } = await import("@/App"));
+  ({ useEventStore } = await import("@/store/events"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useWebSocket");
+  vi.doUnmock("@/hooks/useBrainStatus");
+  vi.doUnmock("@/hooks/useVoiceStatus");
+  vi.doUnmock("@/hooks/useAssistantNameSeed");
+  vi.doUnmock("@/hooks/useCodingMode");
+  vi.doUnmock("@/hooks/useSocietyWarmup");
+  vi.doUnmock("@/hooks/useResizablePane");
+  vi.doUnmock("@/lib/dictationTarget");
+  vi.doUnmock("@/components/layout/Sidebar");
+  vi.doUnmock("@/components/layout/PaneResizer");
+  vi.doUnmock("@/components/layout/TopBar");
+  vi.doUnmock("@/components/layout/MainView");
+  vi.doUnmock("@/components/layout/InputIsolationBanner");
+  vi.doUnmock("@/components/layout/VoiceWarmingBanner");
+  vi.doUnmock("@/components/voice/SubscriptionRealtimeTransportBroker");
+  vi.doUnmock("@/components/voice/BrowserRealtimeControl");
+  vi.doUnmock("@/components/ToastLayer");
+  vi.doUnmock("@/components/EditContextMenu");
+  vi.doUnmock("@/components/DodaiosDock");
+  vi.doUnmock("@/components/CliConnectPoller");
+  vi.doUnmock("@/components/onboarding/OnboardingGate");
+  vi.resetModules();
+});
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
   useEventStore.setState({
     activeSection: "chats",
@@ -72,9 +103,19 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  useEventStore.setState({
+    activeSection: "chats",
+    solo: false,
+  });
+  window.history.replaceState(null, "", "/");
 });
 
 describe("App shell", () => {

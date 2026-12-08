@@ -1,12 +1,24 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KeybindRow, validationText } from "./KeybindRow";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const labels: Record<string, string> = {
   "settings_view.keybinds.validation.collision": "{combo} is already used by {action}",
   "settings_view.keybinds.hangup_label": "End call",
 };
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => labels[key] ?? key }));
+
+let KeybindRow: typeof import("./KeybindRow").KeybindRow;
+let validationText: typeof import("./KeybindRow").validationText;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => labels[key] ?? key }));
+  ({ KeybindRow, validationText } = await import("./KeybindRow"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ available: false })));

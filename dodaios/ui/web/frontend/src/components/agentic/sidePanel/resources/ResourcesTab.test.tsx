@@ -1,21 +1,38 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import {
-  endResourceTools,
-  fetchResources,
-  type ResourceApp,
-  type ResourceLoad,
-  type ResourceSnapshot,
+import type {
+  ResourceApp,
+  ResourceLoad,
+  ResourceSnapshot,
 } from "@/lib/resourcesApi";
-import { ResourcesTab } from "./ResourcesTab";
 
-vi.mock("@/lib/resourcesApi", () => ({ fetchResources: vi.fn(), endResourceTools: vi.fn() }));
-vi.mock("@/store/tiling", () => ({ isSectionOnScreen: () => true }));
-// The chart is the charting library's business; what this suite pins is which
-// metric it is asked to draw.
-vi.mock("./ResourceChart", () => ({
-  ResourceChart: ({ metric }: { metric: string }) => <div data-testid="resources-chart" data-metric={metric} />,
-}));
+let endResourceTools: typeof import("@/lib/resourcesApi").endResourceTools;
+let fetchResources: typeof import("@/lib/resourcesApi").fetchResources;
+let ResourcesTab: typeof import("./ResourcesTab").ResourcesTab;
+let fetchMock: ReturnType<typeof vi.mocked<typeof fetchResources>>;
+let endMock: ReturnType<typeof vi.mocked<typeof endResourceTools>>;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/resourcesApi", () => ({ fetchResources: vi.fn(), endResourceTools: vi.fn() }));
+  vi.doMock("@/store/tiling", () => ({ isSectionOnScreen: () => true }));
+  // The chart is the charting library's business; what this suite pins is which
+  // metric it is asked to draw.
+  vi.doMock("./ResourceChart", () => ({
+    ResourceChart: ({ metric }: { metric: string }) => <div data-testid="resources-chart" data-metric={metric} />,
+  }));
+  ({ endResourceTools, fetchResources } = await import("@/lib/resourcesApi"));
+  fetchMock = vi.mocked(fetchResources);
+  endMock = vi.mocked(endResourceTools);
+  ({ ResourcesTab } = await import("./ResourcesTab"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/resourcesApi");
+  vi.doUnmock("@/store/tiling");
+  vi.doUnmock("./ResourceChart");
+  vi.resetModules();
+});
 
 function load(cpu: number, memory: number, extra: Partial<ResourceLoad> = {}): ResourceLoad {
   return { cpu_percent: cpu, memory_mb: memory, processes: 2, threads: 8, gpu_memory_mb: 0, gpu_percent: 0, ...extra };
@@ -124,9 +141,6 @@ function settled(): ResourceSnapshot {
   const t = Array.from({ length: 31 }, (_, index) => 940 + index * 2);
   return { ...base, history: { ...base.history, t, series: { cpu: t.map(() => 30), memory: t.map(() => 50), gpu: t.map(() => 5) } } };
 }
-
-const fetchMock = vi.mocked(fetchResources);
-const endMock = vi.mocked(endResourceTools);
 
 beforeEach(() => {
   localStorage.clear();

@@ -1,19 +1,30 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import type { AgentRuntimeJob, AgentRuntimesResponse } from "@/lib/agentRuntimesApi";
-import { RuntimeChoice, RuntimeStatusRow } from "./RuntimePicker";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
-const { runtimes, ensure } = vi.hoisted(() => ({
-  ensure: vi.fn(),
-  runtimes: { value: null as unknown },
-}));
-vi.mock("@/lib/agentRuntimesApi", () => ({
-  fetchAgentRuntimes: () => Promise.resolve(runtimes.value),
-  ensureAgentRuntime: ensure,
-}));
+const ensure = vi.fn();
+const runtimes = { value: null as unknown };
+
+let RuntimeChoice: typeof import("./RuntimePicker").RuntimeChoice;
+let RuntimeStatusRow: typeof import("./RuntimePicker").RuntimeStatusRow;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  vi.doMock("@/lib/agentRuntimesApi", () => ({
+    fetchAgentRuntimes: () => Promise.resolve(runtimes.value),
+    ensureAgentRuntime: ensure,
+  }));
+  ({ RuntimeChoice, RuntimeStatusRow } = await import("./RuntimePicker"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/lib/agentRuntimesApi");
+  vi.resetModules();
+});
 
 function job(runtime: "hermes" | "openclaw", state: AgentRuntimeJob["state"]): AgentRuntimeJob {
   return {

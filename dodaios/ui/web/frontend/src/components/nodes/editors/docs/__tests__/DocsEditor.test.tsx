@@ -5,35 +5,72 @@
  * editor, a revision by the assistant replaces the content, and an editor
  * opened by a click into the page has its caret where the click was.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Editor } from "@tiptap/core";
 import type { ReactNode } from "react";
 
 import type { NodeCard } from "../../../nodeModel";
-import { RevisionContext, createRevisionSource } from "../../editorContext";
 import type { NodeEditorStart } from "../../types";
-import DocsEditor from "../index";
-import { linkHref } from "../Toolbar";
-import { barItem } from "../../testBar";
 
-vi.mock("@/i18n", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/i18n")>();
-  return { ...actual, useT: () => (key: string) => key, useUiLanguage: () => "en" };
-});
+let RevisionContext: typeof import("../../editorContext").RevisionContext;
+let createRevisionSource: typeof import("../../editorContext").createRevisionSource;
+let DocsEditor: typeof import("../index").default;
+let linkHref: typeof import("../Toolbar").linkHref;
+let barItem: typeof import("../../testBar").barItem;
 
-// jsdom lays nothing out; ProseMirror asks for rectangles when it scrolls the caret into view.
-const rect = () => ({ x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) });
-Range.prototype.getBoundingClientRect = rect as unknown as () => DOMRect;
-Range.prototype.getClientRects = (() => ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} })) as unknown as () => DOMRectList;
-document.elementFromPoint = (() => null) as typeof document.elementFromPoint;
-if (typeof window.ResizeObserver === "undefined") {
-  window.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
+function restoreProperty(target: object, key: PropertyKey, descriptor: PropertyDescriptor | undefined): void {
+  if (descriptor) Object.defineProperty(target, key, descriptor);
+  else Reflect.deleteProperty(target, key);
 }
+
+let savedRangeGetBoundingClientRect: PropertyDescriptor | undefined;
+let savedRangeGetClientRects: PropertyDescriptor | undefined;
+let savedDocumentElementFromPoint: PropertyDescriptor | undefined;
+let savedWindowResizeObserver: PropertyDescriptor | undefined;
+let installedResizeObserver = false;
+
+beforeAll(async () => {
+  // jsdom lays nothing out; ProseMirror asks for rectangles when it scrolls the caret into view.
+  savedRangeGetBoundingClientRect = Object.getOwnPropertyDescriptor(Range.prototype, "getBoundingClientRect");
+  savedRangeGetClientRects = Object.getOwnPropertyDescriptor(Range.prototype, "getClientRects");
+  savedDocumentElementFromPoint = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+  const rect = () => ({ x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) });
+  Range.prototype.getBoundingClientRect = rect as unknown as () => DOMRect;
+  Range.prototype.getClientRects = (() => ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} })) as unknown as () => DOMRectList;
+  document.elementFromPoint = (() => null) as typeof document.elementFromPoint;
+  if (typeof window.ResizeObserver === "undefined") {
+    savedWindowResizeObserver = Object.getOwnPropertyDescriptor(window, "ResizeObserver");
+    window.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    installedResizeObserver = true;
+  }
+
+  vi.resetModules();
+  vi.doMock("@/i18n", async () => {
+    const actual = await vi.importActual<typeof import("@/i18n")>("@/i18n");
+    return { ...actual, useT: () => (key: string) => key, useUiLanguage: () => "en" };
+  });
+  ({ RevisionContext, createRevisionSource } = await import("../../editorContext"));
+  ({ default: DocsEditor } = await import("../index"));
+  ({ linkHref } = await import("../Toolbar"));
+  ({ barItem } = await import("../../testBar"));
+}, 60_000);
+
+afterAll(() => {
+  restoreProperty(Range.prototype, "getBoundingClientRect", savedRangeGetBoundingClientRect);
+  restoreProperty(Range.prototype, "getClientRects", savedRangeGetClientRects);
+  restoreProperty(document, "elementFromPoint", savedDocumentElementFromPoint);
+  if (installedResizeObserver) {
+    restoreProperty(window, "ResizeObserver", savedWindowResizeObserver);
+    installedResizeObserver = false;
+  }
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 const NODE = {
   key: "k",

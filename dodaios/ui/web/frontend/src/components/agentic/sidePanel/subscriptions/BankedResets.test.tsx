@@ -1,14 +1,30 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { consumeAccountReset, fetchAccountResets, ResetRequestError, type AccountResets } from "@/lib/agentResetsApi";
-import { openExternalUrl } from "@/lib/openExternal";
-import { BankedResets } from "./BankedResets";
+import type { AccountResets } from "@/lib/agentResetsApi";
 
-vi.mock("@/lib/agentResetsApi", async () => ({
-  ...await vi.importActual<typeof import("@/lib/agentResetsApi")>("@/lib/agentResetsApi"),
-  consumeAccountReset: vi.fn(), fetchAccountResets: vi.fn(),
-}));
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn(async () => true) }));
+let consumeAccountReset: typeof import("@/lib/agentResetsApi").consumeAccountReset;
+let fetchAccountResets: typeof import("@/lib/agentResetsApi").fetchAccountResets;
+let ResetRequestError: typeof import("@/lib/agentResetsApi").ResetRequestError;
+let openExternalUrl: typeof import("@/lib/openExternal").openExternalUrl;
+let BankedResets: typeof import("./BankedResets").BankedResets;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agentResetsApi", async () => ({
+    ...await vi.importActual<typeof import("@/lib/agentResetsApi")>("@/lib/agentResetsApi"),
+    consumeAccountReset: vi.fn(), fetchAccountResets: vi.fn(),
+  }));
+  vi.doMock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn(async () => true) }));
+  ({ consumeAccountReset, fetchAccountResets, ResetRequestError } = await import("@/lib/agentResetsApi"));
+  ({ openExternalUrl } = await import("@/lib/openExternal"));
+  ({ BankedResets } = await import("./BankedResets"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/agentResetsApi");
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 const inventory: AccountResets = {
   account_id: "codex:test", status: "ok", available_count: 3,

@@ -108,6 +108,12 @@ describe("synchronized terminal output", () => {
   it("honors Codex frame markers split across writes through the real xterm parser", async () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     vi.stubGlobal("matchMedia", () => ({ matches: false, addListener() {}, removeListener() {} }));
+    const resizeListeners: Array<{ fn: EventListenerOrEventListenerObject; opts?: boolean | AddEventListenerOptions }> = [];
+    const origAddEventListener = window.addEventListener.bind(window);
+    vi.spyOn(window, "addEventListener").mockImplementation((type, listener, options) => {
+      if (type === "resize" && listener) resizeListeners.push({ fn: listener, opts: options });
+      return origAddEventListener(type, listener as EventListenerOrEventListenerObject, options);
+    });
     const host = document.createElement("div");
     document.body.append(host);
     const term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true });
@@ -140,8 +146,14 @@ describe("synchronized terminal output", () => {
       expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("partial frame");
     } finally {
       bridge?.dispose();
+      // xterm's CoreBrowserService creates _screenDprMonitor without registering it for disposal,
+      // leaving a window resize listener that accesses matchMedia after unstubAllGlobals().
+      (term as unknown as { _core?: { _coreBrowserService?: { _screenDprMonitor?: { dispose(): void } } } })
+        ._core?._coreBrowserService?._screenDprMonitor?.dispose?.();
       term.dispose();
+      for (const { fn, opts } of resizeListeners) window.removeEventListener("resize", fn, opts);
       host.remove();
+      vi.restoreAllMocks();
       vi.unstubAllGlobals();
     }
   });

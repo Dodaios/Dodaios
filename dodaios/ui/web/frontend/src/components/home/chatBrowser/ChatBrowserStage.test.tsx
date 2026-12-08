@@ -1,26 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, test, vi } from "vitest";
-import { ChatWithBrowser, LINGER_MS } from "./ChatBrowserStage";
-import { requestAgentBrowserStage } from "./openEvent";
-import { setAgentBrowserSlot, useAgentBrowserStaged } from "./slot";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
-vi.mock("@/i18n", () => ({
-  fill: (template: string, vars: Record<string, string>) =>
-    template.replace(/\{(\w+)\}/g, (_, key: string) => vars[key] ?? ""),
-  useT: () => (key: string) => ({
-    "sidebar.conversation": "Dodaios",
-    "agent_browser.driving": "{assistant} has control",
-    "agent_browser.you_drive": "You have control",
-    "agent_browser.take_over": "Take over",
-    "agent_browser.hand_back": "Hand back",
-    "agent_browser.needs_you": "{assistant} needs you here",
-    "agent_browser.ready": "Ready",
-    "agent_browser.working": "Working",
-    "agent_browser.connecting": "Connecting…",
-    "agent_browser.private_hint": "Not recorded, not shown to {assistant}.",
-  } as Record<string, string>)[key] ?? key,
-}));
-const { control, view, browser, state } = vi.hoisted(() => ({
+const { control, view, browser, state } = {
   control: vi.fn(),
   view: vi.fn(),
   browser: { open: true, running: true, mode: "own" },
@@ -31,16 +12,52 @@ const { control, view, browser, state } = vi.hoisted(() => ({
     takeoverRequest: undefined as undefined | { id: string; reason: string },
     pointer: undefined as undefined | Record<string, number>,
   },
-}));
-vi.mock("@/components/society/cardData", () => ({
-  useAgentBrowserOpen: () => ({ data: browser }),
-}));
-vi.mock("@/components/society/card/useBrowserView", () => ({
-  useBrowserView: (agentId: string, enabled: boolean) => {
-    view(agentId, enabled);
-    return { canvas: { current: null }, state, control, approve: vi.fn() };
-  },
-}));
+};
+
+let ChatWithBrowser: typeof import("./ChatBrowserStage").ChatWithBrowser;
+let LINGER_MS: typeof import("./ChatBrowserStage").LINGER_MS;
+let requestAgentBrowserStage: typeof import("./openEvent").requestAgentBrowserStage;
+let setAgentBrowserSlot: typeof import("./slot").setAgentBrowserSlot;
+let useAgentBrowserStaged: typeof import("./slot").useAgentBrowserStaged;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    fill: (template: string, vars: Record<string, string>) =>
+      template.replace(/\{(\w+)\}/g, (_, key: string) => vars[key] ?? ""),
+    useT: () => (key: string) => ({
+      "sidebar.conversation": "Dodaios",
+      "agent_browser.driving": "{assistant} has control",
+      "agent_browser.you_drive": "You have control",
+      "agent_browser.take_over": "Take over",
+      "agent_browser.hand_back": "Hand back",
+      "agent_browser.needs_you": "{assistant} needs you here",
+      "agent_browser.ready": "Ready",
+      "agent_browser.working": "Working",
+      "agent_browser.connecting": "Connecting…",
+      "agent_browser.private_hint": "Not recorded, not shown to {assistant}.",
+    } as Record<string, string>)[key] ?? key,
+  }));
+  vi.doMock("@/components/society/cardData", () => ({
+    useAgentBrowserOpen: () => ({ data: browser }),
+  }));
+  vi.doMock("@/components/society/card/useBrowserView", () => ({
+    useBrowserView: (agentId: string, enabled: boolean) => {
+      view(agentId, enabled);
+      return { canvas: { current: null }, state, control, approve: vi.fn() };
+    },
+  }));
+  ({ ChatWithBrowser, LINGER_MS } = await import("./ChatBrowserStage"));
+  ({ requestAgentBrowserStage } = await import("./openEvent"));
+  ({ setAgentBrowserSlot, useAgentBrowserStaged } = await import("./slot"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/components/society/cardData");
+  vi.doUnmock("@/components/society/card/useBrowserView");
+  vi.resetModules();
+});
 
 function mount() {
   return render(<ChatWithBrowser><div data-testid="the-chat">chat</div></ChatWithBrowser>);

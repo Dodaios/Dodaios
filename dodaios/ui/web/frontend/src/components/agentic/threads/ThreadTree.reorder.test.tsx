@@ -1,21 +1,40 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { useEventStore } from "@/store/events";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { ThreadTree } from "./ThreadTree";
-import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, draggedThread, useThreadChatStore } from "./threadModel";
 
-vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
-  useTeamThreads: () => ({ data: [] }),
-}));
-vi.mock("../useSessionGitHub", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../useSessionGitHub")>()),
-  useThreadGitHub: () => ({ status: null, pending: false }),
-}));
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let ThreadTree: typeof import("./ThreadTree").ThreadTree;
+let THREAD_DRAG_MIME: typeof import("./threadModel").THREAD_DRAG_MIME;
+let THREAD_PROJECT_DRAG_MIME: typeof import("./threadModel").THREAD_PROJECT_DRAG_MIME;
+let draggedThread: typeof import("./threadModel").draggedThread;
+let useThreadChatStore: typeof import("./threadModel").useThreadChatStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/teamThreadsApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
+    useTeamThreads: () => ({ data: [] }),
+  }));
+  vi.doMock("../useSessionGitHub", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../useSessionGitHub")>()),
+    useThreadGitHub: () => ({ status: null, pending: false }),
+  }));
+
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ ThreadTree } = await import("./ThreadTree"));
+  ({ THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, draggedThread, useThreadChatStore } = await import("./threadModel"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/teamThreadsApi");
+  vi.doUnmock("../useSessionGitHub");
+  vi.resetModules();
+});
 
 const ORDER_KEY = "jarvis.agenticIde.threadOrder.v1";
 const DAY = 86_400_000;

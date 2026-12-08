@@ -1,11 +1,26 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const motion = vi.hoisted(() => ({ reduced: false }));
-vi.mock("framer-motion", () => ({ useReducedMotion: () => motion.reduced }));
+import type { PetAnimation } from "@/lib/petStates";
 
-import { PetSprite, integerScaleFor, spriteFrameAt } from "@/components/pets/PetSprite";
-import { resolvePetAnimation, type PetAnimation } from "@/lib/petStates";
+const motion = { reduced: false };
+
+let PetSprite: typeof import("@/components/pets/PetSprite").PetSprite;
+let integerScaleFor: typeof import("@/components/pets/PetSprite").integerScaleFor;
+let spriteFrameAt: typeof import("@/components/pets/PetSprite").spriteFrameAt;
+let resolvePetAnimation: typeof import("@/lib/petStates").resolvePetAnimation;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("framer-motion", () => ({ useReducedMotion: () => motion.reduced }));
+  ({ PetSprite, integerScaleFor, spriteFrameAt } = await import("@/components/pets/PetSprite"));
+  ({ resolvePetAnimation } = await import("@/lib/petStates"));
+});
+
+afterAll(() => {
+  vi.doUnmock("framer-motion");
+  vi.resetModules();
+});
 
 const ANIMATIONS: Record<string, PetAnimation> = {
   idle: { row: 0, frames: 4, fps: 4, loop: true },

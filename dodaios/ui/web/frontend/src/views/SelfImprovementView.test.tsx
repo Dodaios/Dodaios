@@ -216,7 +216,7 @@ function installFetch(overview: SelfImprovementOverview | null, status = 200, op
     }
     return { ok: false, status: 404, json: async () => ({ detail: "nope" }) } as Response;
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return calls;
 }
 
@@ -236,6 +236,7 @@ describe("SelfImprovementView", () => {
   });
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -483,6 +484,7 @@ describe("SelfImprovementView, before and while tasks are built", () => {
   });
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -566,6 +568,7 @@ describe("SelfImprovementView, in daily use", () => {
   });
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -627,6 +630,7 @@ describe("SelfImprovementView, notes it wrote for itself", () => {
   });
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -761,6 +765,7 @@ describe("SelfImprovementView, the lead's first move", () => {
   });
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -828,6 +833,7 @@ describe("SelfImprovementView, the person's locks", () => {
   });
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 

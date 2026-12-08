@@ -1,27 +1,43 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import type { TeamThread } from "@/lib/teamThreadsApi";
-import { TEAM_DRAFT } from "@/store/ideThreads";
-import { buildBoard, type StepBand } from "./board";
-import { closeAllMemberStreams } from "./memberStreams";
-import { TeamThreadView } from "./TeamThreadView";
+import type { StepBand } from "./board";
 
-vi.mock("@/i18n", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/i18n")>()),
-  useT: () => (key: string) => key,
-  fill: (template: string, vars: Record<string, unknown>) => `${template} ${JSON.stringify(vars)}`,
-}));
+let TEAM_DRAFT: typeof import("@/store/ideThreads").TEAM_DRAFT;
+let buildBoard: typeof import("./board").buildBoard;
+let closeAllMemberStreams: typeof import("./memberStreams").closeAllMemberStreams;
+let TeamThreadView: typeof import("./TeamThreadView").TeamThreadView;
 
-// A plain stand-in for the combobox, so a test can pick an option.
-vi.mock("@/components/ui/select", () => ({
-  BrandedSelect: ({ options, onValueChange, testId, value }: {
-    options: { value: string; label: string }[]; onValueChange: (value: string) => void; testId: string; value: string;
-  }) => <div data-testid={testId} data-value={value}>
-    {options.map((option) => <button key={option.value} type="button" onClick={() => onValueChange(option.value)}>{option.label}</button>)}
-  </div>,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/i18n")>()),
+    useT: () => (key: string) => key,
+    fill: (template: string, vars: Record<string, unknown>) => `${template} ${JSON.stringify(vars)}`,
+  }));
+
+  // A plain stand-in for the combobox, so a test can pick an option.
+  vi.doMock("@/components/ui/select", () => ({
+    BrandedSelect: ({ options, onValueChange, testId, value }: {
+      options: { value: string; label: string }[]; onValueChange: (value: string) => void; testId: string; value: string;
+    }) => <div data-testid={testId} data-value={value}>
+      {options.map((option) => <button key={option.value} type="button" onClick={() => onValueChange(option.value)}>{option.label}</button>)}
+    </div>,
+  }));
+
+  ({ TEAM_DRAFT } = await import("@/store/ideThreads"));
+  ({ buildBoard } = await import("./board"));
+  ({ closeAllMemberStreams } = await import("./memberStreams"));
+  ({ TeamThreadView } = await import("./TeamThreadView"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/components/ui/select");
+  vi.resetModules();
+});
 
 class QuietSocket {
   onopen: (() => void) | null = null;

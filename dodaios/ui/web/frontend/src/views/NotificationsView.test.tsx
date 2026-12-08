@@ -1,8 +1,18 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { NotificationsView } from "./NotificationsView";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+let NotificationsView: typeof import("./NotificationsView").NotificationsView;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  ({ NotificationsView } = await import("./NotificationsView"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const SETTINGS = {

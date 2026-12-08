@@ -174,8 +174,21 @@ describe("ChatStage (agent chat)", () => {
   }, 60_000);
 
   let scrollTo: ReturnType<typeof vi.fn>;
+  let prevScrollTo: PropertyDescriptor | undefined;
+  let prevScrollIntoView: PropertyDescriptor | undefined;
+  const origEventPushToast = useEventStore.getState().pushToast;
+  const origAgentChatMethods = (() => {
+    const s = useAgentChatStore.getState();
+    return { send: s.send, cancel: s.cancel, setPlan: s.setPlan, loadCatalog: s.loadCatalog, loadSessions: s.loadSessions, loadModels: s.loadModels };
+  })();
+  const origAgentSessionMethods = (() => {
+    const s = useAgentSessionStore.getState();
+    return { send: s.send, cancel: s.cancel, setPlan: s.setPlan, loadCatalog: s.loadCatalog, loadSessions: s.loadSessions, loadModels: s.loadModels };
+  })();
 
   beforeEach(() => {
+    prevScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollTo");
+    prevScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
     scrollTo = vi.fn();
     Object.defineProperty(HTMLElement.prototype, "scrollTo", {
       configurable: true,
@@ -197,6 +210,13 @@ describe("ChatStage (agent chat)", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    useEventStore.setState({ pushToast: origEventPushToast });
+    useAgentChatStore.setState(origAgentChatMethods);
+    useAgentSessionStore.setState(origAgentSessionMethods);
+    if (prevScrollTo) Object.defineProperty(HTMLElement.prototype, "scrollTo", prevScrollTo);
+    else delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
+    if (prevScrollIntoView) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", prevScrollIntoView);
+    else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 
   it.each([

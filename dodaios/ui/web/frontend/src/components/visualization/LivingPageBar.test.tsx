@@ -1,14 +1,26 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => (key === "living_pages.updated" ? "Updated {0}" : key === "living_pages.every" ? "Refreshes every {0}" : key),
-  useUiLanguage: () => "en",
-}));
+let LivingPageBar: typeof import("./LivingPageBar").default;
+let cadence: typeof import("./livingPage").cadence;
+let isLivingSlug: typeof import("./livingPage").isLivingSlug;
+let relativeTime: typeof import("./livingPage").relativeTime;
 
-import LivingPageBar from "./LivingPageBar";
-import { cadence, isLivingSlug, relativeTime } from "./livingPage";
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => (key === "living_pages.updated" ? "Updated {0}" : key === "living_pages.every" ? "Refreshes every {0}" : key),
+    useUiLanguage: () => "en",
+  }));
+  ({ default: LivingPageBar } = await import("./LivingPageBar"));
+  ({ cadence, isLivingSlug, relativeTime } = await import("./livingPage"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 afterEach(() => {
   cleanup();

@@ -1,19 +1,30 @@
 import { useEffect } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionState } from "@/lib/agenticIdeApi";
 
-const lifecycle = vi.hoisted(() => ({ mount: vi.fn(), unmount: vi.fn() }));
-vi.mock("./WorkspaceTerminalGrid", () => ({
-  WorkspaceTerminalGrid: ({ session, active, disabled }: { session: SessionState; active: boolean; disabled: boolean }) => {
-    useEffect(() => {
-      lifecycle.mount(session.id);
-      return () => lifecycle.unmount(session.id);
-    }, []);
-    return <input aria-label={session.id} data-active={String(active)} disabled={disabled} defaultValue={session.name} />;
-  },
-}));
-import { RetainedWorkspaceGrid } from "./RetainedWorkspaceGrid";
+const lifecycle = { mount: vi.fn(), unmount: vi.fn() };
+
+let RetainedWorkspaceGrid: typeof import("./RetainedWorkspaceGrid").RetainedWorkspaceGrid;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("./WorkspaceTerminalGrid", () => ({
+    WorkspaceTerminalGrid: ({ session, active, disabled }: { session: SessionState; active: boolean; disabled: boolean }) => {
+      useEffect(() => {
+        lifecycle.mount(session.id);
+        return () => lifecycle.unmount(session.id);
+      }, []);
+      return <input aria-label={session.id} data-active={String(active)} disabled={disabled} defaultValue={session.name} />;
+    },
+  }));
+  ({ RetainedWorkspaceGrid } = await import("./RetainedWorkspaceGrid"));
+});
+
+afterAll(() => {
+  vi.doUnmock("./WorkspaceTerminalGrid");
+  vi.resetModules();
+});
 
 const session = (id: string, count = 1) => ({
   id, name: id,

@@ -1,62 +1,15 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import type { SectionHealth } from "@/hooks/useProviders";
 
-// Mutable mock store state — hoisted so the vi.mock factories below can close
-// over it. Each test sets `activeSection` before rendering and inspects the
-// `setActiveSection` spy.
-const { mockState } = vi.hoisted(() => ({
-  mockState: {
-    activeSection: "settings" as string,
-    solo: false,
-    setActiveSection: vi.fn(),
-  },
-}));
+const mockState = {
+  activeSection: "settings" as string,
+  solo: false,
+  setActiveSection: vi.fn(),
+};
 
-const { mockHealth } = vi.hoisted(() => ({
-  mockHealth: {} as Record<string, SectionHealth>,
-}));
-
-vi.mock("@/store/events", () => ({
-  useEventStore: (selector: (s: typeof mockState) => unknown) => selector(mockState),
-}));
-
-vi.mock("@/i18n", () => ({
-  // Identity translator: labels resolve to their keys (or the English
-  // fallback where the nav item defines one), so assertions match keys.
-  useT: () => (key: string) => key,
-  useUiLanguage: () => "en",
-}));
-
-vi.mock("@/hooks/useProviders", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/hooks/useProviders")>();
-  return {
-    ...actual,
-    useSectionHealth: () => ({ health: mockHealth, reload: vi.fn() }),
-  };
-});
-
-// ViewHeader lives in ChatsView, which drags in the whole chat surface. The
-// hub only needs the header's shape, so stub it. `right` must pass through:
-// the hub's search box lives in that slot.
-vi.mock("@/views/ChatsView", () => ({
-  ViewHeader: ({
-    title,
-    subtitle,
-    right,
-  }: {
-    title: string;
-    subtitle?: string;
-    right?: ReactNode;
-  }) => (
-    <header data-testid="view-header">
-      <span data-testid="view-header-title">{title}</span>
-      <span data-testid="view-header-subtitle">{subtitle}</span>
-      {right}
-    </header>
-  ),
-}));
+const mockHealth: Record<string, SectionHealth> = {};
 
 // Stub every tab — the hub is a thin shell; what matters is WHICH tab it
 // renders for an active id, not the tabs' own behaviour.
@@ -64,36 +17,103 @@ function stub(testid: string) {
   return () => <div data-testid={testid}>{testid}</div>;
 }
 
-vi.mock("@/views/SettingsView", () => ({
-  SettingsView: ({ searchTarget, sections, title }: { searchTarget?: string; sections?: readonly string[]; title?: string }) => (
-    <div
-      data-testid="TAB_SETTINGS"
-      data-search-target={searchTarget}
-      data-sections={sections?.join(",") ?? "all"}
-      data-title={title ?? ""}
-    />
-  ),
-}));
-vi.mock("@/views/ProfileView", () => ({ ProfileView: stub("TAB_PROFILE") }));
-vi.mock("@/views/AssistantProfileView", () => ({
-  AssistantProfileView: stub("TAB_INSTRUCTIONS"),
-}));
-vi.mock("@/views/socials/SocialsView", () => ({ SocialsView: stub("TAB_SOCIALS") }));
-vi.mock("@/views/ApiKeysView", () => ({ ApiKeysView: stub("TAB_APIKEYS") }));
-vi.mock("@/views/TelephonyView", () => ({
-  TelephonySetupView: stub("TAB_TELEPHONY_SETUP"),
-}));
-vi.mock("@/views/ComputersView", () => ({ ComputersView: stub("TAB_COMPUTERS") }));
-vi.mock("@/views/PetsView", () => ({ PetsView: stub("TAB_PETS") }));
-vi.mock("@/views/CostsView", () => ({ CostsView: stub("TAB_COSTS") }));
-vi.mock("@/views/NotificationsView", () => ({ NotificationsView: stub("TAB_NOTIFICATIONS") }));
-vi.mock("@/views/ShortcutsView", () => ({ ShortcutsView: stub("TAB_SHORTCUTS") }));
-vi.mock("@/views/TrustView", () => ({ TrustView: stub("TAB_TRUST") }));
-vi.mock("@/views/feedback/FeedbackView", () => ({
-  FeedbackView: stub("TAB_FEEDBACK"),
-}));
+let SettingsHubDialog: typeof import("@/views/SettingsHubView").SettingsHubDialog;
+let HubView: typeof import("@/views/SettingsHubView").SettingsHubView;
 
-import { SettingsHubDialog, SettingsHubView as HubView } from "@/views/SettingsHubView";
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/store/events", () => ({
+    useEventStore: (selector: (s: typeof mockState) => unknown) => selector(mockState),
+  }));
+
+  vi.doMock("@/i18n", () => ({
+    // Identity translator: labels resolve to their keys (or the English
+    // fallback where the nav item defines one), so assertions match keys.
+    useT: () => (key: string) => key,
+    useUiLanguage: () => "en",
+  }));
+
+  vi.doMock("@/hooks/useProviders", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/hooks/useProviders")>();
+    return {
+      ...actual,
+      useSectionHealth: () => ({ health: mockHealth, reload: vi.fn() }),
+    };
+  });
+
+  // ViewHeader lives in ChatsView, which drags in the whole chat surface. The
+  // hub only needs the header's shape, so stub it. `right` must pass through:
+  // the hub's search box lives in that slot.
+  vi.doMock("@/views/ChatsView", () => ({
+    ViewHeader: ({
+      title,
+      subtitle,
+      right,
+    }: {
+      title: string;
+      subtitle?: string;
+      right?: ReactNode;
+    }) => (
+      <header data-testid="view-header">
+        <span data-testid="view-header-title">{title}</span>
+        <span data-testid="view-header-subtitle">{subtitle}</span>
+        {right}
+      </header>
+    ),
+  }));
+
+  vi.doMock("@/views/SettingsView", () => ({
+    SettingsView: ({ searchTarget, sections, title }: { searchTarget?: string; sections?: readonly string[]; title?: string }) => (
+      <div
+        data-testid="TAB_SETTINGS"
+        data-search-target={searchTarget}
+        data-sections={sections?.join(",") ?? "all"}
+        data-title={title ?? ""}
+      />
+    ),
+  }));
+  vi.doMock("@/views/ProfileView", () => ({ ProfileView: stub("TAB_PROFILE") }));
+  vi.doMock("@/views/AssistantProfileView", () => ({
+    AssistantProfileView: stub("TAB_INSTRUCTIONS"),
+  }));
+  vi.doMock("@/views/socials/SocialsView", () => ({ SocialsView: stub("TAB_SOCIALS") }));
+  vi.doMock("@/views/ApiKeysView", () => ({ ApiKeysView: stub("TAB_APIKEYS") }));
+  vi.doMock("@/views/TelephonyView", () => ({
+    TelephonySetupView: stub("TAB_TELEPHONY_SETUP"),
+  }));
+  vi.doMock("@/views/ComputersView", () => ({ ComputersView: stub("TAB_COMPUTERS") }));
+  vi.doMock("@/views/PetsView", () => ({ PetsView: stub("TAB_PETS") }));
+  vi.doMock("@/views/CostsView", () => ({ CostsView: stub("TAB_COSTS") }));
+  vi.doMock("@/views/NotificationsView", () => ({ NotificationsView: stub("TAB_NOTIFICATIONS") }));
+  vi.doMock("@/views/ShortcutsView", () => ({ ShortcutsView: stub("TAB_SHORTCUTS") }));
+  vi.doMock("@/views/TrustView", () => ({ TrustView: stub("TAB_TRUST") }));
+  vi.doMock("@/views/feedback/FeedbackView", () => ({
+    FeedbackView: stub("TAB_FEEDBACK"),
+  }));
+
+  ({ SettingsHubDialog, SettingsHubView: HubView } = await import("@/views/SettingsHubView"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/store/events");
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/hooks/useProviders");
+  vi.doUnmock("@/views/ChatsView");
+  vi.doUnmock("@/views/SettingsView");
+  vi.doUnmock("@/views/ProfileView");
+  vi.doUnmock("@/views/AssistantProfileView");
+  vi.doUnmock("@/views/socials/SocialsView");
+  vi.doUnmock("@/views/ApiKeysView");
+  vi.doUnmock("@/views/TelephonyView");
+  vi.doUnmock("@/views/ComputersView");
+  vi.doUnmock("@/views/PetsView");
+  vi.doUnmock("@/views/CostsView");
+  vi.doUnmock("@/views/NotificationsView");
+  vi.doUnmock("@/views/ShortcutsView");
+  vi.doUnmock("@/views/TrustView");
+  vi.doUnmock("@/views/feedback/FeedbackView");
+  vi.resetModules();
+});
 
 const SettingsHubView = () => <HubView />;
 

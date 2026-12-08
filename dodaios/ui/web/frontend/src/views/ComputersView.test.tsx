@@ -45,7 +45,7 @@ function installFetch(routes: Record<string, (body: unknown) => unknown>) {
       json: async () => payload,
     } as Response;
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return calls;
 }
 
@@ -132,7 +132,11 @@ describe("ComputersView", () => {
     setUiLanguage("en");
     await loadLocaleChunk("computers");
   });
-  afterEach(() => cleanup());
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
   it("explains the empty page with one primary action", async () => {
     installFetch({ "GET /api/computers": () => ({ computers: [] }) });

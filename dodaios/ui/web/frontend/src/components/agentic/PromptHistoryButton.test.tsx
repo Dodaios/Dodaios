@@ -1,21 +1,27 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
-  fetchPromptHistory: vi.fn(),
-}));
-vi.mock("@/lib/clipboard", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/clipboard")>()),
-  robustCopy: vi.fn(),
-}));
+let PromptHistoryButton: typeof import("./PromptHistoryButton").PromptHistoryButton;
+let fetchMock: ReturnType<typeof vi.fn>;
+let copyMock: ReturnType<typeof vi.fn>;
 
-vi.resetModules();
-const { PromptHistoryButton } = await import("./PromptHistoryButton");
-const { fetchPromptHistory } = await import("@/lib/agenticIdeApi");
-const { robustCopy } = await import("@/lib/clipboard");
-const fetchMock = fetchPromptHistory as unknown as ReturnType<typeof vi.fn>;
-const copyMock = robustCopy as unknown as ReturnType<typeof vi.fn>;
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agenticIdeApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
+    fetchPromptHistory: vi.fn(),
+  }));
+  vi.doMock("@/lib/clipboard", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/clipboard")>()),
+    robustCopy: vi.fn(),
+  }));
+
+  ({ PromptHistoryButton } = await import("./PromptHistoryButton"));
+  const { fetchPromptHistory } = await import("@/lib/agenticIdeApi");
+  const { robustCopy } = await import("@/lib/clipboard");
+  fetchMock = fetchPromptHistory as unknown as ReturnType<typeof vi.fn>;
+  copyMock = robustCopy as unknown as ReturnType<typeof vi.fn>;
+});
 
 afterEach(cleanup);
 afterAll(() => {

@@ -107,12 +107,13 @@ function installFetch(routes: Record<string, Handler>) {
     const { status = 200, body } = handler(init);
     return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
   });
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
   return calls;
 }
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

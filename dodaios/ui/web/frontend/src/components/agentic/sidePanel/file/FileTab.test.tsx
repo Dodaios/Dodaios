@@ -1,29 +1,49 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DiffFile } from "@/components/agentchat/toolDiff";
-import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
-import { ChatPathOpener } from "@/components/agentchat/chatPaths";
-import { openPathBeside } from "@/components/agentic/threads/openPathBeside";
-import { useIdeChatStore } from "@/store/ideChat";
-import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
-import { getDraft, setDraft } from "./fileDrafts";
-import { FileTab, fileLanguage } from "./FileTab";
 
 // The editor engine does not run in jsdom: a stand-in records what the tab hands it.
 const editorProps = vi.fn();
-vi.mock("./FileEditor", () => ({
-  default: (props: {
-    text: string; version: string; encoding: string; eol: string; path: string; line?: number;
-    onSaved: (saved: { text: string; version: string; encoding: string; eol: string }) => void;
-  }) => {
-    editorProps(props);
-    return <div data-testid="side-file-editor">
-      <pre>{props.text}</pre>
-      <button type="button" onClick={() => props.onSaved({ text: "saved text", version: "v2", encoding: "utf-8", eol: "\n" })}>mock save</button>
-    </div>;
-  },
-}));
+
+let ChatMarkdown: typeof import("@/components/agentchat/ChatMarkdown").ChatMarkdown;
+let ChatPathOpener: typeof import("@/components/agentchat/chatPaths").ChatPathOpener;
+let openPathBeside: typeof import("@/components/agentic/threads/openPathBeside").openPathBeside;
+let useIdeChatStore: typeof import("@/store/ideChat").useIdeChatStore;
+let absoluteFilePath: typeof import("@/store/sideFile").absoluteFilePath;
+let useSideFileStore: typeof import("@/store/sideFile").useSideFileStore;
+let getDraft: typeof import("./fileDrafts").getDraft;
+let setDraft: typeof import("./fileDrafts").setDraft;
+let FileTab: typeof import("./FileTab").FileTab;
+let fileLanguage: typeof import("./FileTab").fileLanguage;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("./FileEditor", () => ({
+    default: (props: {
+      text: string; version: string; encoding: string; eol: string; path: string; line?: number;
+      onSaved: (saved: { text: string; version: string; encoding: string; eol: string }) => void;
+    }) => {
+      editorProps(props);
+      return <div data-testid="side-file-editor">
+        <pre>{props.text}</pre>
+        <button type="button" onClick={() => props.onSaved({ text: "saved text", version: "v2", encoding: "utf-8", eol: "\n" })}>mock save</button>
+      </div>;
+    },
+  }));
+  ({ ChatMarkdown } = await import("@/components/agentchat/ChatMarkdown"));
+  ({ ChatPathOpener } = await import("@/components/agentchat/chatPaths"));
+  ({ openPathBeside } = await import("@/components/agentic/threads/openPathBeside"));
+  ({ useIdeChatStore } = await import("@/store/ideChat"));
+  ({ absoluteFilePath, useSideFileStore } = await import("@/store/sideFile"));
+  ({ getDraft, setDraft } = await import("./fileDrafts"));
+  ({ FileTab, fileLanguage } = await import("./FileTab"));
+});
+
+afterAll(() => {
+  vi.doUnmock("./FileEditor");
+  vi.resetModules();
+});
 
 const diff: DiffFile[] = [{
   path: "C:/demo/app.py", added: 1, removed: 0, created: false, truncated: 0,

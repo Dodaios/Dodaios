@@ -1,16 +1,21 @@
 import { act, cleanup, render } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 
-const fetchIdeProjects = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
-  fetchIdeProjects,
-}));
+const fetchIdeProjects = vi.fn();
 
-vi.resetModules();
-const { useIdeProjectsStore } = await import("@/store/ideProjects");
-const { useIdeProjectsFeed } = await import("./useIdeProjectsFeed");
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeProjectsFeed: typeof import("./useIdeProjectsFeed").useIdeProjectsFeed;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agenticIdeApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
+    fetchIdeProjects,
+  }));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeProjectsFeed } = await import("./useIdeProjectsFeed"));
+});
 
 afterAll(() => {
   vi.doUnmock("@/lib/agenticIdeApi");

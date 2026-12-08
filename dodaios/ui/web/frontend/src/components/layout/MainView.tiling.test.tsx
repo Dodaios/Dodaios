@@ -1,25 +1,41 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MainView } from "./MainView";
-import { useEventStore } from "@/store/events";
-import { useTilingStore } from "@/store/tiling";
-import { leaves } from "@/lib/tilingLayout";
+const mounts = { ide: 0 };
 
-const mounts = vi.hoisted(() => ({ ide: 0 }));
-vi.mock("@/views/ChatsSurface", () => ({ ChatsSurface: () => <div>Chat view</div> }));
-vi.mock("@/views/BoardView", () => ({ BoardView: () => <div>Board view</div> }));
-vi.mock("@/views/MemoryView", () => ({ MemoryView: () => <div>Wiki view</div> }));
-vi.mock("@/views/AgenticIdeView", async () => {
-  const { useEffect } = await import("react");
-  return {
-    AgenticIdeView: ({ onScreen }: { onScreen: boolean }) => {
-      useEffect(() => {
-        mounts.ide += 1;
-      }, []);
-      return <div data-on-screen={onScreen}>IDE view</div>;
-    },
-  };
+let MainView: typeof import("./MainView").MainView;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useTilingStore: typeof import("@/store/tiling").useTilingStore;
+let leaves: typeof import("@/lib/tilingLayout").leaves;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/views/ChatsSurface", () => ({ ChatsSurface: () => <div>Chat view</div> }));
+  vi.doMock("@/views/BoardView", () => ({ BoardView: () => <div>Board view</div> }));
+  vi.doMock("@/views/MemoryView", () => ({ MemoryView: () => <div>Wiki view</div> }));
+  vi.doMock("@/views/AgenticIdeView", async () => {
+    const { useEffect } = await import("react");
+    return {
+      AgenticIdeView: ({ onScreen }: { onScreen: boolean }) => {
+        useEffect(() => {
+          mounts.ide += 1;
+        }, []);
+        return <div data-on-screen={onScreen}>IDE view</div>;
+      },
+    };
+  });
+  ({ MainView } = await import("./MainView"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useTilingStore } = await import("@/store/tiling"));
+  ({ leaves } = await import("@/lib/tilingLayout"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/views/ChatsSurface");
+  vi.doUnmock("@/views/BoardView");
+  vi.doUnmock("@/views/MemoryView");
+  vi.doUnmock("@/views/AgenticIdeView");
+  vi.resetModules();
 });
 
 beforeEach(() => {

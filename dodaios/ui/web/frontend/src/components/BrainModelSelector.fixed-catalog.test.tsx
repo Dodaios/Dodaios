@@ -14,31 +14,40 @@
  * With `fixedCatalog` the control states what runs, and the custom row is gone
  * even when several voices ARE installed.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import { BrainModelSelector } from "@/components/BrainModelSelector";
+let BrainModelSelector: typeof import("@/components/BrainModelSelector").BrainModelSelector;
 
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) =>
-    ({
-      "apikeys_model.heading": "MODEL",
-      "apikeys_model.heading_voice": "VOICE",
-      "apikeys_model.choose_placeholder": "Choose a model…",
-      "apikeys_model.choose_voice": "Choose a voice…",
-      "apikeys_model.refresh": "Refresh",
-      "apikeys_model.no_models": "No models found",
-      "apikeys_model.loading": "Loading…",
-      "apikeys_model.search_placeholder": "Search models or type a custom id…",
-      "apikeys_model.use_custom": "Use {0}",
-      "apikeys_model.model_label": "Model",
-    })[key] ?? key,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) =>
+      ({
+        "apikeys_model.heading": "MODEL",
+        "apikeys_model.heading_voice": "VOICE",
+        "apikeys_model.choose_placeholder": "Choose a model…",
+        "apikeys_model.choose_voice": "Choose a voice…",
+        "apikeys_model.refresh": "Refresh",
+        "apikeys_model.no_models": "No models found",
+        "apikeys_model.loading": "Loading…",
+        "apikeys_model.search_placeholder": "Search models or type a custom id…",
+        "apikeys_model.use_custom": "Use {0}",
+        "apikeys_model.model_label": "Model",
+      })[key] ?? key,
+  }));
+  vi.doMock("@/store/events", () => ({
+    useEventStore: (selector: (s: unknown) => unknown) =>
+      selector({ pushToast: () => {} }),
+  }));
+  ({ BrainModelSelector } = await import("@/components/BrainModelSelector"));
+});
 
-vi.mock("@/store/events", () => ({
-  useEventStore: (selector: (s: unknown) => unknown) =>
-    selector({ pushToast: () => {} }),
-}));
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/store/events");
+  vi.resetModules();
+});
 
 function loader(ids: string[], selects: "model" | "voice" = "model") {
   return async () => ({

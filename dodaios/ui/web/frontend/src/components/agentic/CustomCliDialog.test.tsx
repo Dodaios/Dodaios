@@ -5,25 +5,38 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as ApiModule from "@/lib/workspaceClisApi";
 
-import { CustomCliDialog, runsThroughShell } from "./CustomCliDialog";
+let CustomCliDialog: typeof import("./CustomCliDialog").CustomCliDialog;
+let runsThroughShell: typeof import("./CustomCliDialog").runsThroughShell;
+let api: typeof ApiModule;
 
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => key,
-  useLocaleChunk: () => true,
-}));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => key,
+    useLocaleChunk: () => true,
+  }));
 
-vi.mock("@/lib/workspaceClisApi", () => ({
-  fetchCustomClis: vi.fn(),
-  createCustomCli: vi.fn(),
-  updateCustomCli: vi.fn(),
-  deleteCustomCli: vi.fn(),
-  uploadCustomCliLogo: vi.fn(),
-  removeCustomCliLogo: vi.fn(),
-}));
+  vi.doMock("@/lib/workspaceClisApi", () => ({
+    fetchCustomClis: vi.fn(),
+    createCustomCli: vi.fn(),
+    updateCustomCli: vi.fn(),
+    deleteCustomCli: vi.fn(),
+    uploadCustomCliLogo: vi.fn(),
+    removeCustomCliLogo: vi.fn(),
+  }));
 
-import * as api from "@/lib/workspaceClisApi";
+  ({ CustomCliDialog, runsThroughShell } = await import("./CustomCliDialog"));
+  api = await import("@/lib/workspaceClisApi");
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/lib/workspaceClisApi");
+  vi.resetModules();
+});
 
 /** No jest-dom in this repo — assertions read the elements directly. */
 function field(testId: string): HTMLInputElement {
@@ -34,7 +47,7 @@ function text(testId: string): string {
   return screen.getByTestId(testId).textContent ?? "";
 }
 
-const STORED: api.CustomCli = {
+const STORED: ApiModule.CustomCli = {
   id: "helix",
   display_name: "Helix",
   command: "helix",

@@ -5,29 +5,44 @@
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { SocietyAgent } from "../data";
-import { useHeaderModelSlot } from "./headerModelSlot";
-import { AgentCardOverlay } from "./AgentCardOverlay";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true, useUiLanguage: () => "en" }));
-vi.mock("./OptionsRail", () => ({
-  OptionsRail: ({ agent, onModelSavingChange }: { agent: SocietyAgent; onModelSavingChange?: (saving: boolean) => void }) => (
-    <aside aria-label="Details">{agent.name}<button type="button" onClick={() => onModelSavingChange?.(true)}>save model</button></aside>
-  ),
-}));
-vi.mock("../chat/AgentModelPicker", () => ({ AgentModelPicker: () => <button type="button">brain</button> }));
-const renders = vi.hoisted(() => ({ chat: 0 }));
-vi.mock("../chat/AgentChatPanel", async () => {
-  const { create } = await import("zustand");
-  const store = create(() => ({ busy: false, activeSessionId: null, sessions: [], loadSessions: async () => undefined }));
-  function ChatProbe({ agent }: { agent: SocietyAgent }) {
-    renders.chat += 1;
-    const slot = useHeaderModelSlot();
-    return <div data-testid="chat-probe" data-saving={slot?.saving ? "yes" : "no"}>{agent.name}</div>;
-  }
-  return { AgentChatPanel: ChatProbe, useSocietyChatStore: store };
+const renders = { chat: 0 };
+
+let useHeaderModelSlot: typeof import("./headerModelSlot").useHeaderModelSlot;
+let AgentCardOverlay: typeof import("./AgentCardOverlay").AgentCardOverlay;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useLocaleChunk: () => true, useUiLanguage: () => "en" }));
+  vi.doMock("./OptionsRail", () => ({
+    OptionsRail: ({ agent, onModelSavingChange }: { agent: SocietyAgent; onModelSavingChange?: (saving: boolean) => void }) => (
+      <aside aria-label="Details">{agent.name}<button type="button" onClick={() => onModelSavingChange?.(true)}>save model</button></aside>
+    ),
+  }));
+  vi.doMock("../chat/AgentModelPicker", () => ({ AgentModelPicker: () => <button type="button">brain</button> }));
+  ({ useHeaderModelSlot } = await import("./headerModelSlot"));
+  vi.doMock("../chat/AgentChatPanel", async () => {
+    const { create } = await import("zustand");
+    const store = create(() => ({ busy: false, activeSessionId: null, sessions: [], loadSessions: async () => undefined }));
+    function ChatProbe({ agent }: { agent: SocietyAgent }) {
+      renders.chat += 1;
+      const slot = useHeaderModelSlot();
+      return <div data-testid="chat-probe" data-saving={slot?.saving ? "yes" : "no"}>{agent.name}</div>;
+    }
+    return { AgentChatPanel: ChatProbe, useSocietyChatStore: store };
+  });
+  ({ AgentCardOverlay } = await import("./AgentCardOverlay"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("./OptionsRail");
+  vi.doUnmock("../chat/AgentModelPicker");
+  vi.doUnmock("../chat/AgentChatPanel");
+  vi.resetModules();
 });
 
 function agent(over: Partial<SocietyAgent> & Pick<SocietyAgent, "agentId" | "name">): SocietyAgent {

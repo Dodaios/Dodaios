@@ -110,21 +110,24 @@ function overview(stack: LearnedChange[], candidates: LearnedChange[] = []): Sel
 function installFetch(start: SelfImprovementOverview) {
   const calls: { url: string; method: string }[] = [];
   let current = start;
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const method = (init?.method ?? "GET").toUpperCase();
-    calls.push({ url, method });
-    if (method === "GET" && url === "/api/self-improvement") {
-      const payload = current;
-      return { ok: true, status: 200, json: async () => payload } as Response;
-    }
-    const undo = /^\/api\/self-improvement\/changes\/([^/]+)\/undo$/.exec(url);
-    if (method === "POST" && undo) {
-      current = { ...current, stack: current.stack.filter((c) => c.id !== undo[1]) };
-      return { ok: true, status: 200, json: async () => ({ ok: true, reverted: [undo[1]] }) } as Response;
-    }
-    return { ok: false, status: 404, json: async () => ({ detail: "nope" }) } as Response;
-  }) as unknown as typeof fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      calls.push({ url, method });
+      if (method === "GET" && url === "/api/self-improvement") {
+        const payload = current;
+        return { ok: true, status: 200, json: async () => payload } as Response;
+      }
+      const undo = /^\/api\/self-improvement\/changes\/([^/]+)\/undo$/.exec(url);
+      if (method === "POST" && undo) {
+        current = { ...current, stack: current.stack.filter((c) => c.id !== undo[1]) };
+        return { ok: true, status: 200, json: async () => ({ ok: true, reverted: [undo[1]] }) } as Response;
+      }
+      return { ok: false, status: 404, json: async () => ({ detail: "nope" }) } as Response;
+    }),
+  );
   return calls;
 }
 
@@ -144,6 +147,7 @@ describe("coding policies on the Self-improvement page", () => {
   });
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 

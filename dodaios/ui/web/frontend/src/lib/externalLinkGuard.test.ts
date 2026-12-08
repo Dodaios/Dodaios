@@ -1,9 +1,21 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const openExternalUrl = vi.fn(async (_url: string) => true);
-vi.mock("@/lib/openExternal", () => ({ openExternalUrl: (url: string) => openExternalUrl(url) }));
 
-import { installExternalLinkGuard, safeWebUrl, unhandledLinkAction } from "./externalLinkGuard";
+let installExternalLinkGuard: typeof import("./externalLinkGuard").installExternalLinkGuard;
+let safeWebUrl: typeof import("./externalLinkGuard").safeWebUrl;
+let unhandledLinkAction: typeof import("./externalLinkGuard").unhandledLinkAction;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/openExternal", () => ({ openExternalUrl: (url: string) => openExternalUrl(url) }));
+  ({ installExternalLinkGuard, safeWebUrl, unhandledLinkAction } = await import("./externalLinkGuard"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 const HERE = { href: "http://127.0.0.1:47821/threads/abc", origin: "http://127.0.0.1:47821" };
 

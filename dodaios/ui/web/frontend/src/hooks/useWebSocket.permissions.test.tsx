@@ -7,13 +7,30 @@
  */
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ToastLayer } from "@/components/ToastLayer";
-import { useWebSocket } from "@/hooks/useWebSocket";
-import { useI18nStore } from "@/i18n";
-import { resetPermissionToastState } from "@/lib/permissionToast";
-import { useEventStore } from "@/store/events";
+let ToastLayer: typeof import("@/components/ToastLayer").ToastLayer;
+let useWebSocket: typeof import("@/hooks/useWebSocket").useWebSocket;
+let useI18nStore: typeof import("@/i18n").useI18nStore;
+let resetPermissionToastState: typeof import("@/lib/permissionToast").resetPermissionToastState;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let resetFocusReporterForTests: typeof import("@/components/society/attention/attentionBus").resetFocusReporterForTests;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
+  ({ ToastLayer } = await import("@/components/ToastLayer"));
+  ({ useWebSocket } = await import("@/hooks/useWebSocket"));
+  ({ useI18nStore } = await import("@/i18n"));
+  ({ resetPermissionToastState } = await import("@/lib/permissionToast"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ resetFocusReporterForTests } = await import("@/components/society/attention/attentionBus"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/bootStagger");
+  vi.resetModules();
+});
 
 class MockWebSocket {
   static OPEN = 1;
@@ -60,7 +77,6 @@ function envelope(eventName: string, payload: Record<string, unknown>, trace = "
   };
 }
 
-vi.mock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));
 
 const needed = {
   permissions: ["microphone"],
@@ -98,12 +114,11 @@ function embeddedMac() {
 }
 
 describe("useWebSocket permission wiring", () => {
-  const OriginalWS = globalThis.WebSocket;
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    (globalThis as unknown as { WebSocket: typeof MockWebSocket }).WebSocket = MockWebSocket;
-    (window as unknown as { location: unknown }).location = { protocol: "http:", host: "localhost:5173" };
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    vi.stubGlobal("location", new URL("http://localhost:5173/"));
     fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }) as Response);
     vi.stubGlobal("fetch", fetchMock);
     useI18nStore.getState().setUi("en", { push: false });
@@ -115,10 +130,11 @@ describe("useWebSocket permission wiring", () => {
 
   afterEach(() => {
     cleanup();
+    resetFocusReporterForTests();
+    queryClient.clear();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     delete (window as unknown as { __JARVIS_EMBEDDED_DESKTOP?: boolean }).__JARVIS_EMBEDDED_DESKTOP;
-    (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket = OriginalWS;
     MockWebSocket.last = null;
   });
 

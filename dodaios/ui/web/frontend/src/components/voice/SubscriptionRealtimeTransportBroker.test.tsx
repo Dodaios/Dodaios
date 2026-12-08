@@ -1,38 +1,49 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 
-const fakes = vi.hoisted(() => ({
+const fakes = {
   realtimeAvailable: false,
   requiresWebRtcOffer: false,
   constructed: 0,
   start: vi.fn(),
   stop: vi.fn(),
-}));
+};
 
-vi.mock("@/hooks/useVoiceMode", () => ({
-  useVoiceMode: () => ({
-    realtimeAvailable: fakes.realtimeAvailable,
-    requiresWebRtcOffer: fakes.requiresWebRtcOffer,
-  }),
-}));
+let SubscriptionRealtimeTransportBroker: typeof import("./SubscriptionRealtimeTransportBroker").SubscriptionRealtimeTransportBroker;
 
-vi.mock("@/lib/realtimeTransportBroker", () => ({
-  RealtimeTransportBroker: class {
-    constructor() {
-      fakes.constructed += 1;
-    }
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/hooks/useVoiceMode", () => ({
+    useVoiceMode: () => ({
+      realtimeAvailable: fakes.realtimeAvailable,
+      requiresWebRtcOffer: fakes.requiresWebRtcOffer,
+    }),
+  }));
 
-    start() {
-      fakes.start();
-    }
+  vi.doMock("@/lib/realtimeTransportBroker", () => ({
+    RealtimeTransportBroker: class {
+      constructor() {
+        fakes.constructed += 1;
+      }
 
-    stop() {
-      fakes.stop();
-    }
-  },
-}));
+      start() {
+        fakes.start();
+      }
 
-import { SubscriptionRealtimeTransportBroker } from "./SubscriptionRealtimeTransportBroker";
+      stop() {
+        fakes.stop();
+      }
+    },
+  }));
+
+  ({ SubscriptionRealtimeTransportBroker } = await import("./SubscriptionRealtimeTransportBroker"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/hooks/useVoiceMode");
+  vi.doUnmock("@/lib/realtimeTransportBroker");
+  vi.resetModules();
+});
 
 beforeEach(() => {
   fakes.realtimeAvailable = false;

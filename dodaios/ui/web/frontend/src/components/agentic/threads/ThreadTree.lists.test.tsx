@@ -1,24 +1,43 @@
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { useEventStore } from "@/store/events";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { useThreadSearchStore } from "@/store/threadSearch";
-import { startCodingChat, startTeamChat } from "./startCodingChat";
-import { THREAD_DRAG_MIME, useThreadChatStore } from "./threadModel";
 
-vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
-  useTeamThreads: () => ({ data: [] }),
-}));
-vi.mock("../useSessionGitHub", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../useSessionGitHub")>()),
-  useThreadGitHub: () => ({ status: null, pending: false }),
-}));
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let useThreadSearchStore: typeof import("@/store/threadSearch").useThreadSearchStore;
+let startCodingChat: typeof import("./startCodingChat").startCodingChat;
+let startTeamChat: typeof import("./startCodingChat").startTeamChat;
+let THREAD_DRAG_MIME: typeof import("./threadModel").THREAD_DRAG_MIME;
+let useThreadChatStore: typeof import("./threadModel").useThreadChatStore;
+let ThreadTree: typeof import("./ThreadTree").ThreadTree;
 
-import { ThreadTree } from "./ThreadTree";
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/teamThreadsApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
+    useTeamThreads: () => ({ data: [] }),
+  }));
+  vi.doMock("../useSessionGitHub", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../useSessionGitHub")>()),
+    useThreadGitHub: () => ({ status: null, pending: false }),
+  }));
+
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ useThreadSearchStore } = await import("@/store/threadSearch"));
+  ({ startCodingChat, startTeamChat } = await import("./startCodingChat"));
+  ({ THREAD_DRAG_MIME, useThreadChatStore } = await import("./threadModel"));
+  ({ ThreadTree } = await import("./ThreadTree"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/lib/teamThreadsApi");
+  vi.doUnmock("../useSessionGitHub");
+  vi.resetModules();
+});
 
 const NOW = Date.now();
 const project = (id: string, name: string) => ({ id, path: `/work/${id}`, name, color: null, pinned: false, archived: false, scratch: false,

@@ -6,44 +6,64 @@
  * with no login is not dressed up as ready, and that the CLI's own default
  * login can be neither renamed nor removed from here.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-import { AgentAccountsPanel } from "@/components/AgentAccountsPanel";
-import {
-  type LoginFlowState,
-  createAgentAccount,
-  fetchAgentAccounts,
-  getLoginFlow,
-  loginAgentAccount,
-  setActiveAgentAccount,
-  startLoginFlow,
-  submitLoginFlowCode,
-} from "@/lib/agentAccountsApi";
-import { openExternalUrl } from "@/lib/openExternal";
+import type { LoginFlowState } from "@/lib/agentAccountsApi";
 
-vi.mock("@/lib/agentAccountsApi", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/agentAccountsApi")>(
-    "@/lib/agentAccountsApi",
-  );
-  return {
-    ...actual,
-    fetchAgentAccounts: vi.fn(),
-    createAgentAccount: vi.fn(),
-    setActiveAgentAccount: vi.fn(),
-    loginAgentAccount: vi.fn(),
-    deleteAgentAccount: vi.fn(),
-    renameAgentAccount: vi.fn(),
-    startLoginFlow: vi.fn(),
-    getLoginFlow: vi.fn(),
-    submitLoginFlowCode: vi.fn(),
-    cancelLoginFlow: vi.fn(),
-  };
+let AgentAccountsPanel: typeof import("@/components/AgentAccountsPanel").AgentAccountsPanel;
+let createAgentAccount: typeof import("@/lib/agentAccountsApi").createAgentAccount;
+let fetchAgentAccounts: typeof import("@/lib/agentAccountsApi").fetchAgentAccounts;
+let getLoginFlow: typeof import("@/lib/agentAccountsApi").getLoginFlow;
+let loginAgentAccount: typeof import("@/lib/agentAccountsApi").loginAgentAccount;
+let setActiveAgentAccount: typeof import("@/lib/agentAccountsApi").setActiveAgentAccount;
+let startLoginFlow: typeof import("@/lib/agentAccountsApi").startLoginFlow;
+let submitLoginFlowCode: typeof import("@/lib/agentAccountsApi").submitLoginFlowCode;
+let openExternalUrl: typeof import("@/lib/openExternal").openExternalUrl;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agentAccountsApi", async () => {
+    const actual = await vi.importActual<typeof import("@/lib/agentAccountsApi")>(
+      "@/lib/agentAccountsApi",
+    );
+    return {
+      ...actual,
+      fetchAgentAccounts: vi.fn(),
+      createAgentAccount: vi.fn(),
+      setActiveAgentAccount: vi.fn(),
+      loginAgentAccount: vi.fn(),
+      deleteAgentAccount: vi.fn(),
+      renameAgentAccount: vi.fn(),
+      startLoginFlow: vi.fn(),
+      getLoginFlow: vi.fn(),
+      submitLoginFlowCode: vi.fn(),
+      cancelLoginFlow: vi.fn(),
+    };
+  });
+
+  vi.doMock("@/lib/openExternal", () => ({
+    openExternalUrl: vi.fn(async () => undefined),
+  }));
+
+  ({ AgentAccountsPanel } = await import("@/components/AgentAccountsPanel"));
+  ({
+    createAgentAccount,
+    fetchAgentAccounts,
+    getLoginFlow,
+    loginAgentAccount,
+    setActiveAgentAccount,
+    startLoginFlow,
+    submitLoginFlowCode,
+  } = await import("@/lib/agentAccountsApi"));
+  ({ openExternalUrl } = await import("@/lib/openExternal"));
 });
 
-vi.mock("@/lib/openExternal", () => ({
-  openExternalUrl: vi.fn(async () => undefined),
-}));
+afterAll(() => {
+  vi.doUnmock("@/lib/agentAccountsApi");
+  vi.doUnmock("@/lib/openExternal");
+  vi.resetModules();
+});
 
 function account(over: Partial<Record<string, unknown>> = {}) {
   return {

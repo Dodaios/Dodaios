@@ -770,6 +770,9 @@ export function createAgentChatStore(
       refresh: () => {
         void get().loadSessions();
       },
+      disconnect: () => {
+        get().disconnect();
+      },
     };
 
     const snapshot = readCatalogSnapshot(surface);

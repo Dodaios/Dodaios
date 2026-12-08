@@ -1,29 +1,38 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// Identity translator so rendered text equals the i18n key.
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => key,
-  useUiLanguage: () => "en",
-}));
-
-vi.mock("@/store/events", () => ({
-  useEventStore: (selector: (s: { pushToast: () => void }) => unknown) =>
-    selector({ pushToast: vi.fn() }),
-}));
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getRealtimeOptions = vi.fn();
 const saveRealtimeOptions = vi.fn();
 const fetchRealtimeVoicePreview = vi.fn();
 
-vi.mock("@/hooks/useProviders", () => ({
-  getRealtimeOptions: (...args: unknown[]) => getRealtimeOptions(...args),
-  saveRealtimeOptions: (...args: unknown[]) => saveRealtimeOptions(...args),
-  fetchRealtimeVoicePreview: (...args: unknown[]) =>
-    fetchRealtimeVoicePreview(...args),
-}));
+let RealtimeOptionsControl: typeof import("./RealtimeOptionsControl").RealtimeOptionsControl;
 
-import { RealtimeOptionsControl } from "./RealtimeOptionsControl";
+beforeAll(async () => {
+  vi.resetModules();
+  // Identity translator so rendered text equals the i18n key.
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => key,
+    useUiLanguage: () => "en",
+  }));
+  vi.doMock("@/store/events", () => ({
+    useEventStore: (selector: (s: { pushToast: () => void }) => unknown) =>
+      selector({ pushToast: vi.fn() }),
+  }));
+  vi.doMock("@/hooks/useProviders", () => ({
+    getRealtimeOptions: (...args: unknown[]) => getRealtimeOptions(...args),
+    saveRealtimeOptions: (...args: unknown[]) => saveRealtimeOptions(...args),
+    fetchRealtimeVoicePreview: (...args: unknown[]) =>
+      fetchRealtimeVoicePreview(...args),
+  }));
+  ({ RealtimeOptionsControl } = await import("./RealtimeOptionsControl"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/store/events");
+  vi.doUnmock("@/hooks/useProviders");
+  vi.resetModules();
+});
 
 const OPTIONS = {
   provider: "openai-realtime",

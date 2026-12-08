@@ -1,17 +1,34 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { loadLocaleChunk } from "@/i18n";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { AgentChatProvider } from "@/lib/agentChatApi";
-import { useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { MODEL_ACCESS_KEY } from "@/lib/modelAccess";
-import { clearModelMenuSnapshot, writeModelMenuSnapshot } from "../chat/modelMenuSnapshot";
-import { CreateAgentDialogHost } from "./CreateAgentDialog";
-import { useCreateAgentDialog } from "./createAgentStore";
 
-vi.mock("../companion/CompanionEditor", () => ({ CompanionEditor: () => <div>Companion preview</div> }));
-const { createAgent } = vi.hoisted(() => ({ createAgent: vi.fn() }));
-vi.mock("../data", () => ({ useCreateSocietyAgent: () => createAgent, AgentNameTaken: class extends Error {} }));
+const createAgent = vi.fn();
+
+let loadLocaleChunk: typeof import("@/i18n").loadLocaleChunk;
+let useSavedHiddenModels: typeof import("@/lib/agentProviderPrefs").useSavedHiddenModels;
+let clearModelMenuSnapshot: typeof import("../chat/modelMenuSnapshot").clearModelMenuSnapshot;
+let writeModelMenuSnapshot: typeof import("../chat/modelMenuSnapshot").writeModelMenuSnapshot;
+let CreateAgentDialogHost: typeof import("./CreateAgentDialog").CreateAgentDialogHost;
+let useCreateAgentDialog: typeof import("./createAgentStore").useCreateAgentDialog;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("../companion/CompanionEditor", () => ({ CompanionEditor: () => <div>Companion preview</div> }));
+  vi.doMock("../data", () => ({ useCreateSocietyAgent: () => createAgent, AgentNameTaken: class extends Error {} }));
+  ({ loadLocaleChunk } = await import("@/i18n"));
+  ({ useSavedHiddenModels } = await import("@/lib/agentProviderPrefs"));
+  ({ clearModelMenuSnapshot, writeModelMenuSnapshot } = await import("../chat/modelMenuSnapshot"));
+  ({ CreateAgentDialogHost } = await import("./CreateAgentDialog"));
+  ({ useCreateAgentDialog } = await import("./createAgentStore"));
+});
+
+afterAll(() => {
+  vi.doUnmock("../companion/CompanionEditor");
+  vi.doUnmock("../data");
+  vi.resetModules();
+});
 
 const fallback: AgentChatProvider = {
   id: "openai-codex", label: "OpenAI Codex", family: "openai", runner: "codex-cli", cli_installed: true,

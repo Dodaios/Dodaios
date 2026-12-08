@@ -1,5 +1,5 @@
 import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /*
  * The receipt exists because a delivered prompt is routinely invisible: the
@@ -13,20 +13,28 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
  * started, and it does not disappear on its own.
  */
 
-vi.mock("@/lib/agenticIdeApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
-  fetchLastPrompt: vi.fn(),
-}));
+let PromptReceipt: typeof import("./PromptReceipt").PromptReceipt;
+let agoLabel: typeof import("./PromptReceipt").agoLabel;
+let RECEIPT_LEAVE_GRACE_MS: typeof import("./PromptReceipt").RECEIPT_LEAVE_GRACE_MS;
+let RECEIPT_VISIBLE_MS: typeof import("./PromptReceipt").RECEIPT_VISIBLE_MS;
+let fetchMock: ReturnType<typeof vi.fn>;
 
-vi.resetModules();
-const {
-  PromptReceipt,
-  agoLabel,
-  RECEIPT_LEAVE_GRACE_MS,
-  RECEIPT_VISIBLE_MS,
-} = await import("./PromptReceipt");
-const { fetchLastPrompt } = await import("@/lib/agenticIdeApi");
-const fetchMock = fetchLastPrompt as unknown as ReturnType<typeof vi.fn>;
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agenticIdeApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/agenticIdeApi")>()),
+    fetchLastPrompt: vi.fn(),
+  }));
+
+  ({
+    PromptReceipt,
+    agoLabel,
+    RECEIPT_LEAVE_GRACE_MS,
+    RECEIPT_VISIBLE_MS,
+  } = await import("./PromptReceipt"));
+  const { fetchLastPrompt } = await import("@/lib/agenticIdeApi");
+  fetchMock = fetchLastPrompt as unknown as ReturnType<typeof vi.fn>;
+});
 
 afterAll(() => {
   vi.doUnmock("@/lib/agenticIdeApi");

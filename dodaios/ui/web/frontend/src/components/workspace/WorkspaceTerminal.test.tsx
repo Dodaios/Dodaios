@@ -1,21 +1,38 @@
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { WorkspaceTerminal } from "./WorkspaceTerminal";
-import { BURST, resetConnectBudgetForTests } from "@/lib/connectBudget";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-const terminal = vi.hoisted(() => ({ focus: vi.fn(), dispose: vi.fn(), fit: vi.fn() }));
-vi.mock("@xterm/xterm", () => ({
-  Terminal: class {
-    cols = 80; rows = 24; options = {};
-    open() {} loadAddon() {} write() {} onData() {} attachCustomKeyEventHandler() {} getSelection() { return ""; } paste() {} selectAll() {} clear() {}
-    focus = terminal.focus;
-    dispose = terminal.dispose;
-  },
-}));
-vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit = terminal.fit; } }));
-vi.mock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
-vi.mock("../agentic/terminalNewline", () => ({ installNewlineBridge: () => () => {} }));
-vi.mock("@/lib/terminalFont", () => ({ TERMINAL_FONT_STACK: "monospace", syncTerminalFont: () => () => {} }));
+const terminal = { focus: vi.fn(), dispose: vi.fn(), fit: vi.fn() };
+
+let WorkspaceTerminal: typeof import("./WorkspaceTerminal").WorkspaceTerminal;
+let BURST: typeof import("@/lib/connectBudget").BURST;
+let resetConnectBudgetForTests: typeof import("@/lib/connectBudget").resetConnectBudgetForTests;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@xterm/xterm", () => ({
+    Terminal: class {
+      cols = 80; rows = 24; options = {};
+      open() {} loadAddon() {} write() {} onData() {} attachCustomKeyEventHandler() {} getSelection() { return ""; } paste() {} selectAll() {} clear() {}
+      focus = terminal.focus;
+      dispose = terminal.dispose;
+    },
+  }));
+  vi.doMock("@xterm/addon-fit", () => ({ FitAddon: class { fit = terminal.fit; } }));
+  vi.doMock("@xterm/addon-web-links", () => ({ WebLinksAddon: class {} }));
+  vi.doMock("../agentic/terminalNewline", () => ({ installNewlineBridge: () => () => {} }));
+  vi.doMock("@/lib/terminalFont", () => ({ TERMINAL_FONT_STACK: "monospace", syncTerminalFont: () => () => {} }));
+  ({ WorkspaceTerminal } = await import("./WorkspaceTerminal"));
+  ({ BURST, resetConnectBudgetForTests } = await import("@/lib/connectBudget"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@xterm/xterm");
+  vi.doUnmock("@xterm/addon-fit");
+  vi.doUnmock("@xterm/addon-web-links");
+  vi.doUnmock("../agentic/terminalNewline");
+  vi.doUnmock("@/lib/terminalFont");
+  vi.resetModules();
+});
 
 class Socket {
   static OPEN = 1;

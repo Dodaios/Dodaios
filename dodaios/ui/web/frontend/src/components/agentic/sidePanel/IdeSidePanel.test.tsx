@@ -1,31 +1,51 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useIdeChatStore } from "@/store/ideChat";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { IdeSidePanelFrame } from "./IdeSidePanel";
-import { IdeSidePanelToggle } from "./IdeSidePanelToggle";
-import { useEventStore } from "@/store/events";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeSidePanelStore } from "@/store/ideSidePanel";
-import { resetWorkspacePanesPoll, useWorkspacePanesStore } from "@/store/workspacePanes";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspacePaneRow } from "@/lib/agenticIdeApi";
 
-vi.mock("@/components/workspace/WorkspaceTerminal", () => ({
-  WorkspaceTerminal: ({ paneKey, workspaceId, active }: { paneKey: string; workspaceId: string; active: boolean }) => (
-    <div data-testid={`shell-${paneKey}`} data-workspace={workspaceId} data-active={String(active)} />
-  ),
-}));
+const liveView = { control: vi.fn() };
 
-const liveView = vi.hoisted(() => ({ control: vi.fn() }));
-vi.mock("@/components/society/card/useBrowserView", () => ({
-  useBrowserView: () => ({
-    canvas: { current: null }, control: liveView.control, approve: vi.fn(), repaint: vi.fn(),
-    state: {
-      connected: true, ready: true, fullWindow: false, extendedInput: false, previewPaused: false,
-      loginAvailable: false, loginMode: false, loginReady: false, manual: false, running: false,
-      controlPending: false, url: "about:blank", tabs: [], target: "", error: "",
-    },
-  }),
-}));
+let useIdeChatStore: typeof import("@/store/ideChat").useIdeChatStore;
+let IdeSidePanelFrame: typeof import("./IdeSidePanel").IdeSidePanelFrame;
+let IdeSidePanelToggle: typeof import("./IdeSidePanelToggle").IdeSidePanelToggle;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeSidePanelStore: typeof import("@/store/ideSidePanel").useIdeSidePanelStore;
+let resetWorkspacePanesPoll: typeof import("@/store/workspacePanes").resetWorkspacePanesPoll;
+let useWorkspacePanesStore: typeof import("@/store/workspacePanes").useWorkspacePanesStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/components/workspace/WorkspaceTerminal", () => ({
+    WorkspaceTerminal: ({ paneKey, workspaceId, active }: { paneKey: string; workspaceId: string; active: boolean }) => (
+      <div data-testid={`shell-${paneKey}`} data-workspace={workspaceId} data-active={String(active)} />
+    ),
+  }));
+
+  vi.doMock("@/components/society/card/useBrowserView", () => ({
+    useBrowserView: () => ({
+      canvas: { current: null }, control: liveView.control, approve: vi.fn(), repaint: vi.fn(),
+      state: {
+        connected: true, ready: true, fullWindow: false, extendedInput: false, previewPaused: false,
+        loginAvailable: false, loginMode: false, loginReady: false, manual: false, running: false,
+        controlPending: false, url: "about:blank", tabs: [], target: "", error: "",
+      },
+    }),
+  }));
+
+  ({ useIdeChatStore } = await import("@/store/ideChat"));
+  ({ IdeSidePanelFrame } = await import("./IdeSidePanel"));
+  ({ IdeSidePanelToggle } = await import("./IdeSidePanelToggle"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeSidePanelStore } = await import("@/store/ideSidePanel"));
+  ({ resetWorkspacePanesPoll, useWorkspacePanesStore } = await import("@/store/workspacePanes"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/components/workspace/WorkspaceTerminal");
+  vi.doUnmock("@/components/society/card/useBrowserView");
+  vi.resetModules();
+});
 
 /** The backend with the assistant's browser available; every call is recorded. */
 function stubLiveBackend(open = false) {

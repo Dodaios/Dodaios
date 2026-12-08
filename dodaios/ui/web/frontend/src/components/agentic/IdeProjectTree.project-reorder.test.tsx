@@ -1,41 +1,54 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { IdeProjectTree } from "./IdeProjectTree";
-import { useIdeProjectsStore } from "@/store/ideProjects";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 
-import { ChatLibraryError } from "@/lib/chatLibraryApi";
+const reorderProjects = vi.fn();
+const reorderWorkspaces = vi.fn();
 
-const reorderProjects = vi.hoisted(() => vi.fn());
-const reorderWorkspaces = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/chatLibraryApi", () => {
-  class MockChatLibraryError extends Error {
-    constructor(
-      message: string,
-      readonly status: number,
-    ) {
-      super(message);
+let IdeProjectTree: typeof import("./IdeProjectTree").IdeProjectTree;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let ChatLibraryError: typeof import("@/lib/chatLibraryApi").ChatLibraryError;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/chatLibraryApi", () => {
+    class MockChatLibraryError extends Error {
+      constructor(
+        message: string,
+        readonly status: number,
+      ) {
+        super(message);
+      }
     }
-  }
-  return {
-    patchProject: vi.fn(async () => ({})),
-    openProject: vi.fn(async () => ({ id: "p1" })),
-    reorderProjects,
-    fetchProjectLaunchers: vi.fn(async () => ({ file_manager: false, editors: [], remote_url: null, remote_label: null })),
-    ChatLibraryError: MockChatLibraryError,
-  };
+    return {
+      patchProject: vi.fn(async () => ({})),
+      openProject: vi.fn(async () => ({ id: "p1" })),
+      reorderProjects,
+      fetchProjectLaunchers: vi.fn(async () => ({ file_manager: false, editors: [], remote_url: null, remote_label: null })),
+      ChatLibraryError: MockChatLibraryError,
+    };
+  });
+  vi.doMock("@/lib/agenticIdeApi", () => {
+    class MockIdeApiError extends Error {
+      constructor(
+        message: string,
+        readonly status: number,
+      ) {
+        super(message);
+        this.name = "IdeApiError";
+      }
+    }
+    return { reorderWorkspaces, IdeApiError: MockIdeApiError };
+  });
+  ({ IdeProjectTree } = await import("./IdeProjectTree"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ ChatLibraryError } = await import("@/lib/chatLibraryApi"));
 });
-vi.mock("@/lib/agenticIdeApi", () => {
-  class MockIdeApiError extends Error {
-    constructor(
-      message: string,
-      readonly status: number,
-    ) {
-      super(message);
-      this.name = "IdeApiError";
-    }
-  }
-  return { reorderWorkspaces, IdeApiError: MockIdeApiError };
+
+afterAll(() => {
+  vi.doUnmock("@/lib/chatLibraryApi");
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.resetModules();
 });
 
 function folder(id: string, name: string, pinned = false): IdeProject {
@@ -146,34 +159,44 @@ it("keeps a pinned folder inside its own section", () => {
 it("shows a toast instead of reordering when the backend rejects", async () => {
   reorderProjects.mockRejectedValueOnce(new Error("stale list"));
   const { useEventStore } = await import("@/store/events");
+  const origPushToast = useEventStore.getState().pushToast;
   const pushToast = vi.fn();
   useEventStore.setState({ pushToast } as never);
-  render(<IdeProjectTree />);
-  act(() => {
-    fireEvent.keyDown(screen.getByRole("button", { name: "Collapse AiGrokAgents" }), {
-      key: "ArrowDown",
-      altKey: true,
+  try {
+    render(<IdeProjectTree />);
+    act(() => {
+      fireEvent.keyDown(screen.getByRole("button", { name: "Collapse AiGrokAgents" }), {
+        key: "ArrowDown",
+        altKey: true,
+      });
     });
-  });
-  await waitFor(() => expect(pushToast).toHaveBeenCalledWith("error", "stale list"));
+    await waitFor(() => expect(pushToast).toHaveBeenCalledWith("error", "stale list"));
+  } finally {
+    useEventStore.setState({ pushToast: origPushToast } as never);
+  }
 });
 
 it("names the restart when the backend predates the reorder endpoint", async () => {
   reorderProjects.mockRejectedValueOnce(new ChatLibraryError("Method Not Allowed", 405));
   const { useEventStore } = await import("@/store/events");
+  const origPushToast = useEventStore.getState().pushToast;
   const pushToast = vi.fn();
   useEventStore.setState({ pushToast } as never);
-  render(<IdeProjectTree />);
-  act(() => {
-    fireEvent.keyDown(screen.getByRole("button", { name: "Collapse AiGrokAgents" }), {
-      key: "ArrowDown",
-      altKey: true,
+  try {
+    render(<IdeProjectTree />);
+    act(() => {
+      fireEvent.keyDown(screen.getByRole("button", { name: "Collapse AiGrokAgents" }), {
+        key: "ArrowDown",
+        altKey: true,
+      });
     });
-  });
-  await waitFor(() =>
-    expect(pushToast).toHaveBeenCalledWith(
-      "error",
-      "This view is newer than the backend — restart the app and try again.",
-    ),
-  );
+    await waitFor(() =>
+      expect(pushToast).toHaveBeenCalledWith(
+        "error",
+        "This view is newer than the backend — restart the app and try again.",
+      ),
+    );
+  } finally {
+    useEventStore.setState({ pushToast: origPushToast } as never);
+  }
 });

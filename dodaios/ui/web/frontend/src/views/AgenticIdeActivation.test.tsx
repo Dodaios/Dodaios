@@ -1,22 +1,59 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { AgenticIdeView } from "./AgenticIdeView";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({
+const api = {
   fetchIdeState: vi.fn(), fetchIdeProjects: vi.fn(), fetchIdeAgents: vi.fn(),
   activateWorkspace: vi.fn(), restoreIdeWorkspace: vi.fn(),
   pushToast: vi.fn(),
-}));
-vi.mock("@/lib/agenticIdeApi", () => api);
-vi.mock("@/lib/chatLibraryApi", () => ({ openProject: vi.fn() }));
-vi.mock("@/store/events", () => ({ useEventStore: (select: (value: unknown) => unknown) => select({ pushToast: api.pushToast }) }));
-vi.mock("@/components/agentic/FolderPicker", () => ({ FolderPicker: () => null }));
-vi.mock("@/components/agentic/VoiceBubble", () => ({ VoiceBubble: () => null, storedVoiceBubbleOpen: () => false, storeVoiceBubbleOpen: vi.fn() }));
-vi.mock("@/components/agentic/WorkspaceTerminalGrid", () => ({ WorkspaceTerminalGrid: ({ session }: { session: { id: string } }) => <div data-testid="live-grid">{session.id}</div> }));
+};
+
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let AgenticIdeView: typeof import("./AgenticIdeView").AgenticIdeView;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agenticIdeApi", () => api);
+  vi.doMock("@/lib/chatLibraryApi", () => ({ openProject: vi.fn() }));
+  vi.doMock("@/store/events", () => ({ useEventStore: (select: (value: unknown) => unknown) => select({ pushToast: api.pushToast }) }));
+  vi.doMock("@/components/agentic/FolderPicker", () => ({ FolderPicker: () => null }));
+  vi.doMock("@/components/agentic/VoiceBubble", () => ({ VoiceBubble: () => null, storedVoiceBubbleOpen: () => false, storeVoiceBubbleOpen: vi.fn() }));
+  vi.doMock("@/components/agentic/WorkspaceTerminalGrid", () => ({ WorkspaceTerminalGrid: ({ session }: { session: { id: string } }) => <div data-testid="live-grid">{session.id}</div> }));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ AgenticIdeView } = await import("./AgenticIdeView"));
+});
+
+afterAll(() => {
+  useIdeThreadsStore.setState({
+    layout: "threads",
+    selection: { projectId: "", sessionId: null },
+    beforeTeamDraft: null,
+    pane: null,
+    split: [],
+    mainAt: 0,
+  });
+  vi.doUnmock("@/lib/agenticIdeApi");
+  vi.doUnmock("@/lib/chatLibraryApi");
+  vi.doUnmock("@/store/events");
+  vi.doUnmock("@/components/agentic/FolderPicker");
+  vi.doUnmock("@/components/agentic/VoiceBubble");
+  vi.doUnmock("@/components/agentic/WorkspaceTerminalGrid");
+  vi.resetModules();
+});
 
 afterEach(cleanup);
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  useIdeThreadsStore.setState({
+    layout: "grid",
+    selection: { projectId: "", sessionId: null },
+    beforeTeamDraft: null,
+    pane: null,
+    split: [],
+    mainAt: 0,
+  });
+});
 
 function deferred() {
   let resolve!: (value: unknown) => void;

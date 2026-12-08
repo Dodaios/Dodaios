@@ -1,18 +1,32 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, it, vi } from "vitest";
-import { MainView } from "./MainView";
-import { useEventStore } from "@/store/events";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
-const loads = vi.hoisted(() => ({ memory: 0, settings: 0 }));
-vi.mock("@/views/ChatsSurface", () => ({ ChatsSurface: () => <div>Current chat</div> }));
-vi.mock("@/views/MemoryView", () => {
-  loads.memory += 1;
-  return { MemoryView: () => <div>Requested memory</div> };
+const loads = { memory: 0, settings: 0 };
+
+let MainView: typeof import("./MainView").MainView;
+let useEventStore: typeof import("@/store/events").useEventStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/views/ChatsSurface", () => ({ ChatsSurface: () => <div>Current chat</div> }));
+  vi.doMock("@/views/MemoryView", () => {
+    loads.memory += 1;
+    return { MemoryView: () => <div>Requested memory</div> };
+  });
+  vi.doMock("@/views/SettingsHubView", () => {
+    loads.settings += 1;
+    return { SettingsHubDialog: () => <div>Settings</div> };
+  });
+  ({ MainView } = await import("./MainView"));
+  ({ useEventStore } = await import("@/store/events"));
 });
-vi.mock("@/views/SettingsHubView", () => {
-  loads.settings += 1;
-  return { SettingsHubDialog: () => <div>Settings</div> };
+
+afterAll(() => {
+  vi.doUnmock("@/views/ChatsSurface");
+  vi.doUnmock("@/views/MemoryView");
+  vi.doUnmock("@/views/SettingsHubView");
+  vi.resetModules();
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 

@@ -1,52 +1,71 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-
-// Identity translator so assertions can match exact i18n keys.
-vi.mock("@/i18n", () => ({
-  useT: () => (key: string) => key,
-}));
-
-// The group reads pushToast from the store; we never trigger it here.
-vi.mock("@/store/events", () => ({
-  useEventStore: (selector: (s: { pushToast: () => void }) => unknown) =>
-    selector({ pushToast: vi.fn() }),
-}));
-
-// Mascot SVG is irrelevant to this group's structure — stub it out.
-vi.mock("@/components/MascotGigi", () => ({
-  MascotGigi: () => <div>MASCOT</div>,
-}));
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 // The three data hooks resolve to safe, loaded defaults.
-const overlayState = vi.hoisted(() => ({ style: "jarvis_bar" }));
-vi.mock("@/hooks/useOverlayStyle", () => ({
-  useOverlayStyle: () => ({
-    config: { style: overlayState.style, options: ["jarvis_bar", "voice_orb", "none"] },
-    loading: false,
-    error: null,
-    saveStyle: vi.fn(),
-  }),
-}));
-vi.mock("@/hooks/useBarPersistent", () => ({
-  useBarPersistent: () => ({ enabled: true, loading: false, setEnabled: vi.fn() }),
-}));
-vi.mock("@/hooks/useBarFollowCursor", () => ({
-  useBarFollowCursor: () => ({ enabled: true, loading: false, setEnabled: vi.fn() }),
-}));
-vi.mock("@/hooks/useMuteMusic", () => ({
-  useMuteMusic: () => ({ enabled: false, loading: false, setEnabled: vi.fn() }),
-}));
+const overlayState = { style: "jarvis_bar" };
 const setSoundEffects = vi.fn().mockResolvedValue({ ok: true, enabled: false });
-vi.mock("@/hooks/useSoundEffects", () => ({
-  useSoundEffects: () => ({
-    enabled: true,
-    loading: false,
-    setEnabled: setSoundEffects,
-  }),
-}));
 
-import { OverlayTaskbarGroup } from "@/views/settings/OverlayTaskbarGroup";
-import { NonePreview } from "@/components/overlay/OverlayStylePreviews";
+let OverlayTaskbarGroup: typeof import("@/views/settings/OverlayTaskbarGroup").OverlayTaskbarGroup;
+let NonePreview: typeof import("@/components/overlay/OverlayStylePreviews").NonePreview;
+
+beforeAll(async () => {
+  vi.resetModules();
+  // Identity translator so assertions can match exact i18n keys.
+  vi.doMock("@/i18n", () => ({
+    useT: () => (key: string) => key,
+  }));
+
+  // The group reads pushToast from the store; we never trigger it here.
+  vi.doMock("@/store/events", () => ({
+    useEventStore: (selector: (s: { pushToast: () => void }) => unknown) =>
+      selector({ pushToast: vi.fn() }),
+  }));
+
+  // Mascot SVG is irrelevant to this group's structure — stub it out.
+  vi.doMock("@/components/MascotGigi", () => ({
+    MascotGigi: () => <div>MASCOT</div>,
+  }));
+
+  vi.doMock("@/hooks/useOverlayStyle", () => ({
+    useOverlayStyle: () => ({
+      config: { style: overlayState.style, options: ["jarvis_bar", "voice_orb", "none"] },
+      loading: false,
+      error: null,
+      saveStyle: vi.fn(),
+    }),
+  }));
+  vi.doMock("@/hooks/useBarPersistent", () => ({
+    useBarPersistent: () => ({ enabled: true, loading: false, setEnabled: vi.fn() }),
+  }));
+  vi.doMock("@/hooks/useBarFollowCursor", () => ({
+    useBarFollowCursor: () => ({ enabled: true, loading: false, setEnabled: vi.fn() }),
+  }));
+  vi.doMock("@/hooks/useMuteMusic", () => ({
+    useMuteMusic: () => ({ enabled: false, loading: false, setEnabled: vi.fn() }),
+  }));
+  vi.doMock("@/hooks/useSoundEffects", () => ({
+    useSoundEffects: () => ({
+      enabled: true,
+      loading: false,
+      setEnabled: setSoundEffects,
+    }),
+  }));
+
+  ({ OverlayTaskbarGroup } = await import("@/views/settings/OverlayTaskbarGroup"));
+  ({ NonePreview } = await import("@/components/overlay/OverlayStylePreviews"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("@/store/events");
+  vi.doUnmock("@/components/MascotGigi");
+  vi.doUnmock("@/hooks/useOverlayStyle");
+  vi.doUnmock("@/hooks/useBarPersistent");
+  vi.doUnmock("@/hooks/useBarFollowCursor");
+  vi.doUnmock("@/hooks/useMuteMusic");
+  vi.doUnmock("@/hooks/useSoundEffects");
+  vi.resetModules();
+});
 
 afterEach(() => {
   cleanup();

@@ -27,7 +27,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 function stubFetch(body: unknown, status = 200) {
   fetchMock = vi.fn(async () => respond(body, status));
-  (globalThis as unknown as { fetch: typeof fetch }).fetch = fetchMock as unknown as typeof fetch;
+  vi.stubGlobal("fetch", fetchMock);
 }
 
 function sentBody(): Record<string, unknown> {
@@ -42,6 +42,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 

@@ -3,18 +3,33 @@
  * opening in place — never navigating away from the card.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { DodaiosHistoryRail } from "@/components/society/chat/DodaiosHistoryRail";
-import { useAgentChatStore } from "@/store/agentChat";
-import { useEventStore } from "@/store/events";
-import { useHomeStore } from "@/store/home";
-import { setJarvisCardMode } from "./AgentChatPanel";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { ConversationSummary } from "@/store/events";
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useI18nStore: { getState: () => ({ ui: "en" }) } }));
-vi.mock("./AgentChatPanel", () => ({ setJarvisCardMode: vi.fn() }));
+let DodaiosHistoryRail: typeof import("@/components/society/chat/DodaiosHistoryRail").DodaiosHistoryRail;
+let useAgentChatStore: typeof import("@/store/agentChat").useAgentChatStore;
+let useEventStore: typeof import("@/store/events").useEventStore;
+let useHomeStore: typeof import("@/store/home").useHomeStore;
+let setJarvisCardMode: typeof import("./AgentChatPanel").setJarvisCardMode;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key, useI18nStore: { getState: () => ({ ui: "en" }) } }));
+  vi.doMock("./AgentChatPanel", () => ({ setJarvisCardMode: vi.fn() }));
+  ({ DodaiosHistoryRail } = await import("@/components/society/chat/DodaiosHistoryRail"));
+  ({ useAgentChatStore } = await import("@/store/agentChat"));
+  ({ useEventStore } = await import("@/store/events"));
+  ({ useHomeStore } = await import("@/store/home"));
+  ({ setJarvisCardMode } = await import("./AgentChatPanel"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.doUnmock("./AgentChatPanel");
+  vi.resetModules();
+});
 
 class FakeSocket {
   onopen: (() => void) | null = null;
@@ -65,11 +80,18 @@ function json(body: unknown, status = 200) {
 }
 
 describe("DodaiosHistoryRail", () => {
+  let originalScrollIntoViewDesc: PropertyDescriptor | undefined;
+
   beforeEach(() => {
+    originalScrollIntoViewDesc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
     vi.clearAllMocks();
     useHomeStore.setState({ voiceSelectionPending: false, voiceSwitchStopping: false, continuedVoiceId: null });
     useHomeStore.getState().resetTranscript();
-    Element.prototype.scrollIntoView = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
     vi.stubGlobal("WebSocket", FakeSocket);
     vi.stubGlobal(
       "fetch",
@@ -112,7 +134,10 @@ describe("DodaiosHistoryRail", () => {
 
   afterEach(() => {
     cleanup();
+    useAgentChatStore.getState().disconnect();
     vi.unstubAllGlobals();
+    if (originalScrollIntoViewDesc) Object.defineProperty(Element.prototype, "scrollIntoView", originalScrollIntoViewDesc);
+    else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
   });
 
   test("lists typed chats and voice sessions in two sections", async () => {

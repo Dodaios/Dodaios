@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatCatalog, AgentChatEvent, AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 
-const api = vi.hoisted(() => ({
+const api = {
   fetchAgentChatCatalog: vi.fn(),
   fetchAgentConnections: vi.fn(),
   fetchProviderHealth: vi.fn(),
@@ -12,25 +12,35 @@ const api = vi.hoisted(() => ({
   resolveAgentChatPlan: vi.fn(),
   resolveAgentChatApproval: vi.fn(),
   patchAgentChatSession: vi.fn(),
-}));
-vi.mock("@/lib/agentChatApi", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/agentChatApi")>()), ...api }));
-vi.mock("@/lib/gitApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/gitApi")>()),
-  inspectGit: vi.fn().mockResolvedValue({ is_repo: false, branches: [], changes: [], remotes: [] }),
-  prepareGit: vi.fn(),
-}));
-vi.mock("@/lib/chatLibraryApi", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/chatLibraryApi")>()),
-  fetchProjectLaunchers: vi.fn().mockResolvedValue({ file_manager: true, editors: [], remote_url: null, remote_label: null }),
-}));
+};
 
-vi.resetModules();
-const { AgentChatApiError } = await import("@/lib/agentChatApi");
-const { useIdeProjectsStore } = await import("@/store/ideProjects");
-const { useIdeThreadsStore } = await import("@/store/ideThreads");
-const { usePlanDrafts } = await import("@/components/agentchat/planReview/planDraft");
-const { ThreadView } = await import("./ThreadView");
-const { useThreadChatStore } = await import("./threadModel");
+let AgentChatApiError: typeof import("@/lib/agentChatApi").AgentChatApiError;
+let useIdeProjectsStore: typeof import("@/store/ideProjects").useIdeProjectsStore;
+let useIdeThreadsStore: typeof import("@/store/ideThreads").useIdeThreadsStore;
+let usePlanDrafts: typeof import("@/components/agentchat/planReview/planDraft").usePlanDrafts;
+let ThreadView: typeof import("./ThreadView").ThreadView;
+let useThreadChatStore: typeof import("./threadModel").useThreadChatStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/lib/agentChatApi", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/agentChatApi")>()), ...api }));
+  vi.doMock("@/lib/gitApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/gitApi")>()),
+    inspectGit: vi.fn().mockResolvedValue({ is_repo: false, branches: [], changes: [], remotes: [] }),
+    prepareGit: vi.fn(),
+  }));
+  vi.doMock("@/lib/chatLibraryApi", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/lib/chatLibraryApi")>()),
+    fetchProjectLaunchers: vi.fn().mockResolvedValue({ file_manager: true, editors: [], remote_url: null, remote_label: null }),
+  }));
+
+  ({ AgentChatApiError } = await import("@/lib/agentChatApi"));
+  ({ useIdeProjectsStore } = await import("@/store/ideProjects"));
+  ({ useIdeThreadsStore } = await import("@/store/ideThreads"));
+  ({ usePlanDrafts } = await import("@/components/agentchat/planReview/planDraft"));
+  ({ ThreadView } = await import("./ThreadView"));
+  ({ useThreadChatStore } = await import("./threadModel"));
+});
 
 afterAll(() => {
   vi.doUnmock("@/lib/agentChatApi");
@@ -111,6 +121,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  useThreadChatStore.getState().disconnect();
   cleanup();
   vi.unstubAllGlobals();
 });

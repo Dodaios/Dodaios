@@ -16,10 +16,7 @@
  * itself and its polling would otherwise run for nobody.
  */
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import { MainView } from "@/components/layout/MainView";
-import { useEventStore } from "@/store/events";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * Mount/render bookkeeping for the stubbed IDE.
@@ -27,34 +24,47 @@ import { useEventStore } from "@/store/events";
  * `mounts` is what proves the instance survived: a remount is invisible in the
  * DOM (the same markup comes back) and shows up only as a second mount.
  */
-const ide = vi.hoisted(() => ({ mounts: 0, lastOnScreen: undefined as unknown }));
+const ide = { mounts: 0, lastOnScreen: undefined as unknown };
 
-vi.mock("@/views/AgenticIdeView", async () => {
-  const { useEffect } = await vi.importActual<typeof import("react")>("react");
-  return {
-    AgenticIdeView: ({ onScreen }: { onScreen?: boolean }) => {
-      ide.lastOnScreen = onScreen;
-      useEffect(() => {
-        ide.mounts += 1;
-      }, []);
-      return <div data-testid="ide-stub">workspace</div>;
-    },
-  };
+let MainView: typeof import("@/components/layout/MainView").MainView;
+let useEventStore: typeof import("@/store/events").useEventStore;
+
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/views/AgenticIdeView", async () => {
+    const { useEffect } = await vi.importActual<typeof import("react")>("react");
+    return {
+      AgenticIdeView: ({ onScreen }: { onScreen?: boolean }) => {
+        ide.lastOnScreen = onScreen;
+        useEffect(() => {
+          ide.mounts += 1;
+        }, []);
+        return <div data-testid="ide-stub">workspace</div>;
+      },
+    };
+  });
+  // The default section, statically imported by MainView — stubbed so this test
+  // pays for none of the chat surface.
+  // The "chats" section renders through the surface shell now (mission deck
+  // or classic chat). MainView imports the shell, so that is what must be
+  // stubbed for these tests to keep asserting about section switching.
+  vi.doMock("@/views/ChatsSurface", () => ({
+    ChatsSurface: () => <div data-testid="chats-stub">chats</div>,
+    ViewHeader: () => null,
+  }));
+  vi.doMock("@/views/VisualizationView", () => ({
+    VisualizationView: () => <div data-testid="artifacts-stub">artifacts</div>,
+  }));
+  ({ MainView } = await import("@/components/layout/MainView"));
+  ({ useEventStore } = await import("@/store/events"));
 });
 
-// The default section, statically imported by MainView — stubbed so this test
-// pays for none of the chat surface.
-// The "chats" section renders through the surface shell now (mission deck
-// or classic chat). MainView imports the shell, so that is what must be
-// stubbed for these tests to keep asserting about section switching.
-vi.mock("@/views/ChatsSurface", () => ({
-  ChatsSurface: () => <div data-testid="chats-stub">chats</div>,
-  ViewHeader: () => null,
-}));
-
-vi.mock("@/views/VisualizationView", () => ({
-  VisualizationView: () => <div data-testid="artifacts-stub">artifacts</div>,
-}));
+afterAll(() => {
+  vi.doUnmock("@/views/AgenticIdeView");
+  vi.doUnmock("@/views/ChatsSurface");
+  vi.doUnmock("@/views/VisualizationView");
+  vi.resetModules();
+});
 
 function goTo(section: string) {
   act(() => {

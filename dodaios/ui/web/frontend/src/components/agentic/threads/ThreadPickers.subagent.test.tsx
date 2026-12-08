@@ -1,11 +1,20 @@
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
 
-import { AgentModelPicker } from "./ThreadPickers";
+let AgentModelPicker: typeof import("./ThreadPickers").AgentModelPicker;
 
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("@/i18n", () => ({ useT: () => (key: string) => key }));
+  ({ AgentModelPicker } = await import("./ThreadPickers"));
+});
+
+afterAll(() => {
+  vi.doUnmock("@/i18n");
+  vi.resetModules();
+});
 
 afterEach(cleanup);
 
