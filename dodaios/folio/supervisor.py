@@ -42,6 +42,8 @@ POLL_S: Final[float] = 5.0
 MAX_STALE: Final[int] = 2
 #: How the supervisor names a turn that ended with an error of the coding CLI.
 TURN_ERROR: Final[str] = "the turn ended with an error: "
+#: How the reason of a run begins that is held because its coding CLI kept failing.
+CLI_KEPT_FAILING: Final[str] = "the coding CLI kept failing: "
 
 DECIDE: Final[str] = (
     "Nobody is at the computer to answer. Decide this yourself: take the option that serves "
@@ -343,7 +345,7 @@ class Supervisor:
         counts neither against the project's level nor as a lesson.
         """
         if stale > MAX_STALE and crashed >= stale:
-            return Outcome(False, error=f"the coding CLI kept failing: {reason}", held=True)
+            return Outcome(False, error=f"{CLI_KEPT_FAILING}{reason}", held=True)
         if stale > MAX_STALE:
             return Outcome(False, error=f"no progress after {MAX_STALE} follow-up orders: {reason}")
         if self._count("nudges") > MAX_NUDGES:
