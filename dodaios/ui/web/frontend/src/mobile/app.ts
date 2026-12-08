@@ -276,10 +276,20 @@ export class PhoneApp {
   }
 
   private onClick(event: Event): void {
-    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-action],[data-approve]");
+    const target = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-action],[data-approve],[data-insight-option],[data-insight-feedback]",
+    );
     if (!target) return;
     if (target.dataset.approve !== undefined) {
       void this.decide(target.dataset.approve, target.dataset.decision === "deny" ? "deny" : "allow");
+      return;
+    }
+    if (target.dataset.insightOption !== undefined) {
+      void this.actInsightOption(target);
+      return;
+    }
+    if (target.dataset.insightFeedback !== undefined) {
+      void this.sendInsightFeedback(target);
       return;
     }
     switch (target.dataset.action) {
@@ -307,6 +317,63 @@ export class PhoneApp {
       await this.options.api.decide(approvalId, decision);
       await this.refresh(true);
     } catch (cause) {
+      this.setNote(cause instanceof ApiError ? cause.message : t("send_failed"));
+      await this.refresh(true);
+    }
+  }
+
+  private async actInsightOption(target: HTMLElement): Promise<void> {
+    const insightId = target.dataset.insightId ?? "";
+    const optionId = target.dataset.insightOption ?? "";
+    const prompt = (target.dataset.insightPrompt ?? "").trim();
+    const optionLabel = target.dataset.insightLabel ?? "";
+    const category = target.dataset.insightCategory ?? "";
+    if (target instanceof HTMLButtonElement) target.disabled = true;
+    try {
+      if (prompt) await this.options.api.sendMessage(prompt);
+      if (insightId) {
+        await this.options.api.insightFeedback(insightId, {
+          outcome: "acted",
+          option_id: optionId,
+          option_label: optionLabel,
+          ...(category ? { category } : {}),
+        });
+      }
+      this.setNote("");
+      await this.refresh(true);
+    } catch (cause) {
+      if (cause instanceof Unpaired) {
+        this.state.note = t("unpaired");
+        this.renderPairing();
+        return;
+      }
+      this.setNote(cause instanceof ApiError ? cause.message : t("send_failed"));
+      await this.refresh(true);
+    }
+  }
+
+  private async sendInsightFeedback(target: HTMLElement): Promise<void> {
+    const insightId = target.dataset.insightId ?? "";
+    const raw = target.dataset.insightFeedback ?? "";
+    const category = target.dataset.insightCategory ?? "";
+    const outcome =
+      raw === "less_like_this" || raw === "not_useful" || raw === "snoozed" ? raw : "dismissed";
+    if (target instanceof HTMLButtonElement) target.disabled = true;
+    try {
+      if (insightId) {
+        await this.options.api.insightFeedback(insightId, {
+          outcome,
+          ...(category ? { category } : {}),
+        });
+      }
+      this.setNote("");
+      await this.refresh(true);
+    } catch (cause) {
+      if (cause instanceof Unpaired) {
+        this.state.note = t("unpaired");
+        this.renderPairing();
+        return;
+      }
       this.setNote(cause instanceof ApiError ? cause.message : t("send_failed"));
       await this.refresh(true);
     }

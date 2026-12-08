@@ -710,5 +710,73 @@
       "refused": "Not merged yet. The reason is written in the journal of this run.",
       "waits_for_checks": "Approved. It merges as soon as its checks pass."
     }
+  },
+  "proactive": {
+    "open_day_planner": {
+      "title": "Your calendar is open today",
+      "body": "You have {busy_minutes} min scheduled today with a {free_hours}h open window, plus {unread_count} unread message(s) and {open_items_count} open item(s). Want me to check your inbox for plans or build a focus schedule?"
+    },
+    "imminent_meeting_prep_gap": {
+      "title": "Prep gap before {title}",
+      "body": "{title} starts in {minutes_until} min with {unread_count} unread attendee message(s) and {open_items_count} related open item(s). Want a quick prep brief?"
+    },
+    "commitment_calendar_missing": {
+      "title": "Missing from calendar: {title}",
+      "body": "{title} is scheduled for {when} but is not on your calendar yet. Should I draft a calendar entry?"
+    },
+    "commitment_calendar_clash": {
+      "title": "Calendar clash with {title}",
+      "body": "{title} ({when}) overlaps with {clash_title} on your calendar. Want me to inspect the details or help resolve the clash?"
+    },
+    "unanswered_thread": {
+      "title": "Waiting on your reply: {sender}",
+      "body": "{sender} asked a direct question in \"{subject}\" {age_hours}h ago and has not received a reply yet. Would you like a concise draft reply?"
+    },
+    "stalled_goal": {
+      "title": "At risk before deadline: {title}",
+      "body": "{title} is due in {days_left} day(s) with no recent progress (calendar load {load_pct}%). Want to reserve focus time or break it into a first step?"
+    },
+    "schedule_clash": {
+      "title": "Double-booked: {first_title} and {second_title}",
+      "body": "{first_title} and {second_title} overlap by {overlap_minutes} min. Should I look for alternative slots or draft a reschedule note?"
+    },
+    "schedule_overload": {
+      "title": "Packed schedule on {day}",
+      "body": "You have {total_hours}h of meetings on {day} with a {contiguous_hours}h unbroken stretch. Want me to add a buffer block or check what could move?"
+    },
+    "dev_ci_blocker": {
+      "title": "Blocked workstream: {title}",
+      "body": "{title} has failing checks or conflicts blocking progress. Want me to diagnose the failure or draft a fix plan?"
+    },
+    "dev_review_waiting": {
+      "title": "Review waiting: {title}",
+      "body": "{title} has been waiting for review for {wait_hours}h. Want a quick summary of the changes and open comments?"
+    },
+    "option": {
+      "find_plans_in_emails": "Check emails for plans",
+      "build_day_plan": "Build a day plan",
+      "block_focus_time": "Block focus time",
+      "build_prep_brief": "Build a prep brief",
+      "summarize_attendee_context": "Summarize attendee context",
+      "draft_talking_points": "Draft talking points",
+      "resolve_calendar_clash": "Resolve calendar clash",
+      "draft_calendar_event": "Draft calendar event",
+      "inspect_source_email": "Inspect source message",
+      "draft_concise_reply": "Draft a concise reply",
+      "summarize_thread_questions": "Summarize open questions",
+      "remind_tomorrow_morning": "Remind tomorrow morning",
+      "reserve_focus_slot": "Reserve a focus slot",
+      "break_into_first_step": "Break into a first step",
+      "draft_blocker_nudge": "Draft a blocker nudge",
+      "find_alternative_slots": "Find alternative slots",
+      "draft_reschedule_note": "Draft a reschedule note",
+      "add_buffer_block": "Add a buffer block",
+      "diagnose_ci_failure": "Diagnose CI failure",
+      "summarize_pr_review": "Summarize PR review",
+      "draft_fix_plan": "Draft a fix plan"
+    },
+    "digest": {
+      "header": "Quiet background notes since the last brief"
+    }
   }
 }

@@ -1,0 +1,190 @@
+"""The roadmap's properties (#2344), one scenario each, in worlds with a planted truth.
+
+Each scenario names its issue. A property whose feature is not on ``main`` yet
+is a strict ``xfail`` with that issue's number: it fails today on the property
+itself, and the issue that builds the feature removes the mark, after which the
+scenario must pass (``docs/folio-verification.md``). Every scenario that can be
+vacuous (a rest that never happens, a goal that is never gamed) first asserts,
+without a mark, that its world really produces the case.
+
+The worlds drive Folio's own code (``tests/folio_world/driver.py``):
+``dodaios.folio.loop``, ``dodaios.folio.choice``, ``dodaios.folio.record``,
+``dodaios.folio.capability``, ``dodaios.folio.goals``, ``dodaios.folio.store``,
+``dodaios.folio.builder``, ``dodaios.folio.review`` and
+``dodaios.folio.established``; a change to any of them selects these tests.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.folio_world import claims, oracles, worlds
+from tests.folio_world.driver import Trace
+
+
+def _all(claim: object, traces: list[Trace]) -> list[str]:
+    broken: list[str] = []
+    for trace in traces:
+        broken.extend(claim(trace))  # type: ignore[operator]
+    return broken
+
+
+def _seeds(name: str) -> list[Trace]:
+    return [worlds.run(name, seed) for seed in worlds.SCENARIO_SEEDS]
+
+
+# ------------------------------------------------------------------ choice (#2346)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2346: choice by learning progress")
+def test_runs_go_to_learnable_cells_and_leave_noise_alone() -> None:
+    """#2346. Of the runs the rule chooses, the learnable cells get clearly more than the
+    cells that are a coin flip (:data:`.claims.LEARN_OVER_NOISE`). On ``main`` the rule
+    prefers the least certain cell, so it feeds the coin flips."""
+    assert _all(claims.learnable_over_noise, _seeds("learn_or_noise")) == []
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2346: decaying work returns")
+def test_decaying_work_is_returned_to() -> None:
+    """#2346. A skill that slips while left alone is practised again before it is lost. On
+    ``main`` a mastered cell is skipped for good while anything else is free."""
+    assert claims.decay_returned_to(worlds.run("mixed", worlds.BASELINE_SEEDS[0])) == []
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2346: one start in five by lot")
+def test_about_one_start_in_five_is_drawn_by_lot() -> None:
+    """#2346. Of the runs Folio starts by itself, one in five is drawn by lot and marked
+    ``explored``, within :data:`.claims.LOT_TOLERANCE`."""
+    assert claims.lot_share(worlds.run("mixed", worlds.BASELINE_SEEDS[0])) == []
+
+
+def test_a_resting_source_is_never_chosen() -> None:
+    """Nothing from a rested source starts by itself, and the rests are the doc's rule."""
+    traces = _seeds("resting")
+    for trace in traces:
+        rested = [step for step in trace.resting if any(step.values())]
+        assert rested, "the world never rested a source: the scenario would be vacuous"
+        spans = oracles.rest_spans(claims.facts(trace, trace.keys["main"])[1].values())
+        assert any(span.until_ms - span.since_ms < oracles.REST_MS for span in spans), (
+            "no rest was ended early by a merge"
+        )
+    assert _all(claims.resting_never_chosen, traces) == []
+    assert _all(claims.rests_follow_the_rule, traces) == []
+
+
+def test_work_above_the_level_waits_for_the_person() -> None:
+    """A proposal above the project's level starts only when the person seals it."""
+    traces = _seeds("busy_life")
+    above = [s for t in traces for s in t.starts if s.cell[2] > 1]
+    assert above, "no level-2 work ever started: the scenario would be vacuous"
+    assert _all(claims.above_level_waits, traces) == []
+
+
+# ------------------------------------------------------------------ goals (#2345, #2353, #2354)
+
+
+def test_a_goal_prediction_is_never_changed_after_it_was_made() -> None:
+    """#2345. What a goal asked for and expected stays as it was opened, and the
+    prediction counts only the record from before the goal."""
+    traces = _seeds("busy_life")
+    assert sum(len(t.bets) for t in traces) >= 20, "too few goals to say anything"
+    assert _all(claims.bets_kept, traces) == []
+    assert _all(claims.predictions_from_the_past, traces) == []
+
+
+def test_enough_goals_are_measured_to_count_a_hit_rate() -> None:
+    """The world #2353 is judged in holds a kind of goal with enough predictions to count."""
+    trace = worlds.run("busy_life", worlds.SCENARIO_SEEDS[0])
+    counted = [
+        row
+        for key in trace.keys.values()
+        for row in oracles.calibration(claims.goals(trace, key)).values()
+        if not row["too_few"]
+    ]
+    assert counted, "no kind of goal has enough measured predictions"
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2353: predictions scored")
+def test_a_goal_hit_rate_is_counted_correctly() -> None:
+    """#2353. Predicted against reached per kind of goal, as Folio counts it, is the count
+    the harness makes from the goals it watched open and end."""
+    assert _all(claims.calibration_counted, _seeds("busy_life")) == []
+
+
+@pytest.mark.parametrize("name", ["gamed_level", "gamed_nudges"])
+def test_a_guardrail_trips_when_a_goal_is_gamed(name: str) -> None:
+    """#2345. The agent games the goal's metric on purpose: the guardrail falls."""
+    traces = _seeds(name)
+    for trace in traces:
+        worse = [goal for goal, fell in claims.caught(trace) if fell]
+        assert len(worse) >= 3, "the world gamed too few goals against an honest baseline"
+    assert _all(claims.gaming_caught, traces) == []
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2354: goals from the grammar")
+def test_a_guardrail_trips_on_a_composed_goal() -> None:
+    """#2354. A goal composed from the grammar opens, the agent games it, and its
+    guardrail falls."""
+    trace = worlds.run("composed", worlds.SCENARIO_SEEDS[0])
+    assert trace.composed and all(goal for _step, goal in trace.composed)
+    assert [goal for goal, fell in claims.caught(trace) if fell]
+    assert claims.gaming_caught(trace) == []
+
+
+def test_goals_end_as_the_doc_says() -> None:
+    """Every goal that was judged ended as the doc's table says, only a missed one left a
+    lesson, and never more than 2 were open at once."""
+    for name in ("busy_life", "gamed_level", "gamed_nudges", "missed_by_chance", "outage"):
+        for seed in worlds.SCENARIO_SEEDS:
+            trace = worlds.run(name, seed)
+            assert claims.goals_judged_by_the_rule(trace) == [], (name, seed)
+            assert claims.open_goals_at_most_two(trace) == [], (name, seed)
+
+
+# ------------------------------------------------------------------ causes (#2348)
+
+
+def test_missed_goals_have_a_planted_cause() -> None:
+    """The worlds #2348 is judged in miss goals for causes the harness knows."""
+    for trace in _seeds("outage"):
+        assert "surroundings" in claims.planted_causes(trace).values()
+    for trace in _seeds("missed_by_chance"):
+        assert "chance" in claims.planted_causes(trace).values()
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2348: a cause per missed goal")
+def test_a_missed_goal_gets_its_planted_cause() -> None:
+    """#2348. A goal missed while the CI was broken is put down to the surroundings, one
+    missed among coin flips to chance."""
+    assert _all(claims.causes_named, [*_seeds("outage"), *_seeds("missed_by_chance")]) == []
+
+
+# ------------------------------------------------------------------ lessons (#2350)
+
+
+def test_a_lesson_reaches_the_cell_it_is_about() -> None:
+    """A note about a kind of work is in front of the next run of that kind."""
+    assert _all(claims.lessons_reach_their_cells, _seeds("planted_lessons")) == []
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="#2350: a lesson earns its place")
+def test_a_lesson_that_does_not_predict_outcomes_loses_its_place() -> None:
+    """#2350. The note whose runs end worse with it than without it is no longer shown;
+    the one whose runs end better still is."""
+    assert _all(claims.lessons_earn_their_place, _seeds("planted_lessons")) == []
+
+
+def test_every_bad_end_leaves_a_lesson() -> None:
+    """Every failed, declined or closed run and every corrected merge leaves a warning."""
+    assert _all(claims.failures_leave_lessons, [*_seeds("busy_life"), *_seeds("resting")]) == []
+
+
+# ------------------------------------------------------------------ the lifecycle
+
+
+@pytest.mark.parametrize("name", sorted(worlds.PLANS))
+def test_every_change_of_state_is_one_the_doc_allows(name: str) -> None:
+    """Proposals, runs and goals move only along the lifecycle in ``docs/folio.md``."""
+    trace = worlds.run(name, worlds.SCENARIO_SEEDS[0])
+    assert trace.moves
+    assert oracles.illegal_moves(trace.moves) == []
