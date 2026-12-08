@@ -16,9 +16,12 @@ from datetime import datetime
 from typing import Any, Final
 
 from dodaios.self_change.registry import MIRROR_PREFIX, OWNER
+from dodaios.society.notebook import identity
 
 from .entries import (
     ARCHIVED,
+    BY_ASSISTANT,
+    BY_PERSON,
     CHANGED,
     IN_EFFECT,
     LEARNED,
@@ -30,6 +33,7 @@ from .entries import (
     TAKEN_BACK,
     LoopRead,
     as_int,
+    call,
     entry,
     post,
     text,
@@ -76,37 +80,127 @@ def _stamp_ms(stamp: Any) -> int:
 
 # ------------------------------------------------------------------ memory
 
+#: The memory's own switch, "Pause learning" on the Memory page
+#: (``PUT /api/memory/vault/pause``): ``{}`` resumes, and ``{"forever": true}``
+#: pauses until the person resumes, as Pause does for the other loops.
+_MEMORY_PAUSE: Final = "/api/memory/vault/pause"
+
+#: The learning ledger's lines that change an entry (a ``review`` line is a model call).
+_NOTEBOOK_OPERATIONS: Final[frozenset[str]] = frozenset({"add", "replace", "remove"})
+
+
+def _memory_head(found: Mapping[str, Any]) -> LoopRead:
+    """The memory's state and its one button: the vault's pause, while learning runs."""
+    if not found.get("running"):
+        # Learning is switched off in the settings; that switch is its stop.
+        return LoopRead(state=STOPPED)
+    paused = found.get("paused")
+    if paused is None:
+        # Without the memory vault there is no pause: learning runs until it is switched off.
+        return LoopRead(state=RUNNING)
+    if paused:
+        return LoopRead(state=PAUSED, control=call("PUT", _MEMORY_PAUSE, {}))
+    return LoopRead(state=RUNNING, control=call("PUT", _MEMORY_PAUSE, {"forever": True}))
+
+
+def _notebook_versions(lines: Any) -> list[dict[str, Any]]:
+    """The learning ledger's lines as versions of notebook entries, each version once.
+
+    A line is one change of one entry (``add``, ``replace``, ``remove``), and an
+    entry keeps its id across a replace; an added entry's id is its text's
+    :func:`~dodaios.society.notebook.identity`, the id the notebook gives it. Read
+    oldest first, an add opens a version, and a later replace or remove of the
+    same id ends it; a replace opens the next one. A version added before the
+    lines read is known from its end alone and dated there.
+    """
+    versions: list[dict[str, Any]] = []
+    current: dict[str, dict[str, Any]] = {}
+    for line in reversed(list(_rows(lines))):  # the ledger is read newest first
+        operation = text(line.get("operation"))
+        if operation not in _NOTEBOOK_OPERATIONS:
+            continue
+        stamp = _stamp_ms(line.get("ts"))
+        before, after = text(line.get("before")), text(line.get("after"))
+        if operation == "add":
+            key = identity(after)
+        else:
+            key = text(line.get("entry_id")) or identity(before)
+        common = {"key": key, "target": text(line.get("target")) or "memory"}
+        if operation != "add":
+            ended = current.pop(key, None)
+            if ended is None and before:
+                ended = {**common, "text": before, "at_ms": stamp, "evidence": ""}
+                versions.append(ended)
+            if ended is not None:
+                ended["ended_ms"] = stamp
+        if operation == "remove" or not after or key in current:
+            continue  # nothing new was written, or an add repeats an entry already there
+        version = {
+            **common,
+            "text": after,
+            "at_ms": stamp,
+            "evidence": text(line.get("evidence")),
+            "via": text(line.get("source")),
+            "ended_ms": None,
+        }
+        versions.append(version)
+        current[key] = version
+    return versions
+
 
 def memory(found: Mapping[str, Any]) -> LoopRead:
-    """The learning notebook and the memory vault: what a reviewed conversation left.
+    """What reviewed conversations left: the memory vault's memories and the notebooks' entries.
 
-    ``found`` holds ``running`` and ``activity``, the lines of "Recently learned"
-    (``dodaios.ui.web.soul_routes``, ``dodaios.memory.vault.pages.activity``). The
-    loop has no stop of its own, so the head shows its state without a button.
+    ``found`` holds ``running`` (the learning loop runs), ``paused`` (the vault's
+    "Pause learning"; ``None`` without a vault), ``memories`` (one row per version
+    of a vault memory with its state, ``learning_book_routes._vault_memories``)
+    and ``ledger`` (the learning ledger's raw lines, newest first). Each memory
+    or entry is listed once, in effect while it is current, archived from when
+    it was ended or replaced.
     """
-    out = LoopRead(state=RUNNING if found.get("running") else STOPPED)
-    for row in _rows(found.get("activity")):
-        words = text(row.get("text"))
-        if not words:
+    out = _memory_head(found)
+    section = SECTIONS[MEMORY]
+    for row in _rows(found.get("memories")):
+        ref, words = text(row.get("id")), text(row.get("text"))
+        if not ref or not words:
             continue
-        stamp, operation = str(row.get("ts") or ""), text(row.get("operation"))
         target = text(row.get("target")) or "memory"
-        digest = hashlib.sha256(f"{stamp}|{operation}|{words}".encode()).hexdigest()[:16]
+        current = bool(row.get("current"))
         out.entries.append(
             entry(
                 loop=MEMORY,
-                section=SECTIONS[MEMORY],
-                ref=digest,
+                section=section,
+                ref=ref,
                 track=LEARNED,
-                # SOUL.md holds notes about itself; the other two pages hold memories.
-                kind="note" if target == "soul" else "memory",
+                kind="memory",
                 what=words,
-                at_ms=_stamp_ms(stamp),
-                # A line that ended a memory closed it; the vault keeps the closed version.
-                state=ARCHIVED if operation == "remove" else IN_EFFECT,
+                at_ms=_stamp_ms(row.get("recorded_at")),
+                state=IN_EFFECT if current else ARCHIVED,
+                # Why it was written, also once it ended: not why it ended.
                 evidence=text(row.get("evidence")),
                 expected={"kind": "remembered", "target": target},
-                facts={"operation": operation, "target": target, "via": text(row.get("source"))},
+                ended_ms=None if current else _stamp_ms(row.get("ended_at")),
+                facts={"target": target, "via": text(row.get("via")), "store": "vault"},
+            )
+        )
+    for version in _notebook_versions(found.get("ledger")):
+        target, ended_ms = version["target"], version["ended_ms"]
+        digest = f"{version['key']}|{version['at_ms']}|{version['text']}"
+        out.entries.append(
+            entry(
+                loop=MEMORY,
+                section=section,
+                ref=hashlib.sha256(digest.encode()).hexdigest()[:16],
+                track=LEARNED,
+                # SOUL.md holds notes about itself; the other two notebooks hold memories.
+                kind="note" if target == "soul" else "memory",
+                what=version["text"],
+                at_ms=version["at_ms"],
+                state=IN_EFFECT if ended_ms is None else ARCHIVED,
+                evidence=version["evidence"],
+                expected={"kind": "remembered", "target": target},
+                ended_ms=ended_ms,
+                facts={"target": target, "via": version.get("via", ""), "store": "notebook"},
             )
         )
     return out
@@ -115,7 +209,9 @@ def memory(found: Mapping[str, Any]) -> LoopRead:
 # ------------------------------------------------------------------ built for you
 
 #: A build's state as the book says it. A build that is still being made or
-#: checked, or that never went live, changed nothing and is not listed.
+#: checked, or that never went live, changed nothing and is not listed: an
+#: archived or undone build is listed only when its trial had started
+#: (``trial_started_ms``), the rule of ``BuildLedger.count_since(built_only=True)``.
 _BUILD_STATES: Final[dict[str, str]] = {
     "trial": ON_TRIAL,
     "kept": IN_EFFECT,
@@ -123,6 +219,16 @@ _BUILD_STATES: Final[dict[str, str]] = {
     "undone": TAKEN_BACK,
 }
 _BUILD_LIVE: Final[frozenset[str]] = frozenset({"trial", "kept"})
+
+
+def _went_live(native: str, row: Mapping[str, Any]) -> bool:
+    """Whether a build was ever in effect: live now, or ended after its trial began.
+
+    A proposal an older version left is archived when the app starts
+    (``SelfBuild.retire_proposals``) and a build can be undone while it is still
+    being made; neither ever went live.
+    """
+    return native in _BUILD_LIVE or as_int(row.get("trial_started_ms")) > 0
 
 
 def _build_take_back(native: str, row: Mapping[str, Any]) -> bool:
@@ -149,7 +255,7 @@ def self_build(found: Mapping[str, Any]) -> LoopRead:
     for row in _rows(found.get("builds")):
         build_id, native = text(row.get("id")), text(row.get("state"))
         state = _BUILD_STATES.get(native)
-        if not build_id or state is None:
+        if not build_id or state is None or not _went_live(native, row):
             continue
         outcomes = {
             str(name): as_int(count) for name, count in _mapping(row.get("outcomes")).items()
@@ -175,6 +281,8 @@ def self_build(found: Mapping[str, Any]) -> LoopRead:
                     if _build_take_back(native, row)
                     else None
                 ),
+                # Its last move is the one that ended it; the ledger keeps no actor.
+                ended_ms=as_int(row.get("updated_ms")) or None,
                 facts={"state": native},
             )
         )
@@ -237,10 +345,22 @@ def _observed(row: Mapping[str, Any]) -> dict[str, Any]:
     return {"measured": False}
 
 
-def _in_effect(row: Mapping[str, Any], *, undo: bool, locks_readable: bool) -> dict[str, Any]:
+def _change(
+    row: Mapping[str, Any],
+    *,
+    state: str,
+    take_back: dict[str, Any] | None = None,
+    lock: dict[str, Any] | None = None,
+    ended_ms: int | None = None,
+    ended_by: str = "",
+) -> dict[str, Any]:
+    """One change as the Self-improvement page's own row describes it (``rsi.overview``).
+
+    A change taken back is read in the same shape, so it keeps why it was made,
+    what let it in and what its second measurement saw.
+    """
     change_id, native = text(row.get("id")), text(row.get("state"))
     admitted = _measurement(row.get("admitted"))
-    state = _CHANGE_STATES.get(native, IN_EFFECT)
     return entry(
         loop=SELF_IMPROVEMENT,
         section=SECTIONS[SELF_IMPROVEMENT],
@@ -248,43 +368,43 @@ def _in_effect(row: Mapping[str, Any], *, undo: bool, locks_readable: bool) -> d
         track=CHANGED,
         kind=_change_kind(row),
         what=text(row.get("text")) or text(row.get("doc")),
-        at_ms=as_int(row.get("since_ms")),
-        state=LOCKED if row.get("locked") else state,
+        # When it went into effect (the overview's ``since_ms``): taking a change
+        # back never moves its row in time.
+        at_ms=as_int(row.get("since_ms")) or as_int(row.get("created_ms")),
+        state=state,
         evidence=text(row.get("reason")),
         evidence_count=admitted["n"] if admitted else None,
         # The measurement that let it in is what it was expected to keep doing.
         expected={"kind": "admitted", **admitted} if admitted else None,
         observed=_observed(row),
-        take_back=post(f"/api/self-improvement/changes/{change_id}/undo") if undo else None,
-        lock=_lock_action(row, locks_readable),
+        take_back=take_back,
+        lock=lock,
+        ended_ms=ended_ms,
+        ended_by=ended_by,
         # The page words a change with the Self-improvement page's own helpers.
         facts={"state": native, "change": dict(row)},
     )
 
 
+def _in_effect(row: Mapping[str, Any], *, undo: bool, locks_readable: bool) -> dict[str, Any]:
+    change_id = text(row.get("id"))
+    state = _CHANGE_STATES.get(text(row.get("state")), IN_EFFECT)
+    return _change(
+        row,
+        state=LOCKED if row.get("locked") else state,
+        take_back=post(f"/api/self-improvement/changes/{change_id}/undo") if undo else None,
+        lock=_lock_action(row, locks_readable),
+    )
+
+
 def _reverted(row: Mapping[str, Any]) -> dict[str, Any]:
-    return entry(
-        loop=SELF_IMPROVEMENT,
-        section=SECTIONS[SELF_IMPROVEMENT],
-        ref=text(row.get("id")),
-        track=CHANGED,
-        kind=_change_kind(row),
-        what="",
-        # When it went into effect, as a change in effect is dated (the overview's
-        # ``since_ms``): taking a change back never moves its row in time.
-        at_ms=as_int(row.get("applied_ms")) or as_int(row.get("created_ms")),
+    """A change taken back, by the person or by the assistant (its gate, its trainer)."""
+    actor = text(row.get("taken_back_by"))
+    return _change(
+        row,
         state=TAKEN_BACK,
-        evidence=text(row.get("reason")),
-        facts={
-            "state": "reverted",
-            "taken_back_ms": as_int(row.get("updated_ms")),
-            "change": {
-                "id": text(row.get("id")),
-                "surface": text(row.get("surface")),
-                "target": str(row.get("target") or ""),
-                "state": "reverted",
-            },
-        },
+        ended_ms=as_int(row.get("taken_back_ms")) or as_int(row.get("updated_ms")) or None,
+        ended_by=(BY_PERSON if actor == _OWNER else BY_ASSISTANT) if actor else "",
     )
 
 
@@ -293,8 +413,9 @@ def self_improvement(found: Mapping[str, Any]) -> LoopRead:
 
     ``found["overview"]`` is the answer of ``GET /api/self-improvement``
     (``dodaios.rsi.overview.build``): what is in effect and what is on trial.
-    ``found["changes"]`` are the registry's own rows (``SelfChangeRegistry.list``),
-    read only for what was taken back, which the overview no longer lists.
+    ``found["taken_back"]`` are the changes taken back, which the overview no
+    longer lists, in the overview's own row shape with ``taken_back_ms`` and
+    ``taken_back_by`` (the registry's last move and its actor).
     """
     overview = _mapping(found.get("overview"))
     status = _mapping(overview.get("status"))
@@ -317,7 +438,7 @@ def self_improvement(found: Mapping[str, Any]) -> LoopRead:
                 continue
             seen.add(change_id)
             out.entries.append(_in_effect(row, undo=undo, locks_readable=locks_readable))
-    for row in _rows(found.get("changes")):
+    for row in _rows(found.get("taken_back")):
         change_id = text(row.get("id"))
         if not change_id or change_id in seen or _mirrored(row):
             continue

@@ -32,7 +32,7 @@ export const learningBookKeys = {
 };
 
 /** The loops' own pages: an action from the book makes them read again too. */
-const LOOP_KEYS = [["self-build"], ["self-improvement"], ["folio"], ["soul"]] as const;
+const LOOP_KEYS = [["self-build"], ["self-improvement"], ["folio"], ["soul"], ["memory-vault"]] as const;
 
 const SAFETY_POLL_MS = 5 * 60_000;
 

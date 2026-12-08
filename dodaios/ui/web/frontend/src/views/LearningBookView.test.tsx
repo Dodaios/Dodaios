@@ -29,6 +29,8 @@ function entry(overrides: Partial<BookEntry> & Pick<BookEntry, "id" | "loop" | "
     observed: { measured: false },
     at_ms: NOW - DAY,
     state: "in_effect",
+    ended_ms: null,
+    ended_by: "",
     actions: { take_back: null, lock: null },
     facts: {},
     ...overrides,
@@ -123,13 +125,15 @@ function head(loop: string, section: string, overrides: Partial<LoopHead> = {}):
 }
 
 const pause = (path: string, paused: boolean) => ({ method: "POST", path, body: { paused } });
+/** The memory's own switch: the Memory page's "Pause learning" (dodaios/learning_book/loops.py). */
+const MEMORY_PAUSE = { method: "PUT", path: "/api/memory/vault/pause", body: { forever: true } };
 
 function book(overrides: Partial<LearningBook> = {}): LearningBook {
   return {
     now_ms: NOW,
     page_size: 20,
     loops: [
-      head("memory", "agent-instructions"),
+      head("memory", "agent-instructions", { control: MEMORY_PAUSE }),
       head("folio", "folio", { state: "paused", control: pause("/api/folio/pause", false) }),
       head("self_build", "self-build", { control: pause("/api/self-build/pause", true) }),
       head("self_improvement", "self-improvement", { control: pause("/api/self-improvement/pause", true) }),
@@ -187,15 +191,14 @@ function installFetch(first: LearningBook, more: { older?: LearningBook; fail?: 
       current = { ...current, changed: { ...current.changed!, entries: current.changed!.entries.map(locked) } };
       return answer({ ok: true, locked: true });
     }
-    if (method === "POST" && url.endsWith("/pause")) return answer({ ok: true });
+    if ((method === "POST" || method === "PUT") && url.endsWith("/pause")) return answer({ ok: true });
     return answer({ detail: "not found" }, 404);
   });
   vi.stubGlobal("fetch", mock);
   return calls;
 }
 
-function show() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function show(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   render(
     <QueryClientProvider client={client}>
       <LearningBookView />
@@ -417,7 +420,7 @@ describe("LearningBookView", () => {
 
   it("keeps each loop's state and its own button in the menu beside the title", async () => {
     const calls = installFetch(book());
-    show();
+    const client = show();
     await rows();
     expect(screen.queryByTestId("lb-loops")).toBeNull();
     fireEvent.click(screen.getByTestId("lb-loops-toggle"));
@@ -428,8 +431,8 @@ describe("LearningBookView", () => {
       ["self_build", "Running"],
       ["self_improvement", "Running"],
     ]);
-    // The memory has no stop of its own; the others show the loop's own word.
-    expect(within(loops[0]).queryByTestId("lb-loop-control")).toBeNull();
+    // Each loop's own word; the memory's is the Memory page's "Pause learning".
+    expect(within(loops[0]).getByTestId("lb-loop-control").textContent).toBe("Pause");
     expect(within(loops[1]).getByTestId("lb-loop-control").textContent).toBe("Resume");
     expect(within(loops[2]).getByTestId("lb-loop-control").textContent).toBe("Pause");
     expect(within(loops[3]).getByTestId("lb-loop-control").textContent).toBe("Stop");
@@ -437,6 +440,14 @@ describe("LearningBookView", () => {
     fireEvent.click(within(loops[3]).getByTestId("lb-loop-control"));
     await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
     expect(calls.find((c) => c.method === "POST")).toEqual({ url: "/api/self-improvement/pause", method: "POST", body: { paused: true } });
+
+    // The memory's button is that page's own route, and that page reads its switch again.
+    client.setQueryData(["memory-vault", "pause"], { paused: false, until: null });
+    await waitFor(() => expect((within(loops[0]).getByTestId("lb-loop-control") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(screen.getAllByTestId("lb-loop")[0]).getByTestId("lb-loop-control"));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
+    expect(calls.find((c) => c.method === "PUT")).toEqual({ url: "/api/memory/vault/pause", method: "PUT", body: { forever: true } });
+    await waitFor(() => expect(client.getQueryState(["memory-vault", "pause"])?.isInvalidated).toBe(true));
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByTestId("lb-loops")).toBeNull();
@@ -590,6 +601,83 @@ describe("LearningBookView", () => {
     expect((await screen.findByTestId("lb-error")).textContent).toMatch(/could not be loaded \(boom\)/);
   });
 
+  it("says a paused memory and offers to resume it, whatever its route's body", async () => {
+    installFetch(
+      book({
+        loops: [
+          head("memory", "agent-instructions", { state: "paused", control: { ...MEMORY_PAUSE, body: {} } }),
+          head("folio", "folio"),
+          head("self_build", "self-build"),
+          head("self_improvement", "self-improvement", { state: "stopped", control: pause("/api/self-improvement/pause", false) }),
+        ],
+      }),
+    );
+    show();
+    await rows();
+    expect(screen.getAllByTestId("lb-held").map((el) => el.textContent)).toEqual([
+      " · Memory and notes paused",
+      " · Self-improvement stopped",
+    ]);
+    fireEvent.click(screen.getByTestId("lb-loops-toggle"));
+    const loops = screen.getAllByTestId("lb-loop");
+    expect(within(loops[0]).getByTestId("lb-loop-state").textContent).toBe("Paused");
+    expect(within(loops[0]).getByTestId("lb-loop-control").textContent).toBe("Resume");
+    expect(within(loops[3]).getByTestId("lb-loop-control").textContent).toBe("Resume");
+  });
+
+  it("marks what began or ended after the last look, and nothing at the look itself", async () => {
+    const last = NOW - 3 * DAY;
+    window.localStorage.setItem(LAST_LOOK_KEY, String(last));
+    const atTheLook = entry({ id: "memory:same", loop: "memory", track: "learned", what: "Seen at the look", at_ms: last });
+    const justAfter = entry({ id: "memory:after", loop: "memory", track: "learned", what: "Just after", at_ms: last + 1 });
+    // Went into effect long before the last look, taken back by the assistant after it.
+    const takenBack = entry({
+      ...SETTING,
+      state: "taken_back",
+      at_ms: last - 5 * DAY,
+      ended_ms: NOW - 2 * 3_600_000,
+      ended_by: "assistant",
+      actions: { take_back: null, lock: null },
+    });
+    // Ended exactly at the last look: seen then.
+    const endedAtTheLook = entry({ ...BUILD, state: "taken_back", at_ms: last - DAY, ended_ms: last, actions: { take_back: null, lock: null } });
+    installFetch(
+      book({
+        since: { since_ms: last, learned: 1, changed: 1 },
+        learned: { entries: [justAfter, atTheLook], total: 2, next_before_ms: null },
+        changed: { entries: [endedAtTheLook, takenBack], total: 2, next_before_ms: null },
+      }),
+    );
+    show();
+    await rows();
+    const marked = (id: string) => within(row(id)).queryByTestId("lb-new") !== null;
+    expect([marked(justAfter.id), marked(atTheLook.id), marked(takenBack.id), marked(endedAtTheLook.id)]).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ]);
+    // It keeps its place; its line says when it was taken back, and the detail by whom.
+    expect(ids("changed")).toEqual([endedAtTheLook.id, takenBack.id]);
+    expect(within(row(takenBack.id)).getByTestId("lb-meta").textContent).toBe("Self-improvement · Setting · Taken back · 2 hours ago");
+    const detail = await openDetail(takenBack.id);
+    expect(detail.getByTestId("lb-ended-by").textContent).toBe("By the assistant itself");
+    expect(detail.getByTestId("lb-ended-by").previousElementSibling?.textContent).toBe("Taken back");
+    // What let it in and what it did stay with it.
+    expect(detail.getByTestId("lb-expected").textContent).toBe("To keep what let it in: better than without it, measured on 84 tasks.");
+    expect(detail.getByTestId("lb-seen").textContent).toBe("Held again on 50 other tasks.");
+    await closeDetail();
+    // Taken back by the person; and a loop that does not say who leaves the line out.
+    cleanup();
+    installFetch(book({ changed: { entries: [{ ...takenBack, ended_by: "person" }, { ...endedAtTheLook, ended_by: "" }], total: 2, next_before_ms: null } }));
+    show();
+    await rows();
+    expect((await openDetail(takenBack.id)).getByTestId("lb-ended-by").textContent).toBe("By you");
+    await closeDetail();
+    expect((await openDetail(endedAtTheLook.id)).queryByTestId("lb-ended-by")).toBeNull();
+    expectNoRawKeys();
+  });
+
   it("reads in German without a key or an English sentence of its own left over", async () => {
     setUiLanguage("de");
     await loadLocaleChunk("learning_book");
@@ -625,7 +713,14 @@ function newestFirst(a: BookEntry, b: BookEntry): number {
  * whatever `rows()` holds at the moment of each request: `loop` and `track`
  * narrow, `before_ms` pages back, twenty a page, entries of one instant never split.
  */
-function serve(rows: () => BookEntry[]): string[] {
+/** Answers `serve` holds back until `releaseHeld()`. */
+const held: (() => void)[] = [];
+
+function releaseHeld(): void {
+  for (const go of held.splice(0)) go();
+}
+
+function serve(rows: () => BookEntry[], hold: (url: URL) => boolean = () => false): string[] {
   const asked: string[] = [];
   const page = (all: BookEntry[], before: number | null): TrackPage => {
     const sorted = [...all].sort(newestFirst);
@@ -640,6 +735,7 @@ function serve(rows: () => BookEntry[]): string[] {
     vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), "http://book");
       asked.push(`${url.pathname}${url.search}`);
+      if (hold(url)) await new Promise<void>((go) => held.push(go));
       const params = url.searchParams;
       const loop = params.get("loop");
       const track = params.get("track");
@@ -720,6 +816,54 @@ describe("LearningBookView paging while the loops change", () => {
     await waitFor(() => expect(ids("learned").length).toBe(6));
     await openLearnedInFull(24);
     expect(ids("learned")).toEqual(all.filter((row) => row.loop === "folio").sort(newestFirst).map((row) => row.id));
+  });
+});
+
+describe("LearningBookView while a read is under way", () => {
+  afterEach(() => releaseHeld());
+
+  it("offers no earlier page while the open pages are read again", async () => {
+    const all = Array.from({ length: 30 }, (_, i) => lesson(i + 1));
+    let holding = false;
+    const asked = serve(() => all, () => holding);
+    const client = show();
+    await rows();
+    fireEvent.click(within(section("learned")).getByTestId("lb-view-all"));
+    const earlier = () => within(section("learned")).getByTestId("lb-earlier") as HTMLButtonElement;
+    await waitFor(() => expect(earlier().disabled).toBe(false));
+
+    // A loop changed: the open pages are read again from the newest down. A page asked
+    // for now would be anchored at a page about to change, so the button waits.
+    holding = true;
+    act(() => {
+      void client.invalidateQueries({ queryKey: ["learning-book"] });
+    });
+    await waitFor(() => expect(earlier().disabled).toBe(true));
+    const before = asked.length;
+    fireEvent.click(earlier());
+    expect(asked.slice(before).filter((url) => url.includes("before_ms"))).toEqual([]);
+
+    holding = false;
+    releaseHeld();
+    await waitFor(() => expect(earlier().disabled).toBe(false));
+    fireEvent.click(earlier());
+    await waitFor(() => expect(ids("learned").length).toBe(30));
+  });
+
+  it("shows no other loop's rows under a pill before that loop's own page arrives", async () => {
+    const all = [...Array.from({ length: 8 }, (_, i) => lesson(i + 1)), remembered(1, NOW - 5000 * 60_000)];
+    serve(() => all, (url) => url.searchParams.has("loop"));
+    show();
+    await rows();
+    expect(ids("learned").some((id) => id?.startsWith("folio:"))).toBe(true);
+
+    pick("memory");
+    await waitFor(() => expect(within(section("learned")).getByTestId("lb-track-loading")).toBeTruthy());
+    expect(ids("learned")).toEqual([]);
+    expect(ids("changed")).toEqual([]);
+
+    releaseHeld();
+    await waitFor(() => expect(ids("learned")).toEqual(["memory:n1"]));
   });
 });
 
