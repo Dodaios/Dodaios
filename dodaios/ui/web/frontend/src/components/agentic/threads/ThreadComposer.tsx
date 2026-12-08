@@ -1,4 +1,5 @@
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { ArrowUp, AtSign, Hammer, ListChecks, Loader2, MessageCircleQuestion, ShieldAlert, Square } from "lucide-react";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
@@ -21,6 +22,9 @@ import { MagicWordText } from "./MagicWordText";
 import { QueuedMessages } from "./QueuedMessages";
 import { MAGIC_WORD_RUNNERS, hasMagicWord } from "@/lib/magicWords";
 import { isClearCommand } from "@/lib/threadClear";
+import { parseTeamworkCommand } from "@/lib/teamworkCommand";
+import { TEAM_THREADS_KEY, startTeamThread, teamThreadKey } from "@/lib/teamThreadsApi";
+import { useIdeThreadsStore } from "@/store/ideThreads";
 import { composerPlaceholder } from "./composerPlaceholder";
 import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 import { THREAD_DRAG_MIME, rememberSeat, rememberedSeat, threadAgents, threadTitle, useDraggedThread, useThreadChat, useThreadChatStore } from "./threadModel";
@@ -407,6 +411,7 @@ export function ThreadComposer({
   /** False while the IDE section is hidden: its keys belong to whatever is on screen. */
   onScreen?: boolean;
 }) {
+  const queryClient = useContext(QueryClientContext);
   const chat = useThreadChat();
   const draft = chat((state) => state.draft);
   const timeline = chat((state) => state.timeline);
@@ -635,6 +640,44 @@ export function ThreadComposer({
     if (clears && !activeSessionId && !busy) {
       setValue("");
       setProblem("");
+      return;
+    }
+    // "/teamwork" opens the team setup form, or launches a team thread right
+    // away when a task is given — across every coding-agent runner.
+    const teamwork = files.attachments.length === 0 ? parseTeamworkCommand(text) : null;
+    if (teamwork) {
+      const key = threadKey;
+      const projectId = useIdeThreadsStore.getState().selection.projectId
+        || (threadKey.startsWith("draft:") ? threadKey.slice("draft:".length) : "");
+      setValue("");
+      setMentions([]);
+      setProblem("");
+      if (!teamwork.task) {
+        if (projectId) useIdeThreadsStore.getState().newTeam(projectId);
+        else setProblem(t("ide_threads.connect_folder_first"));
+        return;
+      }
+      const cwd = draft.cwd || activeSession?.cwd || "";
+      if (!cwd) {
+        giveBack(key, text);
+        setProblem(t("ide_threads.connect_folder_first"));
+        return;
+      }
+      setStarting(true);
+      try {
+        const thread = await startTeamThread({ task: teamwork.task, cwd, mode: teamwork.mode });
+        queryClient?.setQueryData(teamThreadKey(thread.team_id), thread);
+        void queryClient?.invalidateQueries({ queryKey: TEAM_THREADS_KEY });
+        if (projectId) {
+          useIdeThreadsStore.getState().rememberProject(thread.team_id, projectId);
+          useIdeThreadsStore.getState().openTeam(thread.team_id, projectId);
+        }
+      } catch (error) {
+        giveBack(key, text);
+        setProblem(error instanceof Error ? error.message : String(error));
+      } finally {
+        setStarting(false);
+      }
       return;
     }
     if (!clears && (!provider || !provider.connected)) {

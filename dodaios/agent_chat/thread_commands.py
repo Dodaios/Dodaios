@@ -43,7 +43,10 @@ __all__ = [
     "handover_suggestion",
     "handles",
     "parse",
+    "parse_teamwork_args",
+    "register_team_starter",
     "suggestions_for",
+    "teamwork_suggestion",
 ]
 
 #: Notice ``kind`` emitted for coding-thread slash command output.
@@ -155,6 +158,8 @@ def _canonical_name(name: str) -> str:
         return "rename"
     if name == "handoff":
         return "handover"
+    if name == "team":
+        return "teamwork"
     return name
 
 
@@ -171,6 +176,50 @@ def handover_suggestion() -> Any:
         argument_hint="[agent or model]",
         aliases=("handoff",),
     )
+
+
+def teamwork_suggestion() -> Any:
+    """The ``/teamwork`` row offered on every coding-thread runner."""
+    from dodaios.agent_chat.typeahead import GROUP_CLI, Suggestion
+
+    return Suggestion(
+        value="teamwork",
+        label="teamwork",
+        hint="Start a multi-agent team thread on a task, or open team setup",
+        kind="command",
+        group=GROUP_CLI,
+        argument_hint="[--mode peers|planner_builder] [task]",
+        aliases=("team",),
+    )
+
+
+def parse_teamwork_args(args: str) -> tuple[str, str]:
+    """Extract ``(mode, task)`` from ``/teamwork [--mode peers|planner_builder] <task>``."""
+    rest = (args or "").strip()
+    mode = "peers"
+    while rest.startswith("--"):
+        head, _, tail = rest.partition(" ")
+        flag = head.lower()
+        tail = tail.lstrip()
+        if flag in {"--peers", "--peer"}:
+            mode = "peers"
+            rest = tail
+        elif flag in {"--planned", "--planner-builder", "--planner_builder", "--plan"}:
+            mode = "planner_builder"
+            rest = tail
+        elif flag == "--mode":
+            val, _, after = tail.partition(" ")
+            low = val.lower()
+            if low in {"peers", "peer"}:
+                mode = "peers"
+            elif low in {"planner_builder", "planner-builder", "planned", "plan"}:
+                mode = "planner_builder"
+            else:
+                break
+            rest = after.lstrip()
+        else:
+            break
+    return mode, rest.strip()
 
 
 def _cursor_command_file(name: str, cwd: str | Path | None) -> Path | None:
@@ -247,6 +296,7 @@ def suggestions_for(runner: str) -> list[Any]:
         )
     rows.append(clear_row)
     rows.append(handover_suggestion())
+    rows.append(teamwork_suggestion())
 
     if runner in _MODEL_RUNNERS:
         rows.append(
@@ -368,8 +418,8 @@ def handles(session: Any, runner: str, text: str, attachments: Any = None) -> bo
     if parsed is None:
         return False
     canonical = _canonical_name(parsed.name)
-    # ``/handover`` works uniformly across every coding-thread runner, Claude Code included.
-    if canonical == "handover":
+    # ``/handover`` and ``/teamwork`` work uniformly across every coding-thread runner.
+    if canonical in {"handover", "teamwork"}:
         return True
     if runner in _CLAUDE_NATIVE or runner not in _SUPPORTED_RUNNERS:
         return False
@@ -714,6 +764,49 @@ async def _exec_handover(service: Any, session: Any, runner: str, args: str) -> 
     return CommandOutcome(handled=True)
 
 
+_team_starter: Any = None
+
+
+def register_team_starter(starter: Any) -> None:
+    """Register the UI-layer callback used by ``/teamwork`` to launch a team thread."""
+    global _team_starter
+    _team_starter = starter
+
+
+async def _exec_teamwork(service: Any, session: Any, args: str) -> CommandOutcome:
+    from dodaios.agent_chat.team import TeamError
+
+    sid = session.session_id
+    mode, task = parse_teamwork_args(args)
+    if not task:
+        await _emit_notice(
+            service,
+            sid,
+            "Usage: /teamwork [--mode peers|planner_builder] <task>",
+        )
+        return CommandOutcome(handled=True)
+    starter = getattr(service, "team_starter", None)
+    try:
+        if starter is not None:
+            thread = await starter(task=task, cwd=session.cwd or "", mode=mode)
+        elif _team_starter is not None:
+            thread = await _team_starter(service, task=task, cwd=session.cwd or "", mode=mode)
+        else:
+            raise TeamError("Team threads are not available on this surface.")
+    except (TeamError, ValueError, RuntimeError) as exc:
+        log.debug("thread_commands: /teamwork refused: %s", exc)
+        await _emit_notice(service, sid, f"Could not start team thread: {exc}")
+        return CommandOutcome(handled=True)
+    member_count = len(thread.get("members") or [])
+    title = str(thread.get("title") or task[:60])
+    await _emit_notice(
+        service,
+        sid,
+        f'Started team thread "{title}" ({member_count} agents, {mode}).',
+    )
+    return CommandOutcome(handled=True)
+
+
 async def execute(
     service: Any,
     session: Any,
@@ -729,6 +822,8 @@ async def execute(
     cmd, args = _canonical_name(parsed.name), parsed.args
     if cmd == "handover":
         return await _exec_handover(service, session, runner, args)
+    if cmd == "teamwork":
+        return await _exec_teamwork(service, session, args)
     if cmd == "model":
         return await _exec_model(service, session, args)
     if cmd == "effort":
