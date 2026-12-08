@@ -419,22 +419,13 @@
       "discarded": "已丢弃"
     },
     "checks": {
-      "title": "检查与教训",
-      "checks": "检查",
-      "empty": "同一个错误再次出现时，{name} 会为它写一项检查。这些检查会出现在这里。",
       "when": "适用于：{trigger}",
       "tally": "通过 {passes} 次，未通过 {fails} 次",
       "origin": "来自：{origin}",
       "archived": "已归档"
     },
-    "lessons": {
-      "title": "教训",
-      "empty": "{name} 从失败的或不得不修改的工作中学到的东西会写在这里。"
-    },
     "goals": {
       "title": "{name} 给自己定的目标",
-      "about": "{name} 根据自己的记录写下这些目标。一个目标要等它的运行都结束后才评定，并附上数字；目标值定下之后绝不更改。",
-      "empty": "还没有目标。{name} 下次查看这个项目时会定下第一个。",
       "baseline_none": "定下目标时，这里还没有这类运行结束。",
       "set": "定于 {when}",
       "judged": "评定于 {when}",
@@ -489,12 +480,13 @@
       "nudges": "每次运行的督促次数，中位数：{value}",
       "mastered_title": "最近五次运行中至少有四次未经改动就被合并。{name} 会先开始其他类型的工作。",
       "sources": "提议的来源",
-      "sources_empty": "这里还没有写下任何提议。",
       "source": {
+        "proposed": "已提出：{n}",
         "started": "已开始：{n}",
         "declined": "被代理谢绝：{n}",
         "discarded": "被你丢弃：{n}",
-        "merged": "已合并：{n}"
+        "merged": "已合并：{n}",
+        "row": "{total} 条中已开始 {n} 条"
       },
       "rest": "自 {since} 起休整：它最近的 {n} 项提议都被谢绝或丢弃（谢绝：{declined}，丢弃：{discarded}）。在 {until} 之前，{name} 不会自行开始它的任何提议。你仍然可以批准它们。",
       "state": {
@@ -513,15 +505,12 @@
         "failed": "失败",
         "declined": "被代理谢绝"
       },
-      "marks": "它最近的运行，最早的在前：{what}",
       "standing": {
         "losing": "在退步：最近几次运行的结果不如之前。",
         "resting": "暂停中：{name} 暂时不会自己开始这种工作。"
       },
       "last_one": "它最近的一次运行",
-      "last": "它最近的 {n} 次运行，最新的在前",
-      "legend_states": "这些形状表示什么",
-      "legend_marks": "一次运行如何结束"
+      "last": "它最近的 {n} 次运行，最新的在前"
     },
     "research": {
       "scope": "确定研究问题",

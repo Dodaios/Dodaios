@@ -2,10 +2,10 @@
  * What the assistant knows about one kind of work: a cell of the record (a
  * source, a kind, a level) as the page shows it.
  *
- * In the list a cell is one row like any other: a state as its icon, its
- * counts in words as its quiet line, and its last five settled runs as five
- * small marks at the right, the oldest first. Its detail says the same in
- * sentences and names the last runs, each a link to its run.
+ * In the list a cell is one row like any other: a state as its icon and its
+ * counts in words as its quiet line, nothing at the right. Its detail says the
+ * same in sentences and names its last five settled runs, each a link to its
+ * run.
  *
  * A cell is in one of six states: no run yet, too few runs for a verdict,
  * learning, mastered, losing ground, resting. Each has its own shape and its
@@ -15,7 +15,7 @@
  * a percentage.
  */
 import { fill, useT } from "@/i18n";
-import { CELL_LAST_RUNS, type CellOutcome, type FolioCell, type FolioCellRun } from "@/lib/folioApi";
+import type { CellOutcome, FolioCell, FolioCellRun } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { Block, DetailHead, PANE, joinFacts } from "./parts";
 import { word, type Translate } from "./words";
@@ -25,7 +25,6 @@ const OUTCOMES: readonly CellOutcome[] = ["clean", "corrected", "closed", "faile
 
 /** Where one kind of work at one level stands. */
 export type CellState = "unknown" | "too_few" | "learning" | "mastered" | "losing" | "resting";
-const STATES: readonly CellState[] = ["unknown", "too_few", "learning", "mastered", "losing", "resting"];
 
 /**
  * A cell's state. What the backend reports comes first; then "mastered", which
@@ -157,32 +156,6 @@ export function OutcomeGlyph({ outcome, className }: { outcome: CellOutcome; cla
   );
 }
 
-/**
- * A cell's last five runs as five marks, the oldest first, so the newest is
- * the last one read. A place no run has filled yet is a dot. In a row the
- * marks are a picture only; the detail names each run and links it.
- */
-export function CellMarks({ cell }: { cell: FolioCell }) {
-  const t = useT();
-  const shown = [...cell.last].reverse();
-  const slots = Math.max(0, CELL_LAST_RUNS - shown.length);
-  const said = fill(t("folio.record.marks"), { what: shown.map((run) => t(`folio.record.mark.${run.outcome}`)).join(", ") });
-  return (
-    <span className="flex items-center gap-1" data-testid="folio-cell-marks" role="img" aria-label={said} title={said}>
-      {shown.map((run) => (
-        <span key={run.id} className="inline-flex" data-testid="folio-cell-mark" data-run={run.id} data-outcome={run.outcome}>
-          <OutcomeGlyph outcome={run.outcome} />
-        </span>
-      ))}
-      {Array.from({ length: slots }, (_, index) => (
-        <span key={`slot-${index}`} data-testid="folio-cell-slot" className="inline-flex h-3 w-3 items-center justify-center">
-          <span className="h-1 w-1 rounded-full bg-border-strong" />
-        </span>
-      ))}
-    </span>
-  );
-}
-
 // ------------------------------------------------------------------ the detail
 
 /** What the page knows about the runs a link can open: id to the title of its work. */
@@ -216,8 +189,9 @@ function RunLine({ run, title, onOpen }: { run: FolioCellRun; title: string | un
 }
 
 /**
- * One cell in sentences: its counts, its learning progress, what the backend
- * says about it, and its last runs by name. At the end, what the shapes mean.
+ * One cell in sentences: its state, its counts, its learning progress, and its
+ * last runs by name. What a state means beyond its word (mastered, or what the
+ * backend reports) is the state's tooltip, not a paragraph.
  */
 export function CellDetail({
   cell,
@@ -236,14 +210,11 @@ export function CellDetail({
 }) {
   const t = useT();
   const state = cellState(cell);
+  const meaning = cell.standing ? t(`folio.record.standing.${cell.standing}`) : state === "mastered" ? t("folio.record.mastered_title") : undefined;
   return (
     <article className={PANE} data-testid="folio-cell" data-kind={cell.kind} data-level={cell.level} data-source={cell.source} data-state={state}>
       <DetailHead facts={joinFacts([t("folio.record.title"), !shared && word(t, "source", cell.source)])} title={cellTitle(t, cell, shared)}>
-        <p
-          className="flex items-center gap-2 text-body font-medium text-foreground"
-          data-testid="folio-cell-state"
-          title={state === "mastered" ? t("folio.record.mastered_title") : undefined}
-        >
+        <p className="flex items-center gap-2 text-body font-medium text-foreground" data-testid="folio-cell-state" title={meaning}>
           <StateGlyph state={state} />
           {stateLabel(t, cell)}
         </p>
@@ -260,12 +231,6 @@ export function CellDetail({
             </span>{" "}
             · {fill(t("folio.record.nudges"), { value: plain(cell.nudges, locale) })}
           </p>
-          {state === "mastered" && <p className="text-body text-muted-foreground">{t("folio.record.mastered_title")}</p>}
-          {cell.standing && (
-            <p className="border-l-2 border-warning pl-4 text-foreground" data-testid="folio-cell-standing">
-              {t(`folio.record.standing.${cell.standing}`)}
-            </p>
-          )}
         </div>
       </Block>
 
@@ -278,25 +243,6 @@ export function CellDetail({
           </ol>
         </Block>
       )}
-
-      <div className="flex flex-col gap-2 border-t border-border pt-4 text-meta text-muted-foreground" data-testid="folio-cell-legend">
-        <ul aria-label={t("folio.record.legend_states")} className="flex flex-wrap gap-x-5 gap-y-1.5">
-          {STATES.filter((known) => (known !== "losing" && known !== "resting") || known === state).map((known) => (
-            <li key={known} className="flex items-center gap-1.5" data-state={known}>
-              <StateGlyph state={known} className="h-3.5 w-3.5" />
-              {t(`folio.record.state.${known}`)}
-            </li>
-          ))}
-        </ul>
-        <ul aria-label={t("folio.record.legend_marks")} className="flex flex-wrap gap-x-5 gap-y-1.5">
-          {OUTCOMES.map((outcome) => (
-            <li key={outcome} className="flex items-center gap-1.5" data-outcome={outcome}>
-              <OutcomeGlyph outcome={outcome} />
-              {t(`folio.record.mark.${outcome}`)}
-            </li>
-          ))}
-        </ul>
-      </div>
     </article>
   );
 }

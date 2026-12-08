@@ -419,22 +419,13 @@
       "discarded": "verworfen"
     },
     "checks": {
-      "title": "Prüfungen und Lehren",
-      "checks": "Prüfungen",
-      "empty": "Kommt ein Fehler wieder, schreibt {name} eine Prüfung dafür. Die Prüfungen erscheinen hier.",
       "when": "gilt: {trigger}",
       "tally": "bestanden {passes}, fehlgeschlagen {fails}",
       "origin": "aus: {origin}",
       "archived": "archiviert"
     },
-    "lessons": {
-      "title": "Lehren",
-      "empty": "Was {name} aus Arbeit lernt, die gescheitert ist oder geändert werden musste, steht hier."
-    },
     "goals": {
       "title": "Ziele, die {name} sich selbst gesetzt hat",
-      "about": "{name} schreibt diese Ziele aus der eigenen Bilanz. Ein Ziel wird bewertet, sobald seine Läufe vorliegen, mit den Zahlen, und sein Zielwert wird danach nie geändert.",
-      "empty": "Noch kein Ziel. {name} setzt das erste beim nächsten Blick auf dieses Projekt.",
       "baseline_none": "Als es gesetzt wurde, war hier noch kein solcher Lauf abgeschlossen.",
       "set": "gesetzt am {when}",
       "judged": "bewertet am {when}",
@@ -489,12 +480,13 @@
       "nudges": "Folgeaufträge pro Lauf, Median: {value}",
       "mastered_title": "Mindestens vier der letzten fünf Läufe wurden unverändert zusammengeführt. {name} beginnt zuerst andere Arten von Arbeit.",
       "sources": "Woher die Vorschläge kommen",
-      "sources_empty": "Hier wurde noch kein Vorschlag geschrieben.",
       "source": {
+        "proposed": "vorgeschlagen: {n}",
         "started": "begonnen: {n}",
         "declined": "vom Agenten abgelehnt: {n}",
         "discarded": "von dir verworfen: {n}",
-        "merged": "zusammengeführt: {n}"
+        "merged": "zusammengeführt: {n}",
+        "row": "{n} von {total} begonnen"
       },
       "rest": "Ruht seit {since}: Ihre letzten {n} Vorschläge wurden abgelehnt oder verworfen (abgelehnt: {declined}, verworfen: {discarded}). Bis {until} beginnt {name} keinen ihrer Vorschläge von selbst. Du kannst sie trotzdem freigeben.",
       "state": {
@@ -513,15 +505,12 @@
         "failed": "Gescheitert",
         "declined": "Vom Agenten abgelehnt"
       },
-      "marks": "Die letzten Läufe, der älteste zuerst: {what}",
       "standing": {
         "losing": "Lässt nach: Die jüngsten Läufe gingen schlechter aus als die davor.",
         "resting": "Ruht: {name} beginnt diese Arbeit vorerst nicht von sich aus."
       },
       "last_one": "Der letzte Lauf",
-      "last": "Die letzten {n} Läufe, der neueste zuerst",
-      "legend_states": "Was die Formen sagen",
-      "legend_marks": "Wie ein Lauf endete"
+      "last": "Die letzten {n} Läufe, der neueste zuerst"
     },
     "research": {
       "scope": "Fragestellung eingrenzen",

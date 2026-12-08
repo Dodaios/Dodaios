@@ -9,10 +9,9 @@
  * a line with the project's mode and level, and below it one calm column: a
  * field for an idea, a row of small buttons to pick a kind of work, and the
  * sections of the list (needs you, pull requests in work, ideas, history,
- * learned), every piece of work one row. A row of the history whose run has a
- * coding thread leads to that thread with its pull request beside it; every
- * other row opens its detail over the list, with a way back and its decision
- * (approve, stop, ...) and the link to the thread right under the title.
+ * learned), every piece of work one row. A click on a row opens that row's own
+ * detail over the list, with a way back, and its decision (approve, stop, ...)
+ * and the link to the thread right under the title.
  *
  * Data: `GET /api/folio`. Live through `FolioChanged` (hooks/useWebSocket.ts)
  * and a 30-second read while the page is on screen. It never interrupts: an
@@ -28,17 +27,16 @@ import { useFolio, useFolioActions, type FolioActions } from "@/hooks/useFolio";
 import { FolioApiError, folioApi, type FolioOverview, type FolioProject } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
-import { InboxList, type Learned } from "./folio/Inbox";
+import { IdeaField, InboxList, KindPills } from "./folio/Inbox";
 import { CharterPage } from "./folio/Charter";
-import { IdeaField, KindPills } from "./folio/Inbox";
 import { CellDetail } from "./folio/CellRecord";
 import { ResearchDetail } from "./folio/Research";
-import { GoalsDetail, SourcesDetail } from "./folio/Learning";
+import { GoalDetail, SourceDetail } from "./folio/Learning";
 import { ProjectChoice, ReadingProjects } from "./folio/ProjectChoice";
 import { Blocked, ProjectHead } from "./folio/ProjectHead";
 import { ProposalDetail } from "./folio/Proposals";
-import { LearnedDetail, PastDetail } from "./folio/Records";
-import { ReviewDetail, WorkDetail, openRunThread } from "./folio/Runs";
+import { CheckDetail, LessonDetail, PastDetail } from "./folio/Records";
+import { ReviewDetail, WorkDetail } from "./folio/Runs";
 import { COLUMN, Count, ErrorLine, TextLink } from "./folio/parts";
 import { inbox, projectKinds, projectPage, waitingFor, type InboxItem } from "./folio/words";
 
@@ -262,7 +260,6 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
   const t = useT();
   const locale = useRunLocale();
   const page = projectPage(data, project);
-  const learned: Learned = { checks: page.checks, lessons: page.lessons, goals: page.goals, record: page.record };
   // The kind of work the list is cut down to; "" shows all of it.
   const [kind, setKind] = useState("");
   const kinds = projectKinds(page);
@@ -279,24 +276,16 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
     setOpened(key);
     scroller.current?.scrollTo?.({ top: 0 });
   };
-  /** A settled run by its id: its thread when it has one, else its entry in the history. */
+  /** A settled run by its id (one of a kind of work's last runs): its entry of the history, over the list. */
   const openRun = (id: string) => {
-    const run = page.settled.find((known) => known.id === id);
-    if (run?.thread) openRunThread(run);
-    else if (run) show(`past:run:${id}`);
+    if (page.settled.some((known) => known.id === id)) show(`past:run:${id}`);
   };
   /**
-   * What a click on a row does. A settled run that has a coding thread leads
-   * to that thread, its pull request beside it. Every other row opens its
-   * detail over the list first: work that waits for review, because approving
-   * it is done here, and work in hand, because stopping it is done here; both
-   * details link to the thread.
+   * What a click on a row does: its own detail opens over the list, whatever
+   * the row is. A run's detail holds the link to its coding thread (and, in
+   * the desktop app, its pull request beside it); the row never leaves the page.
    */
-  const open = (item: InboxItem) => {
-    const run = item.type === "past" ? item.run : undefined;
-    if (run?.thread) openRunThread(run);
-    else show(item.key);
-  };
+  const open = (item: InboxItem) => show(item.key);
   // The settled runs the page holds: a cell's last runs link to them.
   const pastRuns = new Map(page.settled.map((run) => [run.id, page.titles.get(run.proposal) || run.branch]));
 
@@ -310,7 +299,7 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
               {t("folio.inbox.back")}
             </TextLink>
           </div>
-          <Detail item={current} project={project} actions={actions} locale={locale} titles={page.titles} learned={learned} seat={data.status.seat} pastRuns={pastRuns} onOpenRun={openRun} />
+          <Detail item={current} project={project} actions={actions} locale={locale} titles={page.titles} seat={data.status.seat} pastRuns={pastRuns} onOpenRun={openRun} />
         </div>
       ) : (
         <div className={cn(COLUMN, "flex flex-col gap-5 pb-12 pt-6 [container-type:inline-size]")}>
@@ -331,7 +320,6 @@ function Detail({
   actions,
   locale,
   titles,
-  learned,
   seat,
   pastRuns,
   onOpenRun,
@@ -341,7 +329,6 @@ function Detail({
   actions: FolioActions;
   locale: string;
   titles: ReadonlyMap<string, string>;
-  learned: Learned;
   /** The coding agent Folio would start now, as the status names it. */
   seat: string;
   /** The settled runs the list holds, by id, with the title of their work. */
@@ -360,20 +347,15 @@ function Detail({
     case "past":
       return <PastDetail key={item.key} run={item.run} proposal={item.proposal} titles={titles} locale={locale} />;
     case "goal":
-      return <GoalsDetail goals={learned.goals} locale={locale} />;
+      return <GoalDetail key={item.key} goal={item.goal} locale={locale} />;
     case "cell":
-      // Where the proposals come from stands under every kind of work: a source is a row only while it rests.
-      return (
-        <>
-          <CellDetail key={item.key} cell={item.cell} shared={item.shared} locale={locale} runs={pastRuns} onOpenRun={onOpenRun} />
-          <SourcesDetail sources={learned.record?.sources ?? []} locale={locale} />
-        </>
-      );
+      return <CellDetail key={item.key} cell={item.cell} shared={item.shared} locale={locale} runs={pastRuns} onOpenRun={onOpenRun} />;
     case "source":
-      return <SourcesDetail sources={learned.record?.sources ?? []} locale={locale} />;
+      return <SourceDetail key={item.key} source={item.source} locale={locale} />;
     case "check":
+      return <CheckDetail key={item.key} check={item.check} />;
     case "lesson":
-      return <LearnedDetail checks={learned.checks} lessons={learned.lessons} locale={locale} />;
+      return <LessonDetail key={item.key} lesson={item.lesson} locale={locale} />;
   }
 }
 

@@ -121,7 +121,7 @@ describe("folio strings", () => {
       "folio.goals.nudges.": ["name", "text", "baseline", "progress", "progress_none", "result"],
       "folio.record.outcome.": ["clean", "corrected", "closed", "failed", "declined"],
       "folio.record.progress.": ["too_few", "better", "worse", "same"],
-      "folio.record.source.": ["started", "declined", "discarded", "merged"],
+      "folio.record.source.": ["proposed", "started", "declined", "discarded", "merged", "row"],
       "folio.record.state.": ["unknown", "too_few", "learning", "mastered", "losing", "resting"],
       "folio.record.mark.": ["clean", "corrected", "closed", "failed", "declined"],
       "folio.record.standing.": ["losing", "resting"],

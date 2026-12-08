@@ -419,22 +419,13 @@
       "discarded": "descartado"
     },
     "checks": {
-      "title": "Verificações e lições",
-      "checks": "Verificações",
-      "empty": "Quando um erro volta, {name} escreve uma verificação para ele. As verificações aparecem aqui.",
       "when": "aplica-se: {trigger}",
       "tally": "passou {passes}, falhou {fails}",
       "origin": "de: {origin}",
       "archived": "arquivada"
     },
-    "lessons": {
-      "title": "Lições",
-      "empty": "Aqui fica escrito o que {name} aprende com o trabalho que falhou ou que teve de ser alterado."
-    },
     "goals": {
       "title": "Metas que {name} definiu para si",
-      "about": "{name} escreve estas metas a partir do seu próprio registo. Uma meta é avaliada quando as suas execuções estiverem concluídas, com os números, e o seu objetivo nunca é alterado depois.",
-      "empty": "Ainda não há nenhuma meta. {name} define a primeira da próxima vez que olhar para este projeto.",
       "baseline_none": "Quando foi definida, ainda não tinha terminado aqui nenhuma execução desse tipo.",
       "set": "definida em {when}",
       "judged": "avaliada em {when}",
@@ -489,12 +480,13 @@
       "nudges": "ordens de seguimento por execução, mediana: {value}",
       "mastered_title": "Pelo menos quatro das suas últimas cinco execuções foram integradas sem alterações. {name} começa primeiro outros tipos de trabalho.",
       "sources": "De onde vêm as propostas",
-      "sources_empty": "Ainda não foi escrita aqui nenhuma proposta.",
       "source": {
+        "proposed": "propostas: {n}",
         "started": "começadas: {n}",
         "declined": "recusadas pelo agente: {n}",
         "discarded": "descartadas por si: {n}",
-        "merged": "integradas: {n}"
+        "merged": "integradas: {n}",
+        "row": "{n} de {total} começadas"
       },
       "rest": "Em repouso desde {since}: as suas últimas {n} propostas foram recusadas ou descartadas (recusadas: {declined}, descartadas: {discarded}). Até {until} {name} não começa nenhuma das suas propostas sozinho. Mesmo assim, você pode aprová-las.",
       "state": {
@@ -513,15 +505,12 @@
         "failed": "Falhada",
         "declined": "Recusada pelo agente"
       },
-      "marks": "As últimas execuções, a mais antiga primeiro: {what}",
       "standing": {
         "losing": "A perder terreno: as execuções recentes correram pior do que as anteriores.",
         "resting": "Em pausa: por agora {name} não começa este trabalho por si."
       },
       "last_one": "A sua última execução",
-      "last": "As suas últimas {n} execuções, a mais recente primeiro",
-      "legend_states": "O que dizem as formas",
-      "legend_marks": "Como terminou uma execução"
+      "last": "As suas últimas {n} execuções, a mais recente primeiro"
     },
     "research": {
       "scope": "A delimitar a questão",
