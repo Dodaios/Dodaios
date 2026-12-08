@@ -580,7 +580,10 @@ for their confirmation, also on a confirmed charter, which stays in force
 until then. A later draft keeps the person's lines, does not bring back a
 drafted line they removed, and leaves out a drafted line that rests on the
 passage of a line they reworded. An edit and a confirmation carry the stamp of
-what the person read; a charter that moved since is not touched.
+what the person read; a charter that moved since is not touched. Every line
+carries the time it got its present words (`at_ms`: the draft's time for a
+drafted line, the edit's time for a line the person wrote or reworded), and
+the page says when what waits was made (`changed_ms`).
 
 **A changed revision** never rewrites a confirmed charter. When the files it
 was read from changed, Folio may draft an amendment, at most once in 7 days
@@ -597,6 +600,18 @@ itself.
 
 Routes, all under `/api/folio/projects/{key}/charter`: `GET` (the charter),
 `POST /draft`, `PUT` (the person's lines), `POST /confirm`, `POST /discard`.
+
+**The page** (`views/folio/Charter.tsx`) is the plain list the rest of Folio
+is: one column; the title with one quiet line of facts (whether anything is in
+force, "x of n drafted lines kept", when it changed) and a second one for the
+kinds of file that were not found; the decision (confirm, draft again,
+discard); one field for a line of the person's own, with the list it goes to
+picked beside the send button; a row of small buttons that shows one list or
+all five; then the lists, each a quiet label over one container, six rows
+before "View all", the newest line first. A row is a state icon (waits, in
+force, new, changed, would be removed), the line, and where it comes from
+with its time. A click opens the line over the list with the passage and the
+file it rests on, and the person's reword and remove.
 
 Limits fixed in code (`charter.py`): 6 drafted lines per list, 12 lines per
 list in all, 240 characters per line, 12,000 characters read per file (3,000
@@ -647,3 +662,14 @@ force for nothing.
 repositories. No model is asked and nothing reaches the network.
 The capability map is tested on a small Go service (`test_capabilities.py`),
 its collectors one at a time (`test_reachable.py`).
+
+`tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
+verification harness. Folio's own choice, goal, record, lesson and goal-judge
+code runs for thousands of steps against a simulated project whose kinds of
+work have a planted nature (learnable, noise, mastered, decaying, impossible),
+on a simulated clock and a seed. One scenario per roadmap property, baselines a
+new choice rule must beat, property tests for the rules of this page, and a
+mutation check (`scripts/ci/folio_mutation_check.py`, the `folio-mutants` gate)
+that plants faults in a copy of `dodaios/folio/` and fails unless the harness
+catches each. How to add a scenario or a mutant, and why the margins are what
+they are: [folio-verification.md](folio-verification.md).

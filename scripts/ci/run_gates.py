@@ -78,6 +78,11 @@ def _gates(base: str) -> list[Gate]:
         Gate("public-docs", ((PY, ci + "check_public_docs.py"),)),
         Gate("shell-bash32", ((PY, ci + "check_shell_bash32.py", "--require"),), needs_docker=True),
         Gate("privacy", ((PY, ci + "privacy_scan_ci.py", "--base", base),), needs_base=True),
+        # Runs only when Folio or its harness changed since the base (origin/main without one).
+        Gate(
+            "folio-mutants",
+            ((PY, ci + "folio_mutation_check.py", *(("--base", base) if base else ())),),
+        ),
         Gate("no-new-german", ((PY, ci + "check_no_new_german.py", base),), pr_only=True),
         Gate(
             "history",
