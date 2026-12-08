@@ -8,11 +8,11 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { LearningBookView } from "@/views/LearningBookView";
 import { loadLocaleChunk, setUiLanguage } from "@/i18n";
-import type { BookEntry, LearningBook, LoopHead } from "@/lib/learningBookApi";
+import { joinPages, type BookEntry, type LearningBook, type LoopHead, type TrackPage } from "@/lib/learningBookApi";
 import { useEventStore } from "@/store/events";
 import { useSelfBuildFocus } from "@/store/selfBuildFocus";
 
@@ -159,7 +159,18 @@ function installFetch(first: LearningBook, more: { older?: LearningBook; fail?: 
     const answer = (payload: unknown, status = 200) =>
       ({ ok: status < 400, status, json: async () => payload, text: async () => JSON.stringify(payload) }) as Response;
     if (method === "GET" && url.startsWith("/api/learning-book")) {
-      return answer(url.includes("before_ms=") && more.older ? more.older : current);
+      const params = new URL(url, "http://book").searchParams;
+      const base = params.has("before_ms") && more.older ? more.older : current;
+      // What the backend does with `loop` and `track` (dodaios/learning_book/book.py).
+      const loop = params.get("loop");
+      const track = params.get("track");
+      const narrow = (name: "learned" | "changed", page: TrackPage | null): TrackPage | null => {
+        if (!page || (track && track !== name)) return null;
+        if (!loop) return page;
+        const entries = page.entries.filter((row) => row.loop === loop);
+        return { entries, total: entries.length, next_before_ms: page.next_before_ms };
+      };
+      return answer({ ...base, learned: narrow("learned", base.learned), changed: narrow("changed", base.changed) });
     }
     if (more.fail) return answer({ detail: more.fail }, 409);
     const undo = /\/(?:changes\/)?([^/]+)\/undo$/.exec(url);
@@ -185,11 +196,19 @@ function installFetch(first: LearningBook, more: { older?: LearningBook; fail?: 
 
 function show() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <LearningBookView />
     </QueryClientProvider>,
   );
+  return client;
+}
+
+/** What the WebSocket does when a loop says it changed (hooks/useWebSocket.ts). */
+async function loopsChanged(client: QueryClient): Promise<void> {
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["learning-book"] });
+  });
 }
 
 async function rows(): Promise<HTMLElement[]> {
@@ -295,7 +314,7 @@ describe("LearningBookView", () => {
 
     detail = await openDetail(SETTING.id);
     expect(detail.getByTestId("lb-from").textContent).toBe("Self-improvement · measured on 84 tasks");
-    expect(detail.getByTestId("lb-expected").textContent).toMatch(/^To keep what let it in: \+11\.9 points on 84 tasks/);
+    expect(detail.getByTestId("lb-expected").textContent).toBe("To keep what let it in: better than without it, measured on 84 tasks.");
     expect(detail.getByTestId("lb-seen").textContent).toBe("Held again on 50 other tasks.");
     await closeDetail();
 
@@ -325,12 +344,12 @@ describe("LearningBookView", () => {
       "All", "Memory", "Built for you", "Self-improvement", "Ideas & Implementation",
     ]);
     pick("folio");
-    expect(ids("learned")).toEqual([CHECK.id, LESSON.id]);
+    await waitFor(() => expect(ids("learned")).toEqual([CHECK.id, LESSON.id]));
+    await waitFor(() => expect(within(section("changed")).getByTestId("lb-empty").textContent).toBe("Nothing here from Ideas & Implementation."));
     expect(ids("changed")).toEqual([]);
-    expect(within(section("changed")).getByTestId("lb-empty").textContent).toBe("Nothing here from Ideas & Implementation.");
     expect(screen.getAllByTestId("lb-pill").filter((el) => el.getAttribute("aria-pressed") === "true").length).toBe(1);
     pick("self_improvement");
-    expect(ids("changed")).toEqual([SETTING.id, NOTE.id]);
+    await waitFor(() => expect(ids("changed")).toEqual([SETTING.id, NOTE.id]));
     pick("all");
     expect(ids("changed").length).toBe(3);
   });
@@ -547,6 +566,8 @@ describe("LearningBookView", () => {
     // Earlier entries are asked for only once the section is opened in full.
     expect(screen.queryByTestId("lb-earlier")).toBeNull();
     fireEvent.click(within(section("learned")).getByTestId("lb-view-all"));
+    // Opened in full, the section reads its newest page again before it pages further.
+    await waitFor(() => expect((screen.getByTestId("lb-earlier") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("lb-earlier"));
     await waitFor(() => expect(ids("learned")).toEqual([MEMORY.id, CHECK.id, LESSON.id]));
     expect(calls[calls.length - 1].url).toBe(`/api/learning-book?before_ms=${before}&track=learned`);
@@ -580,6 +601,205 @@ describe("LearningBookView", () => {
     expect((await openDetail(CHECK.id)).getByTestId("lb-seen").textContent).toBe("Bestandene Läufe: 7 von 9."); // i18n-allow: German UI fixture.
     await closeDetail();
     expect((await openDetail(SETTING.id)).getByTestId("lb-take-back").textContent).toBe("Zurücknehmen"); // i18n-allow: German UI fixture.
+    expectNoRawKeys();
+  });
+});
+
+// ------------------------------------------------------------------ against the backend's paging
+
+function lesson(i: number, at_ms = NOW - (1000 - i) * 60_000): BookEntry {
+  return entry({ id: `folio:lesson:${i}`, loop: "folio", track: "learned", kind: "lesson", what: `Lesson ${i}`, at_ms });
+}
+
+function remembered(i: number, at_ms: number): BookEntry {
+  return entry({ id: `memory:n${i}`, loop: "memory", track: "learned", what: `Note ${i}`, at_ms });
+}
+
+/** The backend's order (book.py): newest first, then by id. */
+function newestFirst(a: BookEntry, b: BookEntry): number {
+  return b.at_ms - a.at_ms || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/**
+ * A backend that pages exactly as `dodaios/learning_book/book.py` does, over
+ * whatever `rows()` holds at the moment of each request: `loop` and `track`
+ * narrow, `before_ms` pages back, twenty a page, entries of one instant never split.
+ */
+function serve(rows: () => BookEntry[]): string[] {
+  const asked: string[] = [];
+  const page = (all: BookEntry[], before: number | null): TrackPage => {
+    const sorted = [...all].sort(newestFirst);
+    const older = sorted.filter((row) => before === null || row.at_ms < before);
+    const shown = older.slice(0, 20);
+    if (older.length > 20) shown.push(...older.slice(20).filter((row) => row.at_ms === shown[shown.length - 1].at_ms));
+    const more = older.length > shown.length;
+    return { entries: shown, total: sorted.length, next_before_ms: more ? shown[shown.length - 1].at_ms : null };
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://book");
+      asked.push(`${url.pathname}${url.search}`);
+      const params = url.searchParams;
+      const loop = params.get("loop");
+      const track = params.get("track");
+      const before = params.has("before_ms") ? Number(params.get("before_ms")) : null;
+      const of = (name: "learned" | "changed") =>
+        track && track !== name ? null : page(rows().filter((row) => row.track === name && (!loop || row.loop === loop)), before);
+      const body = { ...book(), learned: of("learned"), changed: of("changed") };
+      return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) } as Response;
+    }),
+  );
+  return asked;
+}
+
+/** Open the learned section in full and page back until it holds `count` rows. */
+async function openLearnedInFull(count: number): Promise<void> {
+  await rows();
+  fireEvent.click(within(section("learned")).getByTestId("lb-view-all"));
+  while (ids("learned").length < count) {
+    await waitFor(() => expect((within(section("learned")).getByTestId("lb-earlier") as HTMLButtonElement).disabled).toBe(false));
+    const before = ids("learned").length;
+    fireEvent.click(within(section("learned")).getByTestId("lb-earlier"));
+    await waitFor(() => expect(ids("learned").length).toBeGreaterThan(before));
+  }
+}
+
+describe("LearningBookView paging while the loops change", () => {
+  it("shows every entry exactly once when new ones arrive above open earlier pages", async () => {
+    let all = Array.from({ length: 30 }, (_, i) => lesson(i + 1));
+    serve(() => all);
+    const client = show();
+    await openLearnedInFull(30);
+    expect(ids("learned")).toEqual([...all].sort(newestFirst).map((row) => row.id));
+
+    // Five new lessons; FolioChanged reads the book again.
+    all = [...all, ...Array.from({ length: 5 }, (_, i) => lesson(31 + i))];
+    await loopsChanged(client);
+    await waitFor(() => expect(ids("learned")).toEqual([...all].sort(newestFirst).map((row) => row.id)));
+  });
+
+  it("never shows an entry twice when the newest ones leave or one moves back in time", async () => {
+    const warnings = vi.spyOn(console, "error").mockImplementation(() => {});
+    let all = Array.from({ length: 30 }, (_, i) => lesson(i + 1));
+    serve(() => all);
+    const client = show();
+    await openLearnedInFull(30);
+
+    // Three of the newest leave: what was below them moves up one page.
+    all = all.filter((row) => !["folio:lesson:30", "folio:lesson:29", "folio:lesson:28"].includes(row.id));
+    await loopsChanged(client);
+    await waitFor(() => expect(ids("learned")).toEqual([...all].sort(newestFirst).map((row) => row.id)));
+
+    // One of the newest page is dated earlier now: it moves into the page below.
+    all = all.map((row) => (row.id === "folio:lesson:25" ? lesson(25, NOW - 2000 * 60_000) : row));
+    await loopsChanged(client);
+    await waitFor(() => expect(ids("learned")).toEqual([...all].sort(newestFirst).map((row) => row.id)));
+    expect(new Set(ids("learned")).size).toBe(ids("learned").length);
+    expect(warnings.mock.calls.filter((call) => String(call[0]).includes("same key"))).toEqual([]);
+    warnings.mockRestore();
+  });
+
+  it("reaches a loop's rows from its pill however far back they are", async () => {
+    // The 24 newest are Folio's: the head's first page holds none of the memory.
+    const all = [...Array.from({ length: 24 }, (_, i) => lesson(i + 1)), ...[1, 2, 3].map((i) => remembered(i, NOW - 5000 * 60_000 - i))];
+    const asked = serve(() => all);
+    show();
+    await rows();
+    expect(ids("learned").every((id) => id?.startsWith("folio:"))).toBe(true);
+
+    pick("memory");
+    await waitFor(() => expect(ids("learned")).toEqual(["memory:n1", "memory:n2", "memory:n3"]));
+    expect(asked).toContain("/api/learning-book?track=learned&loop=memory");
+    expect(within(section("learned")).queryByTestId("lb-empty")).toBeNull();
+    expect(within(section("learned")).queryByTestId("lb-view-all")).toBeNull();
+    expect(within(section("changed")).getByTestId("lb-empty").textContent).toBe("Nothing here from Memory and notes.");
+
+    // Folio's own rows page back under its pill too.
+    pick("folio");
+    await waitFor(() => expect(ids("learned").length).toBe(6));
+    await openLearnedInFull(24);
+    expect(ids("learned")).toEqual(all.filter((row) => row.loop === "folio").sort(newestFirst).map((row) => row.id));
+  });
+});
+
+describe("joinPages", () => {
+  it("keeps the backend's order and each entry once", () => {
+    const a = lesson(1, NOW - 10);
+    const b = lesson(2, NOW - 20);
+    const c = lesson(3, NOW - 20);
+    const pages: TrackPage[] = [
+      { entries: [a, b], total: 3, next_before_ms: NOW - 20 },
+      { entries: [b, c], total: 3, next_before_ms: null },
+    ];
+    expect(joinPages([...pages, null]).map((row) => row.id)).toEqual([a.id, b.id, c.id]);
+  });
+});
+
+// ------------------------------------------------------------------ every number a count
+
+function policyChange(admitted: Record<string, unknown>, claim: { branch: string; target: string } | null) {
+  return {
+    id: "p1",
+    surface: "coding_policy",
+    target: "policy:backend#active",
+    state: "live",
+    after: { hold: true, p_max: 2, evidence_wait_s: 600, lines: [] },
+    policy: { cell: "backend", slot: "active", domain: "backend", model: "(default)", harness: "cli 1.2", kinds: ["hold"], lines: [], claim },
+    admitted,
+  };
+}
+
+function changeEntry(id: string, change: Record<string, unknown>, admitted: Record<string, unknown>): BookEntry {
+  return entry({
+    id: `self_improvement:${id}`,
+    loop: "self_improvement",
+    track: "changed",
+    kind: String(change.surface) === "coding_policy" ? "coding_policy" : "parameter",
+    source: { loop: "self_improvement", section: "self-improvement", ref: id, evidence: "", count: Number(admitted.n) },
+    expected: { kind: "admitted", ...admitted },
+    observed: { measured: true, kind: "check", verdict: "accept", n: 41 },
+    facts: { state: "live", change: { ...change, admitted } },
+  });
+}
+
+describe("LearningBookView numbers", () => {
+  it("says what a change was expected to do in counts, never in points or a share", async () => {
+    // The real shapes of `admitted` (dodaios/rsi/overview.py, dodaios/rsi/trainer.py).
+    const better = { step: "admit", verdict: "accept", n: 159, diff: 0.554, low: 0.455, high: 0.69, cost_diff: 150, domain: "recall" };
+    const cheaper = { step: "admit", verdict: "accept", n: 84, diff: 0, low: -0.01, high: 0.01, cost_diff: -100, domain: "recall" };
+    const pass = {
+      step: "admit", verdict: "accept", n: 65, n_reference: 65, metric: "pass", diff: 0.277, low: 0.05, high: null,
+      arms: { candidate: { n: 65, pass: 0.923 }, reference: { n: 65, pass: 0.646 } },
+    };
+    const cost = { step: "admit", verdict: "accept", n: 40, n_reference: 38, metric: "cost", diff: 0.012, low: 0.004, high: null };
+    const param = (id: string) => ({ id, surface: "parameter", target: "recall.min_score", state: "live", before: 2, after: 4, default: 2, doc: "" });
+    const entries = [
+      changeEntry("s1", param("s1"), better),
+      changeEntry("s2", param("s2"), cheaper),
+      // A coding rule whose claim is none of the known kinds says its proof instead.
+      changeEntry("r1", policyChange(pass, { branch: "A", target: "churn" }), pass),
+      changeEntry("r2", policyChange(cost, null), cost),
+    ];
+    installFetch(book({ changed: { entries, total: entries.length, next_before_ms: null } }));
+    show();
+    await rows();
+    const expected: Record<string, string> = {
+      "self_improvement:s1": "To keep what let it in: better than without it, measured on 159 tasks.",
+      "self_improvement:s2": "To keep what let it in: as good for less, measured on 84 tasks.",
+      "self_improvement:r1": "To keep what let it in: 60 of 65 requests passed, against 42 of 65 without it.",
+      "self_improvement:r2": "To keep what let it in: less cost per request, measured on 40 requests against 38 without it.",
+    };
+    for (const row of entries) {
+      const detail = await openDetail(row.id);
+      expect(detail.getByTestId("lb-expected").textContent).toBe(expected[row.id]);
+      for (const part of ["lb-from", "lb-expected", "lb-seen"]) {
+        const text = detail.getByTestId(part).textContent ?? "";
+        // No share, no points, no decimal and no signed difference: whole counts only.
+        expect(text, `${row.id} ${part}`).not.toMatch(/[%％]|points|\d[.,]\d|[+−]\d/);
+      }
+      await closeDetail();
+    }
     expectNoRawKeys();
   });
 });

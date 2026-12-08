@@ -107,6 +107,9 @@ describe("learning book strings", () => {
         "memory", "note", "lesson", "check", "parameter", "coding_policy", "skill", "routine", "agent", "code", "other",
       ],
       "learning_book.expected.": ["none", "admitted", "remembered", "remembered_soul", "recalled", "check", "check_any"],
+      "learning_book.proof.": [
+        "better", "worse", "unclear", "as_good", "pass", "pass_alone", "cost", "p", "requests", "none",
+      ],
       "learning_book.track.learned.": ["title", "empty"],
       "learning_book.track.changed.": ["title", "empty"],
     };

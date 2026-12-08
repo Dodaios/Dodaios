@@ -63,6 +63,42 @@ def _page(rows: list[dict[str, Any]], before_ms: int | None, limit: int) -> dict
     }
 
 
+def _head(name: str, found: LoopRead | None) -> dict[str, Any]:
+    """What the page says about one loop, whether or not it could be read."""
+    if found is None:
+        return {
+            "loop": name,
+            "section": loops.SECTIONS[name],
+            "readable": False,
+            "state": _UNREADABLE,
+            "reason": "",
+            "control": None,
+            "entries": 0,
+        }
+    return {
+        "loop": name,
+        "section": loops.SECTIONS[name],
+        "readable": True,
+        "state": found.state,
+        "reason": found.reason,
+        "control": found.control,
+        "entries": len(found.entries),
+    }
+
+
+def _since(rows: Mapping[str, list[dict[str, Any]]], since_ms: int | None) -> dict[str, Any] | None:
+    """What is newer than the person's last look, per track; ``None`` on a first look."""
+    if since_ms is None:
+        return None
+    return {
+        "since_ms": since_ms,
+        **{
+            name: sum(1 for row in listed if row["at_ms"] > since_ms)
+            for name, listed in rows.items()
+        },
+    }
+
+
 def build(
     readers: Mapping[str, Reader | None],
     *,
@@ -70,6 +106,7 @@ def build(
     before_ms: int | None = None,
     limit: int = PAGE_SIZE,
     track: str | None = None,
+    loop: str | None = None,
     now_ms: int | None = None,
 ) -> dict[str, Any]:
     """The book for one installation.
@@ -78,25 +115,21 @@ def build(
     or to ``None`` while the loop is not running. ``since_ms`` is when the person
     last opened the page (the page keeps it; the book stores nothing): the head
     counts what is newer. ``before_ms`` pages back in time, in ``track`` when one
-    is named and in both otherwise.
+    is named and in both otherwise. ``loop`` keeps the entries of one loop only:
+    the pages, their totals and ``since`` then speak of that loop, while
+    ``loops`` and ``unreadable`` still name all four.
     """
+    if loop is not None and loop not in LOOPS:
+        raise ValueError(f"no such loop: {loop!r}")
     limit = max(1, min(int(limit), MAX_PAGE_SIZE))
     heads: list[dict[str, Any]] = []
     rows: dict[str, list[dict[str, Any]]] = {name: [] for name in TRACKS}
     for name in LOOPS:
         found = _read(name, readers.get(name))
-        heads.append(
-            {
-                "loop": name,
-                "section": loops.SECTIONS[name],
-                "readable": found is not None,
-                "state": found.state if found is not None else _UNREADABLE,
-                "reason": found.reason if found is not None else "",
-                "control": found.control if found is not None else None,
-                "entries": len(found.entries) if found is not None else 0,
-            }
-        )
-        for row in found.entries if found is not None else ():
+        heads.append(_head(name, found))
+        if found is None or loop not in (None, name):
+            continue
+        for row in found.entries:
             rows[row["track"]].append(row)
     for listed in rows.values():
         listed.sort(key=lambda row: (-row["at_ms"], row["id"]))
@@ -106,18 +139,7 @@ def build(
         "loops": heads,
         #: The loops whose entries are missing below, so the page can say which.
         "unreadable": [head["loop"] for head in heads if not head["readable"]],
-        #: What is newer than the person's last look, per track; ``None`` on a first look.
-        "since": (
-            None
-            if since_ms is None
-            else {
-                "since_ms": since_ms,
-                **{
-                    name: sum(1 for row in listed if row["at_ms"] > since_ms)
-                    for name, listed in rows.items()
-                },
-            }
-        ),
+        "since": _since(rows, since_ms),
         **{
             name: _page(listed, before_ms, limit) if track in (None, name) else None
             for name, listed in rows.items()
