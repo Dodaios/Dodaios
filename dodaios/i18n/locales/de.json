@@ -710,5 +710,73 @@
       "refused": "Noch nicht gemergt. Der Grund steht im Journal dieses Laufs.",
       "waits_for_checks": "Freigegeben. Es wird gemergt, sobald die Prüfungen bestanden sind."
     }
+  },
+  "proactive": {
+    "open_day_planner": {
+      "title": "Dein Kalender ist heute frei",
+      "body": "Heute sind nur {busy_minutes} Min. verplant, mit einem {free_hours}-Stunden-Zeitfenster, {unread_count} ungelesenen Nachrichten und {open_items_count} offenen Punkten. Soll ich in deinen E-Mails nach Plänen suchen oder einen Fokusplan vorschlagen?"
+    },
+    "imminent_meeting_prep_gap": {
+      "title": "Vorbereitung vor {title}",
+      "body": "{title} beginnt in {minutes_until} Min. – es gibt {unread_count} ungelesene Nachrichten von Teilnehmenden und {open_items_count} offene Punkte dazu. Möchtest du ein kurzes Briefing?"
+    },
+    "commitment_calendar_missing": {
+      "title": "Fehlt im Kalender: {title}",
+      "body": "{title} ist für {when} geplant, steht aber noch nicht in deinem Kalender. Soll ich einen Kalendereintrag entwerfen?"
+    },
+    "commitment_calendar_clash": {
+      "title": "Terminkonflikt mit {title}",
+      "body": "{title} ({when}) überschneidet sich mit {clash_title} in deinem Kalender. Soll ich die Details prüfen oder beim Auflösen helfen?"
+    },
+    "unanswered_thread": {
+      "title": "Wartet auf deine Antwort: {sender}",
+      "body": "{sender} hat vor {age_hours} Std. in „{subject}“ eine direkte Frage gestellt und noch keine Antwort erhalten. Soll ich eine kurze Antwort entwerfen?"
+    },
+    "stalled_goal": {
+      "title": "Ziel vor Frist gefährdet: {title}",
+      "body": "{title} ist in {days_left} Tag(en) fällig und kam zuletzt nicht voran (Kalenderauslastung {load_pct}%). Möchtest du Fokuszeit reservieren oder einen kleinen ersten Schritt festlegen?"
+    },
+    "schedule_clash": {
+      "title": "Doppelbelegung: {first_title} und {second_title}",
+      "body": "{first_title} und {second_title} überschneiden sich um {overlap_minutes} Min. Soll ich Ausweichtermine suchen oder eine kurze Nachricht zum Verschieben entwerfen?"
+    },
+    "schedule_overload": {
+      "title": "Voller Terminplan am {day}",
+      "body": "Am {day} stehen {total_hours} Std. Termine an, davon {contiguous_hours} Std. am Stück. Soll ich eine Pufferzeit einplanen oder prüfen, was verschoben werden kann?"
+    },
+    "dev_ci_blocker": {
+      "title": "Blockierter Arbeitsstrang: {title}",
+      "body": "Bei {title} blockieren fehlgeschlagene Prüfungen oder Konflikte den Fortschritt. Soll ich die Fehlerursache analysieren oder einen Behebungsplan entwerfen?"
+    },
+    "dev_review_waiting": {
+      "title": "Review steht aus: {title}",
+      "body": "{title} wartet seit {wait_hours} Std. auf ein Review. Möchtest du eine kurze Zusammenfassung der Änderungen und offenen Kommentare?"
+    },
+    "option": {
+      "find_plans_in_emails": "E-Mails nach Plänen durchsuchen",
+      "build_day_plan": "Tagesplan erstellen",
+      "block_focus_time": "Fokuszeit blocken",
+      "build_prep_brief": "Briefing erstellen",
+      "summarize_attendee_context": "Kontext zu Teilnehmenden zusammenfassen",
+      "draft_talking_points": "Stichpunkte entwerfen",
+      "resolve_calendar_clash": "Terminkonflikt lösen",
+      "draft_calendar_event": "Kalendereintrag entwerfen",
+      "inspect_source_email": "Quellnachricht prüfen",
+      "draft_concise_reply": "Kurze Antwort entwerfen",
+      "summarize_thread_questions": "Offene Fragen zusammenfassen",
+      "remind_tomorrow_morning": "Morgen früh erinnern",
+      "reserve_focus_slot": "Fokuszeit reservieren",
+      "break_into_first_step": "In einen ersten Schritt zerlegen",
+      "draft_blocker_nudge": "Kurze Rückfrage entwerfen",
+      "find_alternative_slots": "Ausweichtermine suchen",
+      "draft_reschedule_note": "Nachricht zum Verschieben entwerfen",
+      "add_buffer_block": "Pufferzeit einplanen",
+      "diagnose_ci_failure": "CI-Fehler analysieren",
+      "summarize_pr_review": "PR-Review zusammenfassen",
+      "draft_fix_plan": "Behebungsplan entwerfen"
+    },
+    "digest": {
+      "header": "Stille Hintergrundnotizen seit dem letzten Briefing"
+    }
   }
 }

@@ -7,6 +7,7 @@ import { BackgroundRun } from "./BackgroundRun";
 import { groupBackgroundRuns, type BackgroundRunItem } from "./backgroundLine";
 import { RoutineResultMessage } from "./RoutineResultMessage";
 import { PROACTIVE_KINDS, ProactiveMessage } from "./ProactiveMessage";
+import { PROACTIVE_INSIGHT_KIND, ProactiveInsightCard } from "./ProactiveInsightCard";
 import { isRoutineResult, withoutReportedRoutineStarts } from "./routineResult";
 import { CodingThreadActivity } from "@/components/agentic/threads/CodingThreadLink";
 import { codingThreadOf, foldRepeatedThreadStatus } from "@/components/agentic/threads/openCodingThread";
@@ -395,6 +396,7 @@ export function AgentTimeline({
       // A reminder or appointment that came due: the assistant says it, with Done / Open right under it.
       if (item.kind === REMINDER_DUE_KIND) return <ReminderDueMessage key={item.id} item={item} />;
       if (PROACTIVE_KINDS.has(item.kind)) return <ProactiveMessage key={item.id} item={item} />;
+      if (item.kind === PROACTIVE_INSIGHT_KIND) return <ProactiveInsightCard key={item.id} item={item} />;
       if (item.kind === "tasks_captured") return <TasksCapturedCard key={item.id} item={item} />;
       if (item.kind === "standing_proposal") return <StandingProposalCard key={item.id} item={item} />;
       if (item.kind === "standing_paused") return <StandingPausedNotice key={item.id} item={item} />;

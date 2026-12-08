@@ -64,8 +64,48 @@ export function renderRow(row: TimelineRow, t: Translate, now = Date.now(), loca
     case "error":
       return `<li class="row row-notice is-error" data-id="${escapeHtml(row.id)}"><p>${escapeHtml(row.text)}</p></li>`;
     case "notice":
-    default:
+    default: {
+      if (row.notice_kind === "proactive_insight") {
+        const insightId = row.insight_id ?? "";
+        const category = row.category ?? "";
+        const open = !row.resolved;
+        const sources =
+          Array.isArray(row.sources) && row.sources.length > 0
+            ? `<p class="card-title">${escapeHtml(row.sources.join(" · "))}</p>`
+            : "";
+        const body = `<div class="card-text">${formatText(row.text)}</div>`;
+        let footer: string;
+        if (open) {
+          const opts = (row.options ?? [])
+            .map(
+              (opt) =>
+                `<button type="button" class="btn ${opt.primary ? "btn-primary" : ""}" data-insight-id="${escapeHtml(insightId)}" data-insight-option="${escapeHtml(opt.id)}" data-insight-prompt="${escapeHtml(opt.prompt ?? "")}" data-insight-label="${escapeHtml(opt.label)}" data-insight-category="${escapeHtml(category)}">${escapeHtml(opt.label)}</button>`,
+            )
+            .join("");
+          const optionsRow = opts ? `<div class="card-actions" style="flex-wrap:wrap">${opts}</div>` : "";
+          const feedbackRow = `<div class="card-actions" style="flex-wrap:wrap"><button type="button" class="btn btn-quiet" data-insight-id="${escapeHtml(insightId)}" data-insight-feedback="dismissed" data-insight-category="${escapeHtml(category)}">${escapeHtml(t("proactive_dismiss"))}</button><button type="button" class="btn btn-quiet" data-insight-id="${escapeHtml(insightId)}" data-insight-feedback="less_like_this" data-insight-category="${escapeHtml(category)}">${escapeHtml(t("proactive_less_like_this"))}</button></div>`;
+          footer = `${optionsRow}${feedbackRow}`;
+        } else {
+          let label: string;
+          if (row.resolved === "acted") {
+            label = row.chosen_option_label
+              ? t("proactive_settled_acted_option", { option: row.chosen_option_label })
+              : t("proactive_settled_acted");
+          } else if (row.resolved === "snoozed") {
+            label = t("proactive_settled_snoozed");
+          } else if (row.resolved === "not_useful") {
+            label = t("proactive_settled_not_useful");
+          } else if (row.resolved === "less_like_this") {
+            label = t("proactive_settled_less_like_this");
+          } else {
+            label = t("proactive_settled_dismissed");
+          }
+          footer = `<p class="card-decided">${escapeHtml(label)}</p>`;
+        }
+        return `<li class="row row-card ${open ? "is-open" : "is-settled"}" data-id="${escapeHtml(row.id)}" data-insight-id="${escapeHtml(insightId)}"><div class="card">${sources}${body}${footer}</div>${time}</li>`;
+      }
       return `<li class="row row-notice" data-id="${escapeHtml(row.id)}"><p>${formatText(row.text)}</p>${time}</li>`;
+    }
   }
 }
 

@@ -268,6 +268,23 @@ class LeadProactiveBody(BaseModel):
     timezone: str = ""
 
 
+class LeadProactiveScanBody(BaseModel):
+    """Trigger an immediate cross-connector proactive intelligence scan."""
+
+    force: bool = False
+
+
+class LeadInsightFeedbackBody(BaseModel):
+    """User outcome on a proactive insight card."""
+
+    outcome: Literal["acted", "dismissed", "snoozed", "not_useful", "less_like_this"]
+    option_id: str = Field(default="", max_length=120)
+    option_label: str = Field(default="", max_length=160)
+    snooze_minutes: int = Field(default=60, ge=5, le=24 * 60)
+    category: str = Field(default="", max_length=80)
+    topic: str = Field(default="", max_length=40)
+
+
 class LeadCheckinBody(BaseModel):
     minutes: int = Field(ge=1, le=12 * 60)
     #: What the person is doing meanwhile, if they said.
