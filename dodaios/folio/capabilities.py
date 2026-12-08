@@ -67,16 +67,17 @@ KNOWN_SHOWN: Final[int] = 60
 #: Unreadable answers after which a batch of surfaces is left out, so that one
 #: batch a model cannot answer does not hold up the rest of the map for ever.
 ROUND_TRIES: Final[int] = 3
-#: Evidence items one entry keeps: enough to check, short enough to read. What is
-#: there comes before what is gone, so the cap drops what is gone first.
+#: Evidence items one entry keeps while some of them are gone. Everything that is
+#: there is kept, first: it is what proves the entry current, and each surface is put
+#: to a model only once. What is gone fills the rest, up to this many items in all.
 EVIDENCE_LIMIT: Final[int] = 24
 #: Earlier wordings of an entry the person corrected that still point at it.
 WORDINGS_KEPT: Final[int] = 8
 #: Entries :func:`nearest` returns unless asked otherwise.
 NEAREST: Final[int] = 5
-#: The least similarity :func:`nearest` reports. Two texts that share only words
-#: most entries of the map have stay below it; one shared word that few entries
-#: have, between two short jobs, is well above it (about 0.3).
+#: The least score :func:`nearest` reports: the share of an entry's word weight the
+#: text must hold. One word only that entry holds, in a job and area of up to six
+#: words, is above it; a word every entry holds weighs almost nothing.
 NEAREST_FLOOR: Final[float] = 0.15
 #: How long the map of a project rests after its step failed (git could not read
 #: the tree, a hostile file, a model call that broke): research keeps every pass
@@ -144,7 +145,8 @@ class Entry:
     job: str
     area: str = ""
     #: ``{"kind", "path", "text", "oid"}`` each, with ``"gone": True`` once it left the
-    #: tree; ``oid`` is the file's object id when it was last seen to hold the item.
+    #: tree; ``oid`` is the file's object id when it was last seen to hold the item, and
+    #: is left as it was when the item is found gone.
     evidence: list[dict[str, Any]] = field(default_factory=list)
     #: The last revision at which evidence of this entry was seen to exist.
     revision: str = ""
@@ -183,8 +185,9 @@ class Near:
     """An entry :func:`nearest` found, with how close it is."""
 
     entry: Entry
-    #: 0 to 1: the weight of the words both texts hold over the mean weight of the words
-    #: of each, a word weighing more the fewer entries of the map hold it.
+    #: 0 to 1: the weight of the entry's words that the text holds over the weight of all
+    #: of the entry's words, a word weighing more the fewer entries of the map hold it.
+    #: How long the text is does not change it.
     score: float
 
 
@@ -218,15 +221,15 @@ def _items(evidence: Iterable[Any]) -> list[dict[str, Any]]:
 
 
 def _ordered(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Evidence as an entry keeps it: each item once (the first of equal ones), what is
-    there before what is gone, at most :data:`EVIDENCE_LIMIT`. So the cap only ever
-    drops what is gone, or else the last of what is there."""
+    """Evidence as an entry keeps it: each item once (the first of equal ones), all that
+    is there, then what is gone while the entry holds fewer than :data:`EVIDENCE_LIMIT`
+    items. The cap only ever drops what is gone."""
     kept: dict[str, dict[str, Any]] = {}
     for item in items:
         kept.setdefault(_item_key(item), item)
     there = [item for item in kept.values() if not item.get("gone")]
     gone = [item for item in kept.values() if item.get("gone")]
-    return [*there, *gone][:EVIDENCE_LIMIT]
+    return [*there, *gone[: max(0, EVIDENCE_LIMIT - len(there))]]
 
 
 def _state(evidence: list[dict[str, Any]]) -> str:
@@ -383,15 +386,17 @@ class CapabilityMap:
     def nearest(self, project: str, text: str, limit: int = NEAREST) -> list[Near]:
         """The entries of ``project`` closest to ``text`` by words, the closest first,
         each with its score; none below :data:`NEAREST_FLOOR`, so an empty list means
-        that no entry shares a word that tells jobs apart.
+        that no entry has that share of its word weight in the text.
 
-        The score is a weighted Dice coefficient over the words of the job and its area
-        (:func:`_words`), a word weighing ``log(1 + (N - n + 0.5) / (n + 0.5))`` when
-        ``n`` of the project's ``N`` entries hold it: a word every entry has says little,
-        one that only this entry has says a lot. Scored in Python over the project's
-        list, so every SQLite build answers the same. Current and stale entries are
-        both returned (``state`` tells them apart): whether a vanished capability still
-        counts is the caller's decision."""
+        The score is the weighted share of the entry's words (its job and its area,
+        :func:`_words`) that the text holds, a word weighing
+        ``log(1 + (N - n + 0.5) / (n + 0.5))`` when ``n`` of the project's ``N`` entries
+        hold it: a word every entry has says little, one that only this entry has says
+        a lot. Words of the text that no entry holds do not count, so a proposal of a
+        page finds the entry it shares rare words with as surely as one line does.
+        Scored in Python over the project's list, so every SQLite build answers the
+        same. Current and stale entries are both returned (``state`` tells them apart):
+        whether a vanished capability still counts is the caller's decision."""
         query = _words(text)
         if not query or limit <= 0:
             return []
@@ -406,13 +411,12 @@ class CapabilityMap:
             n = held.get(word, 0)
             return math.log(1 + (total - n + 0.5) / (n + 0.5))
 
-        asked = sum(weight(word) for word in query)
         found: list[Near] = []
         for entry, bag in bags:
             shared = query & bag
             if not shared:
                 continue
-            score = 2 * sum(weight(w) for w in shared) / (asked + sum(weight(w) for w in bag))
+            score = sum(weight(w) for w in shared) / sum(weight(w) for w in bag)
             if score >= NEAREST_FLOOR:
                 found.append(Near(entry, round(score, 3)))
         found.sort(key=lambda near: (-near.score, -near.entry.updated_ms, near.entry.id))
@@ -477,8 +481,10 @@ class CapabilityMap:
         """The evidence in its stored shape, or :class:`Refused`: an entry needs evidence,
         every path of it must be a file of the tree's revision, and every route, command,
         setting or heading must be declared in its file there. ``declared`` are surface
-        keys already collected from this tree; without them the files are read."""
-        items = _items(evidence)[:EVIDENCE_LIMIT]
+        keys already collected from this tree; without them the files are read. Every
+        item is kept: a round cites at most :data:`ROUND_SURFACES`, and each of them is
+        put to a model only once."""
+        items = _items(evidence)
         if not items:
             raise Refused("an entry needs evidence: a file, route, command or doc page")
         rev = tree.rev[:12] or "unknown"
@@ -600,7 +606,9 @@ class CapabilityMap:
         A route, command, setting or heading is there when its file is byte for byte the
         one it was last seen in, or else when the collectors still find it in that file,
         read on its own (:func:`reachable.declared_in`): whether the whole tree has more
-        such files than a collector reads does not matter. Reads git; raises
+        such files than a collector reads does not matter. An item that is gone is read
+        again whenever its file exists: the object id it keeps is that of a file that
+        held it, never proof that the file holds it now. Reads git; raises
         :class:`reachable.Unreadable` rather than guess."""
         verdicts: dict[str, tuple[bool, str]] = {}
         unsure: dict[str, str] = {}
@@ -611,8 +619,8 @@ class CapabilityMap:
                     continue
                 oid = tree.oid(path)
                 if not oid:
-                    verdicts[key] = (False, str(item.get("oid") or ""))
-                elif not _claims(item) or item.get("oid") == oid:
+                    verdicts[key] = (False, "")
+                elif not _claims(item) or (not item.get("gone") and item.get("oid") == oid):
                     verdicts[key] = (True, oid)
                 else:
                     unsure[key] = path
@@ -641,10 +649,9 @@ class CapabilityMap:
                     there, oid = verdict
                     if there:
                         item.pop("gone", None)
+                        item["oid"] = oid  # a file that holds it
                     else:
-                        item["gone"] = True
-                    if oid:
-                        item["oid"] = oid
+                        item["gone"] = True  # its oid stays that of the last file that held it
                 entry.evidence = _ordered(entry.evidence)
                 state = _state(entry.evidence)
                 went += int(state == "stale" and entry.state == "current")
