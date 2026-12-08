@@ -2,8 +2,10 @@
  * A project's settings, on the line of its tab: how far the assistant may go
  * there (three choices side by side, each with an icon; the sentence of each
  * is its tooltip) and what it has shown it can carry (the level as four pips,
- * the counts behind it in the tooltip). Why nothing can run, when something
- * stands in the way, is one line under it.
+ * the counts behind it in the tooltip). Beside the mode, where the backend has
+ * feature bets, the split of self-started work between upkeep, improvement and
+ * bets ("70 · 20 · 10"), which a click opens (Bets.tsx, `SharesControl`). Why
+ * nothing can run, when something stands in the way, is one line under it.
  */
 import type { ReactNode } from "react";
 import { GitMerge, GitPullRequest, Hand } from "lucide-react";
@@ -11,6 +13,7 @@ import { fill, useT } from "@/i18n";
 import type { FolioActions } from "@/hooks/useFolio";
 import type { FolioMode, FolioProject } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
+import { SharesControl } from "./Bets";
 import { CharterLink } from "./Charter";
 import { ErrorLine } from "./parts";
 
@@ -126,6 +129,7 @@ export function ProjectHead({
       <div className="flex flex-wrap items-center justify-end gap-x-5 gap-y-2">
         {onCharter && <CharterLink project={project} open={charterOpen} onOpen={onCharter} />}
         <LevelLine project={project} />
+        <SharesControl project={project} actions={actions} />
         <ModeSwitch project={project} actions={actions} />
       </div>
       {error && <ErrorLine>{error}</ErrorLine>}

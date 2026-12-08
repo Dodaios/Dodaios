@@ -15,6 +15,10 @@
     POST   /runs/{id}/stop             Stop a run that is working
     GET    /runs/{id}/diff             The run's change as files and a unified diff
     POST   /scout                      Look for new work in a project now
+    GET    /projects/{key}/capabilities/nearest?text=  The entries of the capability map
+                                       closest to a text by words, the closest first
+    PUT    /capabilities/{id}          The person's words for an entry of the map
+    DELETE /capabilities/{id}          Take an entry off the map (it stays as a tombstone)
     GET    /projects/{key}/charter           The project's charter: what waits, what is in force
     POST   /projects/{key}/charter/draft     Draft it now from the project's own files
     PUT    /projects/{key}/charter           The person's own version of its lines
@@ -28,19 +32,24 @@ read the page, add an idea and ask for changes; it cannot approve its own work.
 A charter is the person's word about a project: its lines are written,
 confirmed and discarded at the window only. An agent can read it and ask for a
 draft, which is in force for nothing.
+The capability map is read by anyone who may read the page; rewording an entry
+and taking one off the map need the person at the window.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from dodaios.core.trigger_context import CapacityDeferred
 from dodaios.folio import Folio, charter
 from dodaios.folio import current as current_folio
+from dodaios.folio.capabilities import LISTED, CapabilityMap, Entry
+from dodaios.folio.capabilities import Refused as CapabilityRefused
 from dodaios.folio.context import BuildError
 
 from .control_auth import person_at_window
@@ -90,6 +99,13 @@ class CharterBody(BaseModel):
 
 class SeenBody(BaseModel):
     seen: int = 0
+
+
+class CapabilityBody(BaseModel):
+    """The person's words for an entry of the capability map; a field left out stays."""
+
+    job: str | None = Field(default=None, max_length=1_000)
+    area: str | None = Field(default=None, max_length=200)
 
 
 def _folio(request: Request) -> Folio:
@@ -220,6 +236,70 @@ async def scout(request: Request, body: ScoutBody) -> dict[str, Any]:
     except BuildError as exc:
         raise _refused(exc) from exc
     return {"added": added}
+
+
+# ------------------------------------------------------------------ the capability map
+
+
+def _listed(cmap: CapabilityMap, entry_id: str) -> Entry:
+    """An entry the map lists (current or stale); 404 for one it does not."""
+    entry = cmap.get(entry_id)
+    if entry is None or entry.state not in LISTED:
+        raise HTTPException(status_code=404, detail="capability_unknown")
+    return entry
+
+
+@router.get("/projects/{key}/capabilities/nearest")
+async def capability_nearest(
+    request: Request, key: str, text: str = Query(default="", max_length=2_000)
+) -> dict[str, Any]:
+    """What the map holds nearest to ``text`` (``CapabilityMap.nearest``): the entries,
+    the closest first, current and stale ones. Their scores stay here: the page shows
+    which entry is near, never a share."""
+    folio = _folio(request)
+    project = folio.store.project(key)
+    if project is None or project.gone:
+        raise HTTPException(status_code=404, detail="capability_no_project")
+    found = await asyncio.to_thread(lambda: CapabilityMap(folio.store).nearest(key, text))
+    return {"project": key, "entries": [near.entry.to_json() for near in found]}
+
+
+@router.put("/capabilities/{entry_id}")
+async def capability_edit(request: Request, entry_id: str, body: CapabilityBody) -> dict[str, Any]:
+    _person(request)
+    folio = _folio(request)
+    if body.job is not None and not body.job.split():
+        raise HTTPException(status_code=409, detail="capability_needs_job")
+
+    def edit() -> Entry:
+        cmap = CapabilityMap(folio.store)
+        _listed(cmap, entry_id)
+        return cmap.correct(entry_id, job=body.job, area=body.area)
+
+    try:
+        entry = await asyncio.to_thread(edit)
+    except CapabilityRefused as exc:  # it left the map between the read and the write
+        raise HTTPException(status_code=404, detail="capability_unknown") from exc
+    folio.changed()
+    return entry.to_json()
+
+
+@router.delete("/capabilities/{entry_id}")
+async def capability_remove(request: Request, entry_id: str) -> dict[str, Any]:
+    _person(request)
+    folio = _folio(request)
+
+    def remove() -> None:
+        cmap = CapabilityMap(folio.store)
+        _listed(cmap, entry_id)
+        cmap.remove(entry_id)
+
+    try:
+        await asyncio.to_thread(remove)
+    except CapabilityRefused as exc:  # it left the map between the read and the write
+        raise HTTPException(status_code=404, detail="capability_unknown") from exc
+    folio.changed()
+    return {"ok": True}
 
 
 @router.get("/projects/{key}/charter")

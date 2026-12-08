@@ -567,6 +567,205 @@
       "collapse_all": "全部折叠",
       "expand_all": "全部展开",
       "viewed": "已查看"
+    },
+    "bets": {
+      "group": "押注",
+      "new_place": "新增一个顶层位置",
+      "written": "写于{when}",
+      "ended": "结束于{when}",
+      "counts": "{n}/{total}",
+      "stage": {
+        "case": "提案，等你决定",
+        "prototype": "原型",
+        "trial": "试用",
+        "removing": "正在移除",
+        "restoring": "正在恢复",
+        "kept": "已保留",
+        "removed": "已移除",
+        "dropped": "不要这个",
+        "shelved": "停在原型阶段"
+      },
+      "row": {
+        "prototype_ready": "原型可以查看了",
+        "prototype_work": "原型进行中",
+        "trial_counts": "试用，目前 {n}/{total}",
+        "trial_work": "试用进行中"
+      },
+      "charter": {
+        "title": "确认一份章程后才会有押注"
+      },
+      "decide": {
+        "prototype": "做一个原型",
+        "drop": "不要这个",
+        "trial": "开始试用",
+        "shelve": "移除",
+        "restore": "还是保留",
+        "use": "我用过了",
+        "reason_label": "为什么不要这个",
+        "reason_hint": "为什么不要？你的话会原样保存。",
+        "cancel": "取消"
+      },
+      "prototype_wait": "原型正在构建。等你能查看它时，就可以开始试用。",
+      "one_at_a_time": "另一个押注已经过了提案阶段（{n}/{total}）。这个要等它结束。",
+      "removal_waits": {
+        "failed": "移除失败了两次，正在等你处理。",
+        "declined": "编码代理拒绝了移除，正在等你处理。"
+      },
+      "section": {
+        "case": "提案",
+        "source": "来源",
+        "nearest": "最接近的现有能力",
+        "stage": "阶段",
+        "prototype": "原型",
+        "trial": "试用",
+        "result": "结果"
+      },
+      "field": {
+        "problem": "问题",
+        "audience": "面向谁",
+        "why_now": "为什么是现在",
+        "proof": "最小的证明",
+        "ends": "什么会让它结束",
+        "cost": "运行成本",
+        "surface": "它给产品增加了什么",
+        "replaces": "它取代什么，或并入哪个现有位置",
+        "services": "需要的服务",
+        "new_place": "新的顶层位置",
+        "switch": "试用的开关",
+        "measure": "衡量标准"
+      },
+      "none": "无",
+      "yes": "是",
+      "no": "否",
+      "measure": {
+        "uses": "{days} 天内你报告至少 {n} 次使用。",
+        "references": "{days} 天内至少新增 {n} 行提到 {what} 的代码。",
+        "fixed": "试用开始后不再改变。"
+      },
+      "result": {
+        "used": "已保留：{days} 天内达到 {n}/{total}。",
+        "unused": "已移除：{days} 天内达到 {n}/{total}。",
+        "removal_withdrawn": "已保留：你在移除运行前撤回了它。",
+        "removal_refused": "已保留：你拒绝了移除。",
+        "restored": "已保留：移除已被撤销。",
+        "dropped": "不要这个。",
+        "shelved": "停在原型阶段，它的分支保留。",
+        "prototype_discarded": "已停止：原型在构建前被丢弃。",
+        "prototype_failed": "已停止：原型失败了。",
+        "prototype_declined": "已停止：编码代理拒绝了原型。",
+        "prototype_closed": "已停止：原型已关闭。",
+        "trial_not_built": "已停止：试用没有构建出来。"
+      },
+      "reason": "你的理由",
+      "look_pr": "打开拉取请求 #{number}",
+      "look_branch": "在本地分支上",
+      "look_open": "查看",
+      "established": "它证明了什么",
+      "established_none": "还没有记录。",
+      "trial": {
+        "so_far": "目前 {n}/{total}",
+        "counted": "共计 {n}/{total}",
+        "ends": "{when}结束",
+        "ended": "已于{when}结束",
+        "waits": "它的更改合入后才开始计数。",
+        "unreadable": "目前无法读取使用情况，不会据此得出任何结论。"
+      },
+      "came_from": "来自{source}，方式：{what}。",
+      "came_from_round": "来自更早一轮的候选。",
+      "written_case": "直接写成的提案，不是由候选起草的。",
+      "source": {
+        "need": "你表现出的需求",
+        "adjacent": "两项可以组合的能力",
+        "outside": "公开来源",
+        "transfer": "其他领域"
+      },
+      "move": {
+        "combine": "组合",
+        "transfer": "迁移",
+        "invert": "反转一条原则",
+        "remove": "去掉",
+        "automate": "自动化",
+        "serve": "服务新的人群"
+      },
+      "nearest_none": "地图上没有与它用词相同的条目。",
+      "nearest_unknown": "目前无法读取地图。",
+      "decided": {
+        "opened": "提案已写成",
+        "prototype": "你选择做一个原型",
+        "trial": "你开始了试用",
+        "drop": "你说了不要这个",
+        "shelve": "你在原型阶段移除了它",
+        "restore": "你撤回了移除"
+      },
+      "refused": {
+        "group": "已拒绝",
+        "show": "显示",
+        "hide": "隐藏",
+        "state": "被章程拒绝",
+        "crossed": "越过：{what}",
+        "candidate": "候选",
+        "limit": "它越过的硬性限制",
+        "limits": "它越过的硬性限制",
+        "final": "改写过一次后再次被拒：最终结果。",
+        "reshaped": "改写后的候选。"
+      },
+      "error": {
+        "bet_first_visit": "请先确认 Folio 负责哪些项目。",
+        "bet_no_revision": "这个项目目前无法运行任何内容，所以不能构建原型。",
+        "bet_needs_charter": "这个押注需要一项服务，只有已确认的章程才能允许。请先确认章程。",
+        "bet_crosses_limit": "章程的一条硬性限制提到了这个押注需要的服务。",
+        "bet_one_at_a_time": "另一个押注正处于原型或试用阶段。一次只做一个。",
+        "bet_not_a_case": "这个押注已经不是提案了。",
+        "bet_not_a_prototype": "这个押注已经不在原型阶段了。",
+        "bet_prototype_not_ready": "原型还不能查看。",
+        "bet_prototype_running": "原型正在构建。请先停止它的运行。",
+        "bet_removal_running": "移除正在运行或等待审查。请在那里停止或拒绝它。",
+        "bet_not_removed": "没有可以撤回的移除。",
+        "bet_no_trial_running": "这个押注没有正在进行的试用，所以无法计入使用。",
+        "bet_work_settled": "这一步的工作已经处理过了。",
+        "bet_unknown": "这个押注已经不存在了。",
+        "bet_no_project": "Folio 已不再负责这个项目。",
+        "bet_ended": "这个押注已经结束。",
+        "bet_measure_fixed": "试用已经开始：它的衡量标准保持不变。",
+        "bet_prototype_never_merges": "原型永远不会被合并。",
+        "bet_shares": "三个份额必须是加起来等于 100 的整数。"
+      }
+    },
+    "shares": {
+      "label": "Folio 自行启动的工作的分配",
+      "part": "{what} {n}/100",
+      "kind": {
+        "upkeep": "维护",
+        "improvement": "改进",
+        "bets": "押注"
+      },
+      "starts": "最近 {days} 天内 {n}/{total} 次启动",
+      "of": "/100",
+      "sum": "合计 {n}/100",
+      "whole": "每个份额都是 0 到 100 的整数。",
+      "too_few": "启动次数太少，还无法判断分配：{days} 天内 {n}/{needed}。",
+      "no_discovery": "押注为 0 时，Folio 不会寻找新能力。",
+      "save": "保存",
+      "cancel": "取消"
+    },
+    "capabilities": {
+      "pill": "能做什么",
+      "title": "它能做什么",
+      "stale": "代码中已找不到",
+      "edited": "由你措辞",
+      "found": "在 {n}/{total} 处找到",
+      "partial": "地图还不完整：已整理 {n}/{total} 部分。",
+      "empty": "地图上还没有内容。",
+      "no_area": "其他",
+      "evidence": "它在代码中的位置",
+      "gone": "已不存在",
+      "job": "用户能用它完成什么",
+      "area": "领域",
+      "remove": "从地图上移除",
+      "error": {
+        "capability_needs_job": "请用一句话说明用户能用它完成什么。",
+        "capability_unknown": "这个条目已经不在地图上了。"
+      }
     }
   }
 }
