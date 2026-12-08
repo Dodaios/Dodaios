@@ -346,6 +346,35 @@ async def _maybe_emit_api_handover(
         await handle.emit(packet.notice_event(turn_id=handle.turn_id))
 
 
+def _notice_replay(
+    ev: dict[str, Any],
+    payload: dict[str, Any],
+    *,
+    answered: bool,
+    recall_ids: bool,
+) -> str:
+    """Replay text for a notice event in model history, or ``""`` when silent."""
+    from dodaios.agent_chat import recall as _recall
+    from dodaios.agent_chat import side_threads as _side_threads
+
+    notice_kind = payload.get("kind")
+    seq = int(ev.get("seq") or 0)
+    if notice_kind in _recall.REPORT_KINDS:
+        return _recall.report_replay(seq, payload, answered=answered, with_id=recall_ids)
+    if notice_kind in (_side_threads.FINISHED, "call_message"):
+        return _separate_reply(payload)
+    if notice_kind == _recall.REMINDER_NOTICE_KIND:
+        return _recall.reminder_replay(seq, payload, with_id=recall_ids)
+    if notice_kind == _recall.PROACTIVE_INSIGHT_KIND:
+        return _recall.insight_replay(seq, payload, with_id=recall_ids)
+    if notice_kind in {"memory_tidy", "agents_retired"} and payload.get("voice"):
+        said = _recall.one_line(payload.get("voice"), 500)
+        return f"(on your own) {said}"
+    if recall_ids and notice_kind == _recall.TRIGGER_NOTICE_KIND:
+        return _recall.trigger_notice_replay(seq, payload)
+    return ""
+
+
 def messages_from_events(
     events: list[dict[str, Any]],
     *,
@@ -367,7 +396,6 @@ def messages_from_events(
     card whose rest is read with ``recall`` (``agent_chat.recall``).
     """
     from dodaios.agent_chat import recall as _recall
-    from dodaios.agent_chat import side_threads as _side_threads
 
     out: list[BrainMessage] = []
     pending_blocks: list[dict[str, Any]] = []
@@ -401,45 +429,12 @@ def messages_from_events(
         if kind == "agent_message":
             internal[str(payload.get("message_id"))] = payload
             continue
-        if kind == "notice" and payload.get("kind") in _recall.REPORT_KINDS:
-            flush()
-            text = _recall.report_replay(
-                int(ev.get("seq") or 0),
-                payload,
-                answered=position < answered_to,
-                with_id=recall_ids,
+        if kind == "notice":
+            text = _notice_replay(
+                ev, payload, answered=position < answered_to, recall_ids=recall_ids
             )
             if text:
-                out.append(BrainMessage(role="assistant", content=text))
-            continue
-        if kind == "notice" and payload.get("kind") in (_side_threads.FINISHED, "call_message"):
-            # An independent answer beside a running request or spoken conversation.
-            text = _separate_reply(payload)
-            if text:
                 flush()
-                out.append(BrainMessage(role="assistant", content=text))
-            continue
-        if kind == "notice" and payload.get("kind") == _recall.REMINDER_NOTICE_KIND:
-            # The chat shows a due reminder as the assistant telling it.
-            text = _recall.reminder_replay(int(ev.get("seq") or 0), payload, with_id=recall_ids)
-            if text:
-                flush()
-                out.append(BrainMessage(role="assistant", content=text))
-            continue
-        if (
-            kind == "notice"
-            and payload.get("kind") in {"memory_tidy", "agents_retired"}
-            and payload.get("voice")
-        ):
-            # The chat shows the tidy-up (or archived agents) as assistant voice.
-            flush()
-            said = _recall.one_line(payload.get("voice"), 500)
-            out.append(BrainMessage(role="assistant", content=f"(on your own) {said}"))
-            continue
-        if recall_ids and kind == "notice" and payload.get("kind") == _recall.TRIGGER_NOTICE_KIND:
-            flush()
-            text = _recall.trigger_notice_replay(int(ev.get("seq") or 0), payload)
-            if text:
                 out.append(BrainMessage(role="assistant", content=text))
             continue
         if kind == "agent_message_status":
