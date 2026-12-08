@@ -86,6 +86,7 @@ class CloudCapability:
     supports_diff: bool = False
     supports_model: bool = True
     supports_effort: bool = True
+    supports_live_reattach: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -114,6 +115,7 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         supports_diff=False,
         supports_model=True,
         supports_effort=True,
+        supports_live_reattach=True,
     ),
     # Neither ``codex cloud exec`` nor the WHAM ``/backend-api/wham/tasks`` API
     # accepts per-task model or reasoning-effort selection; Codex Cloud always
@@ -128,7 +130,10 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         supports_diff=True,
         supports_model=False,
         supports_effort=False,
+        supports_live_reattach=True,
     ),
+    # ``devin --cloud -p`` returns a session URL immediately and offers no
+    # headless event-stream endpoint for live progress or post-restart reattach.
     "devin-cli": CloudCapability(
         label="Devin Cloud",
         mode="session",
@@ -139,6 +144,7 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         supports_diff=False,
         supports_model=True,
         supports_effort=False,
+        supports_live_reattach=False,
     ),
 }
 

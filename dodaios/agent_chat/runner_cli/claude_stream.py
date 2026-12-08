@@ -692,6 +692,17 @@ def _claude_task_events(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str,
     ]
 
 
+def _thinking_duration_ms(
+    st: _ClaudeState, mid: str, block: dict[str, Any]
+) -> int | None:
+    """Elapsed thinking duration from live clock or replayed block metadata."""
+    started = st.thinking_started.get(mid)
+    if started:
+        return int((time.perf_counter() - started) * 1000)
+    raw_dur = block.get("duration_ms")
+    return int(raw_dur) if isinstance(raw_dur, int | float) and raw_dur > 0 else None
+
+
 def _claude_compaction_open(st: _ClaudeState, trigger: str = "") -> list[dict[str, Any]]:
     """The ``compaction`` start, once per compaction."""
     if st.compaction_id:
@@ -1004,13 +1015,10 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
             if not isinstance(block, dict):
                 continue
             btype = block.get("type")
-            if btype == "thinking":
-                thought = str(block.get("thinking") or "")
-                if snapshot:
-                    st.thinking_acc[mid] = thought
-                else:
-                    st.thinking_acc[mid] = st.thinking_acc.get(mid, "") + thought
-                started = st.thinking_started.get(mid)
+            if btype in {"thinking", "redacted_thinking"}:
+                thought = str(block.get("thinking") or "") if btype == "thinking" else ""
+                prev = "" if snapshot else st.thinking_acc.get(mid, "")
+                st.thinking_acc[mid] = prev + thought
                 out.append(
                     make_event(
                         "reasoning",
@@ -1018,9 +1026,7 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
                             "turn_id": st.turn_id,
                             "message_id": mid,
                             "text": st.thinking_acc[mid],
-                            "duration_ms": int((time.perf_counter() - started) * 1000)
-                            if started
-                            else None,
+                            "duration_ms": _thinking_duration_ms(st, mid, block),
                         },
                     )
                 )
