@@ -457,7 +457,13 @@ async def _check(
         return detail + "\n\nFix this, run the checks again and end with the summary."
     # Whether the project has CI: then a pull request without checks is not landed on
     # its local proof alone (review._green).
-    store.save_run(run, tests=detail[:2_000], changed=changed[:60], ci=_has_ci(brief))
+    store.save_run(
+        run,
+        tests=detail[:2_000],
+        changed=changed[:60],
+        ci=_has_ci(brief),
+        proved=checks.proved(text, detail),  # the checks its merge keeps (review.settle)
+    )
     _note(deps, run, "judge", deps.say("journal.judge_passed", count=len(changed)))
     if run.data.get("critic_done"):
         return ""
