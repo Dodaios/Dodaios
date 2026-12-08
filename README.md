@@ -53,10 +53,10 @@
 
 ---
 
-https://github.com/user-attachments/assets/b4dea2b4-6f60-4f73-ac46-f5e8ac0b3beb
+https://github.com/user-attachments/assets/519f6172-fbfc-4d95-b128-40fad95adbbf
 
 <p align="center">
-  <sub>Three coding threads, started by hand, run side by side, each in its own Git worktree. Open an edited file and read the diff; later, the assistant connects two threads: one documented what the other changed.</sub>
+  <sub>The 3-minute explainer: the copy-paste problem, three coding threads side by side in their own Git worktrees, a changelog written as a document, voice, permissions, local files and keys, and how to install.</sub>
 </p>
 
 ## The problem
