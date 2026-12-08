@@ -39,9 +39,10 @@ python scripts/ci/run_gates.py --only folio-mutants              # as CI runs it
 
 The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
-`tests/folio_world/`, the harness tests, the capability map's tests or the
-check itself changed since the merge base (`origin/main` without `--base`),
-and skips otherwise.
+`tests/folio_world/`, the harness tests, the capability map's tests,
+`tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
+page carries) or the check itself changed since the merge base (`origin/main`
+without `--base`), and skips otherwise.
 
 ## The world
 

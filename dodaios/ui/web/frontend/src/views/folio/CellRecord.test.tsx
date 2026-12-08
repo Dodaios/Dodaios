@@ -1,8 +1,8 @@
 /**
  * What Folio knows about one kind of work: each of the six states has its own
- * shape and word, the last five runs are five small marks (the oldest first,
- * empty places for runs that have not happened), the detail says the counts in
- * sentences and names the runs, and no percentage appears anywhere.
+ * shape and word, the detail says the counts in sentences and names the last
+ * runs, with no legend and no paragraph that explains, and no percentage
+ * appears anywhere.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -10,7 +10,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { loadLocaleChunk, setUiLanguage, translate as t } from "@/i18n";
 import type { CellOutcome, FolioCell } from "@/lib/folioApi";
 import { useEventStore } from "@/store/events";
-import { CellDetail, CellMarks, StateGlyph, cellMeta, cellState, cellTitle, stateLabel, type CellState } from "./CellRecord";
+import { CellDetail, StateGlyph, cellMeta, cellState, cellTitle, stateLabel, type CellState } from "./CellRecord";
 
 const BASE: FolioCell = {
   source: "scout",
@@ -95,29 +95,6 @@ describe("the state of a kind of work", () => {
   });
 });
 
-describe("the last five runs as marks", () => {
-  it("stand the oldest first, each with its own shape, and say themselves in one label", () => {
-    render(<CellMarks cell={cell({}, "cxrfd" + "ccc")} />);
-    const marks = screen.getByTestId("folio-cell-marks");
-    expect(marks.getAttribute("role")).toBe("img");
-    const drawn = within(marks).getAllByTestId("folio-cell-mark");
-    expect(drawn.map((mark) => mark.dataset.outcome)).toEqual(["declined", "failed", "closed", "corrected", "clean"]);
-    expect(new Set(drawn.map((mark) => mark.querySelector("svg")!.innerHTML)).size).toBe(5);
-    expect(marks.getAttribute("aria-label")).toBe(
-      "Its last runs, the oldest first: Declined by the agent, Failed, Closed or rejected, Merged after you changed it, Merged unchanged",
-    );
-    // Nothing in a row can be clicked on its own: the row is the one control.
-    expect(marks.querySelectorAll("button, a")).toHaveLength(0);
-    expect(within(marks).queryAllByTestId("folio-cell-slot")).toHaveLength(0);
-  });
-
-  it("keep five places, the empty ones last", () => {
-    render(<CellMarks cell={cell({}, "cf")} />);
-    const places = [...screen.getByTestId("folio-cell-marks").children].map((place) => (place as HTMLElement).dataset.testid);
-    expect(places).toEqual(["folio-cell-mark", "folio-cell-mark", "folio-cell-slot", "folio-cell-slot", "folio-cell-slot"]);
-  });
-});
-
 describe("the detail of a kind of work", () => {
   it("says the state, the counts and the progress in sentences, and names the runs it can open", () => {
     const onOpenRun = vi.fn();
@@ -140,25 +117,36 @@ describe("the detail of a kind of work", () => {
     expect(lines.map((line) => line.querySelectorAll("button").length)).toEqual([0, 1, 0, 0, 0]);
     fireEvent.click(within(lines[1]).getByRole("button", { name: /Dates ignore the time zone/ }));
     expect(onOpenRun).toHaveBeenCalledWith("run-2");
-    // The legend lives here, not on the list: the states and every way a run ends, in words.
-    // Losing ground and resting are named only for a cell the backend reports them for.
-    const legend = within(detail).getByTestId("folio-cell-legend");
-    expect([...legend.querySelectorAll("[data-state]")].map((li) => li.getAttribute("data-state"))).toEqual(["unknown", "too_few", "learning", "mastered"]);
-    expect(legend.querySelectorAll("[data-outcome]")).toHaveLength(5);
+    // No legend of the shapes and no paragraph about what they mean: every run says how it ended in words.
+    expect(within(detail).queryByTestId("folio-cell-legend")).toBeNull();
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "Merged unchanged",
+      "Merged after you changed itDates ignore the time zone",
+      "Merged unchanged",
+      "Failed",
+      "Merged unchanged",
+    ]);
+    expect(within(detail).getByTestId("folio-cell-state").getAttribute("title")).toBeNull();
     expect(detail.textContent).not.toContain("%");
     expect(detail.textContent).not.toMatch(/\{\w+\}|folio\./);
   });
 
-  it("says what the backend reports about its standing, and nothing when it reports none", () => {
+  it("says what the backend reports about its standing as the state's tooltip, and nothing when it reports none", () => {
     const { rerender } = render(<CellDetail cell={cell({}, "cf")} shared={false} locale="en" runs={new Map()} onOpenRun={() => undefined} />);
-    expect(screen.queryByTestId("folio-cell-standing")).toBeNull();
+    expect(screen.getByTestId("folio-cell-state").getAttribute("title")).toBeNull();
     expect(screen.getByTestId("folio-cell-progress").dataset.verdict).toBe("too_few");
+    const meant = { losing: "Losing ground: its recent runs went worse than the ones before.", resting: "Resting: Nova starts none of this work by itself for now." };
     for (const standing of ["losing", "resting"] as const) {
       rerender(<CellDetail cell={cell({ standing }, "cxcfcxrd")} shared locale="en" runs={new Map()} onOpenRun={() => undefined} />);
-      expect(screen.getByTestId("folio-cell").dataset.state).toBe(standing);
-      expect(screen.getByTestId("folio-cell-standing").textContent).not.toBe("");
-      expect(screen.getByTestId("folio-cell-legend").querySelector(`[data-state="${standing}"]`)).toBeTruthy();
-      expect(screen.getByTestId("folio-cell").textContent).not.toMatch(/\{\w+\}|folio\./);
+      const detail = screen.getByTestId("folio-cell");
+      expect(detail.dataset.state).toBe(standing);
+      const said = screen.getByTestId("folio-cell-state");
+      expect(said.textContent).toBe(standing === "losing" ? "Losing ground" : "Resting");
+      expect(said.getAttribute("title")).toBe(meant[standing]);
+      // The state is said once, as the state line: no paragraph repeats it.
+      expect(detail.textContent?.split(said.textContent!).length).toBe(2);
+      expect(within(detail).queryByTestId("folio-cell-legend")).toBeNull();
+      expect(detail.textContent).not.toMatch(/\{\w+\}|folio\./);
     }
   });
 });

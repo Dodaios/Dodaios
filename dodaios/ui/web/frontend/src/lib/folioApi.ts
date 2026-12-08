@@ -258,6 +258,8 @@ export interface FolioSourceRecord {
   declined: number;
   discarded: number;
   merged: number;
+  /** When one of its proposals last changed: the time of its row; 0 when the backend does not say. */
+  at_ms: number;
   rest: FolioRest | null;
 }
 
@@ -455,7 +457,9 @@ export interface FolioOverview {
   syncing: boolean;
   status: FolioStatus;
   projects: FolioProject[];
+  /** The newest proposals, and the proposal of every run below. */
   proposals: FolioProposal[];
+  /** The newest runs, and every run a kind of work names among its last ones (`FolioCell.last`), however old. */
   runs: FolioRun[];
   checks: FolioCheck[];
   lessons: FolioLesson[];
@@ -714,6 +718,7 @@ function normalizeSource(raw: Partial<FolioSourceRecord>): FolioSourceRecord {
     declined: count(raw.declined),
     discarded: count(raw.discarded),
     merged: count(raw.merged),
+    at_ms: count(raw.at_ms),
     rest: rest
       ? {
           since_ms: count(rest.since_ms),

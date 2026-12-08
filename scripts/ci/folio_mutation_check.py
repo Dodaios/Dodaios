@@ -68,6 +68,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_folio_world_",
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
+    "tests/unit/folio/test_folio_learning.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -82,6 +83,8 @@ _PROPERTIES = "tests/unit/folio/test_folio_world_properties.py"
 _HARNESS = "tests/unit/folio/test_folio_world_harness.py"
 _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
+#: The page's own record rules: which runs and sources the page carries.
+_LEARNING = "tests/unit/folio/test_folio_learning.py"
 
 
 @dataclass(frozen=True)
@@ -193,6 +196,24 @@ MUTANTS: tuple[Mutant, ...] = (
         'bad = sum(1 for r in at if r.state == "failed")',
         (f"{_PROPERTIES}::test_the_level_over_any_record",),
         "a project rises only with at most 1 of the last 5 failed or closed",
+    ),
+    Mutant(
+        "named-run-off-the-page",
+        "record",
+        "loop.py",
+        'runs = _with_named(store.runs(limit=PAGE_RUNS), learned, "named_runs")',
+        "runs = store.runs(limit=PAGE_RUNS)",
+        (f"{_LEARNING}::test_the_page_holds_every_run_a_kind_of_work_names_however_old",),
+        "however old, every run a cell names is on the page with its proposal",
+    ),
+    Mutant(
+        "source-time-oldest",
+        "record",
+        "record.py",
+        '"at_ms": max(p.updated_ms for p in own),',
+        '"at_ms": min(p.updated_ms for p in own),',
+        (f"{_LEARNING}::test_the_record_counts_how_the_runs_of_each_kind_of_work_ended",),
+        "a source says when one of its proposals last changed",
     ),
     # ------------------------------------------------------------ goals
     Mutant(
