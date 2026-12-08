@@ -262,19 +262,38 @@
         "confirmed": "En vigor",
         "amendment": "Hay cambios que te esperan"
       },
-      "lead": {
-        "none": "Este proyecto aún no tiene carta. {name} puede redactar una a partir de los archivos del propio proyecto, o puedes escribir tú las líneas. Una carta dice para quién es el proyecto, qué defiende y qué límites no puede cruzar ninguna propuesta.",
-        "draft": "Esto es un borrador. Nada de él está en vigor hasta que lo confirmes. Puedes reformular cada línea, quitarla y añadir las tuyas.",
-        "confirmed": "Confirmaste esta carta {when}. Sigue como está hasta que confirmes un cambio.",
-        "amendment": "Estos cambios te esperan. La carta que confirmaste sigue en vigor hasta que los confirmes."
+      "force": {
+        "draft": "nada está en vigor hasta que lo confirmes",
+        "amendment": "hasta entonces sigue en vigor la carta confirmada"
       },
+      "at": {
+        "drafted": "redactado {when}",
+        "changed": "cambiado {when}",
+        "confirmed": "confirmada {when}",
+        "folio": "redactada {when}",
+        "person": "escrita {when}"
+      },
+      "line": {
+        "in_force": "En vigor",
+        "waits": "Te espera"
+      },
+      "lists": "Las listas de la carta",
+      "all": "Todas",
+      "back_to_list": "Volver a la carta",
+      "passage": {
+        "folio": "El pasaje en el que se basa",
+        "person": "El pasaje del que se redactó al principio"
+      },
+      "add_list": "La lista a la que va la línea",
+      "added": "Añadida a «{what}». Espera tu confirmación.",
+      "full": "«{what}» tiene {n} líneas, el máximo de una lista. Quita una primero.",
       "draft": "Redactarla a partir de los archivos del proyecto",
       "redraft": "Leer los archivos otra vez",
       "confirm": "Confirmar la carta",
       "confirm_changes": "Confirmar los cambios",
       "discard": "Descartar el borrador",
       "discard_changes": "Descartar los cambios",
-      "kept": "Se conservaron {n} de {total} líneas redactadas. Una línea se descarta cuando el pasaje que cita no está en el archivo que nombra.",
+      "kept": "{n} de {total} líneas redactadas conservadas",
       "missing": "No se encontró en este proyecto: {what}.",
       "missing_kind": {
         "readme": "un README",
@@ -285,22 +304,27 @@
       "section": {
         "audience": {
           "title": "Para quién es",
+          "short": "Para quién",
           "hint": "Las personas para las que está hecho este proyecto."
         },
         "jobs": {
           "title": "Tareas que quita a las personas",
+          "short": "Tareas",
           "hint": "Lo que alguien consigue hacer con él, con sus propias palabras."
         },
         "principles": {
           "title": "Lo que defiende",
+          "short": "Principios",
           "hint": "A qué se atiene el proyecto cuando una decisión es difícil."
         },
         "limits": {
           "title": "Límites firmes",
+          "short": "Límites",
           "hint": "Una frase cada uno, para poder comprobar una propuesta contra ella. Ninguna propuesta puede cruzar uno."
         },
         "not": {
           "title": "Lo que deliberadamente no es",
+          "short": "No es",
           "hint": "Lo que el proyecto deja fuera a propósito."
         }
       },
@@ -318,7 +342,6 @@
       "cancel": "Cancelar",
       "add": "Añadir la línea",
       "add_label": "Una línea tuya para: {what}",
-      "add_placeholder": "Una línea tuya",
       "error": {
         "load": "No se pudo leer la carta. {detail}",
         "charter_changed": "La carta cambió desde que la leíste. Mírala otra vez y decide después.",
