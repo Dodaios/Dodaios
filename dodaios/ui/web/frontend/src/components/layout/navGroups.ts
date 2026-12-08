@@ -22,8 +22,10 @@ import {
   DocsIcon,
   ExtensionsIcon,
   FeedbackIcon,
+  FolioIcon,
   AssistantIcon,
   MarketplaceIcon,
+  FactoryIcon,
   MeasureIcon,
   MicrophoneIcon,
   PetsIcon,
@@ -144,6 +146,17 @@ export const NAV_GROUPS: NavItem[][] = [
       labelKey: "nav.self_improvement",
       icon: MeasureIcon,
       fallbackLabel: "Self-improvement",
+    },
+    // Folio — the work the assistant proposes and builds in the person's own
+    // coding projects: seal a proposal, review a run, set the mode per project.
+    { id: "folio", labelKey: "nav.folio", icon: FolioIcon, fallbackLabel: "Ideas & Implementation" },
+    // Factory — a walkable works where each coding thread's order is a piece
+    // on a production line (docs/factory.md).
+    {
+      id: "factory",
+      labelKey: "nav.factory",
+      icon: FactoryIcon,
+      fallbackLabel: "Factory",
     },
     // The compact catalog opens on Plugins; direct section navigation selects
     // its corresponding tab and keeps this shared row highlighted.

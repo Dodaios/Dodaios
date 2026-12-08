@@ -13,8 +13,16 @@ from uuid import UUID, uuid4
 
 from dodaios.brain.cu_gate import CU_VEHICLE_TOOL_NAMES
 from dodaios.control.cancel import CancelToken
-from dodaios.core.protocols import SupervisorToolGateway, SupervisorToolRequest
+from dodaios.core.protocols import SupervisorToolGateway, SupervisorToolRequest, ToolResult
+from dodaios.core.voice_handoff import (
+    InflightVoiceWork,
+    record_post_hangup_result,
+    record_tool_executed,
+    track_inflight_work,
+)
+from dodaios.core.voice_tool_context import voice_tool_scope
 from dodaios.core.work_board import BOARD_SOURCES, board_section
+from dodaios.live.brief_retry import current_voice_request
 from dodaios.live.coordination import NAMED_TOOLS
 from dodaios.live.state import LiveLedger
 from dodaios.live.tasks import BackgroundTask, TaskBoard
@@ -66,12 +74,12 @@ _REQUEST_TEXT_CHARS = 1200
 # is not given a tool it was told to use says it does not exist (live
 # 2026-10-14, a busy catalog sorted show_on_screen past the budget).
 _PRIORITY_TOOLS = frozenset({"find-app-action", "run-app-action", *NAMED_TOOLS})
-# Declared under its canonical name in every mode (see ``declarations``).
-_DIRECT_TOOLS = frozenset({"computer", "take_appshot"})
+# Declared even when the rest of the catalog is discovered on demand.
+_DIRECT_TOOLS = frozenset({"computer", "take_appshot", "remember", "memory-search"})
 # One screen, one mouse: these never run side by side, and a result that
 # arrives after the user asked for something else describes a screen that has
 # moved on. ``computer_use`` is the delegated vehicle for the same screen.
-_SCREEN_TOOLS = _DIRECT_TOOLS | CU_VEHICLE_TOOL_NAMES
+_SCREEN_TOOLS = frozenset({"computer", "take_appshot"}) | CU_VEHICLE_TOOL_NAMES
 # The hang-up question is asked once: its state changes across an await.
 # ``confirm_action`` takes its pending approval in one step and then runs the
 # approved effect, which must not hold anything else up.
@@ -193,6 +201,8 @@ class LiveTools:
         self.backend_model = backend_model
         # Recent user caption segments, newest last (see ``user_text``).
         self._recent_user: list[str] = []
+        self._caption_segment_id = ""
+        self._remembered_segments: set[str] = set()
         self._hangup_confirmation = HangupConfirmation()
         self.ask_hangup: Any = None
         self.model_selection = model_selection
@@ -332,18 +342,21 @@ class LiveTools:
                 [],
             ),
         ]
-        # The screen is operated in many short rounds (ADR-0039): declare the
-        # computer tool under its own name instead of behind discover/call_tool.
-        # Keep capture available even with a deferred catalog. Otherwise a live
-        # model may reuse an old image or choose computer instead of the appshot
-        # path that owns privacy filtering, the shutter effect and the receipt.
+        # Screen rounds and memory requests need their own declarations even
+        # when the rest of the catalog is deferred.
         for descriptor in self.catalog():
             if descriptor.name not in _DIRECT_TOOLS:
                 continue
+            alias = (
+                self._alias(descriptor.name) if descriptor.name == "memory-search"
+                else descriptor.name
+            )
+            if alias != descriptor.name:
+                self._names[alias] = descriptor.name
             definitions.append(
                 {
                     "type": "function",
-                    "name": descriptor.name,
+                    "name": alias,
                     "description": descriptor.description,
                     "parameters": descriptor.input_schema,
                 }
@@ -464,6 +477,18 @@ class LiveTools:
             obsolete_on_new_request=not self._is_background_action(name, args),
         )
         work.add_done_callback(lambda done: self._task_settled(task, done))
+        track_inflight_work(
+            self.session_id,
+            InflightVoiceWork(
+                work_id=task.task_id,
+                tool=task.tool,
+                summary=task.summary,
+                request_text=task.request_text,
+                language=self.language,
+                future=work,
+                obsolete_on_new_request=task.obsolete_on_new_request,
+            ),
+        )
         log.info(
             "Live tool %s keeps running as background %s (%s)",
             task.tool, task.task_id,
@@ -692,7 +717,15 @@ class LiveTools:
                 # Record the new model call ID without performing another effect.
                 result = {**replay_result, "reused_receipt": True}
             else:
-                result = await self._execute(name, args, revision, call_id=call_id)
+                operation_token = self.cancel_token
+                guard = current_voice_request.set(
+                    lambda: revision == self.revision and not operation_token.is_cancelled()
+                )
+                try:
+                    with voice_tool_scope(self.session_id, request=self.request_text):
+                        result = await self._execute(name, args, revision, call_id=call_id)
+                finally:
+                    current_voice_request.reset(guard)
         except asyncio.CancelledError:
             # Leave the claim uncertain: a cancelled request may already have acted.
             raise
@@ -714,6 +747,19 @@ class LiveTools:
             receipt["output"] = {k: v for k, v in receipt["output"].items() if k != "_image"}
         take_images(receipt)
         await asyncio.to_thread(self.ledger.finish, self.session_id, call_id, receipt)
+        resolved = self._effect_of(name, args)
+        if (
+            resolved[0] not in _CONTROL_TOOLS
+            and resolved[0] not in {"discover_tools", "task_status"}
+            and result.get("executed") is not False
+            and result.get("status") not in {"superseded", "cancelled"}
+        ):
+            record_tool_executed(
+                self.session_id,
+                resolved[0],
+                summary=self._task_summary(*resolved),
+                succeeded=bool(result.get("success")),
+            )
         return result
 
     async def _execute(
@@ -908,26 +954,7 @@ class LiveTools:
                     "or assigned work by this call.",
                 }
         trace = uuid4()
-        from dodaios.core.model_selection import ModelSelection, use_operation_model
-
-        if self.backend_model:
-            with use_operation_model(
-                self.model_selection or ModelSelection("openai", self.backend_model)
-            ):
-                result = await self.gateway.execute(canonical, args, self._request(trace))
-        else:
-            if canonical in {
-                "computer_use",
-                "computer-use",
-                "dispatch_to_harness",
-                "dispatch-to-harness",
-            }:
-                return {
-                    "success": False,
-                    "error": "Use screen_snapshot and desktop tools directly; "
-                    "this voice model owns the action loop.",
-                }
-            result = await self.gateway.execute(canonical, args, self._request(trace))
+        result = await self._execute_gateway_tool(canonical, args, trace)
         if result.error == VOICE_CONFIRM_SENTINEL:
             # An action the session still follows is the user's order even
             # after they said more: its approval question is kept. Only a call
@@ -956,6 +983,27 @@ class LiveTools:
             }
         return self._result(result)
 
+    async def _execute_gateway_tool(self, name: str, args: dict, trace: UUID) -> ToolResult:
+        from dodaios.core.model_selection import ModelSelection, use_operation_model
+
+        segment_id = self._caption_segment_id
+        if self.backend_model:
+            with use_operation_model(
+                self.model_selection or ModelSelection("openai", self.backend_model)
+            ):
+                result = await self.gateway.execute(name, args, self._request(trace))
+        elif name in {"computer_use", "computer-use", "dispatch_to_harness", "dispatch-to-harness"}:
+            return ToolResult(
+                success=False, output=None,
+                error="Use screen_snapshot and desktop tools directly; "
+                "this voice model owns the action loop.",
+            )
+        else:
+            result = await self.gateway.execute(name, args, self._request(trace))
+        if name == "remember" and result.success and segment_id:
+            self._remembered_segments.add(segment_id)
+        return result
+
     @property
     def user_text(self) -> str:
         """The user's latest caption segment: what answers a question just asked."""
@@ -963,6 +1011,7 @@ class LiveTools:
 
     @user_text.setter
     def user_text(self, text: str) -> None:
+        self._caption_segment_id = ""
         text = text or ""
         if (self._hangup_confirmation.pending_turn is not None
                 and text.strip() and not confirms_hangup(text)
@@ -975,6 +1024,14 @@ class LiveTools:
             self._recent_user = [*self._recent_user[-(_RECENT_SEGMENTS - 1) :], text]
         elif last is None:
             self._recent_user = [text]
+
+    def note_user_caption(self, text: str, segment_id: str) -> None:
+        self.user_text = text
+        self._caption_segment_id = segment_id
+
+    def remembered(self, segment_id: str) -> bool:
+        """Whether this caption already has a successful remember receipt."""
+        return segment_id in self._remembered_segments
 
     @property
     def request_text(self) -> str:
@@ -1118,6 +1175,25 @@ class LiveTools:
 
         get_store().clear_scope("live:" + self.session_id)
         self.accepting = False
+        for approval_id, (_trace, pending_name, pending_args, _rev) in tuple(self._pending.items()):
+            record_post_hangup_result(
+                self.session_id,
+                InflightVoiceWork(
+                    work_id=f"approval:{approval_id}",
+                    tool=pending_name,
+                    summary=self._task_summary(pending_name, pending_args),
+                    request_text=self.request_text,
+                    language=self.language,
+                    settled=True,
+                    status="needs_approval",
+                    result={
+                        "confirmation_required": True,
+                        "tool": pending_name,
+                        "arguments": pending_args,
+                    },
+                    requires_followup=True,
+                ),
+            )
         await self._cancel_confirmations("voice_session_closed")
 
     async def _cancel_confirmations(self, reason: str) -> None:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,7 @@ from dodaios.rsi.bench.store import SCHEMA as BENCH_SCHEMA
 from dodaios.rsi.bench.store import BenchStore
 from dodaios.rsi.params.live import SCHEMA as PARAMS_SCHEMA
 from dodaios.rsi.policy import Policy, PolicyStore
-from dodaios.self_change import SelfChangeRegistry, State, Surface
+from dodaios.self_change import Draft, SelfChangeRegistry, State, Surface
 
 from . import fakeworld, upgrade_fixture
 
@@ -66,7 +67,7 @@ def _shape(path: Path) -> tuple[int, dict[str, set[str]]]:
 
 
 def test_there_is_a_frozen_state_to_test_against() -> None:
-    assert {"v1", "v2"} <= set(STATES)
+    assert {"v1", "v2", "v3"} <= set(STATES)
 
 
 def test_the_newest_frozen_state_has_todays_schema(tmp_path: Path) -> None:
@@ -133,6 +134,124 @@ def test_the_record_of_every_change_is_still_readable(home) -> None:
             assert detail["before"] is not None and detail["after"] and detail["history"]
     finally:
         registry.close()
+
+
+def _open_with_handlers(path: Path):
+    registry = SelfChangeRegistry(path)
+    store = params.install(path)
+    policies = PolicyStore(path / "rsi.db")
+    registry.register_handler(Surface.PARAMETER, store)
+    registry.register_handler(Surface.CODING_POLICY, policies)
+    return registry, store, policies
+
+
+def test_the_persons_locks_still_hold(home) -> None:
+    """A lock is part of what was learned about the person: an update never lifts it."""
+    path, manifest = home
+    registry, store, policies = _open_with_handlers(path)
+    try:
+        frozen = manifest.get("locks", [])  # a state from before locks has none
+        assert registry.lock_snapshot().readable
+        assert [
+            {"surface": r["surface"], "target": r["target"]} for r in registry.locks()
+        ] == frozen
+        for lock in frozen:
+            surface = Surface(lock["surface"])
+            assert registry.is_locked(surface, lock["target"])
+            text = (
+                Policy(p_max=0).to_text()
+                if surface is Surface.CODING_POLICY
+                else params.text_for(params.INDEX.by_name(lock["target"]), 9)
+            )
+            target = lock["target"] + ("#candidate" if surface is Surface.CODING_POLICY else "")
+            blocked = registry.propose(Draft(surface, target, text, author="tuner"))
+            assert blocked.state is State.BLOCKED and blocked.note == "the person locked this"
+        if frozen:
+            assert (
+                policies.read("fake-cell#active")
+                == manifest["policies"]["fake-cell#active"]["text"]
+            )
+        # Lifting works, and then the target is free again.
+        for lock in frozen:
+            assert registry.unlock(Surface(lock["surface"]), lock["target"]) is True
+        assert registry.locks() == []
+    finally:
+        registry.close()
+        policies.close()
+        params.release(store)
+
+
+def _store_of_main(tmp_path: Path):
+    """The registry's storage as the app on ``origin/main`` has it (the app before this change)."""
+    import importlib.util
+    import subprocess
+
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    root = Path(__file__).resolve().parents[3]
+    try:
+        found = subprocess.run(
+            ["git", "show", "origin/main:dodaios/self_change/store.py"],
+            cwd=root,
+            capture_output=True,
+            check=True,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("origin/main is not available here")
+    source = tmp_path / "store_of_main.py"
+    source.write_bytes(found.stdout)
+    spec = importlib.util.spec_from_file_location("dodaios.self_change._store_of_main", source)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # a dataclass looks its own module up
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_an_older_app_still_opens_a_file_that_holds_locks(home, tmp_path_factory) -> None:
+    """The storage code of ``origin/main`` (not today's) opens the file and reads its changes."""
+    path, manifest = home
+    registry, store, policies = _open_with_handlers(path)
+    registry.locks()  # make sure the newer app has put its table in the file
+    registry.close()
+    policies.close()
+    params.release(store)
+    older = _store_of_main(tmp_path_factory.mktemp("older"))
+    opened = older.ChangeStore(path / "self_changes.db")
+    try:
+        found = opened.list(limit=1000)
+        assert len(found) == manifest["changes"]
+        for change in found:
+            assert opened.get(change.id) is not None
+            opened.evidence(change.id)
+            opened.history(change.id)
+        with pytest.raises(sqlite3.IntegrityError, match="never deleted"):
+            opened._db().execute("DELETE FROM changes")  # its own guards are untouched
+    finally:
+        opened.close()
+    # Today's app still opens the same file afterwards, with its locks.
+    again = SelfChangeRegistry(path)
+    try:
+        assert [r["target"] for r in again.locks()] == [
+            lock["target"] for lock in manifest.get("locks", [])
+        ]
+    finally:
+        again.close()
+
+
+def test_nothing_the_frozen_older_file_has_is_gone_from_todays_file(tmp_path: Path) -> None:
+    """The app before locks reads what its file had: every table and column is still there."""
+    older = tmp_path / "older"
+    upgrade_fixture.restore(upgrade_fixture.ROOT / "v2", older)
+    frozen = _shape(older / "self_changes.db")[1]  # as the older app left it
+    registry = SelfChangeRegistry(older)  # today's app opens, and grows, the file
+    registry.locks()
+    registry.close()
+    opened = _shape(older / "self_changes.db")[1]
+    for table, columns in frozen.items():
+        assert table in opened and columns <= opened[table], table
+    assert "locks" in opened and "locks" not in frozen
 
 
 def test_the_benchmark_keeps_its_tasks_their_splits_and_its_history(home) -> None:

@@ -101,6 +101,7 @@ registerProcessor("pcm-startup", StartupCapture);
 class PcmPlayback extends AudioWorkletProcessor {
   private readonly queue = new TimedPcmQueue(sampleRate);
   private spans: RenderedAudioInterval[] = [];
+  private played: [number, number, number][] = [];
   private generation = 0;
   private levelSum = 0;
   private levelCount = 0;
@@ -112,7 +113,7 @@ class PcmPlayback extends AudioWorkletProcessor {
     this.port.onmessage = (e: MessageEvent) => {
       const msg = e.data as {
         type: string; data?: ArrayBuffer; muted?: boolean; volume?: number;
-        generation?: number; startMs?: number; endMs?: number;
+        generation?: number; startMs?: number; endMs?: number; packet?: number;
       };
       if (msg.type === "output_state") {
         const muted = msg.muted === true;
@@ -130,7 +131,7 @@ class PcmPlayback extends AudioWorkletProcessor {
         // playback for more than ten seconds. enqueue() drops the oldest
         // samples on overrun, preventing stale latency and unbounded memory.
         this.queue.enqueue(new Int16Array(msg.data), msg.startMs !== undefined && msg.endMs !== undefined
-          ? { startMs: msg.startMs, endMs: msg.endMs } : undefined);
+          ? { startMs: msg.startMs, endMs: msg.endMs } : undefined, msg.packet);
       }
     };
   }
@@ -141,7 +142,7 @@ class PcmPlayback extends AudioWorkletProcessor {
     // Banks a jitter reserve at a burst start and after an underrun, then
     // streams at wall clock. Zero-filling a starved quantum instead is what
     // chopped the voice on this surface.
-    const rendered = this.queue.render(out, currentTime);
+    const rendered = this.queue.render(out, currentTime, !this.muted && this.volume > 0 ? this.played : undefined);
     if (!this.muted && this.volume > 0) this.spans.push(...rendered);
     for (let i = 0; i < out.length; i++) out[i] *= this.muted ? 0 : this.volume;
     // Throttled (~30 Hz) OUTPUT-level messages, the mirror of PcmCapture's.
@@ -157,7 +158,8 @@ class PcmPlayback extends AudioWorkletProcessor {
     if (this.levelCount >= sampleRate / 30) {
       const rms = Math.sqrt(this.levelSum / this.levelCount);
       this.port.postMessage({ type: "level", rms });
-      this.port.postMessage({ type: "playback", generation: this.generation, spans: this.spans });
+      this.port.postMessage({ type: "playback", generation: this.generation, spans: this.spans, played: this.played });
+      this.played = [];
       this.spans = [];
       this.levelSum = 0;
       this.levelCount = 0;

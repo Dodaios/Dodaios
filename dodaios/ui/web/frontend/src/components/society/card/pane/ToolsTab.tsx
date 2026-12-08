@@ -274,9 +274,17 @@ export function ToolsTab({ agent, sample }: { agent: SocietyAgent; sample: boole
       </div>
 
       {confirm ? (
-        <div className="ap-savebar" data-tone="warn" role="alertdialog" aria-label={t("society.agent_pane.widen_title")} data-testid="agent-pane-widen">
+        <div
+          className="ap-savebar"
+          data-tone="warn"
+          role="alertdialog"
+          aria-label={t("society.agent_pane.widen_title").replace("{0}", societyDisplayName(agent, assistantName))}
+          data-testid="agent-pane-widen"
+        >
           <div className="ap-widen">
-            <strong className="text-[13px] font-semibold">{t("society.agent_pane.widen_title").replace("{0}", societyDisplayName(agent, assistantName))}</strong>
+            <strong className="text-[13px] font-semibold">
+              {t("society.agent_pane.widen_title").replace("{0}", societyDisplayName(agent, assistantName))}
+            </strong>
             <ul>
               {confirm.map((w) => (
                 <li key={w.key}>{wideningText(w, t, labelOf)}</li>

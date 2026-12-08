@@ -356,7 +356,7 @@ def test_judge_seats_allow_only_signed_in_subscriptions_and_local(
         def __init__(self, name: str) -> None:
             self.id, self.tier = name, "brain"
 
-    import dodaios.ui.web.provider_spec as spec
+    import dodaios.providers.catalog as spec
 
     monkeypatch.setattr(spec, "PROVIDERS", [Spec("sub"), Spec("keyed"), Spec("local"), Spec("api")])
     assert judge.judge_seats() == ["sub", "local"]

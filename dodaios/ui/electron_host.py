@@ -1,0 +1,623 @@
+"""Python-side supervisor and control bridge for the Dodaios Electron desktop shell.
+
+Spawns ``dodaios/ui/electron_shell/main.js`` pointing at the live FastAPI
+backend, waits for the loopback control handshake on stdout, and implements the
+same window/surface contract as the legacy pywebview host so ``DesktopApp`` and
+``desktop_routes.py`` work identically with zero duplicate routing logic.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from dodaios.core.process_tree import ProcessTree, make_process_tree
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.platform.own_windows import register_window_process, unregister_window_process
+from dodaios.ui.electron_runtime import find_electron_executable, shell_source_dir
+
+log = logging.getLogger(__name__)
+
+_READY_TIMEOUT_S = 20.0
+_RPC_TIMEOUT_S = 5.0
+_SHUTDOWN_WAIT_S = 3.0
+
+
+def _pick_free_loopback_port() -> int:
+    """Reserve an ephemeral loopback TCP port for Electron's local CDP endpoint."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+@dataclass(frozen=True)
+class ElectronLaunchConfig:
+    """Immutable launch specification for one Electron desktop shell process."""
+
+    app_url: str
+    window_title: str
+    theme_background: str
+    session_token: str
+    broker_token: str
+    user_data_dir: Path | None = None
+    icon_path: Path | None = None
+    frameless: bool = True
+    allow_cdp: bool = True
+    allowed_drag_dirs: tuple[Path, ...] = ()
+    data_dir: Path | None = None
+
+
+class ElectronDesktopHost:
+    """Supervises one running Electron shell and proxies window + browser controls."""
+
+    def __init__(self, config: ElectronLaunchConfig) -> None:
+        self.config = config
+        self._control_token = secrets.token_urlsafe(24)
+        self._proc: subprocess.Popen[str] | None = None
+        self._tree: ProcessTree | None = None
+        self._control_url = ""
+        self._cdp_url = ""
+        self._lock = threading.RLock()
+        self._ready = threading.Event()
+        self._ready_error = ""
+        self._closed = False
+        self._stdout_thread: threading.Thread | None = None
+        self._stderr_thread: threading.Thread | None = None
+
+    @property
+    def is_running(self) -> bool:
+        proc = self._proc
+        return proc is not None and proc.poll() is None and not self._closed
+
+    @property
+    def control_url(self) -> str:
+        return self._control_url
+
+    @property
+    def cdp_url(self) -> str:
+        return self._cdp_url
+
+    def _build_env(self, cdp_port: int) -> dict[str, str]:
+        env = dict(os.environ)
+        # Never inherit ELECTRON_RUN_AS_NODE; the shell must launch as Electron.
+        env.pop("ELECTRON_RUN_AS_NODE", None)
+        env.update(
+            {
+                "DODAIOS_APP_URL": self.config.app_url,
+                "DODAIOS_WINDOW_TITLE": self.config.window_title,
+                "DODAIOS_THEME_BG": self.config.theme_background,
+                "DODAIOS_SESSION_TOKEN": self.config.session_token,
+                "DODAIOS_BROKER_TOKEN": self.config.broker_token,
+                "DODAIOS_SHELL_CONTROL_TOKEN": self._control_token,
+                "DODAIOS_FRAMELESS": "1" if self.config.frameless else "0",
+                "DODAIOS_ALLOW_CDP": "1" if self.config.allow_cdp else "0",
+                "DODAIOS_ELECTRON_CDP_PORT": str(cdp_port if self.config.allow_cdp else 0),
+            }
+        )
+        if self.config.user_data_dir is not None:
+            env["DODAIOS_ELECTRON_USER_DATA"] = str(self.config.user_data_dir)
+        if self.config.icon_path is not None and self.config.icon_path.is_file():
+            env["DODAIOS_ICON_PATH"] = str(self.config.icon_path)
+        if self.config.allowed_drag_dirs:
+            env["DODAIOS_ALLOWED_DRAG_DIRS"] = os.pathsep.join(
+                str(p) for p in self.config.allowed_drag_dirs
+            )
+        return env
+
+    def start(self, *, timeout_s: float = _READY_TIMEOUT_S) -> None:
+        """Spawn the Electron shell and wait for its authenticated control endpoint."""
+        exe = find_electron_executable(self.config.data_dir)
+        if exe is None:
+            raise RuntimeError(
+                "Electron desktop runtime is not installed. "
+                "Install it from the Browser panel or run `npm install` in "
+                "dodaios/ui/electron_shell."
+            )
+        shell_dir = shell_source_dir()
+        if not (shell_dir / "main.js").is_file():
+            raise RuntimeError(f"Electron shell entrypoint missing at {shell_dir / 'main.js'}")
+
+        cdp_port = _pick_free_loopback_port() if self.config.allow_cdp else 0
+        env = self._build_env(cdp_port)
+        tree = make_process_tree("electron-shell")
+        cmd = [str(exe), str(shell_dir)]
+        no_sandbox = (
+            env.get("DODAIOS_ELECTRON_NO_SANDBOX") or env.get("JARVIS_ELECTRON_NO_SANDBOX") or ""
+        ).strip() == "1"
+        if sys.platform == "linux" and no_sandbox:
+            env["DODAIOS_ELECTRON_NO_SANDBOX"] = "1"
+            cmd.insert(1, "--no-sandbox")
+
+        popen_extra: dict[str, Any] = {"start_new_session": True} if os.name != "nt" else {}
+        proc = subprocess.Popen(  # noqa: S603
+            cmd,
+            cwd=str(shell_dir),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+            **popen_extra,
+        )
+        tree.assign(proc.pid)
+        # The window belongs to this child, not to the backend process.
+        register_window_process(proc.pid)
+        self._proc = proc
+        self._tree = tree
+        self._stdout_thread = threading.Thread(
+            target=self._read_stdout, name="dodaios-electron-stdout", daemon=True
+        )
+        self._stderr_thread = threading.Thread(
+            target=self._read_stderr, name="dodaios-electron-stderr", daemon=True
+        )
+        self._stdout_thread.start()
+        self._stderr_thread.start()
+
+        deadline = time.monotonic() + timeout_s
+        while not self._ready.is_set():
+            if proc.poll() is not None:
+                err = self._ready_error or f"Electron shell exited early (code {proc.returncode})"
+                self.shutdown()
+                raise RuntimeError(err)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.shutdown()
+                raise RuntimeError("Timed out waiting for the Electron desktop shell to start")
+            self._ready.wait(timeout=min(0.1, remaining))
+
+        if self._ready_error or not self._control_url:
+            err = self._ready_error or "Electron shell reported no control URL"
+            self.shutdown()
+            raise RuntimeError(err)
+
+    def _read_stdout(self) -> None:
+        proc = self._proc
+        if proc is None or proc.stdout is None:
+            return
+        for raw_line in proc.stdout:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                payload = json.loads(line)
+            except ValueError:
+                log.debug("electron stdout: %s", line)
+                continue
+            if not isinstance(payload, dict):
+                continue
+            kind = payload.get("kind")
+            if kind == "ready":
+                self._control_url = str(payload.get("control_url") or "")
+                self._cdp_url = str(payload.get("cdp_url") or "")
+                self._ready.set()
+            elif kind == "error":
+                self._ready_error = str(payload.get("error") or "Electron shell error")
+                log.warning("Electron shell reported error: %s", self._ready_error)
+
+    def _read_stderr(self) -> None:
+        proc = self._proc
+        if proc is None or proc.stderr is None:
+            return
+        for raw_line in proc.stderr:
+            line = raw_line.strip()
+            if line:
+                log.debug("electron stderr: %s", line)
+
+    def wait(self) -> int:
+        """Block until the Electron desktop shell exits (matches ``webview.start()``)."""
+        proc = self._proc
+        if proc is None:
+            return 0
+        return int(proc.wait())
+
+    def _rpc(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        *,
+        timeout_s: float = _RPC_TIMEOUT_S,
+    ) -> dict[str, Any]:
+        if not self._control_url or not self.is_running:
+            return {"ok": False, "reason": "shell_not_running"}
+        if not self._control_url.startswith("http://127.0.0.1:"):
+            return {"ok": False, "reason": "invalid_control_url"}
+        url = f"{self._control_url}{path}"
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        req = Request(  # noqa: S310 — validated loopback http://127.0.0.1 control URL
+            url,
+            data=data,
+            method=method,
+            headers={
+                "X-Dodaios-Shell-Token": self._control_token,
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urlopen(req, timeout=timeout_s) as resp:  # noqa: S310 — loopback control server only
+                raw = resp.read().decode("utf-8", errors="replace")
+                parsed = json.loads(raw) if raw else {}
+                return parsed if isinstance(parsed, dict) else {"ok": True}
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
+            log.warning("Electron shell RPC %s %s failed: %s", method, path, exc)
+            return {"ok": False, "reason": type(exc).__name__}
+
+    # ---- DesktopApp shell contract -----------------------------------------
+
+    def focus_window(self) -> dict[str, Any]:
+        return self._rpc("POST", "/window/focus", {})
+
+    def window_chrome_snapshot(self) -> dict[str, Any]:
+        res = self._rpc("GET", "/window/chrome")
+        if not res.get("ok"):
+            return {"ok": False, "frameless": False, "controls": "none", "shell": "electron"}
+        return res
+
+    def window_command(self, action: str, view: str | None = None) -> dict[str, Any]:
+        return self._rpc("POST", "/window/command", {"action": action, "view": view})
+
+    def set_window_zoom(self, factor: float, view: str | None = None) -> dict[str, Any]:
+        return self._rpc("POST", "/window/zoom", {"factor": float(factor), "view": view})
+
+    def set_fullscreen(self, enabled: bool) -> dict[str, Any]:
+        return self._rpc("POST", "/window/fullscreen", {"enabled": bool(enabled)})
+
+    def open_detached_window(
+        self, view: str, *, title: str = "", url_path: str = ""
+    ) -> dict[str, Any]:
+        return self._rpc(
+            "POST",
+            "/window/detach",
+            {"view": view, "title": title, "url_path": url_path},
+        )
+
+    def detached_views_snapshot(self) -> list[str]:
+        res = self._rpc("GET", "/window/detached")
+        views = res.get("views")
+        return [str(v) for v in views] if isinstance(views, list) else []
+
+    def close_detached_window(self, view: str) -> dict[str, Any]:
+        return self._rpc("POST", "/window/reattach", {"view": view})
+
+    def reload_windows(self) -> dict[str, Any]:
+        return self._rpc("POST", "/window/reload", {})
+
+    # ---- Native WebContentsView browser surfaces ---------------------------
+
+    def ensure_browser_surface(
+        self,
+        surface_id: str,
+        *,
+        partition: str = "",
+        url: str = "",
+    ) -> dict[str, Any]:
+        return self._rpc(
+            "POST",
+            "/browser/ensure-surface",
+            {"surface_id": surface_id, "partition": partition, "url": url},
+        )
+
+    def list_browser_surfaces(self) -> list[dict[str, Any]]:
+        res = self._rpc("GET", "/browser/surfaces")
+        surfaces = res.get("surfaces")
+        return surfaces if isinstance(surfaces, list) else []
+
+    def browser_cdp_target(self, surface_id: str) -> dict[str, Any]:
+        return self._rpc("POST", "/browser/cdp-target", {"surface_id": surface_id})
+
+    def shutdown(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        if self._control_url and self._proc is not None and self._proc.poll() is None:
+            self._rpc("POST", "/shell/shutdown", {}, timeout_s=1.5)
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.wait(timeout=_SHUTDOWN_WAIT_S)
+            except subprocess.TimeoutExpired:
+                log.info("Electron shell did not exit gracefully; terminating process tree")
+                if self._tree is not None:
+                    self._tree.close()
+                else:
+                    proc.terminate()
+        if self._tree is not None:
+            try:
+                self._tree.close()
+            except OSError as exc:
+                log.debug("ProcessTree close failed after Electron exit: %s", exc)
+            self._tree = None
+        if proc is not None:
+            unregister_window_process(proc.pid)
+
+
+def active_electron_host(desktop_app: Any) -> ElectronDesktopHost | None:
+    """Return the running Electron host attached to ``desktop_app``, or ``None``."""
+    host = getattr(desktop_app, "_electron_host", None)
+    if isinstance(host, ElectronDesktopHost) and host.is_running:
+        return host
+    if host is not None and getattr(host, "is_running", False):
+        return host
+    return None
+
+
+def electron_cdp_url(desktop_app: Any) -> str:
+    """Return the active Electron shell's loopback CDP URL, or an empty string."""
+    host = active_electron_host(desktop_app)
+    return str(host.cdp_url) if host is not None else ""
+
+
+def ensure_electron_browser_surface(
+    desktop_app: Any,
+    surface_id: str,
+    *,
+    partition: str = "",
+    url: str = "",
+) -> dict[str, Any]:
+    """Ensure a native Chromium WebContentsView surface in the active Electron shell."""
+    host = active_electron_host(desktop_app)
+    if host is None:
+        return {"ok": False, "reason": "electron_not_running"}
+    return host.ensure_browser_surface(surface_id, partition=partition, url=url)
+
+
+def make_electron_surface_cdp_resolver(desktop_app: Any) -> Any:
+    """Build an async callback compatible with ``LiveSessions.surface_cdp_resolver``.
+
+    Resolves ``(cdp_url, cdp_target_id)`` for a named Electron ``WebContentsView``
+    surface on demand while keeping ``dodaios.society`` free of ``dodaios.ui`` imports.
+    """
+    import asyncio  # noqa: PLC0415
+
+    async def _resolve(surface_id: str) -> tuple[str, str] | None:
+        host = active_electron_host(desktop_app)
+        if host is None or not host.cdp_url:
+            return None
+        info = await asyncio.to_thread(host.browser_cdp_target, surface_id)
+        if not info.get("ok"):
+            return None
+        cdp_url = str(info.get("cdpUrl") or host.cdp_url)
+        target_id = str(info.get("cdpTargetId") or "")
+        if not cdp_url or not target_id:
+            return None
+        return (cdp_url, target_id)
+
+    return _resolve
+
+
+def dispatch_window_fullscreen(desktop_app: Any, enabled: bool) -> dict[str, Any]:
+    """Route fullscreen toggles to Electron when active, else pywebview."""
+    host = active_electron_host(desktop_app)
+    if host is not None:
+        return host.set_fullscreen(enabled)
+    from dodaios.ui.window_fullscreen import set_window_fullscreen  # noqa: PLC0415
+
+    return set_window_fullscreen(getattr(desktop_app, "_window", None), enabled)
+
+
+def dispatch_window_chrome(desktop_app: Any) -> dict[str, Any]:
+    """Return title-bar chrome metadata from Electron when active, else pywebview."""
+    host = active_electron_host(desktop_app)
+    if host is not None:
+        return host.window_chrome_snapshot()
+    from dodaios.ui.window_command import window_chrome  # noqa: PLC0415
+
+    info = window_chrome()
+    window = getattr(desktop_app, "_window", None)
+    frameless = bool(getattr(window, "frameless", False)) if window is not None else False
+    info["frameless"] = frameless
+    if not frameless:
+        info["controls"] = "none"
+    return info
+
+
+def dispatch_window_command(
+    desktop_app: Any, action: str, view: str | None
+) -> dict[str, Any]:
+    """Route minimize/maximize/close to Electron when active, else pywebview."""
+    host = active_electron_host(desktop_app)
+    if host is not None:
+        return host.window_command(action, view)
+    from dodaios.ui.desktop_app import section_window  # noqa: PLC0415
+    from dodaios.ui.window_command import run_window_command  # noqa: PLC0415
+
+    detached = getattr(desktop_app, "_detached_windows", {})
+    window = detached.get(section_window(view)) if view else getattr(desktop_app, "_window", None)
+    maximized: bool | None = None
+    if sys.platform == "win32" and window is not None:
+        try:
+            from dodaios.ui.window_frame import native_hwnd, window_is_maximized  # noqa: PLC0415
+
+            hwnd = native_hwnd(window)
+            if hwnd:
+                maximized = window_is_maximized(hwnd)
+        except Exception:  # noqa: BLE001 # broad-except: Win32 maximized probe is best-effort
+            log.exception("Could not read whether the window is maximized")
+    return run_window_command(window, action, maximized=maximized)
+
+
+def dispatch_window_zoom(
+    desktop_app: Any, factor: float, view: str | None
+) -> dict[str, Any]:
+    """Route zoom changes to Electron when active, else pywebview."""
+    host = active_electron_host(desktop_app)
+    if host is not None:
+        return host.set_window_zoom(factor, view)
+    from dodaios.ui.desktop_app import section_window  # noqa: PLC0415
+    from dodaios.ui.window_zoom import set_window_zoom  # noqa: PLC0415
+
+    detached = getattr(desktop_app, "_detached_windows", {})
+    window = detached.get(section_window(view)) if view else getattr(desktop_app, "_window", None)
+    return set_window_zoom(window, factor)
+
+
+def dispatch_close_detached_window(desktop_app: Any, view: str) -> dict[str, Any]:
+    """Close a detached tool window via Electron when active, else pywebview."""
+    from dodaios.ui.desktop_app import section_window  # noqa: PLC0415
+
+    view = section_window(view)
+    host = active_electron_host(desktop_app)
+    if host is not None:
+        return host.close_detached_window(view)
+    detached = getattr(desktop_app, "_detached_windows", {})
+    window = detached.get(view)
+    if window is None:
+        return {"ok": False, "reason": "not_detached"}
+    if view == "appshot-editor":
+        try:
+            window.hide()
+            return {"ok": True, "view": view, "hidden": True}
+        except Exception as exc:  # noqa: BLE001 # broad-except: a window that will not hide falls through to destroy
+            log.debug("Appshot editor window would not hide; closing it: %s", exc)
+    try:
+        window.destroy()
+    except Exception as exc:  # noqa: BLE001 # broad-except: reported via return payload
+        return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
+    return {"ok": True, "view": view}
+
+
+def dispatch_destroy_all_windows(desktop_app: Any) -> None:
+    """Destroy all active windows (Electron host, detached windows, main, background keeper)."""
+    shutdown_electron_host(desktop_app)
+    detached = getattr(desktop_app, "_detached_windows", {})
+    for view in list(detached):
+        window = detached.pop(view, None)
+        if window is None:
+            continue
+        try:
+            window.destroy()
+        except Exception as exc:  # noqa: BLE001 # broad-except: teardown best-effort
+            log.debug("Detached window %s destroy failed during teardown: %s", view, exc)
+    window = getattr(desktop_app, "_window", None)
+    if window is not None:
+        try:
+            window.destroy()
+        except Exception as exc:  # noqa: BLE001 # broad-except: teardown best-effort
+            log.debug("Main window destroy failed during teardown: %s", exc)
+    desktop_app._destroy_background_keeper()
+
+
+def shutdown_electron_host(desktop_app: Any) -> None:
+    """Shut down any active Electron desktop host attached to ``desktop_app``."""
+    host = getattr(desktop_app, "_electron_host", None)
+    if host is not None:
+        desktop_app._electron_host = None
+        host.shutdown()
+
+
+def try_run_electron_shell(desktop_app: Any) -> int | None:
+    """Launch the Electron desktop shell when selected/available; return None to fall back.
+
+    Returns an integer exit code when Electron took ownership of the window
+    lifecycle, or ``None`` when ``pywebview`` should be used instead.
+    """
+    from dodaios.core.config import DATA_DIR  # noqa: PLC0415
+    from dodaios.ui.electron_runtime import (  # noqa: PLC0415
+        SHELL_ENV_VAR,
+        maybe_auto_provision_electron,
+        resolve_desktop_shell,
+    )
+    from dodaios.ui.web.surface_security import browser_login_required  # noqa: PLC0415
+
+    if resolve_desktop_shell(DATA_DIR) != "electron":
+        maybe_auto_provision_electron(DATA_DIR)
+        return None
+
+    if not desktop_app._wait_for_backend():
+        detail = desktop_app._format_backend_boot_failure()
+        sys.stderr.write(detail + "\n")
+        return desktop_app.shutdown() or 2
+
+    drag_dirs: list[Path] = []
+    try:
+        from dodaios.appshot.dragfile import drag_folder  # noqa: PLC0415
+        from dodaios.platform.user_dirs import downloads_dir  # noqa: PLC0415
+
+        drag_dirs = [downloads_dir(), drag_folder()]
+    except (ImportError, OSError) as exc:
+        log.debug("Native drag folders unavailable for Electron shell: %s", exc)
+
+    icon_path: Path | None = None
+    try:
+        from dodaios.ui.icon_utils import project_icon_path  # noqa: PLC0415
+
+        candidate = project_icon_path()
+        if candidate is not None:
+            icon_path = Path(candidate)
+    except (ImportError, OSError) as exc:
+        log.debug("Window icon path unavailable for Electron shell: %s", exc)
+
+    user_data_dir: Path | None = (Path(DATA_DIR) / "desktop" / "electron-profile").resolve()
+    try:
+        assert user_data_dir is not None
+        user_data_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        log.warning("Could not prepare Electron profile dir %s: %s", user_data_dir, exc)
+        user_data_dir = None
+
+    from dodaios.ui.desktop_app import WINDOW_TITLE  # noqa: PLC0415
+
+    config = ElectronLaunchConfig(
+        app_url=desktop_app._url(),
+        window_title=WINDOW_TITLE,
+        theme_background=desktop_app._window_background(),
+        session_token=desktop_app.session_token,
+        broker_token=desktop_app.realtime_transport_broker_token,
+        user_data_dir=user_data_dir,
+        icon_path=icon_path,
+        frameless=True,
+        allow_cdp=not browser_login_required(),
+        allowed_drag_dirs=tuple(drag_dirs),
+        data_dir=Path(DATA_DIR),
+    )
+    host = ElectronDesktopHost(config)
+    forced = (
+        os.environ.get(SHELL_ENV_VAR) or os.environ.get("JARVIS_DESKTOP_SHELL") or ""
+    ).strip().lower() == "electron"
+    try:
+        host.start()
+    except RuntimeError as exc:
+        if forced:
+            raise
+        log.warning("Electron desktop shell unavailable (%s); falling back to pywebview", exc)
+        return None
+
+    desktop_app._electron_host = host
+    desktop_app._window_visible = True
+    desktop_app._webview_persistent_profile = user_data_dir is not None
+    desktop_app._start_tray_and_bridge()
+    desktop_app._start_desktop_integration_repair()
+    exit_code = 0
+    try:
+        exit_code = host.wait()
+    finally:
+        desktop_app._window_visible = False
+        desktop_app._electron_host = None
+        host.shutdown()
+
+    if exit_code == 0 and not getattr(desktop_app, "_user_requested_quit", False):
+        desktop_app._user_requested_quit = True
+    if desktop_app._user_requested_quit:
+        desktop_app._arm_force_exit(after_s=20.0)
+        desktop_app._hand_off_to_background_service()
+    code = desktop_app.shutdown()
+    if desktop_app._user_requested_quit:
+        desktop_app._exit_after_backend_shutdown(code)
+    return int(code)
+

@@ -18,6 +18,7 @@ from dodaios.agent_chat.permissions import (
     normalize_permission,
     permission_modes,
 )
+from dodaios.agent_chat.thread_state import ThreadStates
 from dodaios.agentic_ide import thread_finder
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
@@ -26,6 +27,9 @@ from dodaios.ui.web.agent_chat_routes.models import (
 )
 
 router = APIRouter()
+
+#: The state of each coding thread, kept between two reads of the list.
+_STATES = ThreadStates()
 
 
 # ------------------------------------------------------------------ sessions
@@ -49,6 +53,8 @@ def list_sessions(
             d["pending_approvals"] = svc.pending_approvals(s.session_id)
             # An open question card: the sidebar marks the thread as waiting for the person.
             d["pending_questions"] = svc.pending_questions(s.session_id)
+            # What the agent waits for, what it needs the person for, how it ended.
+            d.update(_STATES.read(svc.store, s, running=d["running"]).to_dict())
             d["cli_title"] = _r._cli_title(svc, s)
             # What the person gives Dodaios to name this thread (``thread_finder``).
             d["code"] = thread_finder.thread_code(s.session_id)
@@ -204,18 +210,9 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
         row = provider_row(body.provider)
         if account is None or row is None or account.platform != row.agent:
             raise HTTPException(400, "This subscription account does not belong to the provider")
-    ladder = ladder_key(body.surface, _r.resolve_runner(body.provider, surface=body.surface))
-    if body.permission_mode and not is_permission_mode(ladder, body.permission_mode):
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "permission_mode must be one of "
-                + ", ".join(m.id for m in permission_modes(ladder))
-            ),
-        )
     if body.surface == "jarvis":
-        # Dodaios keeps ONE endless conversation: "new chat" returns it with
-        # the picked model on its seat instead of opening a second chat.
+        # Reopening the lead changes its seat only. A cached composer draft
+        # can carry an old mode, but the lead keeps its stored permissions.
         from dodaios.agent_chat.lead import adopt_seat
 
         try:
@@ -240,13 +237,27 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
             d["running"] = svc.is_running(lead.session_id)
             d["lead"] = True
             return d
+    ladder = ladder_key(body.surface, _r.resolve_runner(body.provider, surface=body.surface))
+    if body.permission_mode and not is_permission_mode(ladder, body.permission_mode):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "permission_mode must be one of "
+                + ", ".join(m.id for m in permission_modes(ladder))
+            ),
+        )
     cwd = _r._folder_for(body.surface, body.cwd)
-    computer_id = _r._validate_computer(body.computer_id, body.surface)
+    resolved_runner = _r.resolve_runner(
+        body.provider, surface=body.surface, account_id=body.account_id
+    )
+    computer_id = _r._validate_computer(body.computer_id, body.surface, runner=resolved_runner)
     try:
+        from dodaios.agent_chat.runner_cli.cloud import validate_cloud_repo
         from dodaios.agent_chat.thread_sessions import clean_vendor_session
 
+        cloud_repo = validate_cloud_repo(body.cloud_repo)
         vendor = clean_vendor_session(
-            _r.resolve_runner(body.provider, surface=body.surface, account_id=body.account_id),
+            resolved_runner,
             body.vendor_session,
         )
     except ValueError as exc:
@@ -264,6 +275,8 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
             title=body.title,
             surface=body.surface,
             account_id=body.account_id,
+            cloud_repo=cloud_repo,
+            cloud_branch=(body.cloud_branch or "").strip(),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

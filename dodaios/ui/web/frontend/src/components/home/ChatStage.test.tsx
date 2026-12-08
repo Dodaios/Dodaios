@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ChatStage } from "@/components/home/ChatStage";
 
@@ -167,6 +167,12 @@ function runningTurn() {
 }
 
 describe("ChatStage (agent chat)", () => {
+  // ChatStage loads the call window lazily. Its first import can take longer than
+  // `findBy` waits on a busy machine, so it is done before the tests (#1628).
+  beforeAll(async () => {
+    await import("@/components/home/CallWindow");
+  }, 60_000);
+
   let scrollTo: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -191,6 +197,39 @@ describe("ChatStage (agent chat)", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["openai-live", "gpt-live-1", "idle"],
+    ["gemini-live", "gemini-live-2.5-flash-native-audio", "error"],
+  ] as const)("shows the connected %s model until the call ends", (provider, model, end) => {
+    const { setVoice } = useEventStore.getState();
+    setVoice("connecting");
+    render(<ChatStage />);
+    const brain = within(screen.getByTestId("composer-brain"));
+    const chatLabel = brain.getByTestId("composer-model").textContent;
+    act(() => setVoice("listening", { provider, model }));
+    expect(brain.getByRole("status").textContent).toBe(model);
+    act(() => setVoice("speaking"));
+    expect(brain.getByRole("status").textContent).toBe(model);
+    act(() => setVoice(end));
+    expect(brain.getByTestId("composer-model").textContent).toBe(chatLabel);
+    act(() => setVoice("idle"));
+  });
+
+  it("reads a desktop call's model from its runtime snapshot", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({
+        session_active: true, active_provider: "openai-realtime", active_model: "gpt-realtime",
+        active_session_provider: "gemini-live", active_session_model: "gemini-live-active",
+      }),
+    }));
+    useEventStore.getState().setVoice("listening");
+    render(<ChatStage />);
+    const brain = within(screen.getByTestId("composer-brain"));
+    expect(await brain.findByText("gemini-live-active")).toBeTruthy();
+    act(() => useEventStore.getState().setVoice("idle"));
+    expect(brain.getByTestId("composer-model")).toBeTruthy();
   });
 
   it("opens on a short greeting over the quiet composer when there is nothing yet", () => {
@@ -266,43 +305,59 @@ describe("ChatStage (agent chat)", () => {
     expect(screen.getByRole("textbox")).toBeTruthy();
   });
 
-  it("sits on one line at rest, turns tall at a line break and returns once empty", () => {
+  it("renders as a steady two-row card with model on the left and labelled permissions on the right", () => {
     render(<ChatStage />);
     const composer = screen.getByTestId("agent-composer");
-    expect(composer.getAttribute("data-shape")).toBe("line");
+    expect(composer.getAttribute("data-shape")).toBe("card");
     const box = screen.getByRole("textbox");
+    expect(box.getAttribute("data-placeholder")).toBe("Ask anything, @ to mention, / for actions");
+
+    const row = within(composer).getByTestId("composer-row");
+    const add = within(row).getByTestId("composer-add");
+    const model = within(row).getByTestId("composer-model");
+    const effort = within(row).getByTestId("composer-effort");
+    const permission = within(row).getByTestId("composer-permission");
+    const dictation = within(row).getByTestId("dictation-button");
+    const voice = within(row).getByTestId("composer-voice-mode");
+
+    // Left-to-right toolbar order: +, model + effort on the left; labelled permission, mic, voice on the right.
+    expect(add.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(model.compareDocumentPosition(effort) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(effort.compareDocumentPosition(permission) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(permission.compareDocumentPosition(dictation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dictation.compareDocumentPosition(voice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // The permission trigger shows its stance label rather than being icon-only.
+    const permLabel = within(permission).getByText("Auto-accept edits");
+    expect(permLabel.className).not.toContain("sr-only");
+
+    // Typing single-line, multiline or clearing never jumps the card's shape.
     box.textContent = "first line";
     fireEvent.input(box);
-    expect(composer.getAttribute("data-shape")).toBe("line");
+    expect(composer.getAttribute("data-shape")).toBe("card");
     box.textContent = "first line\nsecond line";
     fireEvent.input(box);
-    expect(composer.getAttribute("data-shape")).toBe("tall");
-    // A shorter text keeps it tall: the controls do not jump while typing.
-    box.textContent = "first";
-    fireEvent.input(box);
-    expect(composer.getAttribute("data-shape")).toBe("tall");
+    expect(composer.getAttribute("data-shape")).toBe("card");
     box.textContent = "";
     fireEvent.input(box);
-    expect(composer.getAttribute("data-shape")).toBe("line");
+    expect(composer.getAttribute("data-shape")).toBe("card");
   });
 
-  it("turns the round action into Hang up while a call runs", () => {
+  it("keeps the composer free of duplicate call controls while a call runs, and still sends typed notes", () => {
     useEventStore.setState({ voiceState: "listening" });
     try {
       render(<ChatStage />);
       expect(screen.queryByTestId("composer-voice-mode")).toBeNull();
-      expect(screen.getByTestId("composer-hang-up").textContent).toContain("Hang up");
-      // No Send while there are no words.
+      expect(screen.queryByTestId("composer-hang-up")).toBeNull();
+      expect(screen.queryByTestId("composer-call-mute")).toBeNull();
+      // No Send while there are no words, and dictation yields the mic to the call.
       expect(screen.queryByTestId("composer-send")).toBeNull();
-      // The microphone button is the call's mute switch, not dictation.
       expect(screen.queryByTestId("dictation-button")).toBeNull();
-      expect(screen.getByTestId("composer-call-mute").getAttribute("aria-pressed")).toBe("false");
       // Typed words during a call still go out as a message.
       const box = screen.getByRole("textbox");
       box.textContent = "a note";
       fireEvent.input(box);
       expect(screen.getByTestId("composer-send")).toBeTruthy();
-      expect(screen.queryByTestId("composer-hang-up")).toBeNull();
     } finally {
       useEventStore.setState({ voiceState: "idle" });
     }
@@ -663,6 +718,19 @@ describe("ChatStage (agent chat)", () => {
     await waitFor(() => expect(setPlan).toHaveBeenCalledWith(false));
   });
 
+  it("leaves Plan only once the seat's ladder has arrived", async () => {
+    // #2103: leaving Plan before the catalog sent a mode the Jarvis ladder
+    // refuses, and that refusal then failed every message.
+    const setPlan = vi.fn(async () => {});
+    const bare = { ...CATALOG, providers: CATALOG.providers.map((p) => ({ ...p, permission_modes: [] })) };
+    useAgentChatStore.setState((s) => ({ setPlan, catalog: bare, draft: { ...s.draft, permissionMode: "plan" } }) as never);
+    render(<ChatStage />);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(setPlan).not.toHaveBeenCalled();
+    act(() => useAgentChatStore.setState({ catalog: CATALOG }));
+    await waitFor(() => expect(setPlan).toHaveBeenCalledWith(false));
+  });
+
   it("accepts a prompt through the current rich text composer", () => {
     render(<ChatStage />);
     const box = screen.getByRole("textbox");
@@ -984,12 +1052,14 @@ describe("ChatStage (agent chat)", () => {
     const call = await screen.findByTestId("call-window");
     // It stands on the composer: same wrapper, before it.
     expect(call.parentElement?.querySelector("[data-testid='agent-composer'], textarea, [contenteditable]")).toBeTruthy();
-    // Running, however it was started.
+    // Running, however it was started: the docked call card carries all call controls.
     act(() => { useHomeStore.setState({ callPending: false }); useEventStore.setState({ voiceState: "listening" }); });
-    expect(screen.getByTestId("call-window").getAttribute("data-state")).toBe("listening");
-    // One set of call controls: the composer's, none in the window.
-    expect(within(screen.getByTestId("call-window")).queryByTestId("call-hang-up")).toBeNull();
-    expect(screen.getByTestId("composer-hang-up")).toBeTruthy();
+    const liveCall = screen.getByTestId("call-window");
+    expect(liveCall.getAttribute("data-state")).toBe("listening");
+    expect(within(liveCall).getByTestId("call-hang-up")).toBeTruthy();
+    expect(within(liveCall).getByTestId("call-mute")).toBeTruthy();
+    expect(within(liveCall).getByTestId("call-speaker")).toBeTruthy();
+    expect(screen.queryByTestId("composer-hang-up")).toBeNull();
     // Ended on a problem: the window stays with the reason.
     act(() => { useEventStore.setState({ voiceState: "idle" }); useHomeStore.setState({ callProblem: { message: "refused", at: Date.now() } }); });
     expect(screen.getByTestId("call-window").getAttribute("data-state")).toBe("failed");
@@ -1077,7 +1147,9 @@ describe("ChatStage (agent chat)", () => {
     act(() => useAgentChatStore.setState({
       timeline: reduceEvents(running, [ev("turn_finished", { turn_id: "t8", status: "done" })]),
     }));
-    expect(screen.getByRole("textbox").getAttribute("data-placeholder")).toBe("Ask anything…");
+    expect(screen.getByRole("textbox").getAttribute("data-placeholder")).toBe(
+      "Ask anything, @ to mention, / for actions",
+    );
     write("stop");
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send.mock.calls[1][0]).toBe("stop");
@@ -1094,6 +1166,7 @@ describe("ChatStage (agent chat)", () => {
     render(<AgentChatStoreProvider store={useAgentSessionStore}><ChatStage /></AgentChatStoreProvider>);
     fireEvent.click(screen.getByTestId("composer-stop"));
     expect(cancel).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("agent-composer").getAttribute("data-shape")).toBeNull();
     expect(screen.getByRole("textbox").getAttribute("data-placeholder")).toBe("Ask anything…");
   });
 

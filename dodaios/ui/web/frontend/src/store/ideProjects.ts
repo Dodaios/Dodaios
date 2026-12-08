@@ -12,10 +12,18 @@ type IdeAction =
 
 interface IdeProjectsStore {
   projects: IdeProject[];
+  /** The list has been read at least once: before that an empty list means "not known yet", not "none". */
+  loaded: boolean;
   activeWorkspaceId: string | null;
   pendingWorkspaceId: string | null;
   refreshRequest: { nonce: number } | null;
   action: IdeAction | null;
+  /**
+   * The coding view is on screen and reads the project list itself. While it
+   * is not, the sidebar reads the list on its own (`useIdeProjectsFeed`).
+   */
+  viewLive: boolean;
+  setViewLive: (live: boolean) => void;
   publish: (projects: IdeProject[], activeWorkspaceId: string | null) => void;
   setPendingWorkspaceId: (workspaceId: string | null) => void;
   requestRefresh: () => void;
@@ -29,11 +37,14 @@ interface IdeProjectsStore {
 
 export const useIdeProjectsStore = create<IdeProjectsStore>((set) => ({
   projects: [],
+  loaded: false,
   activeWorkspaceId: null,
   pendingWorkspaceId: null,
   refreshRequest: null,
   action: null,
-  publish: (projects, activeWorkspaceId) => set({ projects, activeWorkspaceId }),
+  viewLive: false,
+  setViewLive: (viewLive) => set((state) => (state.viewLive === viewLive ? state : { viewLive })),
+  publish: (projects, activeWorkspaceId) => set({ projects, activeWorkspaceId, loaded: true }),
   setPendingWorkspaceId: (pendingWorkspaceId) => set({ pendingWorkspaceId }),
   requestRefresh: () => set((state) => ({ refreshRequest: { nonce: (state.refreshRequest?.nonce ?? 0) + 1 } })),
   connectProject: () => set((state) => ({ action: { kind: "connect-project", nonce: (state.action?.nonce ?? 0) + 1 } })),

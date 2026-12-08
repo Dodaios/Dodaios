@@ -283,7 +283,7 @@ List the app's designs (colours plus an optional animated background): the built
 
 ## `design-save` — Make or change a design
 
-Make a new design for the whole app from what the person describes, or change one of theirs by id (send only what changes); it is switched on at once (apply=false only saves it). Keep text readable: contrast of at least 7:1. Give both a `dark` and a `light` palette, each with background, foreground and accent as #rrggbb; optional overrides: sidebar, card, popover, surface, border, muted, primary, user_bubble, bubble_out, bubble_in, success, warning, destructive. `background` is animated: style glow, waves, stars, gradient or none; colors 1 to 5 #rrggbb; speed slow, medium or fast; strength 0 to 1. The person can switch designs in Settings > Designs.
+Make a new design for the whole app from what the person describes, or change one of theirs by id (send only what changes); it is switched on at once (apply=false only saves it). Keep text readable: contrast of at least 7:1. Give both a `dark` and a `light` palette, each with background, foreground and accent as #rrggbb; optional overrides: sidebar, card, popover, surface, border, muted, primary, user_bubble, bubble_out, bubble_in, success, warning, destructive. `background` is animated: style glow, waves, stars, snow, gradient or none; colors 1 to 5 #rrggbb; speed slow, medium or fast; strength 0 to 1. The person can switch designs in Settings > Designs.
 
 - **Endpoint:** `POST /api/designs`
 - **Arguments:** `id` (string; optional); `name` (string; optional); `description` (string; optional); `dark` (object; optional); `light` (object; optional); `background` (object; optional); `apply` (boolean; optional)
@@ -586,7 +586,7 @@ Give ONE task to coding terminals — existing ones, brand-new ones, or both —
 Open bare coding terminal panes in the open workspace, without work: only when the user asks for terminals ('open two more Codex terminals'). A new agent meant to do something is workspace-orchestrate create instead. Pass count, and agent only when the user named one; omitted, the panes run what the last pane runs. Call-signs (T1, T2, ...) are assigned by the workspace: address the panes by the reply's names. If 'capped' is true the workspace maximum cut the request short: say how many opened.
 
 - **Endpoint:** `POST /api/agentic-ide/terminals/batch`
-- **Arguments:** `count` (integer; required); `agent` (one of: antigravity, claude, codex, cursor, deepseek-harness, glm, grok-build, kimi, opencode; optional)
+- **Arguments:** `count` (integer; required); `agent` (one of: antigravity, claude, codex, cursor, deepseek-harness, devin, glm, grok-build, kimi, opencode; optional)
 - **Requires confirmation:** no
 - **Desktop UI section:** `agentic-ide`
 - **Voice example (EN):** "spawn five new claude code terminals"
@@ -616,7 +616,7 @@ Rearrange the grid: put one open terminal at another's place; nothing starts or 
 Stop and remove every terminal of one coding CLI in the front workspace. Use only when the user explicitly asks to close all Claude Code or all Codex terminals; this is destructive and requires confirmation.
 
 - **Endpoint:** `DELETE /api/agentic-ide/terminals/agent/{agent}`
-- **Arguments:** `agent` (one of: antigravity, claude, codex, cursor, deepseek-harness, glm, grok-build, kimi, opencode; required)
+- **Arguments:** `agent` (one of: antigravity, claude, codex, cursor, deepseek-harness, devin, glm, grok-build, kimi, opencode; required)
 - **Requires confirmation:** yes
 - **Desktop UI section:** `agentic-ide`
 - **Voice example (EN):** "close all codex terminals"

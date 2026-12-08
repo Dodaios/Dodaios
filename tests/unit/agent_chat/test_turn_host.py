@@ -392,7 +392,9 @@ async def test_a_restarted_app_asks_again_on_the_card_already_on_screen(
     svc = AgentChatService(AgentChatStore(db))
     await svc.wait_reattached()
     for _ in range(200):
-        if svc.pending_approvals(sid):
+        # The pending approval is registered before the off-loop event write.
+        asked = [e["payload"] for e in store.list_events(sid) if e["kind"] == "approval_required"]
+        if asked[-1]["approval_id"] == "second":
             break
         await asyncio.sleep(0.02)
     assert svc.pending_approvals(sid) == ["second"]
@@ -523,8 +525,8 @@ def test_a_frozen_build_starts_the_turn_host_from_its_own_executable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from dodaios.core import frozen
+    from dodaios.desktop_shell import relauncher
     from dodaios.terminal import pty_host_client
-    from dodaios.ui import relauncher
 
     started: list[list[str]] = []
     monkeypatch.setattr(frozen, "is_frozen", lambda: True)
@@ -922,6 +924,37 @@ async def test_reattaching_twice_hands_over_the_old_reader_without_killing_the_c
         ]
         assert await asyncio.wait_for(second.wait(), 3) == 3
         second.release()
+    finally:
+        client.detach()
+        await _stop(host, task)
+
+
+async def test_restart_waits_for_a_busy_host_to_replay_the_turn(tmp_path, monkeypatch):
+    host, task, port = await _start_host(tmp_path)
+    client = await _client(port)
+    try:
+        spawned = await client.spawn(
+            [sys.executable, "-c", _CHILD], cwd=str(tmp_path), env=None,
+            stdin="hi\n", keep_stdin=True, meta={"turn_id": "slow", "keep_stdin": True},
+        )
+        assert await spawned.stdout.readline() == b"got hi\n"
+        client.detach()
+        client = await _client(port)
+        attach = host._attach
+
+        async def after_backlog(peer, rid, turn):
+            await asyncio.sleep(0.1)
+            await attach(peer, rid, turn)
+
+        monkeypatch.setattr(host, "_attach", after_backlog)
+        monkeypatch.setattr(turn_host_client, "REQUEST_TIMEOUT_S", 0.01)
+        resumed = await asyncio.wait_for(client.attach(spawned.host_id), 3)
+        assert resumed is not None and resumed.pid == spawned.pid
+        assert await resumed.stdout.readline() == b"got hi\n"
+        assert resumed.stdin is not None
+        resumed.stdin.write(b"go\n")
+        assert await asyncio.wait_for(resumed.wait(), 3) == 3
+        resumed.release()
     finally:
         client.detach()
         await _stop(host, task)
@@ -1535,3 +1568,280 @@ async def test_a_restarted_app_closes_the_question_cards_only_the_old_process_wa
     assert [a["answer"] for a in final["answers"]] == ["Yes", "Hold"]
     assert events[-1]["kind"] == "turn_finished"
     assert events[-1]["payload"]["status"] == "done"
+
+
+async def test_a_transient_socket_drop_reconnects_and_keeps_the_turn_alive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host, task, _port = await _start_host(tmp_path)
+    state_path = tmp_path / "state.json"
+    monkeypatch.setattr(turn_host_client, "_state_path", lambda: state_path)
+    monkeypatch.setattr(turn_host_client, "_host_alive", lambda _state: True)
+    monkeypatch.setattr(turn_host_client, "host_available", lambda: True)
+    monkeypatch.setattr(turn_host_client, "_client", None)
+    try:
+        client = await turn_host_client.get_client(start=False)
+        assert client is not None
+        cli = await client.spawn(
+            [sys.executable, "-c", _CHILD],
+            cwd=str(tmp_path),
+            env=None,
+            stdin="hi\n",
+            keep_stdin=True,
+            meta={"turn_id": "t-drop", "session_id": "s-drop", "keep_stdin": True},
+        )
+        assert await cli.stdout.readline() == b"got hi\n"
+        assert await cli.stdout.readline() == b"two\n"
+
+        # Abruptly drop the TCP socket from the host side while the host stays alive.
+        assert host._client is not None
+        host._client.close()
+        for _ in range(200):
+            if (
+                turn_host_client._client is not None
+                and turn_host_client._client is not client
+                and turn_host_client._client.connected
+                and cli.host_id in turn_host_client._client._procs
+            ):
+                break
+            await asyncio.sleep(0.02)
+        assert not cli.host_lost
+        assert cli.returncode is None
+        assert cli.stdin is not None
+        cli.stdin.write(b"go\n")
+        await cli.stdin.drain()
+        assert await cli.stdout.readline() == b"three\n"
+        assert await cli.stdout.readline() == b""
+        assert await asyncio.wait_for(cli.wait(), timeout=10) == 3
+        cli.release()
+        turn_host_client.detach_all()
+    finally:
+        turn_host_client.detach_all()
+        await _stop(host, task)
+
+
+async def test_spawn_kills_an_unattached_orphan_for_the_same_session_before_starting(
+    tmp_path: Path,
+) -> None:
+    host, task, port = await _start_host(tmp_path)
+    sleeper = "import time; print('ready', flush=True); time.sleep(60)"
+    try:
+        first = await _client(port)
+        orphan = await first.spawn(
+            [sys.executable, "-c", sleeper],
+            cwd=str(tmp_path),
+            env=None,
+            stdin=None,
+            keep_stdin=False,
+            meta={"turn_id": "t-old", "session_id": "s-same"},
+        )
+        other = await first.spawn(
+            [sys.executable, "-c", sleeper],
+            cwd=str(tmp_path),
+            env=None,
+            stdin=None,
+            keep_stdin=False,
+            meta={"turn_id": "t-other", "session_id": "s-other"},
+        )
+        assert await orphan.stdout.readline() == b"ready\n"
+        assert await other.stdout.readline() == b"ready\n"
+        first.detach()
+        await asyncio.sleep(0.1)
+
+        second = await _client(port)
+        assert host._turns[orphan.host_id].alive
+        assert host._turns[other.host_id].alive
+
+        fresh = await second.spawn(
+            [sys.executable, "-c", "print('fresh', flush=True)"],
+            cwd=str(tmp_path),
+            env=None,
+            stdin=None,
+            keep_stdin=False,
+            meta={"turn_id": "t-new", "session_id": "s-same"},
+        )
+        assert not host._turns[orphan.host_id].alive
+        assert host._turns[other.host_id].alive
+        assert await fresh.stdout.readline() == b"fresh\n"
+        assert await asyncio.wait_for(fresh.wait(), timeout=10) == 0
+        second.detach()
+    finally:
+        await _stop(host, task)
+
+
+def test_non_host_process_does_not_seal_turns_owned_by_live_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A CLI/script/test opening the live DB must not seal the running app's turns."""
+    from dodaios.agent_chat.service_parts import restore as restore_mod
+
+    db = tmp_path / "agent_chat.db"
+    store = AgentChatStore(db)
+    agent_chat = store.create_session(
+        provider="antigravity",
+        model="gemini-4-neon",
+        effort="high",
+        cwd=str(tmp_path),
+        surface="agent",
+    )
+    jarvis_chat = store.create_session(
+        provider="claude-api", model="m", effort="medium", cwd=str(tmp_path), surface="jarvis"
+    )
+    store.append_event(
+        agent_chat.session_id,
+        {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-agent"}},
+    )
+    store.append_event(
+        jarvis_chat.session_id,
+        {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-jarvis"}},
+    )
+    Path(f"{db}.owner.json").write_text(
+        json.dumps(
+            {
+                "pid": 999_991,
+                "create_time": 1234.0,
+                "turn_host_state": str(tmp_path / "turn_host.json"),
+                "turn_host_spool": str(tmp_path / "spool"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    host_mode.reset()
+    monkeypatch.setattr(
+        restore_mod, "_pid_matches_live_process", lambda pid, created: pid == 999_991
+    )
+
+    svc = AgentChatService(AgentChatStore(db))
+    try:
+        open_ids = {turn_id for _sid, turn_id, _s, _l in store.open_turns()}
+        assert open_ids == {"t-agent", "t-jarvis"}
+    finally:
+        svc.store.close()
+        store.close()
+
+
+def test_non_host_process_preserves_agent_turns_when_recorded_turn_host_is_alive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After an app crash while turn_host still runs, a non-host process leaves agent turns open."""
+    from dodaios.agent_chat.service_parts import restore as restore_mod
+
+    db = tmp_path / "agent_chat.db"
+    store = AgentChatStore(db)
+    agent_chat = store.create_session(
+        provider="antigravity",
+        model="gemini-4-neon",
+        effort="high",
+        cwd=str(tmp_path),
+        surface="agent",
+    )
+    jarvis_chat = store.create_session(
+        provider="claude-api", model="m", effort="medium", cwd=str(tmp_path), surface="jarvis"
+    )
+    store.append_event(
+        agent_chat.session_id,
+        {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-agent"}},
+    )
+    store.append_event(
+        jarvis_chat.session_id,
+        {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-jarvis"}},
+    )
+    state_file = tmp_path / "turn_host.json"
+    state_file.write_text(json.dumps({"pid": 4242, "port": 55555}), encoding="utf-8")
+    Path(f"{db}.owner.json").write_text(
+        json.dumps(
+            {
+                "pid": 999_992,
+                "create_time": 1234.0,
+                "turn_host_state": str(state_file),
+                "turn_host_spool": str(tmp_path / "spool"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    host_mode.reset()
+    monkeypatch.setattr(restore_mod, "_pid_matches_live_process", lambda pid, created: False)
+    monkeypatch.setattr(
+        turn_host_client, "_host_alive", lambda state: bool(state and state.get("pid") == 4242)
+    )
+
+    svc = AgentChatService(AgentChatStore(db))
+    try:
+        open_ids = {turn_id for _sid, turn_id, _s, _l in store.open_turns()}
+        # Hosted agent turn stays open for the next real app start; jarvis turn is sealed.
+        assert open_ids == {"t-agent"}
+        jarvis_end = store.list_events(jarvis_chat.session_id)[-1]
+        assert jarvis_end["kind"] == "turn_finished"
+        assert jarvis_end["payload"]["status"] == "error"
+    finally:
+        svc.store.close()
+        store.close()
+
+
+def test_non_host_process_seals_turns_when_owner_and_turn_host_are_both_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When both the recorded app and its turn host are dead, truly orphaned turns are sealed."""
+    from dodaios.agent_chat.service_parts import restore as restore_mod
+
+    db = tmp_path / "agent_chat.db"
+    store = AgentChatStore(db)
+    agent_chat = store.create_session(
+        provider="antigravity",
+        model="gemini-4-neon",
+        effort="high",
+        cwd=str(tmp_path),
+        surface="agent",
+    )
+    store.append_event(
+        agent_chat.session_id,
+        {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-dead"}},
+    )
+    Path(f"{db}.owner.json").write_text(
+        json.dumps(
+            {
+                "pid": 999_993,
+                "create_time": 1234.0,
+                "turn_host_state": str(tmp_path / "missing_turn_host.json"),
+                "turn_host_spool": str(tmp_path / "empty_spool"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    host_mode.reset()
+    monkeypatch.setattr(restore_mod, "_pid_matches_live_process", lambda pid, created: False)
+    monkeypatch.setattr(turn_host_client, "_host_alive", lambda state: False)
+
+    svc = AgentChatService(AgentChatStore(db))
+    try:
+        assert store.open_turns() == []
+        end = store.list_events(agent_chat.session_id)[-1]
+        assert end["kind"] == "turn_finished"
+        assert end["payload"]["status"] == "error"
+    finally:
+        svc.store.close()
+        store.close()
+
+
+def test_host_mode_service_records_db_owner_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app_host_mode: Any
+) -> None:
+    """A real app process records its PID and turn-host paths next to the DB."""
+    import os
+
+    db = tmp_path / "agent_chat.db"
+    state_file = tmp_path / "turn_host.json"
+    spool = tmp_path / "spool"
+    monkeypatch.setattr(turn_host_client, "_state_path", lambda: state_file)
+    monkeypatch.setattr(turn_host_client, "spool_dir", lambda: spool)
+
+    svc = AgentChatService(AgentChatStore(db))
+    try:
+        owner_file = Path(f"{db}.owner.json")
+        assert owner_file.exists()
+        data = json.loads(owner_file.read_text(encoding="utf-8"))
+        assert data["pid"] == os.getpid()
+        assert data["turn_host_state"] == str(state_file)
+        assert data["turn_host_spool"] == str(spool)
+    finally:
+        svc.store.close()

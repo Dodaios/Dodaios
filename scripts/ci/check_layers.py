@@ -125,9 +125,11 @@ def collect_edges(root: Path = _REPO) -> list[dict]:
             continue
         module, is_pkg = _module_name(path, root)
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8-sig", errors="ignore"))
-        except SyntaxError:
-            continue
+            tree = ast.parse(path.read_bytes())
+        except (SyntaxError, ValueError, RecursionError) as exc:
+            # Never skip a file: its imports would be missing from the graph.
+            name = path.relative_to(root).as_posix()
+            raise RuntimeError(f"{name} cannot be parsed ({exc!r}).") from exc
         for node, in_func in _walk(tree.body, False):
             for dst in _targets(node, module, is_pkg):
                 edges.append({"src": module, "dst": dst, "line": node.lineno, "func": in_func})

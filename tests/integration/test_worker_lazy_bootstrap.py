@@ -21,12 +21,12 @@ from uuid import uuid4
 import pytest
 
 from dodaios.brain.factory import (
-    _KONTROLLIERER_REF,
+    _CONTROLLER_REF,
     _MISSION_MANAGER_REF,
     _WORKER_BOOTSTRAP_FAILED,
     build_default_brain,
     is_worker_bootstrap_failed,
-    set_kontrollierer,
+    set_controller,
     set_mission_manager,
     set_worker_bootstrap_failed,
 )
@@ -36,20 +36,20 @@ from dodaios.core.protocols import ExecutionContext
 
 @pytest.fixture(autouse=True)
 def _clean_singleton():
-    """Each test starts with a clean ``_MISSION_MANAGER_REF`` + Kontrollierer
+    """Each test starts with a clean ``_MISSION_MANAGER_REF`` + Controller
     + bootstrap-failed sentinel."""
     saved_mgr = list(_MISSION_MANAGER_REF)
-    saved_kon = list(_KONTROLLIERER_REF)
+    saved_kon = list(_CONTROLLER_REF)
     saved_flag = _WORKER_BOOTSTRAP_FAILED[0]
     _MISSION_MANAGER_REF.clear()
-    _KONTROLLIERER_REF.clear()
+    _CONTROLLER_REF.clear()
     _WORKER_BOOTSTRAP_FAILED[0] = False
     os.environ.pop("JARVIS_BRAIN", None)
     yield
     _MISSION_MANAGER_REF.clear()
     _MISSION_MANAGER_REF.extend(saved_mgr)
-    _KONTROLLIERER_REF.clear()
-    _KONTROLLIERER_REF.extend(saved_kon)
+    _CONTROLLER_REF.clear()
+    _CONTROLLER_REF.extend(saved_kon)
     _WORKER_BOOTSTRAP_FAILED[0] = saved_flag
 
 
@@ -83,7 +83,7 @@ async def test_execute_returns_honest_failure_when_manager_none() -> None:
     )
     assert result.success is False
     assert result.error is not None
-    assert "Der Hintergrund-Worker ist noch nicht bereit" in result.error  # i18n-allow (matches production error text)
+    assert "not ready yet" in result.error.lower()
 
 
 @pytest.mark.asyncio
@@ -175,14 +175,14 @@ async def test_eager_manager_still_works() -> None:
 
 
 @pytest.mark.asyncio
-async def test_voice_path_triggers_kontrollierer_run_mission() -> None:
+async def test_voice_path_triggers_controller_run_mission() -> None:
     """Regression: BUG-016 — voice path must trigger run_mission, not only dispatch.
 
     Before the fix the spawn_worker tool only called manager.dispatch(),
     leaving the mission in PENDING state forever. The user heard nothing
     because no MissionApproved/MissionFailed was ever published.
 
-    After the fix the tool also calls kontrollierer.run_mission(mission_id)
+    After the fix the tool also calls controller.run_mission(mission_id)
     (mirroring the REST path in missions_routes.py:249-252).
     """
     brain = build_default_brain(tier="router")
@@ -191,11 +191,11 @@ async def test_voice_path_triggers_kontrollierer_run_mission() -> None:
     fake_manager = MagicMock()
     fake_manager.dispatch = AsyncMock(return_value="mission-abc-123")
 
-    fake_kontrollierer = MagicMock()
-    fake_kontrollierer.run_mission = AsyncMock(return_value=None)
+    fake_controller = MagicMock()
+    fake_controller.run_mission = AsyncMock(return_value=None)
 
     set_mission_manager(fake_manager)
-    set_kontrollierer(fake_kontrollierer)
+    set_controller(fake_controller)
 
     result = await tool.execute(
         {"utterance": "baue mir eine landing page", "action": "build"},
@@ -208,13 +208,13 @@ async def test_voice_path_triggers_kontrollierer_run_mission() -> None:
     await asyncio.sleep(0.05)
 
     assert fake_manager.dispatch.await_count == 1
-    assert fake_kontrollierer.run_mission.await_count == 1
-    assert fake_kontrollierer.run_mission.await_args.args[0] == "mission-abc-123"
+    assert fake_controller.run_mission.await_count == 1
+    assert fake_controller.run_mission.await_args.args[0] == "mission-abc-123"
 
 
 @pytest.mark.asyncio
-async def test_voice_path_no_kontrollierer_logs_warning() -> None:
-    """When the Kontrollierer isn't bootstrapped yet, dispatch still happens.
+async def test_voice_path_no_controller_logs_warning() -> None:
+    """When the Controller isn't bootstrapped yet, dispatch still happens.
 
     The mission lands in PENDING and will be picked up by the next
     app-start recovery sweep. The tool must not crash, must report
@@ -227,7 +227,7 @@ async def test_voice_path_no_kontrollierer_logs_warning() -> None:
     fake_manager = MagicMock()
     fake_manager.dispatch = AsyncMock(return_value="mission-xyz")
     set_mission_manager(fake_manager)
-    # Kontrollierer intentionally NOT set.
+    # Controller intentionally NOT set.
 
     result = await tool.execute(
         {"utterance": "baue eine app", "action": "build"}, _make_ctx()
@@ -240,7 +240,7 @@ async def test_voice_path_no_kontrollierer_logs_warning() -> None:
 
 
 @pytest.mark.asyncio
-async def test_voice_path_kontrollierer_crash_publishes_completed_event() -> None:
+async def test_voice_path_controller_crash_publishes_completed_event() -> None:
     """If run_mission crashes, the tool must publish a failure event.
 
     The Voice-Listener subscribes to JarvisAgentBackgroundCompleted with
@@ -261,13 +261,13 @@ async def test_voice_path_kontrollierer_crash_publishes_completed_event() -> Non
     fake_manager = MagicMock()
     fake_manager.dispatch = AsyncMock(return_value="mid")
 
-    fake_kontrollierer = MagicMock()
-    fake_kontrollierer.run_mission = AsyncMock(side_effect=RuntimeError("boom"))
+    fake_controller = MagicMock()
+    fake_controller.run_mission = AsyncMock(side_effect=RuntimeError("boom"))
 
     tool = SpawnWorkerTool(
         bus=bus,
         manager=fake_manager,
-        kontrollierer=fake_kontrollierer,
+        controller=fake_controller,
     )
     result = await tool.execute(
         {"utterance": "x", "action": "y"}, _make_ctx()

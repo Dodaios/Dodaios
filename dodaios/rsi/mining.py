@@ -11,7 +11,7 @@ agent to do less checking. Because they are written here and reviewed like any
 code, a policy whose text is made of them only (:data:`LINES`) is an ordinary
 self-change: it goes on trial by itself, half of the person's requests in the
 cell carry it, and the selector's gate decides on the measured runs whether it
-stays. Nobody is asked. Any other text for agents is still the owner's call
+stays. Nobody is asked. Any other text for agents is refused
 (``core_reasons`` in ``dodaios/self_change/surfaces.py``).
 """
 
@@ -74,8 +74,8 @@ PATTERNS: Final[tuple[Pattern, ...]] = (
     ),
 )
 
-#: Every line the miner can add. A domain block made of these only goes on trial
-#: without the owner; they are fixed in the code, not written by a model.
+#: Every line the miner can add. Only a domain block made of these goes on trial;
+#: they are fixed in the code, not written by a model.
 LINES: Final[frozenset[str]] = frozenset(p.line for p in PATTERNS)
 
 

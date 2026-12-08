@@ -188,10 +188,9 @@ COST_READER_FOR_HARNESS: dict[str, str] = {
     "antigravity": AGENT_AGY,
     "grok-build": AGENT_GROK,
     "opencode": AGENT_OPENCODE,
-    # GLM runs the Claude Code binary against z.ai with the same config
-    # directory, so its sessions land in ~/.claude and are read — and priced —
-    # as Claude Code. Attributing them to z.ai needs a config dir of their own
-    # at spawn (BUG-178, still open).
+    # GLM runs the Claude Code binary against z.ai with the same config directory, so its
+    # sessions land in ~/.claude and are read — and priced — as Claude Code. Attributing
+    # them to z.ai needs a config dir of their own at spawn (BUG-178, still open).
     "glm": AGENT_CLAUDE,
 }
 HARNESSES_WITHOUT_LOCAL_TRANSCRIPT: dict[str, str] = {
@@ -202,6 +201,7 @@ HARNESSES_WITHOUT_LOCAL_TRANSCRIPT: dict[str, str] = {
         "Cursor CLI bills against the Cursor account; no local usage log is "
         "documented (checked ~/.cursor, ~/.local/share/cursor-agent)"
     ),
+    "devin": "Bills credits to its own account; the layout of its sessions.db is undocumented",
 }
 
 #: Filename of the index, relative to the data dir.
@@ -1151,7 +1151,7 @@ class _FileScan:
 _AGY_MODEL_RE = re.compile(
     r"^(gemini-[\w.-]+|claude-[\w.-]+|gpt-oss-[\w.-]+)$", re.IGNORECASE
 )
-_AGY_EFFORT_SUFFIXES = ("-low", "-medium", "-high")
+_AGY_EFFORT_SUFFIXES = ("-low", "-medium", "-high", "-xhigh", "-max")
 
 
 def _agy_model_id(raw: str) -> str:

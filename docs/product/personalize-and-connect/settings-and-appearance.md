@@ -129,8 +129,8 @@ style for a later desktop start but cannot show it immediately.
   application audio sessions. macOS currently handles Apple Music and Spotify
   and may ask for Automation access. Linux and headless hosts save the choice
   but do not currently mute other applications.
-- **Sound effects** controls short cues such as the wake chime, hang-up tone,
-  and ready cue. It does not mute Dodaios's spoken replies.
+- **Sound effects** controls short cues such as the wake chime, the ring while
+  a call connects, the hang-up tone, and the ready cue. It does not mute Dodaios's spoken replies.
 
 ## Set Voice Keyboard Shortcuts
 

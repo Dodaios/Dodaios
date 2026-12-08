@@ -16,20 +16,35 @@ from dodaios.agent_chat.permissions import (
     normalize_permission,
 )
 from dodaios.agent_chat.runner_cli.base import (
+    _REMOTE_PLANNING,
+    CLI_BINARIES,
     CliPlan,
     CliUnavailable,
     _argv_prompt,
     _cli_tool_summary,
     _identity_message,
+    _resolved_cwd,
+)
+from dodaios.agent_chat.subagent_events import (
+    is_spawn_tool,
+    make_subagent_finished,
+    make_subagent_started,
+    parse_launch_receipt,
 )
 
 
 def cursor_argv_prefix() -> list[str]:
-    from dodaios.workspace.cursor_cli import resolve_cursor_binary
+    if _REMOTE_PLANNING.get():
+        binary = _rc._which(*CLI_BINARIES["cursor-cli"])
+    else:
+        from dodaios.workspace.cursor_cli import resolve_cursor_binary
 
-    binary = resolve_cursor_binary()
+        binary = resolve_cursor_binary()
     if not binary:
-        raise CliUnavailable("Cursor CLI (agent) is not installed or not on PATH.")
+        raise CliUnavailable(
+            "The Cursor CLI is not installed on this computer. It is now part of "
+            "Grok Build: start a new thread and pick Grok Build."
+        )
     return [binary]
 
 
@@ -50,15 +65,25 @@ def plan_cursor(
     proposes. Ask and Plan are ``--mode`` flags and do not take ``--force``,
     because those stances are supposed to leave the tree alone.
     """
-    del cwd, effort  # cwd is the spawn cwd; Cursor has no effort flag.
+    del effort  # Cursor has no effort flag.
     mode = normalize_permission("cursor-cli", permission_mode)
     prompt = _identity_message("cursor-cli", prompt, identity, resume)
+    work = _resolved_cwd(cwd)
+    after_turn = None
+    mcp_mounted = False
+    if identity is not None and not _REMOTE_PLANNING.get():
+        mounted = dodaios_harness.install_cursor_jarvis_mcp(work, identity.session_id)
+        if mounted is not None:
+            _, after_turn = mounted
+            mcp_mounted = True
     argv = [
         *_rc.cursor_argv_prefix(),
         "-p",
         "--output-format",
         "stream-json",
     ]
+    if mcp_mounted:
+        argv.append("--approve-mcps")
     if model:
         argv += ["--model", model]
     if mode == "plan":
@@ -69,9 +94,11 @@ def plan_cursor(
         argv += ["--force"]
     if resume:
         argv += ["--resume", resume]
-    argv.append(_argv_prompt(argv, prompt))
+    argv += ["--", _argv_prompt(argv, prompt)]
     env = _rc._registry_env("cursor", _rc._account_env("cursor"))
-    return CliPlan(argv, env, None, "cursor", resume)
+    if identity is not None and not _REMOTE_PLANNING.get():
+        env = dodaios_harness.apply_env(env)
+    return CliPlan(argv, env, None, "cursor", resume, after_turn=after_turn)
 
 
 # ---------------------------------------------------------- cursor translation
@@ -89,6 +116,7 @@ class _CursorState:
     emitted_text: bool = False
     result_text: str = ""
     tool_calls: set[str] = field(default_factory=set)
+    spawn_calls: set[str] = field(default_factory=set)
     started_at: dict[str, float] = field(default_factory=dict)
 
 
@@ -156,6 +184,69 @@ def _cursor_tool_output(payload: dict[str, Any]) -> tuple[str, bool]:
     return json.dumps(result, ensure_ascii=False), False
 
 
+def _cursor_tool_events(obj: dict[str, Any], st: _CursorState) -> list[dict[str, Any]]:
+    """Translate one Cursor ``tool_call`` line into ``tool_*`` and ``subagent_*`` events."""
+    out: list[dict[str, Any]] = []
+    call_id = str(obj.get("call_id") or uuid.uuid4().hex)
+    name, args, payload = _cursor_tool_payload(obj.get("tool_call"))
+    subtype = str(obj.get("subtype") or "")
+    if subtype == "started" or (subtype != "completed" and call_id not in st.tool_calls):
+        if call_id not in st.tool_calls:
+            st.tool_calls.add(call_id)
+            st.started_at[call_id] = time.perf_counter()
+            out.append(
+                make_event(
+                    "tool_call",
+                    {
+                        "turn_id": st.turn_id,
+                        "call_id": call_id,
+                        "name": name,
+                        "input": args,
+                        "summary": _cli_tool_summary(name, args)
+                        or str(args.get("path") or "")[:200],
+                    },
+                )
+            )
+            if is_spawn_tool(name):
+                st.spawn_calls.add(call_id)
+                out.append(make_subagent_started(st.turn_id, call_id, args))
+    if subtype == "completed":
+        output, is_error = _cursor_tool_output(payload if isinstance(payload, dict) else {})
+        started = st.started_at.get(call_id)
+        duration_ms = int((time.perf_counter() - started) * 1000) if started else None
+        out.append(
+            make_event(
+                "tool_result",
+                {
+                    "turn_id": st.turn_id,
+                    "call_id": call_id,
+                    "output": output or ("failed" if is_error else "done"),
+                    "is_error": is_error,
+                    "duration_ms": duration_ms,
+                },
+            )
+        )
+        if call_id in st.spawn_calls:
+            is_receipt, child_id = parse_launch_receipt(output)
+            if is_receipt:
+                out.append(
+                    make_subagent_started(
+                        st.turn_id, call_id, args, background=True, thread_id=child_id
+                    )
+                )
+            else:
+                out.append(
+                    make_subagent_finished(
+                        st.turn_id,
+                        call_id,
+                        is_error=is_error,
+                        summary=output,
+                        duration_ms=duration_ms,
+                    )
+                )
+    return out
+
+
 def translate_cursor_line(obj: dict[str, Any], st: _CursorState) -> list[dict[str, Any]]:
     """One Cursor print-mode stream-json object -> agent-chat events.
 
@@ -197,43 +288,7 @@ def translate_cursor_line(obj: dict[str, Any], st: _CursorState) -> list[dict[st
         return out
 
     if kind == "tool_call":
-        call_id = str(obj.get("call_id") or uuid.uuid4().hex)
-        name, args, payload = _cursor_tool_payload(obj.get("tool_call"))
-        subtype = str(obj.get("subtype") or "")
-        if subtype == "started" or (subtype != "completed" and call_id not in st.tool_calls):
-            if call_id not in st.tool_calls:
-                st.tool_calls.add(call_id)
-                st.started_at[call_id] = time.perf_counter()
-                out.append(
-                    make_event(
-                        "tool_call",
-                        {
-                            "turn_id": st.turn_id,
-                            "call_id": call_id,
-                            "name": name,
-                            "input": args,
-                            "summary": _cli_tool_summary(name, args)
-                            or str(args.get("path") or "")[:200],
-                        },
-                    )
-                )
-        if subtype == "completed":
-            output, is_error = _cursor_tool_output(payload if isinstance(payload, dict) else {})
-            started = st.started_at.get(call_id)
-            duration_ms = int((time.perf_counter() - started) * 1000) if started else None
-            out.append(
-                make_event(
-                    "tool_result",
-                    {
-                        "turn_id": st.turn_id,
-                        "call_id": call_id,
-                        "output": output or ("failed" if is_error else "done"),
-                        "is_error": is_error,
-                        "duration_ms": duration_ms,
-                    },
-                )
-            )
-        return out
+        return _cursor_tool_events(obj, st)
 
     if kind == "result":
         if sid:

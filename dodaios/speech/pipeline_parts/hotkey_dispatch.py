@@ -51,7 +51,9 @@ class HotkeyDispatchMixin(_HostBase):
             # also the gesture that may ask macOS for the microphone: the first
             # press of an undecided microphone raises the dialog and starts
             # nothing ("allowed - press again").
-            if self._state == _pl.PipelineState.IDLE and self._activation_state_allows():
+            if self._state != _pl.PipelineState.IDLE:
+                return  # A repeated Call press must not queue a redial on hangup.
+            if self._activation_state_allows():
                 refusal = self._ensure_microphone("voice")
                 if refusal is not None:
                     _pl.log.info("Call key ignored: %s", refusal)
@@ -127,6 +129,9 @@ class HotkeyDispatchMixin(_HostBase):
             # already, and a second one on the same hold would surprise.
             self._dictate_early_pending = False
             _pl.log.debug("Dictation key held alone — the early recording stays.")
+            if getattr(self, "_dictation_cue_owed", False) and self.dictation_active():
+                self._dictation_cue_owed = False
+                self._dictation_cue("start")
             return
         now = time.monotonic()
         last_seen = float(getattr(self, "_dictate_key_seen_at", 0.0))

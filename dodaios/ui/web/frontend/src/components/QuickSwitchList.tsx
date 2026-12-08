@@ -1,8 +1,7 @@
 /**
  * The quick switcher's results — sections, chats, terminals, workspaces and
- * Settings groups — as one cmdk list, shared by its two shells: the centred
- * Spotlight window (`QuickSwitcher`, the chord) and the sidebar search field
- * (`InlineQuickSwitch`), which drops the same list down under itself.
+ * Settings groups — as one cmdk list, drawn by the centred Spotlight window
+ * (`QuickSwitcher`: the chord, and the search icon on the sidebar's rail).
  *
  * Must render inside a cmdk `<Command shouldFilter={false}>` whose input feeds
  * `query`: cmdk drives the keyboard (arrows, Enter, the active row) and the
@@ -11,6 +10,7 @@
  * once per mount, so the callers mount this only while it is shown.
  */
 import { Command } from "cmdk";
+import { showCodingGrid } from "@/components/agentic/threads/openCodingThread";
 import type { LucideIcon } from "lucide-react";
 import {
   ChatIcon,
@@ -35,8 +35,6 @@ import {
 } from "@/lib/agenticIdeApi";
 import {
   ambiguousEntryKeys,
-  compareMatches,
-  labelStartsWith,
   normalizeQuery,
   SHORT_QUERY,
   rankQuickSwitch,
@@ -196,16 +194,12 @@ export function QuickSwitchList({
   // A label two rows share names its area up front, e.g. "Voice › API Keys"
   // beside the API Keys page itself — and the alphabet follows what is SHOWN,
   // so that row sorts under "V…", where the eye looks for it.
-  const ranked = rankQuickSwitch(query, labelFor)
-    .map((row) => {
-      const area = row.entry.parentLabelKey ? label(row.entry.parentLabelKey, "") : "";
-      const shown = area && ambiguous.has(row.entry.key) ? `${area} › ${row.label}` : row.label;
-      return { ...row, area, shown, prefix: labelStartsWith(shown, normalizeQuery(query)) };
-    })
-    // One or two letters list only what visibly starts with them: "a" must not
-    // show "Voice › API Keys" just because the tab underneath is "API Keys".
-    .filter((row) => row.prefix || normalizeQuery(query).length > SHORT_QUERY)
-    .sort((a, b) => compareMatches({ ...a, label: a.shown }, { ...b, label: b.shown }));
+  const areaFor = (item: QuickSwitchEntry) => item.parentLabelKey ? label(item.parentLabelKey, "") : "";
+  const ranked = rankQuickSwitch(query, (item) => {
+    const name = labelFor(item);
+    const area = ambiguous.has(item.key) ? areaFor(item) : "";
+    return area ? `${area} › ${name}` : name;
+  }).filter((row) => row.prefix || normalizeQuery(query).length > SHORT_QUERY);
   const settingsMatches = useMemo(
     () => strongSettingsMatches(query, searchSettingsOptions(language, query, t)),
     [query, language, t],
@@ -262,14 +256,14 @@ export function QuickSwitchList({
 
   /** Bring the pane's workspace to the front and frame the pane in the grid. */
   const goToPane = (pane: WorkspacePaneRow) => {
-    setActiveSection("agentic-ide");
+    showCodingGrid();
     if (!pane.workspace_active) activateWorkspace(pane.workspace_id);
     setSpotlight({ workspaceId: pane.workspace_id, pane: pane.name });
     onDone();
   };
 
   const goToWorkspace = (workspace: ProjectWorkspace) => {
-    setActiveSection("agentic-ide");
+    showCodingGrid();
     if (!workspace.active) activateWorkspace(workspace.id);
     onDone();
   };
@@ -287,7 +281,7 @@ export function QuickSwitchList({
       </Command.Empty>
       {ranked.length > 0 && (
         <Command.Group heading={t("quick_switch.group_sections")} className={GROUP}>
-          {ranked.map(({ entry: item, label: text, area, shown }) => {
+          {ranked.map(({ entry: item, label: shown }) => {
             const here = item.section === activeSection && !item.surface;
             return (
               <ResultRow
@@ -296,7 +290,7 @@ export function QuickSwitchList({
                 testId={`quick-switch-${item.key}`}
                 icon={item.icon}
                 label={shown}
-                detail={here ? t("quick_switch.current") : shown === text ? area : ""}
+                detail={here ? t("quick_switch.current") : ambiguous.has(item.key) ? "" : areaFor(item)}
                 size={size}
                 onSelect={() => go(item)}
               />

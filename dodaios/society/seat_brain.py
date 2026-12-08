@@ -101,7 +101,16 @@ class SeatDeferred(SeatUnavailable):
 
 class SeatCallFailed(RuntimeError):
     """A call on the seat failed. Carries the exception type, never its text:
-    a provider error body must not reach a log line (AP-34)."""
+    a provider error body must not reach a log line (AP-34).
+
+    ``original`` keeps the underlying exception in memory for programmatic
+    failure classification without attaching it to ``__cause__`` or ``args``,
+    so tracebacks and log lines never emit provider bodies or credentials.
+    """
+
+    def __init__(self, message: str, *, original: BaseException | None = None) -> None:
+        super().__init__(message)
+        self.original = original
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,8 +198,8 @@ def jarvis_seat(config: Any) -> Seat:
     seat = _lead_session_seat()
     if seat is not None:
         return seat
+    from dodaios.brain.task_seats import subscription_seat
     from dodaios.core.model_selection import worker_selection
-    from dodaios.core.task_agent import subscription_seat
 
     selection = worker_selection(config)
     if selection is not None:
@@ -336,7 +345,7 @@ def subscription_twin(seat: Seat) -> Seat | None:
         return None
     from dodaios.agent_chat.catalog import provider_row
     from dodaios.brain.background_policy import login_state, subscription_capable
-    from dodaios.core.task_agent import subscription_seats
+    from dodaios.brain.task_seats import subscription_seats
 
     own = provider_row(seat.provider)
     if own is None:
@@ -426,9 +435,10 @@ class SeatBrain:
                     except StopAsyncIteration:  # the seat's stream ended normally
                         return
                 yield delta
-        except Exception as exc:  # noqa: BLE001 - re-raised without the provider's text
+        except Exception as exc:  # broad-except: re-raised without the provider's text
             raise SeatCallFailed(
-                f"the {self.seat.describe()} seat failed ({type(exc).__name__})"
+                f"the {self.seat.describe()} seat failed ({type(exc).__name__})",
+                original=exc,
             ) from None
         finally:
             close = getattr(iterator, "aclose", None)

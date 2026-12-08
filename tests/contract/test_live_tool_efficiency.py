@@ -11,6 +11,7 @@ from dodaios.live.cost import backend_cost_usd
 from dodaios.live.discovery import discover
 from dodaios.live.state import LiveLedger
 from dodaios.live.tools import LiveTools
+from dodaios.live.config import build_session_config
 
 
 def descriptor(name, description, *, size=0):
@@ -63,7 +64,9 @@ def test_large_catalog_is_deferred_without_model_or_reasoning_downgrade(tmp_path
             "today_brief",
         }
         config = LiveConfig(configured=True, backend_model="selected", reasoning_effort="high")
-        backend = config.session_config(language="en", tools=deferred)["delegation"]["responses"]
+        backend = build_session_config(config, language="en", tools=deferred)["delegation"][
+            "responses"
+        ]
         assert backend["model"] == "selected"
         assert backend["reasoning"]["effort"] == "high"
         assert "max_output_tokens" not in backend

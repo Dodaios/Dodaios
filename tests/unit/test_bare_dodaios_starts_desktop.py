@@ -193,7 +193,7 @@ def test_windows_start_paths_agree_on_the_launcher_module() -> None:
     now routes to ``launcher.main`` as well. If those two ever drift apart, one
     of the two documented ways to start the app breaks without a test noticing.
     """
-    from dodaios.ui.icon_utils import _LAUNCHER_MODULE
+    from dodaios.desktop_shell.icon_utils import _LAUNCHER_MODULE
 
     assert _LAUNCHER_MODULE == "dodaios.ui.web.launcher"
     import inspect
@@ -240,7 +240,7 @@ def _no_foreground_launch(argv: list[str]) -> int:
 def test_terminal_launch_returns_the_prompt(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    import dodaios.ui.relauncher as relauncher_mod
+    import dodaios.desktop_shell.relauncher as relauncher_mod
     import dodaios.ui.web.launcher as launcher_mod
 
     spawned: list[object] = []
@@ -269,7 +269,7 @@ def test_foreground_flag_keeps_the_app_in_this_terminal(monkeypatch: pytest.Monk
 
 def test_detached_launch_keeps_the_terminal_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """A `JARVIS__*` override typed into that shell is what the user meant."""
-    import dodaios.ui.relauncher as relauncher_mod
+    import dodaios.desktop_shell.relauncher as relauncher_mod
 
     captured: dict[str, object] = {}
 

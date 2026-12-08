@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { IdeProject } from "@/lib/agenticIdeApi";
+import { useEventStore } from "@/store/events";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadChatStore } from "./threadModel";
@@ -44,6 +45,10 @@ function folder(id: string, name: string, extra: Partial<IdeProject> = {}): IdeP
 
 beforeEach(() => {
   localStorage.clear();
+  // These are about a project's own rows: its folder is open, the thread view is on screen,
+  // and the store holds the projects (the list reads them itself only while no view does).
+  localStorage.setItem("jarvis.ide.threadExpansion.v2", JSON.stringify({ p1: true, p2: true, p3: true }));
+  useEventStore.setState({ activeSection: "agentic-ide" });
   resetLauncherCacheForTests();
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   for (const fn of Object.values(api)) fn.mockReset();
@@ -130,7 +135,8 @@ it("keeps a project whose thread is still working", async () => {
   api.sessions.mockResolvedValue(busy);
   useThreadChatStore.setState({ sessions: busy as never });
   render(<ThreadTree />);
-  await screen.findByText("Busy");
+  // Its row shows in its folder and under "Recent".
+  await screen.findAllByText("Busy");
   const menu = await openMenu("p2");
   const remove = within(menu).getByRole("menuitem", { name: /Remove project/ }) as HTMLButtonElement;
   expect(remove.disabled).toBe(true);
@@ -153,4 +159,13 @@ it("pins a project from its ⋯ button", async () => {
   const menu = await screen.findByTestId("thread-project-menu");
   fireEvent.click(within(menu).getByRole("menuitem", { name: "Pin project" }));
   await waitFor(() => expect(api.patchProject).toHaveBeenCalledWith("p2", { pinned: true }));
+});
+
+it("starts a terminal workspace from a project's menu, in front of the terminal grid", async () => {
+  render(<ThreadTree />);
+  const menu = await openMenu("p2");
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "New terminal workspace" }));
+  expect(useIdeProjectsStore.getState().action).toMatchObject({ kind: "new-workspace", projectId: "p2" });
+  expect(useIdeThreadsStore.getState().layout).toBe("grid");
+  expect(useEventStore.getState().activeSection).toBe("agentic-ide-classic");
 });

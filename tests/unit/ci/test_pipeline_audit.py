@@ -1771,3 +1771,23 @@ def test_the_provenance_check_users_are_given_names_the_workflow_and_the_tag(pat
         command = " ".join(lines[at : at + 3])
         assert "--signer-workflow Dodaios/Dodaios/" + release_assets.DESKTOP_WORKFLOW in command
         assert "--source-ref refs/tags/v" in command
+
+
+def _workflows():
+    return {
+        path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+        for path in (ROOT / ".github/workflows").glob("*.yml")
+    }
+
+
+def test_the_health_report_is_a_report_only_step_of_an_existing_job():
+    workflows = _workflows()
+    assert check_workflow_policy.audit(workflows) == []
+    ci = workflows["ci.yml"]
+    others = [name for name, job in ci["jobs"].items() if name != "gates"]
+    assert not any("health_report" in str(ci["jobs"][name]) for name in others)
+    broken = copy.deepcopy(workflows)
+    for step in broken["ci.yml"]["jobs"]["gates"]["steps"]:
+        if "health_report.py" in step.get("run", ""):
+            step["continue-on-error"] = False
+    assert any("report-only" in f for f in check_workflow_policy.audit(broken))

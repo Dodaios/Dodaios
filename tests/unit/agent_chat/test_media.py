@@ -541,20 +541,34 @@ def test_a_coding_thread_shows_what_its_agent_saved_in_a_temp_folder(tmp_path):
     assert str(scratch) not in shown
 
 
-def test_a_temp_folder_does_not_widen_what_prose_or_a_link_out_of_it_reaches(tmp_path):
+def test_a_temp_folder_does_not_widen_what_prose_reaches(tmp_path):
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     (scratch / "chart.png").write_bytes(PNG)
     (tmp_path / "private.png").write_bytes(PNG)
-    (scratch / "way-out.png").symlink_to(tmp_path / "private.png")
     # A file merely named is looked for in the workspace only.
     named = _normalize_thread(tmp_path, scratch, f"Saved it as {scratch / 'chart.png'} for you.")
     assert [item["kind"] for item in named] == ["assistant_text"]
-    # A link that resolves outside every allowed folder is refused.
-    for reference in (tmp_path / "private.png", scratch / "way-out.png"):
-        refused = _normalize_thread(tmp_path, scratch, f"![x]({reference})")
-        assert refused[0]["payload"]["text"] == f"![x]({reference})"
-        assert refused[-1]["kind"] == "error"
+    # A file outside every allowed folder is refused.
+    _assert_refused(tmp_path, scratch, tmp_path / "private.png")
+
+
+def test_a_link_out_of_a_temp_folder_is_refused(tmp_path):
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    (tmp_path / "private.png").write_bytes(PNG)
+    link = scratch / "way-out.png"
+    try:
+        link.symlink_to(tmp_path / "private.png")
+    except OSError:
+        pytest.skip("this account may not create symlinks")
+    _assert_refused(tmp_path, scratch, link)
+
+
+def _assert_refused(tmp_path, scratch, reference):
+    refused = _normalize_thread(tmp_path, scratch, f"![x]({reference})")
+    assert refused[0]["payload"]["text"] == f"![x]({reference})"
+    assert refused[-1]["kind"] == "error"
     assert not list((tmp_path / "archive").glob("*"))
 
 

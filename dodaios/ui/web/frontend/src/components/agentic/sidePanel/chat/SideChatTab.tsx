@@ -12,6 +12,7 @@ import { AgentModelPicker, EffortPicker } from "@/components/agentic/threads/Thr
 import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "@/components/agentic/threads/ThreadPopover";
 import { ThreadTimeline } from "@/components/agentic/threads/ThreadTimeline";
 import { shortAge } from "@/components/agentic/threads/threadModel";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 import { useSideChatStore } from "./sideChatStore";
 
 const DRAFT_KEY = "jarvis.agenticIde.sideChat.message.v1";
@@ -228,7 +229,9 @@ export function SideChatTab() {
 
       <div className="shrink-0 px-3 pb-3 pt-1">
         {(error || attachError) && <p role="alert" data-testid="side-chat-error" className="mb-2 px-1 text-xs text-destructive">{error || attachError}</p>}
-        <div className="overflow-hidden rounded-3xl border border-border bg-card shadow-[0_8px_24px_-12px_rgb(var(--scrim-rgb)/0.5)] transition-colors focus-within:border-border-strong">
+        <div className="relative rounded-3xl">
+          <WinterComposerHat size="sm" />
+          <div data-winter-composer="true" className="overflow-hidden rounded-3xl border border-border bg-card shadow-[0_8px_24px_-12px_rgb(var(--scrim-rgb)/0.5)] transition-colors focus-within:border-border-strong">
           {(hasFiles || files.analyzing > 0) && <div className="px-3 pt-3">
             <ChatAttachmentStrip attachments={files.attachments} analyzing={files.analyzing}
               onRemove={files.remove} previews={files.previews} look="thumbnail" />
@@ -241,7 +244,10 @@ export function SideChatTab() {
           <div className="flex min-w-0 items-center justify-between gap-2 px-2.5 pb-2.5">
             <div className="-ms-0.5 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
               <AgentModelPicker providers={providers} liveModels={liveModels} draft={draft}
-                lockedProvider={started && activeSessionId ? draft.provider : null}
+                lockedProvider={running && activeSessionId ? draft.provider : null}
+                lockedHint={t("ide_threads.hint_turn_running")}
+                handoverFrom={started && activeSessionId && !running ? draft.provider : null}
+                onOpen={() => useSideChatStore.getState().refreshCatalog()}
                 onPick={(nextProvider, model) => void useSideChatStore.getState().setDraft(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model })} />
               <EffortPicker provider={provider} draft={draft} liveModels={liveModels} separated
                 onPick={(effort) => void useSideChatStore.getState().setDraft({ effort })} />
@@ -276,6 +282,7 @@ export function SideChatTab() {
                 <ArrowUp className="h-4 w-4" />
               </button>}
             </div>
+          </div>
           </div>
         </div>
       </div>

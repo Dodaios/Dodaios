@@ -44,6 +44,13 @@ _PAUSED = (
 )
 
 
+@dataclass(frozen=True)
+class PanelBrowser:
+    """The person's managed IDE browser, independent of all agent accounts."""
+
+    agent_id: str = "ide-browser-panel"
+
+
 class BrowserProfileBusy(RuntimeError):
     """Another agent holds the same browser profile; names it for the viewer."""
 
@@ -384,6 +391,7 @@ class LiveSessions:
         self.model_resolver: Callable[[Any], Any] | None = None
         self.executor: Any = None
         self.cdp_url = "http://127.0.0.1:9222"
+        self.surface_cdp_resolver: Callable[[str], Awaitable[tuple[str, str] | None]] | None = None
         self.idle_tasks: dict[str, asyncio.Task] = {}
         self._closing_tasks: dict[str, asyncio.Task[None]] = {}
         self._starts: set[asyncio.Task[LiveSession]] = set()
@@ -469,11 +477,19 @@ class LiveSessions:
         if not task.cancelled() and (error := task.exception()) is not None:
             log.debug("Browser startup failed: %s", type(error).__name__)
 
+    async def _binding_for(self, agent: Any) -> ProfileBinding:
+        if isinstance(agent, PanelBrowser):
+            return ProfileBinding(
+                "ide-browser-panel", "panel", None, self.data_dir / "ide-browser" / "profile",
+                (), "IDE browser",
+            )
+        await self._prepare_shared_default(agent)
+        return await asyncio.to_thread(self.profiles.resolve, agent)
+
     async def _ensure(self, agent: Any, *, window_view: bool = False) -> LiveSession:
         """Select the saved identity before opening any browser or reusing a tab."""
         async with self.profile_start_lock:
-            await self._prepare_shared_default(agent)
-            binding = await asyncio.to_thread(self.profiles.resolve, agent)
+            binding = await self._binding_for(agent)
             profile_key = "legacy-attach" if binding.kind == "attach" else binding.key
             for other_id, other in list(self.sessions.items()):
                 previous = getattr(other, "profile_binding", None)
@@ -660,6 +676,20 @@ class LiveSessions:
             await session.close()
             self.sessions.pop(aid, None)
 
+    async def _resolve_cdp_attachment(
+        self, agent: Any, binding: ProfileBinding
+    ) -> tuple[str, str]:
+        """Return ``(cdp_url, cdp_target_id)`` when attaching to an external or shell surface."""
+        if binding.kind == "attach":
+            return (self.cdp_url, "")
+        resolver = self.surface_cdp_resolver
+        if resolver is None or isinstance(agent, PanelBrowser):
+            return ("", "")
+        resolved = await resolver(f"agent:{agent.agent_id}")
+        if resolved and resolved[0]:
+            return (str(resolved[0]), str(resolved[1]))
+        return ("", "")
+
     async def _ensure_managed(
         self,
         agent: Any,
@@ -717,11 +747,13 @@ class LiveSessions:
                     await self._close_starting(session)
                 raise
             try:
+                cdp_url, cdp_target_id = await self._resolve_cdp_attachment(agent, binding)
                 result = await session.command(
                     "ensure",
                     {
                         "profile_dir": str(binding.path),
                         "window_view": window_view,
+                        "panel": isinstance(agent, PanelBrowser),
                         "workspace": str(folder / "workspace"),
                         "executable": str(install.browser_executable(self.data_dir)),
                         "creationflags": NO_WINDOW_CREATIONFLAGS,
@@ -729,7 +761,8 @@ class LiveSessions:
                             Path(__file__).parents[2] / "assets" / "icons" / "dodaios.ico"
                         ),
                         "allowed_domains": list(binding.domains),
-                        "cdp_url": self.cdp_url if binding.kind == "attach" else "",
+                        "cdp_url": cdp_url,
+                        "cdp_target_id": cdp_target_id,
                     },
                     timeout=_START_TIMEOUT_S,
                 )
@@ -982,7 +1015,7 @@ class LiveSessions:
                     self._closing_tasks.pop(session.agent_id, None)
 
     async def subscribe(self, agent: Any) -> tuple[LiveSession, LiveUpdates]:
-        session = await self.ensure(agent, window_view=True)
+        session = await self.ensure(agent, window_view=not isinstance(agent, PanelBrowser))
         queue = LiveUpdates()
         session.subscribers.add(queue)
         try:

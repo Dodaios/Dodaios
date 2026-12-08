@@ -1224,7 +1224,7 @@ def step_finalize() -> None:
     # the authoritative full text is docs/legal/TERMS.md (and the desktop app's
     # Terms view). Declining stops setup: Jarvis is not usable without it.
     from dodaios.setup.onboarding_meta import CURRENT_TERMS_VERSION
-    from dodaios.setup.state import accept_terms, mark_onboarding_complete
+    from dodaios.setup.state import accept_terms, mark_onboarding_complete, mark_setup_complete
 
     _println(f"Terms of Use & Disclaimer (v{CURRENT_TERMS_VERSION}) — short version:")
     _println('  • Free & open-source, provided "as is": no warranty, no liability.')
@@ -1256,7 +1256,7 @@ def step_finalize() -> None:
     # onboarding gate treats setup as done and does NOT re-run its own
     # onboarding (the CLI wizard and the app share one setup_state.json).
     mark_onboarding_complete()
-    cfg.mark_setup_complete()
+    mark_setup_complete()
     _println()
     _println("✓ Setup complete. Enjoy Dodaios!")
     _println()
@@ -1333,7 +1333,9 @@ def run() -> int:
             f"By running the non-interactive installer you accept the Terms of Use "
             f"(v{CURRENT_TERMS_VERSION}, docs/legal/TERMS.md)."
         )
-        cfg.mark_setup_complete()
+        from dodaios.setup.state import mark_setup_complete
+
+        mark_setup_complete()
         _println("✓ Setup marker written.  Starting Dodaios...")
         return 0
 

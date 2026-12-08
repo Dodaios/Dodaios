@@ -53,13 +53,14 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Mapping
-from typing import Final
+from typing import Any, Final
 
 __all__ = [
     "BUDGET_SHARE",
     "CEILING_CALLS",
     "FIRST_MOVE_CALLS",
     "FULL_PERCENT",
+    "MAX_FAILED",
     "REPLAY_CALLS",
     "USAGE_FRESH_S",
     "Budget",
@@ -82,6 +83,11 @@ CEILING_CALLS: Final[int] = 200
 REPLAY_CALLS: Final[int] = 40
 #: The same cap under the name it had while only ``first_move`` replayed.
 FIRST_MOVE_CALLS: Final[int] = REPLAY_CALLS
+#: Replays in a row that may fail before the round starts no more. A failed one
+#: says nothing, may have been paid for, and can take the replay's whole time
+#: limit. On a machine at 100 % CPU the low-priority CLI may get no time at all,
+#: so without this every replay of the round could fail that way.
+MAX_FAILED: Final[int] = 3
 #: A usage reading older than this is a snapshot, not a reading: the round then
 #: counts the windows as unreadable, since a number that does not move could
 #: never stop it.
@@ -95,7 +101,9 @@ def plan_usage(platform: str, *, now: Callable[[], float] = time.time) -> Usage 
     """How full the active ``platform`` account's windows are; ``None``: not readable.
 
     Read through ``agent_usage`` (at most once a minute per account). A reading
-    that is neither live nor fresh (:data:`USAGE_FRESH_S`) counts as unreadable.
+    that is neither live nor fresh (:data:`USAGE_FRESH_S`) cannot say that there
+    is room, so it counts as unreadable. It can say that there is none: a window
+    it shows as full (:data:`FULL_PERCENT`) stays full until it resets.
     """
     try:
         from dodaios import agent_accounts, agent_usage
@@ -109,9 +117,24 @@ def plan_usage(platform: str, *, now: Callable[[], float] = time.time) -> Usage 
         return None
     if found is None or found.status != "ok" or not found.windows:
         return None
+    windows = list(found.windows)
     if found.source != "live" and (found.as_of is None or now() - found.as_of > USAGE_FRESH_S):
-        return None
-    return {f"{w.kind}:{w.scope_label or w.raw_label or ''}": w.percent for w in found.windows}
+        windows = [w for w in windows if _still_full(w, found.as_of, now())]
+        if not windows:
+            return None
+    return {f"{w.kind}:{w.scope_label or w.raw_label or ''}": w.percent for w in windows}
+
+
+def _still_full(window: Any, as_of: float | None, now: float) -> bool:
+    """Whether a window an old reading shows as full cannot have reset since."""
+    from dodaios.agent_usage import epoch_of_iso
+
+    if window.percent < FULL_PERCENT:
+        return False
+    ends = epoch_of_iso(window.resets_at)
+    if ends is None and as_of is not None and window.window_minutes:
+        ends = as_of + window.window_minutes * 60  # it resets at the latest by then
+    return ends is not None and now < ends
 
 
 class Budget:
@@ -140,6 +163,10 @@ class Budget:
         #: The cap that held at the last question: the ceiling, or the fallback.
         self._limit = self.fallback
         self.calls = 0
+        #: Replays that failed since the last one that worked.
+        self._failed = 0
+        #: The round's replays were stopped because they kept failing.
+        self.failed_out = False
         #: Why the last refusal happened ("" while calls are allowed).
         self.stopped = ""
         #: The most of one usage window this round has used so far, in percent points.
@@ -213,6 +240,21 @@ class Budget:
             self.calls += calls
             return ""
 
+    def outcome(self, error: str) -> None:
+        """How a replay that was allowed ended: ``""`` when it worked, else why it failed.
+
+        After :data:`MAX_FAILED` failures in a row no call starts in this round.
+        The tasks that are left say "budget", so the next round goes on with them.
+        The reason goes into the app's log, so it keeps only what stands before the
+        first colon: what follows may be what the CLI itself said.
+        """
+        with self._lock:
+            self._failed = self._failed + 1 if error else 0
+            if self._failed >= MAX_FAILED and not self.stopped:
+                why = error.partition(":")[0][:120]
+                self.stopped = f"{self._failed} replays in a row failed, the last: {why}"
+                self.failed_out = True
+
     def public(self) -> dict[str, object]:
         """What the round's report keeps of it (``NightReport.calls``)."""
         return {
@@ -220,6 +262,7 @@ class Budget:
             "cap": self.cap,
             "fallback": self.fallback,
             "stopped": self.stopped,
+            "failed": self.failed_out,
             "share": round(self.share, 2),
             "usage_read": self.read,
         }

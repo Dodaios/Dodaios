@@ -1,5 +1,5 @@
 /**
- * Whole-app zoom: which keys zoom the window in, out and back to 100 %, and
+ * Whole-app zoom: which keys zoom the window in, out and back to its start level, and
  * which zoom level comes next.
  *
  * ## Why the keys are read as characters, not as key positions
@@ -19,6 +19,11 @@
  *
  * Letters, digits and F-keys keep the position rule of the other in-app chords,
  * so a recorded Ctrl+Z means the same key it did when it was recorded.
+ *
+ * A mouse or keyboard utility that sends the zoom keys for a button of its own
+ * often types them with no key position at all (`code` is empty); `=` counts
+ * there too. Devices with dedicated zoom buttons send the keys `ZoomIn` and
+ * `ZoomOut`; they zoom without any chord, like the wheel does.
  *
  * ## AltGr
  *
@@ -42,6 +47,23 @@ export const APP_ZOOM_LEVELS: readonly number[] = [
   0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3,
 ];
 
+/** A screen at least this many CSS pixels wide starts at 125 %. */
+export const APP_ZOOM_WIDE_SCREEN_PX = 1920;
+
+/**
+ * The level a window starts at until the person picks one.
+ *
+ * At 100 % the app's type is small on a large monitor (maintainer, 2560 px
+ * wide, 2026-12-01: "looks right at 125 %"), and 125 % on a laptop screen
+ * leaves the sidebar and a conversation too little room. So the start level
+ * follows the screen: 125 % from a full-HD-wide screen up, 100 % below. The
+ * width is read in CSS pixels, which already has the system's own scaling in
+ * it, so a small screen with many physical pixels stays at 100 %.
+ */
+export function defaultAppZoomLevel(screenWidth: number = typeof window === "undefined" ? 0 : window.screen?.width ?? 0): number {
+  return screenWidth >= APP_ZOOM_WIDE_SCREEN_PX ? 1.25 : 1;
+}
+
 export function defaultAppZoomBindings(platform: ChordPlatform = hostChordPlatform()): AppZoomBindings {
   const mod = platform === "mac" ? "cmd" : "ctrl";
   return { in: `${mod}+plus`, out: `${mod}+minus`, reset: `${mod}+0` };
@@ -55,8 +77,9 @@ export function snapAppZoom(level: number): number {
   );
 }
 
-export function nextAppZoom(level: number, intent: AppZoomIntent): number {
-  if (intent === "reset") return 1;
+/** The level one step away; `start` is the level a reset goes back to. */
+export function nextAppZoom(level: number, intent: AppZoomIntent, start = 1): number {
+  if (intent === "reset") return snapAppZoom(start);
   const index = APP_ZOOM_LEVELS.indexOf(snapAppZoom(level));
   const next = intent === "in" ? index + 1 : index - 1;
   return APP_ZOOM_LEVELS[Math.min(APP_ZOOM_LEVELS.length - 1, Math.max(0, next))];
@@ -108,7 +131,7 @@ export function appZoomKeyToken(event: Pick<AppZoomKeyEvent, "key" | "code">): s
   if (code === "NumpadSubtract") return "minus";
   if (/^Numpad[0-9]$/.test(code)) return code.slice(6);
   if (code === "NumpadInsert") return "0"; // keypad 0 with NumLock off
-  if (key === "+" || (key === "=" && code === "Equal")) return "plus";
+  if (key === "+" || (key === "=" && (code === "Equal" || code === ""))) return "plus";
   if (key === "-" || (key === "_" && code === "Minus")) return "minus";
   if (key === "?") return "question";
   if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
@@ -147,8 +170,13 @@ export function appZoomChordMatches(event: AppZoomKeyEvent, combo: string): bool
   });
 }
 
+/** The keys of a device's own zoom buttons. */
+const DEDICATED_ZOOM_KEYS: Record<string, AppZoomIntent> = { ZoomIn: "in", ZoomOut: "out" };
+
 /** Which zoom step this keydown asks for, or null when it is none of them. */
 export function appZoomIntentFor(event: AppZoomKeyEvent, bindings: AppZoomBindings): AppZoomIntent | null {
+  const dedicated = DEDICATED_ZOOM_KEYS[event.key];
+  if (dedicated && !event.ctrlKey && !event.metaKey && !event.altKey) return dedicated;
   for (const intent of APP_ZOOM_INTENTS) {
     const combo = bindings[intent];
     if (combo && appZoomChordMatches(event, combo)) return intent;

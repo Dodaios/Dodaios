@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import dodaios_harness, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import CatalogCache, catalog_key
 from dodaios.agent_chat.effort import (
@@ -37,6 +37,12 @@ from dodaios.agent_chat.runner_cli.base import (
     log,
 )
 from dodaios.agent_chat.runner_cli.claude_stream import subagent_status
+from dodaios.agent_chat.subagent_events import (
+    is_spawn_tool,
+    make_subagent_finished,
+    make_subagent_started,
+    parse_launch_receipt,
+)
 
 
 def codex_argv_prefix() -> list[str]:
@@ -71,8 +77,75 @@ def read_codex_models(*, required_model: str = "") -> list[dict[str, Any]] | Non
         lambda: _rc.discover_codex_models(argv, env, cwd),
         required_model=required_model,
     )
+    if rows:
+        model_lists.remember("codex-cli", rows)
     _remember_models("codex-cli", rows)
     return rows
+
+
+def codex_identity_args() -> list[str]:
+    """The flags of a Jarvis seat on Codex (the lead's own turns and their replays).
+
+    A Jarvis seat must use the browser and connections visible in Jarvis.
+    Inheriting the coding CLI's plugins gives it a second, unrelated
+    browser whose actions never appear in the agent's live viewer.
+    """
+    args = ["--ignore-user-config", "--ignore-rules"]
+    for feature in ("browser_use", "plugins", "computer_use", "apps", "web_search_request"):
+        args += ["--disable", feature]
+    # The vendor's own web search is off too: results come from the Dodaios web tools.
+    return [*args, "-c", 'web_search="disabled"']
+
+
+def codex_effort(model: str, effort: str) -> str:
+    """``effort`` as ``model`` takes it.
+
+    The account's catalog says which levels THIS model takes (5.5 stops
+    at xhigh, terra goes to ultra); an unsupported level is snapped
+    rather than sent for the server to reject.
+    """
+    prepared = _PREPARED_MODELS.get()
+    models = (
+        prepared.get("codex-cli")
+        if prepared is not None and "codex-cli" in prepared
+        else _rc.read_codex_models()
+    )
+    for row in models or []:
+        if row.get("id") == model and "efforts" in row:
+            return snap_to_ladder(effort, list(row["efforts"]))
+    return effort
+
+
+def _parse_codex_review(prompt: str) -> tuple[list[str], str] | None:
+    """Split ``/review [args]`` into ``codex exec review`` flags and optional prompt."""
+    stripped = prompt.lstrip()
+    if not stripped.startswith("/"):
+        return None
+    parts = stripped.split(None, 1)
+    if parts[0].lower() != "/review":
+        return None
+    rest = parts[1].strip() if len(parts) > 1 else ""
+    if not rest:
+        return ["--uncommitted"], ""
+    tokens = rest.split()
+    flags: list[str] = []
+    prompt_parts: list[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "--uncommitted":
+            flags.append(tok)
+            i += 1
+        elif tok in {"--base", "--commit", "--title"} and i + 1 < len(tokens):
+            flags.extend([tok, tokens[i + 1]])
+            i += 2
+        else:
+            prompt_parts.append(tok)
+            i += 1
+    custom = " ".join(prompt_parts).strip()
+    if not flags and not custom:
+        flags = ["--uncommitted"]
+    return flags, custom
 
 
 def plan_codex(
@@ -86,6 +159,30 @@ def plan_codex(
     identity: dodaios_harness.Identity | None = None,
 ) -> CliPlan:
     mode = normalize_permission("codex-cli", permission_mode)
+    review = _parse_codex_review(prompt) if identity is None else None
+    if review is not None:
+        review_flags, review_prompt = review
+        base = _rc.codex_argv_prefix()
+        argv = [*base, "exec", "review", "--json", "--skip-git-repo-check"]
+        if model:
+            effort = codex_effort(model, effort)
+        if effort:
+            argv += ["-c", f"model_reasoning_effort={effort}"]
+        argv += ["-c", "model_reasoning_summary=detailed"]
+        if model:
+            argv += ["--model", model]
+        argv += review_flags
+        stdin_text: str | None = None
+        if review_prompt:
+            argv += ["-"]
+            stdin_text = review_prompt
+        return CliPlan(
+            argv,
+            dodaios_harness.apply_env(_rc._account_env("codex")),
+            stdin_text,
+            "codex",
+            resume,
+        )
     # Codex reads the prompt from stdin, which has no length limit: the
     # identity rides in front of it on a fresh conversation. (Its
     # ``model_instructions_file`` REPLACES the CLI's own instructions rather
@@ -101,14 +198,7 @@ def plan_codex(
     # the person's ~/.codex/config.toml is never touched.
     argv += dodaios_harness.codex_config_args(identity.session_id if identity else None)
     if identity is not None:
-        # A Jarvis seat must use the browser and connections visible in Jarvis.
-        # Inheriting the coding CLI's plugins gives it a second, unrelated
-        # browser whose actions never appear in the agent's live viewer.
-        argv += ["--ignore-user-config", "--ignore-rules"]
-        for feature in ("browser_use", "plugins", "computer_use", "apps", "web_search_request"):
-            argv += ["--disable", feature]
-        # The vendor's own web search is off too: results come from the Dodaios web tools.
-        argv += ["-c", 'web_search="disabled"']
+        argv += codex_identity_args()
     # The TUI's presets, spelled out for ``exec`` (codex 0.149): Read only /
     # Auto (workspace-write) / Full access (``--yolo``), plus "approve for
     # me" — Codex's own reviewer model decides what would have asked you,
@@ -148,19 +238,7 @@ def plan_codex(
         sandbox = "workspace-write" if mode == "auto" else "read-only"
         argv += ["-c", f'sandbox_mode="{sandbox}"']
     if model:
-        # The account's catalog says which levels THIS model takes (5.5 stops
-        # at xhigh, terra goes to ultra); an unsupported level is snapped
-        # rather than sent for the server to reject.
-        prepared = _PREPARED_MODELS.get()
-        models = (
-            prepared.get("codex-cli")
-            if prepared is not None and "codex-cli" in prepared
-            else _rc.read_codex_models()
-        )
-        for row in models or []:
-            if row.get("id") == model and "efforts" in row:
-                effort = snap_to_ladder(effort, list(row["efforts"]))
-                break
+        effort = codex_effort(model, effort)
     if effort:
         argv += ["-c", f"model_reasoning_effort={effort}"]
     # Without a summary setting no ``reasoning`` items appear at all.
@@ -168,7 +246,8 @@ def plan_codex(
     if model:
         argv += ["--model", model]
     argv += ["-"]  # prompt on stdin
-    text = _PLAN_PREAMBLE + prompt if mode == "plan" else prompt
+    is_slash = prompt.lstrip().startswith("/")
+    text = _PLAN_PREAMBLE + prompt if mode == "plan" and not is_slash else prompt
     return CliPlan(
         argv, dodaios_harness.apply_env(_rc._account_env("codex")), text, "codex", resume
     )
@@ -187,7 +266,6 @@ class _CodexState:
     started_at: dict[str, float] = field(default_factory=dict)
     #: The last top-level ``error`` notification (retryable until turn.failed).
     last_error: str | None = None
-    failed_tools: set[str] = field(default_factory=set)
     #: What the stream said about a usage / rate limit (``model_fallback``).
     limit: LimitSignal = field(default_factory=LimitSignal)
     #: A sub-agent's thread id -> the ``spawn_agent`` call that started it.
@@ -215,6 +293,83 @@ def _codex_item_id(st: _CodexState, item: dict[str, Any]) -> str:
 
 #: Codex's word for a sub-agent that is still working.
 _CODEX_AGENT_LIVE: Final = frozenset({"pending_init", "running"})
+
+
+def _codex_agent_state(raw: Any) -> tuple[str, str]:
+    """Extract ``(status, message)`` from one ``agents_states`` entry.
+
+    Supports both flat dicts (``{"status": "completed", "message": "..."}``)
+    and Rust-tagged enum shapes (``{"completed": "..."}`` or
+    ``{"status": {"completed": "..."}}``).
+    """
+    if isinstance(raw, str):
+        return raw, ""
+    if not isinstance(raw, dict):
+        return "", ""
+    status_raw = raw.get("status")
+    message = str(raw.get("message") or "")
+    if isinstance(status_raw, str):
+        return status_raw, message
+    if isinstance(status_raw, dict) and status_raw:
+        key, val = next(iter(status_raw.items()))
+        return str(key), message or (val if isinstance(val, str) else "")
+    for key in ("completed", "errored", "failed", "shutdown", "interrupted", "not_found"):
+        if key in raw:
+            val = raw[key]
+            return key, message or (val if isinstance(val, str) else "")
+    return "", message
+
+
+def _codex_spawn_started(
+    item: dict[str, Any], item_id: str, prompt: str, receivers: list[str], st: _CodexState
+) -> list[dict[str, Any]]:
+    """Emit ``subagent_started`` for each newly observed receiver of a ``spawn_agent`` item."""
+    out: list[dict[str, Any]] = []
+    agent_type = str(item.get("agent_role") or item.get("agent_type") or "")
+    model = str(item.get("model") or "")
+    for thread_id in receivers:
+        if thread_id in st.agents:
+            continue
+        st.agents[thread_id] = item_id
+        payload: dict[str, Any] = {
+            "turn_id": st.turn_id,
+            "agent_id": item_id,
+            "thread_id": thread_id,
+            "description": prompt.strip().splitlines()[0][:120] if prompt else "",
+            "agent_type": agent_type,
+            "prompt": prompt,
+            "background": True,
+        }
+        if model:
+            payload["model"] = model
+        out.append(make_event("subagent_started", payload))
+    return out
+
+
+def _codex_mcp_subagent_end(
+    turn_id: str, item_id: str, args: Any, output: str, is_error: bool, duration_ms: int | None
+) -> dict[str, Any]:
+    is_receipt, child_id = parse_launch_receipt(output)
+    if is_receipt:
+        return make_subagent_started(turn_id, item_id, args, background=True, thread_id=child_id)
+    return make_subagent_finished(
+        turn_id, item_id, is_error=is_error, summary=output, duration_ms=duration_ms
+    )
+
+
+def _codex_mcp_result(item: dict[str, Any], name: str, st: _CodexState) -> tuple[str, bool]:
+    result = item.get("result")
+    output = json.dumps(result or item.get("error") or {}, ensure_ascii=False)
+    is_error = (
+        bool(item.get("error"))
+        or str(item.get("status") or "") == "failed"
+        or (isinstance(result, dict) and bool(result.get("isError")))
+    )
+    if is_error:
+        # The call's own row shows it. It never fails the turn: the agent read the failure and
+        # may have gone another way, and ``turn.completed`` / ``turn.failed`` say how it ended.
+        st.last_error = st.last_tool_error = f"{name} failed: {output[:300]}"
+    return output, is_error
 
 
 def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> list[dict[str, Any]]:
@@ -251,28 +406,10 @@ def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> l
             )
         )
     if tool == "spawn_agent":
-        for thread_id in receivers:
-            if thread_id in st.agents:
-                continue
-            st.agents[thread_id] = item_id
-            out.append(
-                make_event(
-                    "subagent_started",
-                    {
-                        "turn_id": st.turn_id,
-                        "agent_id": item_id,
-                        "thread_id": thread_id,
-                        "description": prompt.strip().splitlines()[0][:120] if prompt else "",
-                        "agent_type": "",
-                        "prompt": prompt,
-                        "background": True,
-                    },
-                )
-            )
+        out.extend(_codex_spawn_started(item, item_id, prompt, receivers, st))
     for thread_id, raw in states.items():
         agent_id = st.agents.get(str(thread_id))
-        state = raw if isinstance(raw, dict) else {}
-        status = str(state.get("status") or "")
+        status, message = _codex_agent_state(raw)
         if not agent_id or not status or status in _CODEX_AGENT_LIVE:
             continue
         if status in {"shutdown", "not_found"} and agent_id in st.agents_ended:
@@ -285,7 +422,7 @@ def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> l
                     "turn_id": st.turn_id,
                     "agent_id": agent_id,
                     "status": subagent_status(status),
-                    "summary": str(state.get("message") or ""),
+                    "summary": message,
                 },
             )
         )
@@ -418,6 +555,7 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
         else:
             name, args = "WebSearch", {"query": str(item.get("query") or "")}
             summary = args["query"]
+        is_mcp_spawn = itype == "mcp_tool_call" and is_spawn_tool(name)
         if item_id not in st.items:
             st.items[item_id] = (item_id, name)
             st.started_at[item_id] = time.perf_counter()
@@ -433,6 +571,8 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
                     },
                 )
             )
+            if is_mcp_spawn:
+                out.append(make_subagent_started(st.turn_id, item_id, args))
         if phase == "completed":
             if itype == "command_execution":
                 output = str(item.get("aggregated_output") or "")
@@ -451,22 +591,12 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
                 )
                 is_error = str(item.get("status") or "") == "failed"
             elif itype == "mcp_tool_call":
-                result = item.get("result")
-                output = json.dumps(result or item.get("error") or {}, ensure_ascii=False)
-                is_error = (
-                    bool(item.get("error"))
-                    or str(item.get("status") or "") == "failed"
-                    or (isinstance(result, dict) and bool(result.get("isError")))
-                )
-                if is_error:
-                    st.failed_tools.add(name)
-                    st.last_error = st.last_tool_error = f"{name} failed: {output[:300]}"
-                else:
-                    st.failed_tools.discard(name)
+                output, is_error = _codex_mcp_result(item, name, st)
             else:
                 output = "done"
                 is_error = False
             started = st.started_at.get(item_id)
+            duration_ms = int((time.perf_counter() - started) * 1000) if started else None
             out.append(
                 make_event(
                     "tool_result",
@@ -475,12 +605,16 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
                         "call_id": item_id,
                         "output": output,
                         "is_error": is_error,
-                        "duration_ms": int((time.perf_counter() - started) * 1000)
-                        if started
-                        else None,
+                        "duration_ms": duration_ms,
                     },
                 )
             )
+            if is_mcp_spawn:
+                out.append(
+                    _codex_mcp_subagent_end(
+                        st.turn_id, item_id, args, output, is_error, duration_ms
+                    )
+                )
         return out
     if itype == "error":
         # NOT a failed turn: Codex files warnings here (skills budget, hook
@@ -570,3 +704,78 @@ async def _deliver_codex_images(
             )
         )
     return True
+
+
+def _existing_dir(cwd: Path | None) -> str | None:
+    return str(cwd) if cwd and cwd.is_dir() else None
+
+
+async def compact_codex_thread(
+    thread_id: str, cwd: Path | None = None, *, timeout_s: float = 45.0
+) -> tuple[bool, str]:
+    """Compact a Codex conversation via ``codex app-server`` ``thread/compact/start``."""
+    from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+
+    try:
+        base = _rc.codex_argv_prefix()
+    except CliUnavailable as exc:
+        log.debug("agent chat: codex compact skipped (%s)", exc)
+        return False, str(exc)
+    env = dodaios_harness.apply_env(_rc._account_env("codex"))
+    work = _existing_dir(cwd)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *base,
+            "app-server",
+            env=env,
+            cwd=work,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+            limit=4 * 1024 * 1024,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+    except OSError as exc:
+        log.debug("agent chat: codex app-server launch failed (%s)", exc)
+        return False, str(exc)
+    assert proc.stdin is not None and proc.stdout is not None
+
+    async def send(payload: dict[str, Any]) -> None:
+        assert proc.stdin is not None
+        proc.stdin.write((json.dumps(payload) + "\n").encode("utf-8"))
+        await proc.stdin.drain()
+
+    async def call(request_id: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        await send({"id": request_id, "method": method, "params": params})
+        assert proc.stdout is not None
+        while True:
+            line = await proc.stdout.readline()
+            if not line:
+                raise ValueError("Codex app-server ended before replying")
+            reply = json.loads(line.decode("utf-8", errors="replace"))
+            if not isinstance(reply, dict) or reply.get("id") != request_id:
+                continue
+            if "error" in reply:
+                err = reply["error"]
+                msg = err.get("message") if isinstance(err, dict) else str(err)
+                raise ValueError(msg or "Codex app-server rejected the request")
+            result = reply.get("result")
+            return result if isinstance(result, dict) else {}
+
+    try:
+        async with asyncio.timeout(timeout_s):
+            await call(1, "initialize", {"clientInfo": {"name": "dodaios", "version": "1.0.0"}})
+            await send({"method": "initialized"})
+            await call(2, "thread/compact/start", {"threadId": thread_id})
+        return True, "Conversation compacted."
+    except (TimeoutError, ValueError, OSError) as exc:
+        log.debug("agent chat: codex compact failed: %s", exc)
+        return False, str(exc) or "Codex app-server did not complete compaction."
+    finally:
+        if proc.returncode is None:
+            proc.terminate()
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
+            except TimeoutError:
+                log.debug("agent chat: codex app-server did not exit after terminate; killing")
+                proc.kill()

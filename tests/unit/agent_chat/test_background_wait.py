@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from dodaios.agent_chat.runner_cli import _ClaudeState, translate_claude_line
 
 
@@ -36,6 +38,152 @@ def _waits(lines: list[dict[str, Any]], st: _ClaudeState | None = None) -> list[
         for ev in translate_claude_line(line, st)
         if ev["kind"] == "background_wait"
     ]
+
+
+def _beside(
+    lines: list[dict[str, Any]], st: _ClaudeState | None = None
+) -> list[list[tuple[str, str]]]:
+    """What each ``background_tasks`` event lists, as (text, kind)."""
+    st = st or _ClaudeState(turn_id="t1")
+    return [
+        [(task["text"], task["kind"]) for task in ev["payload"]["tasks"]]
+        for line in lines
+        for ev in translate_claude_line(line, st)
+        if ev["kind"] == "background_tasks"
+    ]
+
+
+def test_work_beside_the_agent_is_named_while_it_still_writes() -> None:
+    lines = [
+        _start("m1"),
+        _task("task_started", "b1", task_type="local_bash", description="Run the full test suite"),
+        _stop("tool_use"),
+        _start("m2"),
+        _task("task_started", "m7", task_type="monitor", description="Watch the deploy"),
+        _stop("tool_use"),
+        _task("task_notification", "b1", status="completed"),
+        _start("m3"),
+        _task("task_updated", "m7", patch={"status": "completed"}),
+    ]
+    assert _beside(lines) == [
+        [("Run the full test suite", "shell")],
+        [("Run the full test suite", "shell"), ("Watch the deploy", "task")],
+        [("Watch the deploy", "task")],
+        [],
+    ]
+    # The agent never ended its message: nothing waits.
+    assert _waits(lines) == []
+
+
+def test_a_sub_agent_counts_as_beside_the_agent_only_in_the_background() -> None:
+    lines = [
+        _task("task_started", "a1", task_type="local_agent", subagent_type="Explore",
+              description="Find the route"),
+        _task("task_started", "a2", task_type="local_agent", subagent_type="Explore",
+              description="Read the docs", is_backgrounded=True),
+        _task("task_updated", "a1", patch={"is_backgrounded": True}),
+        _task("task_updated", "a2", patch={"status": "completed"}),
+    ]
+    assert _beside(lines) == [
+        [("Read the docs", "agent")],
+        [("Find the route", "agent"), ("Read the docs", "agent")],
+        [("Find the route", "agent")],
+    ]
+
+
+def test_a_command_the_agent_waits_for_does_not_run_beside_it() -> None:
+    # Claude Code 2.x makes a task of every command that runs for more than a
+    # moment, and says whether the agent waits for it (line shapes from a real run).
+    lines = [
+        _task("task_started", "f1", task_type="local_bash", description="Sleep then echo",
+              is_backgrounded=False, tool_use_id="toolu_fg"),
+        _task("task_started", "b1", task_type="local_bash", description="Run the suite",
+              is_backgrounded=True, tool_use_id="toolu_bg"),
+        _task("task_notification", "f1", status="completed"),
+        _task("task_started", "f2", task_type="local_bash", description="Build the bundle",
+              is_backgrounded=False, tool_use_id="toolu_fg2"),
+        # The agent stops waiting for the build: it runs beside it from here on.
+        _task("task_updated", "f2", patch={"is_backgrounded": True}),
+        _task("task_updated", "b1", patch={"status": "completed"}),
+    ]
+    assert _beside(lines) == [
+        [("Run the suite", "shell")],
+        [("Run the suite", "shell"), ("Build the bundle", "shell")],
+        [("Build the bundle", "shell")],
+    ]
+
+
+@pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
+def test_overview_task_snapshots_follow_concurrent_shells(status: str) -> None:
+    foreground = {"id": "fg", "text": "Build", "kind": "shell"}
+    background = {"id": "bg", "text": "Test", "kind": "shell"}
+    monitor = {"id": "watch", "text": "Watch", "kind": "task"}
+    steps = [
+        (_task("task_started", "fg", task_type="local_bash", description="Build",
+               is_backgrounded=False), []),
+        (_task("task_started", "bg", task_type="local_bash", description="Test",
+               is_backgrounded=True), [background]),
+        (_task("task_progress", "bg", description="Still running"), [background]),
+        (
+            _task("task_started", "watch", task_type="monitor", description="Watch"),
+            [background, monitor],
+        ),
+        (_task("task_updated", "bg", patch={"is_backgrounded": False}), [monitor]),
+        (_task("task_updated", "fg", patch={"is_backgrounded": True}), [foreground, monitor]),
+        (_task("task_updated", "fg", patch={"status": status}), [monitor]),
+        (_task("task_notification", "watch", status="completed"), []),
+        (_task("task_notification", "bg", status="completed"), []),
+    ]
+    state = _ClaudeState(turn_id="t1")
+    listed: list[dict[str, str]] = []
+    for line, expected in steps:
+        for event in translate_claude_line(line, state):
+            if event["kind"] == "background_tasks":
+                listed = event["payload"]["tasks"]
+        assert listed == expected, line
+
+
+def test_overview_wait_does_not_list_a_foreground_shell() -> None:
+    assert _waits([
+        _start("m1"),
+        _task("task_started", "fg", task_type="local_bash", description="Build",
+              is_backgrounded=False),
+        _task("task_started", "bg", task_type="local_bash", description="Test",
+              is_backgrounded=True),
+        _stop("end_turn"),
+        _task("task_updated", "bg", patch={"is_backgrounded": False}),
+    ]) == [["Test"], []]
+
+
+def test_a_background_agent_names_the_call_that_opens_its_conversation() -> None:
+    st = _ClaudeState(turn_id="t1")
+    lines = [
+        _task("task_started", "a1", task_type="local_agent", subagent_type="Explore",
+              description="Read the docs", is_backgrounded=True, tool_use_id="toolu_spawn"),
+        _task("task_started", "b1", task_type="local_bash", description="pytest",
+              is_backgrounded=True, tool_use_id="toolu_bash"),
+    ]
+    listed = [
+        ev["payload"]["tasks"]
+        for line in lines
+        for ev in translate_claude_line(line, st)
+        if ev["kind"] == "background_tasks"
+    ]
+    assert listed[-1] == [
+        {"id": "a1", "text": "Read the docs", "kind": "agent", "agent_id": "toolu_spawn"},
+        {"id": "b1", "text": "pytest", "kind": "shell"},
+    ]
+
+
+def test_an_unchanged_list_is_not_said_twice() -> None:
+    lines = [
+        _task("task_started", "b1", task_type="local_bash", description="pytest"),
+        _task("task_progress", "b1", description="still running"),
+        _task("task_updated", "b1", patch={"status": "running"}),
+        _start("m1"),
+        _stop("end_turn"),
+    ]
+    assert _beside(lines) == [[("pytest", "shell")]]
 
 
 def test_an_ended_message_with_open_shells_waits_on_them() -> None:
@@ -152,6 +300,35 @@ def test_grok_background_shell_monitor_and_subagent_are_open_tasks() -> None:
         _stop("end_turn"),
     ]
     assert _waits(lines, st) == [["Run tests", "Watch CI", "Review the diff"]]
+
+
+def test_grok_background_work_is_named_as_it_starts_and_ends() -> None:
+    lines = [
+        _start("m1"),
+        _grok_call("c1", "run_terminal_command", command="npm test", description="Run tests",
+                   background=True),
+        _grok_result("c1", "<task-id>01a0-b1</task-id>\n<task-type>bash</task-type>\n"),
+        _grok_call("c2", "monitor", command="python watch.py", description="Watch CI"),
+        _grok_result(
+            "c2", "Monitor started (task 01a0-m1, timeout 36000000ms).\nYou will be notified."
+        ),
+        _grok_call("c3", "spawn_subagent", description="Review the diff", prompt="..."),
+        _grok_result(
+            "c3",
+            "Subagent started in background.\nsubagent_id: 01a0-s1\ntype: code-reviewer\n"
+            "description: Review the diff\n",
+        ),
+        _grok_call("c4", "read_file", path="a.txt"),
+        _grok_result("c4", 'ok\nBackground task "01a0-b1" completed'),
+        {"type": "result", "subtype": "success", "result": "Done.", "session_id": "g1"},
+    ]
+    assert _beside(lines, _grok_state()) == [
+        [("Run tests", "shell")],
+        [("Run tests", "shell"), ("Watch CI", "task")],
+        [("Run tests", "shell"), ("Watch CI", "task"), ("Review the diff", "agent")],
+        [("Watch CI", "task"), ("Review the diff", "agent")],
+        [],
+    ]
 
 
 def test_grok_task_end_reminders_close_tasks() -> None:

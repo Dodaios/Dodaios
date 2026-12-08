@@ -1,9 +1,11 @@
-import { ArrowLeft, ArrowRight, House } from "lucide-react";
+import { ArrowLeft, ArrowRight, House, PanelLeft } from "lucide-react";
 
 import { useT } from "@/i18n";
 import { useEventStore } from "@/store/events";
 import { useSectionHistory } from "@/hooks/useSectionHistory";
-import { startNewTextChat } from "@/lib/newChat";
+import { goHome } from "@/components/layout/NavRail";
+import { useSectionCoversSidebar } from "@/lib/fullscreenSections";
+import { useNavSidebarStore } from "@/store/navSidebar";
 
 /**
  * One shape for every caption control in this group.
@@ -19,15 +21,16 @@ const NAV_BUTTON =
   "disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground";
 
 /**
- * The caption's leading navigation: home, back and forward.
+ * The caption's leading navigation: the sidebar, back and forward.
  *
  * Rendered at the far left of the window caption (see TopBar), so it is on
  * screen for EVERY section — chat, agents, voice, settings — with no second
  * bar per view. Back/forward walk the visited-section history
  * (`useSectionHistory`): back returns to the previously visited section, and
  * forward only re-applies an undone step, staying disabled until one exists.
- * Home is always live: it opens the front page with a fresh chat, the same
- * screen Jarvis starts on, from wherever the window is.
+ * The first button folds the sidebar's list away and brings it back. A
+ * section that fills the window has no sidebar, and so no house on its rail:
+ * there the first button is Home instead.
  * A detached solo window is pinned to one view, so the group stays out of it.
  */
 export function SectionNavButtons() {
@@ -40,6 +43,9 @@ export function SectionNavButtons() {
   const backLabel = t("topbar.nav_back");
   const forwardLabel = t("topbar.nav_forward");
   const homeLabel = t("topbar.nav_home");
+  const coversSidebar = useSectionCoversSidebar();
+  const folded = useNavSidebarStore((state) => state.collapsed || state.narrow);
+  const sidebarLabel = t(folded ? "topbar.sidebar_show" : "topbar.sidebar_hide");
 
   return (
     <div
@@ -48,16 +54,30 @@ export function SectionNavButtons() {
       role="group"
       aria-label={t("sidebar.sections")}
     >
-      <button
-        type="button"
-        data-testid="section-nav-home"
-        onClick={() => startNewTextChat()}
-        aria-label={homeLabel}
-        title={homeLabel}
-        className={NAV_BUTTON}
-      >
-        <House className="h-4 w-4" aria-hidden />
-      </button>
+      {coversSidebar ? (
+        <button
+          type="button"
+          data-testid="section-nav-home"
+          onClick={() => goHome()}
+          aria-label={homeLabel}
+          title={homeLabel}
+          className={NAV_BUTTON}
+        >
+          <House className="h-4 w-4" aria-hidden />
+        </button>
+      ) : (
+        <button
+          type="button"
+          data-testid="section-nav-sidebar"
+          onClick={() => useNavSidebarStore.getState().toggle()}
+          aria-label={sidebarLabel}
+          aria-expanded={!folded}
+          title={sidebarLabel}
+          className={NAV_BUTTON}
+        >
+          <PanelLeft className="h-4 w-4" aria-hidden />
+        </button>
+      )}
       <button
         type="button"
         data-testid="section-nav-back"

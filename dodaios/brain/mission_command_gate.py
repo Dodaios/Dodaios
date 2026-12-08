@@ -106,8 +106,10 @@ _STATUS_PATTERN_EN = re.compile(
         # 'how far (are we|along|is it)'
         how\s+far\s+(?:are|is|along)
         |
-        # 'progress?' / 'any progress'
-        (?:^|\s)(?:any\s+)?progress\b
+        # 'progress?' / 'any progress' / 'what's the progress'
+        ^(?:jarvis[,\s]+)?(?:any\s+)?progress(?=\s*[?.!]*\s*$)
+        |
+        (?:any\s+|what(?:'s|\s+is)\s+(?:the\s+)?|how(?:'s|\s+is)\s+(?:the\s+)?)progress
     )\b
     """,
     re.IGNORECASE | re.VERBOSE,

@@ -40,6 +40,14 @@ export interface ThreadSelection {
   fromTeam?: string;
 }
 
+/** A terminal agent shown in the main column, over the thread that was open there. */
+export interface OpenPane {
+  /** Its lifetime id: stable across a rename and a move to another workspace. */
+  historyId: string;
+  workspaceId: string;
+  name: string;
+}
+
 /** `ThreadSelection.team` of a team thread that has not started yet. */
 export const TEAM_DRAFT = "new";
 
@@ -70,6 +78,7 @@ const SELECTION_KEY = "jarvis.agenticIde.threadSelection.v1";
 const PROJECT_OF_KEY = "jarvis.agenticIde.threadProjects.v1";
 const SEEN_KEY = "jarvis.agenticIde.threadSeen.v1";
 const ARCHIVED_KEY = "jarvis.agenticIde.threadArchived.v1";
+const PINNED_KEY = "jarvis.agenticIde.threadPinned.v1";
 const ORDER_KEY = "jarvis.agenticIde.threadOrder.v1";
 const SPLIT_KEY = "jarvis.agenticIde.threadSplit.v1";
 /** Bounds on the two maps kept in storage — oldest entries go first. */
@@ -155,6 +164,12 @@ interface IdeThreadsState {
   layout: IdeLayout;
   selection: ThreadSelection;
   /**
+   * The terminal agent in front of the main column's thread, or null. The
+   * thread stays open underneath, so closing the agent leads back to it;
+   * opening any thread closes the agent. Not kept across a reload.
+   */
+  pane: OpenPane | null;
+  /**
    * Which project a thread was started in. A thread in a fresh worktree runs
    * in a folder outside the project's own, so its folder alone cannot say.
    */
@@ -163,6 +178,8 @@ interface IdeThreadsState {
   seen: Record<string, number>;
   /** Threads moved out of the list, with when; each project shows them under "Archived". */
   archived: Record<string, number>;
+  /** Threads the person pinned to the top of the sidebar, with when; newest pin first. */
+  pinned: Record<string, number>;
   /** The manual row order, stored only for projects whose list has been rearranged. */
   threadOrder: Record<string, string[]>;
   /** Bumped to ask the thread view to focus its composer. */
@@ -175,6 +192,10 @@ interface IdeThreadsState {
   mainAt: number;
 
   setLayout: (layout: IdeLayout) => void;
+  /** Show a terminal agent where the main column's thread is; nothing else on screen changes. */
+  openPane: (pane: OpenPane) => void;
+  /** Back to the thread underneath; the agent keeps running. */
+  closePane: () => void;
   /** Open an existing thread. */
   openThread: (sessionId: string, projectId: string) => void;
   /** Open an empty draft in a project; its first message starts the thread. */
@@ -198,6 +219,8 @@ interface IdeThreadsState {
   archiveThread: (sessionId: string) => void;
   /** Bring an archived thread back into its project's list. */
   restoreThread: (sessionId: string) => void;
+  /** Keep a thread under "Pinned" at the top of the sidebar, or let it go again. */
+  setPinned: (sessionId: string, pinned: boolean) => void;
   setThreadOrder: (projectId: string, ids: string[] | null) => void;
   /**
    * Show a thread in its own column at `index` among all columns, the main one
@@ -222,9 +245,11 @@ function withoutSplit(state: Pick<IdeThreadsState, "split" | "mainAt">, sessionI
 export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
   layout: "threads",
   selection: read(SELECTION_KEY, parseSelection, { projectId: "", sessionId: null }),
+  pane: null,
   projectOf: read(PROJECT_OF_KEY, parseStringMap, {}),
   seen: read(SEEN_KEY, parseNumberMap, {}),
   archived: read(ARCHIVED_KEY, parseNumberMap, {}),
+  pinned: read(PINNED_KEY, parseNumberMap, {}),
   threadOrder: read(ORDER_KEY, parseThreadOrder, {}),
   focusNonce: 0,
   beforeTeamDraft: null,
@@ -234,27 +259,29 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     if (get().layout === layout) return;
     set({ layout });
   },
+  openPane: (pane) => set({ pane }),
+  closePane: () => set({ pane: null }),
   openThread: (sessionId, projectId) => {
     const selection = { projectId, sessionId };
     write(SELECTION_KEY, selection);
     // A thread shows in one column only: picked for the main one, it leaves its side column.
-    set({ selection, ...withoutSplit(get(), sessionId) });
+    set({ selection, pane: null, ...withoutSplit(get(), sessionId) });
   },
   newThread: (projectId) => {
     const selection = { projectId, sessionId: null };
     write(SELECTION_KEY, selection);
-    set((state) => ({ selection, focusNonce: state.focusNonce + 1 }));
+    set((state) => ({ selection, pane: null, focusNonce: state.focusNonce + 1 }));
   },
   openTeam: (teamId, projectId) => {
     const selection = { projectId, sessionId: null, team: teamId };
     write(SELECTION_KEY, selection);
-    set({ selection });
+    set({ selection, pane: null });
   },
   newTeam: (projectId) => {
     const selection = { projectId, sessionId: null, team: TEAM_DRAFT };
     const current = get().selection;
     const beforeTeamDraft = current.team === TEAM_DRAFT ? get().beforeTeamDraft : current;
-    set((state) => ({ selection, beforeTeamDraft, focusNonce: state.focusNonce + 1 }));
+    set((state) => ({ selection, pane: null, beforeTeamDraft, focusNonce: state.focusNonce + 1 }));
   },
   cancelTeamDraft: () => {
     if (get().selection.team !== TEAM_DRAFT) return;
@@ -266,7 +293,7 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
   openMemberThread: (sessionId, projectId, teamId) => {
     const selection = { projectId, sessionId, fromTeam: teamId };
     write(SELECTION_KEY, selection);
-    set({ selection, ...withoutSplit(get(), sessionId) });
+    set({ selection, pane: null, ...withoutSplit(get(), sessionId) });
   },
   adoptThread: (sessionId, projectId) => {
     const selection = { projectId, sessionId };
@@ -291,9 +318,11 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     const { [sessionId]: _project, ...projectOf } = get().projectOf;
     const { [sessionId]: _seen, ...seen } = get().seen;
     const { [sessionId]: _archived, ...archived } = get().archived;
+    const { [sessionId]: _pinned, ...pinned } = get().pinned;
     write(PROJECT_OF_KEY, projectOf);
     write(SEEN_KEY, seen);
     write(ARCHIVED_KEY, archived);
+    write(PINNED_KEY, pinned);
     for (const [projectId, ids] of Object.entries(get().threadOrder)) {
       if (ids.includes(sessionId)) {
         const remaining = ids.filter((id) => id !== sessionId);
@@ -304,7 +333,7 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
       ? { projectId: get().selection.projectId, sessionId: null }
       : get().selection;
     write(SELECTION_KEY, selection);
-    set({ projectOf, seen, archived, selection, ...withoutSplit(get(), sessionId) });
+    set({ projectOf, seen, archived, pinned, selection, ...withoutSplit(get(), sessionId) });
   },
   setThreadOrder: (projectId, ids) => set((state) => {
     const { [projectId]: _previous, ...rest } = state.threadOrder;
@@ -316,6 +345,8 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     const { [sessionId]: _previous, ...rest } = get().archived;
     const archived = bounded({ ...rest, [sessionId]: Date.now() }, MAX_ARCHIVED);
     write(ARCHIVED_KEY, archived);
+    // Out of the list means out of "Pinned" too.
+    get().setPinned(sessionId, false);
     const selection = get().selection.sessionId === sessionId
       ? { projectId: get().selection.projectId, sessionId: null }
       : get().selection;
@@ -327,6 +358,13 @@ export const useIdeThreadsStore = create<IdeThreadsState>((set, get) => ({
     const { [sessionId]: _archived, ...archived } = get().archived;
     write(ARCHIVED_KEY, archived);
     set({ archived });
+  },
+  setPinned: (sessionId, pin) => {
+    if (pin === sessionId in get().pinned) return;
+    const { [sessionId]: _previous, ...rest } = get().pinned;
+    const pinned = pin ? bounded({ ...rest, [sessionId]: Date.now() }) : rest;
+    write(PINNED_KEY, pinned);
+    set({ pinned });
   },
   placeColumn: (thread, index, replace = false) => {
     const state = get();

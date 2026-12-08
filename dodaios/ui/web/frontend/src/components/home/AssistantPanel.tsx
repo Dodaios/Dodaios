@@ -1,13 +1,11 @@
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, FileText, Sparkles } from "lucide-react";
+import { ChevronRight, FileText, Sparkles, X } from "lucide-react";
 import { PanelStatus, usePanelNow } from "@/components/home/PanelStatus";
 import { EarlierChatsLink } from "@/components/home/EarlierChatsLink";
 import { PanelActivity } from "@/components/home/PanelActivity";
 import { PanelComputers } from "@/components/home/PanelComputers";
 import { PanelOutputs } from "@/components/home/PanelOutputs";
-import { PanelCall } from "@/components/home/PanelCall";
-import { useHomeStore } from "@/store/home";
 import { PanelReach } from "@/components/home/PanelReach";
 import { PanelRituals } from "@/components/home/PanelRituals";
 import { ASSISTANT_ID, PanelRoutines } from "@/components/home/PanelRoutines";
@@ -67,7 +65,7 @@ function useConversation(): { id: string | null; computerId: string } {
  * says who it is, what it is doing, and what it has to show for it.
  *
  * On top its face (the pet the person chose in My Pets, the same one the
- * caption switch and the chat draw), the name the person gave it (from the
+ * sidebar's first row and the chat draw), the name the person gave it (from the
  * wake phrase) and one line for what it is doing right now; the pet plays
  * the row that line describes (`usePanelNow`). Face and name lead back to the conversation. Under
  * them the ways to reach it: a call, Slack and Telegram.
@@ -80,7 +78,13 @@ function useConversation(): { id: string | null; computerId: string } {
  * memory, what it knows about the person), its skills and the chats from
  * before.
  */
-export default function AssistantPanel({ onConversation }: { onConversation: () => void }) {
+export default function AssistantPanel({
+  onConversation,
+  onClose,
+}: {
+  onConversation: () => void;
+  onClose?: () => void;
+}) {
   const t = useT();
   useLocaleChunk("society");
   const setActive = useEventStore((s) => s.setActiveSection);
@@ -92,7 +96,6 @@ export default function AssistantPanel({ onConversation }: { onConversation: () 
   const conversation = useConversation();
   const assistantName = useEventStore((s) => s.assistantName);
   const call = useVoiceModeSwitch();
-  const pending = useHomeStore((s) => s.callPending);
   const now = usePanelNow(conversation.id, call.live);
   const [tab, setTab] = useState<Tab>(readTab);
   const [routineId, setRoutineId] = useState<string | null>(null);
@@ -121,25 +124,44 @@ export default function AssistantPanel({ onConversation }: { onConversation: () 
   const name = ownName && ownName !== NEUTRAL_ASSISTANT_NAME ? ownName : t("sidebar.conversation");
 
   return (
-    <aside aria-label={name} data-testid="assistant-panel"
-      className="flex h-full w-[336px] shrink-0 flex-col overflow-y-auto p-3 scrollbar-jarvis">
-      <div className="rounded-xl border border-border bg-card p-3">
-        {call.live || pending ? (
-          <PanelCall name={name} pet={now.pet} call={call} />
-        ) : (
-          <>
-            <button type="button" data-testid="assistant-panel-conversation" onClick={onConversation} title={name}
-              className={cn("flex w-full min-w-0 items-center gap-3 rounded-lg p-1 text-left", FOCUS)}>
-              <PetMark size={48} state={now.pet} className="shrink-0" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-base font-semibold text-foreground-strong">{name}</span>
-                <PanelStatus now={now} />
-              </span>
+    <aside
+      aria-label={name}
+      data-testid="assistant-panel"
+      className="flex h-full w-[320px] max-w-[min(320px,90vw)] shrink-0 flex-col overflow-hidden border-l border-border bg-sidebar"
+    >
+      <div className="shrink-0 border-b border-border/60 px-3.5 pb-3 pt-3">
+        <div className="flex items-start gap-1.5">
+          <button
+            type="button"
+            data-testid="assistant-panel-conversation"
+            onClick={onConversation}
+            title={name}
+            className={cn("flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1 text-left transition-colors hover:bg-secondary", FOCUS)}
+          >
+            <PetMark size={48} state={now.pet} className="shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-base font-semibold text-foreground-strong">{name}</span>
+              <PanelStatus now={now} />
+            </span>
+          </button>
+          {onClose && (
+            <button
+              type="button"
+              data-testid="assistant-panel-close"
+              onClick={onClose}
+              aria-label={t("sidebar.assistant_panel_hide")}
+              title={t("sidebar.assistant_panel_hide")}
+              className={cn(
+                "mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground",
+                FOCUS,
+              )}
+            >
+              <X aria-hidden className="h-4 w-4" />
             </button>
+          )}
+        </div>
 
-            <PanelReach call={call} name={name} />
-          </>
-        )}
+        <PanelReach call={call} name={name} />
 
         <div role="tablist" aria-label={name} className="mt-3 flex items-center gap-1">
           {(["activity", "library"] as const).map((id) => (
@@ -151,16 +173,18 @@ export default function AssistantPanel({ onConversation }: { onConversation: () 
             </button>
           ))}
         </div>
+      </div>
 
+      <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3 scrollbar-jarvis">
         {tab === "activity" ? (
-          <div role="tabpanel" className="mt-3">
+          <div role="tabpanel">
             <PanelRoutines onOpen={setRoutineId} />
             <PanelComputers leadComputerId={conversation.computerId} name={name} />
             <PanelActivity name={name} />
             <PanelOutputs name={name} />
           </div>
         ) : (
-          <div role="tabpanel" className="mt-3">
+          <div role="tabpanel">
             <PanelSection id="voice" title={t("sidebar.voice")}>
               <button type="button" data-testid="assistant-voice-model" onClick={() => openSettings("voice")} className={PANEL_ROW_BUTTON}>
                 <span className="shrink-0 text-sm text-foreground">{t("sidebar.voice_model")}</span>

@@ -175,50 +175,69 @@ class WakeMixin(_HostBase):
     ) -> AsyncIterator[_SessionInputBuffer]:
         """Borrow the wake mic or open exactly one fallback session mic."""
         config = getattr(self, "_config", None)
+        from dodaios.core.google_access import subscription_selected
+
+        if subscription_selected(config):
+            # The call records with a capture of its own, or the official
+            # client does: release any offered wake stream for either of them.
+            borrowed = await self._claim_wake_capture_for_session()
+            if borrowed is not None:
+                await borrowed.close()
+                await self._wake_capture_released.wait()
+            client_buffer = _pl._SessionInputBuffer()
+            try:
+                yield client_buffer
+            finally:
+                await client_buffer.close()
+            return
         # An unpinned engine is resolved from the credentials, so the answer
         # is read off the voice loop, like the session build.
         browser_media = bool(
             await _pl._run_voice_critical_thread(lambda: self._realtime_browser_audio(config))
         )
-        buffer = await self._claim_wake_capture_for_session()
-        if browser_media and buffer is None:
-            browser_buffer = _pl._SessionInputBuffer()
-            try:
-                yield browser_buffer
-            finally:
-                await browser_buffer.close()
-            return
-        if buffer is not None:
-            try:
-                yield buffer
-            finally:
-                await buffer.close()
-                # ``buffer.released`` lets the wake owner begin teardown. Wait
-                # for the stronger signal too so no disconnect sound or engine
-                # re-arm can race the still-open native microphone.
-                await self._wake_capture_released.wait()
-            return
+        self._session_browser_audio = browser_media
+        try:
+            buffer = await self._claim_wake_capture_for_session()
+            if browser_media and buffer is None:
+                browser_buffer = _pl._SessionInputBuffer()
+                try:
+                    yield browser_buffer
+                finally:
+                    await browser_buffer.close()
+                return
+            if buffer is not None:
+                try:
+                    yield buffer
+                finally:
+                    await buffer.close()
+                    # ``buffer.released`` lets the wake owner begin teardown. Wait
+                    # for the stronger signal too so no disconnect sound or engine
+                    # re-arm can race the still-open native microphone.
+                    await self._wake_capture_released.wait()
+                return
 
-        async with _pl.MicrophoneCapture(
-            device=self._input_device,
-            max_queue_chunks=_pl.REALTIME_QUEUE_CHUNKS,
-            device_priority=self._input_priority,
-        ) as mic:
-            buffer = _pl._SessionInputBuffer(capture=mic)
+            async with _pl.MicrophoneCapture(
+                device=self._input_device,
+                max_queue_chunks=_pl.REALTIME_QUEUE_CHUNKS,
+                device_priority=self._input_priority,
+            ) as mic:
+                buffer = _pl._SessionInputBuffer(capture=mic)
 
-            async def _unmuted_capture() -> AsyncIterator[AudioChunk]:
-                async for chunk in mic.stream():
-                    # Filter at capture time, not only at the eventual consumer:
-                    # a realtime fallback may replay retained frames after the
-                    # user unmutes and must never resurrect muted audio.
-                    if not getattr(self, "_muted", False):
-                        yield chunk
+                async def _unmuted_capture() -> AsyncIterator[AudioChunk]:
+                    async for chunk in mic.stream():
+                        # Filter at capture time, not only at the eventual consumer:
+                        # a realtime fallback may replay retained frames after the
+                        # user unmutes and must never resurrect muted audio.
+                        if not getattr(self, "_muted", False):
+                            yield chunk
 
-            buffer.start(_unmuted_capture())
-            try:
-                yield buffer
-            finally:
-                await buffer.close()
+                buffer.start(_unmuted_capture())
+                try:
+                    yield buffer
+                finally:
+                    await buffer.close()
+        finally:
+            self._session_browser_audio = None
 
     async def _release_unclaimed_wake_handoff(self) -> None:
         """Give back a wake stream that was offered but never taken.

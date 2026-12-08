@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, FolderGit2, GitBranch, Loader2 } from "lucide-react";
 import type { ContextReading } from "@/components/agentchat/reduce";
+import type { AgentChatProvider } from "@/lib/agentChatApi";
+import { isCloudTarget } from "@/lib/agentCloudApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
-import { inspectGit, prepareGit, type GitRepoInfo } from "@/lib/gitApi";
+import { fetchGitHubBranches, inspectGit, prepareGit, type GitHubBranches, type GitRepoInfo } from "@/lib/gitApi";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { fill, useT } from "@/i18n";
@@ -36,13 +38,16 @@ export function useGitInfo(folder: string): { info: GitRepoInfo | null; loading:
   return { info, loading, refresh };
 }
 
+function sameRepo(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
 /**
  * The strip under the composer: where the thread works, read left to right —
- * the machine, the folder, the branch. A new thread chooses all three, and
- * whether it gets a worktree of its own (the branch is then the one the
- * worktree starts from). A running thread names its folder and leaves the
- * branch alone while the agent works. At the right end: how much of the plan
- * the thread's agent runs on is spent, and how full its context window is.
+ * the machine, the folder (or GitHub repo in cloud mode), the branch. A new
+ * thread chooses all three, and whether it gets a worktree of its own (local
+ * mode). At the right end: how much of the plan the thread's agent runs on is
+ * spent, and how full its context window is.
  */
 export function ThreadBranchBar({
   folder,
@@ -58,9 +63,14 @@ export function ThreadBranchBar({
   base,
   onBase,
   locked,
+  provider = null,
   platform = "",
   contextSessionId = "",
   context,
+  cloudRepo = "",
+  onCloudRepo,
+  cloudBranch = "",
+  onCloudBranch,
 }: {
   /** The thread's folder — the project's for a new thread. */
   folder: string;
@@ -80,12 +90,20 @@ export function ThreadBranchBar({
   onBase: (branch: string) => void;
   /** The agent is working: switching its branch now would pull files from under it. */
   locked: boolean;
+  /** Active provider row (supplies runner-gated `cloud` capability for ThreadMachineChip). */
+  provider?: Pick<AgentChatProvider, "id" | "cloud"> | null;
   /** The Agentic IDE key of the thread's CLI, whose plan usage the bar shows; "" = none. */
   platform?: string;
   /** The thread whose context window the ring shows; "" = no ring (a draft, a CLI that names no window). */
   contextSessionId?: string;
   /** The newest context reading of the thread's events. */
   context?: ContextReading;
+  /** GitHub repository slug (owner/repo) targeted in cloud mode. */
+  cloudRepo?: string;
+  onCloudRepo?: (repo: string) => void;
+  /** Remote branch name targeted in cloud mode. */
+  cloudBranch?: string;
+  onCloudBranch?: (branch: string) => void;
 }) {
   const t = useT();
   const pushToast = useEventStore((state) => state.pushToast);
@@ -93,18 +111,83 @@ export function ThreadBranchBar({
   const [menu, setMenu] = useState<"branch" | null>(null);
   const [switching, setSwitching] = useState(false);
   const [branchQuery, setBranchQuery] = useState("");
+  const [remoteBranches, setRemoteBranches] = useState<GitHubBranches | null>(null);
+  const [remoteLoading, setRemoteLoading] = useState(false);
   const branchAnchor = useRef<HTMLButtonElement | null>(null);
 
   const repo = Boolean(info?.is_repo);
-  const worktreeDraft = draft && checkout === "worktree";
-  const shownBranch = worktreeDraft ? base || info?.branch || "" : info?.branch || "";
+  const isCloud = isCloudTarget(computerId);
+  const effectiveCloudRepo = (cloudRepo || info?.github_repo || "").trim();
+
+  // Fetch remote GitHub branches when targeting a GitHub repo in cloud mode.
+  useEffect(() => {
+    if (!isCloud || !effectiveCloudRepo) {
+      setRemoteBranches(null);
+      return;
+    }
+    const controller = new AbortController();
+    setRemoteLoading(true);
+    void fetchGitHubBranches(effectiveCloudRepo, controller.signal)
+      .then((res) => { if (!controller.signal.aborted) setRemoteBranches(res); })
+      .catch(() => { if (!controller.signal.aborted) setRemoteBranches(null); })
+      .finally(() => { if (!controller.signal.aborted) setRemoteLoading(false); });
+    return () => controller.abort();
+  }, [isCloud, effectiveCloudRepo]);
+
+  const worktreeDraft = draft && !isCloud && checkout === "worktree";
+
+  // Remote branches for cloud mode (from GitHub API, falling back to local remote-tracking refs
+  // only when the selected cloud repo matches the local folder's GitHub remote).
+  const cloudBranchNames = useMemo(() => {
+    if (!isCloud) return [] as string[];
+    if (remoteBranches?.branches && remoteBranches.branches.length > 0) {
+      return remoteBranches.branches;
+    }
+    if (info?.github_repo && effectiveCloudRepo && sameRepo(info.github_repo, effectiveCloudRepo)) {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      if (info.default_branch) {
+        seen.add(info.default_branch);
+        out.push(info.default_branch);
+      }
+      for (const ref of info.remote_branches ?? []) {
+        const name = ref.includes("/") ? ref.split("/").slice(1).join("/") : ref;
+        if (name && !seen.has(name)) {
+          seen.add(name);
+          out.push(name);
+        }
+      }
+      return out;
+    }
+    return [] as string[];
+  }, [isCloud, remoteBranches, info, effectiveCloudRepo]);
+
+  const cloudDefaultBranch = remoteBranches?.default_branch
+    || (info?.github_repo && effectiveCloudRepo && sameRepo(info.github_repo, effectiveCloudRepo)
+      ? info.default_branch
+      : "")
+    || cloudBranchNames[0]
+    || "";
+
+  const shownBranch = isCloud
+    ? (cloudBranch || cloudDefaultBranch || "")
+    : (worktreeDraft ? base || info?.branch || "" : info?.branch || "");
+
   const allBranches = info?.branches ?? [];
   const branchNeedle = branchQuery.trim().toLowerCase();
   const branches = branchNeedle ? allBranches.filter((branch) => branch.name.toLowerCase().includes(branchNeedle)) : allBranches;
+  const filteredCloudBranches = branchNeedle
+    ? cloudBranchNames.filter((name) => name.toLowerCase().includes(branchNeedle))
+    : cloudBranchNames;
   useEffect(() => { if (menu !== "branch") setBranchQuery(""); }, [menu]);
 
   const pickBranch = async (name: string) => {
     setMenu(null);
+    if (isCloud) {
+      // Never touch local git checkout when running in provider cloud.
+      onCloudBranch?.(name);
+      return;
+    }
     if (worktreeDraft) { onBase(name === info?.branch ? "" : name); return; }
     if (!info || name === info.branch) return;
     setSwitching(true);
@@ -119,26 +202,31 @@ export function ThreadBranchBar({
     }
   };
 
+  const showBranchChip = isCloud ? Boolean(effectiveCloudRepo && (shownBranch || cloudBranchNames.length > 0)) : repo;
+  const branchBusy = isCloud ? remoteLoading : (switching || loading);
+
   // Hangs under the composer card: tucked 16 px beneath it, narrower by the
   // card's corner radius on each side, its own corners rounded at the bottom.
   return <div className="relative mx-auto -mt-4 flex w-[calc(100%-2.75rem)] select-none items-center gap-2 rounded-b-2xl border border-t-0 border-border bg-sidebar pb-1 pe-2 ps-1 pt-5" data-testid="thread-branch-bar">
     <div className="flex min-w-0 flex-1 items-center gap-0.5">
-      <ThreadMachineChip computerId={computerId} onChange={onComputer} draft={draft} locked={locked} className={BUTTON} />
+      <ThreadMachineChip computerId={computerId} onChange={onComputer} draft={draft} locked={locked}
+        provider={provider} className={BUTTON} />
       <ThreadFolderChip folder={folder} project={project} projects={projects} info={info} draft={draft}
-        onProject={onProject} onConnect={onConnect} className={BUTTON} />
-      {repo && <button ref={branchAnchor} type="button" className={BUTTON} disabled={switching || (!draft && locked)}
+        onProject={onProject} onConnect={onConnect} className={BUTTON}
+        isCloud={isCloud} cloudRepo={effectiveCloudRepo} onCloudRepo={onCloudRepo} />
+      {showBranchChip && <button ref={branchAnchor} type="button" className={BUTTON} disabled={switching || (!draft && locked)}
         aria-haspopup="menu" aria-expanded={menu === "branch"} data-testid="thread-branch"
-        title={worktreeDraft ? t("ide_threads.worktree_base_title") : locked ? t("ide_threads.agent_on_branch") : t("ide_threads.switch_branch")}
-        onClick={() => { refresh(); setMenu(menu === "branch" ? null : "branch"); }}>
-        {switching || loading ? <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <GitBranch aria-hidden className="h-3.5 w-3.5 shrink-0" />}
+        title={isCloud ? t("ide_threads.cloud_branch_heading") : worktreeDraft ? t("ide_threads.worktree_base_title") : locked ? t("ide_threads.agent_on_branch") : t("ide_threads.switch_branch")}
+        onClick={() => { if (!isCloud) refresh(); setMenu(menu === "branch" ? null : "branch"); }}>
+        {branchBusy ? <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <GitBranch aria-hidden className="h-3.5 w-3.5 shrink-0" />}
         <span className="max-w-[220px] truncate font-mono">{worktreeDraft ? fill(t("ide_threads.from_branch"), { branch: shownBranch || "HEAD" }) : shownBranch || t("ide_git.detached")}</span>
-        {info && info.dirty && !worktreeDraft && <span className="text-warning" title={t("ide_threads.uncommitted_changes")}>•</span>}
+        {!isCloud && info && info.dirty && !worktreeDraft && <span className="text-warning" title={t("ide_threads.uncommitted_changes")}>•</span>}
         <ChevronDown aria-hidden className="h-3 w-3 shrink-0" />
       </button>}
     </div>
     <ThreadPlanUsage platform={platform} className={BUTTON} />
     {contextSessionId && <ThreadContextRing sessionId={contextSessionId} live={context} running={locked} className={BUTTON} />}
-    {draft && repo && <button type="button" aria-pressed={checkout === "worktree"} data-testid="thread-worktree-toggle"
+    {draft && repo && !isCloud && <button type="button" aria-pressed={checkout === "worktree"} data-testid="thread-worktree-toggle"
       className={cn(BUTTON, "shrink-0", checkout === "worktree" && "bg-secondary text-foreground")}
       title={t("ide_threads.worktree_toggle_title")}
       onClick={() => onCheckout(checkout === "worktree" ? "current" : "worktree")}>
@@ -148,20 +236,37 @@ export function ThreadBranchBar({
     </button>}
 
     <ThreadPopover anchor={branchAnchor} open={menu === "branch"} onClose={() => setMenu(null)} label={t("ide_threads.branches")} side="top" width={300}>
-      {allBranches.length > 8 && <ThreadMenuSearch value={branchQuery} onChange={setBranchQuery} placeholder={t("ide_threads.search_branches")} testId="thread-branch-search" />}
+      {(isCloud ? cloudBranchNames.length : allBranches.length) > 8 && (
+        <ThreadMenuSearch value={branchQuery} onChange={setBranchQuery} placeholder={t("ide_threads.search_branches")} testId="thread-branch-search" />
+      )}
       <div role="menu">
-        <ThreadMenuHeading>{worktreeDraft ? t("ide_threads.start_worktree_from") : t("ide_threads.switch_to")}</ThreadMenuHeading>
-        {branches.map((branch) => {
-          const busyElsewhere = !worktreeDraft && Boolean(branch.worktree) && !branch.current;
-          return <ThreadMenuItem key={branch.name} icon={<GitBranch className="h-3.5 w-3.5" />}
-            label={<span className="font-mono text-xs">{branch.name}</span>}
-            selected={branch.name === shownBranch}
-            hint={branch.name === shownBranch ? <Check className="h-3.5 w-3.5" /> : busyElsewhere ? t("ide_threads.in_a_worktree") : branch.name === info?.default_branch ? t("ide_git.hint_default") : undefined}
-            disabled={busyElsewhere}
-            onSelect={() => void pickBranch(branch.name)} />;
-        })}
-        {info && allBranches.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{t("ide_threads.no_local_branches")}</p>}
-        {allBranches.length > 0 && branches.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{t("ide_threads.no_matches")}</p>}
+        <ThreadMenuHeading>
+          {isCloud ? t("ide_threads.cloud_branch_heading") : worktreeDraft ? t("ide_threads.start_worktree_from") : t("ide_threads.switch_to")}
+        </ThreadMenuHeading>
+        {isCloud ? <>
+          {filteredCloudBranches.map((name) => (
+            <ThreadMenuItem key={name} icon={<GitBranch className="h-3.5 w-3.5" />}
+              label={<span className="font-mono text-xs">{name}</span>}
+              selected={name === shownBranch}
+              hint={name === shownBranch ? <Check className="h-3.5 w-3.5" /> : name === cloudDefaultBranch ? t("ide_git.hint_default") : undefined}
+              onSelect={() => void pickBranch(name)} />
+          ))}
+          {cloudBranchNames.length > 0 && filteredCloudBranches.length === 0 && (
+            <p className="px-2 py-2 text-xs text-muted-foreground">{t("ide_threads.no_matches")}</p>
+          )}
+        </> : <>
+          {branches.map((branch) => {
+            const busyElsewhere = !worktreeDraft && Boolean(branch.worktree) && !branch.current;
+            return <ThreadMenuItem key={branch.name} icon={<GitBranch className="h-3.5 w-3.5" />}
+              label={<span className="font-mono text-xs">{branch.name}</span>}
+              selected={branch.name === shownBranch}
+              hint={branch.name === shownBranch ? <Check className="h-3.5 w-3.5" /> : busyElsewhere ? t("ide_threads.in_a_worktree") : branch.name === info?.default_branch ? t("ide_git.hint_default") : undefined}
+              disabled={busyElsewhere}
+              onSelect={() => void pickBranch(branch.name)} />;
+          })}
+          {info && allBranches.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{t("ide_threads.no_local_branches")}</p>}
+          {allBranches.length > 0 && branches.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{t("ide_threads.no_matches")}</p>}
+        </>}
       </div>
     </ThreadPopover>
   </div>;

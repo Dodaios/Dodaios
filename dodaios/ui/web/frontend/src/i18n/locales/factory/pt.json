@@ -1,0 +1,254 @@
+{
+  "factory": {
+    "machine": {
+      "caster": "Posto de vazamento",
+      "press": "Prensa",
+      "press_code": "Prensa",
+      "press_image": "Cabeçote de exposição",
+      "press_model": "Mesa de modelos",
+      "inspection": "Ponte de inspeção",
+      "gripper": "Garra de transferência",
+      "bench": "Bancada de testes"
+    },
+    "console": {
+      "no_order": "Sem pedido",
+      "idle_line": "Esta linha está parada.",
+      "live": "Ao vivo · {time}",
+      "recorded": "Registrado · {time}",
+      "staged": "O vazamento é encenação. O pedido é real.",
+      "question": "O agente espera a sua resposta.",
+      "caster": {
+        "ordered": "Pedido {n} recebido"
+      },
+      "press": {
+        "produced": "Resultado produzido",
+        "file_exists": "O ficheiro existe · {kb} KB",
+        "image_note": "A placa mostra os pixels reais da imagem.",
+        "model_note": "Visível desde a exportação. Antes disso nada era visto.",
+        "stamped": "Alteração {n} estampada",
+        "files": "{n} ficheiros alterados neste pedido",
+        "waiting": "Aguardando o primeiro resultado",
+        "no_change": "Nenhuma alteração registrada ainda",
+        "from_command": "Escrito por um comando · linhas do Git"
+      },
+      "inspection": {
+        "none": "Nenhuma verificação registrada",
+        "none_line": "Não há execução de testes, tipos ou lint registrada para este pedido.",
+        "stale": "A verificação é anterior ao trabalho",
+        "stale_line": "Ela rodou na alteração {n}; o pedido está na alteração {now}.",
+        "passed": "Verificação aprovada",
+        "failed": "Verificação reprovada",
+        "unread": "A verificação rodou, resultado ilegível",
+        "unread_line": "A execução não imprimiu nenhuma linha de resultado."
+      },
+      "check_kind": {
+        "test": "Execução de testes",
+        "types": "Verificação de tipos",
+        "lint": "Execução de lint",
+        "build": "Compilação",
+        "gate": "Execução de controlos"
+      },
+      "gripper": {
+        "released": "Liberado para entrega",
+        "turn_done": "O agente terminou a sua vez.",
+        "holding": "Segurando a peça",
+        "until_done": "Ela segue adiante quando o agente terminar a sua vez."
+      },
+      "bench": {
+        "ready": "Resultado pronto",
+        "waiting": "Nada entregue ainda"
+      }
+    },
+    "plate": {
+      "revision": "Alteração {n} · {files} ficheiros",
+      "ordered": "Pedido feito",
+      "model": "Modelo exportado",
+      "model_note": "{kb} KB · exportado {time}",
+      "no_file": "Nenhum ficheiro indicado",
+      "no_lines": "A alteração não contém linhas.",
+      "more_lines": "Mais {n} linhas alteradas",
+      "awaiting_output": "Ainda sem resultado",
+      "check_passed": "Aprovada",
+      "check_failed": "Reprovada",
+      "check_unread": "Executada, resultado ilegível"
+    },
+    "bench": {
+      "title": "Bancada de testes",
+      "empty": "Nenhum pedido nesta linha",
+      "delivered": "Entregue",
+      "state": {
+        "question": "Espera a sua resposta",
+        "working": "Trabalhando",
+        "delivered": "Entregue",
+        "failed": "Falhou",
+        "stopped": "Parado",
+        "idle": "Ainda sem pedido"
+      },
+      "agent": "Agente: {agent}",
+      "changes": "{n} alterações em {files} ficheiros",
+      "finished_at": "terminado {time}",
+      "no_check": "Nenhuma verificação registrada",
+      "open_hint": "Pressione E no console para abrir o resultado"
+    },
+    "stop": {
+      "name": "Parada {n}",
+      "idle": "Linha parada"
+    },
+    "hud": {
+      "title": "Fábrica",
+      "beta_badge": "BETA",
+      "beta_title": "BETA · Em construção",
+      "beta_body": "Esta fábrica 3D está em construção e ainda não funciona completamente. Controles, física e visual estão em desenvolvimento ativo.",
+      "beta_dismiss": "Entendi",
+      "exit": "Sair",
+      "handheld": "Terminal de mão",
+      "fixture": "Pedidos de exemplo",
+      "offline": "Sem conexão com o aplicativo",
+      "asks": "{agent} pergunta · #{code}",
+      "tram_at": "Bonde da fábrica · na parada {n}",
+      "tram_to": "Bonde da fábrica · próxima parada: {n}",
+      "level": {
+        "first": "Vazamento e prensa",
+        "inspection": "Nível de inspeção",
+        "bench": "Salão da bancada"
+      },
+      "hint_aboard": "Estás no elétrico da fábrica · W A S D ou E: sair na próxima paragem · arrasta para olhar · Tab para o dispositivo",
+      "hint": "Clique para olhar em volta · W A S D para andar · Espaço para pular · Shift para correr · V para mudar a visão · Tab para o terminal de mão",
+      "hint_looking": "W A S D para andar · Espaço para pular · Shift para correr · V para mudar a visão · Tab para o terminal de mão · Esc libera o ponteiro",
+      "view_first": "Primeira pessoa",
+      "view_third": "Terceira pessoa",
+      "sound_on": "Som ligado",
+      "sound_off": "Som desligado",
+      "workshops_nav": "Oficinas"
+    },
+    "prompt": {
+      "alight": "Descer na parada {n}",
+      "alight_next": "Sair na paragem {n}",
+      "getting_off": "Vais sair na paragem {n} …",
+      "ride_down": "Seguir viagem, poço abaixo",
+      "ride_up": "Seguir viagem, poço acima",
+      "board": "Embarcar no bonde",
+      "call": "Chamar o bonde",
+      "open": "Abrir o resultado de #{code}",
+      "talk": "Falar com {agent}",
+      "replay": "Passar o pedido registrado de novo"
+    },
+    "handheld": {
+      "title": "Terminal de mão da fábrica",
+      "close": "Guardar o terminal",
+      "foot": "Cada mensagem vai para a conversa indicada pelo código, e para nenhuma outra.",
+      "tab": {
+        "orders": "Pedidos",
+        "ask": "Perguntas",
+        "new": "Novo pedido",
+        "settings": "Ajustes"
+      },
+      "no_line": "Sem linha",
+      "no_orders": "Nenhum agente de programação tem um pedido agora.",
+      "no_questions": "Nenhum agente espera uma resposta.",
+      "approval": "Pede para executar: {tool}",
+      "allow": "Permitir",
+      "decline": "Recusar",
+      "plan_ready": "Há um plano pronto para a sua revisão. Abra a conversa para ler.",
+      "recommended": "recomendado",
+      "send_answers": "Enviar as respostas",
+      "reply_placeholder": "Sua resposta para #{code}",
+      "send": "Enviar",
+      "send_failed": "Não chegou. Tente de novo.",
+      "fact": {
+        "order": "Pedido",
+        "order_value": "N.º {n}, feito {time}",
+        "output": "Resultado",
+        "check": "Verificação",
+        "where": "Onde"
+      },
+      "follow": "Seguir",
+      "following": "Seguindo",
+      "tram_to": "Bonde para a parada {n}",
+      "replay": "Passar de novo",
+      "open_thread": "Abrir a conversa",
+      "message_placeholder": "Mensagem para #{code}",
+      "sent_to": "Enviado para #{code}.",
+      "new": {
+        "agents": "Quem trabalha nisso",
+        "agents_loading": "A ler os agentes de programação…",
+        "no_agents": "Nenhum agente de programação está configurado.",
+        "folder": "Pasta",
+        "other_folder": "Outra pasta",
+        "request": "O que se quer",
+        "placeholder": "Descreva o resultado que você quer.",
+        "place": "Fazer {n} pedidos",
+        "ask_assistant": "Deixar {name} decidir",
+        "placed": "Feito. A nova linha começa no seu posto de vazamento.",
+        "asked": "Entregue. Um pedido aparece quando um agente for iniciado.",
+        "note": "Cada agente escolhido abre uma conversa própria com este pedido. É trabalho real nas suas contas.",
+        "note_fixture": "Modo de exemplo: um pedido novo roda aqui um roteiro e não chega a nenhum agente real."
+      }
+    },
+    "settings": {
+      "graphics": "Gráficos",
+      "quality": {
+        "high": "Alta",
+        "balanced": "Equilibrada",
+        "reduced": "Reduzida"
+      },
+      "quality_note": {
+        "high": "Seis linhas, brilho, o poço inteiro.",
+        "balanced": "Quatro linhas, brilho, menos cenário.",
+        "reduced": "Duas linhas, sem brilho, texturas pequenas. Para hardware gráfico lento."
+      },
+      "calm": "Menos movimento de câmera",
+      "calm_note": "Sem balanço ao andar e sem figuras oscilando; o bonde espera na primeira parada.",
+      "sound_note": "Paisagem sonora industrial opcional; silenciada por padrão e alternável na interface.",
+      "start_over": "Recomeçar a visita"
+    },
+    "viewer": {
+      "title": "Resultado na bancada",
+      "close": "Fechar",
+      "results": "O que o pedido produziu",
+      "nothing": "Este pedido não alterou nem produziu nenhum ficheiro.",
+      "loading": "Carregando",
+      "file_unavailable": "Não foi possível ler o ficheiro.",
+      "file_gone": "O ficheiro não está mais lá.",
+      "file_now": "O ficheiro como está agora, escrito pela última vez {time}. As linhas que esta alteração adicionou estão marcadas.",
+      "truncated": "encurtado",
+      "model_unavailable": "Não foi possível carregar este modelo.",
+      "model_hint": "Arraste para girar · roda para aproximar",
+      "page_note": "Este pedido escreveu uma página que pode rodar. Ela roda selada: seus scripts funcionam, mas ela não alcança nada fora da sua moldura.",
+      "page_run": "Rodar",
+      "kind": {
+        "image": "Imagem",
+        "model": "Modelo 3D",
+        "page": "Página"
+      },
+      "recorded": "Alteração {n} · {tool} · {time}",
+      "mode": {
+        "change": "A alteração",
+        "file": "O ficheiro agora"
+      },
+      "recorded_disk": "Alteração {n} · escrita por um comando de {tool} · {time}"
+    },
+    "fallback": {
+      "title": "A Fábrica precisa de gráficos 3D",
+      "body": "Este computador ou esta janela está sem gráficos 3D agora. Seus pedidos continuam no terminal de mão, e você pode responder aos agentes por lá."
+    },
+    "workshops": {
+      "w01": "01 Fundição de sintaxe",
+      "w02": "02 Montagem de código",
+      "w03": "03 Superfície de app",
+      "w04": "04 Diagrama de vidro",
+      "w05": "05 Laminador de som",
+      "w06": "06 Gráfica de imagem",
+      "w07": "07 Estúdio de filme",
+      "w08": "08 Oficina 3D",
+      "w09": "09 Mundo de jogo",
+      "w10": "10 Montagem final"
+    },
+    "camera": {
+      "overview": "Visão geral",
+      "walk": "Passarela",
+      "tram": "Bonde",
+      "follow": "Seguir peça"
+    }
+  }
+}

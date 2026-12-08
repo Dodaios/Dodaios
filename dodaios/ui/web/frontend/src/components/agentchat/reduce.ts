@@ -5,7 +5,8 @@ import { hideAskBlocks } from "./askFence";
 import { hideMeetingPass } from "./meetingPass";
 import { readToolChoices, type ToolChoice } from "./toolChoices";
 import { parseApprovalCard, parseSavedRule, type ApprovalCardInfo, type ApprovalEdits, type RuleScope, type SavedApprovalRule } from "./actionCard/approvalInfo";
-import { userAttachments, type UserAttachment } from "./userAttachment";
+import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
+import { backgroundTasksFrom, type BackgroundTask } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
 
 export { userAttachments, type UserAttachment };
@@ -305,12 +306,10 @@ export interface UserItem {
   toolChoices?: ToolChoice[];
   /** A Jarvis agent wrote this message into a coding thread on the person's behalf. */
   author?: { agentId: string; name: string };
-  /**
-   * The team engine woke a team lead with this turn; nobody typed it. `update`
-   * brings members' results, `check` asks for the report, `resumed` continues
-   * a goal the person resumed.
-   */
+  /** A team engine turn nobody typed (`update`, `check`, or `resumed`). */
   teamEvent?: TeamEvent;
+  /** `memories_used` lines. Empty: none attached. Absent: this message has no record. */
+  memories?: readonly string[];
   tsMs: number;
 }
 
@@ -376,6 +375,8 @@ export interface TurnItem {
    * the turn is held open until the agents it sent out report back.
    */
   waitingOn?: string[];
+  /** What runs beside the agent right now (`background_tasks`), also while it still writes. */
+  backgroundTasks?: BackgroundTask[];
   /**
    * The setup steps of a turn placed on another computer (`setup_step`), in
    * the order they began; shown until the agent's first output.
@@ -594,14 +595,7 @@ function updateTurn(tl: Timeline, turnId: string, fn: (turn: TurnItem) => TurnIt
   return { ...tl, items: replaceAt(tl.items, idx, next) };
 }
 
-/**
- * The turn is open but nobody is writing: it has said what it had to say and
- * only waits for work it started elsewhere (background tasks, agents it sent
- * out). Such a turn is not the assistant typing.
- */
-export function waitsInBackground(turn: Pick<TurnItem, "status" | "waitingOn">): boolean {
-  return turn.status === "running" && (turn.waitingOn?.length ?? 0) > 0;
-}
+export { waitsInBackground } from "./backgroundWork";
 
 /** A live reasoning block that text or a tool call is about to follow is over. */
 function closeLiveReasoning(turn: TurnItem, nowMs: number): TurnItem {
@@ -1028,15 +1022,13 @@ function closeLiveBlocks(blocks: TurnBlock[], nowMs: number): TurnBlock[] {
 
 function finishSubagent(sub: SubagentState, status: SubagentStatus, nowMs: number, summary = ""): SubagentState {
   return {
-    ...sub,
-    status,
-    summary: summary || sub.summary,
-    activity: "",
+    ...sub, status, summary: summary || sub.summary, activity: "",
     finishedMs: sub.finishedMs ?? nowMs,
     durationMs: sub.durationMs ?? Math.max(0, nowMs - sub.startedMs),
     blocks: closeLiveBlocks(sub.blocks, nowMs),
   };
 }
+const BG_RECEIPT = /^(Async agent launched|agentId:)|Created the following subagent:\s*\{[\s\S]*?"conversationId"|(?:Subagent started in background|moved to the background)[\s\S]*?subagent_id:/i;
 
 /**
  * A turn's end settles every sub-agent still marked working, however deep: a
@@ -1130,6 +1122,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           : item,
       ) };
 
+    case "memories_used": return withAttachedMemories(base, turnId, p.lines);
     case "user_message":
       // A message sent into the running turn (mid-turn steering) lands in that
       // turn, where the agent received it: a `steer-` text block the thread draws as the person's own line.
@@ -1389,11 +1382,10 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           }),
         ),
       );
-      // A foreground sub-agent's answer IS its spawn call's result.
       return updateTurn(answered, turnId, (turn) => {
         const blocks = mapToolDeep(
           turn.blocks,
-          (b) => b.callId === callId && b.subagent?.status === "running" && !b.subagent.background,
+          (b) => b.callId === callId && b.subagent?.status === "running" && !b.subagent.background && !BG_RECEIPT.test((b.output ?? "").trim()),
           (b) => ({ ...b, subagent: finishSubagent(b.subagent!, b.isError ? "failed" : "done", ev.ts_ms, b.output ?? "") }),
         );
         return blocks && blocks !== turn.blocks ? { ...turn, blocks } : turn;
@@ -1407,8 +1399,9 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           ...sub,
           description: str(p.description) || sub.description,
           agentType: str(p.agent_type) || sub.agentType,
+          model: str(p.model) || sub.model,
           prompt: str(p.prompt) || sub.prompt,
-          background: Boolean(p.background),
+          background: Boolean(p.background) || sub.background,
           threadId: str(p.thread_id) || sub.threadId,
         })),
       );
@@ -1472,6 +1465,10 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       const tasks = Array.isArray(p.tasks) ? p.tasks.map((task) => str(task)).filter(Boolean) : [];
       return updateTurn(base, turnId, (turn) => ({ ...turn, waitingOn: tasks }));
     }
+
+    case "background_tasks":
+      if (agentId) return base;
+      return updateTurn(base, turnId, (turn) => ({ ...turn, backgroundTasks: backgroundTasksFrom(p.tasks, ev.ts_ms, turn.backgroundTasks) }));
 
     case "setup_step": {
       const step = str(p.step);
@@ -1715,7 +1712,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       );
 
     case "session_updated":
-      return { ...base, sessionPatch: { ...p } };
+      return { ...base, ...(typeof p.provider === "string" || p.vendor_session === "" ? { context: undefined } : {}), sessionPatch: { ...p } };
 
     case CONVERSATION_CLEARED: {
       // "/clear" in a coding thread: the conversation starts over here.

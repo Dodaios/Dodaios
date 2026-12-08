@@ -47,7 +47,7 @@ const empty: BrowserViewState = {
  * Opening the live socket launches the agent's Chromium, so callers pass
  * `enabled` only while the browser is wanted: already running, or asked for.
  */
-export function useBrowserView(agentId: string, enabled = true) {
+export function useBrowserView(agentId: string, enabled = true, panel = false) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const socket = useRef<WebSocket | null>(null);
   const [state, setState] = useState<BrowserViewState>(empty);
@@ -87,7 +87,7 @@ export function useBrowserView(agentId: string, enabled = true) {
     let lastLiveEvent = Date.now();
     let renderedFrames = 0;
     let moved = false;
-    let latestFrame: { data: string; sequence: number; timestamp: number; generation: string; geometry_id?: string; extended_input?: boolean } | null = null;
+    let latestFrame: { data: string; sequence: number; timestamp: number; generation: string; width?: number; height?: number; geometry_id?: string; extended_input?: boolean } | null = null;
     manual.current = false;
     previewPaused.current = false;
     claiming.current = false;
@@ -105,6 +105,8 @@ export function useBrowserView(agentId: string, enabled = true) {
       const el = canvas.current;
       if (el) el.width = 1280;
       if (el) delete el.dataset.browserGeometryId;
+      if (el) delete el.dataset.browserCssWidth;
+      if (el) delete el.dataset.browserCssHeight;
     };
     clearCanvas();
     if (!enabled) return;
@@ -126,6 +128,8 @@ export function useBrowserView(agentId: string, enabled = true) {
           publishBrowserFrame(agentId, image.src);
           inputGeneration.current = frame.generation;
           el.dataset.browserGeometryId = frame.geometry_id ?? "";
+          el.dataset.browserCssWidth = typeof frame.width === "number" && frame.width > 0 ? String(frame.width) : "";
+          el.dataset.browserCssHeight = typeof frame.height === "number" && frame.height > 0 ? String(frame.height) : "";
           // Read-only diagnostics for end-to-end stream acceptance and support.
           el.dataset.browserFrameAgeMs = String(Math.max(0, Date.now() - frame.timestamp * 1000));
           el.dataset.browserRenderedFrames = String(++renderedFrames);
@@ -151,7 +155,7 @@ export function useBrowserView(agentId: string, enabled = true) {
         const ticket = needsTicket ? await mintWsTicket() : null;
         if (disposed) return;
         const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-        const path = "/api/society/agents/" + encodeURIComponent(agentId) + "/browser/live";
+        const path = panel ? "/api/society/browser/panel/live" : "/api/society/agents/" + encodeURIComponent(agentId) + "/browser/live";
         const ws = new WebSocket(protocol + "//" + location.host + path +
           (ticket ? "?ticket=" + encodeURIComponent(ticket) : ""));
         let opened = false;
@@ -251,6 +255,11 @@ export function useBrowserView(agentId: string, enabled = true) {
                 previewPaused: paused, ready: paused || awaitingChrome || changedGeneration ? false : s.ready,
                 pointer: paused || awaitingChrome || changedGeneration ? undefined : s.pointer }));
             } else if (event.kind === "control") {
+              if (event.op === "copy" && typeof event.copied === "string" && event.copied.length > 0) {
+                void navigator.clipboard?.writeText(event.copied).catch(() => {
+                  // Clipboard write can be denied if the window lost focus between keydown and reply.
+                });
+              }
               if (event.op === "takeover" || typeof event.manual === "boolean") transitioning.current = false;
               if (typeof event.manual === "boolean") manual.current = event.manual;
               if (typeof event.login_mode === "boolean") loginMode.current = event.login_mode;
@@ -355,7 +364,7 @@ export function useBrowserView(agentId: string, enabled = true) {
       ws?.close();
       clearCanvas();
     };
-  }, [agentId, enabled, profileRevision]);
+  }, [agentId, enabled, profileRevision, panel]);
 
   const control = useCallback((op: string, args: Record<string, unknown> = {}) => {
     if (previewPaused.current && op !== "takeover" && op !== "cancel") return;
@@ -381,7 +390,7 @@ export function useBrowserView(agentId: string, enabled = true) {
       inputs.current = [];
       setState((s) => ({ ...s, controlPending: true }));
     }
-    if (["click", "scroll", "text", "key"].includes(op)
+    if (["click", "pointer_down", "pointer_move", "pointer_up", "copy", "scroll", "text", "key"].includes(op)
       && (!manual.current || (loginCapability.current && !loginMode.current))) {
       if (inputs.current.length >= 128) {
         setState((s) => ({ ...s, error: translate("society.browser_live.error_queue_full") }));

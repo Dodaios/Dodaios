@@ -75,6 +75,7 @@ Runner = Literal[
     "glm-cli",
     "dsh-cli",
     "cursor-cli",
+    "devin-cli",
     # A CLI the user added themselves (``dodaios.workspace.custom_clis``) that
     # declares a headless command; one generic runner serves all of them.
     "custom-cli",
@@ -97,6 +98,9 @@ class CuratedModel:
     note: str = ""
     #: Claude Code's fast mode works on this model (``dodaios.agent_chat.speed``).
     fast: bool = False
+    #: The model's family on a CLI that offers several vendors' models; the
+    #: picker ranks each family on its own.
+    vendor: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {"id": self.id, "label": self.label}
@@ -104,6 +108,8 @@ class CuratedModel:
             d["efforts"] = list(self.efforts)
         if self.note:
             d["note"] = self.note
+        if self.vendor:
+            d["vendor"] = self.vendor
         if self.fast:
             from dodaios.agent_chat.speed import claude_speeds
 
@@ -137,6 +143,9 @@ class ProviderRow:
     #: row only while the IDE still has that entry, and the UI draws the row
     #: with the same mark the IDE's pane picker uses.
     agent: str = ""
+    #: The row this CLI's vendor merged it into. Pickers keep such a row only
+    #: for someone who still has the CLI or a thread on it.
+    successor: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -150,6 +159,7 @@ class ProviderRow:
             "keyless": self.keyless,
             "native_resume": self.native_resume,
             "agent": self.agent,
+            "successor": self.successor,
             # A custom CLI has no effort knob: its command line is the user's.
             "effort_levels": [] if self.runner == CUSTOM_RUNNER else list(effort_levels(self.id)),
             "default_effort": "" if self.runner == CUSTOM_RUNNER else default_effort(self.id),
@@ -160,10 +170,13 @@ def _curated(provider: str) -> tuple[CuratedModel, ...]:
     return tuple(CuratedModel(m.id, m.label) for m in CURATED_MODELS.get(provider, ()))
 
 
-def _agy_fallback_models() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    from dodaios.agent_chat.runner_cli import AGY_FALLBACK_MODELS
+def _agy_fallback_models() -> tuple[CuratedModel, ...]:
+    from dodaios.agent_chat.runner_cli import agy_model_catalog
 
-    return AGY_FALLBACK_MODELS
+    return tuple(
+        CuratedModel(row["id"], row["label"], tuple(row["efforts"]), vendor=row["vendor"])
+        for row in agy_model_catalog(None)
+    )
 
 
 #: What Claude Code's ``--model`` takes (claude 2.1.241): the current
@@ -256,6 +269,17 @@ CODEX_FALLBACK_MODELS: Final[tuple[CuratedModel, ...]] = (
 )
 
 
+#: Devin's family names, which it resolves to the newest model of each family
+#: (its "Models" page). Its full list depends on the account.
+DEVIN_MODELS: Final[tuple[CuratedModel, ...]] = (
+    CuratedModel("swe", "SWE", note="newest"),
+    CuratedModel("opus", "Claude Opus", note="newest"),
+    CuratedModel("sonnet", "Claude Sonnet", note="newest"),
+    CuratedModel("codex", "GPT Codex", note="newest"),
+    CuratedModel("gemini", "Gemini", note="newest"),
+)
+
+
 # Order = the order the picker shows. The coding CLIs first, in the Agentic
 # IDE registry's own order (``dodaios.workspace.agents._AGENTS``) so the two
 # pickers read alike, then the API families, then the local servers.
@@ -296,6 +320,8 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         default_model="",
         native_resume=True,
         agent="cursor",
+        # Merged into Grok Build on 2026-11-30. The earlier CLI still runs.
+        successor="grok-build",
     ),
     ProviderRow(
         id="opencode",
@@ -354,9 +380,7 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         models_source="curated",
         # agy's OWN ids (not the Gemini API's): the route replaces this with
         # the live ``agy models`` list when the binary answers.
-        curated_models=tuple(
-            CuratedModel(mid, label, efforts) for mid, label, efforts in _agy_fallback_models()
-        ),
+        curated_models=_agy_fallback_models(),
         default_model="",
         native_resume=True,
         agent="antigravity",
@@ -371,6 +395,17 @@ PROVIDER_ROWS: Final[tuple[ProviderRow, ...]] = (
         # model flag, no session to resume, no tool stream.
         default_model="",
         agent="deepseek-harness",
+    ),
+    ProviderRow(
+        id="devin",
+        label="Devin",
+        family="devin",
+        runner="devin-cli",
+        models_source="curated",
+        curated_models=DEVIN_MODELS,
+        default_model="",
+        native_resume=True,
+        agent="devin",
     ),
     ProviderRow(id="openai", label="OpenAI", family="openai", runner="api", models_source="live"),
     ProviderRow(

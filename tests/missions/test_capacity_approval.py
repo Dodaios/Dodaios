@@ -32,13 +32,13 @@ from dodaios.missions.capacity import (
     estimate_paid_cost_usd,
     read_checkpoint,
 )
+from dodaios.missions.controller.decomposer import MissionPlan, Step
 from dodaios.missions.events import (
     MissionCancelled,
     MissionCapacityDecision,
     MissionPaidUsage,
     MissionWaitingCapacity,
 )
-from dodaios.missions.kontrollierer.decomposer import MissionPlan, Step
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
 from dodaios.missions.workers.api_agent_worker import ApiAgentWorker
@@ -46,7 +46,7 @@ from dodaios.ui.web.missions_routes import router
 from tests.fakes.fake_mission_runtime import (
     FakeMissionWorker,
     FakePaidOption,
-    make_kontrollierer,
+    make_controller,
 )
 
 OFFER = PaidOffer(
@@ -89,7 +89,7 @@ async def _parked(
 ) -> tuple[Any, str, SubscriptionFactory]:
     factory = SubscriptionFactory()
     plan = MissionPlan(steps=[Step(slug="task", prompt="write it")], n_workers=1)
-    k = make_kontrollierer(manager, tmp_path, plan, factory, paid_option=paid)
+    k = make_controller(manager, tmp_path, plan, factory, paid_option=paid)
     mission_id = await manager.dispatch(prompt="write the report")
     assert await k.run_mission(mission_id) == MissionState.WAITING_CAPACITY
     return k, mission_id, factory

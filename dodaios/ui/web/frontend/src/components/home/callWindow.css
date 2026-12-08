@@ -1,30 +1,127 @@
-/* The call window stands on the composer and is exactly as wide as it, so
-   the two read as one piece and the conversation behind is covered cleanly
-   (a narrower window left slivers of the messages showing at its sides). It
-   is never taller than the room above the composer, and rises from the
-   composer when a call starts. The side inset is the composer wrapper's own
-   padding. */
+/* The dock holds the in-flow call card cleanly above the composer so the
+   conversation scroll area shrinks above it and messages are never overlapped. */
+.call-dock {
+  position: relative;
+}
+
+/* The docked call card: crisp matte surface with a subtle neutral border,
+   free of background glows or coloured shadows. */
 .call-window {
-  left: 1.5rem;
-  right: 1.5rem;
-  height: min(460px, calc(100vh - 17rem));
-  min-height: 220px;
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  height: clamp(200px, 31vh, 300px);
+  min-height: 196px;
+  border: 1px solid hsl(var(--border));
   transform-origin: 50% 100%;
-  animation: call-window-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: call-window-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
+
+/* When docked directly over the composer, inset the call card slightly and
+   tuck its bottom edge cleanly behind the composer's top rim. */
+.call-dock[data-has-composer="true"] .call-window {
+  width: calc(100% - 20px);
+  margin-inline: auto;
+  margin-bottom: -10px;
+  padding-bottom: 12px;
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+}
+
+.call-dock[data-call-active="true"] .composer-pill,
+.call-dock[data-call-active="true"] .composer-chat-card {
+  position: relative;
+  z-index: 20;
+}
+
+.call-window[data-state="ringing"],
+.call-window[data-state="failed"] {
+  height: auto;
+  min-height: 164px;
+  max-height: min(300px, calc(100vh - 20rem));
+}
+
+.call-accent-ink {
+  color: hsl(var(--accent));
+}
+
+/* Three-dot assistant activity mark in the header. */
+.call-speaker-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 14px;
+  padding: 0 1px;
+}
+
+.call-speaker-dots > span {
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 9999px;
+  background-color: hsl(var(--muted-foreground));
+  opacity: 0.65;
+  transition: background-color 200ms ease, opacity 200ms ease;
+}
+
+.call-speaker-dots[data-active="true"] > span {
+  background-color: hsl(var(--accent));
+  opacity: 0.95;
+  animation: call-dot-wave 1.15s ease-in-out infinite;
+}
+
+.call-speaker-dots[data-active="true"] > span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.call-speaker-dots[data-active="true"] > span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+/* Soft top and bottom edge fade on long transcripts so scrolling lines never
+   clip abruptly against the header or bottom edge. */
+.call-transcript-scroll [data-radix-scroll-area-viewport] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 14px,
+    #000 calc(100% - 20px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 14px,
+    #000 calc(100% - 20px),
+    transparent 100%
+  );
+}
+
 @keyframes call-window-in {
-  from { opacity: 0; transform: translateY(12px) scale(0.97); }
-  to { opacity: 1; transform: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .call-window {
-    animation: none;
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 
-@media (min-width: 1024px) {
-  .home-view:has(.panel-call) .composer-live-call-control,
-  .home-view:has(.panel-call[data-details="false"]) .call-window:is([data-state="connecting"], [data-state="listening"], [data-state="speaking"], [data-state="thinking"], [data-state="paused"]) {
-    display: none;
+@keyframes call-dot-wave {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: translateY(0) scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-1.5px) scale(1.15);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .call-window,
+  .call-speaker-dots[data-active="true"] > span {
+    animation: none;
   }
 }

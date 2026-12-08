@@ -23,7 +23,12 @@ that file and returns its text. Every other call, a call the replay did not
 answer, and every call of a server started without an answers folder, gets
 ``NOT_RUN``.
 
-    python -m dodaios.rsi.bench.replay_tools <tools.json> [<answers folder>]
+With ``--hold`` such a call waits :data:`HOLD_S` before it gets ``NOT_RUN``. It
+is the move the replay stops the CLI at. A CLI that asks nobody before a call
+(Codex) would otherwise get its answer at once and ask the model again before
+it is stopped, and that request is paid for.
+
+    python -m dodaios.rsi.bench.replay_tools <tools.json> [<answers folder>] [--hold]
 """
 
 from __future__ import annotations
@@ -41,8 +46,12 @@ from typing import Any, Final
 
 __all__ = [
     "ANSWER_WAIT_S",
+    "HOLD",
+    "HOLD_S",
     "LOOKUPS",
     "NOT_RUN",
+    "NO_SHELL",
+    "SHELL",
     "asks_kit",
     "build_server",
     "call_key",
@@ -55,6 +64,10 @@ __all__ = [
 NOT_RUN: Final = "Not run: this is a benchmark replay, and no tool runs in it."
 #: How long the server waits for the answer to a call a replay answers.
 ANSWER_WAIT_S: Final[float] = 120.0
+#: The flag that makes a call the replay does not answer wait.
+HOLD: Final = "--hold"
+#: How long it waits. The replay stops the CLI, and this server with it, long before.
+HOLD_S: Final[float] = 120.0
 #: The targets whose ``options.prepare`` asks for the brief kit (``delegate``'s
 #: ``_BRIEFED_KINDS`` and the words it takes for them).
 _BRIEFED_TARGETS: Final[frozenset[str]] = frozenset({"coding_agent", "pane", "team_thread", "team"})
@@ -62,11 +75,23 @@ _BRIEFED_TARGETS: Final[frozenset[str]] = frozenset({"coding_agent", "pane", "te
 
 #: The lead's folder tools that only read (``agent_chat.tools.READ_ONLY_TOOLS``).
 LOOKUPS: Final[frozenset[str]] = frozenset({"Read", "Ls", "Glob", "Grep"})
+#: The app's shell tool. A brief replay never runs it; it answers with :data:`NO_SHELL`.
+SHELL: Final = "run_shell"
+#: What a brief replay answers the shell with: nothing runs, and the lead is told how to
+#: read the repository instead. The lead's own turns reach for the shell often before
+#: they brief (2026-12-07: half of the recorded Claude Code turns started with it), and
+#: a replay that ended there measured nothing.
+NO_SHELL: Final = (
+    "Not run: the shell is not available in this replay of the request. "
+    "Read the repository with Read, Ls, Glob and Grep."
+)
 
 
 def served(name: str, arguments: Mapping[str, Any] | None) -> bool:
-    """Whether a replay may answer this call: one that only reads and sends nothing."""
-    return name in LOOKUPS or asks_kit(name, arguments)
+    """Whether a replay may answer this call: one that only reads and sends nothing,
+    or the shell, which a brief replay answers with :data:`NO_SHELL` and never runs.
+    """
+    return name in LOOKUPS or name == SHELL or asks_kit(name, arguments)
 
 
 def asks_kit(name: str, arguments: Mapping[str, Any] | None) -> bool:
@@ -116,7 +141,9 @@ def load(path: Path | str) -> list[dict[str, Any]]:
     return [row for row in rows if isinstance(row, dict) and str(row.get("name") or "")]
 
 
-def build_server(rows: list[dict[str, Any]], answers: Path | None = None) -> Any:
+def build_server(
+    rows: list[dict[str, Any]], answers: Path | None = None, *, hold_s: float = 0.0
+) -> Any:
     import mcp.types as types
     from mcp.server.lowlevel import Server
 
@@ -155,6 +182,8 @@ def build_server(rows: list[dict[str, Any]], answers: Path | None = None) -> Any
                 return types.CallToolResult(
                     content=[types.TextContent(type="text", text=text)], isError=error
                 )
+        if hold_s > 0:
+            await asyncio.sleep(hold_s)
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=NOT_RUN)], isError=True
         )
@@ -162,7 +191,9 @@ def build_server(rows: list[dict[str, Any]], answers: Path | None = None) -> Any
     return server
 
 
-async def _serve(rows: list[dict[str, Any]], answers: Path | None) -> None:
+async def _serve(
+    rows: list[dict[str, Any]], answers: Path | None, hold_s: float
+) -> None:
     import anyio
     from mcp.server.stdio import stdio_server
 
@@ -176,21 +207,23 @@ async def _serve(rows: list[dict[str, Any]], answers: Path | None) -> None:
         stdout = anyio.wrap_file(
             io.TextIOWrapper(os.fdopen(1, "wb", closefd=False), encoding="utf-8")
         )
-    server = build_server(rows, answers)
+    server = build_server(rows, answers, hold_s=hold_s)
     async with stdio_server(stdin=stdin, stdout=stdout) as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
+    given = sys.argv[1:] if argv is None else argv
+    args = [arg for arg in given if arg != HOLD]
     if len(args) not in (1, 2):
         print(
-            "usage: python -m dodaios.rsi.bench.replay_tools <tools.json> [<answers folder>]",
+            "usage: python -m dodaios.rsi.bench.replay_tools "
+            "<tools.json> [<answers folder>] [--hold]",
             file=sys.stderr,
         )
         return 2
     answers = Path(args[1]) if len(args) == 2 else None
-    asyncio.run(_serve(load(args[0]), answers))
+    asyncio.run(_serve(load(args[0]), answers, HOLD_S if HOLD in given else 0.0))
     return 0
 
 

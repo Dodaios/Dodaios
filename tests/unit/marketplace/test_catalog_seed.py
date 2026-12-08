@@ -46,11 +46,11 @@ def test_acceptance_labels_match_across_python_typescript_and_the_api() -> None:
     labels = set(get_args(Acceptance))
     assert labels == {"verified", "preview"}
     assert PluginSpec.model_fields["acceptance"].default == "preview"
-    view = (
-        Path(__file__).resolve().parents[3] / "dodaios/ui/web/frontend/src/views/PluginsView.tsx"
-    ).read_text(encoding="utf-8")
-    assert 'type Acceptance = "verified" | "preview";' in view
-    assert 'acceptance: p.acceptance ?? "preview"' in view
+    views = Path(__file__).resolve().parents[3] / "dodaios/ui/web/frontend/src/views/plugins"
+    types = (views / "pluginTypes.ts").read_text(encoding="utf-8")
+    catalog = (views / "pluginCatalog.ts").read_text(encoding="utf-8")
+    assert 'type Acceptance = "verified" | "preview";' in types
+    assert 'acceptance: p.acceptance ?? "preview"' in catalog
     for plugin in _seed().plugins:
         dumped = plugin.model_dump(mode="json")
         assert dumped["acceptance"] in labels, plugin.id

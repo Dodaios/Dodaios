@@ -3,7 +3,8 @@ import { JitterBufferedPcm16Queue } from "./pcmWorkletBuffer";
 /** Source time is preserved across buffering, resampling and device playout. */
 export type AudioInterval = { startMs: number; endMs: number };
 export type RenderedAudioInterval = AudioInterval & { contextStart: number; contextEnd: number };
-type QueuedInterval = { frames: number; consumed: number; timing?: AudioInterval };
+type QueuedInterval = { frames: number; consumed: number; timing?: AudioInterval; packet?: number };
+type PacketRange = [packet: number, start: number, end: number];
 
 export function validAudioInterval(start: unknown, end: unknown): boolean {
   return typeof start === "number" && typeof end === "number" &&
@@ -19,24 +20,31 @@ export class TimedPcmQueue {
 
   clear(): void { this.audio.clear(); this.spans = []; }
 
-  enqueue(samples: Int16Array, timing?: AudioInterval): void {
+  enqueue(samples: Int16Array, timing?: AudioInterval, packet?: number): void {
     if (!samples.length) return;
-    this.spans.push({ frames: samples.length, consumed: 0,
+    this.spans.push({ frames: samples.length, consumed: 0, packet,
       timing: timing && validAudioInterval(timing.startMs, timing.endMs) ? timing : undefined });
     this.consume(this.audio.enqueue(samples)); // Overrun discards audio, never counts it as heard.
   }
 
-  render(output: Float32Array, contextStart: number): RenderedAudioInterval[] {
+  render(output: Float32Array, contextStart: number, played?: PacketRange[]): RenderedAudioInterval[] {
     const count = this.audio.render(output);
-    return this.consume(count, contextStart);
+    return this.consume(count, contextStart, played);
   }
 
-  private consume(count: number, contextStart?: number): RenderedAudioInterval[] {
+  private consume(count: number, contextStart?: number, played?: PacketRange[]): RenderedAudioInterval[] {
     const result: RenderedAudioInterval[] = [];
     let offset = 0;
     while (count > 0 && this.spans.length) {
       const span = this.spans[0];
       const take = Math.min(count, span.frames - span.consumed);
+      if (played && contextStart !== undefined && span.packet !== undefined) {
+        const start = contextStart + offset / this.rate;
+        const end = start + take / this.rate;
+        const last = played.at(-1);
+        if (last && last[0] === span.packet && Math.abs(last[2] - start) < 1e-7) last[2] = end;
+        else played.push([span.packet, start, end]);
+      }
       if (contextStart !== undefined && span.timing) {
         const duration = span.timing.endMs - span.timing.startMs;
         result.push({

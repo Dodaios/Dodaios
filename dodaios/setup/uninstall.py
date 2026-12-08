@@ -235,12 +235,12 @@ def _file_fallback_copy_present(key: str) -> bool:
 def _uninstall_key_candidates() -> list[str]:
     """Every credential name worth probing: the wizard's first, then the rest.
 
-    ``dodaios.core.secret_slots`` adds the fixed slots and the names computed
+    ``dodaios.setup.secret_slot_sources`` adds the fixed slots and the names computed
     at runtime that can be listed (computers, CLIs, plugin tokens, ...).
     """
     names = [spec.key for spec in SECRETS]
     try:
-        from dodaios.core.secret_slots import all_secret_keys
+        from dodaios.setup.secret_slot_sources import all_secret_keys
 
         names.extend(sorted(all_secret_keys()))
     except Exception as exc:  # noqa: BLE001 — the wizard's slots are still probed

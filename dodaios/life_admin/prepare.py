@@ -71,11 +71,62 @@ _TEXT: Final[dict[str, dict[str, str]]] = {
         "mag, dann merke ich es mir.",
         "likes": "Bekannte Vorlieben und Notizen zu {who}",
     },
+    "es": {
+        "book_subject": "Solicitud de cita",
+        "book_body": (
+            "Hola,\n\nme gustaría concertar una cita ({what}). ¿Podría proponerme algunos "
+            "horarios disponibles?\n\nMuchas gracias y un saludo"
+        ),
+        "renew_subject": "Consulta sobre mi renovación: {what}",
+        "renew_body": (
+            "Hola,\n\nsobre \"{what}\": ¿podría confirmarme las condiciones actuales, la fecha "
+            "de renovación y hasta cuándo puedo cancelar o cambiar el plan?\n\nMuchas gracias y "
+            "un saludo"
+        ),
+        "follow_subject": "Seguimiento: {what}",
+        "follow_body": (
+            "Hola,\n\nescribo para hacer seguimiento de \"{what}\". ¿Necesita algo más de mi "
+            "parte?\n\nUn saludo"
+        ),
+        "greeting": "¡Feliz cumpleaños, {who}! Te deseo un día maravilloso.",
+        "hold_title": "{what}",
+        "no_ideas": "Todavía no hay gustos guardados para {who}. Dime qué le gusta y lo recordaré.",
+        "likes": "Gustos conocidos y notas sobre {who}",
+    },
+    "pt": {
+        "book_subject": "Pedido de marcação",  # i18n-allow
+        "book_body": (
+            "Olá,\n\ngostaria de marcar uma consulta/reunião ({what}). "  # i18n-allow
+            "Poderia indicar-me alguns horários disponíveis?\n\n"
+            "Muito obrigado e melhores cumprimentos"
+        ),
+        "renew_subject": "Questão sobre a minha renovação: {what}",  # i18n-allow
+        "renew_body": (
+            "Olá,\n\nrelativamente a \"{what}\": poderia confirmar as "  # i18n-allow
+            "condições atuais, a data de renovação e até quando posso "  # i18n-allow
+            "cancelar ou alterar o plano?\n\nMuito obrigado e "
+            "melhores cumprimentos"
+        ),
+        "follow_subject": "Acompanhamento: {what}",
+        "follow_body": (
+            "Olá,\n\nvenho acompanhar o assunto \"{what}\". "  # i18n-allow
+            "Precisa ainda de alguma coisa da minha parte?\n\n"
+            "Melhores cumprimentos"
+        ),
+        "greeting": "Feliz aniversário, {who}! Desejo-te um ótimo dia.",  # i18n-allow
+        "hold_title": "{what}",
+        "no_ideas": (
+            "Ainda não há preferências guardadas para {who}. "  # i18n-allow
+            "Diz-me do que gosta e vou recordar."
+        ),
+        "likes": "Preferências conhecidas e notas sobre {who}",  # i18n-allow
+    },
 }
 
 
 def _t(lang: str) -> dict[str, str]:
-    return _TEXT.get(lang, _TEXT["en"])
+    key = str(lang or "en").strip().lower().replace("_", "-").split("-", 1)[0]
+    return _TEXT.get(key, _TEXT["en"])
 
 
 def _recipient(item: Item) -> str:

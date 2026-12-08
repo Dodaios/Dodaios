@@ -30,6 +30,7 @@ from dodaios.rsi import params
 from dodaios.rsi.bench import run
 from dodaios.rsi.bench.model import Domain, Source
 from dodaios.rsi.policy import ACTIVE, Policy, PolicyStore, target_for
+from dodaios.self_change import Surface
 
 from . import fakeworld
 
@@ -38,6 +39,9 @@ FILES = ("params.db", "self_changes.db", "bench.db", "rsi.db")
 #: A coding policy with every field except the text away from its default.
 POLICY_TARGET = target_for("fake-cell", ACTIVE)
 POLICY = Policy(p_max=1, evidence_wait_s=600, hold=True)
+#: What the person locked before this state was frozen (``v3``): the cell of the policy, and
+#: a parameter no night touches.
+LOCKS = ((Surface.CODING_POLICY, "fake-cell"), (Surface.PARAMETER, "recall.fetch_factor"))
 #: Enough tasks for the gate to decide (60 select, 36 guard), few enough for a small fixture.
 TASKS = 240
 
@@ -84,6 +88,11 @@ def build(home: Path) -> dict[str, Any]:
         policies = PolicyStore(home / "rsi.db")
         try:
             policies.write(POLICY_TARGET, POLICY.to_text())
+            # The person's locks (v3): one on the cell of the policy, one on a setting that
+            # was never learned, so the later nights of the other tests are not held back.
+            box.registry.register_handler(Surface.CODING_POLICY, policies)
+            for surface, target in LOCKS:
+                box.registry.lock(surface, target)
         finally:
             policies.close()
         manifest = {
@@ -99,6 +108,9 @@ def build(home: Path) -> dict[str, Any]:
             "parts": [point["parts"] for point in box.bench.series()],
             "policies": {POLICY_TARGET: {"id": POLICY.id, "text": POLICY.to_text()}},
             "nights": len(box.bench.nights()),
+            "locks": [
+                {"surface": row["surface"], "target": row["target"]} for row in box.registry.locks()
+            ],
         }
     finally:
         box.close()

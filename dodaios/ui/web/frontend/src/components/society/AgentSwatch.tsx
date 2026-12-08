@@ -77,8 +77,8 @@ export function AgentSwatch({
 
 /**
  * The lead is the assistant, and the assistant's face is the pet the person
- * chose in My Pets (the caption switch, the greeting and the panel draw the
- * same one). The gold companion stays only where no pets answer can come: an
+ * chose in My Pets (the sidebar's first row, the greeting and the panel draw
+ * the same one). The gold companion stays only where no pets answer can come: an
  * isolated render without a query client, a failed request, a machine with
  * no pets. While the answer loads the box stays empty, so no other face
  * flashes first.

@@ -1,0 +1,254 @@
+{
+  "factory": {
+    "machine": {
+      "caster": "浇铸台",
+      "press": "压机",
+      "press_code": "压机",
+      "press_image": "曝光头",
+      "press_model": "模型台",
+      "inspection": "检验桥",
+      "gripper": "转运抓手",
+      "bench": "测试台"
+    },
+    "console": {
+      "no_order": "没有订单",
+      "idle_line": "这条生产线处于空闲状态。",
+      "live": "实时 · {time}",
+      "recorded": "已记录 · {time}",
+      "staged": "浇铸过程是演示。订单是真实的。",
+      "question": "代理正在等待你的回答。",
+      "caster": {
+        "ordered": "已收到第 {n} 个订单"
+      },
+      "press": {
+        "produced": "已产出结果",
+        "file_exists": "文件已存在 · {kb} KB",
+        "image_note": "板上显示的是图片本身的像素。",
+        "model_note": "自导出起可见。在那之前什么也看不到。",
+        "stamped": "已压印第 {n} 次修改",
+        "files": "此订单修改了 {n} 个文件",
+        "waiting": "正在等待第一个产出",
+        "no_change": "尚未记录任何修改",
+        "from_command": "由命令写入 · 行来自 Git"
+      },
+      "inspection": {
+        "none": "没有已记录的检查",
+        "none_line": "此订单没有已记录的测试、类型或 lint 运行。",
+        "stale": "检查早于当前工作",
+        "stale_line": "它在第 {n} 次修改时运行；订单现在处于第 {now} 次修改。",
+        "passed": "检查通过",
+        "failed": "检查失败",
+        "unread": "检查已运行，结果不可读",
+        "unread_line": "这次运行没有输出结果行。"
+      },
+      "check_kind": {
+        "test": "测试运行",
+        "types": "类型检查",
+        "lint": "Lint 运行",
+        "build": "构建",
+        "gate": "关卡运行"
+      },
+      "gripper": {
+        "released": "已放行交付",
+        "turn_done": "代理已完成本轮工作。",
+        "holding": "正在保持工件",
+        "until_done": "代理完成本轮工作后，它才会继续前进。"
+      },
+      "bench": {
+        "ready": "结果已就绪",
+        "waiting": "尚未交付任何内容"
+      }
+    },
+    "plate": {
+      "revision": "第 {n} 次修改 · {files} 个文件",
+      "ordered": "已下单",
+      "model": "已导出的模型",
+      "model_note": "{kb} KB · 导出于 {time}",
+      "no_file": "未指明文件",
+      "no_lines": "这次修改不含任何行。",
+      "more_lines": "还有 {n} 行修改",
+      "awaiting_output": "尚无产出",
+      "check_passed": "通过",
+      "check_failed": "失败",
+      "check_unread": "已运行，结果不可读"
+    },
+    "bench": {
+      "title": "测试台",
+      "empty": "这条生产线上没有订单",
+      "delivered": "已交付",
+      "state": {
+        "question": "正在等待你的回答",
+        "working": "工作中",
+        "delivered": "已交付",
+        "failed": "已失败",
+        "stopped": "已停止",
+        "idle": "尚无订单"
+      },
+      "agent": "代理：{agent}",
+      "changes": "{files} 个文件中的 {n} 次修改",
+      "finished_at": "完成于 {time}",
+      "no_check": "没有已记录的检查",
+      "open_hint": "在控制台按 E 打开结果"
+    },
+    "stop": {
+      "name": "第 {n} 站",
+      "idle": "空闲生产线"
+    },
+    "hud": {
+      "title": "工厂",
+      "beta_badge": "BETA",
+      "beta_title": "BETA · 正在建设中",
+      "beta_body": "这座 3D 工厂目前正处于早期建设阶段，尚未完全可用。控制、物理效果和画面仍在持续开发中。",
+      "beta_dismiss": "知道了",
+      "exit": "离开",
+      "handheld": "手持终端",
+      "fixture": "示例订单",
+      "offline": "无法连接到应用",
+      "asks": "{agent} 提问 · #{code}",
+      "tram_at": "厂区电车 · 停靠第 {n} 站",
+      "tram_to": "厂区电车 · 下一站：第 {n} 站",
+      "level": {
+        "first": "浇铸与压机",
+        "inspection": "检验层",
+        "bench": "测试台大厅"
+      },
+      "hint_aboard": "你在厂区电车上 · W A S D 或 E：在下一站下车 · 拖动以环顾四周 · Tab 打开手持终端",
+      "hint": "点击以环顾四周 · W A S D 行走 · 空格跳跃 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端",
+      "hint_looking": "W A S D 行走 · 空格跳跃 · Shift 奔跑 · V 切换视角 · Tab 打开手持终端 · Esc 释放指针",
+      "view_first": "第一人称",
+      "view_third": "第三人称",
+      "sound_on": "声音开启",
+      "sound_off": "声音关闭",
+      "workshops_nav": "工坊"
+    },
+    "prompt": {
+      "alight": "在第 {n} 站下车",
+      "alight_next": "在第 {n} 站下车",
+      "getting_off": "将在第 {n} 站下车 …",
+      "ride_down": "继续乘坐，沿竖井向下",
+      "ride_up": "继续乘坐，沿竖井向上",
+      "board": "登上电车",
+      "call": "呼叫电车",
+      "open": "打开 #{code} 的结果",
+      "talk": "与 {agent} 交谈",
+      "replay": "重新演示已记录的订单"
+    },
+    "handheld": {
+      "title": "厂区手持终端",
+      "close": "收起手持终端",
+      "foot": "每条消息只会发送到其代码所指的对话，不会发到别处。",
+      "tab": {
+        "orders": "订单",
+        "ask": "提问",
+        "new": "新订单",
+        "settings": "设置"
+      },
+      "no_line": "没有生产线",
+      "no_orders": "目前没有编程代理在处理订单。",
+      "no_questions": "没有代理在等待回答。",
+      "approval": "请求运行：{tool}",
+      "allow": "允许",
+      "decline": "拒绝",
+      "plan_ready": "有一份计划等待你审阅。打开对话即可阅读。",
+      "recommended": "推荐",
+      "send_answers": "发送回答",
+      "reply_placeholder": "你对 #{code} 的回答",
+      "send": "发送",
+      "send_failed": "发送未成功。请再试一次。",
+      "fact": {
+        "order": "订单",
+        "order_value": "第 {n} 个，下单于 {time}",
+        "output": "产出",
+        "check": "检查",
+        "where": "位置"
+      },
+      "follow": "跟踪",
+      "following": "正在跟踪",
+      "tram_to": "电车前往第 {n} 站",
+      "replay": "重新演示",
+      "open_thread": "打开对话",
+      "message_placeholder": "发给 #{code} 的消息",
+      "sent_to": "已发送到 #{code}。",
+      "new": {
+        "agents": "由谁来做",
+        "agents_loading": "正在读取编程代理…",
+        "no_agents": "尚未设置任何编程代理。",
+        "folder": "文件夹",
+        "other_folder": "其他文件夹",
+        "request": "想要什么",
+        "placeholder": "描述你想要的结果。",
+        "place": "下 {n} 个订单",
+        "ask_assistant": "让 {name} 决定",
+        "placed": "已下单。新的生产线从它的浇铸台开始。",
+        "asked": "已转交。代理启动后会出现订单。",
+        "note": "每个选中的代理都会用这个请求开启自己的对话。这是在你的账户上进行的真实工作。",
+        "note_fixture": "示例模式：这里的新订单只运行脚本，不会到达任何真实代理。"
+      }
+    },
+    "settings": {
+      "graphics": "画质",
+      "quality": {
+        "high": "高",
+        "balanced": "均衡",
+        "reduced": "精简"
+      },
+      "quality_note": {
+        "high": "六条生产线、辉光、完整的竖井。",
+        "balanced": "四条生产线、辉光、较少的布景。",
+        "reduced": "两条生产线、无辉光、小纹理。适合较慢的图形硬件。"
+      },
+      "calm": "减少镜头运动",
+      "calm_note": "行走时没有晃动，人物也不摇摆；电车停在第一站等候。",
+      "sound_note": "可选的工业环境音效；默认静音，可在界面中切换开关。",
+      "start_over": "重新开始参观"
+    },
+    "viewer": {
+      "title": "测试台上的结果",
+      "close": "关闭",
+      "results": "订单产出的内容",
+      "nothing": "此订单没有修改或产出任何文件。",
+      "loading": "正在加载",
+      "file_unavailable": "无法读取该文件。",
+      "file_gone": "该文件已不存在。",
+      "file_now": "文件当前的内容，最后写入于 {time}。本次修改新增的行已标出。",
+      "truncated": "已截短",
+      "model_unavailable": "无法加载此模型。",
+      "model_hint": "拖动旋转 · 滚轮缩放",
+      "page_note": "此订单写出了一个可以运行的页面。它在封闭环境中运行：脚本可以工作，但无法访问其框架之外的任何内容。",
+      "page_run": "运行",
+      "kind": {
+        "image": "图片",
+        "model": "3D 模型",
+        "page": "页面"
+      },
+      "recorded": "第 {n} 次修改 · {tool} · {time}",
+      "mode": {
+        "change": "本次修改",
+        "file": "文件现状"
+      },
+      "recorded_disk": "第 {n} 次修改 · 由 {tool} 命令写入 · {time}"
+    },
+    "fallback": {
+      "title": "工厂需要 3D 图形",
+      "body": "这台电脑或这个窗口目前没有 3D 图形。你的订单仍列在手持终端里，你可以在那里回复代理。"
+    },
+    "workshops": {
+      "w01": "01 语法铸造厂",
+      "w02": "02 代码装配厂",
+      "w03": "03 应用界面厂",
+      "w04": "04 玻璃图表厂",
+      "w05": "05 声波轧制厂",
+      "w06": "06 图像印刷厂",
+      "w07": "07 胶片工坊",
+      "w08": "08 3D 模型厂",
+      "w09": "09 游戏世界厂",
+      "w10": "10 总装枢纽"
+    },
+    "camera": {
+      "overview": "总览",
+      "walk": "栈道漫步",
+      "tram": "厂区电车",
+      "follow": "追踪工件"
+    }
+  }
+}

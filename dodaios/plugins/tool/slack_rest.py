@@ -124,10 +124,15 @@ class _ToolError(Exception):
 
 
 def _default_token_provider() -> str | None:
-    from dodaios.marketplace.token_store import TokenStore
+    from dodaios.core.plugin_token_store import TokenStore
 
     tokens = TokenStore().load("slack")
     return tokens.access if tokens is not None else None
+
+
+def is_connected() -> bool:
+    """Whether a Slack token is stored; the token itself stays in this module."""
+    return bool(_default_token_provider())
 
 
 async def _default_refresher(observed_access_token: str | None = None) -> bool:
@@ -137,9 +142,9 @@ async def _default_refresher(observed_access_token: str | None = None) -> bool:
     30-day PKCE ceiling, a placeholder client) it flags ``needs_reauth`` so
     the Plugins view offers Reconnect instead of a green dot that lies.
     Best-effort: any error returns False and never raises into the tool."""
+    from dodaios.core.plugin_token_store import TokenStore
     from dodaios.marketplace.connect_helpers import build_handler_from_catalog
     from dodaios.marketplace.refresh_scheduler import refresh_plugin_token
-    from dodaios.marketplace.token_store import TokenStore
 
     attempt = await refresh_plugin_token(
         "slack",

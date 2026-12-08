@@ -91,6 +91,7 @@ class VoiceTranscriptUpdated(Event):
     end_ms: int = 0
     revision: int = 1
     attachments: tuple[dict[str, Any], ...] = ()
+    estimated_spoken_chars: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +132,9 @@ class DictationTranscript(Event):
     #: Resolved route, never ``auto``: ``insert`` (foreign app) or ``chat`` (Jarvis's window); empty
     #: = older backend.
     target: str = ""
+    #: Set when the windows are asked to answer what they did with the text
+    #: (``dodaios.dictation.delivery``); empty = no answer wanted.
+    delivery_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -655,6 +659,7 @@ class AnnouncementRequested(Event):
     # Raw material for a live model to phrase itself; classic TTS speaks ``text``. Never spoken
     # verbatim.
     report: str | None = None
+    voice_call_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -668,6 +673,7 @@ class DelegationResultReady(Event):
     text: str = ""
     report: str = ""
     thread_id: str = ""
+    voice_delivery_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1288,6 +1294,7 @@ class BrowserVoiceRequested(Event):
 
     action: Literal["start", "stop"] = "start"
     request_id: str = ""
+    ringback_volume: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1331,6 +1338,9 @@ class VoiceTurnCompleted(Event):
     tool_calls: tuple[str, ...] = ()
     voice: str | None = None
     voice_provider: str | None = None
+    # Continuous calls archive as one row. Preserve their utterance boundaries
+    # for learning: (user, assistant, successful remember receipt).
+    learning_turns: tuple[tuple[str, str, bool], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1616,6 +1626,11 @@ class SelfBuildChanged(Event):
 
 
 @dataclass(frozen=True, slots=True)
+class FolioChanged(Event):
+    """Something on the Folio page changed: a project, a proposal or a run."""
+
+
+@dataclass(frozen=True, slots=True)
 class SelfChangeChanged(Event):
     """A self-change was recorded or changed state (candidate, trial, live, reverted)."""
 
@@ -1652,6 +1667,10 @@ class NodeChanged(Event):
     author_id: str = ""
     session_id: str = ""
     step: str = ""
+    progress_done: int = 0
+    progress_total: int = 0
+    remaining_gaps: int = 0
+    next_gap: str = ""
 
 
 @dataclass(frozen=True, slots=True)

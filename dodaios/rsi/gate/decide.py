@@ -46,7 +46,14 @@ from dodaios.rsi.bench.model import NEEDS_MODEL, Domain, Role, Source, Split, Ta
 from dodaios.rsi.bench.store import BenchStore
 from dodaios.rsi.fingerprint import Fingerprint
 from dodaios.rsi.sequential import PairedSequence
-from dodaios.self_change import SelfChangeError, SelfChangeRegistry, StaleEvidence, State, Surface
+from dodaios.self_change import (
+    SelfChangeError,
+    SelfChangeRegistry,
+    StaleEvidence,
+    State,
+    Surface,
+    TargetLocked,
+)
 from dodaios.self_change.store import Change
 
 from .alpha import ALPHA, AlphaLedger, grown, needed
@@ -315,8 +322,19 @@ class MeasuredGate:
                 self._alpha.spend(domain, Split.SELECT, groups)
         return found
 
+    def _locked(self, change: Change) -> Decision | None:
+        """A change the person locked is not measured: no task, no model call, no error budget."""
+        why = self.registry.lock_reason(change.surface, change.target)
+        if not why:
+            return None
+        found = Evidence(Verdict.UNMEASURED, reason=why)
+        return Decision(change.id, change.target, found, "waiting", change.state.value)
+
     def consider(self, change: Change) -> Decision:
         """Measure a candidate and act on the result."""
+        skipped = self._locked(change)
+        if skipped is not None:
+            return skipped
         found = self.decide(change)
         outcome = "waiting"
         try:
@@ -328,12 +346,21 @@ class MeasuredGate:
                 outcome = "declined"
         except StaleEvidence:  # measured again in the next round, against the new state
             outcome = "waiting"
+        except TargetLocked:  # locked while it was measured: the lock wins, nothing is applied
+            outcome = "waiting"
         return Decision(change.id, change.target, found, outcome, change.state.value)
 
     def consider_all(self) -> list[Decision]:
-        """Every candidate, oldest first. One going in makes the next be measured against it."""
+        """Every candidate, oldest first. One going in makes the next be measured against it.
+
+        A locked target's candidates are left out (locking declines them, so they can wait
+        only while the lock record cannot be read); the others are measured as usual.
+        """
         done: list[Decision] = []
+        locks = self.registry.lock_snapshot()
         for change in self.registry.candidates():
+            if locks.covers(change.surface, change.target):
+                continue
             try:
                 done.append(self.consider(change))
             except SelfChangeError as exc:  # kept as the reason of a waiting decision
@@ -374,14 +401,18 @@ class MeasuredGate:
 
     def settle(self, change: Change) -> Decision:
         """Check a change that is in effect and act on the result."""
+        skipped = self._locked(change)
+        if skipped is not None:
+            return skipped
         found = self.check(change)
         outcome = "waiting"
         if found.accepted:
-            self.registry.settle(change.id, found)
-            outcome = "kept"
+            now = self.registry.settle(change.id, found)
+            # A lock set meanwhile leaves a change on trial: it was not kept.
+            outcome = "kept" if now.state is State.LIVE else "waiting"
         elif found.verdict is Verdict.REJECT:
-            self.registry.settle(change.id, found)
-            outcome = "taken back"
+            now = self.registry.settle(change.id, found)
+            outcome = "taken back" if now.state is State.REVERTED else "waiting"
         return Decision(change.id, change.target, found, outcome, change.state.value)
 
     def settle_all(self, *, newest: int = 5) -> list[Decision]:
@@ -390,7 +421,14 @@ class MeasuredGate:
         Newest first: taking a change back also takes back what was built on it,
         so the later ones are looked at before the one they rest on.
         """
-        learned = [c for c in self.registry.learned() if c.surface is Surface.PARAMETER]
+        # Locked ones are left out before the newest are picked: they must not use up a place
+        # another change needs, and they cost no measurement.
+        locks = self.registry.lock_snapshot()
+        learned = [
+            c
+            for c in self.registry.learned()
+            if c.surface is Surface.PARAMETER and not locks.covers(c.surface, c.target)
+        ]
         on_trial = [c for c in learned if c.state is State.TRIAL]
         live = [c for c in learned if c.state is State.LIVE][-newest:]
         done: list[Decision] = []

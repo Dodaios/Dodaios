@@ -56,6 +56,7 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("POST", "/api/agent-chat/lead/fresh-start"),
     ("POST", "/api/agent-chat/sessions/from-terminal"),
     ("POST", "/api/agent-chat/sessions/{session_id}/fork"),
+    ("POST", "/api/agent-chat/sessions/{session_id}/handover"),
     ("GET", "/api/agent-chat/sessions/{session_id}"),
     ("GET", "/api/agent-chat/sessions/{session_id}/subagents"),
     ("GET", "/api/agent-chat/sessions/{session_id}/context"),
@@ -87,6 +88,13 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("GET", "/api/agent-chat/attachments/file"),
     ("POST", "/api/agent-chat/pick-folder"),
     ("GET", "/api/agent-chat/check-folder"),
+    ("GET", "/api/agent-chat/factory/orders"),
+    ("GET", "/api/agent-chat/factory/orders/{session_id}/artifacts/{artifact_id}"),
+    ("GET", "/api/agent-chat/factory/orders/{session_id}/file"),
+    ("GET", "/api/agent-chat/cloud/environments"),
+    ("GET", "/api/agent-chat/sessions/{session_id}/cloud/status"),
+    ("GET", "/api/agent-chat/sessions/{session_id}/cloud/diff"),
+    ("POST", "/api/agent-chat/sessions/{session_id}/cloud/apply"),
 ]
 
 EXPECTED_WEBSOCKET = "/api/agent-chat/sessions/{session_id}/ws"

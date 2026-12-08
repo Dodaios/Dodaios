@@ -1,122 +1,145 @@
 # The README figures
 
-The two figures in `README.md` are made by an image model, not drawn by hand: the
-maintainer asked on 30 November 2026 for figures that look like the overview figure
-of a research paper. This page keeps the prompts, so an update starts from them.
+`README.md` is built like a research paper, and its figures do two different jobs.
+The maintainer asked for both on 30 November 2026: figures that prove what the text
+claims, and figures that look like the ones in a paper.
 
-| Figure | File | Shows |
+| Figure | File | Made by |
 | --- | --- | --- |
-| The goal and learning loop | `assets/readme/learning-loop.png` | five steps, the outer loop, the judge |
-| How the parts fit | `assets/readme/system-overview.png` | the loop that works today and its kernel |
+| Results of the learning rounds | `assets/readme/results-learning.png` (+ `-dark.png`) | `scripts/readme_figures.py` |
+| The three key components | `assets/readme/method-overview.png` | an image model, prompt below |
+| From a sentence to a pull request | `assets/readme/method-orchestration.png` | an image model, prompt below |
+| Pull requests merged per week | `assets/readme/results-shipping.png` (+ `-dark.png`) | `scripts/readme_figures.py` |
 
-## How to make one again
+## Figures of measured values
 
-1. Change the prompt below: the boxes and the list of exact text. A figure shows
-   what exists; it carries no marks for planned parts.
-   Keep the words in the image few and short; an image model misspells long text.
+A plot of measured values is drawn by code and never by an image model: a generated
+picture cannot be trusted to place a point. The values are in
+`assets/readme/results.json`, and `python scripts/readme_figures.py` draws light and
+dark variants of both plots from it (it needs matplotlib, which the app does not depend
+on).
+
+Where each value comes from:
+
+| Value in `results.json` | How to measure it again |
+| --- | --- |
+| `benchmark`, the run `shipped` | `python -m dodaios.rsi.bench` and `python -m dodaios.rsi.night --sandbox --nights 6` |
+| the runs `limit`, `floor`, `minscore` | the same command with `--plant recall.turn_limit=2`, `--plant recall.relative_floor=0.9`, `--plant recall.min_score=12`; the score before round 1 is `python -m dodaios.rsi.bench --set <the same value>` |
+| `proposals` | every "Proposed" line of the four runs with its "Measured" line: the gain on the practice tasks, the measured difference and its range |
+| `every_proposal_score` | `python -m dodaios.rsi.bench` with every value the run `shipped` proposed as `--set` |
+| `pull_requests` | `gh pr list --state merged --limit 2500 --json number,mergedAt,author`, counted per week that starts on Monday |
+| `installation` | the newest row of `series` and the newest `nights` body in the maintainer's `bench.db`, the `changes` table of `self_changes.db`, and `python -m dodaios.evals.agent_score --no-write` |
+
+The seed suite calls no model, so the first four rows give the same numbers on every
+computer. The last two rows change with time: write the day into `as_of`.
+
+## Figures that explain
+
+1. Change the prompt below: the panels and the list of exact text. A figure shows what
+   exists. Keep the words in the image few and short; an image model misspells long text.
 2. Give the prompt to a coding agent that has a built-in image tool, and ask for the
-   newest image model, the highest quality and the largest landscape size.
-   For the first figure, attach `system-overview.png` as the style reference.
-3. Read every label in the result against the list of exact text, letter by letter.
-   Check the arrows. Generate again when anything is wrong.
-4. Add a white margin of 28 pixels on every side and save the file under its name
-   in `assets/readme/`. The README shows it 880 pixels wide.
-5. Keep the README text beside the figure in step with it
-   ([positioning.md](positioning.md), "Updating the README").
+   newest image model, the highest quality and the largest landscape size. For the
+   second figure, attach the first one as the style reference.
+3. Read every label in the result against the list of exact text, letter by letter, and
+   check the arrows. Generate again when anything is wrong.
+4. Add a white margin of 28 pixels on every side and save the file under its name in
+   `assets/readme/`. The README shows it 880 pixels wide.
 
-## The goal and learning loop
+### The three key components
 
 ```text
 Use case: scientific-educational
-Asset type: the main overview figure of a machine learning research paper, shown in a GitHub README at about 880 pixels wide, so every label must stay readable at that width.
-Primary request: a system overview figure (no headline inside the image): a closed loop of five steps drawn clockwise around a central module, with one foundation bar under it.
+Asset type: "Figure 2" of a machine learning research paper: the method overview that shows the three key components of an agent side by side. It is shown in a GitHub README at about 880 pixels wide, so every label must stay readable at that width.
 
-Input images: Image 1 is a STYLE REFERENCE only. It is the second figure of the same paper. Match its look exactly: the same thin dark-grey outlines (about 2 px, never thick black), the same typeface and weights (bold dark names, regular grey lines), the same thin line-icon style in dark grey with little colour, the same soft pastel fills, the same slim arrows with small solid heads, the same white background and calm spacing. Do not copy its content, boxes or text.
+Primary request: a method overview figure with three large panels side by side and one bar under them, in the manner of the classic three-component overview figures of agent papers: each panel has a coloured header strip with its name, real content inside it (a list of cards or a small loop), and a small italic caption under it.
 
-Style/medium: a polished figure as in a top-tier machine learning paper (the kind of "Figure 1" overview that explains an agent architecture at a glance). Flat, clean vector-like illustration. Pure white background. Rounded panels with soft pastel fills and thin dark-grey outlines. One carefully drawn line icon per step. A clean geometric sans-serif typeface, dark text, generous whitespace, consistent line weights, careful alignment on a clear grid. No thick black borders, no cartoon look, no fat arrows, no 3D, no glossy effects, no gradients, no glow, no photo elements, no decorative background, no robots or faces, no stock "AI brain" art.
+Style/medium: a polished vector figure as in a top-tier machine learning paper (NeurIPS, ICLR). Pure white background. Rounded panels with a thin outline in the panel's colour and a very light tint of it inside. Flat, precise line icons with a little colour. Slim dark-grey arrows with small solid heads. A clean sans-serif typeface (like Helvetica or Inter): bold dark names, regular grey lines. Generous whitespace, exact alignment, consistent line weights. Calm and precise, drawn by a designer for a paper. No 3D, no glossy effects, no gradients, no glow, no drop shadows, no photo elements, no decorative background, no robots, no faces, no brains, no sparkles, no stock "AI" art.
 
-Composition/framing: landscape. Three panels in the top row (steps 1, 2, 3 from left to right), two panels in the bottom row (step 5 on the left, step 4 on the right), and between the two bottom panels, in the centre, one module with a thin blue outline that reaches up between the rows. Slim dark-grey loop arrows with small solid heads: step 1 to step 2, step 2 to step 3, step 3 down to step 4, step 4 to step 5 (routed along the bottom, under the central module), step 5 up to step 1. Five thin dashed blue arrows go from the central module out to each of the five steps. Under everything, across the full width, one flat light-grey foundation bar.
+Composition/framing: landscape, about 16:9.
 
-Each step panel holds, top to bottom: a numbered circle beside its icon, the step name in bold, and one grey line. No badges, no pills, no tags, no legend anywhere in the image.
+LEFT PANEL, blue. Header strip text: "Sets its own goals". Inside: a vertical list of four small white cards, each with a small line icon on the left and one line of text:
+- icon of a document with a star: "Build a skill for the weekly report"
+- icon of a merge arrow: "Make tasks from merged pull requests"
+- icon of a slider: "Try a stricter memory match"
+- icon of a circular arrow with a check mark: "Check last week's change again"
+Small italic caption under the panel: "its own curriculum"
 
-Step 1, soft blue panel, icon: a flag on a target. Name "Set a goal". Line "spots the work you repeat".
-Step 2, soft green panel, icon: a terminal window with a wrench. Name "Act". Line "tools, skills, coding agents".
-Step 3, soft yellow panel, icon: a checklist with a magnifying glass. Name "Check". Line "tests, a judge, its own benchmark".
-Step 4, soft orange panel, icon: a circular arrow with a small wrench. Name "Correct". Line "orders fixes, takes changes back".
-Step 5, soft purple panel, icon: a shelf of books. Name "Keep what worked". Line "skills, routines, notes, settings".
-Central module, white with a blue outline, icon: two gears inside a circular arrow. Small blue caps label "THE OUTER LOOP". Name "Learn to learn". Line "tunes its own settings and prompts".
-Foundation bar, light grey, icon: a balance scale with a small padlock. Name "The judge". Line "a kernel the assistant cannot change".
+MIDDLE PANEL, green. Header strip text: "Acts, checks, corrects". Inside, upper part: a small triangle loop of three round nodes joined by arrows that run clockwise: "Act" (terminal icon), "Check" (checklist icon), "Correct" (wrench icon). Inside, lower part: a row of four small identical terminal windows side by side, and under the row one line of text: "coding agents, side by side".
+Small italic caption under the panel: "the working loop"
+
+RIGHT PANEL, purple. Header strip text: "Keeps what worked". Inside: a shelf drawn as four stacked labelled drawers or cards, each with a small line icon:
+- puzzle piece: "Skills"
+- clock: "Routines"
+- note: "Notes"
+- slider: "Settings"
+Small italic caption under the panel: "its skill library"
+
+ARROWS BETWEEN THE PANELS:
+- from the left panel to the middle panel, label above it: "next goal"
+- from the middle panel to the right panel, label above it: "what held up"
+- one long thin curved arrow over the top, from the right panel back to the left panel, label on it: "the next goal builds on it"
+
+BOTTOM BAR, light grey, across the full width, under the three panels. Left in it an icon of a balance scale with a small padlock. Bold text: "Learns to learn". Regular text after it: "a judge it cannot change measures every change to itself on your own past work". Three thin dashed blue arrows go from the bar up to the three panels.
 
 Text (verbatim, nothing else may appear in the image):
-"1", "2", "3", "4", "5"
-"Set a goal", "spots the work you repeat"
-"Act", "tools, skills, coding agents"
-"Check", "tests, a judge, its own benchmark"
-"Correct", "orders fixes, takes changes back"
-"Keep what worked", "skills, routines, notes, settings"
-"THE OUTER LOOP", "Learn to learn", "tunes its own settings and prompts"
-"The judge", "a kernel the assistant cannot change"
+"Sets its own goals", "Acts, checks, corrects", "Keeps what worked"
+"Build a skill for the weekly report"
+"Make tasks from merged pull requests"
+"Try a stricter memory match"
+"Check last week's change again"
+"Act", "Check", "Correct"
+"coding agents, side by side"
+"Skills", "Routines", "Notes", "Settings"
+"its own curriculum", "the working loop", "its skill library"
+"next goal", "what held up", "the next goal builds on it"
+"Learns to learn"
+"a judge it cannot change measures every change to itself on your own past work"
 
-Constraints: every text exactly as written, correct spelling, no extra text, no title, no caption, no figure number, no badge, no legend, no logo, no watermark, no signature. Text large enough to read at 880 pixels wide. Nothing touches the image edge; keep a clear white margin all around.
+Constraints: every text exactly as written, correct spelling, no extra text, no title, no caption other than the three small ones, no figure number, no logo, no watermark, no signature. Text large enough to read at 880 pixels wide. Nothing touches the image edge; keep a clear white margin all around.
 ```
 
-## How the parts fit
+### From a sentence to a pull request
 
 ```text
 Use case: scientific-educational
-Asset type: the architecture figure of a machine learning research paper, shown in a GitHub README at about 880 pixels wide, so every label must stay readable at that width.
-Primary request: an architecture figure of the loop that works today: nine boxes in a 3 by 3 grid inside one frame.
+Asset type: a pipeline figure of a machine learning research paper. It is shown in a GitHub README at about 880 pixels wide, so every label must stay readable at that width.
 
-Style/medium: a polished figure as in a top-tier machine learning paper (the kind of system architecture figure that explains how the modules of an agent fit). Flat, clean vector-like illustration. Pure white background. Rounded boxes with soft pastel fills and thin dark outlines. One small, carefully drawn flat icon in each box. Bold arrows with solid heads. A clean geometric sans-serif typeface, dark text, generous whitespace, consistent line weights, careful grid alignment. Professional and calm, like a figure drawn by a designer for a paper. No 3D, no glossy effects, no heavy gradients, no glow, no photo elements, no decorative background, no robots or faces, no stock "AI brain" art.
+Input images: Image 1 is a STYLE REFERENCE only. It is another figure of the same paper. Match its look exactly: the same coloured header strips and light tints, the same thin outlines, the same typeface and weights, the same line-icon style, the same slim dark-grey arrows with small solid heads, the same dashed blue arrows, the same white background and spacing. Do not copy its content, panels or text.
 
-Composition/framing: landscape.
+Primary request: a left-to-right pipeline with five stages. The middle stage fans out into three parallel workers. One wide bar runs under the whole pipeline.
 
-THE FRAME: a large rounded frame with a thin solid grey outline. Top left inside it, a solid green pill badge with white text "WORKS TODAY".
+Style/medium: a polished vector figure as in a top-tier machine learning paper. Pure white background. Flat, precise line icons with a little colour. A clean sans-serif typeface: bold dark names, regular grey lines. Generous whitespace, exact alignment. No 3D, no glossy effects, no gradients, no glow, no drop shadows, no photo elements, no decorative background, no robots, no faces, no brains, no sparkles, no stock "AI" art.
 
-The nine boxes, each with an icon, a bold name and one short grey line:
+Composition/framing: landscape, wide and low, about 2.2:1.
 
-Row 1, left to right:
-- "You" / "voice, chat, phone" (icon: a person with a speech bubble), soft grey box
-- "The assistant" / "briefs, follows, reports" (icon: a conductor's baton over three dots), soft blue box
-- "Work" / "coding agents, tools, skills" (icon: three small terminal windows), soft green box
+STAGE 1, a rounded grey card. Icon: a person with a speech bubble. Bold name "You". Grey line "say what you want".
 
-Row 2, left to right:
-- "What it has learned" / "settings, prompts, policies, skills" (icon: a shelf of books), soft purple box
-- "Learners" / "propose, never decide" (icon: a light bulb with a small gear), soft orange box
-- "Record" / "every turn and run, in SQLite" (icon: a database cylinder), soft grey box
+STAGE 2, a rounded blue card. Icon: a conductor's baton over three dots. Bold name "Dodaios". Grey line "writes a brief for each agent".
 
-Row 3, left to right, all three inside one dashed blue rounded frame, the kernel frame:
-- "Registry" / "trial, live, undo" (icon: a ledger with an undo arrow), soft yellow box
-- "Gate" / "better on unseen tasks?" (icon: a balance scale), soft yellow box
-- "Benchmark" / "tasks from your own past work" (icon: a checklist with a target), soft yellow box
-Under the three boxes, inside the kernel frame, a blue caps label with a small padlock: "KERNEL: THE ASSISTANT CANNOT CHANGE IT".
+STAGE 3, a tall rounded green panel with the header strip text "Coding agents". Inside it three small white cards stacked vertically, each with a terminal-window icon and the text "agent 1", "agent 2", "agent 3". Under the three cards, inside the panel, one grey line: "in parallel".
 
-Arrows, all thick and dark with solid heads:
-- "You" to "The assistant" (to the right)
-- "The assistant" to "Work" (to the right)
-- "Work" down to "Record"
-- "Record" down to "Benchmark"
-- "Benchmark" to "Gate" (to the left)
-- "Gate" to "Registry" (to the left)
-- "Registry" up to "What it has learned"
-- "What it has learned" up to "The assistant", with the small label "runs on what it learned"
-- "Learners" down to "Gate", with the small label "propose"
-- "Record" to "Learners" (to the left)
-No other arrows.
+STAGE 4, a rounded yellow card. Icon: a checklist with a check mark. Bold name "Verdict". Grey line "tests, checks, landed?".
+
+STAGE 5, a rounded purple card. Icon: a merge arrow into a document. Bold name "Result". Grey line "a pull request and a report".
+
+ARROWS, slim and dark grey with small solid heads:
+- stage 1 to stage 2
+- stage 2 to stage 3: one arrow that splits into three, one to each of the three small cards
+- stage 3 to stage 4: three lines from the three small cards that join into one arrow
+- stage 4 to stage 5
+- one long thin curved arrow under the pipeline from stage 5 back to stage 1, with the label "reports back"
+
+BOTTOM BAR, light grey, across the full width, under everything. Left in it an icon of an eye. Bold text: "Dodaios follows every run". Regular text after it: "so you do not have to watch a terminal". Three thin dashed blue arrows go from the bar up to stage 3.
 
 Text (verbatim, nothing else may appear in the image):
-"WORKS TODAY"
-"You", "voice, chat, phone"
-"The assistant", "briefs, follows, reports"
-"Work", "coding agents, tools, skills"
-"What it has learned", "settings, prompts, policies, skills"
-"Learners", "propose, never decide"
-"Record", "every turn and run, in SQLite"
-"Registry", "trial, live, undo"
-"Gate", "better on unseen tasks?"
-"Benchmark", "tasks from your own past work"
-"KERNEL: THE ASSISTANT CANNOT CHANGE IT"
-"runs on what it learned", "propose"
+"You", "say what you want"
+"Dodaios", "writes a brief for each agent"
+"Coding agents", "agent 1", "agent 2", "agent 3", "in parallel"
+"Verdict", "tests, checks, landed?"
+"Result", "a pull request and a report"
+"reports back"
+"Dodaios follows every run"
+"so you do not have to watch a terminal"
 
 Constraints: every text exactly as written, correct spelling, no extra text, no title, no caption, no figure number, no logo, no watermark, no signature. Text large enough to read at 880 pixels wide. Nothing touches the image edge; keep a clear white margin all around.
 ```

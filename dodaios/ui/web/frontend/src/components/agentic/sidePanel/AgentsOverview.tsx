@@ -1,5 +1,6 @@
+import { showCodingThreads } from "@/components/agentic/threads/openCodingThread";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { Archive, Box, ChevronDown, ChevronRight, Columns3, Folder, GitBranch, Loader2, Plus, Search, SquareTerminal, X } from "lucide-react";
+import { Archive, Box, ChevronDown, ChevronRight, Columns3, Folder, GitBranch, Hourglass, Loader2, Plus, Search, SquareTerminal, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { stopIdeRuntime, type IdeProject, type WorkspacePaneRow } from "@/lib/agenticIdeApi";
@@ -15,7 +16,6 @@ import { usePaneReviewsStore } from "@/store/paneReviews";
 import { paneTitleFrom, recapsFor, usePaneRecapPoll, usePaneRecapsStore } from "@/store/paneRecaps";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { GitHubIcon } from "../GitHubIcon";
-import { PULL_REQUEST_TONE } from "../pullRequestTone";
 import { gitHubTargetId, peekGitHubReading, threadGitHubTarget, useGitHubReadings, type GitHubTarget } from "../useSessionGitHub";
 import { PULL_REQUEST_LOOK, type ThreadPullRequest } from "../threads/ThreadPullRequests";
 import { isInside, projectIdFor, shortAge, threadOrderMs, threadStatus, threadTitle, threadWorktree, useThreadChatStore } from "../threads/threadModel";
@@ -25,17 +25,19 @@ import { useAgentSearch } from "./useAgentSearch";
 import { dotKindFor, folderAgents, stateKeyFor } from "./agentStatus";
 import {
   BOARD_COLUMNS,
+  BOARD_TONE_TEXT as TONE_TEXT,
+  boardFit,
   boardVerdict,
   gitHubSettled,
   isActive,
   sortBoardItems,
   type BoardActivity,
   type BoardColumn,
+  type BoardFit,
   type BoardItem,
-  type BoardTone,
   type BoardVerdict,
 } from "./agentBoard";
-import { stationOf, type SimAgent } from "./sim/simLayout";
+import type { SimAgent } from "./sim/simLayout";
 
 /** Finished agents the simulation keeps at its last station, newest first. */
 const SIM_FINISHED = 12;
@@ -51,8 +53,6 @@ const THREADS_POLL_MS = 6_000;
 const SHOWN_THREADS = 40;
 /** Pull requests a card names before it counts the rest. */
 const SHOWN_REQUESTS = 4;
-/** From this width the columns stand side by side; below it they are stacked. */
-const WIDE_PX = 560;
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 function useClock(): number {
@@ -64,20 +64,20 @@ function useClock(): number {
   return now;
 }
 
-/** Whether the element is wide enough for columns side by side. */
-function useWide(): [RefObject<HTMLElement>, boolean] {
+/** How the columns fit the element's width. */
+function useBoardFit(): [RefObject<HTMLElement>, BoardFit] {
   const ref = useRef<HTMLElement>(null);
-  const [wide, setWide] = useState(true);
+  const [fit, setFit] = useState<BoardFit>("roomy");
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || typeof ResizeObserver === "undefined") return;
-    const measure = () => setWide(node.clientWidth >= WIDE_PX);
+    const measure = () => setFit(boardFit(node.clientWidth));
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  return [ref, wide];
+  return [ref, fit];
 }
 
 /** Which agents the board lists: the project in view, or every project. */
@@ -137,22 +137,20 @@ function useBoardView(): [BoardView, (view: BoardView) => void] {
   return [view, choose];
 }
 
-/** The board's own colours for the two middle columns (light and dark), beside the status tokens. */
-const TONE_TEXT: Record<BoardTone, string> = {
-  building: "text-accent",
-  checks: "text-[#bf3989] dark:text-[#f778ba]",
-  review: "text-[#bc4c00] dark:text-[#f0883e]",
-  ready: "text-success",
-  attention: "text-warning",
-  danger: "text-destructive",
-  merged: PULL_REQUEST_TONE.merged,
-  quiet: "text-muted-foreground",
-};
 const COLUMN_DOT: Record<BoardColumn, string> = {
   building: "bg-accent",
-  checks: "bg-[#bf3989] dark:bg-[#f778ba]",
-  review: "bg-[#bc4c00] dark:bg-[#f0883e]",
+  waiting: "bg-[#bf3989] dark:bg-[#f778ba]",
+  needs: "bg-warning",
   ready: "bg-success",
+};
+
+/** The edge of a card whose agent works, waits, asks or failed. */
+const ACTIVE_EDGE: Record<BoardActivity, string> = {
+  working: "border-accent/50 bg-accent/[0.03] hover:border-accent/70 hover:bg-accent/[0.06]",
+  waiting: "border-[#bf3989]/40 hover:border-[#bf3989]/60 dark:border-[#f778ba]/35 dark:hover:border-[#f778ba]/55",
+  attention: "border-warning/60 bg-warning/[0.04] hover:border-warning/80 hover:bg-warning/[0.07]",
+  failed: "border-destructive/50 hover:border-destructive/70",
+  idle: "",
 };
 
 interface Row {
@@ -194,16 +192,18 @@ function RequestChip({ request }: { request: ThreadPullRequest }) {
  * The side panel's Agents tab. Each thread and each terminal agent is a card:
  * its coding CLI's mark, its goal, the branch or pull requests its work lives
  * in, and a footer with its state and when it last moved. The cards stand in
- * four columns that follow from the work itself (see `agentBoard`): Building,
- * Checks, In review, Ready; work whose pull requests are merged folds into
- * "Finished" at the foot. A click on a card opens its thread or brings its
- * terminal forward; a click on a pull request opens it. A switch at the top
+ * four columns that say what the agent does right now (see `agentBoard`):
+ * Building, Waiting, Needs you, Ready; merged work folds into "Finished" at
+ * the foot after a day. A click on a card opens its thread or its terminal
+ * where the open thread is, and moves no card; in the grid it brings the
+ * terminal forward. A click on a pull request opens it. A switch at the top
  * picks the project in view (the default) or every project.
  */
 export function AgentsOverview() {
   const t = useT();
   const now = useClock();
-  const [boardRef, wide] = useWide();
+  const [boardRef, fit] = useBoardFit();
+  const wide = fit !== "stacked";
   const [scope, setScope] = useBoardScope();
   const [view, setView] = useBoardView();
   const [query, setQuery] = useState("");
@@ -232,6 +232,7 @@ export function AgentsOverview() {
   const activeSessionId = useThreadChatStore((state) => state.activeSessionId);
   const layout = useIdeThreadsStore((state) => state.layout);
   const selection = useIdeThreadsStore((state) => state.selection);
+  const openPane = useIdeThreadsStore((state) => state.pane);
   const projectOf = useIdeThreadsStore((state) => state.projectOf);
   const seen = useIdeThreadsStore((state) => state.seen);
   const archived = useIdeThreadsStore((state) => state.archived);
@@ -282,9 +283,12 @@ export function AgentsOverview() {
   };
   const scopedPanes = panesIn[scope];
   const scopedThreads = threadsIn[scope];
-  const openSessionId = selection.sessionId ?? activeSessionId;
+  // With a terminal agent in front of it, no thread is the one on screen.
+  const openSessionId = openPane ? null : selection.sessionId ?? activeSessionId;
   const waitingOn = (session: AgentChatSession) =>
     Boolean(session.pending_questions?.length) || Boolean(session.pending_approvals?.length);
+  // A card the last turn left open: an end-of-turn question or a plan to decide on.
+  const leftOpen = (session: AgentChatSession) => session.needs === "question" || session.needs === "plan";
 
   const paneTitle = (pane: WorkspacePaneRow) => paneTitleFrom(recapsFor(recaps, pane.workspace_id)?.[pane.name], pane);
   const documents: AgentSearchDocument[] = [
@@ -303,7 +307,7 @@ export function AgentsOverview() {
     ? scopedThreads.filter(({ session }) => matchRank.has(`thread:${session.session_id}`))
     : showOlder
       ? scopedThreads
-      : scopedThreads.filter(({ session }, index) => index < SHOWN_THREADS || session.running || waitingOn(session));
+      : scopedThreads.filter(({ session }, index) => index < SHOWN_THREADS || session.running || waitingOn(session) || leftOpen(session));
   const older = scopedThreads.length - listedThreads.length;
   const listedPanes = searching ? scopedPanes.filter((pane) => matchRank.has(`pane:${pane.history_id}`)) : scopedPanes;
 
@@ -323,7 +327,20 @@ export function AgentsOverview() {
   const items: BoardItem[] = [
     ...listedThreads.map(({ session, project }): BoardItem => {
       const status = threadStatus(session, seen, openSessionId);
-      const activity: BoardActivity = status === "question" || status === "approval" ? "attention" : status === "running" ? "working" : "idle";
+      const needs = session.needs ?? "";
+      const waits = session.waiting_on ?? [];
+      const [activity, activityKey]: [BoardActivity, string] =
+        status === "question" ? ["attention", "status.needs_answer"]
+        : status === "approval" ? ["attention", "status.needs_approval"]
+        : status === "running"
+          ? needs === "credential" ? ["attention", "status.needs_access"]
+          : waits.length > 0 ? ["waiting", "status.waiting"] : ["working", "status.working"]
+        : needs === "question" || needs === "reply" ? ["attention", "status.needs_answer"]
+        : needs === "plan" ? ["attention", "status.needs_plan"]
+        : needs === "failed" ? ["failed", "state.failed"]
+        : ["idle", status === "unseen" ? "status.new_reply"
+          : session.outcome === "done" ? "state.done"
+          : session.outcome === "cancelled" ? "state.stopped" : "status.idle"];
       const mark = agentOf.get(session.provider);
       return {
         id: `thread:${session.session_id}`,
@@ -332,19 +349,26 @@ export function AgentsOverview() {
         agent: mark?.agent ?? "",
         agentLabel: mark?.label ?? session.provider,
         activity,
-        activityKey: status === "question" ? "status.needs_answer" : status === "approval" ? "status.needs_approval"
-          : status === "running" ? "status.working" : status === "unseen" ? "status.new_reply" : "status.idle",
+        activityKey,
+        waitingOn: activity === "waiting" ? waits : [],
         news: status === "unseen",
         project: scope === "all" ? project.name : "",
         place: threadWorktree(session.cwd, project.path) ?? "",
         status: statusOf(threadGitHubTarget(session.session_id)),
         atMs: threadOrderMs(session),
-        thread: { sessionId: session.session_id, projectId: project.id, startedBy: session.started_by ?? "" },
+        movedMs: session.updated_ms,
+        thread: {
+          sessionId: session.session_id, projectId: project.id, startedBy: session.started_by ?? "",
+          // A thread whose turn is over can leave the board; one that works or asks stays where it is seen.
+          canArchive: !session.running && !waitingOn(session),
+        },
       };
     }),
     ...listedPanes.map((pane): BoardItem => {
       const kind = dotKindFor(pane);
-      const activity: BoardActivity = kind === "waiting" ? "attention" : kind === "error" ? "failed" : kind;
+      const waits = kind === "working" || kind === "idle" ? pane.waiting_on ?? [] : [];
+      const activity: BoardActivity = kind === "waiting" ? "attention" : kind === "error" ? "failed"
+        : waits.length > 0 ? "waiting" : kind;
       const cli = pane.display_name || pane.agent;
       const seenAt = reviewed[pane.history_id];
       return {
@@ -354,19 +378,21 @@ export function AgentsOverview() {
         agent: pane.agent,
         agentLabel: cli,
         activity,
-        activityKey: `state.${stateKeyFor(pane, kind)}`,
+        activityKey: activity === "waiting" ? "status.waiting" : `state.${stateKeyFor(pane, kind)}`,
+        waitingOn: waits,
         // A finished job nobody has looked at since it settled.
         news: activity === "idle" && pane.worked && !(seenAt !== undefined && seenAt >= (pane.activity_since || 0)),
         project: scope === "all" ? projectOfPane(pane)?.name ?? "" : "",
         place: [pane.workspace_name, pane.name].filter(Boolean).join(" · "),
         status: statusOf(paneTarget(pane)),
         atMs: (pane.last_output_at || pane.activity_since || pane.started_at || 0) * 1000,
+        movedMs: Math.max(pane.last_output_at || 0, pane.activity_since || 0, pane.started_at || 0) * 1000,
         pane,
       };
     }),
   ];
-  const rows: Row[] = sortBoardItems(items).map((item) => ({ item, verdict: boardVerdict(item) }));
-  const columns: Record<BoardColumn, Row[]> = { building: [], checks: [], review: [], ready: [] };
+  const rows: Row[] = sortBoardItems(items).map((item) => ({ item, verdict: boardVerdict(item, now) }));
+  const columns: Record<BoardColumn, Row[]> = { building: [], waiting: [], needs: [], ready: [] };
   const finished: Row[] = [];
   for (const row of rows) (row.verdict.place === "finished" ? finished : columns[row.verdict.place]).push(row);
   finished.sort((a, b) => b.item.atMs - a.item.atMs);
@@ -378,30 +404,51 @@ export function AgentsOverview() {
     if (item.thread) {
       // The thread's own conversation, not a sub-agent's that was open in it.
       useThreadSubagentsStore.getState().openAgent(item.thread.sessionId, null);
-      useIdeThreadsStore.getState().setLayout("threads");
       useIdeThreadsStore.getState().openThread(item.thread.sessionId, item.thread.projectId);
+      // The thread view, also when the board stands beside the terminal grid.
+      showCodingThreads();
     } else if (item.pane) {
-      markReviewed(item.pane.history_id);
-      setSpotlight({ workspaceId: item.pane.workspace_id, pane: item.pane.name });
-      requestPane(item.pane.workspace_id, item.pane.name);
+      const { history_id: historyId, workspace_id: workspaceId, name } = item.pane;
+      markReviewed(historyId);
+      if (layout === "threads") {
+        // It opens where the thread is; the layout stays as it is.
+        useIdeThreadsStore.getState().openPane({ historyId, workspaceId, name });
+      } else {
+        setSpotlight({ workspaceId, pane: name });
+        requestPane(workspaceId, name);
+      }
     }
   };
+  /** The card of what is on screen: one card at most in the thread layout. */
+  const isOpen = (item: BoardItem): boolean => {
+    if (layout !== "threads") {
+      return spotlight !== null && spotlight.workspaceId === item.pane?.workspace_id && spotlight.pane === item.pane?.name;
+    }
+    if (openPane) return item.pane?.history_id === openPane.historyId;
+    return item.thread !== undefined && item.thread.sessionId === selection.sessionId;
+  };
+  /** The footer's words; a card that waits says what for. */
+  const stateWords = ({ item, verdict }: Row) =>
+    item.activity !== "waiting" || item.waitingOn.length === 0 ? t(`ide_side_panel.agents.${verdict.label}`)
+    : item.waitingOn.length === 1 ? fill(t("ide_side_panel.agents.status.waiting_for"), { task: item.waitingOn[0] })
+    : fill(t("ide_side_panel.agents.status.waiting_for_many"), { count: String(item.waitingOn.length) });
   // The simulation's path ends at Finished, so finished work stays on the
   // floor: the newest of it, or the last station would outgrow the others.
-  const shownFinished = new Set(finished.slice(0, SIM_FINISHED).map((row) => row.item.id));
-  const simAgents: SimAgent[] = view !== "simulation" ? [] : rows.flatMap(({ item, verdict }) =>
-    verdict.place === "finished" && !shownFinished.has(item.id) ? [] : [{
+  // A failure that was put away did not get there, so it is left out.
+  const shownFinished = new Set(finished.filter((row) => row.item.activity !== "failed").slice(0, SIM_FINISHED).map((row) => row.item.id));
+  const simAgents: SimAgent[] = view !== "simulation" ? [] : rows.flatMap((row) => {
+    const { item, verdict } = row;
+    return verdict.place === "finished" && !shownFinished.has(item.id) ? [] : [{
       id: item.id,
       agent: item.agent,
       agentLabel: item.agentLabel,
       title: item.title,
-      place: stationOf(verdict.place, item.activity),
+      place: verdict.place,
       activity: item.activity,
-      stateLabel: t(`ide_side_panel.agents.${verdict.label}`),
-    }]);
-  const selectedId = rows.find(({ item }) => item.thread
-    ? layout === "threads" && selection.sessionId === item.thread.sessionId
-    : spotlight !== null && spotlight.workspaceId === item.pane?.workspace_id && spotlight.pane === item.pane?.name)?.item.id ?? null;
+      stateLabel: stateWords(row),
+    }];
+  });
+  const selectedId = rows.find(({ item }) => isOpen(item))?.item.id ?? null;
   const openById = (id: string) => {
     const row = rows.find((entry) => entry.item.id === id);
     if (row) open(row);
@@ -409,20 +456,16 @@ export function AgentsOverview() {
   const startThread = () => {
     const target = home ?? visible.find((project) => project.pinned) ?? visible[0];
     if (!target) { connectProject(); return; }
-    useIdeThreadsStore.getState().setLayout("threads");
     useIdeThreadsStore.getState().newThread(target.id);
+    showCodingThreads();
   };
 
-  const card = (row: Row) => {
+  const card = (row: Row, tight = false) => {
     const { item, verdict } = row;
-    const selected = item.thread
-      ? layout === "threads" && selection.sessionId === item.thread.sessionId
-      : spotlight !== null && spotlight.workspaceId === item.pane?.workspace_id && spotlight.pane === item.pane?.name;
-    const stateLabel = t(`ide_side_panel.agents.${verdict.label}`);
+    const selected = isOpen(item);
+    const stateLabel = stateWords(row);
     const requests = verdict.requests.slice(0, SHOWN_REQUESTS);
     const branch = verdict.branch || (item.kind === "thread" ? item.place : "");
-    // A thread at rest can leave the board; one that works or asks stays where it is seen.
-    const canArchive = item.thread !== undefined && item.activity === "idle";
     return (
       <li key={item.id} data-testid="ide-agent-card" data-item={item.id} data-kind={item.kind}
         data-place={verdict.place} data-activity={item.activity}
@@ -430,14 +473,14 @@ export function AgentsOverview() {
         className={cn(
           "group relative flex flex-col rounded-lg border bg-card text-left transition-[border-color,background-color] duration-150 motion-reduce:transition-none",
           selected ? "border-accent bg-accent/[0.06]"
-            : isActive(item) ? "border-accent/50 bg-accent/[0.03] hover:border-accent/70 hover:bg-accent/[0.06]"
+            : isActive(item) ? ACTIVE_EDGE[item.activity]
             : "border-border/70 hover:border-border hover:bg-muted/40",
         )}>
-        <div className="flex flex-1 flex-col gap-1.5 px-3 pb-2.5 pt-3">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <span className="mt-px flex h-5 w-5 shrink-0 items-center justify-center">
+        <div className={cn("flex flex-1 flex-col gap-1.5 pb-2.5", tight ? "px-2 pt-2.5" : "px-3 pt-3")}>
+          <div className={cn("flex min-w-0 items-start", tight ? "gap-1.5" : "gap-2.5")}>
+            <span className={cn("mt-px flex shrink-0 items-center justify-center", tight ? "h-4 w-4" : "h-5 w-5")}>
               {item.agent
-                ? <AgentMark agent={item.agent} label={item.agentLabel} variant="plain" size="md" />
+                ? <AgentMark agent={item.agent} label={item.agentLabel} variant="plain" size={tight ? "sm" : "md"} />
                 : <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60" />}
             </span>
             {/* The title is the card's button; its hit area covers the whole card. */}
@@ -448,11 +491,11 @@ export function AgentsOverview() {
                 "min-w-0 flex-1 text-left text-sm font-semibold leading-snug text-foreground outline-none",
                 "after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring",
               )}>
-              <span className="line-clamp-2">{item.title}</span>
+              <span className="line-clamp-3 break-words">{item.title}</span>
             </button>
           </div>
           {(item.project || item.kind === "pane" || branch || requests.length > 0) && (
-            <div className="flex flex-col gap-1 pl-[30px]">
+            <div className={cn("flex flex-col gap-1", !tight && "pl-[30px]")}>
               {item.project && <MetaLine icon={<Folder className="h-3.5 w-3.5" strokeWidth={1.75} />} text={item.project} testId="ide-agent-project" />}
               {item.kind === "pane" && <MetaLine icon={<SquareTerminal className="h-3.5 w-3.5" strokeWidth={1.75} />} text={item.place} testId="ide-agent-terminal" />}
               {branch && <MetaLine icon={<GitBranch className="h-3.5 w-3.5" strokeWidth={1.75} />} text={branch} testId="ide-agent-branch" />}
@@ -467,15 +510,17 @@ export function AgentsOverview() {
             </div>
           )}
         </div>
-        <div className="flex items-center justify-between gap-2 border-t border-border/60 px-3 py-1.5 text-xs">
+        <div className={cn("flex items-center justify-between gap-2 border-t border-border/60 py-1.5 text-xs", tight ? "px-2" : "px-3")}>
           <span data-testid="ide-agent-state" data-tone={verdict.tone}
+            title={item.waitingOn.length > 0 ? item.waitingOn.join("\n") : undefined}
             className={cn("flex min-w-0 items-center gap-1.5 font-medium", TONE_TEXT[verdict.tone])}>
             {verdict.spin && <Loader2 aria-hidden className="h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none" />}
+            {item.activity === "waiting" && <Hourglass aria-hidden className="h-3 w-3 shrink-0" strokeWidth={1.75} />}
             <span className="truncate">{stateLabel}</span>
           </span>
           {item.atMs > 0 && <span className="shrink-0 tabular-nums text-muted-foreground">{shortAge(item.atMs, now)}</span>}
         </div>
-        {canArchive && item.thread && (
+        {item.thread?.canArchive && (
           <button type="button" aria-label={`${t("ide_threads.archive")}: ${item.title}`} title={t("ide_threads.archive")}
             data-testid="ide-agent-archive"
             onClick={() => useIdeThreadsStore.getState().archiveThread(item.thread!.sessionId)}
@@ -511,7 +556,7 @@ export function AgentsOverview() {
   const busy = search.status === "loading" || search.status === "searching";
 
   return (
-    <section ref={boardRef} data-testid="ide-workspace-agents" data-wide={wide ? "true" : "false"}
+    <section ref={boardRef} data-testid="ide-workspace-agents" data-fit={fit}
       data-project={home?.id} aria-label={t("ide_side_panel.agents.aria")}
       className="flex h-full min-h-0 flex-col">
       {known && (
@@ -599,7 +644,7 @@ export function AgentsOverview() {
             </button>
           )}
           {matches.length > 0 && (
-            <ul data-testid="ide-agents-matches" className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2">{matches.map(card)}</ul>
+            <ul data-testid="ide-agents-matches" className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2">{matches.map((row) => card(row))}</ul>
           )}
         </div>
       ) : loading ? (
@@ -617,8 +662,8 @@ export function AgentsOverview() {
           <AgentSimulation agents={simAgents} selectedId={selectedId} onOpen={openById}
             columnNames={{
               building: t("ide_side_panel.agents.columns.building"),
-              checks: t("ide_side_panel.agents.columns.checks"),
-              review: t("ide_side_panel.agents.columns.review"),
+              waiting: t("ide_side_panel.agents.columns.waiting"),
+              needs: t("ide_side_panel.agents.columns.needs"),
               ready: t("ide_side_panel.agents.columns.ready"),
               finished: t("ide_side_panel.agents.finished"),
             }}
@@ -629,41 +674,23 @@ export function AgentsOverview() {
       ) : (
         <>
           <div data-testid="ide-agents-board"
-            className={cn("scrollbar-jarvis min-h-0 flex-1", wide ? "flex overflow-x-auto" : "overflow-y-auto")}>
+            className={cn("scrollbar-jarvis min-h-0 flex-1", wide ? "flex" : "overflow-y-auto")}>
             {BOARD_COLUMNS.map((column, index) => {
               const cards = columns[column];
               const name = t(`ide_side_panel.agents.columns.${column}`);
-              // Agents at work stand on top; the resting ones follow under their own line.
-              const active = cards.filter((row) => isActive(row.item));
-              const resting = cards.filter((row) => !isActive(row.item));
               return (
                 <section key={column} data-testid={`ide-agents-column-${column}`} aria-label={name}
-                  className={cn(wide && "flex min-h-0 min-w-[208px] flex-1 basis-0 flex-col", wide && index > 0 && "border-l border-border/60")}>
+                  className={cn(wide && "flex min-h-0 min-w-0 flex-1 basis-0 flex-col", wide && index > 0 && "border-l border-border/60")}>
                   <h3 className="flex h-10 shrink-0 items-center gap-2 px-3 text-sm font-medium">
                     <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", COLUMN_DOT[column])} />
                     <span className={cn("min-w-0 flex-1 truncate", TONE_TEXT[column])}>{name}</span>
-                    {active.length > 0 && (
-                      <span data-testid={`ide-agents-column-active-${column}`}
-                        className="flex shrink-0 items-center gap-1 text-xs font-medium tabular-nums text-accent">
-                        <Loader2 aria-hidden className="h-3 w-3 animate-spin motion-reduce:animate-none" />
-                        {fill(t("ide_side_panel.agents.active_count"), { count: String(active.length) })}
-                      </span>
-                    )}
                     <span data-testid={`ide-agents-column-count-${column}`} className="shrink-0 text-xs tabular-nums text-muted-foreground">
                       {cards.length}
                     </span>
                   </h3>
                   {cards.length > 0 ? (
-                    <ul className={cn("space-y-2 px-2 pb-3", wide && "scrollbar-jarvis min-h-0 flex-1 overflow-y-auto")}>
-                      {active.map(card)}
-                      {active.length > 0 && resting.length > 0 && (
-                        <li aria-hidden data-testid={`ide-agents-resting-${column}`}
-                          className="flex items-center gap-2 px-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                          <span>{fill(t("ide_side_panel.agents.resting"), { count: String(resting.length) })}</span>
-                          <span className="h-px flex-1 bg-border/60" />
-                        </li>
-                      )}
-                      {resting.map(card)}
+                    <ul className={cn("space-y-2 pb-3", fit === "tight" ? "px-1" : "px-2", wide && "scrollbar-jarvis min-h-0 flex-1 overflow-y-auto")}>
+                      {cards.map((row) => card(row, fit === "tight"))}
                     </ul>
                   ) : wide && (
                     <p className="px-3 text-xs text-muted-foreground/80">{t(`ide_side_panel.agents.column_empty.${column}`)}</p>
@@ -674,7 +701,7 @@ export function AgentsOverview() {
           </div>
           {finishedOpen && finished.length > 0 && (
             <div data-testid="ide-agents-finished-list" className="scrollbar-jarvis max-h-[45%] shrink-0 overflow-y-auto border-t border-border/60 p-2">
-              <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2">{finished.map(card)}</ul>
+              <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2">{finished.map((row) => card(row))}</ul>
             </div>
           )}
         </>

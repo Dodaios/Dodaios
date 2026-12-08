@@ -37,6 +37,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 PREVIEW_DIR = Path(".claude") / "worktrees" / "dev-preview"
 PREVIEW_REF = "refs/dev-preview/head"
@@ -359,7 +360,8 @@ def app_interpreter(repo: Path) -> str:
         try:
             import psutil
 
-            exe = psutil.Process(int(pid)).exe()
+            proc = psutil.Process(int(pid))
+            exe = venv_launcher_of(proc) or proc.exe()
         except Exception as exc:
             print(f"default app interpreter unknown ({exc}); using {sys.executable}")
         else:
@@ -367,6 +369,30 @@ def app_interpreter(repo: Path) -> str:
                 return exe
             print(f"the default app runs from {exe}, not a Python; using {sys.executable}")
     return sys.executable
+
+
+def venv_launcher_of(proc: Any) -> str | None:
+    """The virtual environment launcher that started ``proc``, if one did.
+
+    On Windows a venv's ``python.exe`` (and a copy of it such as
+    ``DodaiosApp.exe``) is a small launcher that starts the base interpreter
+    as its child. The running app's own executable then names the base
+    interpreter, which lacks the venv's packages: a Dev app started with it
+    cannot open its window. The launcher is the parent, in a folder whose
+    parent holds ``pyvenv.cfg``.
+    """
+    try:
+        parent = proc.parent()
+        if parent is None:
+            return None
+        launcher = Path(parent.exe())
+    except Exception as exc:
+        # No parent, or one that ended or is not ours to read: the app's own executable stands.
+        print(f"default app launcher unknown ({exc})")
+        return None
+    if (launcher.parent.parent / "pyvenv.cfg").is_file():
+        return str(launcher)
+    return None
 
 
 def is_python(exe: str) -> bool:
@@ -385,6 +411,45 @@ def is_python(exe: str) -> bool:
     return probe.returncode == 0
 
 
+def ensure_electron_runtime(wt: Path, data_dir: Path, exe: str) -> str:
+    """Provision the managed Electron runtime for ``wt`` when the branch ships it."""
+    shell_pref = (
+        os.environ.get("DODAIOS_DESKTOP_SHELL") or os.environ.get("JARVIS_DESKTOP_SHELL") or ""
+    ).strip().lower()
+    if shell_pref == "pywebview":
+        return "electron: skipped (DODAIOS_DESKTOP_SHELL=pywebview)"
+    if not (wt / "dodaios" / "ui" / "electron_shell" / "main.js").is_file():
+        return "electron: skipped (branch has no Electron shell)"
+    env = dict(os.environ)
+    env["JARVIS_DATA_DIR"] = str(data_dir)
+    env.pop("PYTHONPATH", None)
+    code = (
+        "import sys; from pathlib import Path; "
+        "from dodaios.ui.electron_runtime import ensure_electron_runtime; "
+        "print(ensure_electron_runtime(Path(sys.argv[1])))"
+    )
+    try:
+        proc = subprocess.run(
+            [exe, "-c", code, str(data_dir)],
+            cwd=wt,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WINDOWS else 0,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"electron: unavailable ({exc}); falling back to pywebview"
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+        summary = detail[-1] if detail else f"exit {proc.returncode}"
+        return f"electron: unavailable ({summary}); falling back to pywebview"
+    return f"electron: ready ({proc.stdout.strip()})"
+
+
 def launch(repo: Path, wt: Path, exe: str) -> int:
     data_dir = repo / DEV_DATA_DIR
     data_dir.mkdir(exist_ok=True)
@@ -398,6 +463,7 @@ def launch(repo: Path, wt: Path, exe: str) -> int:
     ).stdout.strip()
     if not Path(origin).resolve().is_relative_to(wt.resolve()):
         raise SystemExit(f"the Dev app would load {origin}, not the preview worktree")
+    print(ensure_electron_runtime(wt, data_dir, exe))
     log = open(data_dir / "dev_preview.log", "ab")  # noqa: SIM115 - handed to the child
     flags = 0
     if IS_WINDOWS:

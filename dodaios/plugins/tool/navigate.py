@@ -68,6 +68,9 @@ KNOWN: frozenset[str] = frozenset(
         # grid" an unknown section to the brain.
         "agentic-ide-classic",
         "chat-workspace",
+        # Factory: each coding thread's current order drawn as a workpiece
+        # that moves through machines.
+        "factory",
         # The marketplace, in the app: community plugins and skills in one
         # storefront.
         "marketplace",
@@ -86,6 +89,9 @@ KNOWN: frozenset[str] = frozenset(
         # Self-improvement: what the assistant measured and changed in itself,
         # with stop and undo.
         "self-improvement",
+        # Folio: work Dodaios proposes for the person's coding projects, the
+        # runs it looks after and the changes that wait for review.
+        "folio",
         # Trust & privacy: what runs without asking, what is known and where
         # it goes. A Settings-hub page.
         "trust",
@@ -133,6 +139,16 @@ _ALIASES: dict[str, str] = {
     "coding terminals": "agentic-ide",
     "terminal grid": "agentic-ide",
     "coding clis": "agentic-ide",
+    # Factory. The bare word is the section id already. The phrases name the
+    # app's own factory, and its word in the other supported languages.
+    "agent factory": "factory",
+    "coding factory": "factory",
+    "factory view": "factory",
+    "factory floor": "factory",
+    "fabrik": "factory",  # i18n-allow: input vocab
+    "agenten-fabrik": "factory",  # i18n-allow: input vocab
+    "fábrica": "factory",  # i18n-allow: input vocab
+    "fábrica de agentes": "factory",  # i18n-allow: input vocab
     "chat": "chats",
     "skill": "skills",
     "fähigkeiten": "skills",
@@ -283,6 +299,9 @@ _ALIASES: dict[str, str] = {
     "self-improving": "self-improvement",
     "selbstverbesserung": "self-improvement",  # i18n-allow: input vocab
     "automejora": "self-improvement",  # i18n-allow: input vocab
+    "folio": "folio",
+    "the folio": "folio",
+    "project proposals": "folio",
     "market": "marketplace",
     "market place": "marketplace",
     "store": "marketplace",

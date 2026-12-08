@@ -124,3 +124,60 @@ def test_no_backend_phrase_falls_back_to_german() -> None:
             if _GERMAN_FALLBACK.search(line) and "input language, not output" not in line:
                 offenders.append(f"{rel}:{number}: {line.strip()}")
     assert not offenders, "\n".join(offenders)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected_phrase", "expected_name"),
+    [
+        ("de-DE", "de", "German"),
+        ("de_AT", "de", "German"),
+        ("pt-PT", "pt", "European Portuguese"),
+        ("pt_BR", "pt", "European Portuguese"),
+        ("es-ES", "es", "Spanish"),
+        ("fr-FR", "en", "French"),
+        ("zh_CN", "en", "Chinese"),
+        ("  EN-gb ", "en", "English"),
+    ],
+)
+def test_bcp47_and_underscore_tags_normalize_cleanly(
+    raw: str, expected_phrase: str, expected_name: str
+) -> None:
+    from dodaios.i18n.locales import is_known_language, is_supported_locale, language_name
+
+    assert phrase_locale(raw) == expected_phrase
+    assert language_name(raw) == expected_name
+    assert is_known_language(raw) is True
+    expected_supported = expected_phrase != "en" or raw.strip().lower().startswith("en")
+    assert is_supported_locale(raw) is expected_supported
+
+
+def test_t_falls_back_cleanly_on_missing_format_kwarg() -> None:
+    # Missing placeholder must log and degrade safely instead of raising KeyError.
+    rendered = t("brain.cli_failure.code", "de")
+    assert isinstance(rendered, str) and rendered
+
+
+def test_german_catalog_has_no_ascii_umlaut_substitutions() -> None:
+    forbidden = (
+        "gueltige", "pruefe", "Schluessel", "aufgehoert", "Bestaetigung",
+        "ueber", "bestaetige", "loese", "erschoepft", "fuer", "ueberschritten",
+    )
+    bad = []
+    for key in keys():
+        for text in variants(key, "de"):
+            for word in forbidden:
+                if re.search(rf"\b{re.escape(word)}\b", text):
+                    bad.append(f"{key}: {word!r} in {text!r}")
+    assert not bad, "\n".join(bad)
+
+
+def test_portuguese_catalog_uses_european_portuguese() -> None:
+    pt_br_markers = ("você", "Você", "estou procurando", "o arquivo", "salvar")
+    bad = []
+    for key in keys():
+        for text in variants(key, "pt"):
+            for marker in pt_br_markers:
+                if marker in text:
+                    bad.append(f"{key}: {marker!r} in {text!r}")
+    assert not bad, "\n".join(bad)
+

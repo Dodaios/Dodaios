@@ -7,7 +7,7 @@ import { buildMascot, buildPlainMascot, MASCOT_HEIGHT_M, type MascotSolid } from
 import { MASCOT_SPECS, mascotSpecFor } from "./mascotSpecs";
 
 /** Every coding agent the app ships a mark for. */
-const AGENTS = ["antigravity", "claude", "codex", "cursor", "deepseek-harness", "glm", "grok-build", "kimi", "opencode"];
+const AGENTS = ["antigravity", "claude", "codex", "cursor", "deepseek-harness", "devin", "glm", "grok-build", "kimi", "opencode"];
 
 function boundsOf(solid: MascotSolid): Box3 {
   const box = new Box3();

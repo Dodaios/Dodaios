@@ -28,7 +28,7 @@ function backend() {
 
 function renderRail() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(<QueryClientProvider client={client}><NavRail searchOn /></QueryClientProvider>);
+  return render(<QueryClientProvider client={client}><NavRail /></QueryClientProvider>);
 }
 
 const GMAIL: Plugin = { id: "gmail", display_name: "Gmail", status: "needs_reauth", reauth_at: "2026-11-13T09:00:00+00:00" };
@@ -61,7 +61,7 @@ describe("a notice's right-click menu", () => {
     expect(event.defaultPrevented).toBe(true);
     const menu = screen.getByTestId("rail-notice-menu");
     expect(menu.getAttribute("role")).toBe("menu");
-    expect(screen.getByTestId("rail-notice-menu-go").textContent).toBe("Reconnect");
+    expect(screen.getByTestId("rail-notice-menu-go").textContent).toBe("Reconnect Gmail");
     expect(screen.getByTestId("rail-notice-menu-snooze")).toBeTruthy();
     expect(screen.getByTestId("rail-notice-menu-close")).toBeTruthy();
     expect(screen.getByTestId("rail-notice-menu-close-all").textContent).toContain("2");

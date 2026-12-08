@@ -8,6 +8,7 @@ import pytest
 
 from dodaios.core.events import BrainTurnCompleted, VoiceTranscriptUpdated
 from dodaios.core.live_config import LiveConfig
+from dodaios.live.config import build_backend_config, build_session_config
 from dodaios.live.state import LiveLedger
 from dodaios.live.tools import LiveTools
 from tests.fakes.fake_subscription_session import (
@@ -15,6 +16,7 @@ from tests.fakes.fake_subscription_session import (
     AppshotSubscriptionGateway,
     PausingAgentGateway,
     PausingSubscriptionReasoning,
+    SafeMessageGateway,
     ScriptedSubscriptionReasoning,
     SubscriptionConnection,
     SubscriptionEvents,
@@ -31,7 +33,7 @@ def make_session(monkeypatch):
 
     sessions = []
 
-    def make(rounds, gateway=None):
+    def make(rounds, gateway=None, *, reply_language="en"):
         reasoning = ScriptedSubscriptionReasoning(rounds)
         monkeypatch.setattr(module, "SubscriptionReasoning", lambda **kwargs: reasoning)
         config = SimpleNamespace(
@@ -43,7 +45,7 @@ def make_session(monkeypatch):
                 subscription_backend_model="subscription-model",
                 subscription_voice="cove",
             ),
-            brain=SimpleNamespace(reply_language="en"),
+            brain=SimpleNamespace(reply_language=reply_language),
         )
         messages = []
 
@@ -102,6 +104,167 @@ async def delegate_input(session, identifier, prompt, *, delegation_prompt=None)
         "delegation": {"id": identifier},
         "prompt": prompt if delegation_prompt is None else delegation_prompt,
     })
+
+
+async def test_lookup_keeps_the_call_language_through_foreign_context(make_session):
+    caption = "Look at the existing agent and check what the problem is."
+    german = "Ich habe den Agenten geprüft und er wartet auf eine Antwort."  # i18n-allow
+    english = "I checked the agent and it is waiting for a reply."
+    call = agent_call("lookup", "workspace-orchestrate", {"action": "find", "query": "Atlas"})
+    session, reasoning, gateway, _, _, _ = make_session([
+        completed_response("inspect", [call]),
+        completed_response("draft", [spoken_result(german)]),
+        completed_response("render", [spoken_result(english)]),
+    ], gateway=SafeMessageGateway(), reply_language="auto")
+    session._initial_seed = [{"role": "assistant", "delta": german}]
+    await delegate_input(session, "lookup", caption, delegation_prompt=german)
+    await wait_for_jobs(session)
+
+    assert len(gateway.calls) == 1
+    assert all("Use English for spoken replies" in request["instructions"]
+               for request in reasoning.requests[:2])
+    assert len(reasoning.requests) == 3
+    assert reasoning.requests[-1]["tools"] == []
+    assert "English" in reasoning.requests[-1]["instructions"]
+    progress = [
+        event["content"] for event in session._connection.sent
+        if event["type"] == "session.thinking.append" and event["delegation_id"] == "lookup"
+    ]
+    assert len(progress) == 1
+    assert "English" in progress[0]
+    assert [event["content"] for event in session._connection.sent
+            if event["type"] == "session.commentary.append"] == [english]
+
+
+@pytest.mark.parametrize("with_report", [False, True])
+async def test_only_final_user_speech_changes_the_live_reply_language(make_session, with_report):
+    german = "Kannst du bitte nachsehen, wie es dem Agenten geht?"  # i18n-allow
+    english = "Can you check the agent for me, please?"
+    session, reasoning, _, _, _, _ = make_session([
+        completed_response("report", [spoken_result("The agent is ready.")]),
+        completed_response("switch", [spoken_result(german)]),
+    ], reply_language="auto")
+
+    async def caption(role, segment, text, *, final=True):
+        direction = "input" if role == "user" else "output"
+        await session._event({
+            "type": f"session.{direction}_transcript.{'done' if final else 'delta'}",
+            "segment_id": segment, "transcript": text, "snapshot": True, "is_final": final,
+        })
+
+    await caption("user", "first", english)
+    await caption("user", "name", "Müller")  # i18n-allow: a name
+    await caption("assistant", "reply", german)
+    await caption("user", "pending", german, final=False)
+    assert await session.deliver_announcement(
+        german, report=german if with_report else None, language="de",
+    )
+    await wait_for_jobs(session)
+    assert "Use English for spoken replies" in reasoning.requests[0]["instructions"]
+    assert "tell the user in English" in reasoning.requests[0]["input"][-1]["content"][0]["text"]
+    assert session._tools.language == "en"
+
+    await delegate_input(session, "switch", german)
+    await wait_for_jobs(session)
+    assert "Use German for spoken replies" in reasoning.requests[1]["instructions"]
+    assert session._tools.language == "de"
+    cues = [event["content"] for event in session._connection.sent
+            if event["type"] == "session.thinking.append"]
+    assert any("English" in cue for cue in cues)
+    assert any("German" in cue for cue in cues)
+
+
+async def test_caption_finalized_during_lookup_sets_the_language_of_its_result(make_session):
+    session, _, _, _, _, _ = make_session([], reply_language="auto")
+    call = agent_call("lookup", "inspect-state", {})
+    reasoning = PausingSubscriptionReasoning([
+        completed_response("inspect", [call]),
+        completed_response("answer", [spoken_result("Listo.")]),
+    ])
+    session._reasoning = reasoning
+    await session._event({
+        "type": "session.delegation.created", "delegation": {"id": "early"},
+        "prompt": "Inspect the document.",
+    })
+    await asyncio.wait_for(reasoning.entered[0].wait(), 5)
+    await session._event({
+        "type": "session.input_transcript.done", "segment_id": "final",
+        "transcript": "¿Puedes revisar el documento para mí por favor?",
+        "snapshot": True, "is_final": True,
+    })
+    reasoning.release[0].set()
+    await wait_for_jobs(session)
+    assert "Use Spanish for spoken replies" in reasoning.requests[-1]["instructions"]
+    assert len(reasoning.requests) == 2
+
+
+@pytest.mark.parametrize(("setting", "user_text", "language"), [
+    ("auto", "Spanish, please", "Spanish"),
+    ("auto", "Bonjour, est-ce que vous pouvez vérifier le document pour moi ?", "French"),
+    ("pt", "Could you check what the agent is doing?", "European Portuguese"),
+])
+async def test_live_delegation_follows_user_speech_or_the_configured_pin(
+    make_session, setting, user_text, language,
+):
+    session, reasoning, _, _, _, _ = make_session([
+        completed_response("answer", [spoken_result("OK")]),
+    ], reply_language=setting)
+    await delegate_input(session, "turn", user_text, delegation_prompt="Inspect the document.")
+    await wait_for_jobs(session)
+    assert f"Use {language} for spoken replies" in reasoning.requests[0]["instructions"]
+    assert len(reasoning.requests) == 1
+
+
+@pytest.mark.parametrize("report", [False, True])
+async def test_language_repair_cannot_repeat_an_action_or_acknowledge_an_unspoken_report(
+    make_session, report,
+):
+    from dodaios.i18n import t
+
+    draft = "Ich habe die Datei gefunden und ihren Inhalt geprüft."  # i18n-allow
+    unexpected_call = agent_call("repeat", "inspect-state", {})
+    session, reasoning, gateway, _, _, _ = make_session([
+        completed_response("draft", [spoken_result(draft)]),
+        completed_response("bad-repair", [unexpected_call, spoken_result(draft)]),
+    ])
+    if report:
+        assert await session.deliver_announcement("Status", report=draft)
+    else:
+        await delegate_input(session, "lookup", "Please check the file.")
+    await wait_for_jobs(session)
+    assert len(reasoning.requests) == 2
+    assert reasoning.requests[-1]["tools"] == []
+    assert not gateway.calls
+    spoken = [event["content"] for event in session._connection.sent
+              if event["type"] == "session.commentary.append"]
+    if report:
+        assert not spoken
+        assert session._report_state == "failed"
+    else:
+        assert spoken == [t("realtime.output_language_failure", "en")]
+
+
+async def test_subscription_reasoning_gets_turn_recall(make_session, monkeypatch):
+    from dodaios.memory.vault import runtime as vault_runtime
+    from dodaios.memory.vault.store import MemoryVault
+
+    monkeypatch.setattr("dodaios.live.identity._RECALL_BUDGET_S", 5.0)
+    vault = MemoryVault(":memory:")
+    vault_runtime.set_active(vault)
+    fact = "The violet atlas is stored on the mezzanine."
+    vault.remember(fact, "episode")
+    session, reasoning, _, _, _, _ = make_session([
+        completed_response("result", [spoken_result("On the mezzanine.")]),
+    ])
+    try:
+        assert fact not in vault_runtime.prompt_block()
+        await delegate_input(session, "lookup", "Where is the violet atlas?")
+        await wait_for_jobs(session)
+        request = reasoning.requests[0]
+        assert "Possibly relevant memories" in request["instructions"]
+        assert fact in request["instructions"]
+    finally:
+        vault_runtime.set_active(None)
 
 
 async def test_followup_preempts_only_reasoning_and_retains_every_request(make_session):
@@ -216,8 +379,9 @@ async def test_live_coding_agent_intent_and_narration(
         for i, action in enumerate(script)
     ]
     rounds.append(completed_response("answer", [spoken_result(answer)]))
-    session, reasoning, gateway, _, _, config = make_session(rounds, WorkspaceGateway())
-    config.brain.reply_language = "de"
+    session, reasoning, gateway, _, _, config = make_session(
+        rounds, WorkspaceGateway(), reply_language="de"
+    )
     if caption.startswith("Nein"):
         session._tools.user_text = "Starte einen neuen Agenten, der das README prüft."  # i18n-allow
     await delegate_input(session, "coding", caption, delegation_prompt=delegated)
@@ -226,7 +390,7 @@ async def test_live_coding_agent_intent_and_narration(
     assert [call[1] for call in gateway.calls] == [args[action] for action in actions]
     actual_request = reasoning.requests[0]["input"][-1]["content"][0]["text"]
     assert actual_request == (caption if "observe" in actions else delegated)
-    wire = _session_config(config.live.session_config(language="de", tools=[]))
+    wire = _session_config(build_session_config(config.live, language="de", tools=[]))
     speaker_rule = wire["initial_items"][0]["content"][0]["text"]
     assert "say you are checking the existing agent" in speaker_rule
     assert "announce an agent start only after a start receipt" in speaker_rule
@@ -237,6 +401,7 @@ async def test_live_coding_agent_intent_and_narration(
         assert progress[0]["delegation_id"] == "coding"
         assert "A lookup of existing coding agents ran." in progress[0]["content"]
         assert "you are checking the existing agent" in progress[0]["content"]
+        assert "German" in progress[0]["content"]
     else:
         assert progress == []
     spoken = [event["content"] for event in session._connection.sent
@@ -644,14 +809,15 @@ def test_switching_modes_retains_api_configuration():
         subscription_backend_model="plan-model",
         subscription_voice="cove",
     )
-    api_wire = profile.session_config(language="en", tools=[])
+    api_wire = build_session_config(profile, language="en", tools=[])
     subscription = profile.model_copy(update={"auth_mode": "chatgpt_subscription"})
-    wire = subscription.session_config(language="en", tools=[])
+    wire = build_session_config(subscription, language="en", tools=[])
     assert wire["model"] == "gpt-live-1-codex"
     assert wire["delegation"] == {"type": "client"}
     assert wire["audio"]["output"]["voice"] == "cove"
     assert (
-        subscription.model_copy(update={"auth_mode": "api_key"}).session_config(
+        build_session_config(
+            subscription.model_copy(update={"auth_mode": "api_key"}),
             language="en",
             tools=[],
         )
@@ -1079,7 +1245,7 @@ def test_explicit_api_provider_uses_retained_api_settings_after_subscription(mon
         send_binary=None,
         send_json=None,
     )
-    wire = session._config.live.session_config(language="en", tools=[])
+    wire = build_session_config(session._config.live, language="en", tools=[])
     assert wire["model"] == "gpt-live-1"
     assert wire["delegation"]["responses"]["model"] == "retained-api-model"
     assert cfg.live.auth_mode == "chatgpt_subscription"
@@ -1569,8 +1735,8 @@ def test_subscription_and_api_share_explicit_voice_and_thinking_identity():
             configured=True, auth_mode=mode, backend_model="api-model",
             subscription_backend_model="subscription-model",
         )
-        session = profile.session_config(language="en", tools=[], identity=identity)
-        backend = profile.backend_config(language="en", tools=[], identity=identity)
+        session = build_session_config(profile, language="en", tools=[], identity=identity)
+        backend = build_backend_config(profile, language="en", tools=[], identity=identity)
         assert session["instructions"].startswith(identity)
         assert backend["instructions"].startswith(identity)
         assert "Dodaios then asks its own hang-up confirmation" in backend["instructions"]

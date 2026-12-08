@@ -83,6 +83,12 @@ async def test_canonical_id_publishes_navigate(tool: NavigateTool, bus: Recordin
         ("Haustier", "pets"),  # i18n-allow: input vocab
         ("meine pets", "pets"),  # i18n-allow: input vocab
         ("mis mascotas", "pets"),  # i18n-allow: input vocab
+        # Factory: the id itself and the phrases that name the app's own factory.
+        ("factory", "factory"),
+        ("Agent Factory", "factory"),
+        ("factory floor", "factory"),
+        ("Fabrik", "factory"),  # i18n-allow: input vocab
+        ("fábrica de agentes", "factory"),  # i18n-allow: input vocab
     ],
 )
 async def test_alias_normalizes_to_id(

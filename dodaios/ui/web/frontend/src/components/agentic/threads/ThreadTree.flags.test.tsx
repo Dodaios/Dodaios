@@ -29,7 +29,8 @@ beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   useThreadFlagsStore.setState({ flags: {}, names: {} });
-  useIdeProjectsStore.setState({ projects: [project], activeWorkspaceId: null });
+  // The store holds the projects; the list reads them itself only while no view does.
+  useIdeProjectsStore.setState({ projects: [project], activeWorkspaceId: null, viewLive: true });
   useIdeThreadsStore.setState({ layout: "threads", selection: { projectId: "p1", sessionId: null }, projectOf: {}, seen: {}, archived: {} });
   useThreadChatStore.setState({ sessions: [session("s1", "Fix login"), session("s2", "Ship docs")],
     loadSessions: vi.fn().mockResolvedValue(undefined), loadCatalog: vi.fn().mockResolvedValue(undefined) });
@@ -81,4 +82,18 @@ it("gives each flag kind the person's own name, shown on every thread with it", 
   fireEvent.change(screen.getByTestId("thread-flag-name-orange"), { target: { value: "" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(screen.getByTestId("thread-flag-s1").getAttribute("title")).toBe("Follow up");
+});
+
+it("marks a thread that runs in its provider's cloud on its logo, and only that one", () => {
+  useThreadChatStore.setState({ sessions: [
+    { ...session("s1", "Fix login"), computer_id: "cloud" },
+    { ...session("s2", "Ship docs"), computer_id: "cloud:env_1", started_by: "jarvis" },
+    { ...session("s3", "Local work"), computer_id: "" },
+  ] });
+  render(<ThreadTree />);
+  expect(screen.getByTestId("thread-cloud-s1")).toBeTruthy();
+  // A thread Dodaios opened in the cloud carries both marks.
+  expect(screen.getByTestId("thread-cloud-s2")).toBeTruthy();
+  expect(screen.getByTestId("thread-started-by-s2")).toBeTruthy();
+  expect(screen.queryByTestId("thread-cloud-s3")).toBeNull();
 });

@@ -3,8 +3,8 @@
 Every provider exposes its own ladder: Claude Code takes ``--effort low |
 medium | high | xhigh | max`` (and ``ultracode``), the Codex CLI ``low .. ultra`` (per model), the
 OpenAI API ``none .. max`` (per model), Gemini 3 has three ``thinking_level``
-steps, Antigravity's ``agy`` takes ``low | medium | high`` (per model, none
-on its Claude models). The picker in the
+steps, Antigravity's ``agy`` takes ``low .. max`` (per model, none on its
+Orchestrators). The picker in the
 composer shows exactly the ladder of the provider in use, and
 :func:`normalize_effort` folds a picked level onto the nearest one a provider
 accepts when the two disagree (a session that moves from Codex to Gemini
@@ -61,8 +61,8 @@ _LADDERS: Final[dict[str, tuple[tuple[str, ...], str]]] = {
     # offered here; 2.5 maps onto budgets, the plugin handles both.
     "gemini": (("low", "medium", "high"), "medium"),
     "vertex": (("low", "medium", "high"), "medium"),
-    # agy --effort.
-    "antigravity": (("low", "medium", "high"), "medium"),
+    # agy --effort (agy 1.5). The catalog narrows it per model.
+    "antigravity": (("low", "medium", "high", "xhigh", "max"), "medium"),
     # OpenRouter forwards reasoning.effort to whatever sits behind the slug.
     "openrouter": (("", "none", "low", "medium", "high", "xhigh"), ""),
     # Same gateway shape as OpenRouter: the model behind the alias decides.
@@ -83,6 +83,7 @@ _LADDERS: Final[dict[str, tuple[tuple[str, ...], str]]] = {
     "deepseek-harness": (("",), ""),
     "deepseek": (("",), ""),
     "cursor": (("",), ""),
+    "devin": (("",), ""),
     "nvidia": (("", "none", "low", "medium", "high"), ""),
     "ollama": (("", "none", "low", "medium", "high", "max"), ""),
     "local-openai": (("", "none", "low", "medium", "high"), ""),

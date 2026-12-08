@@ -35,6 +35,13 @@ else:
     _HostBase = object
 
 
+def _credential_names() -> frozenset[str]:
+    """Every credential name the one-time copy visits (read in the copy thread)."""
+    from dodaios.setup.secret_slot_sources import all_secret_keys
+
+    return all_secret_keys()
+
+
 class BackgroundServicesMixin(_HostBase):
     """Background services the boot starts and the shutdown stops, plus health watchdogs."""
 
@@ -148,8 +155,8 @@ class BackgroundServicesMixin(_HostBase):
     def _nothing_a_restart_would_end(self) -> bool:
         """Whether the app may restart by itself right now without costing anybody work."""
         app = self.app
-        kontrollierer = getattr(app.state, "kontrollierer", None)
-        running = getattr(kontrollierer, "running_mission_ids", None)
+        controller = getattr(app.state, "kontrollierer", None)
+        running = getattr(controller, "running_mission_ids", None)
         if callable(running) and running():
             return False
         # A chat that answers in this process (the front page's, a created
@@ -159,6 +166,10 @@ class BackgroundServicesMixin(_HostBase):
         chat = getattr(app.state, "agent_chat", None)
         interrupted = getattr(chat, "turns_a_restart_would_end", None)
         if callable(interrupted) and interrupted():
+            return False
+        # A learning round makes model calls the plan pays for, and a restart cuts it.
+        holds = getattr(getattr(app.state, "self_improvement", None), "holds_restart", None)
+        if callable(holds) and holds():
             return False
         from dodaios.live.runtime import active
 
@@ -333,7 +344,7 @@ class BackgroundServicesMixin(_HostBase):
         try:
             from dodaios.core.identity_credentials import schedule_credential_migration
 
-            schedule_credential_migration()
+            schedule_credential_migration(keys=_credential_names)
         except Exception as exc:  # noqa: BLE001 -- a background copy must never block boot
             logger.opt(exception=exc).warning("Credential copy did not schedule.")
 

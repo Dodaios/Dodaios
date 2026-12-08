@@ -19,7 +19,7 @@ Dodaios is the one you talk to, and it runs the rest:
 
 - **Your computer.** It uses the desktop, its own browser, a terminal and the
   services you connected.
-- **Your coding agents.** It briefs Claude Code, Codex, Cursor CLI and six more
+- **Your coding agents.** It briefs Claude Code, Codex, Cursor CLI and seven more
   in your projects, follows their work and checks the result before it
   reports.
 - **Its own agents.** Long jobs, standing tasks and routines run in the
@@ -53,7 +53,7 @@ Three things hold everywhere:
 
 Ask for a change in one of your projects and Dodaios hands it to a coding
 agent: Claude Code, Codex, Cursor CLI, OpenCode, Kimi Code, GLM Coding Plan,
-Grok Build, Antigravity or DeepSeek Harness, the command-line tools you
+Grok Build, Antigravity, DeepSeek Harness or Devin, the command-line tools you
 install and sign in to yourself, each with the models, effort levels and
 permission modes it really has. Dodaios writes the brief, opens the agent's
 thread in the IDE, follows the work and checks the result before it tells you

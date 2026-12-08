@@ -146,6 +146,17 @@ def _optional_string(value: Any) -> str | None:
     return normalized or None
 
 
+def _uses_app_approval_default(config_snapshot: dict[str, Any] | None) -> bool:
+    """True when this surface uses the global ``safety.approval_mode`` default.
+
+    Bound chats (``agent-chat:<session_id>``) own their approval stance through
+    ``ChatApprovalBridge``; voice calls (``voice:<call_id>``) and callers with
+    no scoped ``approval_ref`` use the app default.
+    """
+    approval_ref = str((config_snapshot or {}).get("approval_ref") or "")
+    return not approval_ref or approval_ref.startswith("voice:")
+
+
 class ToolExecutor:
     """Pipeline: evaluate → (plausibility) → (approve) → execute → log."""
 
@@ -789,7 +800,7 @@ class ToolExecutor:
         # person by definition (security audit 2026-11-09).
         bypass_default = (
             self._evaluator.bypass_permissions
-            and not (config_snapshot or {}).get("approval_ref")
+            and _uses_app_approval_default(config_snapshot)
             and not plaus_confirm
             and not human_required
             and not reversibility_confirm

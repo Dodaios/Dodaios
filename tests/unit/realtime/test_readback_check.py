@@ -141,6 +141,24 @@ class TestTheSessionWiring:
         assert error_type == "readback_identifier_swap"
         assert "T1" in message
 
+    async def test_a_swap_is_logged_without_what_was_said(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The names and lengths make a swap findable; the words stay private."""
+        from dodaios.realtime.session import RealtimeVoiceSession
+
+        session = self._session(("T1", "T5"), [])
+        spoken = "I briefed T1 about the doctor appointment."
+        result = "T5 is open. The salary letter is ready."
+        delegate = type("_State", (), {"last_reply": result})()
+        with caplog.at_level("DEBUG"):
+            await RealtimeVoiceSession._check_readback_fidelity(session, spoken, delegate, None)
+        logged = [r.getMessage() for r in caplog.records if "readback named" in r.getMessage()]
+        assert len(logged) == 1
+        assert "T1" in logged[0]
+        assert str(len(spoken)) in logged[0] and str(len(result)) in logged[0]
+        assert "doctor" not in caplog.text and "salary" not in caplog.text
+
     async def test_a_faithful_readback_publishes_nothing(self) -> None:
         from dodaios.realtime.session import RealtimeVoiceSession
 

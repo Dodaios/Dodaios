@@ -1,3 +1,5 @@
+export { withAttachedMemories } from "./attachedMemories";
+
 /** One file's receipt in a transcript — enough to say what was sent, no more. */
 export interface UserAttachment {
   name: string;

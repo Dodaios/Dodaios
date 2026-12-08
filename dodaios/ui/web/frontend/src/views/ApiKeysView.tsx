@@ -1,16 +1,9 @@
 import { useEffect, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { LiveProfile } from "@/components/providers/LiveProfile";
-import {
-  makeProviderCategories,
-  ProviderCategory,
-  useTierHealth,
-} from "@/components/providers/ProviderTierSection";
 import { Button } from "@/components/ui/button";
 import { AgentsTab } from "@/views/apikeys/AgentsTab";
-import { KeyField } from "@/views/apikeys/KeyField";
-import { SettingsGroup } from "@/views/apikeys/settingsUi";
+import { VoiceProviderSetup } from "./apikeys/VoiceProviderSetup";
 import { VoiceCallStatus } from "@/views/apikeys/VoiceCallStatus";
 import { useProviders, useSectionHealth } from "@/hooks/useProviders";
 import { APIKEYS_TAB_EVENT, takeRequestedApiKeysTab } from "@/lib/apiKeysTab";
@@ -129,7 +122,7 @@ export function ApiKeysView() {
         className="min-h-0 flex-1 overflow-y-auto scrollbar-jarvis px-8 pb-10 pt-6"
       >
         <div key={tab} role="tabpanel" id="apikeys-panel" aria-labelledby={`apikeys-tab-${tab}`} className="profile-rise w-full">
-          {tab === "voice" && <VoiceTab data={families} onSaved={refetch} />}
+          {tab === "voice" && <><VoiceCallStatus /><VoiceProviderSetup data={families} /></>}
           {tab === "agents" &&
             (families.error === "restart_required" ? (
               <RestartNeeded />
@@ -176,74 +169,6 @@ function TabSwitch({ value, onChange }: { value: Tab; onChange: (tab: Tab) => vo
           {t(`providers_page.tab_${tab}`)}
         </button>
       ))}
-    </div>
-  );
-}
-
-/**
- * Calls always run on a realtime speech-to-speech provider: the status of a
- * running call, the realtime cards to pick one, GPT-Live's own settings, and
- * the read-aloud voice (TTS) used outside calls. Speech-to-text for dictation
- * lives in the Voice section's API Keys tab.
- */
-function VoiceTab({
-  data,
-  onSaved,
-}: {
-  data: ReturnType<typeof useProviderFamilies>;
-  onSaved: () => void;
-}) {
-  const t = useT();
-  const openai = data.families?.find((family) => family.id === "openai");
-  const { providers, loading, error, refetch, setActiveOptimistic } = useProviders();
-  const health = useTierHealth(providers);
-  const categories = makeProviderCategories(t);
-  return (
-    <div data-testid="apikeys-voice" className="mx-auto flex w-full max-w-3xl flex-col gap-group">
-      <VoiceCallStatus />
-      <div data-testid="voice-realtime">
-        <ProviderCategory
-          meta={categories.realtime}
-          tier="realtime"
-          providers={providers}
-          loading={loading}
-          error={error}
-          onChanged={refetch}
-          onActivateOptimistic={setActiveOptimistic}
-          health={health.realtime}
-        />
-      </div>
-      <SettingsGroup divided={false} className="p-4">
-        <LiveProfile
-          onSaved={onSaved}
-          keyField={
-            <KeyField
-              slot={openai?.key_slot ?? "openai_api_key"}
-              present={openai?.key_present ?? false}
-              providerLabel="OpenAI"
-              dashboardUrl={openai?.dashboard_url}
-              onChanged={() => void data.reload()}
-              testId="voice-key"
-            />
-          }
-        />
-      </SettingsGroup>
-      <div data-testid="voice-read-aloud">
-        <ProviderCategory
-          meta={{
-            ...categories.tts,
-            title: t("providers_page.read_aloud_title"),
-            description: t("providers_page.read_aloud_desc"),
-          }}
-          tier="tts"
-          providers={providers}
-          loading={loading}
-          error={error}
-          onChanged={refetch}
-          onActivateOptimistic={setActiveOptimistic}
-          health={health.tts}
-        />
-      </div>
     </div>
   );
 }

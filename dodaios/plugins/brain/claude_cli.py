@@ -49,8 +49,8 @@ from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.core.protocols import BrainDelta, BrainRequest
 
 from .cli_prompt_context import (
-    extract_reply_language_directive,
-    render_cli_standing_instructions,
+    render_cli_conversational_prompt,
+    render_structured_messages,
     render_structured_prompt,
 )
 
@@ -319,45 +319,13 @@ class ClaudeCliBrain:
                 argv += ["--system-prompt", system]
                 # The contract already rides in argv; sending it on stdin too
                 # would duplicate it and dilute the payload it governs.
-                payload = "\n\n".join(
-                    str(message.content).strip()
-                    for message in (req.messages or ())
-                    if getattr(message, "role", "") in ("system", "user")
-                    and isinstance(getattr(message, "content", None), str)
-                    and str(message.content).strip()
-                )
+                payload = render_structured_messages(req)
                 return argv, payload or render_structured_prompt(req)
             return argv, render_structured_prompt(req)
 
-        lines: list[str] = [_CLI_SYSTEM, ""]
-        prefs = render_cli_standing_instructions(req.system)
-        convo = [
-            message
-            for message in req.messages
-            if getattr(message, "role", None) in ("user", "assistant")
-            and isinstance(getattr(message, "content", None), str)
-        ][-_CONVO_TURNS:]
-        for message in convo:
-            speaker = "User" if message.role == "user" else "Assistant"
-            lines.append(f"{speaker}: {message.content}")
-        if prefs:
-            lines.extend(["", prefs])
-        # Search results the brain ran for this turn: the flattened prompt keeps
-        # nothing else of the system prompt, and without them a news question
-        # got "I cannot search live" (BC-250 2026-10-29).
-        from dodaios.brain.public_fact_gate import extract_public_fact_evidence  # noqa: PLC0415
-
-        evidence = extract_public_fact_evidence(req.system)
-        if evidence:
-            lines.extend(["", evidence])
-        # The reply-language directive rides LAST (highest recency) so the CLI
-        # model answers in the turn's resolved language instead of anchoring to
-        # the persona's own language — the sibling bug of 2026-06-21.
-        directive = extract_reply_language_directive(req.system)
-        if directive:
-            lines.extend(["", directive])
-        lines.append("Assistant:")
-        return argv, "\n".join(lines)
+        return argv, render_cli_conversational_prompt(
+            req, cli_system=_CLI_SYSTEM, max_turns=_CONVO_TURNS
+        )
 
     # ---- run loop ------------------------------------------------------
 
@@ -471,9 +439,22 @@ class ClaudeCliBrain:
             shutil.rmtree(workdir, ignore_errors=True)
 
         answer = stdout_bytes.decode("utf-8", errors="replace").strip()
+        stderr_text = stderr_bytes.decode("utf-8", errors="replace").strip()
         elapsed = time.monotonic() - t0
+        if proc.returncode:
+            detail = (stderr_text or answer)[:300]
+            log.warning(
+                "claude-cli: CLI exited with status %s after %.1fs detail=%s",
+                proc.returncode,
+                elapsed,
+                detail[:200],
+            )
+            raise RuntimeError(
+                f"Claude CLI failed with exit status {proc.returncode}"
+                + (f": {detail}" if detail else ".")
+            )
         if not answer:
-            detail = stderr_bytes.decode("utf-8", errors="replace").strip()[:300]
+            detail = stderr_text[:300]
             log.warning(
                 "claude-cli: empty answer after %.1fs rc=%s detail=%s",
                 elapsed,

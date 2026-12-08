@@ -72,10 +72,12 @@ class SpeechPipelineHostState:
     _config: Any
     _continue_listening_after_response: bool
     _current_voice_session_id: str | None
+    _disconnect_sounded: bool
+    _outgoing_voice_session_id: str | None
     _deferred_announcements: list[AnnouncementRequested]
     _deferred_warmup_task: asyncio.Task | None
     _delegation_inbox: ResultInbox
-    _delegation_result_task: asyncio.Task[None]
+    _delegation_result_task: asyncio.Task[None] | None
     _detached_publishes: set[asyncio.Task[None]]
     _dictate_early_pending: bool
     _dictate_hotkeys: list[str]
@@ -87,6 +89,9 @@ class SpeechPipelineHostState:
     _dictation_beside_call: bool
     _dictation_cfg: Any
     _dictation_completion_published: bool
+    _dictation_cue_owed: bool
+    _dictation_delivery: Any
+    _dictation_cue_tasks: set[asyncio.Task[None]]
     _dictation_discard_requested: bool
     _dictation_handover_task: asyncio.Task[None] | None
     _dictation_language_readings: collections.deque[Any]
@@ -154,6 +159,7 @@ class SpeechPipelineHostState:
     _require_hey_prefix: bool
     _runtime_loop: asyncio.AbstractEventLoop | None
     _self_echo_guard: SelfEchoGuard
+    _session_browser_audio: bool | None
     _spawn_watchdog_delay_s: float
     _spawn_watchdog_tasks: list[asyncio.Task[Any]]
     _speak_playback_ceiling_s: float
@@ -250,6 +256,23 @@ class SpeechPipelineHostState:
         raise NotImplementedError
 
     def _dictation_blocks_activation(self) -> bool:
+        raise NotImplementedError
+
+    def _dictation_cue(self, kind: str) -> None:
+        raise NotImplementedError
+
+    async def _in_app_delivery_missed(self, wait: Any | None) -> bool:
+        raise NotImplementedError
+
+    def _note_recording_end(self, ended_by: str, seconds: float, *, discarded: bool) -> None:
+        raise NotImplementedError
+
+    def _open_delivery_wait(
+        self, target: str, resolved_target: str, text: str, hung_up: bool
+    ) -> Any | None:
+        raise NotImplementedError
+
+    def _resolve_dictation_target(self, target: str) -> str:
         raise NotImplementedError
 
     def _dictation_protected_terms(self) -> tuple[str, ...]:

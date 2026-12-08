@@ -23,7 +23,7 @@ Architecture decisions are recorded in [the ADRs](adr/).
 
 **Binding architecture contracts:**
 - Realtime, chat, and voice delegate heavy work through the same
-  `spawn-worker` → Mission Manager → worker → Critic/Kontrollierer lifecycle.
+  `spawn-worker` → Mission Manager → worker → Critic/Controller lifecycle.
   The retired pre-rename (OpenClaw) sub-tier and phantom harness paths must not be restored.
 - [`docs/anti-drift-three-layer.md`](anti-drift-three-layer.md) — five-layer enum
   pattern (Python ↔ SQL ↔ Pydantic ↔ TS ↔ UI). Mandatory for any string crossing
@@ -37,11 +37,11 @@ Architecture decisions are recorded in [the ADRs](adr/).
 |---|---|---|
 | **0–4 — Foundations** | ✅ | Plugin system + protocols, FastAPI/React desktop app, speech pipeline, skill system, tool-use loop, risk-tier executor, core memory, harness dispatch. See [the plugin SDK](../sdk/README.md) and the layer map below. |
 | **5 — Vision/Action/Admin/Async/Control + Tiered Routing** | ✅ | `dodaios/{vision,admin,tasks,control,telemetry}/`. Computer-Use enabled. Tiered routing via `ROUTER_TOOLS` frozenset. ADR-0001..0011. |
-| **6 — Self-Healing Worker-Critic** | ✅ | `dodaios/missions/` (event store, manager, recovery, state machine, budget, cleanup, workers, critic, kontrollierer, safety, voice, isolation). [ADR-0009](adr/0009-self-healing-worker-critic.md). Wired into REST + voice path via `bootstrap_missions`. **Live progress (2026-06-15):** both the Codex worker and `ClaudeDirectWorker` stream stdout line-by-line; the orchestrator drain loop emits throttled `WorkerProgress` (`dodaios/missions/events.py`) → WS → `ReasoningPanel`. **Re-run (2026-06-15):** `POST /api/missions/{id}/rerun` re-dispatches a terminal mission's stored prompt as a NEW mission linked via `parent_mission_id` ("Continue" cancelled / "Restart" failed) — the source card is untouched audit; **no state-machine or idempotency change** (deliberate, avoids AP-14). |
+| **6 — Self-Healing Worker-Critic** | ✅ | `dodaios/missions/` (event store, manager, recovery, state machine, budget, cleanup, workers, critic, controller, safety, voice, isolation). [ADR-0009](adr/0009-self-healing-worker-critic.md). Wired into REST + voice path via `bootstrap_missions`. **Live progress (2026-06-15):** both the Codex worker and `ClaudeDirectWorker` stream stdout line-by-line; the orchestrator drain loop emits throttled `WorkerProgress` (`dodaios/missions/events.py`) → WS → `ReasoningPanel`. **Re-run (2026-06-15):** `POST /api/missions/{id}/rerun` re-dispatches a terminal mission's stored prompt as a NEW mission linked via `parent_mission_id` ("Continue" cancelled / "Restart" failed) — the source card is untouched audit; **no state-machine or idempotency change** (deliberate, avoids AP-14). |
 | **7 — Self-Mod (foundation + writer + tools)** | ✅ | `dodaios/core/self_mod/` (audit, errors, pending, registry, schema, writer). Three router-tier tools: `list_mutable_settings`, `get_config_value`, `set_config_value`. ADR + writeup in `docs/self_mod.md`. **7.5 skill authoring by voice/chat is the `create-skill` router tool** (2026-08-18; `pyproject.toml` → `dodaios.plugins.tool.create_skill:CreateSkillTool`, router-tier, `monitor`; one bounded brain call through `SkillCreatorService`, the same service behind `POST /api/skills/creator/*` and `dodaios skills create`). The older `spawn-skill-author` class is NOT wired. Generated skills land as `state="draft"` and are never auto-activated (AP-15). |
 | **Awareness A0–A5** | removed 2026-09-30 | The window watcher, episode summaries and the `awareness-snapshot` / `awareness-recall` tools were deleted: they spent tokens every turn for a recall feature the product no longer wants. ADR-0009/0010/0012 are superseded; see the ADR-0011 amendment "Awareness tools retired". |
 | **Wiki B0–B9** | removed 2026-11-09 | Replaced by the personal memory vault (ADR-0044): `dodaios/memory/vault/` (one SQLite file, atomic memories with history, export/import), router tools `memory-search` and `memory-forget`, the Memory section and `/api/memory/vault/*`. ADR-0013/0015 are superseded. |
-| **Realtime → Dodaios-Agents bridge** | ✅ canonical path live | **Hybrid tool mode (ADR-0035, 2026-08-19, default):** the live model calls every router tool itself through `RealtimeToolBridge` (catalog minus the computer-use vehicles, compact declarations under `[voice].realtime_tool_declaration_budget_tokens`) and keeps ONE provider-neutral `jarvis_action` for computer use, screen looks and any capability it has no function for; the Tool Model runs only those delegated turns. `delegate` (one function, every action through the router Brain) and `direct` stay as explicit modes. `BrainManager` delegates heavy work through `spawn-worker`; `dodaios/missions/` owns worker selection, isolation, retries, Critic review, and Kontrollierer sign-off. MCP and marketplace tools are granted by capability, not exposed as worker harness names. |
+| **Realtime → Dodaios-Agents bridge** | ✅ canonical path live | **Hybrid tool mode (ADR-0035, 2026-08-19, default):** the live model calls every router tool itself through `RealtimeToolBridge` (catalog minus the computer-use vehicles, compact declarations under `[voice].realtime_tool_declaration_budget_tokens`) and keeps ONE provider-neutral `jarvis_action` for computer use, screen looks and any capability it has no function for; the Tool Model runs only those delegated turns. `delegate` (one function, every action through the router Brain) and `direct` stay as explicit modes. `BrainManager` delegates heavy work through `spawn-worker`; `dodaios/missions/` owns worker selection, isolation, retries, Critic review, and Controller sign-off. MCP and marketplace tools are granted by capability, not exposed as worker harness names. |
 | **Ack-Brain (pre-thinking)** | ✅ | `dodaios/brain/ack_brain/` — sub-second short acknowledgment before the deep brain replies. Gemini Flash Lite primary. UI preamble bubble. Suppress-if-fast gate at 2000ms (`[ack_brain].suppress_if_brain_faster_than_ms`). ADR-0014 (flash-brain). |
 | **CLI catalog + terminal view** | ✅ | `dodaios/clis/` (catalog, installer, loader, prober, registry, risk_integration, usage_log) + `dodaios/terminal/` (cross-platform PTY via `terminal.backend.make_pty_backend` — ConPTY/`pywinpty` on Windows, `ptyprocess` on POSIX). Router tool `cli-tools` (virtual loader → one `cli_<name>` tool per connected CLI). UI views: `ClisView`, `TerminalView`. **`spawn-cli-worker` was REMOVED 2026-05-24** (dead entry point; heavy multi-step CLI work goes through `spawn-worker`, single-step through the `cli_<name>` tools — never re-add a CLI spawn tool, it is a D9 recursion vector, AP-5/AP-14). |
 | **Board / Profile ("Knows-you" dashboard)** | ✅ | `dodaios/board/` (aggregator, store, achievements, evaluator, bio prompts, scheduler, `schema.sql`) → `data/board/personal.db`. Parses FlightRecorder JSONL into daily stats / personal records / 10 achievements + an anti-cliché AI-bio. Routes `board_routes.py` (`/api/board/*`) + `profile_routes.py`; views `BoardView.tsx`, `ProfileView.tsx`, `frontend/src/views/profile/`. Deterministic profile writes via the `update-profile` tool. Separate standalone service stub in `board-backend/` (FastAPI + Docker). CHANGELOG `v1.0.0-board`. |
@@ -77,6 +77,15 @@ L0 OS/Hardware     Win32, CUDA, Mic/Speakers, global-hotkeys
 ```
 
 **Dependency rule (strict):** higher layers reach lower layers **only via protocols** (`dodaios/core/protocols.py`). Lateral communication is **only** via typed events on `EventBus` (`dodaios/core/bus.py`) with `frozen=True` dataclasses carrying `trace_id` + `timestamp_ns`. Subscriber exceptions are swallowed in `_safe_dispatch` — they must never propagate.
+
+### Package boundaries and recent module moves
+
+The packages listed in `INTERFACE_PACKAGES` (`scripts/ci/check_package_interfaces.py`) declare their interface in `__all__`, and two gates keep the rest from getting worse: `package-interfaces` allows no new import of another package's private module or name, and `layers` allows no new import of a higher layer from a lower one (docs/ci-pipeline.md, "Known failures: the ratchet"). What existed before is listed in their baselines, some imports of `dodaios.ui` from lower packages included. The recent moves:
+
+- **`dodaios/providers/`** (`catalog.py`, `families.py`, `polish_families.py`): canonical home for the provider catalogue, provider family grouping, and dictation polish families (moved out of `dodaios/ui/web/provider_spec.py`, `dodaios/ui/web/provider_families.py`, and `dodaios/dictation/polish_client.py`). The old UI modules remain thin re-export shims, and `dodaios.ui` no longer lazily exports `PROVIDERS`.
+- **`dodaios/desktop_shell/`** (`icon_utils.py`, `msix_redirection.py`) and **`dodaios/platform/foreground_grant.py`**: canonical home for app-icon, shortcut, MSIX redirection, and foreground-grant helpers (moved out of `dodaios/ui/`, which retains thin re-export shims).
+- **`dodaios/core/`**: imports no higher package (the plugin token store lives in `core`).
+- **Import guard:** packages below `dodaios.ui` must import directly from `dodaios.providers.*`, `dodaios.desktop_shell.*`, and `dodaios.platform.*`, never through the `dodaios.ui.*` compatibility shims (`tests/unit/ci/test_no_provider_spec_below_ui.py`).
 
 ### Plugin system (structural, not nominal)
 
@@ -226,7 +235,7 @@ When a vocabulary spans Python ↔ SQL ↔ Pydantic ↔ TypeScript ↔ UI label 
 - Every worker runs in a fresh `git worktree add -b agent/<task-slug>` under `<repo_parent>/sub-agents-outputs/` (≤200-char path cap). No writes to the user's working tree.
 - Every worker subprocess is contained for kill-on-crash: Windows via a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (kernel guarantee — no zombies even on a hard kill); macOS/Linux via a POSIX process-group reaper (`start_new_session` + `os.killpg`-on-close) that reaps the worker tree on a clean shutdown / cancel / timeout / exception but, being userspace, leaks on a hard `kill -9` of the orchestrator itself.
 - `MAX_CRITIC_LOOPS = 3` is hardcoded. Not parameterizable. Changing it requires a new ADR.
-- Action/Observation invariant (ADR-0009): the LLM never authors its own Observation. Voice readback reads only Kontrollierer-signed `MissionApproved.summary_de`, never `correction_instruction` from the Critic-LLM.
+- Action/Observation invariant (ADR-0009): the LLM never authors its own Observation. Voice readback reads only Controller-signed `MissionApproved.summary_de`, never `correction_instruction` from the Critic-LLM.
 
 ---
 
@@ -318,12 +327,26 @@ This project has an auto-memory at `~/.claude/projects/<your-claude-project-dir>
 
 The personal memory vault is the long-term memory tier (ADR-0044, `dodaios/memory/vault/`): one SQLite file, written through the `remember` tool and read by recall. The Knowledge Wiki and its Obsidian vault are retired; the old folder (`[wiki_integration].vault_root`, default `wiki/obsidian-vault/`) is only read once, by the vault's legacy import.
 
-Chat and realtime share the vault. An explicit remember request stores a memory
-directly. Background learning compares new candidates against existing entries.
-The store preserves the history of superseded facts, and the Memory section can
-export and re-import the vault. The [vault ADR](adr/0044-personal-memory-vault.md)
-describes the storage and reconciliation contracts. The implementation and
-the `/api/memory/vault` routes live in `dodaios/memory/vault/` and
-`dodaios/ui/web/personal_memory_routes.py`.
+Voice and chat share one memory path (ADR-0044, `docs/dodaios-learning.md`).
+Both read the same vault: the memories that match the current message are
+added per turn through `turn_block` in `dodaios/memory/vault/runtime.py`, each
+lookup with a 150 ms budget (`brain/manager_parts/prompt.py`,
+`realtime/session.py::_voice_memory_recall`, `live/identity.py::recall_memory`).
+A typed chat keeps the lines that block actually put in the prompt
+(`memories_used`, read back out of the sent text in
+`dodaios/memory/vault/attached.py`). The thread shows them under the message —
+how many were used, and the exact lines, or that none were. A message with no
+such record shows nothing, and the lines are never looked up again. Recall
+and the prompt themselves are unchanged.
+Both write the same way: the conversation model saves an explicit request
+with the `remember` tool, and `memory-search` reads on request. The learning
+loop (`dodaios/memory/learning/loop.py`) files voice and chat turns per
+conversation. `tests/integration/test_voice_chat_memory_parity.py` holds the
+two sides together.
+The vault keeps the history of superseded facts, and the Memory section can
+export and re-import it through the `/api/memory/vault` routes in
+`dodaios/ui/web/personal_memory_routes.py`. The
+[vault ADR](adr/0044-personal-memory-vault.md) describes the storage and
+reconciliation contracts.
 
 The legacy Curator-Merger is soft-disabled since 2026-05-17 (`[memory.legacy_curator] enabled = false`, gated in `dodaios/brain/factory.py`). The `data/workspace/` snapshot stays on disk and ~35 reader sites keep rendering it — but no new writes land there. The hard cut (refactor the readers, delete `dodaios/memory/curator/`) remains open.

@@ -11,6 +11,7 @@ import { NOTE_SURFACE, type LearnedChange, type Measurement } from "@/lib/selfIm
 import { relativeTime } from "../selfBuild/shared";
 import { claimWords, isPolicy, policyProof, policySentence } from "./policy";
 import { PolicyLines } from "./PolicyLines";
+import { LockButton, LockMark, type LockHandle } from "./LockControl";
 import { trackSentence } from "./noteTrack";
 import { effectWords, lineSentence, paramAbout, paramTitle, valueWords, wordFor } from "./words";
 
@@ -19,12 +20,15 @@ export function ChangeDetail({
   locale,
   busy,
   onUndo,
+  lock,
   onClose,
 }: {
   change: LearnedChange;
   locale: string;
   busy: boolean;
   onUndo?: () => void;
+  /** Lock or unlock it, beside Undo; absent for what cannot be locked. */
+  lock?: LockHandle;
   onClose: () => void;
 }) {
   const t = useT();
@@ -47,7 +51,10 @@ export function ChangeDetail({
     >
       <header className="border-b border-border px-6 pb-5 pt-5">
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <span>{wordFor(t, "state_word", change.state)}</span>
+          <span>
+            {wordFor(t, "state_word", change.state)}
+            {change.locked && <LockMark />}
+          </span>
           <span aria-hidden>·</span>
           <span title={new Date(change.since_ms).toLocaleString(locale)}>
             {fill(t("self_improvement.stack.since"), { when: relativeTime(change.since_ms, locale) })}
@@ -88,17 +95,27 @@ export function ChangeDetail({
             </p>
           </>
         )}
-        {onUndo && (
-          <button
-            type="button"
-            data-testid="si-detail-undo"
-            disabled={busy}
-            onClick={onUndo}
-            className="mt-5 inline-flex h-8 items-center gap-1.5 rounded-md border border-border-strong px-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
-            {t("self_improvement.stack.take_back")}
-          </button>
+        {(onUndo || lock) && (
+          <div className="mt-5 flex flex-wrap items-center gap-2">
+            {onUndo && (
+              <button
+                type="button"
+                data-testid="si-detail-undo"
+                disabled={busy}
+                onClick={onUndo}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border-strong px-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
+                {t("self_improvement.stack.take_back")}
+              </button>
+            )}
+            {lock && <LockButton lock={lock} testId="si-detail-lock" size="sheet" />}
+          </div>
+        )}
+        {lock?.locked && (
+          <p className="mt-2 text-sm text-muted-foreground" data-testid="si-detail-lock-effect">
+            {t("self_improvement.locks.effect")}
+          </p>
         )}
       </header>
 

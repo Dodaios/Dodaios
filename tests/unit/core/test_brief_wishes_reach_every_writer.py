@@ -17,6 +17,7 @@ from dodaios.brain.manager import BrainManager
 from dodaios.core import brief_wishes
 from dodaios.core.config import load_config
 from dodaios.core.live_config import LiveConfig
+from dodaios.live.config import build_session_config
 
 WISH = "I approve every PR myself; open it and stop"
 
@@ -110,7 +111,7 @@ async def test_the_composer_reads_the_stored_wishes(tmp_path, monkeypatch) -> No
 def test_the_live_voice_backend_hears_the_wishes() -> None:
     def wire() -> str:
         cfg = LiveConfig(configured=True, backend_model="chosen-model")
-        return cfg.session_config(language="en", tools=[])["delegation"]["responses"][
+        return build_session_config(cfg, language="en", tools=[])["delegation"]["responses"][
             "instructions"
         ]
 

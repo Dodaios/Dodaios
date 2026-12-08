@@ -159,7 +159,7 @@ def set_worker_provider(
 
     This is the AUTHORITATIVE writer for the user's subagent-provider choice
     and the write-side counterpart to the read-side resolution in
-    ``dodaios.missions.worker_runtime.provider_map.canonical_worker_provider`` /
+    ``dodaios.core.worker_provider_slugs.canonical_worker_provider`` /
     ``dodaios.missions.init._worker_factory``. The worker provider is pinned
     in ``config-soll.json`` (``brain.worker.provider``), so a switch that  # i18n-allow
     wrote only the TOML would be reverted by the drift-guard within minutes —
@@ -873,7 +873,7 @@ DICTATION_SETTING_KEYS = (
     "paste_chord",
     "paste_delay_ms",
     "paste_delay_after_ms",
-    "restore_clipboard",
+    "restore_clipboard", "sound",
     "remove_fillers",
     "auto_paragraphs",
     "filler_max_removed_fraction",
@@ -2955,7 +2955,7 @@ def _patch_table(
 
 def worker_provider_changed(previous: str | None, selected: str | None) -> bool:
     """Compare worker identities without treating transport aliases as switches."""
-    from dodaios.missions.worker_runtime.provider_map import (
+    from dodaios.core.worker_provider_slugs import (
         CODEX_SUBAGENT_SLUGS,
         GROK_BUILD_SUBAGENT_SLUGS,
         canonical_worker_provider,

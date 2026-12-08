@@ -74,7 +74,7 @@ from dodaios.rsi.budget import Budget
 from . import brief, replay_tools
 from .at_commit import CommitFiles
 from .first_move import Move
-from .lead_replay import LeadInput, Platform, same_model
+from .lead_replay import LeadInput, Platform, instructions, same_model
 from .model import Measured, Task
 
 __all__ = [
@@ -130,6 +130,7 @@ class Template:
 
 def template_of(system: str, message: str) -> Template | str:
     """The template a recorded lead turn gives, or why it gives none."""
+    system, message = instructions(system, message)
     if not system.strip():
         return "the recorded turn has no system prompt"
     effort = _harness("EFFORT_LINE")
@@ -163,7 +164,7 @@ KitAnswer = Callable[[Task, CommitFiles, Mapping[str, Any]], str]
 #: What a read-only folder tool answers in the repository at a commit: the text and
 #: whether it is an error, or ``None`` when the call reaches outside the repository.
 LookAnswer = Callable[[CommitFiles, str, Mapping[str, Any]], "tuple[str, bool] | None"]
-#: Replays one turn, answering the calls ``serve`` answers (``lead_cli.ClaudeReplay``).
+#: Replays one turn, answering the calls ``serve`` answers (``lead_cli.Replay``).
 BriefDriver = Callable[..., Move]
 
 
@@ -206,6 +207,8 @@ class _Reads:
         self._task, self._world, self._files = task, world, files
         self.kits = 0
         self.looks = 0
+        #: Shell calls answered with ``replay_tools.NO_SHELL`` (they count as looks too).
+        self.shells = 0
         #: A look-up reached outside the repository (it was not answered).
         self.outside = ""
         #: Why the budget refused an answer ("" while none was refused).
@@ -223,6 +226,11 @@ class _Reads:
             if found is None:
                 self.outside = tool
                 return None  # outside the repository: the move
+        elif tool == replay_tools.SHELL:
+            # Nothing runs: the lead is told to read the repository instead. Both arms
+            # of a comparison get the same answer, so a pair stays fair.
+            found = (replay_tools.NO_SHELL, True)
+            self.shells += 1
         else:
             return None
         why = self._world.budget.take()  # the answer makes the CLI ask the model again
@@ -313,7 +321,7 @@ def _scored(task: Task, world: BriefWorld, ready: _Ready, move: Move, reads: _Re
         why = f"the model changed: asked {world.platform.model}, answered {move.model}"
         return Measured(0.0, 0, why, seat=seat, void="the model changed", calls=calls)
     if move.error:
-        return Measured(0.0, 0, move.error[:200], seat=seat, void="could not run", calls=calls)
+        return Measured(0.0, 0, move.error, seat=seat, void="could not run", calls=calls)
     if move.tool is None or move.tool in _ASKS:
         what = "answered in text" if move.tool is None else "asked the person first"
         return Measured(0.0, failed, f"no brief: it {what}", seat=seat, calls=calls)
@@ -339,6 +347,7 @@ def run(task: Task, world: BriefWorld) -> Measured:
             return Measured(0.0, 0, refused, void=f"budget: {refused}")
         reads = _Reads(task, world, ready.files)
         move = world.driver(ready.lead, world.platform, reads)
+        world.budget.outcome(move.error)
         return _scored(task, world, ready, move, reads)
     finally:
         ready.files.close()

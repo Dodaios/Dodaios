@@ -69,6 +69,7 @@ from dodaios.rsi.budget import BUDGET_SHARE, CEILING_CALLS, Budget, Usage, plan_
 from dodaios.rsi.gate.decide import LIVE, Decision, MeasuredGate
 from dodaios.rsi.sequential import interval_of
 from dodaios.self_change import Draft, SelfChangeRegistry, State, Surface
+from dodaios.self_change.registry import LOCKED_REASON, UNREADABLE_REASON
 
 __all__ = [
     "BUDGET_SHARE",
@@ -92,6 +93,13 @@ log = logging.getLogger(__name__)
 IDLE_AFTER_S: Final[float] = 15 * 60
 #: At most one night in this time.
 EVERY_S: Final[float] = 20 * 3600
+#: A round whose replays were stopped because they kept failing comes back this
+#: soon: such a round measured nothing, and its cause may be gone (a CLI that
+#: was updating, a network that was down) or fixed by the app's next version.
+RETRY_S: Final[float] = 2 * 3600
+#: How many rounds in a row may come back early. After that the usual pause
+#: applies, so a replay that never works costs a few failed calls a day.
+MAX_RETRIES: Final[int] = 3
 #: Model calls one round may make to build tasks while the plan's usage windows
 #: cannot be read (a local model, a CLI without a usage read). Fixed. While
 #: they can be read, the gate's need, the windows and the round's ceiling decide.
@@ -259,8 +267,23 @@ class Night:
     def last_ms(self) -> int:
         return int(self.bench.get_meta(_LOOP_KEY).get("last_ms") or 0)
 
+    def retries(self) -> int:
+        """How many rounds in a row came back early because their replays failed."""
+        state = self.bench.get_meta(_LOOP_KEY)
+        if "retries" in state:
+            return int(state.get("retries") or 0)
+        # A round written before the report said so in a field of its own.
+        newest = self.bench.nights(limit=1)
+        spent = (newest[0].get("calls") or {}).values() if newest else ()
+        return int(any("replays in a row failed" in str(s.get("stopped")) for s in spent))
+
+    def pause_s(self) -> float:
+        """How long after the last round the next one may start."""
+        return RETRY_S if self.retries() else EVERY_S
+
     def due(self) -> bool:
-        return not self.paused() and self._clock() - self.last_ms() >= EVERY_S * 1000
+        waited = self._clock() - self.last_ms()
+        return not self.paused() and waited >= self.pause_s() * 1000
 
     # ---------------------------------------------------------------- steps
 
@@ -276,6 +299,11 @@ class Night:
         for change in self.registry.store.list(since_ms=since, limit=2000):
             if change.surface is not Surface.PARAMETER or change.author != author:
                 continue
+            if change.state is State.BLOCKED and change.note in (
+                LOCKED_REASON,
+                UNREADABLE_REASON,
+            ):
+                continue  # the person's lock refused it: the gate never turned it down
             if change.state in (State.BLOCKED, State.REVERTED, State.PROPOSED):
                 try:
                     skip.add((change.target, json.loads(change.after or "{}").get("value")))
@@ -290,6 +318,71 @@ class Night:
             if param is not None and domain.value in param.domains:
                 return True
         return False
+
+    @staticmethod
+    def _practice(
+        domain: Domain, tasks: Sequence[Task], worlds: run.Worlds, store: BenchStore | None
+    ) -> Callable[[Mapping[str, Any]], Trial]:
+        """The practice run a learner asks for: the tasks with some values set."""
+
+        def try_values(values: Mapping[str, Any]) -> Trial:
+            overlay = overlays.Overlay(label="practice", params=dict(values))
+            arm = run.arm_of(overlay, domain=domain, worlds=worlds)
+            measured = run.measure(tasks, overlay, worlds, arm=arm, store=store)
+            results = [r for r in measured if r.counts]
+            if not results:
+                return Trial(0.0, 0.0, 0)
+            n = len(results)
+            return Trial(sum(r.score for r in results) / n, sum(r.tokens for r in results) / n, n)
+
+        return try_values
+
+    def _learn(
+        self, domain: Domain, try_values: Callable[[Mapping[str, Any]], Trial]
+    ) -> tuple[Proposal | None, str]:
+        """Ask the learner that owns this domain; what the person locked is not tried.
+
+        No practice task and no model call goes to a locked parameter. The registry refuses
+        a proposal on it all the same; this only saves the work.
+        """
+        switches = [
+            name for name in standing.LEARNABLE if domain.value in self._index.by_name(name).domains
+        ]
+        locks = self.registry.lock_snapshot()
+        if switches and LINES in self.learners:
+            current = {
+                name: params.get(name)
+                for name in switches
+                if not locks.covers(Surface.PARAMETER, name)
+            }
+            if not current:
+                return None, LINES
+            found = self._lines.propose(current, try_values, skip=self._recently_declined(LINES))
+            return found, LINES
+        if not switches and TUNER in self.learners:
+            return self._tune(domain, try_values, locks), TUNER
+        return None, ""
+
+    def _tune(
+        self, domain: Domain, try_values: Callable[[Mapping[str, Any]], Trial], locks: Any
+    ) -> Proposal | None:
+        free = [
+            p.name
+            for p in self._index.params
+            if domain.value in p.domains
+            and not standing.is_switch(p.name)
+            and not locks.covers(Surface.PARAMETER, p.name)
+        ]
+        if not free:
+            return None
+        held = {p.name for p in self._index.params if locks.covers(Surface.PARAMETER, p.name)}
+        return self._tuner.propose(
+            domain.value,
+            params.values(),
+            try_values,
+            skip=self._recently_declined(TUNER),
+            hold=self.gate.unclear(domain) | held,
+        )
 
     def _propose(self, domain: Domain) -> dict[str, Any] | None:
         if not self.gate.can_decide(domain):
@@ -309,35 +402,8 @@ class Night:
         if not tasks:
             return None
         store = self.bench if model and not self.bench.readonly else None
-
-        def try_values(values: Mapping[str, Any]) -> Trial:
-            overlay = overlays.Overlay(label="practice", params=dict(values))
-            arm = run.arm_of(overlay, domain=domain, worlds=worlds)
-            measured = run.measure(tasks, overlay, worlds, arm=arm, store=store)
-            results = [r for r in measured if r.counts]
-            if not results:
-                return Trial(0.0, 0.0, 0)
-            n = len(results)
-            return Trial(sum(r.score for r in results) / n, sum(r.tokens for r in results) / n, n)
-
-        switches = [
-            name for name in standing.LEARNABLE if domain.value in self._index.by_name(name).domains
-        ]
-        found: Proposal | None = None
-        author = ""
-        if switches and LINES in self.learners:
-            author = LINES
-            current = {name: params.get(name) for name in switches}
-            found = self._lines.propose(current, try_values, skip=self._recently_declined(LINES))
-        elif not switches and TUNER in self.learners:
-            author = TUNER
-            found = self._tuner.propose(
-                domain.value,
-                params.values(),
-                try_values,
-                skip=self._recently_declined(TUNER),
-                hold=self.gate.unclear(domain),
-            )
+        try_values = self._practice(domain, tasks, worlds, store)
+        found, author = self._learn(domain, try_values)
         if found is None:
             return None
         param = self._index.by_name(found.name)
@@ -428,6 +494,7 @@ class Night:
         if self.bench.readonly:  # a newer app owns the file: this one only watches
             return report
         state = self.bench.get_meta(_LOOP_KEY)
+        tries = self.retries()  # before this round's own report is stored
         before = str(state.get("app") or "")
         if before and before != dodaios.__version__:
             report.updated_from = before
@@ -453,7 +520,11 @@ class Night:
         self.bench.add_night(dodaios.__version__, report.public())
         # A round that stopped early is not a round done: the next one may start as
         # soon as the person is away again, and it reuses every result kept so far.
-        done = {"last_ms": now_ms} if not report.parked else {}
+        failed = any(getattr(b, "failed_out", False) for b in budgets.values())
+        # Replays that kept failing measured nothing: the round comes back after
+        # RETRY_S, at most MAX_RETRIES times in a row.
+        again = tries + 1 if failed and tries < MAX_RETRIES else 0
+        done = {"last_ms": now_ms, "retries": again} if not report.parked else {}
         self.bench.set_meta(_LOOP_KEY, {**state, "app": dodaios.__version__, **done})
         return report
 
@@ -505,8 +576,17 @@ class NightService:
     what the service did when it opens again.
     """
 
-    #: How often the app looks whether a night is due.
-    LOOK_EVERY_S: Final[float] = 10 * 60
+    #: How often the app looks whether a night is due. Once a minute, so a pause of
+    #: just over IDLE_AFTER_S is enough: with ten minutes between looks a pause had
+    #: to last 25 minutes to be sure of a round (2026-12-07: away 24 minutes, none).
+    #: A look reads a few small values; only a due night asks how long the person is away.
+    LOOK_EVERY_S: Final[float] = 60
+    #: How long after a start it looks first. An app that follows main may restart
+    #: again within minutes; it still looks before that.
+    FIRST_LOOK_S: Final[float] = 60
+    #: How long a running night holds back a restart the app makes by itself. Longer
+    #: than an honest night takes; a night that hangs must not keep the app on old code.
+    HOLD_RESTART_S: Final[float] = 3 * 3600
 
     def __init__(
         self,
@@ -525,6 +605,8 @@ class NightService:
         #: night's model calls read it: none starts after it, one in flight is cut.
         self._halt = halt if halt is not None else threading.Event()
         self._busy = threading.Event()
+        #: When the running night started (``time.monotonic``).
+        self._since = 0.0
         self.last: NightReport | None = None
 
     # ---------------------------------------------------------------- state
@@ -541,6 +623,15 @@ class NightService:
     def busy(self) -> bool:
         """A night is running right now."""
         return self._busy.is_set()
+
+    def holds_restart(self) -> bool:
+        """Whether the app should put off a restart it would make by itself.
+
+        A restart cuts the night: the replay in flight was paid for and is lost,
+        and the rest waits. The person is away then, and a night stops starting
+        work once they are back, so this hardly ever keeps new code from them.
+        """
+        return self.busy and time.monotonic() - self._since < self.HOLD_RESTART_S
 
     @property
     def halted(self) -> bool:
@@ -579,6 +670,7 @@ class NightService:
         """Run a night when one is due and the person is away. Blocking; call it off the loop."""
         if self.halted or not self.night.due() or not self._idle():
             return None
+        self._since = time.monotonic()
         self._busy.set()
         try:
             self.last = self.night.run()
@@ -591,9 +683,11 @@ class NightService:
     async def _watch(self) -> None:
         import asyncio
 
+        wait = self.FIRST_LOOK_S
         try:
             while True:
-                await asyncio.sleep(self.LOOK_EVERY_S)
+                await asyncio.sleep(wait)
+                wait = self.LOOK_EVERY_S
                 try:
                     await asyncio.to_thread(self.tick)
                 except Exception:  # noqa: BLE001 — a failed night never takes the app down
@@ -891,6 +985,8 @@ def _lead(
         return made
     if built.world is not None:
         tonight[lead_replay.WORLD] = built.world
+        if built.stand_in:  # the report says the replays ran on another CLI, and which
+            made["lead_replay"] = built.stand_in
     else:
         made["lead_replay"] = built.reason
     if built.brief is not None:

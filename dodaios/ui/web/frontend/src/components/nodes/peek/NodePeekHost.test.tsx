@@ -19,7 +19,7 @@ vi.mock("./peekFrame", async (importOriginal) => ({
 }));
 
 import { NodePeekHost } from "./NodePeekHost";
-import { PEEK_FRAME_CLASS, PEEK_SCRIM_CLASS } from "./peekFrame";
+import { PEEK_FRAME_CLASS, PEEK_HOST_CLASS } from "./peekFrame";
 
 const PLAN = "run-1::tasks/report/artifacts/files/plan.html";
 
@@ -37,8 +37,8 @@ describe("the node window while its content loads", () => {
     render(<NodePeekHost />);
     expect(screen.queryByTestId("node-peek-loading")).toBeNull();
     act(() => useNodePeek.getState().open(PLAN, { title: "Business plan v1" }));
-    // No waiting: the same render that took the click drew the window.
-    const frame = screen.getByRole("dialog");
+    // No waiting: the same render that took the click drew the panel.
+    const frame = screen.getByRole("region");
     expect(frame.getAttribute("aria-busy")).toBe("true");
     expect(frame.getAttribute("aria-label")).toBe("Business plan v1");
     expect(frame.textContent).toContain("Business plan v1");
@@ -49,10 +49,10 @@ describe("the node window while its content loads", () => {
   it("names a node the click gave no name by its file", () => {
     render(<NodePeekHost />);
     act(() => useNodePeek.getState().open(PLAN));
-    expect(screen.getByRole("dialog").getAttribute("aria-label")).toBe("plan.html");
+    expect(screen.getByRole("region").getAttribute("aria-label")).toBe("plan.html");
   });
 
-  it("can be left at once: the close button, Escape, a click beside it", () => {
+  it("can be left at once: the close button and Escape", () => {
     render(<NodePeekHost />);
     act(() => useNodePeek.getState().open(PLAN));
     fireEvent.click(screen.getByTestId("node-peek-loading-close"));
@@ -61,18 +61,12 @@ describe("the node window while its content loads", () => {
     act(() => useNodePeek.getState().open(PLAN));
     fireEvent.keyDown(window, { key: "Escape" });
     expect(useNodePeek.getState().peek).toBeNull();
-
-    act(() => useNodePeek.getState().open(PLAN));
-    const scrim = screen.getByTestId("node-peek-loading").firstElementChild as HTMLElement;
-    fireEvent.click(scrim);
-    expect(useNodePeek.getState().peek).toBeNull();
   });
 
-  it("dims the page without blurring it and without an entrance animation", () => {
-    // A blurred full-window layer over a live app is paid for on every frame,
-    // and an animation is time the window is not there yet.
-    expect(PEEK_SCRIM_CLASS).not.toContain("blur");
-    for (const classes of [PEEK_SCRIM_CLASS, PEEK_FRAME_CLASS]) {
+  it("docks cleanly without a dimming scrim, blur or entrance animation on the outer host", () => {
+    expect(PEEK_HOST_CLASS).not.toContain("bg-scrim");
+    expect(PEEK_HOST_CLASS).not.toContain("blur");
+    for (const classes of [PEEK_HOST_CLASS, PEEK_FRAME_CLASS]) {
       expect(classes).not.toContain("animate-");
       expect(classes).not.toContain("duration-");
     }

@@ -1037,6 +1037,38 @@ def test_a_garble_before_the_next_group_still_earns_the_question() -> None:
     assert [(g.count, g.agent) for g in inside.groups] == [(2, "claude"), (1, "codex")]
 
 
+@pytest.mark.parametrize(
+    "word",
+    (
+        "kein keine keinen mein dein deine sein den jeden einige "  # i18n-allow: input vocab
+        "davon denen wenn eben eigene freien "  # i18n-allow: input vocab
+        "every even hidden plain main dev different"
+    ).split(),
+)
+def test_an_everyday_word_before_a_terminal_is_never_taken_for_devin(word: str) -> None:
+    """ "kein Terminal" was answered with "did you mean Devin?".  # i18n-allow: input vocab
+
+    The name is short enough that dozens of ordinary words come as close to it
+    as a real garble does, and the question replaced the order.
+    """
+    found = intent.detect_spawn(f"Open a new pane, there is {word} terminal", names=NAMES)
+    asked = [c for item in (found.uncertain_cli if found else ()) for c in item.candidates]
+    assert "Devin" not in asked
+    assert all(agent != "devin" for agent, _score in intent._closest_clis(word))
+
+
+@pytest.mark.parametrize("spoken", ["Devin", "Devon", "Deven"])
+def test_devin_still_opens_by_name(spoken: str) -> None:
+    found = intent.detect_spawn(f"Open two {spoken} terminals", names=NAMES)
+    assert found is not None
+    assert [(g.count, g.agent) for g in found.groups] == [(2, "devin")]
+    assert found.uncertain_cli == ()
+
+
+def test_other_names_still_earn_the_question() -> None:
+    assert any(agent == "claude" for agent, _score in intent._closest_clis("closed"))
+
+
 def test_spoken_filler_in_front_of_the_enumeration_is_not_the_task() -> None:
     """ "prompt them LIKE one fixes …" — the filler must not hide the division.
 

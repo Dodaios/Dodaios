@@ -57,6 +57,12 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
   macOS and Linux, including a headless server with no screen or audio; the base
   install boots without optional extras (docs/os-parity.md). A failure the person
   can hit is fixable inside the app, never "drop to a shell".
+- **Agentic IDE features ship for every coding-agent runner, never one CLI alone.**
+  Any thread UI, composer, tool-tracking, sub-agent display, or session-discovery
+  change must wire the shared protocol/capability contract across all runners in
+  `dodaios/agent_chat/runner_cli/plans.py` and ACP runtimes in
+  `dodaios/agent_runtimes/acp.py`. Never hardcode a single CLI in routes or
+  frontend views; gate on runner capabilities and document genuine CLI limits.
 - **No product or competitor brand names** of other coding agents in prose, code or docs.
 - **`README.md` changes only when the maintainer asks for it.** A feature pull
   request leaves it alone (docs/positioning.md, "Updating the README").

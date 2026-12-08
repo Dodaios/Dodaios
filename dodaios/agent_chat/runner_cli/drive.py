@@ -90,6 +90,7 @@ from dodaios.agent_chat.runner_cli.kimi import _KimiState, translate_kimi_line
 from dodaios.agent_chat.runner_cli.opencode import _OpenCodeState, translate_opencode_line
 from dodaios.agent_chat.runner_cli.plans import _PLANNERS, _release_plan
 from dodaios.agent_chat.speed import apply_speed
+from dodaios.agent_chat.thread_model import ModelWatch
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _READLINE_LIMIT: Final[int] = 16 * 1024 * 1024
@@ -190,10 +191,6 @@ class _Outcome:
     tool_error: bool = False
 
 
-#: How a Codex turn that left a tool failure unresolved says so.
-_UNRESOLVED_TOOLS: Final[str] = "Unresolved tool failure: "
-
-
 def _note_lead_input(
     plan: CliPlan,
     *,
@@ -210,20 +207,125 @@ def _note_lead_input(
     if record is None or record.session_id != session_id:
         return  # not a lead turn, or another chat's run started from inside one
     try:
-        record.planned(
-            lead_model_input(
-                runner=runner,
-                model=model,
-                effort=effort,
-                prompt=prompt,
-                identity=identity,
-                resume=resume,
-                tools="--mcp-config" in plan.argv,
-            ),
+        planned = lead_model_input(
+            runner=runner,
+            model=model,
+            effort=effort,
+            prompt=prompt,
+            identity=identity,
             resume=resume,
+            tools="--mcp-config" in plan.argv,
         )
+        # The lines under the message are the ones this CLI is handed.
+        from dodaios.memory.vault.attached import record_sent_prompt
+
+        record_sent_prompt(planned.system, planned.message, source="cli")
+        record.planned(planned, resume=resume)
     except Exception:  # noqa: BLE001 - the record is best effort, never the turn's problem
         log.debug("agent chat: lead turn input not recorded", exc_info=True)
+
+
+async def _turn_model_ladder(
+    runner: str, session: Any, placement: Any, handle: Any
+) -> list[str] | tuple[str, ...] | None:
+    """Check the selected coding-thread model against the launching account's catalog."""
+    model_ladder: list[str] | tuple[str, ...] | None = None
+    if runner == "codex-cli" and placement is None:
+        models = await asyncio.to_thread(
+            _rc.read_codex_models, required_model=session.model
+        )
+        if session.model and (
+            models is None or not any(row["id"] == session.model for row in models)
+        ):
+            if models is not None and getattr(session, "surface", "") == "agent":
+                raise CliUnavailable(
+                    f"The selected runner does not offer {session.model!r} for this "
+                    "account. Select an available model in the thread."
+                )
+            log.warning(
+                "agent chat %s: model %r is not in the Codex catalog; passing it on",
+                handle.turn_id,
+                session.model,
+            )
+        for row in models or []:
+            if row["id"] == session.model:
+                model_ladder = list(row.get("efforts", []))
+                break
+    if runner == "claude-cli":
+        from dodaios.agent_chat.catalog import claude_model_efforts
+
+        # Claude Code folds a level the model lacks on its own (Opus
+        # 4.6 runs ``--effort xhigh`` as high); fold it here first so
+        # the flag, the note below and the composer name one level.
+        model_ladder = claude_model_efforts(session.model)
+    if runner == "agy-cli" and placement is None:
+        # A chat can start before the model picker has loaded its catalog.
+        # Resolve the installed CLI's effort ladder off the event loop so
+        # newly available models keep the required model/effort pairing.
+        models = await asyncio.to_thread(_rc.read_agy_models_for_turn, session.model)
+        if session.model and getattr(session, "surface", "") == "agent":
+            from dodaios.agent_chat.runner_cli.agy import agy_lists
+
+            if _rc._agy_catalog_is_live() and not agy_lists(models, session.model):
+                raise CliUnavailable(
+                    f"The selected runner does not offer {session.model!r} for this "
+                    "account. Select an available model in the thread."
+                )
+    return model_ladder
+
+
+async def _maybe_run_async_cloud_turn(
+    handle: TurnHandle,
+    *,
+    runner: str,
+    prompt: str,
+    cwd: Path,
+    effort: str,
+    resume: str | None,
+    computer_id: str,
+) -> tuple[bool, str, _Outcome | None]:
+    """Run an async provider-cloud turn or report ``(cloud_mode, cloud_env, None)``."""
+    from dodaios.agent_chat.runner_cli.cloud import (
+        cloud_capability,
+        cloud_env_from_target,
+        is_cloud_target,
+    )
+
+    if not is_cloud_target(computer_id):
+        return False, "", None
+    cloud_env = cloud_env_from_target(computer_id)
+    cap = cloud_capability(runner)
+    if cap is None:
+        msg = f"Provider cloud execution is not supported by {runner}."
+        return True, cloud_env, _Outcome("error", msg, {}, None, None)
+    if cap.mode not in ("session", "task"):
+        return True, cloud_env, None
+    from dodaios.agent_chat.runner_cli.cloud_runner import run_async_cloud_turn
+
+    cloud_effort = effort
+    if runner == "claude-cli" and handle.session.model:
+        from dodaios.agent_chat.catalog import claude_model_efforts
+
+        session_provider = str(getattr(handle.session, "provider", "") or "claude-api")
+        session_effort = str(getattr(handle.session, "effort", effort) or effort)
+        cloud_effort = effort_for_model(
+            session_provider,
+            session_effort,
+            claude_model_efforts(handle.session.model),
+        )
+    status, err, sid = await run_async_cloud_turn(
+        handle,
+        runner=runner,
+        prompt=prompt,
+        cwd=cwd,
+        model=handle.session.model,
+        effort=cloud_effort,
+        resume=resume,
+        cloud_env=cloud_env,
+        cloud_repo=str(getattr(handle.session, "cloud_repo", "") or ""),
+        cloud_branch=str(getattr(handle.session, "cloud_branch", "") or ""),
+    )
+    return True, cloud_env, _Outcome(status, err, {}, None, sid)
 
 
 async def _run_cli_once(
@@ -244,6 +346,17 @@ async def _run_cli_once(
     # The picked model's own levels when the catalog knows them (``None`` =
     # the provider ladder applies); see ``effort_for_model``.
     model_ladder: list[str] | tuple[str, ...] | None = None
+    cloud_mode, cloud_env, cloud_outcome = await _maybe_run_async_cloud_turn(
+        handle,
+        runner=runner,
+        prompt=user_text,
+        cwd=cwd,
+        effort=effort,
+        resume=resume,
+        computer_id=str(getattr(session, "computer_id", "") or ""),
+    )
+    if cloud_outcome is not None:
+        return cloud_outcome
     # ``None`` = an external agent runtime, planned asynchronously (runner_acp).
     planner = _PLANNERS.get(runner)
     vendor_session: str | None = None
@@ -277,36 +390,7 @@ async def _run_cli_once(
             cwd=cwd,
             ignore_user_config=identity is not None or bool(getattr(handle, "gateway_only", False)),
         ):
-            if runner == "codex-cli" and placement is None:
-                models = await asyncio.to_thread(
-                    _rc.read_codex_models, required_model=session.model
-                )
-                if session.model and (
-                    models is None or not any(row["id"] == session.model for row in models)
-                ):
-                    # Pass it through: Codex itself reports an invalid model,
-                    # as it does in a terminal.
-                    log.warning(
-                        "agent chat %s: model %r is not in the Codex catalog; passing it on",
-                        handle.turn_id,
-                        session.model,
-                    )
-                for row in models or []:
-                    if row["id"] == session.model:
-                        model_ladder = list(row.get("efforts", []))
-                        break
-            if runner == "claude-cli":
-                from dodaios.agent_chat.catalog import claude_model_efforts
-
-                # Claude Code folds a level the model lacks on its own (Opus
-                # 4.6 runs ``--effort xhigh`` as high); fold it here first so
-                # the flag, the note below and the composer name one level.
-                model_ladder = claude_model_efforts(session.model)
-            if runner == "agy-cli" and placement is None:
-                # A chat can start before the model picker has loaded its catalog.
-                # Resolve the installed CLI's effort ladder off the event loop so
-                # newly available models keep the required model/effort pairing.
-                await asyncio.to_thread(_rc.read_agy_models, required_model=session.model)
+            model_ladder = await _turn_model_ladder(runner, session, placement, handle)
             plan: CliPlan
             if planner is None:
                 from dodaios.agent_chat.runner_acp import plan_runtime_turn
@@ -349,6 +433,8 @@ async def _run_cli_once(
                 custom_kwargs: dict[str, Any] = (
                     {"provider": session.provider, "session_id": session.session_id}
                     if runner == "custom-cli"
+                    else {"cloud": cloud_mode, "cloud_env": cloud_env}
+                    if runner == "agy-cli" and cloud_mode
                     else {}
                 )
                 plan = planner(
@@ -605,6 +691,20 @@ async def _spawn_child(
     return proc
 
 
+def _remember_cli_commands(handle: TurnHandle, runner: str, obj: dict[str, Any]) -> None:
+    """Hand the commands Claude Code reports to the thread's "/" picker."""
+    if runner not in _CLAUDE_CODE_RUNNERS:
+        return
+    try:
+        from dodaios.agent_chat import typeahead
+
+        reported = claude_reported_commands(obj)
+        if reported:
+            typeahead.remember_cli_commands(runner, handle.session.cwd, reported)
+    except Exception as exc:  # noqa: BLE001 - the picker is a convenience
+        log.debug("agent chat %s: command list not kept: %s", handle.turn_id, exc)
+
+
 async def _drive_cli(
     handle: TurnHandle,
     proc: Any,
@@ -647,7 +747,15 @@ async def _drive_cli(
     if plan.acp is not None:
         state: Any = plan.acp
         translate: Any = None
+        # A planner does not know the turn it plans for.
+        state.turn_id = state.turn_id or handle.turn_id
         state.run = run_tag(proc)
+        if state.on_commands is None:
+            from dodaios.agent_chat import typeahead as _typeahead
+
+            state.on_commands = lambda cmds, _r=runner, _cwd=handle.session.cwd: (
+                _typeahead.remember_cli_commands(_r, _cwd, cmds)
+            )
     else:
         make_state, translate = _SHAPES[plan.shape]
         state = make_state(handle.turn_id, vendor_session)
@@ -657,6 +765,7 @@ async def _drive_cli(
             state.grok = True
         elif runner == "claude-cli" and isinstance(state, _ClaudeState):
             state.usage_home = plan.env.get("CLAUDE_CONFIG_DIR", "")
+    model_watch = ModelWatch(handle, runner, plan.env, state, local=placement is None)
     # Lines that are not the CLI's JSON — a banner, a warning, the whole
     # answer of a plain-text CLI — shown as they come, and kept as the answer
     # of last resort when the stream said nothing else.
@@ -795,10 +904,10 @@ async def _drive_cli(
                     # The CLI's answer to our handshake (its command list):
                     # kept for the thread's "/" picker, never shown on the
                     # timeline and not a line to translate.
-                    _remember_cli_commands(obj)
+                    _remember_cli_commands(handle, runner, obj)
                     continue
             if obj.get("type") == "system" and obj.get("subtype") in ("init", "commands_changed"):
-                _remember_cli_commands(obj)
+                _remember_cli_commands(handle, runner, obj)
             for ev in translate(obj, state):
                 await handle.emit(ev)
             _keep_conversation()
@@ -824,19 +933,6 @@ async def _drive_cli(
             settled.set()
         else:
             settled.clear()
-
-    def _remember_cli_commands(obj: dict[str, Any]) -> None:
-        """Hand the commands Claude Code reports to the thread's "/" picker."""
-        if runner not in _CLAUDE_CODE_RUNNERS:
-            return
-        try:
-            from dodaios.agent_chat import typeahead
-
-            reported = claude_reported_commands(obj)
-            if reported:
-                typeahead.remember_cli_commands(runner, session.cwd, reported)
-        except Exception as exc:  # noqa: BLE001 - the picker is a convenience
-            log.debug("agent chat %s: command list not kept: %s", handle.turn_id, exc)
 
     def _close_stdin() -> None:
         if proc.stdin is None or proc.stdin.is_closing():
@@ -1152,7 +1248,7 @@ async def _drive_cli(
                     reason = handshake_reason(runner, _rc._ACP_HANDSHAKE_TIMEOUT_S)
                     break
                 continue
-            if now - activity[0] > _rc._ACP_IDLE_TIMEOUT_S:
+            if acp.idle_limit and now - activity[0] > _rc._ACP_IDLE_TIMEOUT_S:
                 from dodaios.agent_chat.turn_errors import stall_reason
 
                 # The runtime's display name, and a hint when a local model is
@@ -1305,6 +1401,7 @@ async def _drive_cli(
     stall_watcher = asyncio.create_task(_watch_stall())
     hint_watcher = asyncio.create_task(_watch_grok_idle())
     wake_watcher = asyncio.create_task(_watch_missing_wake())
+    model_watch.start()
     natural: asyncio.Task[None] | None = None
     #: The turn ended on its answer, maybe before the process exited.
     ended_on_answer = False
@@ -1350,6 +1447,7 @@ async def _drive_cli(
         stall_watcher.cancel()
         hint_watcher.cancel()
         wake_watcher.cancel()
+        await model_watch.stop()
         # Nothing the process prints from here on reaches this turn: lines
         # after its answer can no longer change what was translated.
         for task in (natural, pump, drain, feeder):
@@ -1445,9 +1543,6 @@ async def _drive_cli(
                 or raw_tail
                 or f"{runner} exited with code {proc.returncode}."
             )
-        elif plan.shape == "codex" and state.failed_tools:
-            status = "error"
-            error_text = _UNRESOLVED_TOOLS + ", ".join(sorted(state.failed_tools))
         elif (runner in {"claude-cli", "glm-cli"} or plan.acp is not None) and not state.saw_result:
             status = "error"
             error_text = f"{runner} exited without a terminal result; its output may be incomplete."
@@ -1473,6 +1568,7 @@ async def _drive_cli(
             if probed:
                 status, error_text = "error", probed
 
+    await model_watch.finish()
     usage = dict(state.usage)
     cost_usd = getattr(state, "cost_usd", None)
     vendor_session = state.vendor_session or vendor_session
@@ -1524,8 +1620,7 @@ async def _drive_cli(
         cost_usd,
         vendor_session,
         signal if isinstance(signal, LimitSignal) and signal.hit else None,
-        tool_error=bool(error_text)
-        and (error_text in not_the_cli or error_text.startswith(_UNRESOLVED_TOOLS)),
+        tool_error=bool(error_text) and error_text in not_the_cli,
     )
 
 

@@ -20,6 +20,28 @@ else:
     _HostBase = object
 
 
+def _include_own_work_routes(app: FastAPI) -> None:
+    """The pages on what the assistant does on its own. Each state slot is filled
+    at startup (``lifecycle``); until then its routes answer 503."""
+    from ..folio_routes import router as folio_router
+    from ..self_build_routes import router as self_build_router
+    from ..self_change_routes import router as self_change_router
+    from ..self_improvement_routes import router as self_improvement_router
+
+    # "Built for you": the self-building ledger (/api/self-build/*).
+    app.state.self_build = None
+    app.include_router(self_build_router)
+    # The self-change registry (/api/self-change/*): gated, versioned, reversible.
+    app.state.self_change = None
+    app.include_router(self_change_router)
+    # The Self-improvement page (/api/self-improvement/*): measured, read-only, stop and undo.
+    app.state.self_improvement = None
+    app.include_router(self_improvement_router)
+    # Folio (/api/folio/*): proposals, runs and reviews for the person's coding projects.
+    app.state.folio = None
+    app.include_router(folio_router)
+
+
 class AppSetupMixin(_HostBase):
     """App assembly: the route graph hand-off and the registries mounted on the app."""
 
@@ -92,6 +114,7 @@ class AppSetupMixin(_HostBase):
         from ..feedback_routes import router as feedback_router
         from ..friends_routes import router as friends_router
         from ..frontier_routes import router as frontier_router
+        from ..devin_routes import router as devin_router
         from ..grok_build_routes import router as grok_build_router
         from ..ide_browser_routes import router as ide_browser_router
         from ..ide_skills_routes import router as ide_skills_router
@@ -135,9 +158,6 @@ class AppSetupMixin(_HostBase):
         from ..routine_hooks_routes import router as routine_hooks_router
         from ..runtime_gateway_routes import router as runtime_gateway_router
         from ..screen_context_routes import router as screen_context_router
-        from ..self_build_routes import router as self_build_router
-        from ..self_change_routes import router as self_change_router
-        from ..self_improvement_routes import router as self_improvement_router
         from ..self_mod_routes import router as self_mod_router
         from ..server_pairing_routes import router as server_pairing_router
         from ..sessions_routes import router as sessions_router
@@ -211,6 +231,7 @@ class AppSetupMixin(_HostBase):
         app.include_router(antigravity_router)
         app.include_router(claude_router)
         app.include_router(grok_build_router)
+        app.include_router(devin_router)
         # Several subscriptions per coding CLI, switchable without a logout.
         app.include_router(agent_accounts_router)
         app.include_router(control_router)
@@ -296,15 +317,7 @@ class AppSetupMixin(_HostBase):
         app.state.team_threads = None
         app.include_router(team_thread_router)
         app.include_router(project_router)
-        # "Built for you": the self-building ledger (/api/self-build/*).
-        app.state.self_build = None
-        app.include_router(self_build_router)
-        # The self-change registry (/api/self-change/*): gated, versioned, reversible.
-        app.state.self_change = None
-        app.include_router(self_change_router)
-        # The Self-improvement page (/api/self-improvement/*): measured, read-only, stop and undo.
-        app.state.self_improvement = None
-        app.include_router(self_improvement_router)
+        _include_own_work_routes(app)
         # The Skills tab's library of saved Markdown prompts (/api/agentic-ide/skills/*).
         app.include_router(ide_skills_router)
         app.include_router(agentic_ide_router)
@@ -436,7 +449,7 @@ class AppSetupMixin(_HostBase):
         # ConnectionManager singleton for the global event stream. Attached
         # to MissionBus.subscribe_all() in start().
         app.state.missions_ws_manager = _MissionsConnMgr()
-        # MissionManager + Kontrollierer are wired lazily in start()
+        # MissionManager + Controller are wired lazily in start()
         # (they need a running event loop for aiosqlite). Default is None,
         # so the REST routes return 503 instead of crashing.
         app.state.mission_manager = None
@@ -697,6 +710,7 @@ class AppSetupMixin(_HostBase):
 
     def _schedule_registry_bootstraps(self) -> None:
         """Start registry discovery after composition without delaying readiness."""
+
         async def bootstrap(registry: Any, label: str) -> None:
             try:
                 await registry.bootstrap()

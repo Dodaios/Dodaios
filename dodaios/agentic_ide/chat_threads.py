@@ -112,22 +112,6 @@ def chat_provider(cli: str | None) -> Any | None:
     return next((row for row in rows_for(THREAD_SURFACE) if row.agent == cli), None)
 
 
-def provider_for_model(words: str) -> Any | None:
-    """The coding agent whose model list names ``words`` ("Fable 5.2"), or ``None``.
-
-    For a request that names a model but no CLI: the model says which CLI it
-    means. ``None`` when no list, or more than one, knows it.
-    """
-    from dodaios.agent_chat.catalog import rows_for
-    from dodaios.society.coding_threads import _models, match_model
-
-    found = []
-    for row in rows_for(THREAD_SURFACE):
-        if row.agent and match_model(row, words) in {m["id"] for m in _models(row)}:
-            found.append(row)
-    return found[0] if len(found) == 1 else None
-
-
 def _default_chat() -> Any:
     from dodaios.mcp.agents.context import chat_service
 
@@ -174,6 +158,8 @@ class _Tracked:
     reply_session_id: str
     #: When the turn was handed over; an older turn's end is not its result.
     started_ms: int = 0
+    voice_call_id: str = ""
+    after_call_chat: str = ""
     job_id: str = ""
     reported: list[str] = field(default_factory=list)
     last_kind: str = ""
@@ -272,23 +258,25 @@ class ChatThreads:
         title: str = "",
         model: str = "",
         effort: str = "",
+        speed: str = "",
     ) -> dict[str, Any]:
         """Open one empty thread in ``folder``; its row for the creation receipt.
 
-        ``model`` and ``effort`` are what the person asked for, in their words
-        ("Fable 5.2", "max"); empty means the CLI's own default. Nothing runs
+        ``model`` is the resolved catalog id, and ``effort`` is the requested
+        level. Speed is the catalog tier ID. An empty pick uses the CLI's default. Nothing runs
         yet: the task follows as a :meth:`send`, so the caller can record the
         new thread before a slow start can outlive the request.
         """
-        from dodaios.agent_chat.service import resolve_runner
-        from dodaios.society.coding_threads import access_mode, match_model
+        from dodaios.agent_chat.launch_models import coding_runner
+        from dodaios.society.coding_threads import access_mode
 
         service = self._chat()
-        runner = resolve_runner(row.id, surface=THREAD_SURFACE)
+        runner = coding_runner(row)
         session = service.create_session(
             provider=row.id,
-            model=match_model(row, model),
+            model=model,
             effort=effort.strip() or None,
+            speed=speed,
             cwd=folder,
             # The app's default access mode, the one a grid pane opens in too
             # (for Claude Code and Codex that is the mode that never asks).
@@ -308,6 +296,7 @@ class ChatThreads:
             "mode": VIEW_CHAT,
             **({"model": session.model} if session.model else {}),
             **({"effort": session.effort} if session.effort else {}),
+            **({"speed": session.speed} if session.speed else {}),
         }
 
     async def announce(self, reply_session_id: str, session_id: str) -> None:
@@ -329,7 +318,7 @@ class ChatThreads:
                     "title": title,
                     "agent": label,
                     "folder": session.cwd,
-                    "text": f"Started a {label} thread: {title}",
+                    "text": f"Opened a {label} thread: {title}",
                 },
             )
         except Exception:  # noqa: BLE001 - the thread runs; the card is only a link to it
@@ -376,7 +365,7 @@ class ChatThreads:
         when_busy: str = "refuse",
         brief: Any = None,
     ) -> dict[str, Any]:
-        """Start a turn in a thread; the receipt says whether it runs.
+        """Submit a turn in a thread; the receipt acknowledges delivery.
 
         A thread in a turn takes nothing unless ``when_busy`` says how: ``steer``
         hands the message to the running turn (the CLIs that read input
@@ -388,6 +377,7 @@ class ChatThreads:
         the job's record.
         """
         from dodaios.agent_chat.service import NoSuchSession, SessionBusy
+        from dodaios.society.coding_threads import submission_status
 
         service = self._chat()
         session = service.store.get_session(session_id)
@@ -477,7 +467,7 @@ class ChatThreads:
             # the file list beneath it is for the agent, and so are what the
             # brief pipeline added around the writer's brief and a domain block
             # the run's coding policy adds ([rsi], approved by the person).
-            await service.send(
+            turn_id = await service.send(
                 session_id,
                 sent_text + (f"\n\n{block}" if block else "") + image_brief,
                 [_picture_row(item) for item in pictures] or None,
@@ -505,20 +495,23 @@ class ChatThreads:
             }
         job_id = self._ledger(
             session_id, label, prompt, tracked, started_ms, ticket,
-            evidence_from_ms=evidence_from, job_id=job_id, policy=policy,
+            evidence_from_ms=evidence_from, job_id=job_id, policy=policy, turn_id=turn_id,
         )
         if brief is not None and job_id:
             from dodaios.briefs.handoff import note_delivery
 
             note_delivery(brief, job_id, thread_id=session_id)
+        receipt = await asyncio.to_thread(submission_status, service, session_id, turn_id)
         return {
             "status": "accepted",
+            **receipt,
             "submitted": True,
             "input_written": True,
             "completed": False,
             **({"job_id": job_id} if job_id else {}),
             **({"images": receipts} if receipts else {}),
-            "retry": "Do not resend automatically. Its result returns to this conversation.",
+            "retry": "Delivery acknowledged. Observe the thread for runner activity or a "
+                     "startup error. Its result returns to this conversation; do not resend.",
         }
 
     def _standing_order(
@@ -587,6 +580,8 @@ class ChatThreads:
             request=prompt,
             language=origin.get("lang", ""),
             reply_session_id=origin.get("reply_session_id", ""),
+            voice_call_id=origin.get("voice_call_id", ""),
+            after_call_chat=origin.get("after_call_chat", ""),
             started_ms=started_ms,
         )
         self._tracked[session_id] = tracked
@@ -604,6 +599,7 @@ class ChatThreads:
         evidence_from_ms: int = 0,
         job_id: str = "",
         policy: dict[str, Any] | None = None,
+        turn_id: str = "",
     ) -> str | None:
         """A jobs-ledger row for the turn, and its place in the calling turn's wait.
 
@@ -627,19 +623,23 @@ class ChatThreads:
             return await asyncio.to_thread(
                 lambda: shape(
                     job_id,
-                    self._evidence(session_id, started_ms, ticket, job_id, evidence_from_ms),
+                    self._evidence(
+                        session_id, started_ms, ticket, job_id, evidence_from_ms, turn_id
+                    ),
                 )
             )
 
         started = jobs.start(
             "ide_submission",
             job_id=job_id,
+            state="queued",
             target=thread_ref(session_id),
             title=f"{name}: " + " ".join(prompt.split())[:100],
             probe=probe,
             meta={
                 "thread": session_id,
                 "started_ms": started_ms,
+                **({"turn_id": turn_id} if turn_id else {}),
                 **({"brief": ticket.meta()} if ticket is not None else {}),
                 **({"evidence_from_ms": evidence_from_ms} if evidence_from_ms else {}),
             },
@@ -658,6 +658,10 @@ class ChatThreads:
         register_delegated_work(
             DelegatedWork(key=key, name=name, probe=jobs.probe_for(job_id) or probe)
         )
+        if tracked is not None and tracked.voice_call_id and tracked.request_id:
+            from dodaios.core.voice_handoff import link_request_id
+
+            link_request_id(tracked.voice_call_id, tracked.request_id, key)
         return job_id
 
     @staticmethod
@@ -932,6 +936,7 @@ class ChatThreads:
         ticket: Any = None,
         job_id: str = "",
         evidence_from_ms: int = 0,
+        turn_id: str = "",
     ) -> dict[str, Any] | None:
         """What the thread's own record says about the turn started at ``since_ms``.
 
@@ -948,7 +953,7 @@ class ChatThreads:
         session = service.store.get_session(session_id) if service is not None else None
         if session is None:
             return {"status": "stopped", "report": "The chat thread was deleted."}
-        state = self._state(service, session_id)
+        state = self._job_state(service, session_id, turn_id)
         if state["state"] == "needs_input":
             return {
                 "status": "needs_input",
@@ -957,12 +962,14 @@ class ChatThreads:
             }
         if state["state"] == "busy":
             return {"status": "running", "progress": str(state["seq"])}
+        if state["state"] == "starting":
+            return None
         finished = state["finished"]
         if finished is None or int(finished.get("ts_ms") or 0) < since_ms:
             return None
         status, text, error = state["last_turn"]
         if status in {"cancelled", "error"}:
-            return self._settle(job_id, {"status": status, "report": text or error or status})
+            return self._settle(job_id, {"status": status, "report": error or text or status})
         if status not in _DONE or not text.strip():
             return None
         checked = self._accept(
@@ -976,6 +983,24 @@ class ChatThreads:
                         "verification",
             **({"done_when_check": checked} if checked else {}),
         })
+
+    def _job_state(self, service: Any, session_id: str, turn_id: str) -> dict[str, Any]:
+        """A job follows its own turn after the thread starts another one."""
+        from dodaios.society.coding_threads import last_turn
+
+        state = self._state(service, session_id)
+        terminal = service.store.turn_terminal(session_id, turn_id) if turn_id else None
+        if terminal is None:
+            return state
+        end = terminal["seq"]
+        if state["state"] not in {"busy", "starting"} and state["finished"] == terminal:
+            # A question or plan after this finish belongs to the job until
+            # another turn takes the thread.
+            if not any(e["kind"] == "turn_started" and e["seq"] > end for e in state["events"]):
+                return state
+        events = service.store.list_events(session_id, through_seq=end, tail=_STATE_EVENTS)
+        return {"state": "idle", "finished": terminal, "last_turn": last_turn(events),
+                "events": events}
 
     def _settle(self, job_id: str, result: dict[str, Any]) -> dict[str, Any]:
         """Keep how a job's turn ended, so a later turn of the thread cannot replace it."""
@@ -1033,12 +1058,13 @@ class ChatThreads:
         return f"{_label_of(session.provider)} · {_clip(title or self.title_of(session), 60)}"
 
     def _state(self, service: Any, session_id: str) -> dict[str, Any]:
-        """One thread's state from its event log: busy, needs_input, idle or empty."""
+        """One thread's availability, including pending startup and a recorded turn error."""
         from dodaios.society.coding_threads import (
             describe_questions,
             last_turn,
             open_plan,
             open_question,
+            thread_activity,
         )
 
         events = service.store.list_events(session_id, tail=_STATE_EVENTS)
@@ -1061,10 +1087,8 @@ class ChatThreads:
             waits_for = "Its plan waits for build or keep:\n" + _clip(turn[1], _REPORT_CHARS)
         if waits_for:
             state = "needs_input"
-        elif service.is_running(session_id):
-            state = "busy"
         else:
-            state = "idle" if events else "empty"
+            state = thread_activity(service, session_id, events, turn[0])
         return {
             "state": state,
             "waits_for": waits_for,
@@ -1132,6 +1156,8 @@ class ChatThreads:
             "cli": provider.agent if provider is not None and provider.agent else session.provider,
             "mode": VIEW_CHAT,
             "state": state["state"],
+            **({"error": _clip(state["last_turn"][2] or state["last_turn"][1], _REPORT_CHARS)}
+               if state["state"] == "needs_attention" else {}),
             "folder": session.cwd,
             "last_active": thread_finder.when(int(session.updated_ms or 0)),
             **({"job": " ".join(job.split())[:_JOB_CHARS]} if job else {}),
@@ -1414,7 +1440,7 @@ class ChatThreads:
                 question=state["question"],
                 plan=state["plan"],
                 approvals=state["approvals"],
-                finished_turn=turn_id if state["state"] != "busy" else "",
+                finished_turn=turn_id if state["state"] not in {"busy", "starting"} else "",
             )
             fresh = [key for key in keys if key not in tracked.reported]
             if not fresh:
@@ -1423,7 +1449,7 @@ class ChatThreads:
             if state["state"] == "needs_input":
                 kind, report = "needs_input", state["waits_for"]
                 evidence = "the thread's open question, plan or approval; not a completed task"
-            elif state["state"] == "busy":
+            elif state["state"] in {"busy", "starting"}:
                 return
             elif finished is None or int(finished.get("ts_ms") or 0) < tracked.started_ms:
                 return  # the end on record belongs to an earlier turn
@@ -1504,15 +1530,14 @@ class ChatThreads:
                 name=tracked.name, request=tracked.request, status=kind,
                 report=report, language=tracked.language, evidence=evidence,
             )
-            if tracked.reply_session_id:
-                from dodaios.core.events import DelegationResultReady
+            from dodaios.core.call_reports import coding_result
 
-                event = DelegationResultReady(
-                    trace_id=event.trace_id, source_layer="agentic_ide.chat_threads",
-                    session_id=tracked.reply_session_id, request_id=tracked.request_id,
-                    agent_name=tracked.name, status=kind, text=event.text,
-                    report=event.report or "", thread_id=session_id,
-                )
+            event = coding_result(
+                event, chat_id=tracked.reply_session_id, call_id=tracked.voice_call_id,
+                after_call_chat=tracked.after_call_chat, request_id=tracked.request_id,
+                source="agentic_ide.chat_threads", agent_name=tracked.name, status=kind,
+                thread_id=session_id,
+            )
             if kind != "needs_input" and self._tracked.get(session_id) is tracked:
                 del self._tracked[session_id]
             if self.publish is None:
@@ -1539,11 +1564,11 @@ def _rehydrate(job: Any) -> Any:
     if not target.startswith(THREAD_PREFIX):
         return None
     session_id = target[len(THREAD_PREFIX):]
-    started_ms = int(getattr(job, "created_ms", 0) or 0)
     # The order's done-when points, kept with the job, are checked as before.
     from dodaios.briefs.gate import Ticket
 
     meta = getattr(job, "meta", None) or {}
+    started_ms = int(meta.get("started_ms") or getattr(job, "created_ms", 0) or 0)
     ticket = Ticket.from_meta(meta.get("brief"))
     evidence_from = int(meta.get("evidence_from_ms") or 0)
     threads = ChatThreads()
@@ -1554,7 +1579,9 @@ def _rehydrate(job: Any) -> Any:
 
         if threads.service() is None:
             return None  # the chat is not up yet: no evidence either way
-        found = threads._evidence(session_id, started_ms, ticket, job.id, evidence_from)
+        found = threads._evidence(
+            session_id, started_ms, ticket, job.id, evidence_from, str(meta.get("turn_id") or "")
+        )
         if found is None:
             service = threads.service()
             running = bool(service is not None and service.is_running(session_id))
@@ -1589,7 +1616,6 @@ __all__ = [
     "ChatThreads",
     "chat_provider",
     "is_thread",
-    "provider_for_model",
     "session_of",
     "spawn_mode",
     "thread_ref",

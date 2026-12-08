@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Check, Copy, CopyPlus, Folder, FolderGit2, GitBranch, FolderOpen, FolderPlus, Globe, Loader2, Mic, MoreHorizontal, OctagonPause, Pencil, Pin, PinOff, Plus, Server, SquareCode, Trash2, X, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, Check, Copy, CopyPlus, Folder, FolderGit2, GitBranch, FolderOpen, FolderPlus, Globe, Loader2, MoreHorizontal, OctagonPause, Pencil, Pin, PinOff, Plus, Server, SquareCode, Trash2, X, type LucideIcon } from "lucide-react";
 import { ChatLibraryError, deleteProject, openProject, patchProject, reorderProjects, revealProject, openProjectIn, type ProjectLaunchers } from "@/lib/chatLibraryApi";
 import { robustCopy } from "@/lib/clipboard";
 import { useComputerChoices } from "@/hooks/useComputers";
@@ -8,6 +8,7 @@ import { addTerminal, fetchWorkspacePanes, interruptTerminal, placeWorkspace, re
 import { useEventStore } from "@/store/events";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { fill, translate, useT } from "@/i18n";
+import { showCodingGrid } from "./threads/openCodingThread";
 import { PROJECT_DRAG_MIME, projectNeighbour, projectOrderAfterMove, reorderErrorMessage } from "./projectOrder";
 import { EDITOR_LOGOS, FILE_MANAGER_LABEL, MONO_EDITOR_LOGOS, NEEDS_RESTART, allCachedLaunchers, cachedLaunchers, loadLaunchers, revealErrorMessage } from "./projectLaunchers";
 
@@ -70,17 +71,20 @@ function saveExpansion(value: Record<string, boolean>): void {
   catch { /* Browsers without storage keep the current in-memory choice. */ }
 }
 
-/** Compact, accessible navigation over real projects and their workspace IDs. */
-export function IdeProjectTree() {
+/**
+ * The terminal workspaces of every project, inside the sidebar's Terminals
+ * group. `onStage` says the grid is what the main area shows: only then is a
+ * workspace row "the one on screen". Whatever a row opens shows in the grid.
+ */
+export function IdeProjectTree({ onStage = true }: { onStage?: boolean } = {}) {
   const t = useT();
   const projects = useIdeProjectsStore((state) => state.projects);
   const activeWorkspaceId = useIdeProjectsStore((state) => state.activeWorkspaceId);
   const pendingWorkspaceId = useIdeProjectsStore((state) => state.pendingWorkspaceId);
-  const connectProject = useIdeProjectsStore((state) => state.connectProject);
-  const newWorkspace = useIdeProjectsStore((state) => state.newWorkspace);
-  const activateWorkspace = useIdeProjectsStore((state) => state.activateWorkspace);
-  const openGitPanel = useIdeProjectsStore((state) => state.openGitPanel);
-  const toggleVoice = useIdeProjectsStore((state) => state.toggleVoice);
+  const ide = useIdeProjectsStore.getState;
+  const newWorkspace = (projectId: string, options?: { worktree?: boolean }) => { showCodingGrid(); ide().newWorkspace(projectId, options); };
+  const activateWorkspace = (workspaceId: string) => { showCodingGrid(); ide().activateWorkspace(workspaceId); };
+  const openGitPanel = (workspaceId: string) => { showCodingGrid(); ide().openGitPanel(workspaceId); };
   const requestRefresh = useIdeProjectsStore((state) => state.requestRefresh);
   const pushToast = useEventStore((state) => state.pushToast);
   const [expansion, setExpansion] = useState(readExpansion);
@@ -287,7 +291,7 @@ export function IdeProjectTree() {
   const addAgent = async (workspace: ProjectWorkspace) => {
     try {
       await addTerminal({ workspace_id: workspace.id });
-      if (workspace.id !== activeWorkspaceId) activateWorkspace(workspace.id);
+      activateWorkspace(workspace.id);
       requestRefresh();
     } catch (error) { pushToast("error", (error as Error).message); }
   };
@@ -408,7 +412,7 @@ export function IdeProjectTree() {
 
   const projectRow = (project: IdeProject) => {
     const open = expansion[project.id] ?? (project.id === activeProject?.id || (!activeWorkspaceId && visible[0]?.id === project.id));
-    const active = project.id === activeProject?.id;
+    const active = onStage && project.id === activeProject?.id;
     const working = mutatingId === project.id;
     const projectDraggable = renamingId !== project.id && !working && !reordering;
     const isProjectDragged = draggedProjectId === project.id;
@@ -416,7 +420,7 @@ export function IdeProjectTree() {
     const isProjectDropAfter = projectDropTarget?.id === project.id && !projectDropTarget.before;
     const solo = soloWorkspace(project);
     const count = project.workspaces.reduce((total, workspace) => total + workspace.terminals, 0);
-    const soloSelected = solo !== null && solo.id === activeWorkspaceId;
+    const soloSelected = onStage && solo !== null && solo.id === activeWorkspaceId;
     const soloPending = solo !== null && solo.id === pendingWorkspaceId;
     const soloBlocked = solo !== null && solo.status === "closed" && !solo.restorable;
     const projectMenuOpen = contextMenu?.projectId === project.id
@@ -458,7 +462,7 @@ export function IdeProjectTree() {
           clearProjectDragState();
           void moveProject(sourceId, project.id, before);
         }}
-        className={`group relative flex min-h-8 items-center rounded-md transition-colors hover:bg-muted ${active ? "text-foreground" : ""} ${soloSelected || soloPending ? "bg-muted" : ""} ${isProjectDragged ? "opacity-40" : ""} ${isProjectDropBefore ? "before:absolute before:-top-0.5 before:left-2 before:right-2 before:h-0.5 before:rounded-full before:bg-primary" : ""} ${isProjectDropAfter ? "after:absolute after:-bottom-0.5 after:left-2 after:right-2 after:h-0.5 after:rounded-full after:bg-primary" : ""} ${projectDraggable ? "cursor-grab active:cursor-grabbing" : ""} ${PANE_DROP_ACTIVE}`}>
+        className={`group relative flex min-h-[30px] items-center rounded-lg transition-colors hover:bg-muted ${active ? "text-foreground" : ""} ${soloSelected || soloPending ? "bg-muted" : ""} ${isProjectDragged ? "opacity-40" : ""} ${isProjectDropBefore ? "before:absolute before:-top-0.5 before:left-2 before:right-2 before:h-0.5 before:rounded-full before:bg-primary" : ""} ${isProjectDropAfter ? "after:absolute after:-bottom-0.5 after:left-2 after:right-2 after:h-0.5 after:rounded-full after:bg-primary" : ""} ${projectDraggable ? "cursor-grab active:cursor-grabbing" : ""} ${PANE_DROP_ACTIVE}`}>
         {renamingId === project.id ? <form className="flex min-w-0 flex-1 items-center gap-1 px-2" onSubmit={(event) => { event.preventDefault(); const name = draftName.trim(); if (name && name !== project.name) void mutate(project, { name }); else setRenamingId(null); }}>
           <input autoFocus aria-label={fill(t("ide_projects.rename_named"), { target: project.name })} value={draftName} maxLength={80} disabled={working}
             onChange={(event) => setDraftName(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setRenamingId(null); } }}
@@ -481,7 +485,7 @@ export function IdeProjectTree() {
               void moveProject(project.id, neighbour.id, event.key === "ArrowUp");
             }}
             title={soloBlocked ? t("ide_projects.not_restorable") : fill(t("ide_projects.drag_hint"), { target: project.name })}
-            className={`flex min-h-8 min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 text-left text-[15px] [@media(hover:none)]:pr-14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45 ${solo && solo.status !== "open" && !soloSelected && !soloPending ? "text-muted-foreground" : "text-foreground"}`}>
+            className={`flex min-h-[30px] min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-base [@media(hover:none)]:pr-14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45 ${solo && solo.status !== "open" && !soloSelected && !soloPending ? "text-muted-foreground" : "text-foreground"}`}>
             {/* The folder itself shows the fold: open while its rows show, closed when folded. */}
             {soloPending
               ? <Loader2 aria-hidden className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
@@ -512,7 +516,7 @@ export function IdeProjectTree() {
       {open && !solo && <div className="mb-1 flex flex-col gap-px">
         {project.workspaces.map((workspace: ProjectWorkspace) => {
           const pending = workspace.id === pendingWorkspaceId;
-          const selected = workspace.id === activeWorkspaceId;
+          const selected = onStage && workspace.id === activeWorkspaceId;
           const draggable = workspace.status === "open" && !pending && !reordering;
           const isDragged = draggedId === workspace.id;
           const isDropBefore = dropTarget?.id === workspace.id && dropTarget.before;
@@ -553,7 +557,7 @@ export function IdeProjectTree() {
               clearDragState();
               void moveWorkspace(sourceId, workspace.id, before);
             }}
-            className={`group/space relative flex min-h-8 items-center rounded-md transition-colors hover:bg-muted ${selected ? "bg-muted text-foreground" : ""} ${pending ? "bg-muted/80 text-foreground" : ""} ${isDragged ? "opacity-40" : ""} ${isDropBefore ? "before:absolute before:-top-0.5 before:left-2 before:right-2 before:h-0.5 before:rounded-full before:bg-primary" : ""} ${isDropAfter ? "after:absolute after:-bottom-0.5 after:left-2 after:right-2 after:h-0.5 after:rounded-full after:bg-primary" : ""} ${PANE_DROP_ACTIVE}`}>
+            className={`group/space relative flex min-h-[30px] items-center rounded-lg transition-colors hover:bg-muted ${selected ? "bg-muted text-foreground" : ""} ${pending ? "bg-muted/80 text-foreground" : ""} ${isDragged ? "opacity-40" : ""} ${isDropBefore ? "before:absolute before:-top-0.5 before:left-2 before:right-2 before:h-0.5 before:rounded-full before:bg-primary" : ""} ${isDropAfter ? "after:absolute after:-bottom-0.5 after:left-2 after:right-2 after:h-0.5 after:rounded-full after:bg-primary" : ""} ${PANE_DROP_ACTIVE}`}>
             {renamingWorkspaceId === workspace.id ? (
               <form
                 className="flex min-w-0 flex-1 items-center gap-1 px-2 py-1"
@@ -611,7 +615,7 @@ export function IdeProjectTree() {
               if (!neighbour) return;
               void moveWorkspace(workspace.id, neighbour.id, event.key === "ArrowUp");
             }}
-            className={`flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md py-1 pl-[34px] pr-2 text-left text-[15px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45 ${selected || pending ? "text-foreground" : workspace.status === "open" ? "text-foreground/80" : "text-muted-foreground"} ${draggable ? "cursor-grab active:cursor-grabbing" : ""}`}>
+            className={`flex min-h-[30px] min-w-0 flex-1 items-center gap-2 rounded-lg pl-8 pr-2 text-left text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45 ${selected || pending ? "text-foreground" : workspace.status === "open" ? "text-foreground/80" : "text-muted-foreground"} ${draggable ? "cursor-grab active:cursor-grabbing" : ""}`}>
             {/* Text aligns under the project name, the way Codex indents threads under a folder. */}
             <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
             {pending ? <Loader2 aria-hidden className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" />
@@ -757,23 +761,10 @@ export function IdeProjectTree() {
     : null;
   const confirmProjectTarget = confirmProject ? (visible.find((project) => project.id === confirmProject) ?? null) : null;
 
-  return <div data-testid="ide-project-tree" className="flex-1 px-2 pb-3 pt-2">
-    <div className="flex h-8 items-center justify-between pl-2 pr-1 text-[15px] font-semibold text-foreground">
-      <span>{t("ide_projects.workspaces")}</span>
-      <div className="flex items-center gap-0.5">
-        <button type="button" aria-label="Dodaios Live" title="Dodaios Live" onClick={toggleVoice}
-          className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Mic className="h-3.5 w-3.5" /></button>
-        <button type="button" aria-label={t("ide_projects.connect_title")} title={t("ide_projects.connect_folder_title")} onClick={connectProject}
-          className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Plus className="h-3.5 w-3.5" /></button>
-      </div>
-    </div>
-    {visible.some((project) => project.pinned) && <>
-      <div className="px-2 pb-1 pt-3 text-[13px] font-medium text-muted-foreground/80">{t("ide_projects.pinned")}</div>
-      {visible.filter((project) => project.pinned).map(projectRow)}
-      {visible.some((project) => !project.pinned) && <div className="px-2 pb-1 pt-4 text-[13px] font-medium text-muted-foreground/80">{t("ide_projects.other_projects")}</div>}
-    </>}
-    {visible.filter((project) => !project.pinned).map(projectRow)}
-    {visible.length === 0 && <p className="px-2 py-2 text-[13px] text-muted-foreground">{t("ide_projects.empty")}</p>}
+  const listed = visible.filter((project) => project.workspaces.length > 0); // the other folders stand under "Projects"
+  return <div data-testid="ide-project-tree" aria-label={t("ide_projects.workspaces")} role="group">
+    {[...listed.filter((project) => project.pinned), ...listed.filter((project) => !project.pinned)].map(projectRow)}
+    {listed.length === 0 && <p data-testid="ide-project-tree-empty" className="px-2 py-1.5 text-sm text-muted-foreground">{t("sidebar.terminals_empty")}</p>}
     {contextMenu && menuProject && (
       <TreeContextMenu
         x={contextMenu.x}

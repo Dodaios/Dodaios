@@ -37,7 +37,15 @@ import { invalidateAgentChatSessions } from "@/lib/agentChatApi";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { PANE_ACTIVITY_EVENT } from "@/store/workspacePanes";
 import { WSAudioLevel, WSEventEnvelope, WSWelcome } from "@/schema/ws";
-import { useI18nStore, hydrateUiLanguage, hydrateReplyLanguage, isUiLanguage, translate, fill } from "@/i18n";
+import {
+  useI18nStore,
+  hydrateUiLanguage,
+  hydrateReplyLanguage,
+  hydrateSttLanguage,
+  normalizeUiLanguage,
+  translate,
+  fill,
+} from "@/i18n";
 import { backendMessage } from "@/lib/backendMessage";
 import { hydrateUiTheme } from "@/hooks/useTheme";
 import { announceDictationSettings } from "@/hooks/usePromptMode";
@@ -417,6 +425,12 @@ export function useWebSocket(): void {
           void queryClient.invalidateQueries({ queryKey: ["self-improvement"] });
         }
 
+        // A proposal, a run or a project of the build loop moved: Folio reads
+        // its page again. Never a toast: the loop does not interrupt.
+        if (env.event_name === "FolioChanged") {
+          void queryClient.invalidateQueries({ queryKey: ["folio"] });
+        }
+
         // A node was created or revised: the open page or editor follows now,
         // and an agent's work plays back live (docs/node-live-build.md).
         // Its code (and the live store) is fetched on the first one, so the
@@ -679,8 +693,9 @@ export function useWebSocket(): void {
         // so receiving the broadcast does not echo a PUT back.
         if (env.event_name === "UiLanguageChanged") {
           const p = env.payload as { language?: string };
-          if (isUiLanguage(p.language)) {
-            useI18nStore.getState().setUi(p.language, { push: false });
+          const norm = normalizeUiLanguage(p.language);
+          if (norm) {
+            useI18nStore.getState().setUi(norm, { push: false });
           }
         }
 
@@ -710,6 +725,7 @@ export function useWebSocket(): void {
           const keys = Array.isArray(p.changed_keys) ? (p.changed_keys as string[]) : [];
           if (keys.includes("ui.language")) void hydrateUiLanguage();
           if (keys.includes("brain.reply_language")) void hydrateReplyLanguage();
+          if (keys.includes("stt.language")) void hydrateSttLanguage();
           if (keys.includes("ui.theme")) void hydrateUiTheme();
           // Relayed for cards that own a config value nothing else tracks (the
           // per-provider realtime model/voice pins). Each listener filters the
@@ -848,6 +864,28 @@ interface DictationTranscriptPayload {
   text?: string;
   is_final?: boolean;
   target?: string;
+  /** Set when the backend waits to hear what this window did with the text. */
+  delivery_id?: string;
+}
+
+/** What this window did with a dictation routed into the app. */
+type DictationDeliveryAnswer = "field" | "terminal" | "composer" | "inactive" | "none";
+
+/**
+ * Tell the backend what became of a routed transcript.
+ *
+ * The backend acts on the answers: when no window of the app has the keyboard
+ * (`inactive` from all of them), it pastes the text into whatever does. So a
+ * window answers every transcript that carries an id, and answers truthfully:
+ * `inactive` from the window that did insert would paste the text twice.
+ */
+function answerDictationDelivery(
+  payload: DictationTranscriptPayload,
+  result: DictationDeliveryAnswer,
+): void {
+  const id = typeof payload.delivery_id === "string" ? payload.delivery_id : "";
+  if (!id) return;
+  getWSClient()?.send({ type: "command", action: "dictation_delivery", payload: { id, result } });
 }
 
 /**
@@ -896,12 +934,23 @@ function routeDictationTranscript(payload: DictationTranscriptPayload): void {
     if (text.trim()) store.finishDictation(text, "text");
     return;
   }
-  if (!documentOwnsDictation() || !isForThisWindow(payload, false)) return;
-  if (deliverDictationText(text) !== "none") return;
+  if (!isForThisWindow(payload, false)) return;
+  if (!documentOwnsDictation()) {
+    answerDictationDelivery(payload, "inactive");
+    return;
+  }
+  const delivered = deliverDictationText(text);
+  if (delivered !== "none") {
+    answerDictationDelivery(payload, delivered);
+    return;
+  }
   store.finishDictation(text, "text");
   if (!document.querySelector("[data-jarvis-chat-input]")) {
     store.pushToast("info", translate("use_web_socket.dictation_nowhere"));
+    answerDictationDelivery(payload, "none");
+    return;
   }
+  answerDictationDelivery(payload, "composer");
 }
 
 function isVoiceState(v: unknown): v is VoiceState {

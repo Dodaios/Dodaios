@@ -87,7 +87,9 @@ def local_server(*, port: int, spawn: Callable[..., bool] | None = None) -> str:
                     "The integrated desktop is still running. Close it before starting "
                     "the independent server. No existing work has been stopped."
                 )
-            start = spawn or bg.spawn_service
+            from dodaios.ui.background_launch import spawn_service
+
+            start = spawn or spawn_service
             if not start(after_pid=None, persistent=True, port=port):
                 raise RuntimeError("The independent agent server could not be started.")
         url = server_endpoint(f"http://127.0.0.1:{port}")
@@ -106,11 +108,17 @@ def run(url: str | None, *, port: int = 47821) -> int:
     from dodaios.core.instance import current_instance
     from dodaios.core.paths import user_data_dir
     from dodaios.platform.webview_new_window_guard import install_new_window_guard
+    from dodaios.ui.macos_media_capture import install_macos_media_capture
 
     # The window shows another computer's page: a new-window request from it
     # reaches this computer's shell only as an http(s) address.
     install_new_window_guard(webview)
     origin = server_endpoint(url or f"http://127.0.0.1:{port}")
+    if url is None:
+        # macOS, a server on this computer: its page gets the microphone answer
+        # macOS holds; without this WebKit asks again after every relaunch and
+        # minutes after a call ended. Another computer's page keeps WebKit's question.
+        install_macos_media_capture(lambda: origin)
     # Origins and app instances have separate cookies, layouts and local data.
     digest = hashlib.sha256(origin.encode()).hexdigest()[:20]
     storage = user_data_dir() / "server-clients" / current_instance().name / digest

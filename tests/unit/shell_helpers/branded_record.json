@@ -1,0 +1,2580 @@
+{
+ "branded.copy_boots": {
+  "calls": [
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "---"
+   ],
+   [
+    "run",
+    [
+     "<tmp>/elsewhere/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {
+      "__PYVENV_LAUNCHER__": "<tmp>/venv/Scripts/pythonw.exe"
+     },
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "---"
+   ],
+   [
+    "run",
+    [
+     "<tmp>/elsewhere/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {
+      "__PYVENV_LAUNCHER__": "<tmp>/venv/Scripts/pythonw.exe"
+     },
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "---"
+   ],
+   [
+    "run",
+    [
+     "<tmp>/elsewhere/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {
+      "__PYVENV_LAUNCHER__": "<tmp>/venv/Scripts/pythonw.exe"
+     },
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ]
+  ],
+  "files": {
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "branded copy smoke check failed for <tmp>/elsewhere/DodaiosApp.exe: cannot start"
+   ]
+  ],
+  "result": {
+   "fails": false,
+   "raises": false,
+   "relocated": true,
+   "self_contained": true
+  }
+ },
+ "branded.ensure_exe.alias_is_skipped": {
+  "calls": [],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "<tmp>/base/pythonw.exe is a 0-byte alias (MS Store); skipping"
+   ],
+   [
+    "DEBUG",
+    "<tmp>/base/pythonw.exe is a 0-byte alias (MS Store); skipping"
+   ]
+  ],
+  "result": [
+   null
+  ]
+ },
+ "branded.ensure_exe.base_dir_not_writable": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Local/DodaiosApp/bin/DodaiosApp.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "AppData/Local/DodaiosApp/bin/python311.dll": "d1",
+   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
+   "AppData/Local/DodaiosApp/bin/vcruntime140.dll": "d2",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "branded home not writable (<tmp>/base): denied"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe"
+   ]
+  ],
+  "result": [
+   "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+   [
+    "AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+    "AppData/Local/DodaiosApp/bin/python311.dll",
+    "AppData/Local/DodaiosApp/bin/pyvenv.cfg",
+    "AppData/Local/DodaiosApp/bin/vcruntime140.dll",
+    "assets/dodaios.ico",
+    "base/python311.dll",
+    "base/pythonw.exe",
+    "base/vcruntime140.dll",
+    "venv/Scripts/python.exe"
+   ]
+  ]
+ },
+ "branded.ensure_exe.builds_in_the_venv": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "---"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ]
+  ],
+  "result": [
+   "<tmp>/venv/Scripts/DodaiosApp.exe",
+   "<tmp>/venv/Scripts/DodaiosApp.exe"
+  ]
+ },
+ "branded.ensure_exe.copy_does_not_boot": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/base/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/base/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {
+      "__PYVENV_LAUNCHER__": "<tmp>/venv/Scripts/pythonw.exe"
+     },
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {
+      "__PYVENV_LAUNCHER__": "<tmp>/venv/Scripts/pythonw.exe"
+     },
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Local/DodaiosApp/bin/python311.dll": "d1",
+   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
+   "AppData/Local/DodaiosApp/bin/vcruntime140.dll": "d2",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "branded copy does not boot, discarding: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "branded copy does not boot, discarding: <tmp>/base/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "branded copy does not boot, discarding: <tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe"
+   ]
+  ],
+  "result": [
+   null,
+   [
+    "base/pythonw.exe",
+    "venv/Scripts/python.exe",
+    "venv/Scripts/pythonw.exe"
+   ]
+  ]
+ },
+ "branded.ensure_exe.copy_fails_with_leftover": {
+  "calls": [],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "venv/Scripts/DodaiosApp.exe": "old",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "branded copy could not be built at <tmp>/venv/Scripts/DodaiosApp.exe: held open by a running copy"
+   ]
+  ],
+  "result": [
+   "<tmp>/venv/Scripts/DodaiosApp.exe",
+   {
+    "bytes": 3,
+    "sha256": "cba06b5736faf67e"
+   }
+  ]
+ },
+ "branded.ensure_exe.icon_cannot_be_embedded": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/base/DodaiosApp.exe",
+    false
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+    false
+   ]
+  ],
+  "files": {
+   "AppData/Local/DodaiosApp/bin/python311.dll": "d1",
+   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
+   "AppData/Local/DodaiosApp/bin/vcruntime140.dll": "d2",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "BeginUpdateResource failed for <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "BeginUpdateResource failed for <tmp>/base/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "BeginUpdateResource failed for <tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe"
+   ]
+  ],
+  "result": [
+   null,
+   10
+  ]
+ },
+ "branded.ensure_exe.no_icon": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 778,
+     "sha256": "30b0c337dd7675c8"
+    },
+    778
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 1112,
+     "sha256": "54e837ec890669a7"
+    },
+    1112
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    3,
+    1033,
+    {
+     "buffer": 1378,
+     "sha256": "bfb805a2965f6989"
+    },
+    1378
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    4,
+    1033,
+    {
+     "buffer": 1992,
+     "sha256": "4b7b25fca299e390"
+    },
+    1992
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    5,
+    1033,
+    {
+     "buffer": 2561,
+     "sha256": "77fc8d64c5741813"
+    },
+    2561
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    6,
+    1033,
+    {
+     "buffer": 3123,
+     "sha256": "8c26e84b77e623c2"
+    },
+    3123
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    7,
+    1033,
+    {
+     "buffer": 4375,
+     "sha256": "24303d076691bd15"
+    },
+    4375
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    8,
+    1033,
+    {
+     "buffer": 10174,
+     "sha256": "daac5fe6151fca66"
+    },
+    10174
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    9,
+    1033,
+    {
+     "buffer": 21787,
+     "sha256": "f3a2119bfc96c0d9"
+    },
+    21787
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 132,
+     "sha256": "41df2638f4a8ca0a"
+    },
+    132
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ]
+  ],
+  "files": {
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ]
+  ],
+  "result": "<tmp>/venv/Scripts/DodaiosApp.exe"
+ },
+ "branded.ensure_exe.other_systems": {
+  "calls": [],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [],
+  "result": {
+   "darwin": null,
+   "linux": null
+  }
+ },
+ "branded.ensure_exe.relocated_copy_heals_its_config": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "---"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ]
+  ],
+  "files": {
+   "AppData/Local/DodaiosApp/bin/DodaiosApp.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "AppData/Local/DodaiosApp/bin/python311.dll": "d1",
+   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
+   "AppData/Local/DodaiosApp/bin/vcruntime140.dll": "d2",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "branded home not writable (<tmp>/base): denied"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "branded home not writable (<tmp>/base): denied"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe"
+   ]
+  ],
+  "result": [
+   "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+   "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe",
+   "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
+   [
+    true,
+    true
+   ]
+  ]
+ },
+ "branded.ensure_exe.running_copy_is_not_clobbered": {
+  "calls": [],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "running",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [],
+  "result": [
+   "<tmp>/venv/Scripts/DodaiosApp.exe",
+   {
+    "bytes": 7,
+    "sha256": "c071cf5f5ed6f884"
+   }
+  ]
+ },
+ "branded.ensure_exe.stale_copy_is_rebuilt": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "---"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ]
+  ],
+  "result": "<tmp>/venv/Scripts/DodaiosApp.exe"
+ },
+ "branded.ensure_exe.venv_alias_base_builds_in_user_dir": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/base/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/base/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/DodaiosApp.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/base/DodaiosApp.exe"
+   ]
+  ],
+  "result": [
+   "<tmp>/base/DodaiosApp.exe"
+  ]
+ },
+ "branded.finders": {
+  "calls": [],
+  "files": {
+   "base/python.exe": "b",
+   "base/python311.dll": "d1",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "v",
+   "venv/pyvenv.cfg": "x"
+  },
+  "log": [],
+  "result": {
+   "alias_zero_size": null,
+   "base_with_python": "<tmp>/base/python.exe",
+   "base_without_pythonw": null,
+   "both": [
+    "<tmp>/base/pythonw.exe",
+    "<tmp>/venv/Scripts/pythonw.exe",
+    "<tmp>/AppData/Local/DodaiosApp/bin"
+   ],
+   "candidates": [
+    [
+     "<tmp>/venv/Scripts/pythonw.exe",
+     "<tmp>/venv/Scripts/DodaiosApp.exe"
+    ],
+    [
+     "<tmp>/base/pythonw.exe",
+     "<tmp>/base/DodaiosApp.exe"
+    ],
+    [
+     "<tmp>/base/pythonw.exe",
+     "<tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe"
+    ]
+   ],
+   "candidates_without_user_dir": [
+    [
+     "<tmp>/base/python.exe",
+     "<tmp>/base/DodaiosApp.exe"
+    ]
+   ],
+   "no_local_appdata": null,
+   "no_pyvenv": null,
+   "not_self_contained": false,
+   "nothing": [
+    null,
+    null
+   ],
+   "runtime_dlls": [
+    "<tmp>/base/python311.dll",
+    "<tmp>/base/vcruntime140.dll"
+   ],
+   "runtime_dlls_none": [],
+   "self_contained": true
+  }
+ },
+ "branded.heal_running_copy": {
+  "calls": [],
+  "files": {
+   "copy/DodaiosApp.exe": "x",
+   "copy/python311.dll": "x",
+   "stdlib/Lib/os.py": "x"
+  },
+  "log": [
+   [
+    "INFO",
+    "Branded launcher now finds its base interpreter: <tmp>/stdlib"
+   ]
+  ],
+  "result": {
+   "healed": [
+    true,
+    "home = <tmp>/stdlib\ninclude-system-site-packages = true\nversion = <python>\n"
+   ],
+   "inside_a_venv": false,
+   "linux": false,
+   "no_runtime_dlls": false,
+   "not_a_branded_copy": false,
+   "own_stdlib": false,
+   "stdlib_unknown": false
+  }
+ },
+ "branded.home_cfg": {
+  "calls": [],
+  "files": {
+   "relocated/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n"
+  },
+  "log": [],
+  "result": {
+   "stale_rewritten": true,
+   "text": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <version>\n",
+   "unchanged_not_rewritten": true,
+   "written": true
+  }
+ },
+ "branded.reexec": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/venv/Scripts/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "Popen",
+    [
+     "<tmp>/venv/Scripts/DodaiosApp.exe",
+     "-m",
+     "dodaios.ui.web.launcher",
+     "--a",
+     "b c"
+    ],
+    {
+     "close_fds": true,
+     "creationflags": 134217736,
+     "env": {
+      "__PYVENV_LAUNCHER__": "<tmp>/venv/Scripts/pythonw.exe"
+     },
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3
+    }
+   ],
+   [
+    "dll",
+    "windll.user32.AllowSetForegroundWindow",
+    4321
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/DodaiosApp.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/Scripts/python.exe": "pppppppppp",
+   "venv/Scripts/pythonw.exe": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+   "venv/pyvenv.cfg": "home = base\n"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Re-exec'd launcher through branded exe: <tmp>/venv/Scripts/DodaiosApp.exe"
+   ]
+  ],
+  "result": {
+   "base_is_branded": null,
+   "base_is_legacy_branded": null,
+   "calls_before_reexec": 0,
+   "debug_run": null,
+   "grant": [
+    [
+     "dll",
+     "windll.user32.AllowSetForegroundWindow",
+     4321
+    ]
+   ],
+   "linux": null,
+   "marker_set": null,
+   "no_calls_so_far": 0,
+   "popen": [
+    [
+     "Popen",
+     [
+      "<tmp>/venv/Scripts/DodaiosApp.exe",
+      "-m",
+      "dodaios.ui.web.launcher",
+      "--a",
+      "b c"
+     ],
+     {
+      "close_fds": true,
+      "creationflags": 134217736,
+      "env": {
+       "__PYVENV_LAUNCHER__": "<tmp>/venv/Scripts/pythonw.exe"
+      },
+      "stderr": -3,
+      "stdin": -3,
+      "stdout": -3
+     }
+    ]
+   ],
+   "reexec": 0,
+   "running_image_is_branded": null
+  }
+ },
+ "branded.reexec.edge_cases": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/base/DodaiosApp.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "run",
+    [
+     "<tmp>/base/DodaiosApp.exe",
+     "-c",
+     "import sys; sys.exit(0)"
+    ],
+    {
+     "creationflags": "NO_WINDOW_CREATIONFLAGS",
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3,
+     "timeout": 30
+    }
+   ],
+   [
+    "Popen",
+    [
+     "<tmp>/base/DodaiosApp.exe",
+     "-m",
+     "dodaios.ui.web.launcher"
+    ],
+    {
+     "close_fds": true,
+     "creationflags": 134217736,
+     "env": {},
+     "stderr": -3,
+     "stdin": -3,
+     "stdout": -3
+    }
+   ],
+   [
+    "dll",
+    "windll.user32.AllowSetForegroundWindow",
+    99
+   ]
+  ],
+  "files": {
+   "AppData/Local/DodaiosApp/bin/python311.dll": "d1",
+   "AppData/Local/DodaiosApp/bin/pyvenv.cfg": "home = <tmp>/base\ninclude-system-site-packages = true\nversion = <python>\n",
+   "AppData/Local/DodaiosApp/bin/vcruntime140.dll": "d2",
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0002\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000&\u0000\u0000\u0000  \u0000\u0000\u0001\u0000 \u0000\u0015\u0000\u0000\u0000:\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002\u0002",
+   "base/DodaiosApp.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/python311.dll": "d1",
+   "base/pythonw.exe": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "base/vcruntime140.dll": "d2",
+   "venv/Scripts/python.exe": "pppppppppp"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "branded copy smoke check failed for <tmp>/base/DodaiosApp.exe: cannot start"
+   ],
+   [
+    "DEBUG",
+    "branded copy does not boot, discarding: <tmp>/base/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "branded copy smoke check failed for <tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe: cannot start"
+   ],
+   [
+    "DEBUG",
+    "branded copy does not boot, discarding: <tmp>/AppData/Local/DodaiosApp/bin/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Branded launcher exe ready: <tmp>/base/DodaiosApp.exe"
+   ],
+   [
+    "DEBUG",
+    "Re-exec'd launcher through branded exe: <tmp>/base/DodaiosApp.exe"
+   ]
+  ],
+  "result": {
+   "no_branded_exe_possible": null,
+   "popen": [
+    [
+     "Popen",
+     [
+      "<tmp>/base/DodaiosApp.exe",
+      "-m",
+      "dodaios.ui.web.launcher"
+     ],
+     {
+      "close_fds": true,
+      "creationflags": 134217736,
+      "env": {},
+      "stderr": -3,
+      "stdin": -3,
+      "stdout": -3
+     }
+    ]
+   ],
+   "popen_fails": null,
+   "without_venv_pythonw": 0
+  }
+ },
+ "branded.replace_exe_icon": {
+  "calls": [
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/target.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    2,
+    1033,
+    {
+     "buffer": 21,
+     "sha256": "504e5ec0d61f0140"
+    },
+    21
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 34,
+     "sha256": "d2f77df5e781116a"
+    },
+    34
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "---"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/target.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "363654cbf278760f"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "---"
+   ],
+   [
+    "---"
+   ],
+   [
+    "---"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/target.exe",
+    false
+   ],
+   [
+    "---"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/target.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    14,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "363654cbf278760f"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    false
+   ],
+   [
+    "---"
+   ],
+   [
+    "WinDLL",
+    "kernel32",
+    {
+     "use_last_error": true
+    }
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "restype"
+   ],
+   [
+    "set",
+    "kernel32.BeginUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.UpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "set",
+    "kernel32.EndUpdateResourceW",
+    "argtypes"
+   ],
+   [
+    "dll",
+    "kernel32.BeginUpdateResourceW",
+    "<tmp>/target.exe",
+    false
+   ],
+   [
+    "dll",
+    "kernel32.UpdateResourceW",
+    1,
+    3,
+    1,
+    1033,
+    {
+     "buffer": 20,
+     "sha256": "9b8f65607d891ebc"
+    },
+    20
+   ],
+   [
+    "dll",
+    "kernel32.EndUpdateResourceW",
+    1,
+    true
+   ]
+  ],
+  "files": {
+   "assets/dodaios.ico": "\u0000\u0000\u0001\u0000\u0001\u0000\u0010\u0010\u0000\u0000\u0001\u0000 \u0000\u0014\u0000\u0000\u0000\u0016\u0000\u0000\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001",
+   "bad.ico": "no",
+   "target.exe": "exe"
+  },
+  "log": [
+   [
+    "DEBUG",
+    "could not parse .ico for exe branding: unpack requires a buffer of 6 bytes"
+   ],
+   [
+    "DEBUG",
+    "could not parse .ico for exe branding: <operating system error>"
+   ],
+   [
+    "DEBUG",
+    "BeginUpdateResource failed for <tmp>/target.exe"
+   ],
+   [
+    "DEBUG",
+    "UpdateResource RT_ICON 0 failed"
+   ],
+   [
+    "DEBUG",
+    "UpdateResource RT_GROUP_ICON failed"
+   ],
+   [
+    "DEBUG",
+    "exe icon resource update failed: boom"
+   ]
+  ],
+  "result": {
+   "cannot_begin": false,
+   "missing_icon": false,
+   "not_an_icon": false,
+   "one_image": true,
+   "two_images": true,
+   "update_raises": false,
+   "updates_refused": false
+  }
+ }
+}

@@ -183,3 +183,48 @@ def test_health_report_agrees_with_the_layer_gate(tmp_path):
     g = hr.collect(tmp_path, workers=1)["import_graph"]
     assert g["largest_scc_module_level"] == size
     assert g["largest_scc_module_level_incl_type_checking"] == 3
+
+
+def _git_repo(root, files: dict[str, bytes]):
+    for name, data in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+
+
+def test_collect_counts_a_function_in_a_bom_file(tmp_path):
+    body = "def big():\n" + "    pass\n" * 250
+    bom = b"\xef\xbb\xbf"
+    _git_repo(tmp_path, {"dodaios/__init__.py": b"", "dodaios/m.py": bom + body.encode()})
+    report = hr.collect(tmp_path, workers=1)
+    assert report["functions_over_200_lines"]["count"] == 1
+
+
+def test_collect_names_every_python_file_it_cannot_parse(tmp_path):
+    import pytest
+
+    _git_repo(
+        tmp_path,
+        {
+            "dodaios/__init__.py": b"",
+            "dodaios/ok.py": b"x = 1\n",
+            "dodaios/broken.py": b"def f(:\n",
+            "tests/zero.py": b"x = 1\x00\n",
+        },
+    )
+    with pytest.raises(hr.ScanError) as info:
+        hr.collect(tmp_path, workers=1)
+    named = [path for path, _ in info.value.problems]
+    assert named == ["dodaios/broken.py", "tests/zero.py"]
+
+
+def test_main_exits_nonzero_and_prints_the_file(tmp_path, capsys, monkeypatch):
+    _git_repo(tmp_path, {"dodaios/__init__.py": b"", "dodaios/broken.py": b"def f(:\n"})
+    monkeypatch.setattr(hr, "__file__", str(tmp_path / "scripts" / "health_report.py"))
+    real = hr.collect
+    monkeypatch.setattr(hr, "collect", lambda root: real(root, workers=1))
+    assert hr.main([]) == 1
+    err = capsys.readouterr().err
+    assert "dodaios/broken.py" in err and "not scanned" in err

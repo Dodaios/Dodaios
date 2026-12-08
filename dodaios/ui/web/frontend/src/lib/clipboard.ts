@@ -313,6 +313,12 @@ export interface SaveOrDownloadArgs {
   mime?: string;
   /** True in the desktop shell — route the save through the backend. */
   native: boolean;
+  /**
+   * Desktop only: a failed backend save throws instead of starting a browser
+   * download. The desktop window drops such a download without a word, so a
+   * caller that tells the person about a failure sets this.
+   */
+  strict?: boolean;
 }
 
 /**
@@ -322,7 +328,7 @@ export interface SaveOrDownloadArgs {
  *   writes them into ``~/Downloads`` (pywebview silently cancels browser
  *   downloads, so this is the only path that works there). Returns the saved
  *   absolute path. On any failure it falls back to the browser download — never
- *   worse than before.
+ *   worse than before — unless `strict` asks for the failure itself.
  * - Browser / VPS (`!native`): the normal blob ``<a download>`` — the real
  *   browser saves into the user's own Downloads. Returns null.
  */
@@ -344,7 +350,9 @@ export async function saveOrDownload(
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { saved_path?: string };
       return data.saved_path ?? filename;
-    } catch {
+    } catch (error) {
+      // The caller reports the failure itself: no download the window would drop.
+      if (args.strict) throw error;
       // Fall through to the browser download — never worse than today.
     }
   }

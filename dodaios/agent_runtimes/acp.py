@@ -38,6 +38,12 @@ from dataclasses import dataclass, field
 from typing import Any, Final, Protocol
 
 from dodaios.agent_chat.events import make_event, plan_steps, plan_update_events
+from dodaios.agent_chat.subagent_events import (
+    is_spawn_tool,
+    make_subagent_finished,
+    make_subagent_started,
+    parse_launch_receipt,
+)
 from dodaios.agent_chat.turn_errors import gateway_unavailable_reason
 from dodaios.core.mcp_names import CLI_TOOL_PREFIX, TOOLS_SERVER_NAMES, cli_tool_name
 
@@ -49,6 +55,8 @@ PROTOCOL_VERSION: Final[int] = 1
 _INITIALIZE_ID: Final[int] = 1
 _SESSION_ID: Final[int] = 2
 _PROMPT_ID: Final[int] = 3
+#: Requests between the session and the prompt (model, mode) count up from here.
+_FIRST_SETUP_ID: Final[int] = 100
 
 #: Error text the CLI runner's resume-lost detection recognises
 #: (``runner_cli._RESUME_LOST_MARKERS``) so a vanished conversation is
@@ -57,6 +65,8 @@ RESUME_LOST_ERROR: Final[str] = "ACP session not found"
 
 #: JSON-RPC "method not found".
 _METHOD_NOT_FOUND: Final[int] = -32601
+#: ACP "authentication required".
+_AUTH_REQUIRED: Final[int] = -32000
 
 #: ``stopReason`` values that end a turn before its answer was complete.
 _STOPPED_EARLY: Final[dict[str, str]] = {
@@ -204,6 +214,20 @@ class AcpTurn:
     #: an interruption). The first group of a match is the reason; such a
     #: reply ends the turn as an error instead of showing as the answer.
     failure_replies: tuple[re.Pattern[str], ...] = ()
+    #: The session mode this turn must run in. It is set, and confirmed by the
+    #: agent, before the prompt is sent; otherwise nothing is sent.
+    mode: str = ""
+    #: The model picked for this turn, checked against the session's own model
+    #: option where it has one. A family name ("opus") matches its members.
+    model: str = ""
+    #: Leave out HTTP tool servers the agent did not say it can use.
+    supported_mcp_only: bool = False
+    #: False: a silent agent is never stopped once its session is open.
+    idle_limit: bool = True
+    #: Shown instead of the agent's own "authentication required".
+    sign_in_hint: str = ""
+    #: Optional callback receiving ``available_commands_update`` command dicts.
+    on_commands: Callable[[list[dict[str, Any]]], None] | None = None
 
     # --- fields the CLI runner reads after the turn ---
     vendor_session: str | None = None
@@ -224,7 +248,11 @@ class AcpTurn:
     agent_name: str = ""
     agent_version: str = ""
     can_load: bool = False
+    can_http_mcp: bool = False
 
+    #: Requests to be confirmed before the prompt: ``(request, what failed)``.
+    _setup: list[tuple[dict[str, Any], str]] = field(default_factory=list, init=False)
+    _prompt_sent: bool = field(default=False, init=False)
     _acp_session: str = field(default="", init=False)
     _replaying: bool = field(default=False, init=False)
     _text_id: str = field(default="", init=False)
@@ -234,6 +262,7 @@ class AcpTurn:
     _tool_names: dict[str, str] = field(default_factory=dict, init=False)
     _tool_started: dict[str, float] = field(default_factory=dict, init=False)
     _finished_tools: set[str] = field(default_factory=set, init=False)
+    _spawn_tools: set[str] = field(default_factory=set, init=False)
     _failure_reply: str = field(default="", init=False)
     _cancel_sent: bool = field(default=False, init=False)
     #: Text was shown after the last tool call (``_flush_text``).
@@ -294,7 +323,10 @@ class AcpTurn:
         return any(call not in self._finished_tools for call in self._tool_started)
 
     def _session_params(self) -> dict[str, Any]:
-        return session_params(self.cwd, self.mcp_servers, self.session_meta)
+        servers = self.mcp_servers
+        if self.supported_mcp_only and not self.can_http_mcp:
+            servers = [server for server in servers if server.command]
+        return session_params(self.cwd, servers, self.session_meta)
 
     def _take_initialize(self, res: dict[str, Any]) -> None:
         info = res.get("agentInfo") if isinstance(res.get("agentInfo"), dict) else {}
@@ -304,6 +336,8 @@ class AcpTurn:
             res.get("agentCapabilities") if isinstance(res.get("agentCapabilities"), dict) else {}
         )
         self.can_load = bool(caps.get("loadSession"))
+        mcp = caps.get("mcpCapabilities")
+        self.can_http_mcp = isinstance(mcp, dict) and bool(mcp.get("http"))
 
     def _session_request(self) -> dict[str, Any] | None:
         """``session/load`` or ``session/new``; ``None`` when the turn failed instead."""
@@ -326,6 +360,78 @@ class AcpTurn:
         if self.prompt_meta:
             params["_meta"] = dict(self.prompt_meta)
         return _request(_PROMPT_ID, "session/prompt", params)
+
+    def _signed_out(self, error: dict[str, Any] | None) -> bool:
+        return bool(self.sign_in_hint) and (error or {}).get("code") == _AUTH_REQUIRED
+
+    async def _next_step(self, io: AcpIO) -> None:
+        """The next request to be confirmed, or the prompt once all are."""
+        self._prompt_sent = not self._setup
+        await io.write(self._setup[0][0] if self._setup else self._prompt_request())
+
+    def _plan_setup(self, session: dict[str, Any]) -> str:
+        """Queue what must be set before the prompt; returns why the turn cannot run.
+
+        The model comes first: changing it may reset the mode.
+        """
+        problem = self._plan_model(session) if self.model else ""
+        if problem or not self.mode:
+            return problem
+        reported = session.get("modes")
+        modes: dict[str, Any] = reported if isinstance(reported, dict) else {}
+        offered = {
+            str(mode.get("id") or "")
+            for mode in modes.get("availableModes") or []
+            if isinstance(mode, dict)
+        }
+        failed = f"The agent could not switch to the permission mode '{self.mode}'."
+        if self.mode not in offered:
+            return f"{failed} Your message was not sent."
+        if self._setup or modes.get("currentModeId") != self.mode:
+            self._add_setup("session/set_mode", {"modeId": self.mode}, failed)
+        return ""
+
+    def _plan_model(self, session: dict[str, Any]) -> str:
+        """Queue a model switch when the session runs on another one."""
+        options = session.get("configOptions")
+        option = next(
+            (
+                item
+                for item in (options if isinstance(options, list) else [])
+                if isinstance(item, dict) and item.get("category") == "model"
+            ),
+            None,
+        )
+        if option is None:
+            return ""
+        names = _option_names(option.get("options"))
+        current = str(option.get("currentValue") or "")
+        wanted = self.model.lower()
+        exact = next((value for value in names if value.lower() == wanted), None)
+        if exact is not None:
+            if exact != current:
+                self._add_setup(
+                    "session/set_config_option",
+                    {"configId": str(option.get("id") or ""), "value": exact},
+                    f"The agent could not switch to the model '{self.model}'.",
+                )
+            return ""
+        if current not in names or wanted in f"{current} {names[current]}".lower():
+            # Nothing to compare with, or already a member of the picked family.
+            return ""
+        if self.resume:
+            # A family name is resolved only when a conversation starts: the
+            # runner opens a new one with the transcript in front.
+            return f"{RESUME_LOST_ERROR}: it runs on another model"
+        return (
+            f"The model '{self.model}' is not offered by this account. "
+            "Pick another one. Your message was not sent."
+        )
+
+    def _add_setup(self, method: str, params: dict[str, Any], problem: str) -> None:
+        rid = _FIRST_SETUP_ID + len(self._setup)
+        request = _request(rid, method, {"sessionId": self._acp_session, **params})
+        self._setup.append((request, problem))
 
     # ---------------------------------------------------------------- dispatch
 
@@ -357,62 +463,89 @@ class AcpTurn:
                 await io.write(request)
             return
         if rid == _SESSION_ID:
-            self._replaying = False
-            # Hermes answers an unknown id with an empty result ({}), the
-            # spec with null or an error; a real load always describes the
-            # session (models, modes, _meta).
-            if error is not None or (self.resume and not result):
-                if self.resume:
-                    detail = _error_text(error) if error else "unknown id"
-                    self._fail(f"{RESUME_LOST_ERROR}: {detail}")
-                else:
-                    self._fail(f"ACP session/new failed: {_error_text(error or {})}")
-                return
-            res = result if isinstance(result, dict) else {}
-            self._acp_session = str(res.get("sessionId") or self.resume or "")
-            if not self._acp_session:
-                self._fail("ACP session/new returned no session id")
-                return
-            self.vendor_session = self.report_session or self._acp_session
-            await io.write(self._prompt_request())
+            await self._on_session(error, result, io)
+        elif self._setup and rid == self._setup[0][0]["id"]:
+            await self._on_setup(error, io)
+        elif rid == _PROMPT_ID and not self.saw_result:
+            # With a result already there, this only answers a cancel.
+            await self._on_prompt_answer(error, result, io)
+
+    async def _on_session(self, error: dict[str, Any] | None, result: Any, io: AcpIO) -> None:
+        """The session is open, or could not be opened."""
+        self._replaying = False
+        # Hermes answers an unknown id with an empty result ({}), the
+        # spec with null or an error; a real load always describes the
+        # session (models, modes, _meta).
+        if error is not None or (self.resume and not result):
+            if self._signed_out(error):
+                self._fail(self.sign_in_hint)
+            elif self.resume:
+                detail = _error_text(error) if error else "unknown id"
+                self._fail(f"{RESUME_LOST_ERROR}: {detail}")
+            else:
+                self._fail(f"ACP session/new failed: {_error_text(error or {})}")
             return
-        if rid == _PROMPT_ID:
-            await self._flush_thought(io)
-            await self._flush_text(io)
-            self.saw_result = True
-            if error is not None:
-                self._fail(_error_text(error))
-                return
-            res = result if isinstance(result, dict) else {}
-            self.prompt_answered = True
-            self.stop_reason = str(res.get("stopReason") or "")
-            self._take_usage(res.get("usage"))
-            if self._failure_reply:
-                self._fail(self._failure_reply.strip())
-                return
-            await self._show_lost_final(io)
-            early = _STOPPED_EARLY.get(self.stop_reason, "")
-            if self.stop_reason == "cancelled" and not self._cancel_sent:
-                early = _ENDED_BY_RUNTIME
-            if self.stop_reason == "refusal" and not self.emitted_text:
-                self._fail("The model refused this request.")
-            elif early and not self.emitted_text:
-                self._fail(early)
-            elif early:
-                self._fail(f"{early} ({self.stop_reason})")
-                # Retain the partial answer while reporting that the turn is incomplete.
-                await io.emit(
-                    make_event(
-                        "notice",
-                        {
-                            "kind": "stop_reason",
-                            "turn_id": self.turn_id,
-                            "stop_reason": self.stop_reason,
-                            "text": early,
-                        },
-                    )
+        res = result if isinstance(result, dict) else {}
+        self._acp_session = str(res.get("sessionId") or self.resume or "")
+        if not self._acp_session:
+            self._fail("ACP session/new returned no session id")
+            return
+        self.vendor_session = self.report_session or self._acp_session
+        problem = self._plan_setup(res)
+        if problem:
+            self._fail(problem)
+            return
+        await self._next_step(io)
+
+    async def _on_setup(self, error: dict[str, Any] | None, io: AcpIO) -> None:
+        """The agent answered a request that must be confirmed before the prompt."""
+        _, problem = self._setup.pop(0)
+        if error is not None:
+            self._setup.clear()
+            self._fail(f"{problem} Your message was not sent. ({_error_text(error)})")
+            return
+        await self._next_step(io)
+
+    async def _on_prompt_answer(
+        self, error: dict[str, Any] | None, result: Any, io: AcpIO
+    ) -> None:
+        """The prompt is over."""
+        await self._flush_thought(io)
+        await self._flush_text(io)
+        self.saw_result = True
+        if error is not None:
+            hint = self.sign_in_hint if self._signed_out(error) else ""
+            self._fail(hint or _error_text(error))
+            return
+        res = result if isinstance(result, dict) else {}
+        self.prompt_answered = True
+        self.stop_reason = str(res.get("stopReason") or "")
+        self._take_usage(res.get("usage"))
+        if self._failure_reply:
+            self._fail(self._failure_reply.strip())
+            return
+        await self._show_lost_final(io)
+        early = _STOPPED_EARLY.get(self.stop_reason, "")
+        if self.stop_reason == "cancelled" and not self._cancel_sent:
+            early = _ENDED_BY_RUNTIME
+        if self.stop_reason == "refusal" and not self.emitted_text:
+            self._fail("The model refused this request.")
+        elif early and not self.emitted_text:
+            self._fail(early)
+        elif early:
+            self._fail(f"{early} ({self.stop_reason})")
+            # Retain the partial answer while reporting that the turn is incomplete.
+            await io.emit(
+                make_event(
+                    "notice",
+                    {
+                        "kind": "stop_reason",
+                        "turn_id": self.turn_id,
+                        "stop_reason": self.stop_reason,
+                        "text": early,
+                    },
                 )
-            return
+            )
 
     async def cancel(self, io: AcpIO) -> None:
         """Abort the upstream session before its stdio bridge is terminated."""
@@ -526,7 +659,8 @@ class AcpTurn:
     # ----------------------------------------------------------------- updates
 
     async def _on_update(self, params: dict[str, Any], io: AcpIO) -> None:
-        update = params.get("update") if isinstance(params.get("update"), dict) else {}
+        sent = params.get("update")
+        update: dict[str, Any] = sent if isinstance(sent, dict) else {}
         kind = str(update.get("sessionUpdate") or "")
         if kind == "agent_message_chunk":
             await self._flush_thought(io)
@@ -580,6 +714,9 @@ class AcpTurn:
                 await self._tool_start(update, io)
             await self._tool_finish_if_done(update, io)
             return
+        if kind == "current_mode_update":
+            await self._on_mode(update, io)
+            return
         if kind == "usage_update":
             self._take_usage(update)
             if self.usage:
@@ -588,24 +725,68 @@ class AcpTurn:
                 )
             return
         if kind == "plan":
-            # The agent's to-do list, whole on every update: told as a list
-            # call when it changed, so the thread shows it as a checklist.
-            steps = plan_steps(update.get("entries"))
-            if not steps or steps == self._plan:
-                return
-            self._plan = steps
-            self._plan_calls += 1
-            await self._flush_thought(io)
-            await self._flush_text(io)
-            for event in plan_update_events(
-                self.turn_id,
-                f"plan-{self.turn_id}-{self.run + '-' if self.run else ''}{self._plan_calls}",
-                steps,
-            ):
-                await io.emit(event)
+            await self._on_todo_list(update, io)
             return
-        # available_commands_update, current_mode_update, session_info_update,
-        # user_message_chunk: nothing the timeline shows.
+        if kind == "available_commands_update":
+            self._on_available_commands(update)
+            return
+        # session_info_update, user_message_chunk: nothing the timeline shows.
+
+    def _on_available_commands(self, update: dict[str, Any]) -> None:
+        if self.on_commands is None:
+            return
+        raw = update.get("availableCommands")
+        if not isinstance(raw, list):
+            return
+        commands: list[dict[str, Any]] = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name") or "").strip().lstrip("/")
+            if not name:
+                continue
+            inp = entry.get("input")
+            hint = str(inp.get("hint") or "").strip() if isinstance(inp, dict) else ""
+            commands.append(
+                {
+                    "name": name,
+                    "description": str(entry.get("description") or "").strip(),
+                    "argumentHint": hint,
+                }
+            )
+        if commands:
+            try:
+                self.on_commands(commands)
+            except Exception:  # broad-except: caller callback must never abort an ACP turn
+                log.debug("acp: on_commands callback failed", exc_info=True)
+
+    async def _on_mode(self, update: dict[str, Any], io: AcpIO) -> None:
+        now_in = str(update.get("currentModeId") or "")
+        if self.auto_deny and self.mode and self._prompt_sent and now_in != self.mode:
+            # Plan promises that nothing changes; an agent that leaves the
+            # mode by itself is stopped before it goes on.
+            await self.cancel(io)
+            self._fail(
+                f"The agent left the permission mode '{self.mode}' on its own, "
+                "so Dodaios stopped it."
+            )
+
+    async def _on_todo_list(self, update: dict[str, Any], io: AcpIO) -> None:
+        # The agent's to-do list, whole on every update: told as a list
+        # call when it changed, so the thread shows it as a checklist.
+        steps = plan_steps(update.get("entries"))
+        if not steps or steps == self._plan:
+            return
+        self._plan = steps
+        self._plan_calls += 1
+        await self._flush_thought(io)
+        await self._flush_text(io)
+        for event in plan_update_events(
+            self.turn_id,
+            f"plan-{self.turn_id}-{self.run + '-' if self.run else ''}{self._plan_calls}",
+            steps,
+        ):
+            await io.emit(event)
 
     async def _tool_start(self, update: dict[str, Any], io: AcpIO) -> None:
         call_id = str(update.get("toolCallId") or uuid.uuid4().hex)
@@ -632,6 +813,17 @@ class AcpTurn:
                 },
             )
         )
+        if is_spawn_tool(name):
+            self._spawn_tools.add(call_id)
+            title = str(update.get("title") or "").strip()
+            await io.emit(
+                make_subagent_started(
+                    self.turn_id,
+                    call_id,
+                    args,
+                    description="" if title.lower() == name.lower() else title,
+                )
+            )
 
     async def _tool_finish_if_done(self, update: dict[str, Any], io: AcpIO) -> None:
         call_id = str(update.get("toolCallId") or "")
@@ -645,6 +837,7 @@ class AcpTurn:
             output = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
         is_error = status == "failed"
         started = self._tool_started.get(call_id)
+        duration_ms = int((time.perf_counter() - started) * 1000) if started else None
         await io.emit(
             make_event(
                 "tool_result",
@@ -653,12 +846,28 @@ class AcpTurn:
                     "call_id": call_id,
                     "output": (output or ("failed" if is_error else "done"))[:20_000],
                     "is_error": is_error,
-                    "duration_ms": int((time.perf_counter() - started) * 1000)
-                    if started
-                    else None,
+                    "duration_ms": duration_ms,
                 },
             )
         )
+        if call_id in self._spawn_tools:
+            is_receipt, child_id = parse_launch_receipt(output)
+            if is_receipt:
+                await io.emit(
+                    make_subagent_started(
+                        self.turn_id, call_id, background=True, thread_id=child_id
+                    )
+                )
+            else:
+                await io.emit(
+                    make_subagent_finished(
+                        self.turn_id,
+                        call_id,
+                        is_error=is_error,
+                        summary=output,
+                        duration_ms=duration_ms,
+                    )
+                )
 
     async def _flush_text(self, io: AcpIO) -> None:
         text = "".join(self._text_parts)
@@ -851,6 +1060,19 @@ def _error_text(error: dict[str, Any]) -> str:
     if isinstance(data, dict) and data.get("message"):
         return f"{message}: {data['message']}"
     return message
+
+
+def _option_names(options: Any) -> dict[str, str]:
+    """``value -> name`` of a select option; ACP may put its values in groups."""
+    names: dict[str, str] = {}
+    for item in options if isinstance(options, list) else []:
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("options"), list):
+            names.update(_option_names(item["options"]))
+        elif isinstance(item.get("value"), str):
+            names[item["value"]] = str(item.get("name") or "")
+    return names
 
 
 def _request(rid: int, method: str, params: dict[str, Any]) -> dict[str, Any]:

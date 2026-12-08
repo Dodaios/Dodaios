@@ -325,6 +325,8 @@ pages:
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/ApiKeysView.tsx
       - dodaios/ui/web/provider_routes.py
+      - dodaios/providers/catalog.py
+      - dodaios/providers/families.py
       - dodaios/brain/provider_registry.py
       - dodaios/brain/resolver.py
       - dodaios/core/config.py
@@ -451,6 +453,7 @@ pages:
     diataxis: howto
     summary: Run chat and speech on your own machine, or connect a trusted self-hosted server, without making cloud access mandatory.
     authoritative_sources:
+      - dodaios/providers/catalog.py
       - dodaios/ui/web/provider_spec.py
       - dodaios/ui/web/provider_routes.py
       - dodaios/speech/local_models.py
@@ -807,8 +810,8 @@ pages:
     authoritative_sources:
       - dodaios/core/config.py
       - dodaios/core/control_key.py
+      - dodaios/core/plugin_token_store.py
       - dodaios/core/redact.py
-      - dodaios/marketplace/token_store.py
       - dodaios/memory/secret_guard.py
     related:
       - providers-and-api-keys
@@ -963,6 +966,7 @@ pages:
       - dodaios/core/config_writer.py
       - pyproject.toml
       - dodaios/ui/web/settings_routes.py
+      - dodaios/providers/catalog.py
       - dodaios/ui/web/provider_spec.py
     related:
       - settings-and-appearance

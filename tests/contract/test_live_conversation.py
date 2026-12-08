@@ -22,11 +22,13 @@ from dodaios.live import runtime
 from dodaios.live.native import NativeLiveVoiceSession
 from dodaios.live.session import LiveVoiceSession
 from dodaios.live.state import LiveLedger, TranscriptFragment
+from dodaios.live.tools import LiveTools
 from dodaios.live.transcript import LiveTranscript, read_legacy_transcript
 from dodaios.sessions.recorder import SessionRecorder
 from dodaios.sessions.store import SessionStore
 from dodaios.speech.pipeline import PipelineState, SpeechPipeline
 from dodaios.ui.web.chats_routes import ChatTurn, _live_voice_messages
+from tests.fakes.fake_native_voice import FakeToolGateway
 
 
 def feed(projector, role, text, start, end, *, snapshot=False):
@@ -131,7 +133,9 @@ async def test_both_live_adapters_publish_every_speaker_to_the_bus(tmp_path):
         )
         ledger = LiveLedger(tmp_path / f"{cls.__name__}.db")
         session._ledger = ledger
-        session._tools = SimpleNamespace(user_text="", revision=0, accept_new_input=lambda: None)
+        session._tools = LiveTools(
+            FakeToolGateway(), ledger, session.session_id, language="en", backend_model="",
+        )
         try:
             if cls is LiveVoiceSession:
                 for i, (role, text) in enumerate(
@@ -197,5 +201,53 @@ async def test_recorded_live_conversation_reopens_as_multiple_messages_with_trac
         caption = next(e.payload for e in rows if e.kind == "VoiceTranscriptUpdated")
         assert caption["session_id"] == "voice"
         assert caption["segment_id"] and caption["revision"] == 1
+    finally:
+        store.close()
+
+
+async def test_a_call_whose_record_comes_at_the_end_reopens_once_per_turn(tmp_path):
+    """A Google subscription call shows captions while it runs and files its turns
+    at the end, at the times they were spoken: before the captions appeared. The
+    reopened chat held the first exchange twice (December 2026)."""
+    import time
+
+    from dodaios.core.events import VoiceTurnCompleted, VoiceTurnStarted
+    from dodaios.speech.google_call_captions import CallCaptions
+    from dodaios.ui.web.chats_routes import CONVERSATION_KIND_VOICE, _normalized_messages
+
+    store = SessionStore(tmp_path / "sessions.db")
+    store.open()
+    bus = EventBus()
+    recorder = SessionRecorder(store)
+    recorder.attach(bus)
+    try:
+        spoken_ns = time.time_ns()
+        await bus.publish(VoiceSessionStarted(session_id="voice", language="en"))
+        captions = CallCaptions(bus.publish, "voice")
+        await captions.show("", "What time is it?", "It is four o'clock.")
+        await captions.show("", "Thanks", "Sure.")
+        turns = (
+            SimpleNamespace(
+                user="What time is it?", voice="It is four o'clock.", started_ns=spoken_ns,
+            ),
+            SimpleNamespace(user="Thanks.", voice="You are welcome.", started_ns=spoken_ns + 1),
+        )
+        await captions.settle(turns)
+        for index, turn in enumerate(turns):
+            await bus.publish(VoiceTurnStarted(
+                session_id="voice", turn_id=f"voice-{index + 1}", turn_index=index,
+                timestamp_ns=turn.started_ns,
+            ))
+            await bus.publish(VoiceTurnCompleted(
+                session_id="voice", turn_id=f"voice-{index + 1}", user_text=turn.user,
+                jarvis_text=turn.voice, timestamp_ns=turn.started_ns,
+            ))
+        messages = _normalized_messages(CONVERSATION_KIND_VOICE, "voice", None, store)  # type: ignore[arg-type]
+        assert [(m.role, m.text) for m in messages or []] == [
+            ("user", "What time is it?"),
+            ("assistant", "It is four o'clock."),
+            ("user", "Thanks."),
+            ("assistant", "You are welcome."),
+        ]
     finally:
         store.close()

@@ -15,9 +15,19 @@ describe("searchSettingsOptions", () => {
     expect(matches.some((match) => match.id === "volume")).toBe(true);
   });
 
-  it("finds a field in another Settings page", () => {
-    const matches = searchSettingsPages("en", "What is it?", translate);
-    expect(matches.some((match) => match.id === "feedback")).toBe(true);
+  it("finds a field in another visible Settings page", () => {
+    const notifyMatches = searchSettingsPages("en", "Quiet hours", translate);
+    expect(notifyMatches.some((match) => match.id === "notifications")).toBe(true);
+    const costMatches = searchSettingsPages("en", "Spend", translate);
+    expect(costMatches.some((match) => match.id === "costs")).toBe(true);
+    const petMatches = searchSettingsPages("en", "Create pet", translate);
+    expect(petMatches.some((match) => match.id === "pets")).toBe(true);
+  });
+
+  it("does not return settings removed from the simplified UI", () => {
+    expect(searchSettingsOptions("en", "Independent agent server", translate)).toEqual([]);
+    expect(searchSettingsOptions("en", "Self-building", translate)).toEqual([]);
+    expect(searchSettingsPages("en", "What is it?", translate)).toEqual([]);
   });
 
   it("ignores empty queries", () => {

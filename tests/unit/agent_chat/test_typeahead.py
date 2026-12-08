@@ -70,7 +70,7 @@ def test_every_runner_the_catalog_can_resolve_has_a_trigger_row():
     for runner in ("claude-cli", "codex-cli", "agy-cli", "grok-cli", "api", "brain"):
         assert runner in typeahead.TRIGGERS_BY_RUNNER, runner
     assert typeahead.triggers_for("claude-cli") == ("/", "@")
-    assert typeahead.triggers_for("codex-cli") == ("@", "$")
+    assert typeahead.triggers_for("codex-cli") == ("/", "@", "$")
     assert typeahead.triggers_for("brain") == ("/",)
     assert typeahead.triggers_for("nope") == ()
 
@@ -368,8 +368,8 @@ def test_typeahead_route_resolves_the_seat_and_reads_the_folder(
         ).json()
         assert seen == [("claude-api", "agent")]
         assert body["trigger"] == "/"
-        # ``/btw`` is Dodaios' own side question (``aside``), listed first.
-        assert [i["value"] for i in body["items"]] == ["btw", "deploy"]
+        # ``/btw`` and ``/handover`` are Dodaios' own coding-thread commands, listed first.
+        assert [i["value"] for i in body["items"]] == ["btw", "handover", "deploy"]
 
         # A folder that does not exist is a 400, not a walk of nothing.
         res = client.get(
@@ -428,7 +428,7 @@ def test_the_jarvis_chat_mentions_agents_never_its_scratch_folder(tmp_path, monk
     from dodaios.agent_chat import typeahead as ta
 
     assert ta.triggers_for("brain", "jarvis") == ("/", "@")
-    assert ta.triggers_for("codex-cli", "jarvis") == ("@", "$")
+    assert ta.triggers_for("codex-cli", "jarvis") == ("/", "@", "$")
     (tmp_path / "0.26.0").write_text("", encoding="utf-8")
     rows = [
         SimpleNamespace(agent_id="jarvis", name="Jarvis", title="Lead", state="active"),

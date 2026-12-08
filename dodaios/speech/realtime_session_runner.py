@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -28,11 +29,46 @@ from dodaios.speech import pipeline as _pl
 from dodaios.speech import provider_refusal
 
 if TYPE_CHECKING:
+    from dodaios.core.protocols import AudioChunk
     from dodaios.speech.pipeline import VoicePipeline, _SessionInputBuffer
 
 # Returned by a start-up phase that wants the next phase to run; any other
 # value is the hangup reason that ends the call.
 _CONTINUE: Any = object()
+_RINGBACK_DELAY_S = 0.25
+_RINGBACK_GAP_S = 0.9
+
+
+async def ring_until_cancelled(pipe: Any, played: Callable[[int], None] | None = None) -> None:
+    """Play the outgoing ringback while a call connects, until cancelled.
+
+    ``played`` gets the start (ns) of each ring once it has sounded.
+    """
+    from dodaios.audio.ringback import load_ringback
+
+    await asyncio.sleep(_RINGBACK_DELAY_S)
+    try:
+        while (
+            not pipe._hangup_event.is_set()
+            and pipe._earcons_enabled()
+            and not pipe.is_speaker_muted
+            and not pipe._muted
+            and pipe.get_tts_volume() > 0
+        ):
+            pcm, rate = load_ringback()
+            start = _pl.time.time_ns()
+            try:
+                await pipe._player.play_pcm(pcm, sample_rate=rate)
+            except asyncio.CancelledError:
+                # AudioPlayer aborts its native write before cancellation returns.
+                if played is not None:
+                    played(start)
+                raise
+            if played is not None:
+                played(start)
+            await asyncio.sleep(_RINGBACK_GAP_S)
+    except Exception as exc:  # broad-except: audio backends raise device-specific errors
+        _pl.log.debug("Outgoing ringback unavailable: %s", exc)
 
 
 class RealtimeSessionRunner:
@@ -41,6 +77,12 @@ class RealtimeSessionRunner:
     def __init__(self, pipe: VoicePipeline, input_buffer: _SessionInputBuffer | None) -> None:
         self.pipe = pipe
         self.input_buffer = input_buffer
+        outgoing_id = getattr(pipe, "_outgoing_voice_session_id", None)
+        self.outgoing = bool(outgoing_id and outgoing_id == pipe._current_voice_session_id)
+        self.ringback_task: asyncio.Task[None] | None = None
+        # Capture timestamps survive the handshake and replay. Keep the quiet
+        # gaps (and any words before the first ring) available to the provider.
+        self.ringback_windows: deque[tuple[int, int]] = deque()
         self.input_chunks: Any = None
         self.session_id = ""
         self.playback: Any = None
@@ -123,6 +165,12 @@ class RealtimeSessionRunner:
     async def run(self) -> str:
         """Run the session; the return value is the hangup reason."""
         pipe = self.pipe
+        from dodaios.core.google_access import subscription_selected
+
+        if subscription_selected(pipe._config):
+            from dodaios.speech.google_subscription_call import run_subscription_call
+
+            return await run_subscription_call(pipe)
         handled, handover_reason = await self._browser_handover()
         if handled:
             return handover_reason or _pl.HANGUP_HOTKEY
@@ -151,6 +199,9 @@ class RealtimeSessionRunner:
 
         pipe = self.pipe
         config = pipe._config
+        cached_browser_audio = getattr(pipe, "_session_browser_audio", None)
+        if cached_browser_audio is False:
+            return False, None
 
         def _browser_handover_budget_s() -> float | None:
             """The hand-over budget when the browser owns this call, else ``None``.
@@ -158,7 +209,7 @@ class RealtimeSessionRunner:
             Both answers can read credentials (an unpinned engine is resolved
             from the keys), so they run off the voice loop together.
             """
-            if not pipe._realtime_browser_audio(config):
+            if cached_browser_audio is None and not pipe._realtime_browser_audio(config):
                 return None
             return realtime_handshake_budget_s(config)
 
@@ -174,6 +225,13 @@ class RealtimeSessionRunner:
                 input_buffer=self.input_buffer,
                 session_id=pipe._current_voice_session_id or "",
                 outcome=outcome,
+                ringback_volume=(
+                    pipe.get_tts_volume()
+                    if self.outgoing and pipe._earcons_enabled() and not pipe.is_speaker_muted
+                    else 0.0
+                ),
+                cfg=config,
+                brain=getattr(pipe, "_brain", None),
             )
             if outcome.get("cause") == "timeout":
                 # No window took the call. The window that would show an error
@@ -275,13 +333,40 @@ class RealtimeSessionRunner:
                 self._send_microphone(), name=f"rt-mic-{self.session_id}"
             )
 
-        outcome = await self._assemble_session()
-        if outcome is not _CONTINUE:
-            return outcome
-        outcome = await self._handshake()
-        if outcome is not _CONTINUE:
-            return outcome
+        if self.outgoing and self.input_buffer is not None:
+            self.ringback_task = asyncio.create_task(self._ring_outgoing(), name="call-ringback")
+        try:
+            outcome = await self._assemble_session()
+            if outcome is not _CONTINUE:
+                return outcome
+            outcome = await self._handshake()
+            if outcome is not _CONTINUE:
+                return outcome
+        finally:
+            await self._stop_ringback()
         return await self._serve_until_end()
+
+    async def _ring_outgoing(self) -> None:
+        await ring_until_cancelled(self.pipe, self._record_ringback_window)
+
+    def _record_ringback_window(self, start: int) -> None:
+        tail = self._reported_input_latency_s() + _pl._REALTIME_HW_ECHO_TAIL_MARGIN_S
+        self.ringback_windows.append((start, _pl.time.time_ns() + int(tail * 1e9)))
+
+    async def _stop_ringback(self) -> None:
+        task = self.ringback_task
+        if task is not None:
+            if not task.done() and not task.cancelling():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            self.ringback_task = None
+
+    def _contains_ringback(self, chunk: AudioChunk) -> bool:
+        end = chunk.timestamp_ns
+        start = end - len(chunk.pcm) * 1_000_000_000 // (2 * chunk.sample_rate)
+        while self.ringback_windows and self.ringback_windows[0][1] < start:
+            self.ringback_windows.popleft()
+        return bool(self.ringback_windows and self.ringback_windows[0][0] <= end)
 
     async def _assemble_session(self) -> Any:
         """Build the provider session off the voice loop (hangup can win)."""
@@ -549,6 +634,7 @@ class RealtimeSessionRunner:
         pipe = self.pipe
         if self.last_refusal is None:
             return ""
+        await self._stop_ringback()
         refusal, self.last_refusal = self.last_refusal, None
         return await provider_refusal.announce(
             pipe._bus,
@@ -567,6 +653,7 @@ class RealtimeSessionRunner:
         the notice is never recorded as the user's own speech.
         """
         pipe = self.pipe
+        await self._stop_ringback()
         text = await self._announce_refusal(provider_refusal.CONTINUED_NONE)
         await pipe._notify_voice_unavailable(text, spoken=self.input_buffer is None)
 
@@ -730,6 +817,8 @@ class RealtimeSessionRunner:
 
     async def _send_binary(self, pcm: bytes) -> None:
         pipe = self.pipe
+        if self.ringback_task is not None:
+            await self._stop_ringback()
         if self.terminal_output_closed:
             return
         if not self.speaking:
@@ -753,7 +842,12 @@ class RealtimeSessionRunner:
 
     async def _send_json(self, message: dict[str, Any]) -> None:
         """Dispatch one provider frame; unknown kinds are ignored."""
-        handler = self._event_handlers.get(str(message.get("type", "")))
+        kind = str(message.get("type", ""))
+        if self.ringback_task is not None and kind in {
+            "audio_ready", "audio_failed", "provider_error", "hangup", "error_spoken",
+        }:
+            await self._stop_ringback()
+        handler = self._event_handlers.get(kind)
         if handler is not None:
             await handler(message)
 
@@ -790,6 +884,8 @@ class RealtimeSessionRunner:
 
     async def _on_audio_ready(self, message: dict[str, Any]) -> None:
         pipe = self.pipe
+        if self.terminal_output_closed or pipe._hangup_event.is_set():
+            return
         if self.speaking:
             # A transport that just completed its handshake cannot be
             # mid-output: an open segment here is stale state from
@@ -1164,6 +1260,8 @@ class RealtimeSessionRunner:
             # timeout; on 3.11 that can eat the teardown's cancel
             # (BUG-185). One frame later it is honoured here.
             raise_if_cancelling()
+            if self.ringback_windows and self._contains_ringback(chunk):
+                continue
             if not self.provider_ready.is_set():
                 if self.preroll_bytes + len(chunk.pcm) > _pl._SESSION_START_BUFFER_MAX_BYTES:
                     raise RuntimeError(

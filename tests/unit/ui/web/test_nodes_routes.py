@@ -41,6 +41,7 @@ _CARD_FIELDS = [
     "kept_current",
     "refreshing",
     "every_minutes",
+    "unfinished",
     "request",
     "preview",
 ]

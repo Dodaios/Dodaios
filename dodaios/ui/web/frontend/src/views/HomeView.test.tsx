@@ -1,9 +1,13 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
+const homeState = vi.hoisted(() => ({ agentChatId: null as string | null }));
 vi.mock("@/store/home", () => ({
-  useHomeStore: (selector: (s: { agentChatId: string | null }) => unknown) => selector({ agentChatId: null }),
+  useHomeStore: (selector: (s: { agentChatId: string | null }) => unknown) => selector(homeState),
+}));
+vi.mock("@/components/pets/PetMark", () => ({
+  PetMark: () => <span data-testid="pet-mark" />,
 }));
 /** Whether the conversation was in the page when it first laid itself out. */
 const placedAtMount: boolean[] = [];
@@ -20,13 +24,30 @@ vi.mock("@/components/home/AssistantChat", async () => {
   };
 });
 vi.mock("@/components/home/AssistantPanel", () => ({
-  default: () => <aside data-testid="assistant-panel" />,
+  default: ({ onClose }: { onClose?: () => void }) => (
+    <aside data-testid="assistant-panel">
+      {onClose && (
+        <button type="button" data-testid="assistant-panel-close" onClick={onClose}>
+          close
+        </button>
+      )}
+    </aside>
+  ),
 }));
 vi.mock("@/lib/newChat", () => ({ startNewTextChat: vi.fn() }));
 
 import { useAgentChatStore } from "@/store/agentChat";
+import { ASSISTANT_PANEL_KEY, useAssistantPanelStore } from "@/store/assistantPanel";
+import { useEventStore } from "@/store/events";
 import { useNodePeek } from "@/store/nodePeek";
 import { HomeView } from "@/views/HomeView";
+
+beforeEach(() => {
+  localStorage.clear();
+  homeState.agentChatId = null;
+  useAssistantPanelStore.setState({ open: false });
+  useEventStore.setState({ assistantName: "George" });
+});
 
 afterEach(cleanup);
 
@@ -73,13 +94,41 @@ describe("HomeView's conversation and the node window", () => {
 });
 
 describe("HomeView assistant panel", () => {
-  it("stands to the right of the conversation", async () => {
+  it("starts closed with the top-center pet badge, opens on click, and closes from the panel or badge", async () => {
     render(<HomeView />);
+    expect(screen.queryByTestId("assistant-panel")).toBeNull();
+    expect(screen.queryByTestId("assistant-panel-frame")).toBeNull();
+
+    const badge = screen.getByTestId("assistant-pet-toggle");
+    expect(badge.getAttribute("aria-expanded")).toBe("false");
+    expect(badge.getAttribute("aria-controls")).toBe("assistant-panel");
+
+    fireEvent.click(badge);
     expect(await screen.findByTestId("assistant-panel")).toBeTruthy();
+    expect(screen.getByTestId("assistant-panel-frame").id).toBe("assistant-panel");
+    expect(badge.getAttribute("aria-expanded")).toBe("true");
+    expect(localStorage.getItem(ASSISTANT_PANEL_KEY)).toBe("true");
     expect(screen.getByTestId("assistant-chat")).toBeTruthy();
+    expect(useNodePeek.getState().lender?.element).toBe(screen.getByTestId("home-conversation"));
+
+    fireEvent.click(screen.getByTestId("assistant-panel-close"));
+    expect(screen.queryByTestId("assistant-panel")).toBeNull();
+    expect(screen.queryByTestId("assistant-panel-frame")).toBeNull();
+    expect(badge.getAttribute("aria-expanded")).toBe("false");
+    expect(localStorage.getItem(ASSISTANT_PANEL_KEY)).toBe("false");
+  });
+
+  it("hides both the pet badge and side panel outside the Dodaios conversation", () => {
+    homeState.agentChatId = "agent-1";
+    useAssistantPanelStore.setState({ open: true });
+    render(<HomeView />);
+    expect(screen.queryByTestId("assistant-pet-toggle")).toBeNull();
+    expect(screen.queryByTestId("assistant-panel")).toBeNull();
+    expect(screen.queryByTestId("assistant-panel-frame")).toBeNull();
   });
 
   it("has no activity panel and no button to open one", async () => {
+    useAssistantPanelStore.setState({ open: true });
     render(<HomeView />);
     await screen.findByTestId("assistant-panel");
     expect(screen.queryByTestId("lead-activity-open")).toBeNull();

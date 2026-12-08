@@ -218,7 +218,9 @@ async def placement_for_session(session: Any) -> tuple[str, str] | None:
         # A coding thread placed on a computer: a stable per-thread key takes
         # the place of an agent id for its workspace and launcher files.
         computer_id = str(getattr(session, "computer_id", "") or "")
-        if not computer_id:
+        from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+
+        if not computer_id or is_cloud_target(computer_id):
             return None
         return computer_id, thread_agent_id(str(getattr(session, "session_id", "") or ""))
     session_id = str(getattr(session, "session_id", "") or "")

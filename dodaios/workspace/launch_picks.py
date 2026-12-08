@@ -30,8 +30,10 @@ from __future__ import annotations
 import functools
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Final
 
 _log = logging.getLogger(__name__)
@@ -79,11 +81,13 @@ class LaunchPicks:
     provider: str = ""
     model_args: tuple[str, ...] = ()
     effort_args: tuple[str, ...] = ()
+    #: Per-level argv overrides when one level needs extra flags (for example,
+    #: a base effort level paired with a ``--settings`` JSON payload).
+    effort_overrides: tuple[tuple[str, tuple[str, ...]], ...] = field(default_factory=tuple)
     permission_args: tuple[tuple[str, tuple[str, ...]], ...] = field(default_factory=tuple)
     #: Which permission ladder describes the modes above, when it is not the
     #: one behind ``provider``. For a CLI with no catalog row of its own —
-    #: OpenCode, Kimi — this is what gives its modes real sentences instead of
-    #: their bare ids.
+    #: Kimi — this is what gives its modes real sentences instead of their bare ids.
     ladder: str = ""
     #: True for a CLI that REFUSES a model pick unless an effort level comes
     #: with it (``agy``: a base Gemini id without ``--effort`` is an error).
@@ -95,6 +99,13 @@ class LaunchPicks:
     def permission_modes(self) -> tuple[str, ...]:
         """The modes this CLI can be launched into, in the declared order."""
         return tuple(mode for mode, _ in self.permission_args)
+
+    def effort_argv(self, level: str) -> tuple[str, ...]:
+        """The flags for ``level`` — a declared override when present, else ``effort_args``."""
+        for name, argv in self.effort_overrides:
+            if name == level:
+                return argv
+        return _fill(self.effort_args, level) if self.effort_args else ()
 
     def permission_argv(self, mode: str) -> tuple[str, ...] | None:
         """The flags for ``mode``, or None when this CLI does not know it."""
@@ -204,7 +215,30 @@ def normalize_permission(agent: str, mode: str | None) -> str:
     return wanted
 
 
-def normalize_model(agent: str, model: str | None) -> str:
+def portable_models() -> dict[str, list[dict[str, Any]]]:
+    """The CLI models shipped with the app, independent of any local account."""
+    from dodaios.agent_chat.catalog import rows_for
+
+    return {
+        row.runner: [model.to_dict() for model in row.curated_models]
+        for row in rows_for("agent") if row.agent
+    }
+
+
+@contextmanager
+def pane_catalog(
+    folder: Path, account: str | None, *, remote: bool,
+) -> Iterator[dict[str, list[dict[str, Any]]] | None]:
+    """Read models for the pane's login and folder. Remote panes use portable model IDs."""
+    from dodaios.agent_chat.runner_cli import cli_catalog_scope
+
+    with cli_catalog_scope(cwd=folder, account_id=account):
+        yield portable_models() if remote else None
+
+
+def normalize_model(
+    agent: str, model: str | None, *, live: Mapping[str, list[dict[str, Any]]] | None = None,
+) -> str:
     """Keep ``model`` when this CLI could plausibly be launched on it.
 
     An id from the offered list always passes. A CLI whose models are the
@@ -216,7 +250,7 @@ def normalize_model(agent: str, model: str | None) -> str:
     wanted = (model or "").strip()
     if picks is None or not picks.model_args or not wanted:
         return ""
-    offered = {row["id"] for row in offered_models(agent)}
+    offered = {row["id"] for row in offered_models(agent, live)}
     if wanted in offered:
         return wanted
     if offered:
@@ -227,13 +261,47 @@ def normalize_model(agent: str, model: str | None) -> str:
     return wanted if _MODEL_RE.match(wanted) else ""
 
 
-async def live_models() -> dict[str, list[dict[str, Any]]]:
+def require_model(
+    agent: str, model: str | None, *, live: Mapping[str, list[dict[str, Any]]] | None = None,
+) -> str:
+    """Reject an explicit stale pick before a pane can start on the CLI default."""
+    chosen = normalize_model(agent, model, live=live)
+    if model and not chosen:
+        raise ValueError(f"{agent} cannot launch {model!r}. Select a model listed for this runner.")
+    return chosen
+
+
+async def _catalog_readers(
+    readers: Mapping[str, Any], runners: set[str] | None, prefer_cached: bool,
+) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
+    """Reuse recent account-scoped lists and probe only the remaining runners."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    wanted = [r for r in ("claude-cli", *readers) if runners is None or r in runners]
+    if prefer_cached:
+        from dodaios.agent_chat import model_lists
+
+        # A launch reuses the picker's recent account- and folder-scoped answers.
+        # A new account or a stale answer still gets bounded discovery below.
+        def recent() -> dict[str, list[dict[str, Any]]]:
+            return {r: rows for r in wanted if (rows := model_lists.recall(r, max_age_s=600))}
+
+        out.update(await _off_loop(recent))
+        wanted = [r for r in wanted if r not in out]
+    found = await _off_loop(lambda: [r for r in wanted if _installed(r)])
+    return out, found
+
+
+async def live_models(
+    *, runners: set[str] | None = None, prefer_cached: bool = False,
+) -> dict[str, list[dict[str, Any]]]:
     """The model lists the installed CLIs publish, keyed by runner.
 
-    ``agy`` answers ``agy models`` and OpenCode ``opencode models`` (each a
-    ~2 s subprocess, cached ten minutes in the runner module); Codex and
-    Grok Build keep ``models_cache.json`` in their home. All are read off
-    the event loop, and a failure simply leaves the curated fallback standing.
+    ``agy`` answers ``agy models`` and OpenCode ``opencode models`` (a
+    subprocess each, cached ten minutes in the runner module), Codex its
+    app-server's ``model/list``; Grok Build keeps ``models_cache.json`` in its
+    home. All are read off the event loop. A CLI that is still answering, or
+    could not, shows the list it gave last (:mod:`dodaios.agent_chat.
+    model_lists`); the curated fallback stands only if it never gave one.
 
     One reader for both surfaces on purpose: the chat composer and a workspace
     pane offer the same CLI, so a list either of them read alone would be a
@@ -249,7 +317,6 @@ async def live_models() -> dict[str, list[dict[str, Any]]]:
         read_opencode_models,
     )
 
-    out: dict[str, list[dict[str, Any]]] = {}
     readers = {
         "agy-cli": read_agy_models,
         "codex-cli": read_codex_models,
@@ -257,7 +324,7 @@ async def live_models() -> dict[str, list[dict[str, Any]]]:
         "opencode-cli": read_opencode_models,
     }
     # One trip off the loop for every installed-check: each is a PATH walk.
-    found = await _off_loop(lambda: [r for r in ("claude-cli", *readers) if _installed(r)])
+    out, found = await _catalog_readers(readers, runners, prefer_cached)
     if "claude-cli" in found:
         # A plan login publishes no model list; the public discovery feed is
         # what brings a new Claude release into the picker (claude_code_models).
@@ -272,9 +339,10 @@ async def live_models() -> dict[str, list[dict[str, Any]]]:
     # minute on a real box, and summing the readers one after another kept the
     # picker empty for ten seconds and more. A reader still running when the
     # budget ends keeps going in its thread and fills its runner-module cache,
-    # so the next catalog request answers from it; this one leaves that
-    # runner's curated fallback standing (its key stays absent, never an empty
-    # list that would blank the picker).
+    # so the next catalog request answers from it (``reads_running`` tells the
+    # picker to ask again); this one answers with that runner's last list, or
+    # leaves the curated fallback standing (its key stays absent, never an
+    # empty list that would blank the picker).
     installed = [r for r in found if r in readers]
     reads = {runner: _shared_read(runner, readers[runner]) for runner in installed}
     tasks = {runner: task for runner, (task, _) in reads.items()}
@@ -291,14 +359,7 @@ async def live_models() -> dict[str, list[dict[str, Any]]]:
         # log its failure instead of letting asyncio warn about it.
         _BACKGROUND_READS.add(task)
         task.add_done_callback(_finish_background_read)
-    for runner, task in tasks.items():
-        if task not in done:
-            _log.debug("launch picks: %s model list still loading; fallback stands", runner)
-            continue
-        failure = task.exception()
-        if failure is not None:
-            _log.debug("launch picks: %s model list unavailable: %s", runner, failure)
-        rows = None if failure is not None else task.result()
+    for runner, rows in (await _answers(tasks, done)).items():
         if runner == "codex-cli":
             # Codex answered: an empty list means "nothing confirmed" for it.
             out[runner] = rows or []
@@ -308,6 +369,32 @@ async def live_models() -> dict[str, list[dict[str, Any]]]:
         elif rows:
             out[runner] = rows
     return out
+
+
+async def _answers(
+    tasks: Mapping[str, Any], done: set[Any]
+) -> dict[str, list[dict[str, Any]] | None]:
+    """What each read in ``tasks`` gave, or else that CLI's last list.
+
+    A read still running has no entry when there is no last list either; one
+    that failed has ``None``.
+    """
+    answers: dict[str, list[dict[str, Any]] | None] = {}
+    for runner, task in tasks.items():
+        if task not in done:
+            _log.debug("launch picks: %s model list still loading; the last one stands", runner)
+            continue
+        failure = task.exception()
+        if failure is not None:
+            _log.debug("launch picks: %s model list unavailable: %s", runner, failure)
+        answers[runner] = None if failure is not None else task.result()
+    missing = [runner for runner in tasks if answers.get(runner) is None]
+    if missing:
+        from dodaios.agent_chat import model_lists
+
+        known = await _off_loop(lambda: {r: model_lists.recall(r) for r in missing})
+        answers.update({runner: rows for runner, rows in known.items() if rows})
+    return answers
 
 
 #: How long a catalog request waits for the CLIs' own model lists.
@@ -350,10 +437,11 @@ def _shared_read(runner: str, read: Any) -> tuple[Any, bool]:
 
     from dodaios.agent_chat import runner_cli
 
+    # agy lists the same models in every folder: one read serves them all.
     key = (
         runner,
         runner_cli.ACCOUNT_OVERRIDE.get(),
-        runner_cli._CATALOG_CWD.get(),
+        None if runner == "agy-cli" else runner_cli._CATALOG_CWD.get(),
         runner_cli._CATALOG_IGNORE_CONFIG.get(),
     )
     task = _IN_FLIGHT.get(key)
@@ -363,6 +451,11 @@ def _shared_read(runner: str, read: Any) -> tuple[Any, bool]:
     _IN_FLIGHT[key] = task
     task.add_done_callback(functools.partial(_forget_read, key))
     return task, True
+
+
+def reads_running() -> bool:
+    """Whether a CLI is still answering, so asking again soon brings more."""
+    return any(not task.done() for task in _IN_FLIGHT.values())
 
 
 #: The CLI model-list reads get their own threads. A cold ``agy models`` can
@@ -435,6 +528,16 @@ def offered_models(
     # What THIS account can actually pick, when the CLI was asked and answered.
     if live is not None and row.runner in live:
         return list(live[row.runner])
+    # Without a fresh answer (a pane starting, a saved pick being checked) the
+    # last one counts: the curated list does not know a newer model and would
+    # drop a pick the picker just offered. A CLI without a curated list is
+    # checked by the id's shape alone, so it must not gain one here.
+    if row.curated_models:
+        from dodaios.agent_chat import model_lists
+
+        known = model_lists.recall(row.runner)
+        if known:
+            return known
     # Claude Code takes its own ids and aliases rather than the Anthropic
     # API's catalog — the same exception the chat catalog route makes.
     if picks.provider == "claude-api":
@@ -474,12 +577,18 @@ def _in_a_pane(mode: dict[str, str]) -> dict[str, str]:
     return {**mode, "description": text}
 
 
+#: The levels any model takes on a CLI that checks them per model.
+_COMMON_EFFORTS: Final[tuple[str, ...]] = ("low", "medium", "high")
+
+
 def launch_argv(
     agent: str,
     *,
     model: str = "",
     effort: str = "",
     permission_mode: str = "",
+    require_selected_model: bool = False,
+    live: Mapping[str, list[dict[str, Any]]] | None = None,
 ) -> tuple[str, ...]:
     """The extra argv that opens ``agent`` on these picks.
 
@@ -487,10 +596,11 @@ def launch_argv(
     nothing but itself: the pane still opens, on the CLI's own default.
     """
     picks = picks_for(agent)
+    validate = require_model if require_selected_model else normalize_model
+    chosen = validate(agent, model, live=live)
     if picks is None:
         return ()
     argv: list[str] = []
-    chosen = normalize_model(agent, model)
     if chosen and picks.model_args:
         argv += _fill(picks.model_args, chosen)
     level = normalize_effort(agent, effort)
@@ -499,8 +609,18 @@ def launch_argv(
         # and rejects half of it — see ``effort_required``. Its own default
         # level is a pane that opens; no level is a pane that never starts.
         level = default_effort(agent)
-    if level and picks.effort_args:
-        argv += _fill(picks.effort_args, level)
+    if level and picks.effort_required:
+        # Such a CLI refuses a level its model does not have, and any level on
+        # a model without them. Without a model on its list, only the levels
+        # every model has are safe.
+        from dodaios.agent_chat.effort import snap_to_ladder
+
+        own = next(
+            (m.get("efforts") for m in offered_models(agent, live) if m["id"] == chosen), None,
+        )
+        level = snap_to_ladder(level, _COMMON_EFFORTS if own is None else own)
+    if level and (picks.effort_args or picks.effort_overrides):
+        argv += list(picks.effort_argv(level))
     if mode := normalize_permission(agent, permission_mode):
         argv += list(picks.permission_argv(mode) or ())
     return tuple(argv)

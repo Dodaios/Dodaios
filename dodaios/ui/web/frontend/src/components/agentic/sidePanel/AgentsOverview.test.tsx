@@ -147,7 +147,7 @@ beforeEach(() => {
     action: null,
   });
   useIdeThreadsStore.setState({
-    layout: "threads", selection: { projectId: "p1", sessionId: null }, projectOf: {}, seen: {}, archived: {}, split: [], mainAt: 0,
+    layout: "threads", selection: { projectId: "p1", sessionId: null }, pane: null, projectOf: {}, seen: {}, archived: {}, split: [], mainAt: 0,
   });
   useThreadChatStore.setState({
     sessions: [],
@@ -180,32 +180,38 @@ const cardOf = (item: string) => document.querySelector<HTMLElement>(`[data-item
 const open = (item: string) => fireEvent.click(cardOf(item).querySelector('[data-testid="ide-agent-title"]')!);
 
 describe("AgentsOverview board", () => {
-  it("stands each thread in the column its pull request puts it in", () => {
+  it("stands each thread in the column of what it does right now", () => {
     useThreadChatStore.setState({ sessions: [
-      thread("plain"),
+      thread("works", { running: true }),
+      thread("waits", { running: true, waiting_on: ["Run the full test suite"] }),
       thread("checks"),
-      thread("review"),
-      thread("ready"),
+      thread("asks", { running: true, pending_questions: ["q1"] }),
+      thread("stuck"),
+      thread("plain"),
+      thread("fresh", { updated_ms: Date.now() }),
       thread("merged"),
     ] });
     github.statuses = {
+      // A pull request that can merge does not make an agent at work ready.
+      "thread:works": request(10, { merge_status: "clean" }),
       "thread:checks": request(11, { ci: { ...request(1).ci, state: "running" } }),
-      "thread:review": request(12),
-      "thread:ready": request(13, { merge_status: "clean" }),
+      "thread:stuck": request(12, { merge_status: "dirty" }),
+      "thread:fresh": request(13, { state: "merged" }),
       "thread:merged": request(14, { state: "merged" }),
     };
     render(<AgentsOverview />);
-    expect(idsIn("building")).toEqual(["thread:plain"]);
-    expect(idsIn("checks")).toEqual(["thread:checks"]);
-    expect(idsIn("review")).toEqual(["thread:review"]);
-    expect(idsIn("ready")).toEqual(["thread:ready"]);
-    expect(screen.getByTestId("ide-agents-column-count-review").textContent).toBe("1");
+    expect(idsIn("building")).toEqual(["thread:works"]);
+    expect(idsIn("waiting")).toEqual(["thread:waits", "thread:checks"]);
+    expect(idsIn("needs")).toEqual(["thread:asks", "thread:stuck"]);
+    expect(idsIn("ready")).toEqual(["thread:plain", "thread:fresh"]);
+    expect(screen.getByTestId("ide-agents-column-count-waiting").textContent).toBe("2");
+    expect(column("needs").getAttribute("aria-label")).toBe("Needs you");
     const order = Array.from(document.querySelectorAll("section[data-testid^='ide-agents-column-']"))
       .map((node) => node.getAttribute("data-testid"));
     expect(order).toEqual([
-      "ide-agents-column-building", "ide-agents-column-checks", "ide-agents-column-review", "ide-agents-column-ready",
+      "ide-agents-column-building", "ide-agents-column-waiting", "ide-agents-column-needs", "ide-agents-column-ready",
     ]);
-    // Merged work is out of the columns, folded at the foot.
+    // Work merged long ago is out of the columns, folded at the foot.
     expect(cardOf("thread:merged")).toBeNull();
     expect(screen.getByTestId("ide-agents-finished").textContent).toContain("1");
     fireEvent.click(screen.getByTestId("ide-agents-finished"));
@@ -233,7 +239,7 @@ describe("AgentsOverview board", () => {
     const b = cardOf("thread:b");
     expect(b.querySelector('[data-testid="ide-agent-branch"]')).toBeNull();
     expect(Array.from(b.querySelectorAll('[data-testid^="ide-agent-pr-"]')).map((chip) => chip.textContent)).toEqual(["#21", "#20"]);
-    expect(b.querySelector('[data-testid="ide-agent-state"]')?.textContent).toBe("Awaiting review");
+    expect(b.querySelector('[data-testid="ide-agent-state"]')?.textContent).toBe("Pull request open");
   });
 
   it("names the worktree while GitHub knows no branch", () => {
@@ -261,29 +267,59 @@ describe("AgentsOverview board", () => {
     expect(cardOf("thread:a").querySelector('[data-testid="ide-agent-title"]')?.getAttribute("aria-current")).toBe("true");
   });
 
-  it("leads a column with the thread that asks, then the ones at work", () => {
+  it("says what a waiting agent waits for", () => {
     useThreadChatStore.setState({ sessions: [
-      thread("idle", { last_message_ms: 9_000 }),
-      thread("busy", { running: true, last_message_ms: 2_000 }),
-      thread("asks", { pending_questions: ["q1"], last_message_ms: 1_000 }),
+      thread("one", { running: true, waiting_on: ["Run the full test suite"] }),
+      thread("two", { running: true, waiting_on: ["Build the bundle", "git push"] }),
+      // A turn that is over waits for nothing, whatever an older reading said.
+      thread("over", { waiting_on: ["Build the bundle"] }),
     ] });
     render(<AgentsOverview />);
-    expect(idsIn("building")).toEqual(["thread:asks", "thread:busy", "thread:idle"]);
-    const state = cardOf("thread:asks").querySelector('[data-testid="ide-agent-state"]')!;
-    expect(state.textContent).toBe("Needs your answer");
-    expect(state.getAttribute("data-tone")).toBe("attention");
-    // The ones at work are counted in the head and stand above a line over the resting ones.
-    expect(screen.getByTestId("ide-agents-column-active-building").textContent).toBe("2 working");
-    expect(screen.getByTestId("ide-agents-resting-building").textContent).toBe("Idle · 1");
-    const order = Array.from(column("building").querySelectorAll("li")).map((li) => li.getAttribute("data-item") ?? "line");
-    expect(order).toEqual(["thread:asks", "thread:busy", "line", "thread:idle"]);
+    const state = (item: string) => cardOf(item).querySelector('[data-testid="ide-agent-state"]')!;
+    expect(state("thread:one").textContent).toBe("Waiting: Run the full test suite");
+    expect(state("thread:one").getAttribute("data-tone")).toBe("waiting");
+    expect(cardOf("thread:one").getAttribute("data-activity")).toBe("waiting");
+    expect(state("thread:two").textContent).toBe("Waiting for 2 tasks");
+    expect(state("thread:two").getAttribute("title")).toBe("Build the bundle\ngit push");
+    expect(idsIn("ready")).toEqual(["thread:over"]);
   });
 
-  it("draws no resting line while nothing in a column works", () => {
-    useThreadChatStore.setState({ sessions: [thread("a"), thread("b")] });
+  it("puts everything that needs the person under Needs you, with the reason", () => {
+    const now = Date.now();
+    useThreadChatStore.setState({ sessions: [
+      thread("question", { running: true, pending_questions: ["q1"], waiting_on: ["git push"] }),
+      thread("approval", { running: true, pending_approvals: ["a1"] }),
+      thread("access", { running: true, needs: "credential" }),
+      thread("left", { needs: "question" }),
+      thread("reply", { needs: "reply", outcome: "done" }),
+      thread("plan", { needs: "plan", outcome: "done" }),
+      thread("failed", { needs: "failed", outcome: "error", updated_ms: now }),
+    ] });
     render(<AgentsOverview />);
-    expect(screen.queryByTestId("ide-agents-resting-building")).toBeNull();
-    expect(screen.queryByTestId("ide-agents-column-active-building")).toBeNull();
+    const words = Object.fromEntries(cards(column("needs")).map((card) =>
+      [card.getAttribute("data-item"), card.querySelector('[data-testid="ide-agent-state"]')?.textContent]));
+    expect(words).toEqual({
+      "thread:question": "Needs your answer",
+      "thread:approval": "Needs your approval",
+      "thread:access": "Needs access",
+      "thread:left": "Needs your answer",
+      "thread:reply": "Needs your answer",
+      "thread:plan": "Plan to review",
+      "thread:failed": "Failed",
+    });
+    // What the agent still holds open cannot be archived; what its last turn left behind can.
+    expect(cardOf("thread:question").querySelector('[data-testid="ide-agent-archive"]')).toBeNull();
+    expect(cardOf("thread:failed").querySelector('[data-testid="ide-agent-archive"]')).not.toBeNull();
+    expect(cardOf("thread:reply").querySelector('[data-testid="ide-agent-archive"]')).not.toBeNull();
+  });
+
+  it("says how a resting thread's last turn ended", () => {
+    useThreadChatStore.setState({ sessions: [
+      thread("done", { outcome: "done" }), thread("stopped", { outcome: "cancelled" }), thread("new"),
+    ] });
+    render(<AgentsOverview />);
+    const words = cards(column("ready")).map((card) => card.querySelector('[data-testid="ide-agent-state"]')?.textContent);
+    expect(words).toEqual(["Done", "Stopped", "Idle"]);
   });
 
   it("marks a thread with a reply nobody has read", () => {
@@ -292,29 +328,33 @@ describe("AgentsOverview board", () => {
     render(<AgentsOverview />);
     const state = cardOf("thread:a").querySelector('[data-testid="ide-agent-state"]')!;
     expect(state.textContent).toBe("New reply");
-    expect(state.getAttribute("data-tone")).toBe("building");
+    expect(state.getAttribute("data-tone")).toBe("ready");
   });
 
   it("leaves out archived threads and team members, and archives from the card", () => {
     useIdeThreadsStore.setState({ archived: { gone: 1 } });
     useThreadChatStore.setState({ sessions: [thread("gone"), thread("member", { team_id: "t1" }), thread("kept"), thread("busy", { running: true })] });
     render(<AgentsOverview />);
-    expect(idsIn("building")).toEqual(["thread:busy", "thread:kept"]);
+    expect(idsIn("building")).toEqual(["thread:busy"]);
+    expect(idsIn("ready")).toEqual(["thread:kept"]);
     // A thread at work stays in sight: it has no archive action.
     expect(cardOf("thread:busy").querySelector('[data-testid="ide-agent-archive"]')).toBeNull();
     fireEvent.click(cardOf("thread:kept").querySelector('[data-testid="ide-agent-archive"]')!);
     expect("kept" in useIdeThreadsStore.getState().archived).toBe(true);
-    expect(idsIn("building")).toEqual(["thread:busy"]);
+    expect(cardOf("thread:kept")).toBeNull();
   });
 
   it("starts with the newest threads and shows the older ones on request", () => {
     const many = Array.from({ length: 45 }, (_, index) => thread(`t${index}`, { last_message_ms: 10_000 - index }));
     // An old thread that still works is never left out.
     many[44] = thread("t44", { last_message_ms: 1, running: true });
+    // Neither is one whose last turn left a plan to decide on.
+    many[43] = thread("t43", { last_message_ms: 2, needs: "plan" });
     useThreadChatStore.setState({ sessions: many });
     render(<AgentsOverview />);
-    expect(cards()).toHaveLength(41);
+    expect(cards()).toHaveLength(42);
     expect(cardOf("thread:t44")).not.toBeNull();
+    expect(cardOf("thread:t43")).not.toBeNull();
     expect(screen.getByTestId("ide-agents-scope-count-project").textContent).toBe("45");
     fireEvent.click(screen.getByTestId("ide-agents-older"));
     expect(cards()).toHaveLength(45);
@@ -411,9 +451,11 @@ describe("AgentsOverview terminal agents", () => {
     useThreadChatStore.setState({ sessions: [thread("a", { last_message_ms: 1 })] });
     github.statuses = { "w1/T1": request(31, { merge_status: "clean" }) };
     render(<AgentsOverview />);
-    // The one that asks leads; shells, archived panes and other projects are left out.
-    expect(idsIn("building")).toEqual(["pane:T2@w1", "pane:T3@w1", "thread:a"]);
-    expect(idsIn("ready")).toEqual(["pane:T1@w1"]);
+    // Shells, archived panes and other projects are left out.
+    expect(idsIn("building")).toEqual(["pane:T1@w1"]);
+    expect(idsIn("waiting")).toEqual([]);
+    expect(idsIn("needs")).toEqual(["pane:T2@w1"]);
+    expect(idsIn("ready")).toEqual(["pane:T3@w1", "thread:a"]);
     const t2 = cardOf("pane:T2@w1");
     expect(t2.querySelector('[data-testid="ide-agent-title"]')?.textContent).toBe("Login flow — flaky tests");
     expect(t2.querySelector('[data-testid="agent-mark-codex"]')).not.toBeNull();
@@ -422,10 +464,62 @@ describe("AgentsOverview terminal agents", () => {
     expect(cardOf("pane:T1@w1").querySelector('[data-testid="ide-agent-state"]')?.textContent).toBe("Working");
   });
 
-  it("brings a clicked terminal forward and counts the click as a look", () => {
+  it("stands a terminal that waits for its own tasks or a long command under Waiting", () => {
+    useWorkspacePanesStore.setState({ panes: [
+      pane("T1", "w1", { activity: "working", waiting_on: ["npm run build"] }),
+      pane("T2", "w1", { activity: "waiting", waiting_on: ["Watch the merge queue"] }),
+      // A question counts for more than what still runs beside it.
+      pane("T3", "w1", { activity: "asking", waiting_on: ["Watch the merge queue"] }),
+    ] });
+    render(<AgentsOverview />);
+    expect(idsIn("waiting").sort()).toEqual(["pane:T1@w1", "pane:T2@w1"]);
+    expect(idsIn("needs")).toEqual(["pane:T3@w1"]);
+    expect(cardOf("pane:T2@w1").querySelector('[data-testid="ide-agent-state"]')?.textContent).toBe("Waiting: Watch the merge queue");
+  });
+
+  it("opens a clicked terminal where the thread is, without leaving the thread layout", () => {
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "a" } });
+    useThreadChatStore.setState({ sessions: [thread("a", { last_message_ms: 1 })] });
+    render(<AgentsOverview />);
+    const current = () => cards().filter((card) => card.querySelector('[aria-current="true"]')).map((card) => card.getAttribute("data-item"));
+    expect(current()).toEqual(["thread:a"]);
+    for (const name of ["T1", "T2", "T3"]) {
+      const before = cards().map((card) => card.getAttribute("data-item"));
+      open(`pane:${name}@w1`);
+      expect(useIdeThreadsStore.getState().layout).toBe("threads");
+      expect(useIdeThreadsStore.getState().pane).toEqual({ historyId: `${name}@w1`, workspaceId: "w1", name });
+      expect(useIdeChatStore.getState().paneRequest).toBeNull();
+      // One card is marked as open, and no card moved or disappeared.
+      expect(current()).toEqual([`pane:${name}@w1`]);
+      expect(cards().map((card) => card.getAttribute("data-item"))).toEqual(before);
+    }
+    open("thread:a");
+    expect(useIdeThreadsStore.getState().pane).toBeNull();
+    expect(current()).toEqual(["thread:a"]);
+  });
+
+  it("keeps every card in its place when one with news is clicked", () => {
+    useWorkspacePanesStore.setState({ panes: [
+      pane("T1", "w1", { activity: "waiting", last_output_at: 100 }),
+      pane("T2", "w1", { activity: "waiting", last_output_at: 300, worked: false }),
+    ] });
+    useIdeThreadsStore.setState({ seen: { a: 500 } });
+    useThreadChatStore.setState({ sessions: [thread("a", { updated_ms: 900, last_message_ms: 200_000 })] });
+    render(<AgentsOverview />);
+    const order = ["pane:T2@w1", "thread:a", "pane:T1@w1"];
+    expect(idsIn("ready")).toEqual(order);
+    open("pane:T1@w1");
+    expect(idsIn("ready")).toEqual(order);
+    open("thread:a");
+    act(() => useIdeThreadsStore.getState().markSeen("a", 900));
+    expect(idsIn("ready")).toEqual(order);
+  });
+
+  it("brings a clicked terminal forward in the grid and counts the click as a look", () => {
+    useIdeThreadsStore.setState({ layout: "grid" });
     render(<AgentsOverview />);
     const state = () => cardOf("pane:T3@w1").querySelector('[data-testid="ide-agent-state"]')!;
-    expect(state().getAttribute("data-tone")).toBe("building");
+    expect(state().getAttribute("data-tone")).toBe("ready");
     open("pane:T3@w1");
     expect(useIdeChatStore.getState().paneRequest).toMatchObject({ workspaceId: "w1", pane: "T3" });
     expect(useIdeSidePanelStore.getState().spotlight).toEqual({ workspaceId: "w1", pane: "T3" });
@@ -434,14 +528,17 @@ describe("AgentsOverview terminal agents", () => {
   });
 
   it("marks the card whose terminal is spotlit, and a failed one red", () => {
+    useIdeThreadsStore.setState({ layout: "grid" });
     useIdeSidePanelStore.setState({ spotlight: { workspaceId: "w1", pane: "T2" } });
     useWorkspacePanesStore.setState({
-      panes: [pane("T1", "w1", { status: "error", activity: "" }), pane("T2", "w1", { activity: "asking" })],
+      // It never started, so it has no time of its own: it must not read as an old failure.
+      panes: [pane("T1", "w1", { status: "error", activity: "", started_at: null, last_output_at: null }), pane("T2", "w1", { activity: "asking" })],
     });
     render(<AgentsOverview />);
     expect(cardOf("pane:T2@w1").querySelector('[data-testid="ide-agent-title"]')?.getAttribute("aria-current")).toBe("true");
     expect(cardOf("pane:T1@w1").querySelector('[data-testid="ide-agent-title"]')?.getAttribute("aria-current")).toBeNull();
     expect(cardOf("pane:T1@w1").querySelector('[data-testid="ide-agent-state"]')?.getAttribute("data-tone")).toBe("danger");
+    expect(idsIn("needs")).toEqual(["pane:T2@w1", "pane:T1@w1"]);
   });
 
   it("lists the front workspace's folder while the projects are not known yet", () => {
@@ -510,7 +607,7 @@ describe("AgentsOverview hybrid search", () => {
     expect(cards()).toHaveLength(1);
     expect(screen.getByRole("status").textContent).toContain("Word search still works");
     open("pane:T1@w1");
-    expect(useIdeChatStore.getState().paneRequest).toMatchObject({ workspaceId: "w1", pane: "T1" });
+    expect(useIdeThreadsStore.getState().pane).toMatchObject({ workspaceId: "w1", name: "T1" });
   });
 
   it("searches task text within the chosen scope and ranks the best match first", () => {
@@ -561,7 +658,7 @@ describe("AgentsOverview hybrid search", () => {
     expect(worker.messages.at(-1)).toMatchObject({ documents: expect.arrayContaining([expect.objectContaining({ id: "pane:T1@w3" })]) });
     act(() => worker.reply({ type: "result", matches: [{ id: "pane:T1@w3", score: 0.9 }] }));
     open("pane:T1@w3");
-    expect(useIdeChatStore.getState().paneRequest).toMatchObject({ workspaceId: "w3", pane: "T1" });
+    expect(useIdeThreadsStore.getState().pane).toMatchObject({ workspaceId: "w3", name: "T1" });
   });
 });
 
@@ -592,7 +689,7 @@ describe("AgentsOverview simulation", () => {
       thread("merged"),
     ]);
     github.statuses = {
-      "thread:review": request(12),
+      "thread:review": request(12, { review: "review_required" }),
       "thread:merged": request(14, { state: "merged" }),
     };
     render(<AgentsOverview />);
@@ -602,7 +699,7 @@ describe("AgentsOverview simulation", () => {
     expect(figure("thread:busy").getAttribute("data-agent")).toBe("claude");
     expect(figure("thread:busy").getAttribute("data-activity")).toBe("working");
     expect(figure("thread:busy").getAttribute("data-place")).toBe("building");
-    expect(figure("thread:review").getAttribute("data-place")).toBe("review");
+    expect(figure("thread:review").getAttribute("data-place")).toBe("waiting");
     expect(figure("thread:review").getAttribute("data-activity")).toBe("idle");
     // The path ends at Finished: merged work stays on the floor.
     expect(figure("thread:merged").getAttribute("data-place")).toBe("finished");
@@ -634,6 +731,9 @@ describe("AgentsOverview simulation", () => {
     expect(figures()).toHaveLength(12);
     expect(figure("thread:m14")).toBeTruthy();
     expect(figure("thread:m0")).toBeNull();
+    // A failure that was put away is not finished work.
+    setThreads([thread("failed", { needs: "failed", outcome: "error" }), thread("m1")]);
+    expect(figures().map((node) => node.getAttribute("data-figure"))).toEqual(["thread:m1"]);
   });
 
   it("opens the thread of a clicked figure, as a click on its card does", async () => {

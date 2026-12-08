@@ -38,6 +38,14 @@ const STEP_MS = 60;
 const REST = 0.14;
 /** Bar width plus the gap after it, in px: one step of the glide. */
 const PITCH_PX = 4;
+/**
+ * Shortest pause before the next frame is asked for, in ms. Every step of the
+ * glide makes the browser lay out its compositing layers again. Drawn at the
+ * full rate of a 480 Hz monitor, that took the window's main thread from
+ * about a third busy to over 90 %. Less than one 60 Hz frame, so a 60 Hz screen still
+ * gets every frame, and a faster one gets at most about 80 a second.
+ */
+const FRAME_PAUSE_MS = 12;
 
 /** "0:07", "1:42" — mm:ss with no leading hour nobody dictates for. */
 export function formatElapsed(ms: number): string {
@@ -69,6 +77,7 @@ function Waveform() {
     // shows `live` and slides in from the right.
     const history = new Array<number>(bars.length - 1).fill(0);
     let frame = 0;
+    let pause = 0;
     let stepStart = performance.now();
     let lastFrame = stepStart;
     let peak = 0;
@@ -102,11 +111,18 @@ function Waveform() {
         peak = level;
       }
       paint((now - stepStart) / STEP_MS);
-      frame = window.requestAnimationFrame(tick);
+      // A real pause, not a frame that returns early: an animation frame that
+      // draws nothing still makes the browser run its whole frame.
+      pause = window.setTimeout(() => {
+        frame = window.requestAnimationFrame(tick);
+      }, FRAME_PAUSE_MS);
     };
     paint(0);
     frame = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(frame);
+    return () => {
+      window.clearTimeout(pause);
+      window.cancelAnimationFrame(frame);
+    };
   }, []);
 
   return (

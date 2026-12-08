@@ -18,6 +18,12 @@ export interface SideFile {
   diff: DiffFile[] | null;
   /** The line the answer pointed at (`config.py:3134`); the tab opens there. */
   line?: number;
+  /** Resolve references written in a chat answer, including folders. */
+  fromChat?: boolean;
+  /** Folders the answer named in full, searched for a relative name. */
+  folders?: string[];
+  /** Folder to return to after opening an entry from its listing. */
+  parent?: SideFile;
 }
 
 interface SideFileState {

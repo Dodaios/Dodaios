@@ -266,6 +266,17 @@ def _not_the_main_instance(monkeypatch):  # noqa: ANN001
 
 
 @pytest.fixture(autouse=True)
+def _no_saved_cli_model_lists():
+    """A test's fake CLI answer is not the next test's saved model list.
+
+    ``dodaios.agent_chat.model_lists`` keeps each CLI's last answer in the data
+    dir, which the whole session shares. Removed before each test only: after
+    one, its patches (a ``Path.unlink`` that fails) can still be in place.
+    """
+    (_TEST_DATA_DIR / "agent_chat" / "cli_models.json").unlink(missing_ok=True)
+
+
+@pytest.fixture(autouse=True)
 def _society_runtime_isolated():
     """Put the process-wide society runtime back after every test.
 
@@ -562,6 +573,24 @@ def _macos_shell_registration_in_tmp(tmp_path_factory, monkeypatch):  # noqa: AN
     # bundle is (re)built; a suite that does so must not skew a real launch's decision.
     monkeypatch.setattr(mab, "_rebuild_marker_path", lambda: agents / "macos-bundle-rebuild.json")
     yield agents
+
+
+@pytest.fixture(autouse=True)
+def _github_names_offline(monkeypatch):  # noqa: ANN001
+    """Keep the GitHub rename lookup off the network.
+
+    A folder's repository label is the name GitHub gives it today
+    (``github_link.current_repository``), which asks GitHub once per repository.
+    Every suite that connects a folder with a GitHub remote would reach out
+    (and read the developer's real ``gh`` login). Here GitHub knows nothing, so
+    each name stays as written; ``test_github_current_name`` puts the real
+    lookup back on a mock transport.
+    """
+    from dodaios.agentic_ide import github_link
+
+    monkeypatch.setattr(github_link, "_lookup_current_name", lambda _repo: None)
+    monkeypatch.setattr(github_link, "_current_names", {})
+    yield
 
 
 @pytest.fixture(autouse=True)

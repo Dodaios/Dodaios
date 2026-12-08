@@ -28,6 +28,7 @@ SECTION_READS: Final[dict[str, tuple[str, ...]]] = {
     "agentic-ide": ("work_board", "agentic-ide-status"),
     "agentic-ide-classic": ("agentic-ide-status",),
     "chat-workspace": ("agentic-ide-status",),
+    "factory": ("GET /api/agent-chat/factory/orders",),
     "chats": ("GET /api/chats",),
     "sessions": ("session-latest-turn", "GET /api/sessions"),
     "board": ("GET /api/board/personal/summary",),
@@ -66,6 +67,7 @@ SECTION_READS: Final[dict[str, tuple[str, ...]]] = {
     "cli-test-hub": ("GET /api/clis",),
     "self-build": ("GET /api/self-build",),
     "self-improvement": ("GET /api/self-improvement",),
+    "folio": ("GET /api/folio",),
 }
 
 
@@ -90,7 +92,7 @@ AREAS: Final[tuple[Area, ...]] = (
         "(how a new one opens) and as terminal panes in grid workspaces, addressed by stable "
         "id. workspace-orchestrate find reaches any thread, old ones too, by its code "
         "(#3f9a2c) or by words, and returns the link that shows it in your answer",
-        sections=("agentic-ide", "agentic-ide-classic", "chat-workspace"),
+        sections=("agentic-ide", "agentic-ide-classic", "chat-workspace", "factory"),
         acts=("delegate", "workspace-orchestrate", "workspace-git"),
     ),
     Area(
@@ -150,9 +152,10 @@ AREAS: Final[tuple[Area, ...]] = (
     Area(
         "Extensions",
         "skills, plugins, MCP servers, the marketplace, docs, coding-CLI inventory, self-build, "
-        "self-improvement (what the assistant learned by itself and the measurement behind it)",
+        "self-improvement (what the assistant learned by itself and the measurement behind it), "
+        "folio (work proposed for the person's coding projects, its runs and reviews)",
         sections=("skills", "plugins", "mcps", "marketplace", "docs", "clis", "cli-test-hub",
-                  "self-build", "self-improvement"),
+                  "self-build", "self-improvement", "folio"),
         acts=("create-skill", "run-skill", "manage-mcp-server", "marketplace-install"),
     ),
     Area(

@@ -1,9 +1,9 @@
 """Explicit, secret-free GPT-Live setup and model selection.
 
 The saved selection lives here, in core, because ``JarvisConfig.live`` holds it.
-The session text itself (prompt rules, tool wiring) is built in
-``dodaios.live.config`` and imported on first use, so loading the config does
-not load the live prompt rules.
+The session text itself (prompt rules, tool wiring) is built by
+``dodaios.live.config.build_session_config``, so loading the config does not
+load the live prompt rules.
 """
 
 from __future__ import annotations
@@ -49,16 +49,3 @@ class LiveConfig(BaseModel):
                 "reasoning_effort": self.subscription_reasoning_effort,
             }
         )
-
-    def backend_config(self, *, language: str, tools: list[dict], identity: str = "") -> dict:
-        """Use the same Jarvis instructions and tools for client-managed reasoning."""
-        effective = self.for_session().model_copy(update={"auth_mode": "api_key"})
-        return effective.session_config(language=language, tools=tools, identity=identity)[
-            "delegation"
-        ]["responses"]
-
-    def session_config(self, *, language: str, tools: list[dict], identity: str = "") -> dict:
-        """The GPT-Live session; ``identity`` is ``dodaios.brain.identity.identity_block``."""
-        from dodaios.live.config import build_session_config
-
-        return build_session_config(self, language=language, tools=tools, identity=identity)

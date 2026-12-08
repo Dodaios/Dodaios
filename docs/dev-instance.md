@@ -37,7 +37,7 @@ live one over its lock and port.
 
 `dodaios/core/instance.py` is the one place that knows what differs; everything
 else asks it (`current_instance()`): `dodaios.core.config.DATA_DIR`,
-`load_config` (port offsets, `memory.data_dir`), `dodaios.ui.icon_utils` (AUMID,
+`load_config` (port offsets, `memory.data_dir`), `dodaios.desktop_shell.icon_utils` (AUMID,
 shortcut, branded exe, icon), `dodaios.ui.desktop_app.WINDOW_TITLE`, the tray,
 `dodaios.setup.state`, the Agentic-IDE resume store, `SpeechPipeline` (wake word,
 hotkeys), the Friends stack (channels), the launcher (autostart), and

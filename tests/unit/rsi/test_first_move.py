@@ -26,7 +26,16 @@ from dodaios.rsi.bench import first_move, lead_replay, run, seedsuite
 from dodaios.rsi.bench.first_move import Expect, Move
 from dodaios.rsi.bench.lead_cli import ClaudeReplay
 from dodaios.rsi.bench.lead_replay import FirstMoveWorld, LeadInput, Platform
-from dodaios.rsi.bench.model import Domain, Result, Role, Source, Split, Task, task_id
+from dodaios.rsi.bench.model import (
+    Domain,
+    Measured,
+    Result,
+    Role,
+    Source,
+    Split,
+    Task,
+    task_id,
+)
 from dodaios.rsi.bench.own import lead as own_lead
 from dodaios.rsi.bench.store import BenchStore
 from dodaios.rsi.budget import BUDGET_SHARE, CEILING_CALLS, FIRST_MOVE_CALLS, Budget
@@ -196,6 +205,47 @@ def test_the_budget_stops_when_the_person_comes_back() -> None:
     assert budget.take() == "the person is back"
 
 
+def test_the_budget_stops_after_three_failed_replays_in_a_row() -> None:
+    budget = Budget(40)
+    for error in ("no first move", "no first move", "", "no first move", "no first move"):
+        assert budget.take() == ""
+        budget.outcome(error)  # one that works starts the count again
+    assert budget.take() == "" and budget.stopped == ""
+    budget.outcome("the CLI ended before a first move (exit 1): what it said itself")
+    assert "3 replays in a row failed" in budget.take() and "(exit 1)" in budget.stopped
+    assert "itself" not in budget.stopped  # the reason is logged, the CLI's words are not
+    assert budget.held() == budget.stopped == budget.public()["stopped"]
+    assert budget.calls == 6  # the refused one is not counted
+    budget.outcome("")  # it stays stopped for the rest of the round
+    assert budget.take() == budget.stopped
+
+
+def test_failing_replays_of_a_comparison_end_after_three_and_the_rest_waits() -> None:
+    asked: list[str] = []
+
+    def failing(lead: LeadInput, platform: Platform) -> Move:
+        asked.append(lead.message)
+        return Move(error="no first move within 180 s")
+
+    said = dodaios_harness.lead_message(
+        "Ask Scout", continuation=False, brief=lambda: dodaios_harness.BRIEF_LINE
+    )
+    world = FirstMoveWorld(
+        platform=Platform("claude-cli", "opus"),
+        driver=failing,
+        budget=Budget(40),
+        recorded={n: _row(n, f"t{n}", kind="text", message=said) for n in range(10)}.get,
+    )
+    tasks = [
+        Task(f"t{n}", Domain.FIRST_MOVE, Source.MINED, f"g{n}", {"turn": {"seq": n}}, _check(()))
+        for n in range(10)
+    ]
+    found = [lead_replay.run(task, world) for task in tasks]
+    assert len(asked) == world.budget.calls == 3
+    assert [r.void for r in found[:3]] == ["could not run"] * 3
+    assert all(r.void.startswith("budget: 3 replays in a row failed") for r in found[3:])
+
+
 def test_the_budget_starts_no_call_once_the_backend_lets_go() -> None:
     gone = {"now": False}
     budget = Budget(40, halted=lambda: gone["now"])
@@ -228,14 +278,39 @@ def test_an_old_usage_snapshot_counts_as_unreadable(monkeypatch) -> None:
     from dodaios import agent_accounts, agent_usage
     from dodaios.rsi import budget as budgets
 
-    window = SimpleNamespace(kind="session", percent=12.0, scope_label=None, raw_label=None)
+    def window_of(percent: float, resets_at: str | None = None, minutes: int | None = None) -> Any:
+        return SimpleNamespace(
+            kind="session",
+            percent=percent,
+            scope_label=None,
+            raw_label=None,
+            resets_at=resets_at,
+            window_minutes=minutes,
+        )
+
+    window = window_of(12.0)
     found = SimpleNamespace(status="ok", windows=(window,), source="cached", as_of=1000.0)
     account = SimpleNamespace(id="a1")
     monkeypatch.setattr(agent_usage, "supports_usage", lambda platform: True)
     monkeypatch.setattr(agent_accounts, "active_account", lambda platform: account)
     monkeypatch.setattr(agent_usage, "collect", lambda accounts: {"a1": found})
     assert budgets.plan_usage("claude", now=lambda: 1000.0 + 60) == {"session:": 12.0}
-    assert budgets.plan_usage("claude", now=lambda: 1000.0 + budgets.USAGE_FRESH_S + 1) is None
+    old = 1000.0 + budgets.USAGE_FRESH_S + 1
+    assert budgets.plan_usage("claude", now=lambda: old) is None
+    # It cannot say there is room, but a window it shows as full is full until it resets.
+    for full, stops in (
+        (window_of(85.0, resets_at="1970-01-01T01:00:00+00:00"), True),  # at 3600 s
+        (window_of(85.0, resets_at="1970-01-01T00:20:00+00:00"), False),  # reset at 1200 s
+        (window_of(85.0, minutes=300), True),  # no time, but it lasts five hours
+        (window_of(85.0, minutes=10), False),
+        (window_of(85.0), False),  # nothing says when it resets
+        (window_of(79.0, minutes=300), False),
+    ):
+        found.windows = (window, full)
+        read = budgets.plan_usage("claude", now=lambda: old)
+        assert read == ({"session:": 85.0} if stops else None)
+        assert bool(Budget(40, usage=lambda read=read: read).take()) is stops
+    found.windows = (window,)
     live = SimpleNamespace(status="ok", windows=(window,), source="live", as_of=None)
     monkeypatch.setattr(agent_usage, "collect", lambda accounts: {"a1": live})
     assert budgets.plan_usage("claude") == {"session:": 12.0}
@@ -466,6 +541,43 @@ def seed_box(tmp_path: Path):
     yield build
     for box in made:
         box.close()
+
+
+def test_a_result_that_was_paid_for_is_kept_when_the_backend_ends_in_the_middle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class BackendEnds(BaseException):
+        """What no handler of a run catches, like the end of the process."""
+
+    asked: list[str] = []
+
+    def runner(task: Task, worlds: Any) -> Measured:
+        if len(asked) == 2:
+            raise BackendEnds
+        asked.append(task.id)
+        return Measured(1.0, 10, seat="claude-cli:opus", calls=1)
+
+    monkeypatch.setitem(run._RUNNERS, Domain.FIRST_MOVE, runner)
+    tasks = [
+        Task(f"t{n}", Domain.FIRST_MOVE, Source.MINED, f"g{n}", {"turn": {"seq": n}}, _check(()))
+        for n in range(4)
+    ]
+    path = tmp_path / "bench.db"
+    bench = BenchStore(path)
+    arm = run.arm_of(overlays.Overlay())
+    with pytest.raises(BackendEnds):
+        run.measure(tasks, overlays.Overlay(), {}, arm=arm, store=bench)
+    bench.close()
+
+    again = BenchStore(path)  # the next start reads them and asks only for the rest
+    monkeypatch.setitem(
+        run._RUNNERS,
+        Domain.FIRST_MOVE,
+        lambda task, worlds: asked.append(task.id) or Measured(1.0, 10, seat="claude-cli:opus"),
+    )
+    found = run.measure(tasks, overlays.Overlay(), {}, arm=arm, store=again)
+    again.close()
+    assert [r.task_id for r in found] == [t.id for t in tasks] == asked
 
 
 def test_an_unchanged_arm_is_never_paid_for_twice(seed_box) -> None:

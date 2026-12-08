@@ -63,12 +63,16 @@ describe("QuickSwitcher", () => {
     expect(labels).toEqual(sorted);
   });
 
-  it("goes to the top match on Enter and closes", () => {
+  it.each([
+    ["agentic", "agentic-ide"],
+    ["ide", "agentic-ide"],
+    ["ideas", "folio"],
+  ])("opens the top match for %j on Enter and closes", (query, section) => {
     const state = renderOpen();
     const input = screen.getByTestId("quick-switcher-input");
-    fireEvent.change(input, { target: { value: "agentic" } });
+    fireEvent.change(input, { target: { value: query } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+    expect(useEventStore.getState().activeSection).toBe(section);
     expect(state.open).toBe(false);
   });
 
@@ -168,7 +172,7 @@ describe("QuickSwitcher", () => {
       fireEvent.change(screen.getByTestId("quick-switcher-input"), { target: { value: "mobile pages" } });
       const row = await screen.findByTestId("quick-switch-pane-ws-2-codex-3");
       fireEvent.click(row);
-      expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+      expect(useEventStore.getState().activeSection).toBe("agentic-ide-classic");
       expect(useIdeProjectsStore.getState().action).toMatchObject({
         kind: "activate-workspace",
         workspaceId: "ws-2",

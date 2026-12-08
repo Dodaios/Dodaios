@@ -73,6 +73,20 @@ class FakeSocket {
 
 describe("agent-chat store surfaces", () => {
 
+  it("uses the listed coding thread's seat while its socket snapshot is pending", async () => {
+    const listed = { ...session("listed", "agent"), provider: "antigravity", model: "gemini-4-neon" };
+    stubFetch([listed]);
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const store = createAgentChatStore("agent");
+    store.setState({ sessions: [listed], draft: { ...store.getState().draft, provider: "openai-codex", model: "gpt-6.2-astra" } });
+    store.getState().openSession("listed");
+    expect(store.getState().draft).toMatchObject({ provider: "antigravity", model: "gemini-4-neon" });
+    store.getState().openSession("unlisted");
+    expect(store.getState().draft).toMatchObject({ provider: "", model: "" });
+    await store.getState().loadCatalog();
+    store.getState().disconnect();
+  });
+
   it("reconciles a Society permission draft from a clamped PATCH response", async () => {
     const active = { ...session("society:reader", "society"), permission_mode: "plan" };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(active), { status: 200 })));
@@ -254,6 +268,11 @@ describe("agent-chat store surfaces", () => {
     };
     expect(joinProviderOptions([provider], [])[0].connected).toBe(true);
     expect(joinProviderOptions([{ ...provider, api_key_set: false }], [])[0].connected).toBe(false);
+    // A CLI whose login the catalog tells; without that word, installed is enough.
+    const cli = { ...provider, runner: "devin-cli", cli_installed: true };
+    expect(joinProviderOptions([cli], [])[0].connected).toBe(true);
+    expect(joinProviderOptions([{ ...cli, signed_in: true }], [])[0].connected).toBe(true);
+    expect(joinProviderOptions([{ ...cli, signed_in: false }], [])[0].connected).toBe(false);
   });
 
   it("counts a coding CLI the Agents tab has no card for as connected once installed", () => {
@@ -646,6 +665,33 @@ describe("thread running state stays in step with the turn", () => {
 
   const at = (seq: number, kind: string, payload: Record<string, unknown>, ts = Date.now()): AgentChatEvent => ({ seq, ts_ms: ts, kind, payload });
 
+  it("uses the opened thread's own seat when the list arrives before its socket snapshot", async () => {
+    const row = { ...session("linked", "agent"), provider: "antigravity", model: "gemini-4-neon" };
+    stubFetch([row]);
+    const store = make("linked-seat");
+    store.getState().openSession(row.session_id);
+    expect(store.getState().draft.provider).toBe("");
+    await store.getState().loadSessions();
+    expect(store.getState().activeSession?.session_id).toBe(row.session_id);
+    expect(store.getState().draft).toMatchObject({ provider: "antigravity", model: "gemini-4-neon" });
+  });
+
+  it("reopens a thread on the seat last confirmed by its socket", () => {
+    const row = { ...session("listed", "agent"), provider: "openai-codex", model: "Gemini Neon" };
+    const resolved = { ...row, provider: "antigravity", model: "gemini-4-neon" };
+    stubFetch([row]);
+    const store = make("confirmed-seat");
+    const ws = openWith(store, row, []);
+    ws.frame({ type: "snapshot", session: resolved, events: [] });
+    store.getState().openSession("other");
+    store.getState().openSession(row.session_id);
+    expect(store.getState().draft).toMatchObject({ provider: "antigravity", model: "gemini-4-neon" });
+    store.getState().ingest(at(1, "session_updated", { provider: "openai-codex", model: "gpt-6.2-astra" }));
+    store.getState().openSession("other");
+    store.getState().openSession(row.session_id);
+    expect(store.getState().draft).toMatchObject({ provider: "openai-codex", model: "gpt-6.2-astra" });
+  });
+
   it("counts a message sent after the last turn as running until its turn starts, then trusts the report", () => {
     const t0 = 1_000_000;
     const turnDone: Timeline = {
@@ -1035,5 +1081,49 @@ describe("the mode Build returns to", () => {
     // The plan is approved: the thread is in that mode, and so is the pill.
     store.getState().ingest(chatEvent(2, "session_updated", { permission_mode: "default" }));
     expect(store.getState().draft).toMatchObject({ permissionMode: "default", buildMode: "default" });
+  });
+
+  it("keeps Plan on rather than sending an empty mode while the ladder is unknown", async () => {
+    // #2103: the front page left Plan before its catalog arrived, sent "" and
+    // the session route refused it with "permission_mode must be one of ...".
+    const row = { ...session("p4", "jarvis"), permission_mode: "plan" };
+    const { store, patches } = openThread(row);
+    store.setState({ catalog: null, draft: { ...draft, permissionMode: "plan", buildMode: "" } });
+
+    await store.getState().setPlan(false);
+
+    expect(patches).toEqual([]);
+    expect(store.getState().draft.permissionMode).toBe("plan");
+  });
+
+  it("sends the next message after the server refused a pick on the front page", async () => {
+    // #2103: a refused PATCH stayed in the pick queue and failed every later
+    // message with its error, so the chat could not be used until a reload.
+    const lead = { ...session("lead", "jarvis"), permission_mode: "ask" };
+    const sent: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === "PATCH") {
+          return new Response(JSON.stringify({ detail: "permission_mode must be one of ask, accept-edits, plan, bypass" }), { status: 400 });
+        }
+        if (url.endsWith("/messages")) {
+          sent.push(url);
+          return new Response(JSON.stringify({ turn_id: "t1" }), { status: 200 });
+        }
+        return new Response(JSON.stringify(lead), { status: 200 });
+      }),
+    );
+    const store = createAgentChatStore("jarvis", "refused-pick");
+    store.setState({ activeSessionId: lead.session_id, activeSession: lead, sessions: [lead] });
+
+    await store.getState().setDraft({ permissionMode: "default" });
+    expect(store.getState().lastError).toContain("permission_mode must be one of");
+
+    await store.getState().send("hello");
+
+    expect(sent).toHaveLength(1);
+    store.getState().disconnect();
   });
 });

@@ -94,6 +94,9 @@ class TestPricingTable:
             "gemini-3.5-flash",
             "gemini-3.5-flash-lite",
             "gemini-3.6-flash",
+            "gemini-4-live",
+            "gemini-3.8-live",
+            "gemini-3.8-live-extended-thinking",
             "gemini-3.1-flash-live-preview",
             "google/gemini-3.5-flash",
             "google/gemini-3.6-flash",
@@ -116,11 +119,18 @@ class TestPricingTable:
 
 
 class TestCalculateRealtimeCostUsd:
-    def test_audio_rates_apply_for_live_model(self) -> None:
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "gemini-4-live",
+            "gemini-3.8-live",
+            "gemini-3.8-live-extended-thinking",
+            "gemini-3.1-flash-live-preview",
+        ],
+    )
+    def test_audio_rates_apply_for_live_model(self, model: str) -> None:
         # 1M audio in + 1M audio out at gemini live rates: 3.0 + 12.0
-        cost = calculate_realtime_cost_usd(
-            "gemini-3.1-flash-live-preview", 0, 0, 1_000_000, 1_000_000
-        )
+        cost = calculate_realtime_cost_usd(model, 0, 0, 1_000_000, 1_000_000)
         assert cost == pytest.approx(15.0)
 
     def test_text_and_audio_combined(self) -> None:

@@ -21,6 +21,7 @@ from dodaios.agent_chat.permissions import (
     ladder_key,
     permission_modes,
 )
+from dodaios.agent_chat.subagent_transcripts import supports_subagent_discovery
 from dodaios.agent_chat.surface_kits import kit_for
 from dodaios.agent_chat.tools import shell_label
 from dodaios.ui.web import agent_chat_routes as _r
@@ -29,6 +30,7 @@ from dodaios.ui.web.agent_chat_routes.models import (
     ProviderHealthRow,
     SurfaceName,
 )
+from dodaios.workspace.launch_picks import reads_running
 
 router = APIRouter()
 
@@ -81,18 +83,24 @@ async def get_catalog(
         ignore_user_config=kit_for(surface).brain_runner and cli_seats,
     ):
         live_models = await _r._live_cli_models() if cli_seats else {}
+        models_loading = cli_seats and reads_running()
     # Off the event loop: every CLI row resolves its binary on PATH, and that
     # many ``shutil.which`` walks cost ~0.3 s on a Windows PATH — a stall the
     # whole app shared on every composer open (AP-26 spirit, async-def freeze).
     rows = await asyncio.to_thread(_r._catalog_rows, surface, live_models)
     return {
         "providers": rows,
+        # A CLI is still listing its models (``agy models`` can take half a
+        # minute): the composer reads the catalog again shortly.
+        "models_loading": models_loading,
         "default_cwd": svc.default_cwd(surface),
         "shell": shell_label(),
         # This backend takes a plan's review with its answer (plan_review.py).
         # A window newer than its backend reads the missing flag and keeps the
         # plan read-only, instead of sending edits that would be dropped.
         "plan_review": True,
+        # Portable context handover across coding-agent runners and models.
+        "context_handover": True,
         "selection": (
             selection.to_dict()
             if surface == "jarvis" and (selection := svc.store.chat_selection()) is not None
@@ -123,6 +131,11 @@ def _catalog_rows(
         d["cli_installed"] = _r._cli_installed(runner) if runner not in ("api", "brain") else None
         if runner in ("api", "brain") and not row.keyless and row.id not in JARVIS_TO_WORKER_SLUG:
             d["api_key_set"] = bool(get_provider_secret(row.id))
+        if runner == "devin-cli":
+            # It has no row in the agents' status, so its login is told here.
+            from dodaios.devin_auth import login_present
+
+            d["signed_in"] = login_present()
         # A CLI that publishes its own model list (agy, Codex) overrides the
         # curated fallback with what THIS account can actually pick.
         if d["cli_installed"] and runner in live_models:
@@ -150,6 +163,12 @@ def _catalog_rows(
         # to a seat that would read it as plain text.
         # A plain chat has nothing to complete against: no commands, no files.
         d["typeahead"] = [] if plain else list(typeahead.triggers_for(runner, surface))
+        d["subagent_discovery"] = supports_subagent_discovery(runner)
+        from dodaios.agent_chat.context_handover import capability_for_runner
+        from dodaios.agent_chat.runner_cli.cloud import cloud_capability_dict
+
+        d["cloud"] = cloud_capability_dict(runner) if surface == "agent" else None
+        d["context_handover"] = capability_for_runner(runner)
         if agents:
             d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))
@@ -276,6 +295,10 @@ def _cli_auth_status(runner: str) -> Any | None:
         from dodaios.grok_build_auth import GrokBuildAuthService
 
         return GrokBuildAuthService().status()
+    if runner == "devin-cli":
+        from dodaios.devin_auth import DevinAuthService
+
+        return DevinAuthService().status()
     return None
 
 

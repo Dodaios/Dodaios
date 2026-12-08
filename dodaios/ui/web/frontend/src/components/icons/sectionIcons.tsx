@@ -143,6 +143,25 @@ export const MeasureIcon = defineIcon(
   </>,
 );
 
+/** A lightbulb for the ideas the assistant researches and builds. */
+export const FolioIcon = defineIcon(
+  "FolioIcon",
+  <>
+    <path d="M9 16c0-2-3.5-3.2-3.5-7a6.5 6.5 0 0 1 13 0c0 3.8-3.5 5-3.5 7z" />
+    <path d="M9.5 19h5M10.5 21.5h3" />
+  </>,
+);
+
+/** A works with a saw-tooth roof and a stack: where orders are made. */
+export const FactoryIcon = defineIcon(
+  "FactoryIcon",
+  <>
+    <path d="M3.5 20V10.5l5 3v-3l5 3V6.5h4V20Z" />
+    <path d="M3.5 20h17" />
+    <path d="M8 16.5h1.5M12.5 16.5H14" />
+  </>,
+);
+
 /** Three tiles and a fourth turned on its corner: something added on. */
 export const ExtensionsIcon = defineIcon(
   "ExtensionsIcon",

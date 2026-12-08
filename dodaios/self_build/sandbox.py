@@ -169,7 +169,7 @@ async def run(
     try:
         for seat in seats:
             if seat.billing.startswith("subscription"):
-                from dodaios.core.task_agent import subscription_seat_off_loop
+                from dodaios.brain.task_seats import subscription_seat_off_loop
 
                 pair = await subscription_seat_off_loop(seat.provider)
                 if pair is None or pair[1] not in _SCOPED_RUNNERS:

@@ -119,6 +119,7 @@ class SecretBody(BaseModel):
 class SwitchBody(BaseModel):
     provider: str = Field(..., min_length=1)
     persist: bool = Field(default=True, description="Write the selection to jarvis.toml")
+    gemini_access: Literal["api_key", "subscription"] | None = None
     accept_experimental: bool = Field(
         default=False,
         description="Acknowledge an explicitly selected experimental provider",
@@ -1338,7 +1339,7 @@ async def list_provider_families() -> dict[str, Any]:
     Presence only — never a key value. Built off the event loop: every family
     reads its key slots from the OS keyring.
     """
-    from .provider_families import build_families
+    from dodaios.providers.families import build_families
 
     return {"families": await asyncio.to_thread(build_families)}
 
@@ -4793,8 +4794,9 @@ async def tts_preview(body: TtsPreviewBody) -> Response:
     sentence. Any failure (no key / 4xx / transport) is a clean 4xx/5xx JSON
     error — never a 500 that breaks the page — so the picker can show a toast.
     """
-    lang = (body.language or _TTS_PREVIEW_DEFAULT_LANG).lower().split("-", 1)[0]
-    sample = _TTS_PREVIEW_SAMPLES.get(lang, _TTS_PREVIEW_SAMPLES[_TTS_PREVIEW_DEFAULT_LANG])
+    raw = (body.language or "").strip().lower().replace("_", "-").split("-", 1)[0]
+    lang = raw if raw in _TTS_PREVIEW_SAMPLES else _TTS_PREVIEW_DEFAULT_LANG
+    sample = _TTS_PREVIEW_SAMPLES[lang]
 
     from dodaios.core.config import TTSConfig
     from dodaios.plugins.tts import _build_provider, _canonical_tts_name
@@ -4804,9 +4806,8 @@ async def tts_preview(body: TtsPreviewBody) -> Response:
     # Build the EXACT requested family (not the key-aware cross-resolve) so the
     # preview plays what the user picked. A missing key makes synthesize fall
     # back / error → an honest 502 toast, never a broken page.
-    tcfg = TTSConfig(provider=fam, model=body.model or None)
     try:
-        tts = _build_provider(tcfg, fam)
+        tts = _build_provider(TTSConfig(provider=fam, model=body.model or None), fam)
     except Exception as exc:  # noqa: BLE001 — never 500 the page
         raise HTTPException(
             status_code=400, detail=f"Cannot preview {body.provider!r}: {exc}"
@@ -4851,16 +4852,16 @@ class ReadAloudBody(BaseModel):
 
 def _read_aloud_language(text: str, requested: str, cfg: Any) -> str:
     """The language to speak: the caller's, else the text's, else the voice's own."""
-    from dodaios.core.turn_language import detect_text_language
+    from dodaios.core.turn_language import detect_conversation_language
 
-    lang = (requested or "").strip().lower().split("-", 1)[0]
+    lang = (requested or "").strip().lower().replace("_", "-").split("-", 1)[0]
     if lang in _READ_ALOUD_BCP47:
         return lang
-    detected = detect_text_language(text)
+    detected = detect_conversation_language(text)
     if detected in _READ_ALOUD_BCP47:
         return detected
     configured = str(getattr(getattr(cfg, "tts", None), "language_code", "") or "")
-    configured = configured.lower().split("-", 1)[0]
+    configured = configured.strip().lower().replace("_", "-").split("-", 1)[0]
     return configured if configured in _READ_ALOUD_BCP47 else "en"
 
 
@@ -5044,71 +5045,59 @@ async def stt_switch(body: SwitchBody, request: Request) -> dict[str, Any]:
     }
 
 
-@router.post("/realtime/switch")
-async def realtime_switch(body: SwitchBody, request: Request) -> dict[str, Any]:
-    """Switch the active realtime provider.
+async def _verify_realtime_access(spec: Any, body: SwitchBody, request: Request) -> str:
+    from dodaios.ui.web.realtime_switch_access import verify_google_subscription_switch
 
-    The desktop and browser runtimes resolve the selected provider whenever a
-    voice call opens. An active call is closed and reopened against the new
-    provider; no application restart is required. Realtime is cross-family
-    (AP-22), so validation is registry/tier based.
-    """
-    spec = get_spec(body.provider)
-    if spec is None:
-        raise HTTPException(status_code=404, detail=f"Unknown provider: {body.provider}")
-    if spec.tier != "realtime":
-        raise HTTPException(
-            status_code=400,
-            detail=(f"Provider '{body.provider}' is not a realtime provider (tier={spec.tier})"),
+    sub_status = await verify_google_subscription_switch(
+        body.provider, body.gemini_access, _resolve_cfg(request), request
+    )
+    if sub_status is not None:
+        return sub_status
+    if not await _provider_credential_present_async(spec, request):
+        msg = (
+            f"Provider '{body.provider}' has no configured credentials. "
+            "Connect or configure this provider first."
         )
-    if spec.experimental and not body.accept_experimental:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Provider '{body.provider}' is experimental. Explicitly acknowledge "
-                "the experimental transport before activating it."
-            ),
-        )
-    credential_present = await _provider_credential_present_async(spec, request)
-    if not credential_present:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Provider '{body.provider}' has no configured credentials. "
-                "Connect or configure this provider first."
-            ),
-        )
+        raise HTTPException(status_code=409, detail=msg)
     try:
         from dodaios.core.registry import load
         from dodaios.realtime.protocol import RealtimeProvider
 
-        provider_cls = load(
-            "jarvis.realtime",
-            body.provider,
-            protocol=RealtimeProvider,
-        )
+        provider_cls = load("jarvis.realtime", body.provider, protocol=RealtimeProvider)
         verify_activation = getattr(provider_cls, "verify_activation", None)
         if callable(verify_activation):
             result = verify_activation(_resolve_cfg(request))
             if inspect.isawaitable(result):
-                # A cold activation gate can start app-server, whose RPCs each
-                # carry ~20s timeouts. Bound the whole HTTP response instead
-                # of letting a wedged gate hold the request open indefinitely.
                 await asyncio.wait_for(result, timeout=45.0)
     except TimeoutError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail=("The provider's activation check timed out. Try again in a moment."),
-        ) from exc
+        msg = "The provider's activation check timed out. Try again in a moment."
+        raise HTTPException(status_code=409, detail=msg) from exc
     except Exception as exc:  # noqa: BLE001 - provider gate returns a safe 409
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return ""
 
+
+@router.post("/realtime/switch")
+async def realtime_switch(body: SwitchBody, request: Request) -> dict[str, Any]:
+    """Verify the billing choice, persist it and reconnect the active call."""
+    spec = _require_realtime_provider(body.provider)
+    if spec.experimental and not body.accept_experimental:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"Provider '{body.provider}' is experimental. Explicitly acknowledge "
+                    "the experimental transport before activating it."),
+        )
+    access_status = await _verify_realtime_access(spec, body, request)
     cfg = _resolve_cfg(request)
     if body.persist:
         try:
             from dodaios.core.config_writer import set_realtime_provider
+            from dodaios.core.google_access import set_google_live_access
 
-            set_realtime_provider(body.provider)
+            if body.gemini_access is not None:
+                set_google_live_access(body.gemini_access)
+            else:
+                set_realtime_provider(body.provider)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
@@ -5116,6 +5105,8 @@ async def realtime_switch(body: SwitchBody, request: Request) -> dict[str, Any]:
 
     if cfg is not None and getattr(cfg, "brain", None) is not None:
         try:
+            if body.gemini_access is not None:
+                cfg.google.live_access = body.gemini_access
             realtime_cfg = getattr(cfg.brain, "realtime", None)
             if realtime_cfg is None:
                 from dodaios.core.config import BrainTierConfig
@@ -5153,6 +5144,7 @@ async def realtime_switch(body: SwitchBody, request: Request) -> dict[str, Any]:
     return {
         "ok": True,
         "active": body.provider,
+        "access_status": access_status,
         "persisted": body.persist,
         "restart_required": False,
         "session_restarted": session_restarted,

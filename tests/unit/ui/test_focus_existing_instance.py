@@ -85,7 +85,7 @@ def test_the_launch_hands_its_foreground_right_to_the_running_instance(monkeypat
 
 
 def test_allow_foreground_is_a_quiet_no_op_off_windows(monkeypatch):
-    from dodaios.ui import foreground_grant
+    from dodaios.platform import foreground_grant
 
     monkeypatch.setattr(foreground_grant.sys, "platform", "linux")
     assert foreground_grant.allow_foreground(1234) is False

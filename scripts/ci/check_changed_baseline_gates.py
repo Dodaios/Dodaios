@@ -24,6 +24,7 @@ from dodaios.core.process_utils import (  # noqa: E402
     NO_WINDOW_CREATIONFLAGS,
     ensure_standard_streams,
 )
+from scripts.ci import _route_sources  # noqa: E402
 from scripts.ci import check_async_routes as async_gate  # noqa: E402
 from scripts.ci import check_silent_exception_handlers as silent_gate  # noqa: E402
 
@@ -119,7 +120,7 @@ def added_findings(base: str, changed: set[str], gate: str) -> list[str]:
         for path in changed
         if path.startswith("dodaios/")
         and path.endswith(".py")
-        and (gate == "silent" or path.startswith("dodaios/ui/web/") and path.endswith("_routes.py"))
+        and (gate == "silent" or _route_sources.is_route_source(path))
     )
     added: list[str] = []
     for path in sorted(paths):

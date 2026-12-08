@@ -214,22 +214,23 @@ def classify_response(
     if not norm:
         return "unknown"
 
-    if language == "en":
-        veto_pats = _VETO_PATTERNS_EN
-        confirm_pats = _CONFIRM_PATTERNS_EN
-        ambig_pats = _AMBIGUOUS_PATTERNS_EN
-    elif language == "es":
+    norm_lang = str(language or "").strip().lower().replace("_", "-").split("-", 1)[0]
+    if norm_lang == "de":
+        veto_pats = _VETO_PATTERNS_DE
+        confirm_pats = _CONFIRM_PATTERNS_DE
+        ambig_pats = _AMBIGUOUS_PATTERNS_DE
+    elif norm_lang == "es":
         veto_pats = _VETO_PATTERNS_ES
         confirm_pats = _CONFIRM_PATTERNS_ES
         ambig_pats = _AMBIGUOUS_PATTERNS_ES
-    elif language == "pt":
+    elif norm_lang == "pt":
         veto_pats = _VETO_PATTERNS_PT
         confirm_pats = _CONFIRM_PATTERNS_PT
         ambig_pats = _AMBIGUOUS_PATTERNS_PT
     else:
-        veto_pats = _VETO_PATTERNS_DE
-        confirm_pats = _CONFIRM_PATTERNS_DE
-        ambig_pats = _AMBIGUOUS_PATTERNS_DE
+        veto_pats = _VETO_PATTERNS_EN
+        confirm_pats = _CONFIRM_PATTERNS_EN
+        ambig_pats = _AMBIGUOUS_PATTERNS_EN
 
     for pat in veto_pats:
         if re.search(pat, norm):
@@ -315,7 +316,8 @@ _VALUE_WORDS: dict[str, dict[str, str]] = i18n_catalog.locale_maps(
 
 def _lang_key(language: str, table: dict[str, Any]) -> str:
     """*language* when the table carries it, else English."""
-    return language if language in table else "en"
+    key = str(language or "").strip().lower().replace("_", "-").split("-", 1)[0]
+    return key if key in table else "en"
 
 
 def _format_value_for_speech(value: Any, language: str = "en") -> str:

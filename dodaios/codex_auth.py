@@ -41,7 +41,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -433,6 +433,43 @@ def codex_login_in(codex_home: Path) -> tuple[bool, str, str | None]:
         else None
     )
     return connected, mode, email
+
+
+# A ChatGPT-authenticated Codex process must not inherit any OpenAI key that
+# could make the CLI select a usage-billed path.  Include Jarvis's per-feature
+# aliases as well as historical Codex aliases seen in existing installations.
+OPENAI_BILLING_ENV_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "CODEX_API_KEY",
+        "CODEX_OPENAI_API_KEY",
+        "JARVIS_AGENT_OPENAI_API_KEY",
+        "JARVIS_REALTIME_OPENAI_API_KEY",
+        "LOCAL_OPENAI_API_KEY",
+        "OPENAI_API_KEY",
+    }
+)
+
+
+def only_bills_plan(codex_home: Path) -> bool:
+    """Whether the login in ``codex_home`` can bill nothing but the ChatGPT plan.
+
+    For work nobody watches, which must never reach a key billed per token.
+    Stricter than :func:`codex_login_in`: a file may hold plan tokens and an API
+    key at once. Then only its ``auth_mode`` says which one Codex uses, and
+    without that the answer is no. Reads the file and changes nothing. Codex's
+    own ``forced_login_method`` is not used for this: a login that does not
+    match may be signed out.
+    """
+    try:
+        auth = json.loads((codex_home / "auth.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # No readable login file: nothing says it bills the plan.
+        return False
+    if _derive_auth(auth) != (True, "chatgpt"):
+        return False
+    named = str(auth.get("auth_mode") or "").strip().lower()
+    if named:
+        return named == "chatgpt"
+    return not any(str(auth.get(key) or "").strip() for key in ("OPENAI_API_KEY", "openai_api_key"))
 
 
 # ----------------------------------------------------------------------

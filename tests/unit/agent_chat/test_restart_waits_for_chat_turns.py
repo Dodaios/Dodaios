@@ -1,4 +1,4 @@
-"""An app restart that loads new code waits for the chat turns it would end."""
+"""An app restart that loads new code waits for what it would end: a chat turn, a round."""
 
 from __future__ import annotations
 
@@ -84,3 +84,13 @@ def test_following_main_restarts_only_when_no_chat_turn_would_be_lost(monkeypatc
     assert _follower_idle(monkeypatch, SimpleNamespace(agent_chat=quiet))
     # No window ever opened a chat: the service was never built and runs nothing.
     assert _follower_idle(monkeypatch, SimpleNamespace(agent_chat=None))
+
+
+def test_following_main_waits_for_a_running_learning_round(monkeypatch):
+    running = SimpleNamespace(holds_restart=lambda: True)
+    over = SimpleNamespace(holds_restart=lambda: False)
+
+    assert not _follower_idle(monkeypatch, SimpleNamespace(self_improvement=running))
+    assert _follower_idle(monkeypatch, SimpleNamespace(self_improvement=over))
+    # The loop could not start in this app: there is no round to wait for.
+    assert _follower_idle(monkeypatch, SimpleNamespace(self_improvement=None))

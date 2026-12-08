@@ -87,6 +87,14 @@ def test_pr_states_survive_branch_deletion(state, extra, expected):
     assert value.ci.state == "success"
 
 
+def test_a_pull_request_says_whether_it_merges_by_itself():
+    armed = pr(autoMergeRequest={"enabledAt": "2026-12-01T10:00:00Z"})
+    assert status.parse_status(TARGET, payload(armed), 1).to_dict()["auto_merge"] is True
+    by_hand = pr(autoMergeRequest=None)
+    assert status.parse_status(TARGET, payload(by_hand), 1).auto_merge is False
+    assert "autoMergeRequest" in status._FRAGMENTS
+
+
 def test_local_only_is_unpublished_and_green_checks_do_not_mean_merged():
     assert not status.parse_status(TARGET, payload(head=""), 1).published
     value = status.parse_status(TARGET, payload(checks=rollup()), 1)
@@ -657,3 +665,62 @@ def test_a_pull_request_carries_its_title_and_size():
     )
     assert (value.title, value.additions, value.deletions) == ("feat: approval modes", 731, 30)
     assert value.to_dict()["title"] == "feat: approval modes"
+
+
+def test_more_than_64_polled_threads_do_not_evict_finished_boards(boards):
+    """Regression: a busy sidebar with >64 threads must not evict older finished boards."""
+    boards.release.set()
+    for index in range(80):
+        key = f"thread:s-{index}"
+        status.board(key, _records("thread", history=f"h-{index}"))
+        _settle(lambda k=key: k in status._boards and not status._boards[k].reading)
+    # The earliest finished thread is still cached and never drops back to empty/waiting.
+    first = status.board("thread:s-0", _records("thread", history="h-0"))
+    assert first["panes"] == {"thread": {"branch": "h-0-thread"}}
+    assert first["waiting"] == []
+
+
+def test_settled_thread_board_is_not_re_read_every_ten_seconds(boards):
+    """A finished thread whose PRs are merged and whose events have not grown rests longer."""
+    boards.release.set()
+    merged = {
+        "repo": "owner/repo",
+        "branch": "feat/old",
+        "url": "https://github.com/owner/repo/pull/42",
+        "published": True,
+        "owned": True,
+        "available": True,
+        "reason": "",
+        "fetched_at": time.time(),
+        "state": "merged",
+        "number": 42,
+        "others": [],
+        "more": 0,
+    }
+    boards.answer = lambda records: {record.pane: dict(merged) for record in records}
+    stamp = [10]
+    rec = [
+        status.PaneBranchRecord(
+            "thread", "s1", "folder", events_stamp=lambda: stamp[0]
+        )
+    ]
+    status.board("thread:s1", rec)
+    _settle(lambda: not status._boards["thread:s1"].reading)
+    assert len(boards.reads) == 1
+
+    # After 20s (past _BOARD_TTL = 10s), a settled unchanged thread is NOT re-read.
+    status._boards["thread:s1"].tried_at -= 20
+    status._boards["thread:s1"].read_at -= 20
+    answer = status.board("thread:s1", rec)
+    assert not answer["refreshing"]
+    assert answer["panes"]["thread"]["number"] == 42
+    assert len(boards.reads) == 1
+
+    # Once new events arrive in the thread, it re-reads promptly.
+    boards.release.clear()
+    stamp[0] = 11
+    status._boards["thread:s1"].tried_at -= status._RETRY_S + 1
+    answer = status.board("thread:s1", rec)
+    assert answer["refreshing"]
+    boards.release.set()
+    _settle(lambda: len(boards.reads) == 2 and not status._boards["thread:s1"].reading)

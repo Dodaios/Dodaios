@@ -10,7 +10,7 @@ Endpoints:
                                               lands in the Phase-5 production wiring).
 
 Pattern like ``tasks_routes.py``:
-- The resource (``MissionManager``/``Kontrollierer``) is attached to
+- The resource (``MissionManager``/``Controller``) is attached to
   ``app.state.<name>`` at server start.
 - If not set → ``HTTPException(503)``.
 - Pydantic body models inline, no separate schema module.
@@ -71,8 +71,8 @@ def _require_manager(request: Request) -> MissionManager:
     return mgr
 
 
-def _optional_kontrollierer(request: Request) -> Any | None:
-    """The Kontrollierer only becomes available after the Phase-5 production wiring.
+def _optional_controller(request: Request) -> Any | None:
+    """The Controller only becomes available after the Phase-5 production wiring.
 
     If None: ``dispatch`` still creates the mission, but doesn't start it —
     the caller has to know that, or accept a 503 if it strictly needs the
@@ -360,7 +360,7 @@ async def get_mission_result(
 
 async def _corrections_of(request: Request, mission_id: str) -> dict[str, Any]:
     """What the user changed while the mission ran, and what came too late."""
-    reader = getattr(_optional_kontrollierer(request), "mission_corrections", None)
+    reader = getattr(_optional_controller(request), "mission_corrections", None)
     if reader is None:
         return {}
     return await asyncio.to_thread(reader, mission_id)
@@ -384,7 +384,7 @@ async def amend_mission(mission_id: str, body: AmendBody, request: Request) -> d
             status_code=409,
             detail=f"The mission has ended ({state}); send the change as a new request.",
         )
-    amender = getattr(_optional_kontrollierer(request), "amend_mission", None)
+    amender = getattr(_optional_controller(request), "amend_mission", None)
     if amender is None:
         raise HTTPException(status_code=503, detail="Missions cannot take corrections yet")
     try:
@@ -513,9 +513,9 @@ async def dispatch_mission(
     request: Request,
     background_tasks: BackgroundTasks,
 ) -> Any:
-    """Creates a mission and starts ``Kontrollierer.run_mission`` in the background.
+    """Creates a mission and starts ``Controller.run_mission`` in the background.
 
-    If no Kontrollierer is wired up (Phase-4 MVP mode), the mission is
+    If no Controller is wired up (Phase-4 MVP mode), the mission is
     only dispatched (PENDING header + MissionDispatched event) — the caller
     gets the ``mission_id`` back and can follow the lifecycle via WS.
 
@@ -547,16 +547,16 @@ async def dispatch_mission(
             )
 
     mgr = _require_manager(request)
-    kontrollierer = _optional_kontrollierer(request)
+    controller = _optional_controller(request)
 
     mission_id = await mgr.dispatch(prompt=body.prompt, language=body.language)
 
-    if kontrollierer is not None:
-        background_tasks.add_task(kontrollierer.run_mission, mission_id)
+    if controller is not None:
+        background_tasks.add_task(controller.run_mission, mission_id)
         started = True
     else:
         logger.info(
-            "dispatch_mission %s: no Kontrollierer wired up — "
+            "dispatch_mission %s: no Controller wired up — "
             "mission stays PENDING until the Phase-5 production wiring",
             mission_id,
         )
@@ -595,11 +595,11 @@ async def cancel_mission(mission_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc)) from None
 
     # Best-effort: abort the in-flight orchestrator task (if any). A missing
-    # Kontrollierer (or one without the method) degrades to the pure state
+    # Controller (or one without the method) degrades to the pure state
     # flip — the pre-feature behaviour.
     worker_killed = False
-    kontrollierer = _optional_kontrollierer(request)
-    canceller = getattr(kontrollierer, "cancel_running_mission", None)
+    controller = _optional_controller(request)
+    canceller = getattr(controller, "cancel_running_mission", None)
     if canceller is not None:
         try:
             worker_killed = bool(canceller(mission_id))
@@ -660,10 +660,10 @@ async def get_paid_offer(mission_id: str, request: Request) -> dict[str, Any]:
     view = await mgr.mission(mission_id)
     if view is None:
         raise HTTPException(status_code=404, detail="Mission not found")
-    kontrollierer = _optional_kontrollierer(request)
-    offer_fn = getattr(kontrollierer, "paid_offer", None)
+    controller = _optional_controller(request)
+    offer_fn = getattr(controller, "paid_offer", None)
     offer = await offer_fn(mission_id) if offer_fn is not None else None
-    spent_fn = getattr(kontrollierer, "paid_spent_usd", None)
+    spent_fn = getattr(controller, "paid_spent_usd", None)
     spent = await spent_fn(mission_id) if offer is not None and spent_fn is not None else 0.0
     return {
         "mission_id": mission_id,
@@ -691,8 +691,8 @@ async def decide_capacity(
     mgr = _require_manager(request)
     if await mgr.mission(mission_id) is None:
         raise HTTPException(status_code=404, detail="Mission not found")
-    kontrollierer = _optional_kontrollierer(request)
-    decide = getattr(kontrollierer, "decide_capacity", None)
+    controller = _optional_controller(request)
+    decide = getattr(controller, "decide_capacity", None)
     if decide is None:
         raise HTTPException(status_code=503, detail="Mission runner is not available")
     try:
@@ -861,10 +861,10 @@ async def rerun_mission(
         new_mission_id,
     )
 
-    kontrollierer = _optional_kontrollierer(request)
+    controller = _optional_controller(request)
     started = False
-    if kontrollierer is not None:
-        background_tasks.add_task(kontrollierer.run_mission, new_mission_id)
+    if controller is not None:
+        background_tasks.add_task(controller.run_mission, new_mission_id)
         started = True
 
     return {
@@ -885,13 +885,13 @@ async def kill_worker(worker_id: str, request: Request) -> dict[str, Any]:
       it gets called.
     - Otherwise: ``503`` noting that the feature isn't wired up yet.
     """
-    kontrollierer = _optional_kontrollierer(request)
-    if kontrollierer is None:
+    controller = _optional_controller(request)
+    if controller is None:
         raise HTTPException(
             status_code=503,
-            detail="Kontrollierer not available — kill not wired up yet",
+            detail="Controller not available — kill not wired up yet",
         )
-    killer = getattr(kontrollierer, "kill_worker", None)
+    killer = getattr(controller, "kill_worker", None)
     if killer is None:
         return {
             "killed": False,

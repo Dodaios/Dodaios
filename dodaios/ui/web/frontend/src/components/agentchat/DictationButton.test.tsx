@@ -56,6 +56,62 @@ describe("DictationButton", () => {
     expect(screen.getByTestId("dictation-status").textContent).toContain("0:07");
   });
 
+  /** A display that shows a frame every `1000 / hz` ms, on a fixed grid. */
+  function fakeDisplay(hz: number) {
+    const period = 1000 / hz;
+    let clock = 0;
+    let frames = 0;
+    let next = 1;
+    const waiting = new Map<number, FrameRequestCallback>();
+    const request = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      const id = next++;
+      waiting.set(id, callback);
+      return id;
+    });
+    const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      waiting.delete(id);
+    });
+    return {
+      run(ms: number) {
+        const end = clock + ms;
+        while (clock + period <= end) {
+          vi.advanceTimersByTime(period);
+          clock += period;
+          const due = [...waiting.values()];
+          waiting.clear();
+          frames += due.length;
+          for (const callback of due) callback(performance.now());
+        }
+      },
+      frames: () => frames,
+      restore() {
+        request.mockRestore();
+        cancel.mockRestore();
+      },
+    };
+  }
+
+  test.each([
+    { hz: 60, min: 58, max: 60 },
+    { hz: 480, min: 55, max: 84 },
+  ])("the waveform stays smooth without drawing every frame of a $hz Hz screen", ({ hz, min, max }) => {
+    const display = fakeDisplay(hz);
+    try {
+      const { unmount } = renderButton(true);
+      act(() => display.run(1_000));
+      expect(display.frames()).toBeGreaterThanOrEqual(min);
+      expect(display.frames()).toBeLessThanOrEqual(max);
+
+      // Once the pill is gone, nothing draws any more.
+      unmount();
+      const drawn = display.frames();
+      display.run(200);
+      expect(display.frames()).toBe(drawn);
+    } finally {
+      display.restore();
+    }
+  });
+
   test("the stop sits inside the pill and ends the dictation", () => {
     const onToggle = vi.fn();
     renderButton(true, onToggle);

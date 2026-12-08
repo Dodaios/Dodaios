@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from dodaios.core import background_service as bg
 from dodaios.core.config import BackgroundConfig
 from dodaios.core.server_endpoint import server_endpoint
+from dodaios.ui import background_launch as launch
 
 
 @pytest.mark.parametrize("url", [
@@ -191,7 +192,7 @@ def test_direct_persistent_entry_is_recognized(monkeypatch):
 def test_enabling_server_mode_hands_off_even_without_scheduled_work(monkeypatch):
     started = []
     monkeypatch.setattr(bg, "clear_handover_request", lambda: None)
-    monkeypatch.setattr(bg, "spawn_service", lambda **kw: started.append(kw) or True)
+    monkeypatch.setattr(launch, "spawn_service", lambda **kw: started.append(kw) or True)
     cfg = SimpleNamespace(background=BackgroundConfig(persistent_server=True))
-    assert bg.hand_off_on_quit(SimpleNamespace(), cfg, pid=42)
+    assert launch.hand_off_on_quit(SimpleNamespace(), cfg, pid=42)
     assert started == [{"after_pid": 42, "persistent": True}]

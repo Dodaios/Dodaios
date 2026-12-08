@@ -11,6 +11,11 @@ Kinds (``payload`` keys in brackets):
 ``agent_message``      [IncomingMessage fields] — trusted internal sender, initially queued
 ``agent_message_status`` [message_id, status, turn_id, error] — durable delivery receipt
 ``user_message``       [text]                          — the person's turn
+``memories_used``      [turn_id, lines]                — the long-term memory lines
+                        that were in the prompt for this message, exactly as
+                        sent (``"- ..."``). ``lines`` is empty when the lookup
+                        attached nothing. Absent on messages from before this
+                        was recorded, and on turns that do not recall.
 ``turn_started``       [turn_id, provider, model, effort, runner]
 ``text_delta``         [turn_id, message_id, text]     — live only, never stored
 ``assistant_text``     [turn_id, message_id, text]     — the finished block
@@ -67,6 +72,12 @@ Kinds (``payload`` keys in brackets):
                         it when they finish; ``tasks`` names them, [] = no longer
                         waiting. A turn held open for its delegates says the same
                         (delegation_wait.py): ``tasks`` names the agents it waits for
+``background_tasks``   [turn_id, tasks] — what runs beside the agent right now, also
+                        while it still writes: ``tasks`` is [{id, text, kind,
+                        agent_id?}] with ``kind`` shell | agent | task (``agent_id``:
+                        a background agent's spawning call); [] = nothing left. Sent by the
+                        runners whose CLI names its background work (Claude Code,
+                        Grok Build); a runner that never sends it has none to show
 ``setup_step``         [turn_id, step, where?, host?, cli?] — a thread placed on another
                         computer: which setup step began (connect | fetch | send | unpack |
                         start), shown until the agent's first output
@@ -77,13 +88,16 @@ Kinds (``payload`` keys in brackets):
 ``turn_finished``      [turn_id, status, duration_ms, usage, error, cost_usd]
                         status: done | cancelled | error
 ``session_updated``    [title?, provider?, model?, effort?, cwd?, permission_mode?,
-                        build_mode?]
+                        build_mode?, reported?] — ``reported``: the CLI named the model it
+                        already runs on (``thread_model.py``); the thread did not switch
 ``conversation_cleared`` []                            — ``/clear`` in a coding thread: the
                         conversation starts over here. The events before it stay stored,
                         but no reader gets them any more (``store.list_events``), and the
                         agent's next turn opens a new conversation of its CLI
 ``error``              [turn_id?, message]
 ``notice``              [kind, ...]                      — a system line outside a turn
+                        (e.g. ``context_handover`` when a thread hands its
+                        conversation context over to another provider/session)
 
 A sub-agent's own text, thoughts and calls are the ordinary kinds with an
 ``agent_id`` in the payload: they belong to that sub-agent's conversation,

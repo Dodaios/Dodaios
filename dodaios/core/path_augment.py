@@ -30,6 +30,7 @@ import logging
 import os
 import shutil
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -117,6 +118,8 @@ def _windows_candidates() -> list[str]:
         dirs.append(os.path.join(local, "hermes", "bin"))
         # The official Antigravity PowerShell/CMD installer uses this directory.
         dirs.append(os.path.join(local, "agy", "bin"))
+        # The official Devin installer (setup.ps1) uses this directory.
+        dirs.append(os.path.join(local, "devin", "cli", "bin"))
         # winget's shim dir lands on the *registry* PATH only — a running
         # process (and every subprocess it spawns) misses fresh installs.
         dirs.append(os.path.join(local, "Microsoft", "WinGet", "Links"))
@@ -147,27 +150,37 @@ def _windows_candidates() -> list[str]:
     return dirs
 
 
-def _registered_agent_dirs() -> list[str]:
-    """Install dirs contributed by registered coding-CLI entries.
+# Install dirs that coding-CLI registry entries declare, by agent name, in registration
+# order. A replaced entry keeps its place (a dict value is replaced in position).
+_AGENT_DIRS: dict[str, tuple[str, ...]] = {}
+_AGENT_DIRS_LOCK = threading.Lock()
+
+
+def set_agent_path_dirs(name: str, dirs: tuple[str, ...]) -> None:
+    """Record the install dirs of the agent ``name``; ``()`` for none.
 
     A CLI whose own installer drops the binary somewhere the platform lists are
-    not going to guess (``~/.local/bin`` on a GUI-launched macOS process, for
-    one) says so on its registry entry rather than earning a line in the
-    platform tables here — which would put product knowledge in a module that
-    has no business holding any.
-
-    Failures are swallowed: PATH augmentation is best-effort by contract, and a
-    registry that cannot be imported must not take the whole lookup with it.
+    not going to guess says so on its registry entry rather than earning a line
+    in the platform tables here, which would put product knowledge in a module
+    that has no business holding any. The registry calls this when an entry is
+    registered or replaced; this module knows no product and imports no registry.
     """
-    try:
-        from dodaios.workspace import agents as workspace_agents
+    with _AGENT_DIRS_LOCK:
+        _AGENT_DIRS[name] = dirs
 
-        return [
-            os.path.expanduser(d)
-            for agent in workspace_agents.coding_agents()
-            for d in agent.extra_path_dirs
-        ]
-    except Exception:  # noqa: BLE001 - see docstring
+
+def _registered_agent_dirs() -> list[str]:
+    """Install dirs the registry entries declared, ``~`` expanded on every call.
+
+    A malformed entry makes the whole answer empty, as it always did: PATH
+    augmentation is best-effort by contract, so staying silent is right and the
+    platform tables still apply.
+    """
+    with _AGENT_DIRS_LOCK:
+        groups = list(_AGENT_DIRS.values())
+    try:
+        return [os.path.expanduser(d) for group in groups for d in group]
+    except (TypeError, ValueError, AttributeError, OSError):  # best-effort PATH lookup, see docstring
         return []
 
 
@@ -405,5 +418,6 @@ __all__ = [
     "fit_path_entries",
     "refresh_from_persistent_path",
     "resolve_node_executable",
+    "set_agent_path_dirs",
     "without_repeats",
 ]

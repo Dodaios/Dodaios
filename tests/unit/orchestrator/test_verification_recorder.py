@@ -473,7 +473,7 @@ def test_a_thread_order_goes_through_unchanged_while_recording_is_off(ledger):
 
     rec.set_recorder(None)
     job_id = ChatThreads(chat=lambda: None)._ledger(THREAD, "Claude Code", BRIEF, None, 1_000)
-    assert ledger.get(job_id).state == "running"
+    assert ledger.get(job_id).state == "queued"
 
 
 def test_a_run_is_recorded_from_the_real_chat_store_and_a_real_checkout(tmp_path, store):
@@ -526,3 +526,13 @@ def test_a_run_is_recorded_from_the_real_chat_store_and_a_real_checkout(tmp_path
     assert (run["runner"], run["harness_version"]) == ("codex-cli", "2.1.330")
     # Codex names no answering model in its stream: the field stays empty, not guessed.
     assert run["model_resolved"] == ""
+
+
+def test_a_model_the_cli_names_is_no_switch(service, store, recorder):
+    """A thread opened without a model learns which one its CLI runs on."""
+    _start(service)
+    recorder.note_submission(job_id="job_1", session_id=THREAD, prompt=BRIEF, started_ms=1_000)
+    service.emit("session_updated", {"model": "gpt-6.2-sol", "reported": True}, 2_000)
+    recorder.process_pending()
+    assert store.get("job_1")["mixed_model"] == 0
+    assert "model_switched" not in [s["step"] for s in store.steps("job_1")]

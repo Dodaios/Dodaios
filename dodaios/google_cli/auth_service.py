@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +26,7 @@ from dodaios.core.interactive_terminal import (
     InteractiveTerminalUnavailable,
     launch_interactive_terminal,
 )
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.google_cli.resolver import GoogleCli, resolve_google_cli
 
 log = logging.getLogger(__name__)
@@ -87,7 +89,7 @@ def _oauth_login_present(home: Path) -> bool:
 # (verified live 2026-10-27 with agy 1.4.7 on Windows; cli.log: "ChainedAuth:
 # authenticated via keyring"). On Windows that is a generic Credential Manager
 # entry with this target. Presence only — the blob is freed unread (Google ToS,
-# same rule as the files). Other platforms keep the file-only check.
+# same rule as the files). macOS stores the same service/account pair in the login Keychain.
 _AGY_KEYRING_TARGET = "gemini:antigravity"
 _CRED_TYPE_GENERIC = 1
 _ERROR_NOT_FOUND = 1168
@@ -99,8 +101,29 @@ def _advapi32() -> Any:
     return ctypes.WinDLL("advapi32", use_last_error=True)
 
 
+def _mac_keychain(action: str) -> int:
+    service, account = _AGY_KEYRING_TARGET.split(":", 1)
+    try:
+        return subprocess.run(
+            ["/usr/bin/security", action, "-s", service, "-a", account],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+            check=False,
+        ).returncode
+    except subprocess.TimeoutExpired as exc:
+        raise OSError("Keychain lookup timed out") from exc
+
+
 def _agy_keyring_login_present() -> bool:
-    """True when agy's Windows Credential Manager login entry exists."""
+    """Check for the native login entry without requesting its value."""
+    if sys.platform == "darwin":
+        try:
+            return _mac_keychain("find-generic-password") == 0
+        except OSError as exc:
+            log.debug("Could not check the login Keychain: %s", exc)
+            return False
     if sys.platform != "win32":
         return False
     try:
@@ -118,8 +141,29 @@ def _agy_keyring_login_present() -> bool:
         return False
 
 
+def agy_login_present(home: Path | None = None) -> bool:
+    """True when ``agy`` itself is signed in; a Gemini CLI login does not count.
+
+    Reads presence only: agy's own token file, or its entry in the Windows
+    credential store. A login that lives only in another OS keyring answers
+    False here (docs/os-parity.md).
+    """
+    path = (home or _gemini_home()).joinpath("antigravity-cli", "antigravity-oauth-token")
+    try:
+        if path.is_file() and path.stat().st_size > 0:
+            return True
+    except OSError as exc:
+        log.debug("agy token file could not be checked: %s", exc)
+    return sys.platform == "win32" and _agy_keyring_login_present()
+
+
 def _delete_agy_keyring_login() -> None:
     """Remove agy's Credential Manager login entry; absent is not an error."""
+    if sys.platform == "darwin":
+        code = _mac_keychain("delete-generic-password")
+        if code not in (0, 44):  # item absent is already disconnected
+            raise OSError(code, "Could not remove the CLI login from the Keychain")
+        return
     if sys.platform != "win32":
         return
     import ctypes

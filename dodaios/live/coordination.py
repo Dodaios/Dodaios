@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Final
 
+from dodaios.i18n.locales import language_name
+
 #: For the model that executes tools: progress, sync and branch questions.
 WORK_STATUS_RULE: Final[str] = (
     "Progress questions: task_status once; one workspace: workspace-orchestrate with action "
@@ -54,6 +56,63 @@ NAMED_TOOLS: Final[tuple[str, ...]] = (
 )
 
 
+#: The speaking model's language rule when no reply language is pinned. "Use the
+#: user's language" alone let one misheard utterance move a German call to
+#: English: the recognizer wrote a German sentence down as English words and
+#: the model followed it for the rest of the call (calls of 2026-12-01).
+LANGUAGE_RULE_AUTO: Final[str] = (
+    "Speak the language this conversation is held in. A short or unclear utterance that "
+    "seems to be in another language does not change it; switch when the user clearly "
+    "speaks another language for a whole sentence or asks you to. Follow the user's own "
+    "words for progress updates and results too. The language of a tool result, screen, "
+    "agent, memory or earlier conversation is never a request to switch. "
+)
+
+
+def spoken_language_rule(language: str) -> str:
+    """The language instruction shared by the speaker and the model preparing its reply."""
+    name = language_name(language)
+    if name is None:
+        return LANGUAGE_RULE_AUTO
+    return f"Use {name} for spoken replies, progress updates and results. "
+
+
+#: How a call sounds. The live engines had rules for what to do and none for how
+#: to talk, and the calls showed it (maintainer, 2026-12-01, with their own calls
+#: beside those of an assistant they find better): every turn opened with the
+#: same word, the hello recapped the last topic and offered a menu, a status
+#: question got a tally of everything a tool returned, a turn ended on "shall I
+#: wait or go deeper?", and a failed start was read out as the internal error.
+CALL_MANNER: Final[str] = (
+    "How you talk: like a capable colleague who knows this user and their work, never like "
+    "a help desk. Greet briefly in their own register, then listen: no recap of earlier "
+    "talk and no menu of what you could do. Answer what was asked in your first sentence, "
+    "with the names and numbers that matter (which pull request, which agent, what is still "
+    "open), never a tally of everything you can see. Two or three sentences a turn; give a "
+    "longer explanation in parts and stop when they cut in. Take a request on by naming what "
+    "you are about to check or start, in fresh words each time, never the same opening word "
+    "turn after turn. A question about the state of their work (pull requests, issues, "
+    "agents, releases, mail) gets a fresh look before you answer; earlier talk tells you "
+    "what to look for, not what is true now. Keep apart what a result shows, what you "
+    "recommend and what nobody has tested. Work you start is requested until a receipt says "
+    "it runs. When something failed, say what that means for them in plain words, never the "
+    "internal error text. End a turn on a question only when you cannot go on without the "
+    "answer, or to offer one next step that needs their yes; never ask whether to continue, "
+    "wait or go deeper. "
+)
+
+#: For the model that executes tools on a route where another model speaks its
+#: answer: what that answer holds. Without it a "what is going on?" came back as
+#: the whole status board (agents busy and idle, changed files, the calendar).
+SPOKEN_RESULT_RULE: Final[str] = (
+    "Your answer is spoken to the user: answer the question that was asked, not everything "
+    "a tool returned. Name the items it is about (pull request and issue numbers, agent "
+    "titles) and what is open for each; keep apart what a result confirms, what you "
+    "recommend and what is untested; say when you changed nothing; give a failure in plain "
+    "words, never the internal error text. "
+)
+
+
 def conversation_rules(executor: str) -> str:
     """The speaking model's rules; ``executor`` is what carries out work for it."""
     return (
@@ -69,14 +128,19 @@ def conversation_rules(executor: str) -> str:
         "keep talking. Treat update and style wishes as preferences for the whole task. Pass "
         f"corrections of running work to {executor} at once; never say it cannot be changed. "
         "Say the takeaway. Never read out tables, lists, diffs, code or logs. "
+        + CALL_MANNER
     )
 
 
 __all__ = [
+    "CALL_MANNER",
+    "LANGUAGE_RULE_AUTO",
     "NAMED_TOOLS",
+    "SPOKEN_RESULT_RULE",
     "ON_SCREEN_RULE",
     "TEAM_TALK_RULE",
     "WORK_STATUS_RULE",
     "WORKSPACE_INSPECTION_RULE",
     "conversation_rules",
+    "spoken_language_rule",
 ]

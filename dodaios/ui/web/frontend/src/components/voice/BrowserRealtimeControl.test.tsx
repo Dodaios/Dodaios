@@ -33,7 +33,7 @@ const fakes = vi.hoisted(() => ({
     onInputLevel?: (level: number) => void;
     onStatus?: (status: string, payload: Record<string, unknown>) => void;
   },
-  options: null as null | { requiresWebRtcOffer?: boolean; browserAudio?: boolean },
+  options: null as null | { requiresWebRtcOffer?: boolean; browserAudio?: boolean; ringbackVolume?: number },
 }));
 
 vi.mock("@/lib/realtimeAudioPreparation", () => ({ registerRealtimeAudioPreparation: fakes.prepareAudio }));
@@ -113,6 +113,14 @@ describe("BrowserRealtimeControl", () => {
       solo: false,
       activeSection: "chats",
     });
+  });
+
+  it("preserves a native call when the browser microphone control mounts hidden", () => {
+    fakes.native = true;
+    (window as unknown as { pywebview?: unknown }).pywebview = { api: {} };
+    useEventStore.getState().setVoice("speaking");
+    render(<BrowserRealtimeControl controlOnly />);
+    expect(useEventStore.getState().voiceState).toBe("speaking");
   });
 
   it("prepares only the enabled voice owner's local audio and disposes it when disabled", () => {
@@ -353,8 +361,11 @@ describe("BrowserRealtimeControl", () => {
       render(<BrowserRealtimeControl controlOnly />);
       request("connected-start", "start", firstRequest);
       await waitFor(() => expect(fakes.connect).toHaveBeenCalledOnce());
-      act(() => fakes.callbacks?.onStatus?.("audio_ready", {}));
+      const session = { provider: "gemini-live", model: "gemini-live-2.5-flash-native-audio" };
+      act(() => fakes.callbacks?.onStatus?.("audio_ready", session));
+      expect(useEventStore.getState().browserVoiceSession).toEqual(session);
       act(() => fakes.callbacks?.onStatus?.("provider_error", { error: "Provider disconnected" }));
+      expect(useEventStore.getState().browserVoiceSession).toBeNull();
       expect(fetchSpy).not.toHaveBeenCalled();
     });
   });
@@ -407,6 +418,17 @@ describe("BrowserRealtimeControl", () => {
     } finally {
       visibility.mockRestore();
     }
+  });
+
+  it.each([0, 0.6])("passes a desktop request's own ringback volume (%s)", async volume => {
+    fakes.browserAudio = true;
+    render(<BrowserRealtimeControl controlOnly />);
+    act(() => useEventStore.getState().pushEvent({
+      id: "explicit-call", name: "BrowserVoiceRequested", ts: Date.now(),
+      payload: { action: "start", request_id: "call-attempt", ringback_volume: volume },
+    }));
+    await waitFor(() => expect(fakes.connect).toHaveBeenCalledOnce());
+    expect(fakes.options?.ringbackVolume).toBe(volume);
   });
 
   it("handles the latest stop and a second wake without replaying the first", async () => {

@@ -474,7 +474,7 @@ def _subscription_candidates(config: JarvisConfig) -> list[str]:
     so a fourth coding CLI joins the chain by shipping a card (AP-21/AP-22).
     ``config`` is accepted for signature symmetry with the other helpers here.
     """
-    from dodaios.ui.web.provider_spec import PROVIDERS, provider_billing
+    from dodaios.providers.catalog import PROVIDERS, provider_billing
 
     available = set(_get_registry().available())
     return [
@@ -788,12 +788,12 @@ def _local_tail(
     """Keyless local brains as the chain's last resort (local-first mandate).
 
     Membership is SPEC-driven — every registered brain provider whose card
-    declares ``auth_mode == "none"`` in ``dodaios.ui.web.provider_spec`` —
+    declares ``auth_mode == "none"`` in ``dodaios.providers.catalog`` —
     never a hardcoded name list (AP-21/22). Card order is preserved.
     OAuth-subscription brains (codex/antigravity) declare their own auth
     modes and can never leak in here.
     """
-    from dodaios.ui.web.provider_spec import PROVIDERS
+    from dodaios.providers.catalog import PROVIDERS
 
     available = set(_get_registry().available())
     tail: list[tuple[str, str | None]] = []

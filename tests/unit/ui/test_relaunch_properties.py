@@ -17,7 +17,7 @@ import sys
 
 import pytest
 
-from dodaios.ui import icon_utils
+from dodaios.desktop_shell import icon_utils
 
 
 def test_relaunch_properties_api_is_importable() -> None:

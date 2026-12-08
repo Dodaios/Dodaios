@@ -82,7 +82,7 @@ def lead_seat(svc: Any) -> dict[str, str] | None:
     thread.
     """
     from dodaios.agent_chat.service import resolve_runner
-    from dodaios.core.task_agent import subscription_seat
+    from dodaios.brain.task_seats import subscription_seat
 
     session = lead_session(svc, create=False)
     if session is None or not session.provider:
@@ -202,7 +202,11 @@ def adopt_seat(svc: Any, seat: dict[str, Any]) -> Any | None:
 
 
 def voice_history(
-    session_id: str, events: list[dict[str, Any]], *, max_chars: int = 60_000
+    session_id: str,
+    events: list[dict[str, Any]],
+    *,
+    max_chars: int = 60_000,
+    checkpoint: tuple[int, str] | None = None,
 ) -> list[Any]:
     """The lead's conversation as a voice call's starting context.
 
@@ -214,12 +218,15 @@ def voice_history(
     from dodaios.core.protocols import BrainMessage
 
     summary, through = "", 0
-    archive = _archive()
-    if archive is not None and events:
-        try:
-            through, summary = archive.checkpoint(session_id)
-        except Exception:  # noqa: BLE001 — no summary is a usable answer
-            log.debug("lead thread: checkpoint read failed", exc_info=True)
+    if checkpoint is not None:
+        through, summary = checkpoint
+    else:
+        archive = _archive()
+        if archive is not None and events:
+            try:
+                through, summary = archive.checkpoint(session_id)
+            except Exception:  # noqa: BLE001 — no summary is a usable answer
+                log.debug("lead thread: checkpoint read failed", exc_info=True)
     tail = [e for e in events if int(e.get("seq") or 0) > through]
     history = brain_history_from_events(
         tail, max_messages=None, result_chars=_VOICE_RESULT_CHARS

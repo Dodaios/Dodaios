@@ -7,13 +7,36 @@ transport and the native Gemini/local/Grok sessions). Each part degrades to
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
 log = logging.getLogger(__name__)
+_RECALL_BUDGET_S = 0.15
 
 
-def _identity(config: Any) -> str:
+def identity_parts(config: Any) -> tuple[str, str, str]:
+    """Load identity with memory, identity without memory, and memory in one disk pass."""
+    try:
+        from dodaios.brain.identity import identity_block
+
+        # maintain: the live tool set holds update_soul, so the call itself
+        # keeps SOUL.md current (no separate review call for the character).
+        identity = identity_block(config, maintain=True)
+    except Exception:  # noqa: BLE001  # broad-except: never block a call on the identity block
+        log.warning("live voice: identity block unavailable", exc_info=True)
+        return "", "", _memory()
+    instructions = _instructions(config)
+    memory = _memory()
+    initiative = _initiative(config)
+    return (
+        identity + instructions + memory + initiative,
+        identity + instructions + initiative,
+        memory,
+    )
+
+
+def _identity(config: Any, *, include_memory: bool = True) -> str:
     """Who the assistant is (wake-word name + SOUL.md) and what it remembers.
 
     ``""`` on an identity fault makes the session config fall back to the
@@ -28,7 +51,11 @@ def _identity(config: Any) -> str:
     except Exception:  # noqa: BLE001  # broad-except: never block a call on the identity block
         log.warning("live voice: identity block unavailable", exc_info=True)
         return ""
-    return identity + _instructions(config) + _memory() + _initiative(config)
+    memory = _memory() if include_memory else ""
+    return identity + _instructions(config) + memory + _initiative(config)
+
+
+live_identity = _identity
 
 
 def _initiative(config: Any) -> str:
@@ -85,4 +112,19 @@ def _memory() -> str:
         log.warning("live voice: memory notebooks unavailable", exc_info=True)
         return ""
     return "\n\n" + block if block else ""
+
+
+async def recall_memory(text: str) -> str:
+    """Bound a local lookup before a live model deliberately starts a reply."""
+    if not text.strip():
+        return ""
+    from dodaios.memory.vault.runtime import turn_block
+
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(turn_block, text), timeout=_RECALL_BUDGET_S,
+        )
+    except TimeoutError:
+        log.info("live voice: memory recall skipped (over 150 ms)")
+        return ""
 

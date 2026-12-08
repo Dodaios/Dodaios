@@ -23,6 +23,7 @@ from dodaios.plugins.realtime.openai_subscription_live import (
     MAX_HISTORY_BYTES,
     _session_config,
 )
+from dodaios.live.config import build_backend_config, build_session_config
 
 
 def transcript(messages):
@@ -183,7 +184,7 @@ def test_voice_and_reasoning_share_current_request_priority(auth_mode):
         configured=True, backend_model="test-model", auth_mode=auth_mode,
         subscription_backend_model="test-model",
     )
-    voice = config.session_config(language="auto", tools=[])
-    backend = config.backend_config(language="auto", tools=[])
+    voice = build_session_config(config, language="auto", tools=[])
+    backend = build_backend_config(config, language="auto", tools=[])
     assert HISTORY_CONTEXT_RULE in voice["instructions"]
     assert HISTORY_CONTEXT_RULE in backend["instructions"]

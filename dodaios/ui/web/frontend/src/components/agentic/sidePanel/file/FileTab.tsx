@@ -1,13 +1,15 @@
 import { usePanelWorkspace } from "@/store/ideChat";
 import { Suspense, lazy, useEffect, useState } from "react";
-import { FileCode2, Loader2, RefreshCw } from "lucide-react";
+import { ArrowLeft, FileCode2, FolderOpen, Loader2, RefreshCw } from "lucide-react";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
 import { MediaViewer, Notice, OpenExternallyButton } from "@/components/agentic/editor/FileViewers";
 import { viewKindOf, type ViewKind } from "@/components/agentic/editor/fileKinds";
-import { loadTextFile, openOutsideFile, type LineEnding } from "@/components/agentic/editor/editorApi";
+import { loadTextFile, openOutsideFile, type LineEnding, type OpenedPath } from "@/components/agentic/editor/editorApi";
 import { DiffView } from "@/components/agentic/sidePanel/explorer/DiffView";
+import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { DiffStat } from "@/components/agentic/threads/ThreadDiff";
+import { resolveChatPath } from "@/components/agentic/threads/openPathBeside";
 import { fill, useT } from "@/i18n";
 import { openLocalPath } from "@/lib/openLocalPath";
 import { cn } from "@/lib/utils";
@@ -46,6 +48,7 @@ type Loaded =
   | { state: "ready"; text: string; path: string; version: string; encoding: string; eol: LineEnding }
   /** A picture, PDF, sound or video, shown as itself from the granted path. */
   | { state: "media"; kind: Exclude<ViewKind, "document">; path: string }
+  | { state: "directory"; listing: OpenedPath }
   | { state: "binary" | "too_large" | "unavailable" | "no_workspace" };
 
 /**
@@ -66,42 +69,53 @@ export function FileTab() {
   const activeWorkspace = useIdeProjectsStore((state) => state.activeWorkspaceId);
   const workspaceId = chatWorkspace ?? activeWorkspace;
   const [view, setView] = useState<"file" | "change">("file");
-  const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [reload, setReload] = useState(0);
 
   // A click on an edit shows what it changed; any other click shows the file.
   const clickedEdit = Boolean(file?.diff?.length);
   useEffect(() => { setView(clickedEdit ? "change" : "file"); }, [nonce, clickedEdit]);
 
-  const absolute = file ? absoluteFilePath(file.path, file.folder) : "";
+  const requested = file ? absoluteFilePath(file.path, file.folder) : "";
+  const loadKey = JSON.stringify([nonce, workspaceId, reload]);
+  const [result, setResult] = useState<{ key: string; loaded: Loaded; absolute: string } | null>(null);
+  const loaded: Loaded = result?.key === loadKey ? result.loaded : { state: "loading" };
+  const absolute = result?.key === loadKey ? result.absolute : requested;
   useEffect(() => {
-    if (!absolute) return;
-    if (!workspaceId) { setLoaded({ state: "no_workspace" }); return; }
+    if (!file || !requested) return;
     let cancelled = false;
-    setLoaded({ state: "loading" });
+    const finish = (loaded: Loaded, absolute = requested) => {
+      if (!cancelled) setResult({ key: loadKey, loaded, absolute });
+    };
+    if (!workspaceId) { finish({ state: "no_workspace" }); return; }
     void (async () => {
       try {
-        const granted = await openOutsideFile(workspaceId, absolute);
-        if (granted.kind !== "file") throw new Error("not a file");
+        const { target: granted, absolute } = file.fromChat
+          ? await resolveChatPath(workspaceId, file.path, file.folder, file.folders)
+          : { target: await openOutsideFile(workspaceId, requested), absolute: requested };
+        if (cancelled) return;
+        if (granted.kind === "directory") {
+          finish(file.fromChat ? { state: "directory", listing: granted } : { state: "unavailable" }, absolute);
+          return;
+        }
         const media = viewKindOf(granted.path.toLowerCase());
         if (media && media !== "document") {
-          if (!cancelled) setLoaded({ state: "media", kind: media, path: granted.path });
+          finish({ state: "media", kind: media, path: granted.path }, absolute);
           return;
         }
         const text = await loadTextFile(workspaceId, granted.path);
-        if (cancelled) return;
-        if (text.binary) setLoaded({ state: "binary" });
-        else if (text.too_large || text.text === null) setLoaded({ state: "too_large" });
-        else setLoaded({ state: "ready", text: text.text, path: granted.path, version: text.version, encoding: text.encoding, eol: text.eol });
+        if (text.binary) finish({ state: "binary" }, absolute);
+        else if (text.too_large || text.text === null) finish({ state: "too_large" }, absolute);
+        else finish({ state: "ready", text: text.text, path: granted.path, version: text.version, encoding: text.encoding, eol: text.eol }, absolute);
       } catch {
-        if (!cancelled) setLoaded({ state: "unavailable" });
+        finish({ state: "unavailable" });
       }
     })();
     return () => { cancelled = true; };
-  }, [absolute, workspaceId, nonce, reload]);
+  }, [file, requested, workspaceId, loadKey]);
 
   // A save reached the disk: the tab's copy follows, so flipping views and back reads what was saved.
-  const saved = (done: SavedFile) => setLoaded((current) => current.state === "ready" ? { ...current, ...done } : current);
+  const saved = (done: SavedFile) => setResult((current) => current?.key === loadKey && current.loaded.state === "ready"
+    ? { ...current, loaded: { ...current.loaded, ...done } } : current);
   // Reading the disk again drops the unsaved text the editor kept for this file.
   const readAgain = () => {
     if (workspaceId && loaded.state === "ready") discardDraft(workspaceId, loaded.path);
@@ -116,9 +130,9 @@ export function FileTab() {
 
   // A path with no drive, no leading slash and no `~`: the answer named the file from some folder.
   const named = Boolean(file.folder) && !/^(?:[a-z]:[\\/]|[\\/]|~(?:[\\/]|$))/i.test(file.path.trim());
-  const clean = absolute.replace(/\\/g, "/");
+  const clean = absolute.replace(/\\/g, "/").replace(/\/+$/, "") || absolute;
   const cut = clean.lastIndexOf("/");
-  const name = cut < 0 ? clean : clean.slice(cut + 1);
+  const name = clean.slice(cut + 1) || clean;
   const folder = cut < 0 ? "" : clean.slice(0, cut + 1);
   const hasChange = Boolean(file.diff?.length);
   const changes = file.diff ?? [];
@@ -133,7 +147,14 @@ export function FileTab() {
 
   return <section data-testid="side-file-tab" aria-label={t("ide_side_panel.tabs.file")} className="flex h-full min-h-0 flex-col">
     <header className="flex items-center gap-2 border-b border-border px-3 py-2">
-      <FileCode2 aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
+      {file.parent && <button type="button" aria-label={t("common.back")} title={file.parent.path}
+        onClick={() => { if (file.parent) useSideFileStore.getState().show(file.parent); }}
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground">
+        <ArrowLeft aria-hidden className="h-3.5 w-3.5" />
+      </button>}
+      {loaded.state === "directory"
+        ? <FolderOpen aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />
+        : <FileCode2 aria-hidden className="h-4 w-4 shrink-0 text-muted-foreground" />}
       <span className="flex min-w-0 flex-1 text-sm" title={absolute}>
         {/* The folder gives way first, cut from its left, so the name stays readable. */}
         {folder && <span dir="rtl" className="min-w-0 shrink-[999] truncate text-left text-muted-foreground"><bdi dir="ltr">{folder}</bdi></span>}
@@ -165,6 +186,25 @@ export function FileTab() {
         </div>
         : loaded.state === "loading"
           ? <div className="flex h-full items-center justify-center"><Loader2 aria-label={t("ide_side_panel.file.loading")} className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+          : loaded.state === "directory"
+            ? <div data-testid="side-file-directory">
+              {loaded.listing.error
+                ? <Notice message={t("ide_side_panel.file.unavailable")} />
+                : !loaded.listing.entries?.length
+                  ? <Notice message={t("extensions.no_files")} />
+                  : <ul>
+                  {loaded.listing.entries?.map((entry) => <li key={entry.path}>
+                    <button type="button" onClick={() => useSideFileStore.getState().show({
+                      path: absoluteFilePath(entry.path, absolute), folder: "", diff: null, fromChat: true,
+                      parent: { ...file, path: absolute, folder: "" },
+                    })} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-secondary focus-visible:outline focus-visible:outline-ring">
+                      {entry.is_directory ? <FolderOpen aria-hidden className="h-4 w-4 shrink-0" /> : <FileTypeIcon path={entry.path} />}
+                      <span className="truncate">{entry.name}</span>
+                    </button>
+                  </li>)}
+                  {loaded.listing.truncated && <li className="px-3 py-2 text-xs text-muted-foreground">{t("ide_side_panel.explorer.truncated")}</li>}
+                </ul>}
+            </div>
           : loaded.state === "media" && workspaceId
             ? <MediaViewer kind={loaded.kind} workspaceId={workspaceId} path={loaded.path} onOpenExternally={() => void openLocalPath(absolute)} />
           : loaded.state === "ready" && workspaceId

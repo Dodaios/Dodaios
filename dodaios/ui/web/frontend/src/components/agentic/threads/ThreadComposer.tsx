@@ -22,6 +22,7 @@ import { QueuedMessages } from "./QueuedMessages";
 import { MAGIC_WORD_RUNNERS, hasMagicWord } from "@/lib/magicWords";
 import { isClearCommand } from "@/lib/threadClear";
 import { composerPlaceholder } from "./composerPlaceholder";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 import { THREAD_DRAG_MIME, rememberSeat, rememberedSeat, threadAgents, threadTitle, useDraggedThread, useThreadChat, useThreadChatStore } from "./threadModel";
 import {
   caretRectInMirror, insertMention, linksToMentions, mentionLabel, mentionSpans, mentionsToLinks, offsetInMirror, outsideMentions,
@@ -385,6 +386,7 @@ export function ThreadComposer({
   autoFocusNonce,
   strip,
   tray,
+  handover,
   subagentModel = "",
   onScreen = true,
 }: {
@@ -398,6 +400,8 @@ export function ThreadComposer({
   strip?: ReactNode;
   /** The tray that sits on the card's top edge — the thread's sub-agents. */
   tray?: ReactNode;
+  /** Context Handover control placed beside the dictation mic and send button. */
+  handover?: ReactNode;
   /** The model of the sub-agent open on screen, shown in place of the main agent's pick. */
   subagentModel?: string;
   /** False while the IDE section is hidden: its keys belong to whatever is on screen. */
@@ -817,18 +821,20 @@ export function ThreadComposer({
     {tray}
     <QueuedMessages sessionId={activeSessionId} entries={queue} paused={paused} running={running} steers={steers}
       onPausedChange={setPaused} onProblem={setProblem} onGiveBack={giveBackHere} />
-    <div ref={cardRef} data-thread-mention-drop=""
-      onDragEnter={(event) => (carriesThread(event) ? mentionDragHandlers.onDragEnter(event) : files.dragHandlers.onDragEnter(event))}
-      onDragOver={(event) => (carriesThread(event) ? mentionDragHandlers.onDragOver(event) : files.dragHandlers.onDragOver(event))}
-      onDragLeave={(event) => { mentionDragHandlers.onDragLeave(event); files.dragHandlers.onDragLeave(event); }}
-      onDrop={(event) => (carriesThread(event) ? mentionDragHandlers.onDrop(event) : files.dragHandlers.onDrop(event))}
-      className={cn(
-        "selection-text-only relative z-10 overflow-hidden rounded-3xl border border-border bg-card shadow-[0_8px_24px_-12px_rgb(var(--scrim-rgb)/0.5)] transition-[border-color,box-shadow,background-color] focus-within:border-border-strong",
-        files.dragging && "border-accent ring-2 ring-accent/40",
-        // While a thread is dragged anywhere, the card shows it takes it; over the card, more so.
-        carrying && "border-accent ring-2 ring-accent/25",
-        carrying && mentionDrag && "bg-accent/[0.05] ring-accent/50",
-      )}>
+    <div className="relative rounded-3xl">
+      <WinterComposerHat />
+      <div ref={cardRef} data-thread-mention-drop="" data-winter-composer="true"
+        onDragEnter={(event) => (carriesThread(event) ? mentionDragHandlers.onDragEnter(event) : files.dragHandlers.onDragEnter(event))}
+        onDragOver={(event) => (carriesThread(event) ? mentionDragHandlers.onDragOver(event) : files.dragHandlers.onDragOver(event))}
+        onDragLeave={(event) => { mentionDragHandlers.onDragLeave(event); files.dragHandlers.onDragLeave(event); }}
+        onDrop={(event) => (carriesThread(event) ? mentionDragHandlers.onDrop(event) : files.dragHandlers.onDrop(event))}
+        className={cn(
+          "selection-text-only relative z-10 overflow-hidden rounded-3xl border border-border bg-card shadow-[0_8px_24px_-12px_rgb(var(--scrim-rgb)/0.5)] transition-[border-color,box-shadow,background-color] focus-within:border-border-strong",
+          files.dragging && "border-accent ring-2 ring-accent/40",
+          // While a thread is dragged anywhere, the card shows it takes it; over the card, more so.
+          carrying && "border-accent ring-2 ring-accent/25",
+          carrying && mentionDrag && "bg-accent/[0.05] ring-accent/50",
+        )}>
       <ApprovalPanel timeline={timeline} />
       {/* Keyed by thread: a half-typed answer or an old error never carries over to another thread's card. */}
       <QuestionPanel key={`q:${threadKey}`} timeline={timeline} />
@@ -869,7 +875,11 @@ export function ThreadComposer({
         {/* The pickers keep their width: a narrow column (side by side) scrolls the row instead of stacking them. */}
         <div className="-ms-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0">
         <AgentModelPicker providers={providers} liveModels={liveModels} draft={draft}
-          lockedProvider={started && activeSessionId ? draft.provider : null} subagentModel={subagentModel}
+          lockedProvider={working && activeSessionId ? draft.provider : null}
+          lockedHint={t("ide_threads.hint_turn_running")}
+          handoverFrom={started && activeSessionId && !working ? draft.provider : null}
+          subagentModel={subagentModel}
+          onOpen={() => chat.getState().refreshCatalog()}
           onPick={(nextProvider, model) => void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model })} />
         <EffortPicker provider={provider} draft={draft} liveModels={liveModels} separated
           onPick={(effort) => void pick({ effort })} onPickSpeed={(speed) => void pick({ speed })} />
@@ -880,6 +890,7 @@ export function ThreadComposer({
           onPlan={(on) => void chat.getState().setPlan(on)} />
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
+          {!dictation.dictating && !dictation.finishing && handover}
           <DictationButton dictating={dictation.dictating} transcribing={dictation.finishing} sendQueued={dictation.sendQueued}
             onToggle={() => { dictationOwner = threadKey; dictation.toggle(); }} disabled={dictation.micHeld}
             startLabel={t("chats_view.dictation_start")} stopLabel={t("chats_view.dictation_stop")} shape="round" />
@@ -895,6 +906,7 @@ export function ThreadComposer({
               {starting || busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
             </button>}
         </div>
+      </div>
       </div>
     </div>
     {strip}

@@ -155,6 +155,37 @@ def test_unavailable_selection_store_never_falls_back_to_a_different_model(app):
     assert response.status_code == 503
 
 
+@pytest.mark.parametrize("draft_mode", ["ask", "default", "bypass"])
+def test_opening_lead_from_a_chat_draft_keeps_its_saved_permission(app, draft_mode):
+    store = app.state.agent_chat.store
+    lead = store.create_session(
+        provider="gemini",
+        model="previous-model",
+        effort="",
+        cwd="",
+        surface="jarvis",
+        permission_mode="ask",
+    )
+    store.set_lead_session_id(lead.session_id)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/agent-chat/sessions",
+            json={
+                "surface": "jarvis",
+                "provider": "gemini",
+                "model": "picked-model",
+                "permission_mode": draft_mode,
+            },
+        )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["session_id"] == lead.session_id
+    assert response.json()["model"] == "picked-model"
+    assert response.json()["permission_mode"] == "ask"
+    assert store.get_session(lead.session_id).permission_mode == "ask"
+
+
 def test_chat_account_is_preserved_on_new_session(app, tmp_path, monkeypatch):
     from dodaios import agent_accounts
 
@@ -262,7 +293,8 @@ def test_opening_history_and_other_surfaces_do_not_replace_selection(app, tmp_pa
 
 async def test_chat_send_keeps_its_pick_when_global_worker_differs(app, tmp_path, monkeypatch):
     from dodaios.agent_chat import service
-    from dodaios.core import runtime_refs, task_agent
+    from dodaios.brain import task_seats
+    from dodaios.core import runtime_refs
 
     seen = []
 
@@ -273,7 +305,7 @@ async def test_chat_send_keeps_its_pick_when_global_worker_differs(app, tmp_path
     async def selected_subscription(provider):
         return (provider, "codex-cli")
 
-    monkeypatch.setattr(task_agent, "subscription_seat_off_loop", selected_subscription)
+    monkeypatch.setattr(task_seats, "subscription_seat_off_loop", selected_subscription)
     monkeypatch.setattr(service, "run_cli_turn", record_turn)
     monkeypatch.setattr(
         runtime_refs,

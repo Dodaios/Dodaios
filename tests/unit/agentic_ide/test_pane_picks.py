@@ -94,15 +94,15 @@ async def test_the_wizard_opens_each_pane_on_its_own_picks(
     assert [p.model for p in panes] == ["claude-opus-5", "claude-sonnet-5"]
 
 
-async def test_a_pick_this_cli_cannot_express_costs_only_itself(
+async def test_an_explicit_incompatible_model_is_refused_before_allocating_a_pane(
     registry: Registry, fake_pty: FakePtyManager, tmp_path: Path
 ) -> None:
-    """A stale pick from a client must not be a pane that refuses to start."""
     await registry.start(str(tmp_path), [{"agent": "codex"}])
-    pane = await registry.add_terminal(agent="codex", model="claude-opus-5")
-    assert pane.model == ""
-    await _attach(registry, pane.name)
-    assert "claude-opus-5" not in _argv(fake_pty)
+    original = list(registry.session.terminals)
+    with pytest.raises(session_mod.SessionError, match="Select a model listed for this runner"):
+        await registry.add_terminal(agent="codex", model="claude-opus-5")
+    assert registry.session.terminals == original
+    assert not fake_pty.spawns
 
 
 async def test_a_split_does_not_inherit_the_anchors_model(

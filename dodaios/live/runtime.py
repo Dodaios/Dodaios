@@ -10,7 +10,7 @@ from uuid import uuid4
 
 _active: dict[str, Any] = {}
 _owners: dict[str, asyncio.AbstractEventLoop] = {}
-_opening: set[str] = set()
+_opening: set[tuple[str, int]] = set()
 _watchers: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
 _detached: set[asyncio.Task] = set()
 _request_lock = threading.Lock()
@@ -67,15 +67,16 @@ def _notify() -> None:
             loop.call_soon_threadsafe(event.set)
 
 
-def claim(session_id: str) -> None:
-    if _opening or _active:
-        raise RuntimeError("A voice session is already active in another window.")
-    _opening.add(session_id)
+def claim(session: Any) -> None:
+    with _request_lock:
+        if _opening or _active:
+            raise RuntimeError("A voice session is already active in another window.")
+        _opening.add((session.session_id, id(session)))
 
 
 def register(session: Any) -> None:
     with _request_lock:
-        _opening.discard(session.session_id)
+        _opening.discard((session.session_id, id(session)))
         _active[session.session_id] = session
         _owners[session.session_id] = asyncio.get_running_loop()
         for request_id, pending in tuple(_pending_browser_starts.items()):
@@ -88,9 +89,17 @@ def register(session: Any) -> None:
     _notify()
 
 
-def unregister(session_id: str) -> None:
+def unregister(session_id: str, *, owner: Any = None) -> None:
     with _request_lock:
-        _opening.discard(session_id)
+        if owner is not None:
+            # Windows can adopt the same desktop conversation ID. Only the
+            # call that acquired the slot can release it during teardown.
+            key = (session_id, id(owner))
+            if key not in _opening and _active.get(session_id) is not owner:
+                return
+            _opening.discard(key)
+        else:
+            _opening.difference_update(key for key in tuple(_opening) if key[0] == session_id)
         _active.pop(session_id, None)
         _owners.pop(session_id, None)
     _notify()
@@ -137,7 +146,10 @@ async def show_content(session_id: str, *, title: str, markdown: str) -> bool:
 
 def owns_microphone(*, except_session_id: str | None = None) -> bool:
     """A pending or active browser call must not be replaced by a wake start."""
-    return any(sid != except_session_id for sid in (*_opening, *_active))
+    with _request_lock:
+        return any(sid != except_session_id for sid, _ in _opening) or any(
+            sid != except_session_id for sid in _active
+        )
 
 
 async def close_all(reason: str = "hotkey") -> None:
@@ -154,6 +166,9 @@ async def run_browser_call(
     input_buffer: Any = None,
     session_id: str = "",
     outcome: dict[str, str] | None = None,
+    ringback_volume: float = 0.0,
+    cfg: Any = None,
+    brain: Any = None,
 ) -> str:
     """Wake hands media to the WebView; the desktop never feeds speaker echo back.
 
@@ -162,7 +177,7 @@ async def run_browser_call(
     the window reported that it could not start.
     """
     from dodaios.core.events import BrowserVoiceRequested
-    from dodaios.live import startup
+    from dodaios.live import prestage, startup
 
     changed = asyncio.Event()
     watcher = (asyncio.get_running_loop(), changed)
@@ -202,7 +217,10 @@ async def run_browser_call(
             return "hotkey"
         if input_buffer is not None and session_id:
             startup.offer(session_id, input_buffer)
-        await bus.publish(BrowserVoiceRequested(action="start", request_id=request_id))
+        prestage.start(session_id, cfg=cfg, brain=brain)
+        await bus.publish(BrowserVoiceRequested(
+            action="start", request_id=request_id, ringback_volume=ringback_volume,
+        ))
         # UI permission and device setup can take time. No idle billed connection.
         async with asyncio.timeout(timeout_s):
             while (not pending.registered and not own_sessions()
@@ -230,6 +248,7 @@ async def run_browser_call(
             if still_owned:
                 sessions_to_close = own_sessions()
                 startup.discard(session_id)
+                prestage.discard(session_id)
                 _browser_call_requests.pop(owner_key, None)
         _watchers.discard(watcher)
         if still_owned:

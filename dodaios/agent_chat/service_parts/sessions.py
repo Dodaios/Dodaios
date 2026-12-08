@@ -16,11 +16,20 @@ from dodaios.agent_chat.store import (
     DEFAULT_SURFACE,
     AgentChatSession,
 )
+from dodaios.agent_chat.tool_context import note_input
 
 if TYPE_CHECKING:
     from dodaios.agent_chat.service_parts._host_state import AgentChatHostState as _HostBase
 else:
     _HostBase = object
+
+
+def _note_order(session_id: str, turn_id: str) -> None:
+    """A steered message is a new order, unless the watchdog only nudged the turn."""
+    from dodaios.safety.reversibility import unattended_origin
+
+    if unattended_origin(None) != "watchdog":
+        note_input(session_id, turn_id)
 
 
 class SessionsMixin(_HostBase):
@@ -87,6 +96,8 @@ class SessionsMixin(_HostBase):
         computer_id: str = "",
         speed: str = "",
         build_mode: str = "",
+        cloud_repo: str = "",
+        cloud_branch: str = "",
     ) -> AgentChatSession:
         row = _s.provider_row(provider)
         if row is None and not _s.supports_api_runner(provider):
@@ -123,6 +134,8 @@ class SessionsMixin(_HostBase):
             computer_id=computer_id,
             speed=_s.normalize_speed(speed),
             build_mode=build,
+            cloud_repo=cloud_repo,
+            cloud_branch=cloud_branch,
         )
 
     def _keep_conversation(self, session: AgentChatSession, vendor: str) -> None:
@@ -176,6 +189,7 @@ class SessionsMixin(_HostBase):
         if not attached:
             if not await writer(body):
                 return False
+            _note_order(session_id, turn_id)
             await self._emit(
                 session_id,
                 _s.make_event("user_message", {"text": body, "turn_id": turn_id, "steered": True}),
@@ -192,6 +206,7 @@ class SessionsMixin(_HostBase):
         prompt = _s.chat_attachments.compose(body, attached)
         if self._steerers.get(session_id) is not entry or not await writer(prompt, images):
             return False
+        _note_order(session_id, turn_id)
         await self._emit(
             session_id,
             _s.make_event(
@@ -224,6 +239,11 @@ class SessionsMixin(_HostBase):
             return False
         run = self._running.get(session_id)
         return not (run is not None and run.finished and session_id not in self._preparing)
+
+    def has_turn_output(self, session_id: str, events: list[dict[str, Any]]) -> bool:
+        """Live output, or recorded output of this same turn after reattachment."""
+        run = self._running.get(session_id)
+        return bool(run and (run.has_output or any(run.is_output(event) for event in events)))
 
     async def _await_finishing(self, session_id: str) -> None:
         """A turn that published its end and only cleans up: a send waits for it."""

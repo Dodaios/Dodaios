@@ -63,14 +63,14 @@ TRIGGERS_BY_RUNNER: Final[dict[str, tuple[str, ...]]] = {
     "claude-cli": (SLASH, MENTION),
     # Claude Code under Z.ai's endpoint: the same commands and agents.
     "glm-cli": (SLASH, MENTION),
-    "codex-cli": (MENTION, SKILL_REF),
-    "agy-cli": (MENTION,),
-    "grok-cli": (MENTION,),
-    "opencode-cli": (MENTION,),
-    "kimi-cli": (MENTION,),
-    "cursor-cli": (MENTION,),
-    # One task in, one answer out — nothing to complete against.
-    "dsh-cli": (),
+    "codex-cli": (SLASH, MENTION, SKILL_REF),
+    "agy-cli": (SLASH, MENTION),
+    "grok-cli": (SLASH, MENTION),
+    "opencode-cli": (SLASH, MENTION),
+    "kimi-cli": (SLASH, MENTION),
+    "cursor-cli": (SLASH, MENTION),
+    "devin-cli": (SLASH, MENTION),
+    "dsh-cli": (SLASH,),
     "custom-cli": (),
     "api": (MENTION,),
     "brain": (SLASH,),
@@ -192,17 +192,21 @@ def suggest(
             rows = cli_commands(runner, folder)
             if surface == "agent":
                 # Print mode has no ``/btw``; Dodaios answers it (``aside``).
-                # ``/clear`` is the thread's own too (``thread_clear``): its
-                # row says what the thread does with it.
-                from dodaios.agent_chat import aside, thread_clear
+                # ``/clear`` and ``/handover`` are thread-owned across all CLIs.
+                from dodaios.agent_chat import aside, thread_clear, thread_commands
 
                 rows = [
                     thread_clear.suggestion() if r.value == thread_clear.COMMAND else r
                     for r in rows
                 ]
-                rows = [aside.suggestion()] + [r for r in rows if r.value != aside.COMMAND]
+                handover_row = thread_commands.handover_suggestion()
+                rows = [
+                    aside.suggestion(),
+                    handover_row,
+                    *[r for r in rows if r.value not in {aside.COMMAND, handover_row.value}],
+                ]
         else:
-            rows = claude_slash(folder)
+            rows = _provider_slash(runner, folder, surface=surface)
         if society:
             # The agent's OWN learned skills come first: they are the ones it
             # can run with society_run_skill.
@@ -220,7 +224,12 @@ def suggest(
         # composer merges the plugin catalog in beside them.
         rows = _filter_definitions(teammates(_LEAD_AGENT_ID), q)
     else:
-        rows = claude_agents(folder) if runner in _CLAUDE_SHAPED else []
+        if runner in _CLAUDE_SHAPED:
+            rows = claude_agents(folder)
+        elif runner == "grok-cli":
+            rows = grok_agents(folder)
+        else:
+            rows = []
         rows = _filter_definitions(rows, q) if q else rows
         rows = rows + file_suggestions(folder, q, limit=limit)
     truncated = len(rows) > limit
@@ -643,6 +652,8 @@ def forget_cli_commands() -> None:
     """Drop every reported list, so the next "/" asks the CLI again (tests, a new login)."""
     _CLI_REPORTED.clear()
     _CLI_ASKED.clear()
+    _GROK_INSPECT.clear()
+    _GROK_INSPECT_ASKED.clear()
 
 
 def _ask_cli(runner: str, folder: Path | None) -> None:
@@ -794,6 +805,531 @@ def codex_skills(folder: Path | None) -> list[Suggestion]:
         _skill_dirs(codex_home() / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
     )
     return rows
+
+
+# ---------------------------------------------- per-provider slash discovery
+
+#: folder key -> (skills, agents) returned by ``grok inspect --json``.
+_GROK_INSPECT: dict[str, tuple[list[Suggestion], list[Suggestion]]] = {}
+_GROK_INSPECT_ASKED: dict[str, float] = {}
+_GROK_INSPECT_LOCKS: dict[str, threading.Lock] = {}
+_GROK_INSPECT_GUARD: Final[threading.Lock] = threading.Lock()
+
+
+def _merge_unique(groups: list[list[Suggestion]]) -> list[Suggestion]:
+    """Flatten suggestion lists while keeping the first occurrence of each command name."""
+    seen: set[str] = set()
+    out: list[Suggestion] = []
+    for batch in groups:
+        for row in batch:
+            key = row.value.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(row)
+    return out
+
+
+def _grok_home() -> Path:
+    try:
+        from dodaios.agent_chat.runner_cli import _account_env
+
+        raw = _account_env("grok-build").get("GROK_HOME", "").strip()
+    except (OSError, RuntimeError, ValueError):
+        log.debug("typeahead: grok account env unavailable", exc_info=True)
+        raw = os.environ.get("GROK_HOME", "").strip()
+    return Path(raw).expanduser() if raw else Path.home() / ".grok"
+
+
+def _dsh_home() -> Path:
+    raw = os.environ.get("DSH_HOME", "").strip()
+    return Path(raw).expanduser() if raw else Path.home() / ".dsh"
+
+
+def _grok_inspect_cached(folder: Path | None) -> tuple[list[Suggestion], list[Suggestion]] | None:
+    """Cached ``grok inspect --json`` result for ``folder``, or ``None`` on failure."""
+    key = _folder_key(folder)
+
+    def fresh() -> bool:
+        asked = _GROK_INSPECT_ASKED.get(key)
+        if asked is None:
+            return False
+        limit = _CLI_LIST_TTL_S if key in _GROK_INSPECT else _CLI_RETRY_S
+        return time.monotonic() - asked < limit
+
+    if not fresh():
+        with _GROK_INSPECT_GUARD:
+            lock = _GROK_INSPECT_LOCKS.setdefault(key, threading.Lock())
+        with lock:
+            if not fresh():
+                try:
+                    from dodaios.agent_chat.runner_cli import read_grok_inspect
+
+                    result = read_grok_inspect(folder)
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                    log.debug("typeahead: grok inspect probe failed", exc_info=True)
+                    result = None
+                if result is not None:
+                    raw_skills, raw_agents = result
+                    skills = [
+                        Suggestion(
+                            value=row["name"],
+                            label=row["name"],
+                            hint=_short(row.get("description", "")),
+                            kind="skill",
+                            group=GROUP_CLI,
+                        )
+                        for row in raw_skills
+                    ]
+                    agents = [
+                        Suggestion(
+                            value=row["name"],
+                            label=row["name"],
+                            hint=_short(row.get("description", "")),
+                            kind="agent",
+                            group=GROUP_AGENTS,
+                        )
+                        for row in raw_agents
+                    ]
+                    _GROK_INSPECT[key] = (skills, agents)
+                _GROK_INSPECT_ASKED[key] = time.monotonic()
+    return _GROK_INSPECT.get(key)
+
+
+def grok_agents(folder: Path | None) -> list[Suggestion]:
+    """Grok Build's subagents for ``@name`` from ``grok inspect --json``."""
+    inspected = _grok_inspect_cached(folder)
+    return list(inspected[1]) if inspected is not None else []
+
+
+def grok_slash(folder: Path | None) -> list[Suggestion]:
+    """Grok Build's ``/`` list: user-invocable skills from ``grok inspect --json`` or disk."""
+    inspected = _grok_inspect_cached(folder)
+    if inspected is not None:
+        return list(inspected[0])
+    seen: set[str] = set()
+    rows: list[Suggestion] = []
+    if folder is not None:
+        for root in (folder / ".grok", folder / ".agents", folder / ".claude", folder / ".cursor"):
+            rows += _definition_rows(
+                _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
+            )
+    home = Path.home()
+    for root in (_grok_home(), home / ".agents", home / ".claude", home / ".cursor"):
+        rows += _definition_rows(
+            _skill_dirs(root / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
+        )
+    return rows
+
+
+def agy_slash(folder: Path | None) -> list[Suggestion]:
+    """Antigravity's ``/`` list: native print-mode agentic commands and disk skills."""
+    builtins: list[Suggestion] = [
+        Suggestion(
+            value="compact",
+            label="compact",
+            hint="Summarize conversation to free context window",
+            kind="command",
+            group=GROUP_CLI,
+            argument_hint="[message]",
+        ),
+        Suggestion(
+            value="goal",
+            label="goal",
+            hint="Run autonomously until the goal is verified complete",
+            kind="command",
+            group=GROUP_CLI,
+            argument_hint="<objective>",
+        ),
+        Suggestion(
+            value="plan",
+            label="plan",
+            hint="Explore the codebase and draft a reviewable implementation plan",
+            kind="command",
+            group=GROUP_CLI,
+            argument_hint="[task]",
+        ),
+        Suggestion(
+            value="boost",
+            label="boost",
+            hint="Run multi-agent deep reasoning loops on a complex task",
+            kind="command",
+            group=GROUP_CLI,
+            argument_hint="<task>",
+        ),
+        Suggestion(
+            value="browser",
+            label="browser",
+            hint="Delegate web browsing and UI verification to the browser subagent",
+            kind="command",
+            group=GROUP_CLI,
+            argument_hint="<task>",
+        ),
+        Suggestion(
+            value="grill-me",
+            label="grill-me",
+            hint="Align on a plan through an interactive Q&A interview",
+            kind="command",
+            group=GROUP_CLI,
+            argument_hint="[task]",
+        ),
+        Suggestion(
+            value="learn",
+            label="learn",
+            hint="Capture session corrections as persistent rules or skills",
+            kind="command",
+            group=GROUP_CLI,
+            argument_hint="[instruction]",
+        ),
+        Suggestion(
+            value="swarm",
+            label="swarm",
+            hint="Run a swarm of named workers on a shared message board",
+            kind="command",
+            group=GROUP_CLI,
+            argument_hint="<task>",
+        ),
+        Suggestion(
+            value="teamwork",
+            label="teamwork",
+            hint="Launch a collaborative multi-agent team",
+            kind="command",
+            group=GROUP_CLI,
+            argument_hint="<task>",
+        ),
+        Suggestion(
+            value="schedule",
+            label="schedule",
+            hint="Set a one-shot timer or recurring schedule",
+            kind="command",
+            group=GROUP_CLI,
+            argument_hint="<when> <task>",
+        ),
+    ]
+    seen: set[str] = {r.value for r in builtins}
+    rows: list[Suggestion] = []
+    if folder is not None:
+        for root in (folder / ".agents", folder / ".agent"):
+            rows += _definition_rows(
+                _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
+            )
+    gemini_dir = Path.home() / ".gemini"
+    for base in (
+        gemini_dir / "config" / "skills",
+        gemini_dir / "antigravity-cli" / "skills",
+        gemini_dir / "skills",
+        gemini_dir / "antigravity-cli" / "builtin" / "skills",
+    ):
+        rows += _definition_rows(
+            _skill_dirs(base), kind="skill", group=GROUP_ACCOUNT, seen=seen
+        )
+    plugins_dir = gemini_dir / "config" / "plugins"
+    if plugins_dir.is_dir():
+        try:
+            plugin_entries = sorted(os.scandir(plugins_dir), key=lambda e: e.name.lower())
+        except OSError as exc:
+            log.debug("typeahead: could not scan %s: %s", plugins_dir, exc)
+            plugin_entries = []
+        for entry in plugin_entries:
+            if _hidden(entry.name):
+                continue
+            try:
+                if not entry.is_dir(follow_symlinks=True):
+                    continue
+            except OSError as exc:
+                log.debug("typeahead: skipping unreadable plugin entry %s: %s", entry.name, exc)
+                continue
+            rows += _definition_rows(
+                _skill_dirs(Path(entry.path) / "skills"),
+                kind="skill",
+                group=GROUP_PLUGINS,
+                seen=seen,
+            )
+    return builtins + rows
+
+
+def codex_slash(folder: Path | None) -> list[Suggestion]:
+    """Codex's ``/`` list: Codex-executed commands and legacy ``$CODEX_HOME/prompts``."""
+    del folder
+    builtins: list[Suggestion] = [
+        Suggestion(
+            value="compact",
+            label="compact",
+            hint="Compact conversation context via Codex app-server",
+            kind="command",
+            group=GROUP_CLI,
+        ),
+        Suggestion(
+            value="review",
+            label="review",
+            hint="Review uncommitted changes, a branch, or custom instructions",
+            kind="command",
+            group=GROUP_CLI,
+            argument_hint="[--base <branch>|--commit <sha>|instructions]",
+        ),
+        Suggestion(
+            value="init",
+            label="init",
+            hint="Create or update AGENTS.md with repository instructions",
+            kind="command",
+            group=GROUP_CLI,
+        ),
+    ]
+    seen: set[str] = {r.value for r in builtins}
+    prompts = _definition_rows(
+        _command_files(codex_home() / "prompts"),
+        kind="command",
+        group=GROUP_ACCOUNT,
+        prefix="prompts:",
+        seen=seen,
+    )
+    return builtins + prompts
+
+
+def _opencode_json_commands(folder: Path | None) -> list[Suggestion]:
+    """Read custom ``commands`` objects from ``opencode.json`` files."""
+    candidates: list[Path] = []
+    if folder is not None:
+        candidates.extend([folder / "opencode.json", folder / ".opencode" / "opencode.json"])
+    candidates.append(Path.home() / ".config" / "opencode" / "opencode.json")
+    seen: set[str] = set()
+    rows: list[Suggestion] = []
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            log.debug("typeahead: could not read %s: %s", path, exc)
+            continue
+        cmds = data.get("commands") if isinstance(data, dict) else None
+        if not isinstance(cmds, dict):
+            continue
+        is_project = folder is not None and path.is_relative_to(folder)
+        group = GROUP_PROJECT if is_project else GROUP_ACCOUNT
+        for name, spec in sorted(cmds.items()):
+            clean = str(name or "").strip().lstrip(SLASH)
+            if not clean or clean in seen:
+                continue
+            seen.add(clean)
+            desc = str(spec.get("description") or "") if isinstance(spec, dict) else ""
+            rows.append(
+                Suggestion(
+                    value=clean,
+                    label=clean,
+                    hint=_short(desc),
+                    kind="command",
+                    group=group,
+                )
+            )
+    return rows
+
+
+def opencode_command_names(folder: Path | None) -> set[str]:
+    """Names of OpenCode commands executable via ``opencode run --command <name>``."""
+    names: set[str] = {"init", "review"}
+    seen: set[str] = set()
+    if folder is not None:
+        for sub in ("command", "commands"):
+            for name, _ in _command_files(folder / ".opencode" / sub):
+                names.add(name)
+                seen.add(name)
+    user_root = Path.home() / ".config" / "opencode"
+    for sub in ("command", "commands"):
+        for name, _ in _command_files(user_root / sub):
+            names.add(name)
+            seen.add(name)
+    for row in _opencode_json_commands(folder):
+        names.add(row.value)
+    return names
+
+
+def opencode_slash(folder: Path | None) -> list[Suggestion]:
+    """OpenCode's ``/`` list: ``--command`` built-ins, custom commands, and skills."""
+    builtins: list[Suggestion] = [
+        Suggestion(
+            value="init",
+            label="init",
+            hint="Analyze repository and create or update AGENTS.md",
+            kind="command",
+            group=GROUP_CLI,
+        ),
+        Suggestion(
+            value="review",
+            label="review",
+            hint="Review uncommitted changes, a commit, branch, or pull request",
+            kind="command",
+            group=GROUP_CLI,
+            argument_hint="[commit|branch|pr]",
+        ),
+    ]
+    seen: set[str] = {r.value for r in builtins}
+    rows: list[Suggestion] = []
+    if folder is not None:
+        for sub in ("command", "commands"):
+            rows += _definition_rows(
+                _command_files(folder / ".opencode" / sub),
+                kind="command",
+                group=GROUP_PROJECT,
+                seen=seen,
+            )
+        for root in (folder / ".opencode", folder / ".agents"):
+            for sub in ("skill", "skills"):
+                rows += _definition_rows(
+                    _skill_dirs(root / sub), kind="skill", group=GROUP_PROJECT, seen=seen
+                )
+    user_root = Path.home() / ".config" / "opencode"
+    for sub in ("command", "commands"):
+        rows += _definition_rows(
+            _command_files(user_root / sub), kind="command", group=GROUP_ACCOUNT, seen=seen
+        )
+    for sub in ("skill", "skills"):
+        rows += _definition_rows(
+            _skill_dirs(user_root / sub), kind="skill", group=GROUP_ACCOUNT, seen=seen
+        )
+    for row in _opencode_json_commands(folder):
+        if row.value not in seen:
+            seen.add(row.value)
+            rows.append(row)
+    return builtins + rows
+
+
+def kimi_slash(folder: Path | None) -> list[Suggestion]:
+    """Kimi Code's ``/`` list: native headless ``/goal`` and disk skills."""
+    builtins: list[Suggestion] = [
+        Suggestion(
+            value="goal",
+            label="goal",
+            hint="Start an autonomous goal run until verified complete",
+            kind="command",
+            group=GROUP_CLI,
+            argument_hint="<objective>",
+        ),
+    ]
+    seen: set[str] = {r.value for r in builtins}
+    rows: list[Suggestion] = []
+    if folder is not None:
+        for root in (folder / ".kimi-code", folder / ".agents"):
+            rows += _definition_rows(
+                _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
+            )
+    home = Path.home()
+    for root in (home / ".kimi-code", home / ".agents"):
+        rows += _definition_rows(
+            _skill_dirs(root / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
+        )
+    return builtins + rows
+
+
+def cursor_slash(folder: Path | None) -> list[Suggestion]:
+    """Cursor CLI's ``/`` list: custom commands and skills on disk."""
+    seen: set[str] = set()
+    rows: list[Suggestion] = []
+    if folder is not None:
+        rows += _definition_rows(
+            _command_files(folder / ".cursor" / "commands"),
+            kind="command",
+            group=GROUP_PROJECT,
+            seen=seen,
+        )
+        for root in (folder / ".cursor", folder / ".agents"):
+            rows += _definition_rows(
+                _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
+            )
+    home = Path.home()
+    rows += _definition_rows(
+        _command_files(home / ".cursor" / "commands"),
+        kind="command",
+        group=GROUP_ACCOUNT,
+        seen=seen,
+    )
+    for root in (home / ".cursor", home / ".agents"):
+        rows += _definition_rows(
+            _skill_dirs(root / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
+        )
+    return rows
+
+
+def devin_slash(folder: Path | None) -> list[Suggestion]:
+    """Devin's ``/`` list: ACP-reported commands when available, plus project/user skills."""
+    rows: list[Suggestion] = []
+    seen: set[str] = set()
+    key = ("devin-cli", _folder_key(folder))
+    reported = _CLI_REPORTED.get(key)
+    if reported:
+        for row in reported.values():
+            if row.name.startswith(_INTERNAL_PREFIX) or row.name in seen:
+                continue
+            seen.add(row.name)
+            rows.append(
+                Suggestion(
+                    value=row.name,
+                    label=row.name,
+                    hint=_short(row.description),
+                    kind="command",
+                    group=GROUP_CLI,
+                    argument_hint=_short(row.argument_hint),
+                    aliases=row.aliases,
+                )
+            )
+    if folder is not None:
+        rows += _definition_rows(
+            _skill_dirs(folder / ".agents" / "skills"),
+            kind="skill",
+            group=GROUP_PROJECT,
+            seen=seen,
+        )
+    rows += _definition_rows(
+        _skill_dirs(Path.home() / ".agents" / "skills"),
+        kind="skill",
+        group=GROUP_ACCOUNT,
+        seen=seen,
+    )
+    return rows
+
+
+def dsh_slash(folder: Path | None) -> list[Suggestion]:
+    """DeepSeek Harness's ``/`` list: skills natively resolved by ``dsh-tool-skill``."""
+    seen: set[str] = set()
+    rows: list[Suggestion] = []
+    if folder is not None:
+        for root in (folder / ".dsh", folder / ".agents"):
+            rows += _definition_rows(
+                _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
+            )
+    for root in (_dsh_home(), Path.home() / ".agents"):
+        rows += _definition_rows(
+            _skill_dirs(root / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
+        )
+    return rows
+
+
+def _provider_slash(runner: str, folder: Path | None, *, surface: str) -> list[Suggestion]:
+    """Combine thread-owned slash commands with provider-specific commands/skills."""
+    provider_rows: list[Suggestion]
+    if runner == "agy-cli":
+        provider_rows = agy_slash(folder)
+    elif runner == "codex-cli":
+        provider_rows = codex_slash(folder)
+    elif runner == "grok-cli":
+        provider_rows = grok_slash(folder)
+    elif runner == "opencode-cli":
+        provider_rows = opencode_slash(folder)
+    elif runner == "kimi-cli":
+        provider_rows = kimi_slash(folder)
+    elif runner == "cursor-cli":
+        provider_rows = cursor_slash(folder)
+    elif runner == "devin-cli":
+        provider_rows = devin_slash(folder)
+    elif runner == "dsh-cli":
+        provider_rows = dsh_slash(folder)
+    else:
+        provider_rows = claude_slash(folder)
+    if surface == "agent":
+        from dodaios.agent_chat import thread_commands
+
+        return _merge_unique([thread_commands.suggestions_for(runner), provider_rows])
+    return provider_rows
 
 
 def jarvis_skills() -> list[Suggestion]:

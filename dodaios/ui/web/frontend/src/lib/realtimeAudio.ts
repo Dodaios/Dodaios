@@ -2,14 +2,20 @@
 // JSON-only WSClient: this socket carries raw mono PCM16 in both directions.
 
 import { LevelMeter } from "./levelMeter";
+import { awaitLocalStartup, awaitMicrophone, LOCAL_AUDIO_READY_TIMEOUT_MS, RealtimeStartError } from "./realtimeAudioStartup";
+export { RealtimeStartError, realtimeStartFailure, type RealtimeStartFailure } from "./realtimeAudioStartup";
+import { OutgoingRingback } from "./outgoingRingback";
 import { playListeningCue } from "./listeningCue";
 import { MediaActivity, type MediaLevels } from "./mediaLevels";
 import { requestConnect } from "./connectBudget";
 import { mintWsTicket } from "./ws";
-import { beginSpeechPlayback, clearSpeechPlayback, setTimedSpeechSession, spokenWordEnd, updateSpeechPlayback } from "./speechPlayback";
+import { BrowserSpeechFallback } from "./browserSpeechFallback";
+import { clearSpeechPlayback, setTimedSpeechSession } from "./speechPlayback";
 import { audibleContextTime, DevicePlaybackTimeline, type AudioInterval, type RenderedAudioInterval } from "./playbackTimeline";
+import { LivePlaybackMarker } from "./livePlaybackMarker";
 import { TimedAudioFrame, TimedTextFrame, TimedSpeechTracker } from "./timedSpeech";
 import { acquireRealtimeAudio, releaseRealtimeAudio, type PreparedRealtimeAudio } from "./realtimeAudioPreparation";
+import { waitForIceGathering } from "./iceGather";
 import { translate } from "@/i18n";
 
 export function buildAudioSocketUrl(ticket?: string | null): string {
@@ -39,6 +45,7 @@ export type RealtimeCallbacks = {
 
 export type RealtimeAudioOptions = {
   browserAudio?: boolean;
+  ringbackVolume?: number;
   /** The active provider needs a WebRTC offer to open its subscription transport. */
   requiresWebRtcOffer?: boolean;
   /** False for audio-only peers that acknowledge startup by connecting. */
@@ -63,77 +70,6 @@ const OUTPUT_TAP_TTL_MS = 600;
 
 /** Historical fixed budget for one realtime start attempt. */
 const DEFAULT_START_BUDGET_MS = 20_000;
-// This starts only AFTER microphone permission is granted. A suspended audio
-// device or stuck worklet must not leave the call connecting indefinitely.
-const LOCAL_AUDIO_READY_TIMEOUT_MS = 10_000;
-
-/** Why a start failed on this device, for the surface to name. */
-export type RealtimeStartFailure =
-  | "audio_device_timeout"
-  | "media_failed"
-  | "start_timeout"
-  | "webrtc_unsupported";
-
-/**
- * A start failure the page can explain. The message stays the technical line
- * for the console; `reason` picks the sentence shown to the person, so a
- * blocked audio connection no longer reads as "test your provider".
- */
-export class RealtimeStartError extends Error {
-  constructor(readonly reason: RealtimeStartFailure, message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = "RealtimeStartError";
-  }
-}
-
-/** The classified reason behind a start failure, following `cause` links. */
-export function realtimeStartFailure(error: unknown): RealtimeStartFailure | null {
-  for (let current = error, depth = 0; current instanceof Error && depth < 8; depth += 1) {
-    if (current instanceof RealtimeStartError) return current.reason;
-    current = current.cause;
-  }
-  return null;
-}
-
-function awaitLocalStartup<T>(operation: Promise<T>, signal: AbortSignal, timeoutMs?: number): Promise<T> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (error?: unknown, value?: T) => {
-      if (settled) return;
-      settled = true;
-      if (timer !== undefined) clearTimeout(timer);
-      signal.removeEventListener("abort", cancel);
-      if (error !== undefined) reject(error); else resolve(value as T);
-    };
-    const cancel = () => finish(new Error("Voice start cancelled"));
-    signal.addEventListener("abort", cancel, { once: true });
-    if (timeoutMs !== undefined) {
-      timer = setTimeout(() => finish(new RealtimeStartError("audio_device_timeout", "Local voice audio device did not become ready within 10 seconds")), timeoutMs);
-    }
-    void operation.then(value => finish(undefined, value), error => finish(error));
-    if (signal.aborted) cancel();
-  });
-}
-
-function awaitMicrophone(operation: Promise<MediaStream>, signal: AbortSignal): Promise<MediaStream> {
-  const opened = awaitLocalStartup(operation, signal);
-  if (typeof navigator.permissions?.query !== "function") return opened;
-  try {
-    // Read-only and off the critical path. When permission is already granted,
-    // getUserMedia is waiting for hardware, not for a person to answer a prompt.
-    const permission = navigator.permissions.query({ name: "microphone" as PermissionName }).then(
-      status => status.state === "granted"
-        ? awaitLocalStartup(opened, signal, LOCAL_AUDIO_READY_TIMEOUT_MS)
-        : opened,
-      () => opened, // Engines without microphone-query support retain normal permission behavior.
-    );
-    return Promise.race([opened, permission]);
-  } catch {
-    // Older permission implementations may reject this descriptor synchronously.
-    return opened;
-  }
-}
 
 /**
  * Consecutive quiet analyser frames before the WebRTC voice tap reports
@@ -155,14 +91,12 @@ const REMOTE_SILENCE_HANGOVER_FRAMES = 21;
  */
 const STARTUP_PREROLL_SECONDS = 30;
 
-export type BrowserSpeechOutcome = "ended" | "error" | "unavailable" | "cancelled";
+export { BrowserSpeechFallback, type BrowserSpeechOutcome } from "./browserSpeechFallback";
 
 export type BrowserRealtimeSupportIssue =
   | "secure_context"
   | "microphone_unavailable"
   | "audio_worklet_unavailable";
-
-const ICE_GATHER_TIMEOUT_MS = 1_500;
 
 /** Direct browser media for GPT-Live, or signalling-only for legacy PCM peers.
  * API Live uses a session.started datachannel acknowledgement. Subscription
@@ -300,25 +234,6 @@ export class RealtimeWebRtcTransport {
   }
 }
 
-async function waitForIceGathering(peer: RTCPeerConnection): Promise<void> {
-  if (peer.iceGatheringState === "complete") return;
-  await new Promise<void>((resolve) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      globalThis.clearTimeout(timeout);
-      peer.removeEventListener("icegatheringstatechange", onChange);
-      resolve();
-    };
-    const onChange = () => {
-      if (peer.iceGatheringState === "complete") finish();
-    };
-    const timeout = globalThis.setTimeout(finish, ICE_GATHER_TIMEOUT_MS);
-    peer.addEventListener("icegatheringstatechange", onChange);
-  });
-}
-
 export class RealtimeAudioSupportError extends Error {
   constructor(readonly issue: BrowserRealtimeSupportIssue) {
     super(`Browser Realtime Voice is unavailable: ${issue}`);
@@ -341,128 +256,6 @@ export function browserRealtimeSupportIssue(): BrowserRealtimeSupportIssue | nul
     return "audio_worklet_unavailable";
   }
   return null;
-}
-
-type BrowserSpeechHandlers = {
-  onStart?: () => void;
-  onFinish: (outcome: BrowserSpeechOutcome) => void;
-};
-
-type SpeechSynthesisSurface = Pick<SpeechSynthesis, "cancel" | "speak">;
-
-/** Keyless speech output for the headless/browser surface.
- *
- * The controller owns exactly one utterance. A new turn or barge-in invalidates
- * callbacks from the previous one, preventing a stale `onend` event from
- * acknowledging the wrong server turn.
- */
-export class BrowserSpeechFallback {
-  private generation = 0;
-  private active = false;
-  private finishCancelled: (() => void) | null = null;
-  private playbackId: number | null = null;
-
-  constructor(
-    private readonly synthesis: SpeechSynthesisSurface | null =
-      typeof window !== "undefined" && "speechSynthesis" in window
-        ? window.speechSynthesis
-        : null,
-    private readonly createUtterance: ((text: string) => SpeechSynthesisUtterance) | null =
-      typeof SpeechSynthesisUtterance === "function"
-        ? (text) => new SpeechSynthesisUtterance(text)
-        : null,
-  ) {}
-
-  /**
-   * @param language BCP-47 tag resolved by the BACKEND's single turn-language
-   *   resolver. Empty means "the backend did not say", and the engine's own
-   *   default is then used — this layer must never invent one, because a
-   *   second language decision here is exactly the per-layer re-derivation the
-   *   output-language doctrine forbids.
-   */
-  speak(
-    text: string,
-    language: string,
-    volume: number,
-    handlers: BrowserSpeechHandlers,
-  ): boolean {
-    this.cancel();
-    if (!this.synthesis || !this.createUtterance || !text.trim()) {
-      handlers.onFinish("unavailable");
-      return false;
-    }
-
-    const generation = ++this.generation;
-    const utterance = this.createUtterance(text);
-    const playbackId = beginSpeechPlayback(text);
-    this.playbackId = playbackId;
-    let settled = false;
-    let playing = false;
-    const finish = (outcome: BrowserSpeechOutcome) => {
-      if (settled || generation !== this.generation) return;
-      settled = true;
-      this.active = false;
-      this.finishCancelled = null;
-      if (outcome === "ended" && utterance.volume > 0) {
-        updateSpeechPlayback(playbackId, "ended", text.length);
-      } else {
-        updateSpeechPlayback(playbackId, "cancelled");
-      }
-      handlers.onFinish(outcome);
-    };
-    this.finishCancelled = () => finish("cancelled");
-    if (language) utterance.lang = language;
-    utterance.volume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
-    utterance.onstart = () => {
-      if (settled || generation !== this.generation) return;
-      playing = true;
-      updateSpeechPlayback(playbackId, "playing");
-      handlers.onStart?.();
-    };
-    // These boundaries come from the speech engine's playback, so changing
-    // rate, pausing or waiting in its queue needs no timer or tempo estimate.
-    utterance.onboundary = (event) => {
-      if (!playing || settled || generation !== this.generation || utterance.volume <= 0) return;
-      if (event.name !== "word") return;
-      updateSpeechPlayback(playbackId, "playing", spokenWordEnd(text, event.charIndex));
-    };
-    utterance.onpause = () => {
-      if (settled || generation !== this.generation) return;
-      playing = false;
-      updateSpeechPlayback(playbackId, "paused");
-    };
-    utterance.onresume = () => {
-      if (settled || generation !== this.generation) return;
-      playing = true;
-      updateSpeechPlayback(playbackId, "playing");
-    };
-    utterance.onend = () => finish("ended");
-    utterance.onerror = () => finish("error");
-    try {
-      this.active = true;
-      this.synthesis.speak(utterance);
-      return true;
-    } catch {
-      finish("error");
-      return false;
-    }
-  }
-
-  cancel(notify = false): void {
-    const wasActive = this.active;
-    if (notify) this.finishCancelled?.();
-    this.finishCancelled = null;
-    this.generation += 1;
-    if (this.playbackId !== null) updateSpeechPlayback(this.playbackId, "cancelled");
-    this.playbackId = null;
-    if (!wasActive) return;
-    this.active = false;
-    try {
-      this.synthesis?.cancel();
-    } catch {
-      // A browser may tear down its speech service during page navigation.
-    }
-  }
 }
 
 /** Stateful linear PCM16 resampler used for provider audio playback.
@@ -579,9 +372,11 @@ export class RealtimeAudioClient {
   private outputMuted = true;
   private outputVolume = 1;
   private outputRevision = -1;
+  private ringback: OutgoingRingback | null = null;
   private listeningCueConsumed = false;
   private stopListeningCue: (() => void) | null = null;
   private timedOutput = false;
+  private marker = new LivePlaybackMarker();
   private timedEpoch = 0;
   private playbackGeneration = 0;
   private lastTimedAudioEnd = -1;
@@ -630,6 +425,7 @@ export class RealtimeAudioClient {
     if (typeof volume === "number" && Number.isFinite(volume)) {
       this.outputVolume = Math.max(0, Math.min(1, volume));
     }
+    this.ringback?.setVolume(effectiveMuted ? 0 : this.outputVolume);
     this.webRtcTransport.setOutputState(effectiveMuted || this.timedOutput, this.outputVolume);
     if (changed) this.flushPlayback();
     this.playbackNode?.port.postMessage({
@@ -697,7 +493,10 @@ export class RealtimeAudioClient {
 
   private observeOutputLevel(rms: number): void {
     if (this.outputMuted) rms = 0;
-    if (rms > 0) this.markStartup("first_output_audio");
+    if (rms > 0) {
+      this.ringback?.stop();
+      this.markStartup("first_output_audio");
+    }
     this.outputLevel = this.outputMeter.push(rms);
     this.cb.onOutputLevel?.(this.outputLevel);
     const changed = this.outputActivity.update(rms);
@@ -751,6 +550,7 @@ export class RealtimeAudioClient {
     this.inputMuted = muted;
     this.syncInputTracks();
     if (muted) {
+      this.ringback?.stop();
       this.stopListeningCue?.();
       this.startupNode?.port.postMessage({ type: "suspend" });
       this.startupPreroll = [];
@@ -761,6 +561,7 @@ export class RealtimeAudioClient {
   }
 
   private stopInput(): void {
+    this.ringback?.stop();
     this.stopListeningCue?.();
     this.inputStopped = true;
     this.syncInputTracks();
@@ -776,6 +577,7 @@ export class RealtimeAudioClient {
   }
 
   private async open(): Promise<void> {
+    this.marker = new LivePlaybackMarker();
     const localStartupAbort = new AbortController();
     this.localStartupAbort = localStartupAbort;
     const markLocalStartup = (phase: string) => {
@@ -872,17 +674,35 @@ export class RealtimeAudioClient {
       await awaitLocalStartup(workletReady, localStartupAbort.signal, LOCAL_AUDIO_READY_TIMEOUT_MS);
       if (this.intentionalClose) throw new Error("Voice start cancelled");
       const setupMs = Math.round(performance.now() - setupStartedAt);
-      const source = this.ctx.createMediaStreamSource(this.stream);
+      let source: AudioNode = this.ctx.createMediaStreamSource(this.stream);
+      if (this.options.ringbackVolume) {
+        try {
+          this.ringback = new OutgoingRingback(this.ctx);
+          source.connect(this.ringback.mic);
+          source = this.ringback.mic;
+          this.ringback.setVolume(this.options.ringbackVolume);
+        } catch (error) {
+          console.debug("Outgoing ringback unavailable", error);
+          this.ringback?.stop();
+          this.ringback = null;
+        }
+      }
       this.captureNode = new AudioWorkletNode(this.ctx, "pcm-capture");
       // Install capture before any offer/ticket/network await. No opening
       // frame may depend on the handshake finishing first.
       this.captureNode.port.onmessage = (event) => this.handleCapture(event);
       this.playbackNode = new AudioWorkletNode(this.ctx, "pcm-playback");
+      const callMarker = this.marker;
       this.playbackNode.port.onmessage = (event: MessageEvent) => {
         // RTP is measured by pcm-level. The unused PCM queue produces zeros
         // and must not erase the real output meter thirty times per second.
         if (this.options.browserAudio && this.options.requiresWebRtcOffer && !this.timedOutput) return;
         if (event.data?.type === "playback") {
+          // A clear cancels queued audio and captions. It cannot undo samples
+          // already rendered by this call, even if their report arrived late.
+          if (this.ctx && this.timedOutput && this.marker === callMarker && event.data.played) {
+            callMarker.rendered(event.data.played, this.ctx);
+          }
           if (!this.ctx || this.outputMuted || event.data.generation !== this.playbackGeneration) return;
           this.deviceTimeline.rendered(event.data.spans as RenderedAudioInterval[]);
           if (this.ctx.state !== "suspended" && this.ctx.state !== "closed") {
@@ -1025,6 +845,10 @@ export class RealtimeAudioClient {
       };
       socket.onerror = () => fail(new Error("Realtime voice socket failed"));
       socket.onclose = (event) => {
+        if (this.ws !== socket) {
+          fail(new Error(event.reason || "Voice connection closed"));
+          return;
+        }
         this.ready = false;
         this.flushPlayback();
         setTimedSpeechSession("");
@@ -1038,6 +862,7 @@ export class RealtimeAudioClient {
         }
       };
       socket.onmessage = (event) => {
+        if (this.ws !== socket) return;
         if (typeof event.data !== "string") {
           this.handleAudio(event.data as ArrayBuffer);
           return;
@@ -1049,6 +874,13 @@ export class RealtimeAudioClient {
           return;
         }
         const type = typeof message.type === "string" ? message.type : "unknown";
+        if (type === "playback_marker_request" && this.timedOutput && typeof message.token === "string") {
+          socket.send(JSON.stringify({ type: "playback_marker_snapshot", token: message.token, ...this.marker.snapshot() }));
+          return;
+        }
+        if (["provider_error", "audio_failed", "audio_closed", "reconnecting", "error_spoken", "tts_start", "tts_browser_fallback"].includes(type)) {
+          this.ringback?.stop();
+        }
         if (type === "audio_timed") {
           const parsed = TimedAudioFrame.safeParse(message);
           if (!parsed.success || !this.timedOutput || !this.acceptPlaybackEpoch(parsed.data.epoch)) return;
@@ -1172,6 +1004,7 @@ export class RealtimeAudioClient {
               if (this.intentionalClose || this.ws !== socket || socket.readyState !== WebSocket.OPEN) {
                 throw new Error("Voice start cancelled");
               }
+              this.ringback?.stop();
               this.ready = true;
               if (!this.inputMuted && !this.inputStopped) {
                 this.startupNode?.port.postMessage({ type: "start" });
@@ -1323,6 +1156,7 @@ export class RealtimeAudioClient {
   }
 
   private handleAudio(pcm: ArrayBuffer, timing?: AudioInterval): void {
+    this.ringback?.stop();
     if (pcm.byteLength) this.markStartup("first_output_packet");
     if (this.outputMuted) return;
     // Timed sessions mute the peer's RTP element before negotiation. Only
@@ -1332,7 +1166,8 @@ export class RealtimeAudioClient {
     if (!this.playbackResampler) this.setOutputRate(24_000);
     const converted = this.playbackResampler?.process(pcm) ?? pcm;
     if (converted.byteLength === 0) return;
-    this.playbackNode?.port.postMessage({ type: "pcm", data: converted, ...timing }, [converted]);
+    const packet = this.timedOutput && this.ctx ? this.marker.arrive(converted.byteLength * 500 / this.ctx.sampleRate) : undefined;
+    this.playbackNode?.port.postMessage({ type: "pcm", data: converted, packet, ...timing }, [converted]);
     this.lastPcmAt = performance.now();
     if (!this.options.browserAudio) this.cb.onAudio?.();
   }
@@ -1355,6 +1190,9 @@ export class RealtimeAudioClient {
     const volume = this.outputVolume;
     this.browserSpeech.speak(text, language, volume, {
       onStart: () => this.cb.onAudio?.(),
+      onPlayback: active => {
+        if (this.timedOutput) this.marker.speech(active);
+      },
       onFinish: (outcome) => {
         if (outcome !== "ended") {
           this.cb.onStatus?.(`tts_browser_${outcome}`, { ...message, outcome });
@@ -1368,6 +1206,7 @@ export class RealtimeAudioClient {
 
   async disconnect(): Promise<void> {
     this.intentionalClose = true;
+    this.ringback?.stop();
     this.localStartupAbort?.abort();
     this.applyOutputState(true, this.outputVolume, undefined);
     if (this.options.browserAudio && this.ready && !this.serverClosed && this.ws?.readyState === WebSocket.OPEN) {
@@ -1387,6 +1226,9 @@ export class RealtimeAudioClient {
   }
 
   private async teardown(sendStop: boolean): Promise<void> {
+    this.ringback?.stop();
+    this.ringback?.mic.disconnect();
+    this.ringback = null;
     this.localStartupAbort?.abort();
     this.localStartupAbort = null;
     this.stopListeningCue?.();

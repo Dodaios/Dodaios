@@ -1,8 +1,9 @@
 """A learning round stays light on the person's machine.
 
 It reads a repository at a commit without writing a file, answers the lead's
-folder tools there as the tools answer on a checkout, starts its children at
-low priority, and stops starting heavy work when the person comes back.
+folder tools there as the tools answer on a checkout, starts the git processes
+of its intake at low priority and a replay at normal priority, and stops
+starting heavy work when the person comes back.
 """
 
 from __future__ import annotations
@@ -139,7 +140,7 @@ def test_the_kit_reads_the_commit_as_it_reads_a_checkout_of_it(repo: tuple[Path,
 # ------------------------------------------------------------------ priority
 
 
-def test_every_child_of_a_round_runs_at_low_priority(
+def test_a_replays_git_reads_run_at_normal_priority_and_the_intakes_at_low(
     repo: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder, commit = repo
@@ -157,14 +158,16 @@ def test_every_child_of_a_round_runs_at_low_priority(
     monkeypatch.setattr(at_commit.subprocess, "run", run)
     monkeypatch.setattr(at_commit.subprocess, "Popen", popen)
     files = CommitFiles(folder, commit)
-    try:
-        assert files.exists() and files.read("README.md")
-        assert files.files_with("flicker", float("inf"))
-    finally:
-        files.close()
+    # Inside a round: a paid replay waits for these answers, so they do not yield.
+    with process_utils.background_children():
+        try:
+            assert files.exists() and files.read("README.md")
+            assert files.files_with("flicker", float("inf"))
+        finally:
+            files.close()
     assert len(seen) >= 3
     for argv, flags in seen:
-        _assert_low(argv, flags)
+        _assert_normal(argv, flags)
     # A shared git helper (the intake of past work, the repository's id) is low only
     # inside a round, and as before everywhere else.
     from dodaios.agentic_ide import git_local
@@ -186,9 +189,15 @@ def _assert_low(argv: list[str], flags: int) -> None:
         assert Path(argv[0]).name == "nice" and argv[1:3] == ["-n", "10"], argv
 
 
-def test_the_replay_cli_starts_at_low_priority(
+def _assert_normal(argv: list[str], flags: int) -> None:
+    assert flags == process_utils.NO_WINDOW_CREATIONFLAGS, argv
+    assert Path(argv[0]).name != "nice", argv
+
+
+def test_the_replay_cli_starts_at_normal_priority_inside_a_round(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Below normal, a machine at 100 % CPU gave the CLI no time at all (2026-12-01)."""
     import json
 
     from dodaios.rsi.bench import lead_cli
@@ -214,9 +223,32 @@ def test_the_replay_cli_starts_at_low_priority(
         argv_prefix=[sys.executable, str(fake), "text", str(out)],
         timeout_s=30.0,
     )
-    driver(LeadInput("S", "hi"), Platform("claude-cli", "opus"))
+    with process_utils.background_children():
+        driver(LeadInput("S", "hi"), Platform("claude-cli", "opus"))
     assert started
-    _assert_low(*started[0])
+    _assert_normal(*started[0])
+
+
+def test_the_checks_before_a_replay_start_at_normal_priority_inside_a_round(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A check that gets no CPU time runs out of time, and the round replays nothing."""
+    from dodaios.rsi.bench import lead_codex, lead_world
+
+    started: list[tuple[list[str], int]] = []
+
+    def run(argv: Any, *args: Any, **kwargs: Any) -> Any:
+        started.append((list(argv), int(kwargs.get("creationflags") or 0)))
+        return subprocess.CompletedProcess(argv, 0, stdout="1.0\n", stderr="")
+
+    monkeypatch.setattr(lead_world.subprocess, "run", run)
+    monkeypatch.setattr(lead_codex.subprocess, "run", run)
+    with process_utils.background_children():
+        assert lead_world._version(["cli"], {}) == "1.0"
+        lead_codex.still_on(["cli"], {})
+    assert [argv[-1] for argv, _ in started] == ["--version", "list"]
+    for argv, flags in started:
+        _assert_normal(argv, flags)
 
 
 # ---------------------------------------------------------------- the yield
@@ -310,5 +342,89 @@ def test_a_round_that_ran_through_reports_no_stop(tmp_path: Path) -> None:
     try:
         report = box.night.run()
         assert not report.parked and "parked" not in report.public()
+    finally:
+        box.close()
+
+
+# ------------------------------------------------------------ replays that kept failing
+
+
+def _failed_budget() -> Budget:
+    budget = Budget(10)
+    for _ in range(3):
+        budget.outcome("the CLI ended before a first move (exit 1): no tool server")
+    assert budget.failed_out and budget.public()["failed"] is True
+    return budget
+
+
+def test_a_round_whose_replays_kept_failing_comes_back_after_two_hours(tmp_path: Path) -> None:
+    """Such a round measured nothing, and its cause may be gone long before a day is over."""
+    from types import SimpleNamespace
+
+    from dodaios.rsi import overview
+
+    box = nights.sandbox(tmp_path / "box")
+    try:
+        night = box.night
+        now = [1_800_000_000_000]
+        night._clock = lambda: now[0]  # noqa: SLF001
+        night._steps = lambda report, now_ms: None  # type: ignore[method-assign]  # noqa: SLF001
+        worlds = night._worlds  # noqa: SLF001
+        spent: list[Budget] = [_failed_budget()]
+        night._worlds = lambda: {**worlds(), "replays": SimpleNamespace(budget=spent[0])}  # noqa: SLF001
+        early, usual = int(nights.RETRY_S * 1000), int(nights.EVERY_S * 1000)
+
+        report = night.run()
+        assert report.calls["replays"]["failed"] is True
+        assert night.retries() == 1 and not night.due()
+        # The page is told the same time the round goes by.
+        told = overview.build(night, now_ms=now[0])["status"]
+        assert told["next_night_ms"] == night.last_ms() + early
+        now[0] += early - 1
+        assert not night.due()
+        now[0] += 1
+        assert night.due()
+
+        # Three rounds in a row come back early. The fourth waits the usual pause.
+        night.run()
+        night.run()
+        assert night.retries() == nights.MAX_RETRIES
+        night.run()
+        assert night.retries() == 0
+        now[0] += early
+        assert not night.due()
+        now[0] += usual - early
+        assert night.due()
+
+        # A round whose replays worked ends the count.
+        night.run()
+        assert night.retries() == 1
+        spent[0] = Budget(10)
+        night.run()
+        assert night.retries() == 0
+        now[0] += early
+        assert not night.due()
+    finally:
+        box.close()
+
+
+def test_a_round_stored_before_the_report_said_failed_still_comes_back_early(
+    tmp_path: Path,
+) -> None:
+    """The two live rounds of 2026-11-30 and 2026-12-01 were written without the field."""
+    box = nights.sandbox(tmp_path / "box")
+    try:
+        night = box.night
+        now = [1_800_000_000_000]
+        night._clock = lambda: now[0]  # noqa: SLF001
+        said = "3 replays in a row failed, the last: the CLI ended before a first move (exit 1)"
+        box.bench.add_night("5.7.0", {"calls": {"first_move+brief": {"calls": 3, "stopped": said}}})
+        box.bench.set_meta("loop", {"last_ms": now[0]})
+        assert night.retries() == 1 and not night.due()
+        now[0] += int(nights.RETRY_S * 1000)
+        assert night.due()
+        # A round that stopped for another reason waits the usual pause.
+        box.bench.add_night("5.7.0", {"calls": {"first_move+brief": {"stopped": "80 % full"}}})
+        assert night.retries() == 0 and not night.due()
     finally:
         box.close()

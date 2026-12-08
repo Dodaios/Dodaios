@@ -35,7 +35,7 @@ Spawn discipline:
   GEMINI_API_KEY / GOOGLE_API_KEY to be injected by the caller.
 - `cwd=worktree` — Gemini CLI writes/reads files relative to cwd, so
   hello.py-style tasks land inside the git worktree and the
-  Kontrollierer's `_capture_diff` picks them up (`git add -N .` + `git
+  Controller's `_capture_diff` picks them up (`git add -N .` + `git
   diff HEAD`).
 """
 
@@ -274,7 +274,7 @@ class GeminiWorker:
 
     Mirrors the `WorkerProtocol` contract — same async-iterator
     spawn(), same event shape consumed by
-    `Kontrollierer._spawn_worker_collect`.
+    `Controller._spawn_worker_collect`.
 
     `cli` is declared as `"claude"` rather than a new literal so the
     Phase-6 telemetry surfaces (WorkerSpawned.cli, missions UI) don't
@@ -372,7 +372,7 @@ class GeminiWorker:
         """Spawn the Gemini CLI and emit a synthetic init + result.
 
         Returns events shaped like ClaudeSystemInit / ClaudeResult so
-        the Kontrollierer's collector logic stays generic. The diff is
+        the Controller's collector logic stays generic. The diff is
         NOT extracted from stream events — `_capture_diff(worktree)`
         runs `git diff` after this generator exits.
         """
@@ -447,8 +447,8 @@ class GeminiWorker:
         # and blow the orchestrator's degressive task budget.
         deadline = t0 + timeout_s
 
-        async def _spawn_once(spawn_cmd: list[str]) -> tuple[bytes, bytes, int]:
-            """Spawn the Gemini CLI once and return (stdout, stderr, exit).
+        async def _spawn_once(spawn_cmd: list[str]) -> tuple[bytes, bytes, int, bool]:
+            """Spawn the Gemini CLI once and return (stdout, stderr, exit, timed_out).
 
             Extracted so we can re-spawn with a fallback model when the
             primary returns 429/QUOTA_EXHAUSTED without duplicating the
@@ -469,7 +469,7 @@ class GeminiWorker:
             self.last_pid = proc_local.pid
             try:
                 job.assign(proc_local.pid)
-            except Exception:  # noqa: BLE001
+            except Exception:  # broad-except: job tracking must not abort a spawned worker
                 logger.warning(
                     "GeminiWorker[%s]: job.assign(pid=%d) failed",
                     worker_id,
@@ -482,9 +482,11 @@ class GeminiWorker:
             # orchestrator, which then grades the on-disk diff instead of
             # discarding it.
             remaining = max(1.0, deadline - time.perf_counter())
+            did_timeout = False
             try:
                 out, err = await asyncio.wait_for(proc_local.communicate(), timeout=remaining)
             except TimeoutError:
+                did_timeout = True
                 with suppress(ProcessLookupError):
                     proc_local.kill()
                 # Audit-2 H3 (2026-05-17): always wait() after kill() so the
@@ -496,9 +498,9 @@ class GeminiWorker:
                     f"({remaining:.0f}s of {timeout_s:.0f}s budget)"
                 ).encode()
             exit_local = proc_local.returncode if proc_local.returncode is not None else -1
-            return out, err, exit_local
+            return out, err, exit_local, did_timeout
 
-        stdout_bytes, stderr_bytes, exit_code = await _spawn_once(cmd)
+        stdout_bytes, stderr_bytes, exit_code, timed_out = await _spawn_once(cmd)
 
         # Pro→Flash fallback. Google AI Studio enforces a rolling 6h
         # quota on Pro-Preview models that is account-scoped (not
@@ -510,6 +512,7 @@ class GeminiWorker:
         # config on every spawn.
         if (
             exit_code != 0
+            and not timed_out
             and effective_model != _FALLBACK_MODEL
             and _stderr_signals_quota_block(stderr_bytes)
         ):
@@ -527,7 +530,7 @@ class GeminiWorker:
             )
             fallback_cmd.extend(["--allowed-mcp-server-names", no_mcp_server])
             effective_model = _FALLBACK_MODEL
-            stdout_bytes, stderr_bytes, exit_code = await _spawn_once(fallback_cmd)
+            stdout_bytes, stderr_bytes, exit_code, timed_out = await _spawn_once(fallback_cmd)
 
         # Tee both streams to disk for post-mortem.
         with suppress(OSError):
@@ -538,7 +541,7 @@ class GeminiWorker:
             restricted_settings.unlink(missing_ok=True)
 
         wall_ms = int((time.perf_counter() - t0) * 1000)
-        is_error = exit_code != 0
+        is_error = exit_code != 0 or timed_out
 
         # Cost + tokens aren't consumed from the stream's stats frame yet.
         # Leave them at None; the orchestrator falls back to 0 via the
@@ -558,6 +561,7 @@ class GeminiWorker:
         yield ClaudeResult(
             subtype="success" if not is_error else "error_during_execution",
             is_error=is_error,
+            timed_out=timed_out,
             cost_usd=None,
             num_turns=None,
             session_id=session_id,

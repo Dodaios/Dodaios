@@ -20,9 +20,42 @@ class LiveTranscript:
         self._current: dict[str, VoiceTranscriptUpdated] = {}
         self._recent: dict[str, list[VoiceTranscriptUpdated]] = {"user": [], "assistant": []}
         self._finished: set[str] = set()
+        self._final_user_segments: set[str] = set()
+        self._order_counter = 0
+        self._segment_order: dict[str, int] = {}
 
     def finish(self, role: str) -> None:
         self._finished.add(role)
+        if role == "user" and (caption := self._current.get(role)) is not None:
+            self._final_user_segments.add(caption.segment_id)
+
+    def recent_turns(self, *, finalized_user_only: bool = False) -> list[tuple[str, str, str]]:
+        """Recent utterances paired with the replies that followed them."""
+        segments = sorted(
+            (*self._recent["user"], *self._recent["assistant"]),
+            key=lambda item: (
+                item.start_ms,
+                item.timestamp_ns,
+                self._segment_order.get(item.segment_id, 0),
+            ),
+        )
+        turns: list[tuple[str, str, str]] = []
+        for segment in segments:
+            text = segment.text.strip()
+            if not text:
+                continue
+            if segment.role == "user":
+                if finalized_user_only and not self._is_final_user_segment(segment.segment_id):
+                    continue
+                turns.append((segment.segment_id, text, ""))
+            elif turns:
+                segment_id, user, answer = turns[-1]
+                turns[-1] = (segment_id, user, f"{answer} {text}".strip())
+        return turns
+
+    def _is_final_user_segment(self, segment_id: str) -> bool:
+        # A line the person sent with the call's composer already has its boundary.
+        return segment_id in self._final_user_segments or segment_id.startswith("typed-")
 
     def feed(
         self,
@@ -81,15 +114,25 @@ class LiveTranscript:
                 timestamp_ns=time.time_ns(),
                 attachments=attachments or old.attachments,
             )
-        recent = self._recent[role]
-        if old is not None and not new:
-            recent[recent.index(old)] = result
-        else:
-            recent.append(result)
-            del recent[:-64]
+        self._keep_recent(role, old if not new else None, result)
         if not late:
             self._current[role] = result
         return result
+
+    def _keep_recent(
+        self, role: str, old: VoiceTranscriptUpdated | None, updated: VoiceTranscriptUpdated,
+    ) -> None:
+        recent = self._recent[role]
+        if old is not None:
+            recent[recent.index(old)] = updated
+            return
+        self._order_counter += 1
+        self._segment_order[updated.segment_id] = self._order_counter
+        recent.append(updated)
+        if len(recent) > 64:
+            evicted = recent.pop(0).segment_id
+            self._final_user_segments.discard(evicted)
+            self._segment_order.pop(evicted, None)
 
 
 def read_legacy_transcript(path: Path, session_id: str) -> list[VoiceTranscriptUpdated]:

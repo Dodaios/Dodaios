@@ -104,6 +104,8 @@ from dodaios.agent_chat.runner_cli.base import (
     _share_user_setup,
     _which,
     _with_identity,
+    identity_block,
+    split_identity,
     _without_parent_session,
     apply_child_env_drops,
     cli_catalog_scope,
@@ -182,10 +184,13 @@ from dodaios.agent_chat.runner_cli.claude_stream import (
 from dodaios.agent_chat.runner_cli.grok import (
     grok_argv_prefix,
     plan_grok,
+    read_grok_inspect,
     read_grok_models,
+    read_grok_usage,
 )
 from dodaios.agent_chat.runner_cli.agy import (
     AGY_FALLBACK_MODELS,
+    AGY_TURN_TIMEOUT_S,
     _AGY_CATALOG,
     _AGY_CATALOG_TTL_S,
     _AGY_DEFAULT_EFFORT,
@@ -202,11 +207,13 @@ from dodaios.agent_chat.runner_cli.agy import (
     _nearest_lower,
     _strip_effort_label,
     agy_argv_prefix,
+    agy_lists,
     agy_model_args,
     agy_model_catalog,
     agy_probe_cwd,
     plan_agy,
     read_agy_models,
+    read_agy_models_for_turn,
     translate_agy_line,
 )
 from dodaios.agent_chat.runner_cli.codex import (
@@ -218,6 +225,9 @@ from dodaios.agent_chat.runner_cli.codex import (
     _codex_item_id,
     _deliver_codex_images,
     codex_argv_prefix,
+    codex_effort,
+    codex_identity_args,
+    compact_codex_thread,
     isolate_task_tools,
     plan_codex,
     read_codex_models,
@@ -241,6 +251,10 @@ from dodaios.agent_chat.runner_cli.kimi import (
     kimi_argv_prefix,
     plan_kimi,
     translate_kimi_line,
+)
+from dodaios.agent_chat.runner_cli.devin import (
+    devin_argv_prefix,
+    plan_devin,
 )
 from dodaios.agent_chat.runner_cli.custom import (
     dsh_argv_prefix,
@@ -282,7 +296,6 @@ from dodaios.agent_chat.runner_cli.drive import (
     _SHAPES,
     _TURN_TIMEOUT_S,
     _TextState,
-    _UNRESOLVED_TOOLS,
     _WAKE_GRACE_S,
     _answer_settled,
     _await_lingering,

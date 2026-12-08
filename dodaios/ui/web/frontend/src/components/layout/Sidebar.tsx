@@ -1,24 +1,18 @@
-import { Mic, MoreHorizontal } from "lucide-react";
 import { SETTINGS_HUB_IDS } from "@/components/layout/navGroups";
 import { useEventStore } from "@/store/events";
 import { useSectionPrefetch } from "@/hooks/useSectionPrefetch";
-import { useVoiceIndicator } from "@/hooks/useVoiceIndicator";
 import { useSectionHealth } from "@/hooks/useProviders";
 import { usePluginAttention } from "@/hooks/usePluginAttention";
 import { cn } from "@/lib/utils";
 import { lazy, Suspense, useMemo } from "react";
 import { useT } from "@/i18n";
 import { LazyIdeProjectTree } from "@/components/agentic/LazyIdeProjectTree";
-import { IDE_SECTIONS } from "@/lib/ideSections";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useIdeThreadsStore } from "@/store/ideThreads";
-import { SidebarSearchBar } from "@/components/layout/SidebarSearchBar";
-import { IdeLayoutSwitch } from "@/components/agentic/threads/IdeLayoutSwitch";
-import { useQuickSwitchSettings } from "@/store/quickSwitchSettings";
+import { SidebarHead } from "@/components/layout/SidebarHead";
 import { useAppInstance } from "@/hooks/useAppInstance";
 import { usePublishIdentity } from "@/hooks/usePublishIdentity";
 import { MarketplaceIcon } from "@/components/icons/sectionIcons";
-import { NavRail, RAIL_BUTTON, RAIL_BUTTON_ON, RAIL_GLYPH } from "@/components/layout/NavRail";
+import { NavRail } from "@/components/layout/NavRail";
+import { RAIL_BUTTON, RAIL_BUTTON_ON, RAIL_GLYPH } from "@/components/layout/railStyles";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useUserName } from "@/hooks/useUserName";
 import { apiKeysHealthError } from "@/lib/apiKeysTab";
@@ -31,30 +25,29 @@ const UpdateButton = lazy(() =>
 
 export interface SidebarProps {
   /**
-   * Rendered width in px. Owned by the app shell, because the seam that changes
-   * it lives BETWEEN the sidebar and the main area — see `PaneResizer`. Left
-   * optional so the sidebar still renders standalone (tests, storybook-style
-   * one-offs) at its designed width.
+   * Width of the LIST column in px, beside the rail. Owned by the app shell,
+   * because the seam that changes it lives BETWEEN the sidebar and the main
+   * area — see `PaneResizer`. Left optional so the sidebar still renders
+   * standalone (tests, storybook-style one-offs) at its designed width.
    */
   width?: number;
   /**
-   * Is the sidebar deliberately collapsed to its icon rail?
+   * Is the list deliberately folded away, so only the rail stands?
    *
    * Separate from `width` because the two answer different questions. The width
    * is a drag preference and survives a collapse — expanding restores the
-   * column the user sized, not the designed default. Collapsing is a STATE, and
-   * the app opens in it: the sidebar is navigation, and navigation is not what
-   * the window is for. Left optional so the sidebar still renders standalone.
+   * column the user sized, not the designed default. Left optional so the
+   * sidebar still renders standalone.
    */
   collapsed?: boolean;
 }
 
-/** Width the sidebar was designed at, and the one a double-click restores.
- *  240 since 2026-09-02 (v4 redesign): the Cursor / Grok column. The
- *  navigation is a single 14 px list now, so it fits; the Agentic IDE's
- *  chat list, which drove the older 400, is still one drag away and the
- *  dragged width is remembered. */
-export const SIDEBAR_DEFAULT_WIDTH = 240;
+/** Width the list column was designed at, and the one a double-click restores.
+ *  264 since 2026-12-01 (240 before, the v4 redesign's column): the list is
+ *  on every page now and a title shares its row with the thread's marks. A thread's
+ *  title and its marks fit; a wider list is one drag away and the dragged
+ *  width is remembered. */
+export const SIDEBAR_DEFAULT_WIDTH = 264;
 
 /**
  * localStorage key the dragged width is remembered under.
@@ -71,34 +64,49 @@ export const SIDEBAR_DEFAULT_WIDTH = 240;
  * `v3` with the 400 px default (same day): the wider column is the point of
  * the change, so every existing column is re-seeded at it once more.
  *
- * `v4` with the 240 px default (2026-09-02): the redesign's column.
+ * `v4` with the 240 px default (2026-09-02): the redesign's column. It is the
+ * list column's width, beside the rail, since the one sidebar (2026-12-01).
  */
 export const SIDEBAR_WIDTH_STORAGE_KEY = "jarvis.sidebar.width.v4";
 
 /**
- * Narrowest the sidebar goes: the nav icons, and nothing else.
+ * The rail: the icons that stand on every page, and all that is left of
+ * the sidebar once the list is folded away or dragged shut.
  *
- * The seam used to stop at 200 px, which is wide enough to still read every
- * label — so in the Agentic IDE, where a workspace of a dozen terminals wants
- * every pixel, a fifth of the window stayed spent on a list nobody was reading.
- * The rail keeps navigation one click away (the icons are still there, each
- * with its label on hover) while giving that space back to the panes.
- *
- * Beside the conversation the rail is the only face the column has
- * (2026-11-11, `NavRail`): round 48 px icons, so the width leaves 14 px of
- * air on either side of them.
+ * It keeps navigation one click away (each icon says its name on hover) while
+ * the list's width goes back to the main area. 36 px tiles, so the width
+ * leaves 8 px of air on either side of them.
  */
-export const SIDEBAR_RAIL_WIDTH = 76;
+export const SIDEBAR_RAIL_WIDTH = 52;
 
 /**
- * Below this dragged width the sidebar SNAPS to the rail rather than clipping.
+ * Below this dragged width the list SNAPS shut rather than clipping.
  *
- * Between the two there is no useful layout: a 120 px sidebar shows half a word
+ * Between the two there is no useful layout: a 120 px list shows half a word
  * per row, which reads as a broken column rather than a deliberate one. So the
- * band is skipped — pull past it and you get icons, pull back and you get text.
+ * band is skipped — pull past it and only the rail stands, pull back and the
+ * list is there again.
  */
 export const SIDEBAR_RAIL_AT_WIDTH = 168;
 
+/**
+ * The app's one sidebar, the same on every page.
+ *
+ * Two columns on two grounds. The rail stands on the window's frame, the one
+ * the caption is on: the house, the pages reached most, what needs the person,
+ * and at its foot the marketplace, a waiting update and the person's own
+ * button (`NavRail`). The list beside it is a panel of its own, one step
+ * lighter and with a line along its top and left edge; the top line runs on
+ * into the main area's. It starts with a head that does not scroll (title and
+ * menu, search, a new chat, the assistant: `SidebarHead`), and under it the
+ * pinned chats, the projects and the terminals (`ThreadTree`). A click changes
+ * what the main area shows and nothing else: the sidebar stays as it is.
+ *
+ * Until 2026-12-01 the window had two places, picked by a switch in the
+ * caption, and this column had a different face for each: a rail of icons
+ * beside the conversation, the project tree in the Agentic IDE. Going from
+ * the assistant to a coding thread meant changing place first.
+ */
 export function Sidebar({
   width = SIDEBAR_DEFAULT_WIDTH,
   collapsed = false,
@@ -108,26 +116,11 @@ export function Sidebar({
   const marketplacePrefetch = useSectionPrefetch("marketplace");
   const active = useEventStore((s) => s.activeSection);
   const setActive = useEventStore((s) => s.setActiveSection);
-  const activeIdeWorkspaceId = useIdeProjectsStore((s) => s.activeWorkspaceId);
-  const openIdeWorkspaceOptions = useIdeProjectsStore((s) => s.openWorkspaceOptions);
-  const toggleIdeVoice = useIdeProjectsStore((s) => s.toggleVoice);
-  const assistantName = useEventStore((s) => s.assistantName);
-  // The search bar takes the identity row's place while the quick
-  // switcher is on; switched off, the row comes back as it was.
-  const searchBarOn = useQuickSwitchSettings((s) => s.enabled);
   // The dev instance (a second, restartable app beside the live one — see
   // dodaios.core.instance) shows a small tag so the two windows are never
   // confused; the default app shows nothing here.
   const appInstance = useAppInstance();
   const devTag = appInstance?.isDev ? appInstance.name.toUpperCase() : null;
-  // The IDE leads its column with its own chat / grid switch; which of the
-  // app's two places is on screen is picked in the window caption above.
-  const onIdeSection = IDE_SECTIONS.includes(active);
-  // The IDE's thread list carries search as one of its own start rows
-  // (ThreadTree), so there the field atop the column steps aside.
-  const threadLayout = useIdeThreadsStore((s) => s.layout) === "threads" && onIdeSection;
-  // Beside the conversation, search is one of the rail's icons instead.
-  const headerSearch = searchBarOn && onIdeSection && !threadLayout;
   const identity = usePublishIdentity();
   const userName = useUserName();
   // The person by first name once the Profile knows it, else their
@@ -144,14 +137,10 @@ export function Sidebar({
   // every unconfigured section would light up and the bar would never be calm.
   const { health: sectionHealth } = useSectionHealth();
   const apikeysHasError = useMemo(() => apiKeysHealthError(sectionHealth), [sectionHealth]);
-  // The footer card IS the button that opens API Keys, so its dot carries that
-  // page's verdict rather than a decorative grey mark. Three honest states:
-  // something is failing, something has answered, or nothing has reported yet
-  // — a fresh install must not claim green before a single provider replied.
   // A connected marketplace plugin whose token was revoked/expired (needs_reauth)
-  // — surfaced as an amber dot on the row that fronts Plugins ("Skills & Tools"),
-  // so a dead connection is visible app-wide, not only on the Plugins page. The
-  // names let the tooltip say WHICH plugin, not just "something is off".
+  // — surfaced as an amber dot on the person's button, so a dead connection is
+  // visible app-wide, not only on the Plugins page. The names let the tooltip
+  // say WHICH plugin, not just "something is off".
   const pluginAttention = usePluginAttention();
   const pluginsNeedReconnect = pluginAttention.count > 0;
   // The Local models health monitor (D7) writes a `local_models` record; a
@@ -165,25 +154,16 @@ export function Sidebar({
   const pluginWarnTitle = pluginAttention.names.length
     ? `${t("sidebar.plugins_reconnect_alert")}: ${pluginAttention.names.join(", ")}`
     : t("sidebar.plugins_reconnect_alert");
-  // The voice path's state: the caption's Dodaios switch draws its dot, and
-  // the header here spells it out only when it is news.
-  const voice = useVoiceIndicator();
 
-  // Dragged past the snap point the sidebar becomes a rail of icons. Everything
-  // that only makes sense with a label beside it steps aside; the
-  // navigation itself never does, because losing it would make the rail a dead
-  // end rather than a narrow sidebar.
-  // Two independent ways into the rail in the IDE: the explicit toggle, and
-  // dragging the seam past the snap point. Either one alone is enough — a user
-  // who dragged the column narrow gets icons without having to also find the
-  // button. Beside the conversation the column is always the rail: it lists
-  // nothing that needs a line of text, so the width belongs to the conversation.
-  const railed = !onIdeSection || collapsed || width < SIDEBAR_RAIL_AT_WIDTH;
+  // Two independent ways to fold the list away: the explicit state (a thread's
+  // maximize button sets it), and dragging the seam past the snap point. Either
+  // one alone is enough. The rail itself never leaves, because losing it would
+  // make the folded sidebar a dead end rather than a narrow one.
+  const railed = collapsed || width < SIDEBAR_RAIL_AT_WIDTH;
 
   // Lit while any hub section is on screen — the profile button IS the hub's
-  // entry point now, so it carries the "you are here" state for all of them.
+  // entry point, so it carries the "you are here" state for all of them.
   const hubActive = (SETTINGS_HUB_IDS as readonly string[]).includes(active);
-  const rowClass = "flex min-h-8 w-full items-center gap-3 rounded-lg px-3 text-base text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
     // No right border: the draggable seam beside it draws that line now, and
@@ -197,111 +177,70 @@ export function Sidebar({
     // app-wide layers (toasts, docks, dialogs) all sit at z-40 and above and
     // really do cover this column.
     <aside
-      style={{ width: railed ? SIDEBAR_RAIL_WIDTH : width }}
+      style={{ width: railed ? SIDEBAR_RAIL_WIDTH : SIDEBAR_RAIL_WIDTH + width }}
       data-testid="sidebar"
       data-railed={railed ? "true" : "false"}
-      className="jarvis-nav-surface relative isolate z-20 flex h-full shrink-0 flex-col pt-8"
+      className="relative isolate z-20 flex h-full shrink-0 bg-background pt-8"
     >
-      {/* The app's two places (Dodaios, IDE) are picked in the window
-          caption. On the IDE the column opens with how it reads: chat or
-          grid. Everything else is a Settings page, behind the profile button
-          at the foot. */}
-      <div className={cn("flex flex-col gap-1.5", !railed ? "px-2 pb-1 pt-1" : onIdeSection ? "items-center px-3 py-2.5" : "items-center px-2 pt-1")}>
-        {onIdeSection && <IdeLayoutSwitch railed={railed} />}
-        {/* On the rail the dev instance still says so: two windows that look alike are the trap. */}
-        {railed && devTag && (
-          <span data-testid="sidebar-instance-tag" title={t("sidebar.instance_dev_hint")}
-            className="max-w-full truncate rounded-sm bg-primary px-1 py-0.5 text-xs font-medium leading-none text-primary-foreground">
-            {devTag}
-          </span>
-        )}
-        {/* The state is spelled out only when it is news: starting, offline,
-            listening. At rest the dot says "fine" on its own. */}
-        {!railed && (voice.news || devTag) && (
-          <div className="flex min-w-0 items-center gap-2 px-1">
-            {/* The dev instance says so on a line of its own; in the switch it squeezed the name out. */}
-            {devTag && (
-              <span data-testid="sidebar-instance-tag" title={t("sidebar.instance_dev_hint")}
-                className="shrink-0 rounded-sm bg-primary px-1 py-0.5 text-xs font-medium leading-none text-primary-foreground">
-                {devTag}
-              </span>
-            )}
-            {voice.news && <p data-testid="sidebar-voice-label" className="truncate text-xs text-muted-foreground">{voice.label}</p>}
-          </div>
-        )}
-        {!railed && headerSearch && <SidebarSearchBar assistantName={assistantName} />}
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto scrollbar-jarvis">
-        {/* The IDE lists its folders here, or keeps two controls on its rail.
-            Beside the conversation the column is a rail of round icons: the
-            conversation, search, the pages reached most, and under them what
-            needs the person (`NavRail`). The assistant's
-            own panel stands to the right of the conversation. */}
-        {!onIdeSection ? <NavRail searchOn={searchBarOn} />
-          : railed ? <nav aria-label={t("sidebar.ide_navigation")} className="px-2 pt-2">
-          <div className="flex flex-col items-center gap-1">
-            <button type="button" aria-label={t("sidebar.workspace_options")} title={t("sidebar.workspace_options")}
-              disabled={!activeIdeWorkspaceId}
-              onClick={() => { if (activeIdeWorkspaceId) openIdeWorkspaceOptions(activeIdeWorkspaceId); }}
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-35">
-              <MoreHorizontal aria-hidden className="h-4 w-4" />
-            </button>
-            <button type="button" aria-label="Dodaios Live" title="Dodaios Live" onClick={toggleIdeVoice}
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <Mic aria-hidden className="h-4 w-4" />
-            </button>
-          </div>
-        </nav> : <LazyIdeProjectTree />}
-      </div>
-
-      {/* The footer is one button now, not a popup: it opens the Settings hub
-          on the Profile tab. The hub carries every former popup entry
-          (Profile, {name}.md, Contacts, Spend, Socials, API Keys, Local
-          models, Settings, Feedback) in its own left navigation.
-          The attention dot stays — a failing provider, or a local setup that
-          needs care, must be visible without opening anything. */}
-      <div className={cn("shrink-0", railed ? "px-2 pb-3 pt-1.5" : "border-t border-border px-2 py-1.5")}>
-        {/* On the rail the foot reads bottom-up: the person, the marketplace, a waiting update. */}
-        <div className={cn("flex items-center", railed ? "flex-col-reverse gap-1.5" : "gap-0.5")}>
-          <QuickTooltip content={railed ? footerName : ""} side="right" className={railed ? "flex" : "flex min-w-0 flex-1"}>
-          <button type="button" {...profilePrefetch} onClick={() => setActive("profile")} aria-label={t("nav.profile")}
-            title={railed ? undefined : t("nav.profile")}
-            data-testid="sidebar-profile-toggle"
-            data-tour="settings"
-            className={railed
-              ? cn(RAIL_BUTTON, hubActive && cn("jarvis-nav-active", RAIL_BUTTON_ON))
-              : cn(rowClass, "min-w-0 flex-1", hubActive && "jarvis-nav-active bg-secondary text-foreground")}>
-            <span className="relative shrink-0">
-              <span aria-hidden data-testid="sidebar-profile-initial"
-                className={cn("flex items-center justify-center rounded-full bg-secondary font-medium uppercase text-muted-foreground",
-                  railed ? "h-9 w-9 text-sm ring-1 ring-inset ring-border" : "h-6 w-6 text-xs")}>
-                {footerName.trim().charAt(0) || "?"}
-              </span>
-              {(apikeysHasError || localModelsNeedAttention || pluginsNeedReconnect) && <span data-testid="sidebar-profile-attention"
-                role="status" title={pluginsNeedReconnect ? pluginWarnTitle : undefined}
-                aria-label={apikeysHasError || localModelsNeedAttention ? t("sidebar.apikeys_alert") : pluginWarnTitle}
-                className={cn("absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-sidebar", apikeysHasError ? "bg-destructive" : "bg-warning")} />}
+      <div style={{ width: SIDEBAR_RAIL_WIDTH }} data-testid="sidebar-rail" className="flex h-full shrink-0 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto pt-2 dock-rail-scroller">
+          {/* Two windows that look alike are the trap: the dev instance says so. */}
+          {devTag && (
+            <span data-testid="sidebar-instance-tag" title={t("sidebar.instance_dev_hint")}
+              className="max-w-full truncate rounded-sm bg-primary px-1 py-0.5 text-xs font-medium leading-none text-primary-foreground">
+              {devTag}
             </span>
-            {!railed && <span data-testid="sidebar-profile-name" className="min-w-0 flex-1 truncate text-left">{footerName}</span>}
-          </button>
+          )}
+          <NavRail railed={railed} />
+        </div>
+
+        {/* The foot reads bottom-up: the person, the marketplace, a waiting
+            update. The person's button opens the Settings hub on the Profile
+            tab; the hub carries Profile, {name}.md, Contacts, Spend, Socials,
+            API Keys, Local models, Settings and Feedback in its own
+            navigation. Its dot stays: a failing provider, or a local setup
+            that needs care, must be visible without opening anything. */}
+        <div className="flex shrink-0 flex-col-reverse items-center gap-2 px-2 pb-3 pt-2">
+          <QuickTooltip content={footerName} side="right" className="flex">
+            <button type="button" {...profilePrefetch} onClick={() => setActive("profile")} aria-label={t("nav.profile")}
+              data-testid="sidebar-profile-toggle"
+              data-tour="settings"
+              className={cn(RAIL_BUTTON, hubActive && RAIL_BUTTON_ON)}>
+              <span className="relative shrink-0">
+                <span aria-hidden data-testid="sidebar-profile-initial"
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-secondary text-xs font-medium uppercase text-muted-foreground ring-1 ring-inset ring-border">
+                  {footerName.trim().charAt(0) || "?"}
+                </span>
+                {(apikeysHasError || localModelsNeedAttention || pluginsNeedReconnect) && <span data-testid="sidebar-profile-attention"
+                  role="status" title={pluginsNeedReconnect ? pluginWarnTitle : undefined}
+                  aria-label={apikeysHasError || localModelsNeedAttention ? t("sidebar.apikeys_alert") : pluginWarnTitle}
+                  className={cn("absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-background", apikeysHasError ? "bg-destructive" : "bg-warning")} />}
+              </span>
+            </button>
           </QuickTooltip>
-          {/* The update lives here now, where Claude keeps its download icon:
-              in sight on every screen, not among the window buttons. */}
+          {/* The update lives here, where a desktop app keeps its download
+              icon: in sight on every screen, not among the window buttons. */}
           <Suspense fallback={null}><UpdateButton placement="sidebar" /></Suspense>
-          <QuickTooltip content={railed ? t("nav.marketplace") : ""} side="right" className="flex">
-          <button type="button" {...marketplacePrefetch} onClick={() => setActive("marketplace")}
-            title={railed ? undefined : t("nav.marketplace")}
-            aria-label={t("nav.marketplace")} data-testid="nav-row-marketplace"
-            aria-current={active === "marketplace" ? "page" : undefined}
-            className={railed
-              ? cn(RAIL_BUTTON, active === "marketplace" && RAIL_BUTTON_ON)
-              : "flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"}>
-            <MarketplaceIcon aria-hidden strokeWidth={railed ? 1.6 : 1.75} className={railed ? RAIL_GLYPH : "h-4 w-4"} />
-          </button>
+          <QuickTooltip content={t("nav.marketplace")} side="right" className="flex">
+            <button type="button" {...marketplacePrefetch} onClick={() => setActive("marketplace")}
+              aria-label={t("nav.marketplace")} data-testid="nav-row-marketplace"
+              aria-current={active === "marketplace" ? "page" : undefined}
+              className={cn(RAIL_BUTTON, active === "marketplace" && RAIL_BUTTON_ON)}>
+              <MarketplaceIcon aria-hidden strokeWidth={1.75} className={RAIL_GLYPH} />
+            </button>
           </QuickTooltip>
         </div>
       </div>
+
+      {!railed && (
+        <div data-testid="sidebar-list" className="jarvis-nav-surface flex h-full min-w-0 flex-1 flex-col border-l border-t border-border border-l-border-strong">
+          <SidebarHead />
+          {/* The bar shows on hover only; its kept room makes a row as wide as one in the head (index.css). */}
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto sidebar-list-scroller">
+            <LazyIdeProjectTree />
+          </div>
+        </div>
+      )}
     </aside>
   );
 }

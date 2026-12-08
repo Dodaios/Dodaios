@@ -17,6 +17,7 @@ import sys
 import time
 from typing import Any
 
+from dodaios.cli_ctl.client import ASSISTANT, ASSISTANT_CALLER_ENV
 from dodaios.clis.auth import CliAuthManager
 from dodaios.clis.spec import CliSpec
 from dodaios.clis.usage_log import UsageLog
@@ -60,6 +61,19 @@ def _is_help_command(parts: list[str]) -> bool:
     if "--help" in parts or "-h" in parts:
         return True
     return len(parts) > 1 and "help" in parts[1:]
+
+
+def _windows_batch_arg_error(binary_name: str, parts: list[str]) -> str | None:
+    """Reject cmd.exe metacharacters when invoking Windows ``.cmd``/``.bat`` shims."""
+    if sys.platform != "win32" or not parts[0].lower().endswith((".cmd", ".bat")):
+        return None
+    cmd_meta = set("&|<>^%\r\n!")
+    if any(ch in cmd_meta for arg in parts[1:] for ch in arg):
+        return (
+            "Refused: unsafe cmd.exe metacharacter in argument to "
+            f"Windows batch shim '{binary_name}'."
+        )
+    return None
 
 
 class CliTool:
@@ -151,6 +165,9 @@ class CliTool:
         # (gcloud, npm, vercel, ...) are exec'able under shell=False on Windows.
         # The binary-guard above already pinned parts[0] to spec.binary_name.
         parts[0] = resolve_executable(parts[0])
+        batch_error = _windows_batch_arg_error(self._spec.binary_name, parts)
+        if batch_error is not None:
+            return ToolResult(success=False, output=None, error=batch_error)
         stdout_cap = (
             MAX_HELP_STDOUT_CHARS if _is_help_command(parts) else MAX_STDOUT_CHARS
         )
@@ -161,6 +178,9 @@ class CliTool:
         # "Would you like to enable and retry (y/N)?") fails fast with a real
         # stderr instead of hanging on stdin (live repro 2026-06-17).
         env.update(_noninteractive_env_for(self._spec.binary_name))
+        # The app's own CLI then refuses what the app keeps from the assistant (the
+        # control key it holds would let such a call through). Harmless for others.
+        env[ASSISTANT_CALLER_ENV] = ASSISTANT
 
         started_ms = int(time.time() * 1000)
         row_id = self._usage.record_start(

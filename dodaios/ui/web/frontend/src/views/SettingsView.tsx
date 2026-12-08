@@ -2,17 +2,10 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
-import { OverlayTaskbarGroup } from "@/views/settings/OverlayTaskbarGroup";
 import { LanguagesGroup } from "@/views/settings/LanguagesGroup";
-import { MusicGroup } from "@/views/settings/MusicGroup";
 import { AppSettingsGroup } from "@/views/settings/AppSettingsGroup";
 import { VolumeGroup } from "@/views/settings/VolumeGroup";
 import { AudioDevicesGroup } from "@/views/settings/AudioDevicesGroup";
-import { SystemPromptGroup } from "@/views/settings/SystemPromptGroup";
-import { AgentBriefsGroup } from "@/views/settings/AgentBriefsGroup";
-import { SelfBuildGroup } from "@/views/settings/SelfBuildGroup";
-import { ApprovalModesGroup } from "@/views/settings/ApprovalModesGroup";
-import { NodeLiveGroup } from "@/views/settings/NodeLiveGroup";
 import { SettingsGroupBoundary } from "@/views/settings/SettingsGroupBoundary";
 import { settingsInputCls } from "@/views/settings/SettingsBlock";
 import {
@@ -30,10 +23,8 @@ import {
 } from "@/hooks/useWakeWord";
 import { deriveAssistantName } from "@/lib/deriveAssistantName";
 import { backendMessage } from "@/lib/backendMessage";
-import { WAKE_ENGINES, WAKE_ENGINE_I18N_KEY } from "@/constants/wakeEngines";
 import { useEventStore } from "@/store/events";
 import { fill, useT } from "@/i18n";
-import { isAutopilotToastsEnabled, setAutopilotToastsEnabled } from "@/lib/autopilotToasts";
 
 // The wake-word language pin — its OWN setting ([trigger.wake_word] language),
 // deliberately independent of both the app display language and the general
@@ -150,49 +141,18 @@ function VoiceSettingsGroup() {
 /** The groups in page order. */
 const SECTIONS: readonly { id: string; render: () => React.ReactNode }[] = [
   { id: "languages", render: () => <LanguagesGroup /> },
-  { id: "app", render: () => <AppSettingsGroup><AutopilotToastsRow /></AppSettingsGroup> },
+  { id: "app", render: () => <AppSettingsGroup /> },
   { id: "voice", render: () => <VoiceSettingsGroup /> },
   { id: "wake-word", render: () => <WakeWordPanel /> },
-  { id: "system-prompt", render: () => <SystemPromptGroup /> },
-  { id: "agent-briefs", render: () => <AgentBriefsGroup /> },
-  { id: "approvals", render: () => <ApprovalModesGroup /> },
-  { id: "node-live", render: () => <NodeLiveGroup /> },
-  { id: "self-build", render: () => <SelfBuildGroup /> },
-  { id: "music", render: () => <MusicGroup /> },
-  { id: "overlay-taskbar", render: () => <OverlayTaskbarGroup /> },
 ];
 
-/** "Autopilot toasts" — the one row of the former "More" group. */
-function AutopilotToastsRow() {
-  const t = useT();
-  const [autopilotToasts, setAutopilotToasts] = useState(isAutopilotToastsEnabled);
-  return (
-    <SettingsRow
-      id="settings-more"
-      title={t("settings_view.rows.toasts_title")}
-      description={t("settings_view.rows.toasts_description")}
-      control={
-        <Switch
-          checked={autopilotToasts}
-          aria-label={t("settings_view.rows.toasts_title")}
-          onCheckedChange={(next) => {
-            setAutopilotToasts(next);
-            setAutopilotToastsEnabled(next);
-          }}
-        />
-      }
-    />
-  );
-}
-
 /**
- * Editable wake-word panel: free-text phrase input, engine select, optional
- * custom-model path, and a Save button that surfaces the backend's resolved
- * engine, message, and a restart hint. A degraded result is shown as a
- * warning; a phrase without local-Whisper gets an inline hint. There is no
- * user-facing speed/sensitivity control (removed 2026-07-10 mandate): every
- * wake path always runs at its calibrated-reliable maximum-speed value,
- * identically on every OS.
+ * Editable wake-word panel: activation switch, free-text phrase input, spoken
+ * wake-word language pin, and Save/Test actions that surface the backend's
+ * resolved engine, message, and any in-app recovery action. Engine selection
+ * runs automatically ("auto"), and there is no user-facing speed/sensitivity
+ * control (removed 2026-07-10 mandate): every wake path always runs at its
+ * calibrated-reliable maximum-speed value, identically on every OS.
  *
  * No quick-pick chips: the user must type their own phrase. The onboarding gate
  * (WakeWordOnboardingGate) handles the mandatory first-run flow.
@@ -254,8 +214,6 @@ function WakeWordPanel() {
   // keeps it truthful.
   const [wakeLang, setWakeLangLocal] = useState("auto");
   const [phrase, setPhrase] = useState("");
-  const [engine, setEngine] = useState<string>("auto");
-  const [customModelPath, setCustomModelPath] = useState("");
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<WakeWordSaveResult | null>(null);
   const [selfTest, setSelfTest] = useState<{
@@ -283,8 +241,6 @@ function WakeWordPanel() {
     // would throw out of the render path and take the whole view with it —
     // the same version-skew failure the keybind rows hit.
     setPhrase(config.phrase ?? "");
-    setEngine(config.engine || "auto");
-    setCustomModelPath(config.custom_model_path ?? "");
     // ?? "auto" keeps the dropdown controlled even if an older backend omits it.
     setWakeLangLocal(config.language ?? "auto");
     // ?? false keeps the Switch controlled even if an older backend omits it.
@@ -342,9 +298,7 @@ function WakeWordPanel() {
     try {
       const res = await saveWakeWord({
         phrase: trimmedPhrase,
-        engine,
-        custom_model_path:
-          engine === "custom_onnx" ? customModelPath.trim() : undefined,
+        engine: "auto",
         persist: true,
       });
       setResult(res);
@@ -404,7 +358,7 @@ function WakeWordPanel() {
       }
       if (data.present) {
         setWakeModelDownload({ state: "done", message: downloadMessage });
-        // Model is present now — re-save with the same phrase/engine so the
+        // Model is present now — re-save with the same phrase so the
         // panel re-resolves to vosk_kws and drops out of the degraded state.
         await onSave();
       } else {
@@ -435,7 +389,7 @@ function WakeWordPanel() {
         data: {
           ok: false,
           phrase,
-          engine,
+          engine: "auto",
           language: wakeLang,
           wake_available: false,
           phrase_in_vocab: null,
@@ -527,36 +481,8 @@ function WakeWordPanel() {
           </p>
         </SettingsRow>
 
-        <SettingsRow
-          title={t("settings_view.wake_word.engine_label")}
-          control={
-            <SettingsSelect
-              value={engine}
-              onValueChange={setEngine}
-              ariaLabel={t("settings_view.wake_word.engine_label")}
-              disabled={loading}
-              options={WAKE_ENGINES.map((wakeEngine) => ({
-                value: wakeEngine,
-                label: t(WAKE_ENGINE_I18N_KEY[wakeEngine]),
-              }))}
-            />
-          }
-        >
-          {engine === "custom_onnx" && (
-            <label className="block">
-              <span className="mb-1.5 block text-sm text-muted-foreground">
-                {t("settings_view.wake_word.custom_model_path_label")}
-              </span>
-              <input
-                value={customModelPath}
-                onChange={(e) => setCustomModelPath(e.target.value)}
-                placeholder="C:\\Users\\...\\my_wakeword.onnx"
-                disabled={loading}
-                className={settingsInputCls + " font-mono text-sm disabled:opacity-50"}
-              />
-            </label>
-          )}
-
+        {/* Save + Test, then the honest verdicts and in-app recovery hints. */}
+        <div className="space-y-3 px-4 py-3.5">
           {/* Any-phrase enablement: install the local speech pack in-app so
               an arbitrary wake word works, instead of silently degrading. */}
           {showNeedsWhisperHint && (
@@ -599,10 +525,7 @@ function WakeWordPanel() {
               )}
             </SettingsNote>
           )}
-        </SettingsRow>
 
-        {/* Save + Test, then the honest verdicts they produce. */}
-        <div className="space-y-3 px-4 py-3.5">
           {/* Self-test result — readiness verdict (engine + language +
               vocabulary + mic), the fast way to see WHY a word won't wake.
               One surface for both verdicts; the status ink carries it. */}

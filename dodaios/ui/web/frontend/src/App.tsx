@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 
-import { useEventStore, type SectionId } from "@/store/events";
+import { useEventStore } from "@/store/events";
 import { useWebSocket } from "@/hooks/useWebSocket";
 import { useBrainStatus } from "@/hooks/useBrainStatus";
 import { useVoiceStatus } from "@/hooks/useVoiceStatus";
@@ -9,16 +9,17 @@ import { useAssistantNameSeed } from "@/hooks/useAssistantNameSeed";
 import { useCodingMode } from "@/hooks/useCodingMode";
 import { useFileDropGuard } from "@/hooks/useFileDropGuard";
 import { useSectionUrlMemory } from "@/hooks/useSectionUrlMemory";
+import { useGridSectionLayout } from "@/components/agentic/threads/openCodingThread";
 import { useSocietyWarmup } from "@/hooks/useSocietyWarmup";
 import {
   Sidebar,
   SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_RAIL_AT_WIDTH,
   SIDEBAR_RAIL_WIDTH,
   SIDEBAR_WIDTH_STORAGE_KEY,
 } from "@/components/layout/Sidebar";
 import { PaneResizer } from "@/components/layout/PaneResizer";
 import { NodePeekHost } from "@/components/nodes/peek/NodePeekHost";
-import { IDE_SECTIONS } from "@/lib/ideSections";
 import { useResizablePane } from "@/hooks/useResizablePane";
 import { TopBar } from "@/components/layout/TopBar";
 import { InputIsolationBanner } from "@/components/layout/InputIsolationBanner";
@@ -29,7 +30,7 @@ import { PluginReconnectHost } from "@/components/PluginReconnectHost";
 import { AppshotEditorHost } from "@/components/appshot/AppshotEditorHost";
 import { EditContextMenu } from "@/components/EditContextMenu";
 import { useMacWindowCloseFallback } from "@/lib/macWindowClose";
-import { useT } from "@/i18n";
+import { hydrateReplyLanguage, hydrateUiLanguage, useT } from "@/i18n";
 /*
   Lazy on purpose. The overlay pulls in the dialog primitives, the keyboard
   layout table and the keybind hook — none of which anything needs before
@@ -65,11 +66,8 @@ import { installDictationFocusTracker } from "@/lib/dictationTarget";
 import { SubscriptionRealtimeTransportBroker } from "@/components/voice/SubscriptionRealtimeTransportBroker";
 import { BrowserRealtimeControl } from "@/components/voice/BrowserRealtimeControl";
 import { cn } from "@/lib/utils";
-import { useTilingStore } from "@/store/tiling";
+import { useSectionFullscreen } from "@/lib/fullscreenSections";
 import { useNavSidebarStore } from "@/store/navSidebar";
-
-/** Sections that fill the whole window instead of sitting beside the nav. */
-const FULLSCREEN_SECTIONS: readonly SectionId[] = ["agents", "docs", "memory"];
 
 /**
  * The surface the active section is drawn on.
@@ -118,6 +116,10 @@ export default function App() {
     Escape and focus restoration are the dialog's own.
   */
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  useEffect(() => {
+    void hydrateUiLanguage();
+    void hydrateReplyLanguage();
+  }, []);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!shouldOpenShortcutOverlay(event, appChord("shortcut_overlay"))) return;
@@ -188,6 +190,8 @@ export default function App() {
    * reload carries over. See hooks/useSectionUrlMemory.
    */
   useSectionUrlMemory();
+  // The grid's own section id (an older link, a reload on the grid) shows the grid.
+  useGridSectionLayout();
   // The Agents section opens with its roster and teams already loaded.
   useSocietyWarmup();
 
@@ -204,18 +208,18 @@ export default function App() {
   useEffect(() => installDictationFocusTracker(), []);
 
   /*
-   * The sidebar is draggable, app-wide.
+   * The sidebar's list is draggable, on every page.
    *
-   * It matters most in the Agentic IDE — every pixel taken from the nav is a
+   * It matters most over a coding thread — every pixel taken from the list is a
    * pixel of agent output — but the seam belongs to the shell rather than to
-   * one view: a width that snapped back the moment you left the IDE would be a
-   * different bug.
+   * one view: the sidebar is the same on every page, so its width is too.
    *
-   * The lower bound is the icon RAIL, not the narrowest width labels survive at.
-   * Stopping at 200 px meant a workspace of a dozen terminals still gave a fifth
-   * of the window to a nav list nobody was reading; the sidebar now collapses to
-   * its icons instead (see `SIDEBAR_RAIL_AT_WIDTH`), and a double-click on the
-   * seam brings the designed width back (`SIDEBAR_DEFAULT_WIDTH`).
+   * The lower bound is no list at all, not the narrowest width labels survive
+   * at. Stopping at 200 px meant a workspace of a dozen terminals still gave a
+   * fifth of the window to a list nobody was reading; dragged past
+   * `SIDEBAR_RAIL_AT_WIDTH` the list folds away and the rail of icons stands
+   * alone, and a double-click on the seam brings the designed width back
+   * (`SIDEBAR_DEFAULT_WIDTH`).
    */
   const sidebar = useResizablePane({
     storageKey: SIDEBAR_WIDTH_STORAGE_KEY,
@@ -225,11 +229,10 @@ export default function App() {
   });
 
   /*
-   * The sidebar starts EXPANDED (2026-08-23 — it used to start as the icon
-   * rail). The front page's own controls live in it now: the Voice | Chat
-   * switch, "New chat", the recent runs and chats. A rail would hide the one
-   * switch the page is built around. A rail left by an earlier version is
-   * still honored until the seam is dragged.
+   * The sidebar starts EXPANDED: the assistant, the projects and the chats
+   * are its list, and a rail alone would hide all of them. A list folded away
+   * on purpose (a thread's maximize button) stays so until the seam is
+   * dragged or the button is pressed again.
    *
    * Persisted separately from the drag width on purpose: expanding restores the
    * column the user sized, not the designed default. A storage read that throws
@@ -237,6 +240,14 @@ export default function App() {
    * rather than taking the shell down with it.
    */
   const navCollapsed = useNavSidebarStore((state) => state.collapsed);
+  // The caption's sidebar button reads whether the list was dragged shut, and asks for its width back.
+  const sidebarNarrow = sidebar.size < SIDEBAR_RAIL_AT_WIDTH;
+  const widenNonce = useNavSidebarStore((state) => state.widenNonce);
+  const resetSidebar = sidebar.reset;
+  useEffect(() => useNavSidebarStore.setState({ narrow: sidebarNarrow }), [sidebarNarrow]);
+  useEffect(() => {
+    if (widenNonce > 0) resetSidebar();
+  }, [widenNonce, resetSidebar]);
   // Dragging the seam is itself an "I want the sidebar" gesture: a drag that
   // left the rail state behind would snap straight back to icons and read as a
   // broken handle.
@@ -249,12 +260,8 @@ export default function App() {
   );
 
   const activeSection = useEventStore((s) => s.activeSection);
-  // Agents, Docs and the Wiki fill the window: each brings its own navigation column,
-  // and the caption's home/back buttons leave it, so the app sidebar and the
-  // toggle that used to reveal it are not needed there.
-  // Tiled, the sidebar stays: the section shares the stage with others.
-  const tiled = useTilingStore((s) => s.tree !== null);
-  const sectionFullscreen = !tiled && FULLSCREEN_SECTIONS.includes(activeSection);
+  // Agents, Docs and the Wiki fill the window; the caption's home and back buttons leave them.
+  const sectionFullscreen = useSectionFullscreen();
   const solo = useEventStore((s) => s.solo);
 
   /*
@@ -284,24 +291,23 @@ export default function App() {
       <div className="jarvis-nav-surface relative isolate flex h-screen w-screen overflow-hidden text-foreground">
         {brokerMounted && <SubscriptionRealtimeTransportBroker />}
         <BrowserRealtimeControl controlOnly />
-        {/* The caption paints nothing: the window ground is the sidebar gray,
-            and the content panel below it rounds away from that gray. */}
+        {/* The caption paints nothing: the window's ground shows through. */}
         <TopBar />
         {/* No z-index on the stage column — see the shell below. */}
         <main className="relative flex min-w-0 flex-1 flex-col">
           <div className="h-8 shrink-0" />
-          <div className="jarvis-sheet flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="jarvis-sheet relative flex min-h-0 min-w-0 flex-1 flex-col">
           <SectionStage visualization={visualizationActive}>
             <MainView />
           </SectionStage>
+          {/* A page card in a detached chat docks its node beside it. */}
+          <NodePeekHost />
           </div>
         </main>
         <ToastLayer />
         {/* Only this window's own "Edit" opens it here; the card's request
             goes to the main window (handleAppshotEditRequest). */}
         <AppshotEditorHost />
-        {/* A page card in a detached chat opens its node over that window. */}
-        <NodePeekHost />
         <EditContextMenu />
         <ZoomIndicator />
         {shortcutsOpen && (
@@ -314,7 +320,10 @@ export default function App() {
   }
 
   return (
-    <div className="jarvis-nav-surface relative isolate flex h-screen w-screen overflow-hidden text-foreground">
+    // The frame: the caption and the sidebar's rail share one ground, the
+    // darkest, and the list and the main area stand in it. A section that
+    // fills the window draws its own columns on the sidebar's ground.
+    <div className={cn("relative isolate flex h-screen w-screen overflow-hidden text-foreground", sectionFullscreen ? "jarvis-nav-surface" : "bg-background")}>
       {brokerMounted && <SubscriptionRealtimeTransportBroker />}
       <BrowserRealtimeControl controlOnly />
 
@@ -325,19 +334,18 @@ export default function App() {
             collapsed={navCollapsed}
           />
 
-          {/* Only the IDE's column has a width to drag: beside the conversation
-              the sidebar is a rail of icons at one fixed width. */}
-          {IDE_SECTIONS.includes(activeSection) && (
-            <PaneResizer
-              showLine={false}
-              orientation="vertical"
-              onPointerDown={startSidebarResize}
-              onDoubleClick={sidebar.reset}
-              onNudge={sidebar.nudge}
-              active={sidebar.isResizing}
-              title={t("sidebar.resize_hint")}
-            />
-          )}
+          {/* The seam between the sidebar's list and the main area, on every page. It lies over
+              the edge and takes no width, so the line under the caption runs through. */}
+          <PaneResizer
+            showLine={false}
+            className="z-30 -mx-[3px]"
+            orientation="vertical"
+            onPointerDown={startSidebarResize}
+            onDoubleClick={sidebar.reset}
+            onNudge={sidebar.nudge}
+            active={sidebar.isResizing}
+            title={t("sidebar.resize_hint")}
+          />
         </>
       )}
 
@@ -357,12 +365,10 @@ export default function App() {
         components/layout/overlay-stacking.test.ts.
       */}
       <main className="relative flex min-w-0 flex-1 flex-col">
-        {/* Gray, like the sidebar. The content panel below rounds its
-            top-left corner so this gray shows in the curve. The Agents page
-            draws its own columns up to the window's top edge, so the chat
-            stays dark right under the caption. */}
+        {/* Room for the caption. The Agents page draws its own columns up to
+            the window's top edge, so it has none. */}
         {!(sectionFullscreen && activeSection === "agents") && <div className="h-8 shrink-0" data-testid="caption-rule" />}
-        <div className={sectionFullscreen ? "flex min-h-0 min-w-0 flex-1 flex-col" : "jarvis-sheet flex min-h-0 min-w-0 flex-1 flex-col"}>
+        <div className={sectionFullscreen ? "relative flex min-h-0 min-w-0 flex-1 flex-col" : "jarvis-sheet relative flex min-h-0 min-w-0 flex-1 flex-col"}>
         {/* Outside input software (dictation, text expanders, auto-type) cannot
             reach an elevated window: an OS-level gate the user must be told
             about, since nothing else reports it. */}
@@ -372,16 +378,14 @@ export default function App() {
         <SectionStage visualization={visualizationActive}>
           <MainView />
         </SectionStage>
+        {/* A node opened from a conversation: docked split-panel beside the chat (components/nodes/peek). */}
+        <NodePeekHost />
         </div>
       </main>
 
       <ToastLayer>
         <PluginReconnectHost />
       </ToastLayer>
-      {/* A node opened from a conversation: a window over the app, the node on
-          the left and that conversation on the right (components/nodes/peek).
-          Inside this root, so the window caption stays above it. */}
-      <NodePeekHost />
       {/* The appshot editor, over whatever is open (a click on the appshot
           card in the screen corner opens it). */}
       <AppshotEditorHost />

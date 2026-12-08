@@ -29,7 +29,7 @@ def catalog_key(argv: list[str], env: Mapping[str, str], cwd: Path) -> str:
     """
     homes = [
         Path.home() / name
-        for name in (".codex", ".gemini", ".config/opencode", ".local/share/opencode")
+        for name in (".codex", ".gemini", ".grok", ".config/opencode", ".local/share/opencode")
     ]
     homes += [
         Path(value)

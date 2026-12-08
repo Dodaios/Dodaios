@@ -144,9 +144,8 @@ async def test_bare_agent_target_lets_the_lead_pick() -> None:
     assert agent.calls[0]["agent"] == ""
 
 
-async def test_coding_agent_target_creates_a_new_agent_with_the_model_asked_for() -> None:
-    # Live 2026-11-12: "a Fable 5.2 agent on max in the new folder" had no
-    # target here, so the lead opened a grid workspace through a raw app route.
+async def test_coding_agent_target_creates_a_new_agent_with_the_model_asked_for(tmp_path) -> None:
+    folder = str(tmp_path / "web Chip")
     workspace = Fake(
         "workspace-orchestrate",
         ToolResult(
@@ -154,26 +153,30 @@ async def test_coding_agent_target_creates_a_new_agent_with_the_model_asked_for(
             {
                 "status": "created",
                 "mode": "chat",
-                "agents": [{"terminal_id": "thread:abc", "name": "Claude Code"}],
+                "agents": [{"terminal_id": "thread:abc", "name": "Codex"}],
                 "deliveries": [{"status": "accepted", "job_id": "job_thread1"}],
             },
         ),
     )
     result = await _tool(workspace).execute(
         {
-            "target": "coding_agent:Claude Code",
+            "target": "coding_agent:Codex",
             "task": "design a chip",
             "completion_criteria": "the testbench passes",
-            "options": {"model": "Fable 5.2", "effort": "max", "folder": "/tmp/web Chip"},
+            "options": {
+                "model": "GPT 6.2 Astra", "effort": "medium", "speed": "Fast", "folder": folder,
+            },
         },
         _ctx(),
     )
     assert result.success and result.output["job_id"] == "job_thread1"
-    assert result.output["target"] == "coding_agent:Claude Code"
+    assert result.output["state"] == "queued"
+    assert result.output["target"] == "coding_agent:Codex"
     [call] = workspace.calls
-    assert call["action"] == "create" and call["cli"] == "Claude Code"
-    assert call["model"] == "Fable 5.2" and call["effort"] == "max"
-    assert call["folder"] == "/tmp/web Chip"
+    assert call["action"] == "create" and call["cli"] == "Codex"
+    assert call["model"] == "GPT 6.2 Astra" and call["effort"] == "medium"
+    assert call["speed"] == "Fast"
+    assert call["folder"] == folder
     assert "design a chip" in call["prompt"] and "the testbench passes" in call["prompt"]
     # Chat is the default: the grid is asked for, never assumed.
     assert "mode" not in call
@@ -434,6 +437,21 @@ async def test_a_wait_that_runs_out_says_still_running(_ledger) -> None:
     )
     assert result.output["state"] == "running"
     assert result.output["wait"]["timed_out"] is True
+
+
+async def test_wait_for_a_coding_launch_returns_its_startup_error(_ledger) -> None:
+    job_id = jobs.start("ide_submission", target="thread:abc", title="t", state="queued")
+    reason = "The account rejected the selected model."
+    jobs.finish(job_id, "failed", error=reason)
+    workspace = Fake("workspace-orchestrate", ToolResult(True, {
+        "status": "created", "deliveries": [{"status": "accepted", "job_id": job_id}],
+    }))
+    result = await _tool(workspace).execute(
+        {"target": "coding_agent", "task": "x", "wait": "until_done"}, _ctx()
+    )
+    assert not result.success and result.error == reason
+    assert result.output["state"] == "failed"
+    assert "next_step" not in result.output
 
 
 # ---- the spawn gate follows the target -------------------------------------------------------

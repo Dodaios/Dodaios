@@ -80,7 +80,7 @@ function bareKey(name: string): string {
 }
 
 const WHOLE_LIST: ReadonlySet<string> = new Set([
-  "todowrite", "updateplan", "writetodos", "updatetodos", "todolist", "settodos", "todoupdate", "updatetodolist",
+  "todowrite", "updateplan", "updatesteps", "writetodos", "updatetodos", "todolist", "settodos", "todoupdate", "updatetodolist",
 ]);
 const READS: ReadonlySet<string> = new Set(["tasklist", "taskget", "todoread", "readtodos"]);
 

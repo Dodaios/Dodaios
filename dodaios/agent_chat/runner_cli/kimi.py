@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import time
 import uuid
@@ -17,6 +18,7 @@ from dodaios.agent_chat.permissions import (
 )
 from dodaios.agent_chat.runner_cli.base import (
     _PLAN_PREAMBLE,
+    _REMOTE_PLANNING,
     CLI_BINARIES,
     CliPlan,
     CliUnavailable,
@@ -27,6 +29,12 @@ from dodaios.agent_chat.runner_cli.base import (
     log,
 )
 from dodaios.agent_chat.runner_cli.claude_stream import _content_text
+from dodaios.agent_chat.subagent_events import (
+    is_spawn_tool,
+    make_subagent_finished,
+    make_subagent_started,
+    parse_launch_receipt,
+)
 
 
 def kimi_argv_prefix() -> list[str]:
@@ -70,6 +78,12 @@ def plan_kimi(
     argv = [*_rc.kimi_argv_prefix(), "--output-format", "stream-json"]
     if model:
         argv += ["--model", model]
+    after_turn = None
+    if identity is not None and not _REMOTE_PLANNING.get():
+        mcp_path = dodaios_harness.write_kimi_mcp_config(identity.session_id)
+        if mcp_path is not None:
+            argv += ["--mcp-config-file", str(mcp_path)]
+            after_turn = functools.partial(dodaios_harness.remove_identity_file, mcp_path)
     # Print mode is autonomous by Kimi's own design (a headless run has nobody
     # to ask), and Kimi Code refuses ``--auto``, ``--yolo`` and ``--plan`` next
     # to ``--prompt`` ("Cannot combine --prompt with --auto", 0.29). Plan is
@@ -78,11 +92,20 @@ def plan_kimi(
         # Long form on purpose: the two Kimi generations disagree on the short
         # flag (``agent_sessions``).
         argv += ["--session", resume]
-    text = _PLAN_PREAMBLE + prompt if mode == "plan" else prompt
+    is_slash = prompt.lstrip().startswith("/")
+    text = _PLAN_PREAMBLE + prompt if mode == "plan" and not is_slash else prompt
     argv += ["--prompt", _argv_prompt(argv, text)]
     env = _rc._registry_env("kimi", _rc._account_env("kimi"))
+    if identity is not None and not _REMOTE_PLANNING.get():
+        env = dodaios_harness.apply_env(env)
     return CliPlan(
-        argv, env, None, "kimi", resume, discover=None if resume else _kimi_session_after
+        argv,
+        env,
+        None,
+        "kimi",
+        resume,
+        discover=None if resume else _kimi_session_after,
+        after_turn=after_turn,
     )
 
 
@@ -101,6 +124,7 @@ class _KimiState:
     #: assistant lines seen — each is one message on the timeline
     messages: int = 0
     started_at: dict[str, float] = field(default_factory=dict)
+    spawn_calls: set[str] = field(default_factory=set)
 
 
 def _kimi_arguments(raw: Any) -> dict[str, Any]:
@@ -163,6 +187,9 @@ def translate_kimi_line(obj: dict[str, Any], st: _KimiState) -> list[dict[str, A
                     },
                 )
             )
+            if is_spawn_tool(name):
+                st.spawn_calls.add(call_id)
+                out.append(make_subagent_started(st.turn_id, call_id, args))
         return out
 
     if role == "tool":
@@ -170,6 +197,7 @@ def translate_kimi_line(obj: dict[str, Any], st: _KimiState) -> list[dict[str, A
         content = obj.get("content")
         output = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
         started = st.started_at.get(call_id)
+        duration_ms = int((time.perf_counter() - started) * 1000) if started else None
         out.append(
             make_event(
                 "tool_result",
@@ -179,10 +207,22 @@ def translate_kimi_line(obj: dict[str, Any], st: _KimiState) -> list[dict[str, A
                     "output": output,
                     # Kimi's record does not say; a failure reads in the text.
                     "is_error": False,
-                    "duration_ms": int((time.perf_counter() - started) * 1000) if started else None,
+                    "duration_ms": duration_ms,
                 },
             )
         )
+        if call_id in st.spawn_calls:
+            is_receipt, child_id = parse_launch_receipt(output)
+            if is_receipt:
+                out.append(
+                    make_subagent_started(st.turn_id, call_id, background=True, thread_id=child_id)
+                )
+            else:
+                out.append(
+                    make_subagent_finished(
+                        st.turn_id, call_id, summary=output, duration_ms=duration_ms
+                    )
+                )
         return out
 
     return out

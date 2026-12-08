@@ -437,7 +437,12 @@ async def test_open_reports_the_model_the_socket_really_opened_with():
         "provider-default-live",
     )
     # A pinned model on the card still wins over the provider's default.
-    assert await _open(DefaultModelProvider([]), "pinned-live") == ("pinned-live", "pinned-live")
+    assert await _open(ProviderOnlyDefault([]), "pinned-live") == ("pinned-live", "pinned-live")
+    # When the session resolves the pin, report its accepted model to both consumers.
+    assert await _open(DefaultModelProvider([]), "pinned-live") == (
+        "gemini-live-9.9-flash-native-audio",
+        "gemini-live-9.9-flash-native-audio",
+    )
 
 
 @pytest.mark.asyncio
@@ -7259,13 +7264,7 @@ async def test_session_end_names_the_delegated_request_it_retains(caplog):
 async def test_hangup_abandons_a_coding_brief_that_is_still_being_written(
     monkeypatch,
 ):
-    """The ONE piece of delegated work a hangup drops instead of retaining.
-
-    Maintainer decision 2026-08-13: hanging up ends the order for a workspace
-    pane. Composing a brief takes 10-30 s and the PTY write is its last step, so
-    abandoning it leaves the pane untouched — unlike a sent mail or a spawned
-    mission, which is why the retention above stays the rule for everything else.
-    """
+    """Hanging up preserves spoken workspace briefs so they finish and hand off to chat."""
     from dodaios.agentic_ide import fanout as ide_fanout
 
     reasons: list[str] = []
@@ -7278,8 +7277,7 @@ async def test_hangup_abandons_a_coding_brief_that_is_still_being_written(
     sess = _session(FakeProvider([]))
     await sess.end(reason="hotkey")
 
-    assert len(reasons) == 1
-    assert "hotkey" in reasons[0]
+    assert reasons == []
 
 
 # ---------------------------------------------------------------------------

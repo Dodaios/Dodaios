@@ -1,27 +1,65 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-import { CallWindow } from "@/components/home/CallWindow";
+import { CallWindow, formatCallElapsed, selectFocusedTurn } from "@/components/home/CallWindow";
+import { clearApiKeysTabRequest, requestedApiKeysTab } from "@/lib/apiKeysTab";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 
-describe("CallWindow (a call inside the conversation)", () => {
-  let muted = false;
+describe("CallWindow (docked voice call card)", () => {
+  let micMuted = false;
+  let speakerMuted = false;
+  let speakerRev = 0;
+
   beforeEach(() => {
-    muted = false;
+    micMuted = false;
+    speakerMuted = false;
+    speakerRev = 0;
     vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (String(url) === "/api/voice/mic-mute") {
-        if (init?.method === "POST") muted = !muted;
-        return new Response(JSON.stringify({ muted }));
+      const path = String(url);
+      if (path === "/api/voice/mic-mute") {
+        if (init?.method === "POST") micMuted = !micMuted;
+        return new Response(JSON.stringify({ muted: micMuted }));
+      }
+      if (path === "/api/settings/speaker-mute") {
+        if (init?.method === "POST") {
+          speakerMuted = !speakerMuted;
+          speakerRev += 1;
+        }
+        return new Response(JSON.stringify({ muted: speakerMuted, volume: 0.8, revision: speakerRev }));
       }
       return new Response(JSON.stringify({ stopped: true }));
     }));
     useEventStore.setState({ voiceState: "idle", assistantName: "Dodaios", transcription: "", transcriptionFinal: true });
-    useHomeStore.setState({ transcript: [], liveReply: "", callPending: false, callProblem: null });
+    useHomeStore.setState({ transcript: [], liveReply: "", callPending: false, callProblem: null, callNotice: null, callStartedMs: null, ringing: null });
+    clearApiKeysTabRequest();
   });
+
   afterEach(() => {
+    clearApiKeysTabRequest();
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it("shows the native call speaker and advances an estimated word boundary in place", () => {
+    useEventStore.setState({ voiceState: "speaking", transcription: "", assistantName: "Dodaios" });
+    const caption = { id: "live:call:a0", ts: 1, who: "assistant" as const, text: "Seven plus five", estimatedSpokenChars: 0 };
+    useHomeStore.setState({ transcript: [caption], liveReply: "", callProblem: null });
+    render(<CallWindow />);
+    expect(screen.getByTestId("call-speaker-name").textContent).toBe("Dodaios");
+    expect(screen.getByTestId("unspoken-part").textContent).toBe(caption.text);
+    act(() => useHomeStore.setState({ transcript: [{ ...caption, estimatedSpokenChars: 5 }] }));
+    expect(screen.getByTestId("spoken-part").textContent).toBe("Seven");
+    expect(screen.getByTestId("unspoken-part").textContent).toBe(" plus five");
+  });
+
+  it("shows the assistant thinking while the question is still attributed to the user", () => {
+    useEventStore.setState({ voiceState: "thinking" });
+    useHomeStore.setState({ transcript: [{ id: "u", ts: 1, who: "user", text: "How many?" }] });
+    render(<CallWindow />);
+    expect(screen.getByTestId("call-speaker-name").textContent).toBe("Dodaios");
+    expect(screen.getByTestId("transcript-line").textContent).toContain("You:");
+    expect(screen.getByTestId("call-window").dataset.state).toBe("thinking");
   });
 
   it("shows nothing without a call", () => {
@@ -29,18 +67,19 @@ describe("CallWindow (a call inside the conversation)", () => {
     expect(screen.queryByTestId("call-window")).toBeNull();
   });
 
-  it("opens with the voice light, the pet and the controls as soon as a call connects", () => {
-    // The complaint this guards (maintainer, 2026-11-10): calling changed
-    // nothing on screen that anyone noticed.
+  it("opens cleanly with timer and header controls as soon as a call connects, without background glow", () => {
     useEventStore.setState({ voiceState: "connecting" });
     render(<CallWindow />);
     const call = screen.getByTestId("call-window");
-    expect(call.textContent).toContain("Dodaios");
-    expect(within(call).getByTestId("voice-glow")).toBeTruthy();
-    // Nothing said yet: the pet alone stands for the call.
+    expect(within(call).getByTestId("call-speaker-name").textContent).toBe("Dodaios");
+    expect(within(call).getByTestId("call-timer").textContent).toBe("0:00");
+    expect(within(call).queryByTestId("call-aurora")).toBeNull();
+    expect(within(call).queryByTestId("voice-glow")).toBeNull();
     expect(within(call).getByTestId("call-waiting")).toBeTruthy();
     expect(within(call).queryByTestId("call-transcript")).toBeNull();
-    for (const id of ["call-settings", "call-mute", "call-hang-up"]) expect(within(call).getByTestId(id)).toBeTruthy();
+    for (const id of ["call-settings", "call-mute", "call-speaker", "call-hang-up"]) {
+      expect(within(call).getByTestId(id)).toBeTruthy();
+    }
     // A call that is still connecting cannot be hung up twice.
     expect((within(call).getByTestId("call-hang-up") as HTMLButtonElement).disabled).toBe(true);
   });
@@ -55,25 +94,38 @@ describe("CallWindow (a call inside the conversation)", () => {
     expect(screen.getByTestId("call-window").getAttribute("data-state")).toBe("speaking");
   });
 
-  it("shows this call's words as they are said, without the work behind an answer", () => {
-    useEventStore.setState({ voiceState: "speaking", transcription: "and tomorrow", transcriptionFinal: false });
+  it("focuses on the active speaker and switches cleanly between user and assistant", () => {
+    // Assistant replied with two paragraphs after the user spoke: only the
+    // assistant's current turn shows (ignoring tool steps and earlier user turn).
+    useEventStore.setState({ voiceState: "speaking", transcription: "", transcriptionFinal: true });
     useHomeStore.setState({
       transcript: [
         { id: "u1", who: "user", text: "What is on today?", ts: 1 },
         { id: "s1", who: "steps", text: "", ts: 2, steps: [], live: false, durationMs: 900 },
         { id: "a1", who: "assistant", text: "One meeting at ten.", ts: 3 },
+        { id: "a2", who: "assistant", text: "Nothing else this afternoon.", ts: 4 },
       ] as never,
       liveReply: "",
     });
-    render(<CallWindow />);
+    const { rerender } = render(<CallWindow />);
+    const call = screen.getByTestId("call-window");
+    expect(call.getAttribute("data-speaker")).toBe("assistant");
+    expect(within(call).getByTestId("call-speaker-name").textContent).toBe("Dodaios");
     const words = screen.getByTestId("call-transcript");
-    const lines = within(words).getAllByTestId("transcript-line");
-    expect(lines.map((line) => line.getAttribute("data-who"))).toEqual(["user", "assistant"]);
-    expect(words.textContent).toContain("What is on today?");
     expect(words.textContent).toContain("One meeting at ten.");
-    // Words still being said are in the window too.
-    expect(within(words).getByTestId("transcript-live").textContent).toContain("and tomorrow");
+    expect(words.textContent).toContain("Nothing else this afternoon.");
+    expect(words.textContent).not.toContain("What is on today?");
     expect(screen.queryByTestId("call-waiting")).toBeNull();
+
+    // The moment the user starts talking, the header and body switch to You.
+    act(() => {
+      useEventStore.setState({ voiceState: "listening", transcription: "and tomorrow", transcriptionFinal: false });
+    });
+    rerender(<CallWindow />);
+    expect(screen.getByTestId("call-window").getAttribute("data-speaker")).toBe("user");
+    expect(screen.getByTestId("call-speaker-name").textContent).toBe("You");
+    expect(screen.getByTestId("transcript-live").textContent).toContain("and tomorrow");
+    expect(screen.getByTestId("call-transcript").textContent).not.toContain("One meeting at ten.");
   });
 
   it("says in its own words when the chosen provider refused and the call went on another way", () => {
@@ -84,11 +136,12 @@ describe("CallWindow (a call inside the conversation)", () => {
     expect(screen.getByTestId("call-status").textContent).toContain("Listening");
   });
 
-  it("opens the voice list behind the gear and picks a voice through the backend", async () => {
+  it("opens the voice list behind the settings button and picks a voice through the backend", async () => {
     let picked = "";
     vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
       const path = String(url);
       if (path === "/api/voice/mic-mute") return new Response(JSON.stringify({ muted: false }));
+      if (path === "/api/settings/speaker-mute") return new Response(JSON.stringify({ muted: false, volume: 0.8, revision: 1 }));
       if (path === "/api/voice/voices" && init?.method === "PUT") {
         picked = (JSON.parse(String(init.body)) as { voice: string }).voice;
         return new Response(JSON.stringify({ ok: true, applies: "now" }));
@@ -110,7 +163,6 @@ describe("CallWindow (a call inside the conversation)", () => {
     fireEvent.click(options[1]);
     await waitFor(() => expect(picked).toBe("Puck"));
     await waitFor(() => expect(screen.getAllByTestId("call-voice-option")[1].getAttribute("aria-selected")).toBe("true"));
-    // The list goes away again; the call window is still the call.
     fireEvent.click(screen.getByTestId("call-voice-done"));
     expect(screen.queryByTestId("call-voice-picker")).toBeNull();
     expect(screen.getByTestId("call-waiting")).toBeTruthy();
@@ -118,8 +170,12 @@ describe("CallWindow (a call inside the conversation)", () => {
 
   it("says so when the engine has no voice to choose", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url: RequestInfo | URL) => {
-      if (String(url) === "/api/voice/voices") {
+      const path = String(url);
+      if (path === "/api/voice/voices") {
         return new Response(JSON.stringify({ path: "realtime", provider: "x", voices: [], current: "", default: "", applies: "now" }));
+      }
+      if (path === "/api/settings/speaker-mute") {
+        return new Response(JSON.stringify({ muted: false, volume: 0.8, revision: 1 }));
       }
       return new Response(JSON.stringify({ muted: false }));
     }));
@@ -127,7 +183,9 @@ describe("CallWindow (a call inside the conversation)", () => {
     render(<CallWindow />);
     fireEvent.click(screen.getByTestId("call-settings"));
     await waitFor(() => expect(screen.getByTestId("call-voice-none")).toBeTruthy());
-    expect(screen.getByTestId("call-voice-all-settings")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("call-voice-all-settings"));
+    expect(useEventStore.getState().activeSection).toBe("apikeys");
+    expect(requestedApiKeysTab()).toBe("voice");
   });
 
   it("turns the microphone off and on through the backend", async () => {
@@ -135,9 +193,18 @@ describe("CallWindow (a call inside the conversation)", () => {
     render(<CallWindow />);
     fireEvent.click(screen.getByTestId("call-mute"));
     await waitFor(() => expect(screen.getByTestId("call-mute").getAttribute("aria-pressed")).toBe("true"));
-    expect(screen.getByTestId("call-status").textContent).toBe("Microphone off");
+    expect(screen.getByTestId("call-status").textContent).toContain("Microphone off");
     fireEvent.click(screen.getByTestId("call-mute"));
     await waitFor(() => expect(screen.getByTestId("call-mute").getAttribute("aria-pressed")).toBe("false"));
+  });
+
+  it("turns the speaker off and on through the backend", async () => {
+    useEventStore.setState({ voiceState: "listening" });
+    render(<CallWindow />);
+    fireEvent.click(screen.getByTestId("call-speaker"));
+    await waitFor(() => expect(screen.getByTestId("call-speaker").getAttribute("aria-pressed")).toBe("true"));
+    fireEvent.click(screen.getByTestId("call-speaker"));
+    await waitFor(() => expect(screen.getByTestId("call-speaker").getAttribute("aria-pressed")).toBe("false"));
   });
 
   it("opens at the click, before the host has answered", () => {
@@ -145,15 +212,13 @@ describe("CallWindow (a call inside the conversation)", () => {
     render(<CallWindow />);
     const call = screen.getByTestId("call-window");
     expect(call.getAttribute("data-state")).toBe("connecting");
-    expect(screen.getByTestId("call-status").textContent).toBe("Connecting…");
-    // Nothing to mute or hang up yet.
+    expect(screen.getByTestId("call-status").textContent).toContain("Connecting…");
     expect((screen.getByTestId("call-mute") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("call-speaker") as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId("call-hang-up") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("stays and says why when a call ends on its own, until it is closed", () => {
-    // The complaint this guards (maintainer, 2026-11-10): the provider refused
-    // the call after twelve seconds and the screen showed nothing at all.
     useEventStore.setState({ voiceState: "error" });
     useHomeStore.setState({ callProblem: { message: "The selected account is not offered subscription voice.", at: Date.now() } });
     const { rerender } = render(<CallWindow />);
@@ -162,10 +227,9 @@ describe("CallWindow (a call inside the conversation)", () => {
     expect(within(call).getByRole("alert").textContent).toContain("This call did not work");
     expect(screen.getByTestId("call-problem").textContent).toBe("The selected account is not offered subscription voice.");
     expect(screen.queryByTestId("call-hang-up")).toBeNull();
-    // The way to fix it is one press away.
     fireEvent.click(screen.getByTestId("call-settings"));
-    expect(useEventStore.getState().activeSection).toBe("voice-api-keys");
-    // It does not go away with the state falling back to idle.
+    expect(useEventStore.getState().activeSection).toBe("apikeys");
+    expect(requestedApiKeysTab()).toBe("voice");
     useEventStore.setState({ voiceState: "idle" });
     rerender(<CallWindow />);
     expect(screen.getByTestId("call-window")).toBeTruthy();
@@ -195,13 +259,11 @@ describe("CallWindow (a call inside the conversation)", () => {
       useEventStore.setState({ voiceState: "listening" });
       const { rerender } = render(<CallWindow />);
       const call = screen.getByTestId("call-window");
-      // The call is gone: the window says so instead of vanishing.
       useEventStore.setState({ voiceState: "idle" });
       rerender(<CallWindow />);
       expect(screen.getByTestId("call-window")).toBe(call);
       expect(call.getAttribute("data-state")).toBe("ended");
-      expect(screen.getByTestId("call-status").textContent).toBe("Call ended");
-      // The reason arrives a moment later, into the same element.
+      expect(screen.getByTestId("call-status").textContent).toContain("Call ended");
       act(() => useHomeStore.getState().setCallProblem({ message: "refused" }));
       rerender(<CallWindow />);
       expect(screen.getByTestId("call-window")).toBe(call);
@@ -242,10 +304,35 @@ describe("CallWindow (a call inside the conversation)", () => {
     }
   });
 
-  it("hangs up with the red button", async () => {
+  it("hangs up with the End button", async () => {
     useEventStore.setState({ voiceState: "listening" });
     render(<CallWindow />);
     fireEvent.click(screen.getByTestId("call-hang-up"));
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/voice/hangup"))).toBe(true));
+  });
+
+  it("formats elapsed call times as M:SS", () => {
+    expect(formatCallElapsed(-3)).toBe("0:00");
+    expect(formatCallElapsed(35.8)).toBe("0:35");
+    expect(formatCallElapsed(65)).toBe("1:05");
+    expect(formatCallElapsed(2478)).toBe("41:18");
+  });
+
+  it("marks only the latest assistant line playback-eligible in selectFocusedTurn", () => {
+    const turn = selectFocusedTurn({
+      lines: [
+        { id: "u1", who: "user", text: "hi", ts: 1 },
+        { id: "a1", who: "assistant", text: "First.", ts: 2 },
+        { id: "a2", who: "assistant", text: "Second.", ts: 3 },
+      ],
+      liveLine: "",
+      liveAnswer: "",
+      active: true,
+    });
+    expect(turn.speaker).toBe("assistant");
+    expect(turn.items.map((x) => [x.id, x.playbackEligible])).toEqual([
+      ["a1", false],
+      ["a2", true],
+    ]);
   });
 });

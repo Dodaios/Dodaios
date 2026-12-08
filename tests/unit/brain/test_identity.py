@@ -16,6 +16,7 @@ import pytest
 from dodaios.brain import identity
 from dodaios.brain.identity import character_block, identity_block, name_directive
 from dodaios.memory.templates import render_soul_md
+from dodaios.live.config import build_session_config
 
 
 def _config(phrase: str) -> SimpleNamespace:
@@ -99,8 +100,8 @@ def test_the_gpt_live_session_states_the_identity(soul: Path) -> None:
     from dodaios.core.live_config import LiveConfig
 
     block = identity_block(_config("Hey George"), path=soul)
-    wire = LiveConfig(configured=True, backend_model="m").session_config(
-        language="de", tools=[], identity=block
+    wire = build_session_config(
+        LiveConfig(configured=True, backend_model="m"), language="de", tools=[], identity=block
     )
     assert wire["instructions"].startswith("YOUR NAME IS GEORGE")
     assert wire["delegation"]["responses"]["instructions"].startswith("YOUR NAME IS GEORGE")
@@ -110,7 +111,9 @@ def test_the_gpt_live_session_states_the_identity(soul: Path) -> None:
 def test_the_gpt_live_session_without_identity_never_claims_the_app_name() -> None:
     from dodaios.core.live_config import LiveConfig
 
-    wire = LiveConfig(configured=True, backend_model="m").session_config(language="de", tools=[])
+    wire = build_session_config(
+        LiveConfig(configured=True, backend_model="m"), language="de", tools=[]
+    )
     assert "You are Dodaios" not in wire["instructions"]
     assert "You are Personal Jarvis" not in wire["instructions"]
     assert "no personal name yet" in wire["instructions"]

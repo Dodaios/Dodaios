@@ -138,6 +138,14 @@ for entry in _VOICE_ENGINE.rglob("*"):
         rel = entry.relative_to(_VOICE_ENGINE).parent
         datas.append((str(entry), str(Path("dodaios/voice_engine") / rel)))
 
+# Thin Electron desktop shell sources (runtime binary is provisioned on demand
+# into <data_dir>/desktop/electron/runtime). Keep node_modules and tests out.
+_ELECTRON_SHELL = PROJECT_ROOT / "dodaios" / "ui" / "electron_shell"
+if _ELECTRON_SHELL.is_dir():
+    for entry in _ELECTRON_SHELL.iterdir():
+        if entry.is_file() and (entry.suffix == ".js" or entry.name == "package.json"):
+            datas.append((str(entry), "dodaios/ui/electron_shell"))
+
 # Include the frontend build when present. Preserve its package-relative layout
 # so the FastAPI static-files mount can serve it from a frozen application.
 if FRONTEND_DIST.exists():
@@ -154,7 +162,8 @@ datas.append((str(PROJECT_ROOT / "jarvis.toml"), "."))
 datas.append((str(PROJECT_ROOT / "docs" / "product"), "docs/product"))
 # The onboarding terms and redistribution notices must survive freezing.
 # Source-tree references in NOTICE are useful only when their target texts ship.
-datas.append((str(PROJECT_ROOT / "docs" / "legal" / "TERMS.md"), "docs/legal"))
+for name in ("TERMS.md", "LICENSE-MIT-5.7.0.txt"):
+    datas.append((str(PROJECT_ROOT / "docs" / "legal" / name), "docs/legal"))
 datas.append((str(PROJECT_ROOT / "docs" / "licensing.md"), "docs"))
 for name in ("LICENSE", "NOTICE"):
     datas.append((str(PROJECT_ROOT / name), "."))
@@ -385,7 +394,9 @@ excludes = [
 block_cipher = None
 
 a = Analysis(
-    ["dodaios/__main__.py"],
+    # Absolute like every other path here: PyInstaller resolves a relative
+    # script against this file's folder (packaging/), not the checkout root.
+    [str(PROJECT_ROOT / "dodaios" / "__main__.py")],
     pathex=[str(PROJECT_ROOT)],
     binaries=[],
     datas=datas,
