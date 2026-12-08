@@ -24,7 +24,7 @@ import { fill, useT } from "@/i18n";
 import type { FolioLineGoal, FolioLineItem, FolioLineLesson } from "@/lib/folioCalibration";
 import { cn } from "@/lib/utils";
 import { relativeTime } from "@/views/selfBuild/shared";
-import { CONTAINER, SECTION_HEAD } from "./Inbox";
+import { CONTAINER, ROW_BUTTON, ROW_SHAPE, RowBody, SECTION_HEAD, type RowLook } from "./Inbox";
 import { Block, DetailHead, PANE, TextLink, joinFacts, tone } from "./parts";
 import { capital, inkDay, word, type Translate } from "./words";
 
@@ -43,68 +43,23 @@ export function rowTime(t: Translate, ms: number, locale: string, key: "created"
 
 // ------------------------------------------------------------------ a row
 
-export interface LineRowLook {
+export interface LineRowLook extends RowLook {
   key: string;
-  icon: ReactNode;
-  /** The state in words, for a screen reader. */
-  state: string;
-  title: string;
-  meta: string;
-  when: string;
   /** What a click opens; a row without it only says what it holds. */
   onOpen?: () => void;
 }
 
 /** One row: a button when it opens something, plain text when it does not. */
 export function LineRow({ look, testid }: { look: LineRowLook; testid: string }) {
-  const body = (
-    <>
-      <span className="mt-1 flex shrink-0" data-testid="folio-row-icon">
-        {look.icon}
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-title font-semibold text-foreground-strong" data-testid="folio-row-title">
-          {look.state && <span className="sr-only">{look.state}: </span>}
-          {look.title}
-        </span>
-        {(look.meta || look.when) && (
-          // The facts give way first: the time the line ends with always stands whole.
-          <span className="flex min-w-0 text-meta text-muted-foreground" data-testid="folio-row-meta">
-            {look.meta && (
-              <span className="min-w-0 truncate" data-testid="folio-row-facts">
-                {look.meta}
-              </span>
-            )}
-            {look.when && (
-              <span className="shrink-0 whitespace-pre" data-testid="folio-row-when">
-                {look.meta ? ` · ${look.when}` : look.when}
-              </span>
-            )}
-          </span>
-        )}
-      </span>
-    </>
-  );
-  const shape = "flex w-full items-start gap-3 px-4 py-3 text-left";
   return (
     <li>
       {look.onOpen ? (
-        <button
-          type="button"
-          data-testid={testid}
-          data-key={look.key}
-          onClick={look.onOpen}
-          className={cn(
-            shape,
-            "transition-colors hover:bg-secondary focus-visible:bg-secondary",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          )}
-        >
-          {body}
+        <button type="button" data-testid={testid} data-key={look.key} onClick={look.onOpen} className={ROW_BUTTON}>
+          <RowBody look={look} />
         </button>
       ) : (
-        <div data-testid={testid} data-key={look.key} className={shape}>
-          {body}
+        <div data-testid={testid} data-key={look.key} className={ROW_SHAPE}>
+          <RowBody look={look} />
         </div>
       )}
     </li>

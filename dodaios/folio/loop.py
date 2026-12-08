@@ -954,11 +954,19 @@ class Folio:
             "named_runs": named,
             "checks": [checks.to_json(c) for c in store.checks()],
             "lessons": store.lessons(limit=40),
-            "record": [known["record"] for known in learned.values()],
-            "goals": [goal for known in learned.values() for goal in known["goals"]],
             "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],
-            "calibration": [known["calibration"] for known in learned.values()],
+            **_learned_parts(learned),
         }
+
+
+def _learned_parts(learned: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """What the page carries of what each switched-on project learned: its record, its
+    goals, and how close the predictions of those goals came (``calibration``)."""
+    return {
+        "record": [known["record"] for known in learned.values()],
+        "goals": [goal for known in learned.values() for goal in known["goals"]],
+        "calibration": [known["calibration"] for known in learned.values()],
+    }
 
 
 # ------------------------------------------------------------------ install
