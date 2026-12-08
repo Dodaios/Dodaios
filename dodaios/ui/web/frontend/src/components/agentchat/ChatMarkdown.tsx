@@ -14,8 +14,8 @@ import { webLinkInfo } from "./webLinks";
 import { CodingAgentLink } from "@/components/agentic/threads/CodingAgentLink";
 import { parseToolResult, ToolResultCard } from "./ToolResultCard";
 import { CodeBlock } from "@/components/docs/CodeBlock";
-import { MediaPreview, mediaKind, safeMediaUrl } from "./MediaPreview";
-import { ChatPathOpener, fileRefInCode, splitLocation } from "./chatPaths";
+import { localMediaKind, localMediaUrl, MediaPreview, mediaKind, PictureDisplayContext, safeMediaUrl } from "./MediaPreview";
+import { ChatLinkCwd, ChatPathOpener, fileRefInCode, splitLocation } from "./chatPaths";
 import { FileRefChip } from "./FileRefChip";
 import { fileRefKey, fileRefsInMarkdown, fileRefSuffixes, namedFolders } from "./fileRefs";
 
@@ -119,19 +119,19 @@ function ChartBlock({ code }: { code: string }) {
 
 // A file or folder address must not be loaded in this window: an empty href
 // reloads the page, and a relative name is served back as the app itself.
-function onChatLinkClick(event: { preventDefault(): void }, href: string, label = "") {
+function onChatLinkClick(event: { preventDefault(): void }, href: string, label = "", cwd = "") {
   const action = chatLinkAction(href, label);
   if (action.type === "allow") return;
   event.preventDefault();
-  if (action.type === "local") void openLocalPath(action.path);
+  if (action.type === "local") void openLocalPath(action.path, cwd);
   else if (action.type === "external") void openExternalUrl(action.url);
 }
 
 /** A local link opens beside the conversation when a thread offers that, else on the computer. */
-function openLocal(event: { preventDefault(): void }, href: string, label: string, openBeside: ((path: string, line?: number) => void) | null) {
-  if (!openBeside) return onChatLinkClick(event, href, label);
+function openLocal(event: { preventDefault(): void }, href: string, label: string, openBeside: ((path: string, line?: number) => void) | null, cwd = "") {
+  if (!openBeside) return onChatLinkClick(event, href, label, cwd);
   const action = chatLinkAction(href, label);
-  if (action.type !== "local") return onChatLinkClick(event, href, label);
+  if (action.type !== "local") return onChatLinkClick(event, href, label, cwd);
   event.preventDefault();
   const { path, line } = splitLocation(localPathFromChatHref(href) ?? action.path);
   if (line) openBeside(path, line);
@@ -151,6 +151,18 @@ function namesItsTarget(words: string, target: string): boolean {
   return Boolean(named) && (linked === named || linked.endsWith(`/${named}`));
 }
 
+/**
+ * A picture, video or sound the answer links to on this computer, drawn by
+ * the local-media route. Shown even where a transcript lists its pictures as
+ * files: a linked file is the person asking to see it, not an answer's own
+ * picture (#1528 lists those).
+ */
+function LocalMediaPreview({ path, cwd, label, kind }: { path: string; cwd: string; label: string; kind: "image" | "video" | "audio" }) {
+  return <PictureDisplayContext.Provider value="shown">
+    <MediaPreview src={localMediaUrl(path, cwd)} label={label} kind={kind} />
+  </PictureDisplayContext.Provider>;
+}
+
 // Stable component identities are essential: changing these on each streamed
 // token would unmount videos, reset playback and discard image error state.
 const MARKDOWN_COMPONENTS: Components = {
@@ -163,13 +175,20 @@ const MARKDOWN_COMPONENTS: Components = {
   img: function ChatImage({ src = "", alt = "" }) {
     const t = useT();
     const openBeside = useContext(ChatPathOpener);
+    const cwd = useContext(ChatLinkCwd);
     const local = localPathFromChatHref(src);
-    if (local) return <a href={src} title={local} onClick={event => openLocal(event, src, alt || local, openBeside)}>{alt || local}</a>;
+    if (local) {
+      const file = splitLocation(local).path;
+      const kind = localMediaKind(file);
+      if (kind) return <LocalMediaPreview path={file} cwd={cwd} label={alt || file} kind={kind} />;
+      return <a href={src} title={local} onClick={event => openLocal(event, src, alt || local, openBeside, cwd)}>{alt || local}</a>;
+    }
     return <MediaPreview src={src} label={alt || t("chat_media.image_fallback")} kind={mediaKind(src) ?? "image"} />;
   },
   a: function MediaLink({ href = "", children }) {
     const imageKeys = useContext(ImageKeysContext);
     const openBeside = useContext(ChatPathOpener);
+    const cwd = useContext(ChatLinkCwd);
     const kind = mediaKind(href);
     const label = Children.toArray(children).filter(child => typeof child === "string").join("") || kind || "media";
     if (kind && !imageKeys.has(assetKey(href))) return <MediaPreview src={href} label={label} kind={kind} />;
@@ -184,16 +203,21 @@ const MARKDOWN_COMPONENTS: Components = {
     const page = pageRefFromChatHref(href);
     if (page) return <PageLink pageRef={page} label={Children.toArray(children).filter(child => typeof child === "string").join("")} />;
     const local = localPathFromChatHref(href);
+    if (local) {
+      const file = splitLocation(local).path;
+      const media = localMediaKind(file);
+      if (media) return <LocalMediaPreview path={file} cwd={cwd} label={label} kind={media} />;
+    }
     // A web page: its site's logo and a short name; the full address is on the hover card.
     const web = local ? null : webLinkInfo(href, Children.toArray(children).every(child => typeof child === "string") ? label : null);
-    if (web) return <WebLink info={web} onOpen={event => onChatLinkClick(event, href, label)}>{children}</WebLink>;
+    if (web) return <WebLink info={web} onOpen={event => onChatLinkClick(event, href, label, cwd)}>{children}</WebLink>;
     const words = Children.toArray(children).every(child => typeof child === "string") ? label : "";
     if (local && openBeside && words && namesItsTarget(words, local)) {
       const fileRef = splitLocation(local);
       const open = () => (fileRef.line ? openBeside(fileRef.path, fileRef.line) : openBeside(fileRef.path));
       return <FileRefChip fileRef={fileRef} written={local} onOpen={open} />;
     }
-    return <a href={href} title={local || undefined} onClick={event => openLocal(event, href, label, openBeside)}>{children}</a>;
+    return <a href={href} title={local || undefined} onClick={event => openLocal(event, href, label, openBeside, cwd)}>{children}</a>;
   },
   // A file or folder the answer names in code (`todo.md`, `C:\…\clip.mp4`)
   // opens beside the conversation, where a thread offers that.

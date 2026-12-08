@@ -745,12 +745,46 @@ def _existing_absolute(native: str) -> Path | None:
     return None
 
 
-def prepare_chat_open(raw: str) -> Path:
+def _existing_under(base: str, raw: str) -> Path | None:
+    """``raw`` resolved inside ``base``, or None when it is not there.
+
+    Only a relative link takes this path: an absolute one, a ``~/`` one and a
+    ``file:`` URI already mean something else. The same refusals as
+    :func:`chat_link_path` apply, so a web address never becomes a file.
+    """
+    text = raw.strip()
+    if len(text) >= 2 and text[0] == "<" and text[-1] == ">":
+        text = text[1:-1].strip()
+    if not text or any(ch in text for ch in "\x00\r\n"):
+        return None
+    lowered = text.lower()
+    if lowered.startswith(("http://", "https://", "javascript:", "data:", "mailto:", "file:")):
+        return None
+    if (
+        text.startswith(("\\\\", "//", "~/"))
+        or text.startswith("/")
+        or re.match(r"^[A-Za-z]:[\\/]", text)
+    ):
+        return None
+    if ".." in text.replace("\\", "/").split("/"):
+        return None
+    try:
+        target = (Path(base).expanduser() / text).resolve()
+    except OSError:  # An unresolvable target is not an openable local path.
+        return None
+    if target.exists() and (target.is_file() or target.is_dir()):
+        return target
+    return None
+
+
+def prepare_chat_open(raw: str, cwd: str | None = None) -> Path:
     """Existing local file or folder a chat link may open.
 
     A full path opens that exact file, whatever its type: video, picture,
-    markdown or anything else the system can open. A bare filename is looked
-    up in Downloads, Desktop and Documents. Programs and scripts are refused.
+    markdown or anything else the system can open. A relative path is looked
+    up inside ``cwd`` — the folder the chat works in — when one is given,
+    then a bare filename in Downloads, Desktop and Documents. Programs and
+    scripts are refused.
 
     Raises :class:`ChatOpenRejected`. A Windows drive path is only accepted
     on Windows, so resolving it cannot land inside another operating system's
@@ -758,6 +792,8 @@ def prepare_chat_open(raw: str) -> Path:
     """
     native = chat_link_path(raw)
     target = _existing_absolute(native) if native is not None else None
+    if target is None and cwd:
+        target = _existing_under(cwd, raw)
     if target is None:
         named = Path(native).name if native else raw
         target = _find_named_file(named)

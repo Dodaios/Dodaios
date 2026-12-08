@@ -28,6 +28,7 @@ Prefix ``/api/agent-chat``:
                                              a coding agent's plan card
     WS     /sessions/{id}/ws?after=<seq>     snapshot, then live events
     POST   /attachments                      drop/paste/pick files for the next message
+    GET    /local-media?path=&cwd=           stream a media file a chat link names locally
     POST   /pick-folder                      the system folder dialog (desktop only)
     GET    /check-folder?path=               does the folder exist / is it a directory
     GET    /typeahead?trigger=&surface=&provider=&cwd=&q=
@@ -97,6 +98,7 @@ from dodaios.ui.web.agent_chat_routes.files import (  # noqa: E402,F401
     attach_files,
     attachment_file,
     check_folder,
+    local_media_file,
     pick_folder,
     session_stream,
 )
