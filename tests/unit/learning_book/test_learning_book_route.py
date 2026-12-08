@@ -312,7 +312,7 @@ def test_the_book_reads_the_notebooks_history_beyond_the_profiles_twelve_lines(
 
     words: list[str] = []
     before = None
-    while True:
+    for _ in range(10):  # a cursor that never moves on fails, never hangs
         params: dict[str, Any] = {"track": "learned", "loop": "memory", "limit": 100}
         if before is not None:
             params["before_ms"] = before
@@ -321,6 +321,8 @@ def test_the_book_reads_the_notebooks_history_beyond_the_profiles_twelve_lines(
         before = page["next_before_ms"]
         if before is None:
             break
+    else:
+        pytest.fail("paging never ended")
     assert len(words) == len(set(words)) == 201
     assert words[:2] == ["Prefers short answers.", "note 99"]
     assert words[-1] == "older note 50"
@@ -561,36 +563,126 @@ def test_a_change_taken_back_stays_listed_however_many_rows_came_after_it(
     assert found[older["id"]]["state"] == "taken_back"
 
 
-def test_a_change_taken_back_twice_is_dated_and_named_by_the_last_time(world) -> None:
-    """A how-to note the memory ended came back there; the person then took it back."""
+HOW_TO = "The calendar tool needs the date as 2026-03-14, not as 14 March."
+
+
+def _how_to(vault: MemoryVault, registry: Any) -> Any:
+    """A how-to the assistant wrote for itself, adopted by the registry's nightly sync."""
     from dodaios.rsi import adopt
+    from dodaios.self_change.wiring import _revert_lesson
+
+    registry.register_reverter(adopt.PREFIX, _revert_lesson)
+    note = vault.remember(
+        HOW_TO,
+        "procedural",
+        origin="inferred",
+        source={"note": "how_to", "trigger": "a tool failed"},
+    ).memory
+    assert adopt.how_tos(registry, vault) == {"adopted": 1, "closed": 0}
+    return note
+
+
+def _notes(body: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        r
+        for track in ("learned", "changed")
+        for r in body[track]["entries"]
+        if r["what"] == HOW_TO or r["kind"] == "note"
+    ]
+
+
+def test_a_how_to_is_listed_once_and_take_back_ends_it_as_self_improvement_does(world) -> None:
+    """The note is the memory's, under Learned; the registry's entry for it is not a
+    second row, and its Undo is the note's "Take back"."""
+    registry = world.box.registry
+    note = _how_to(world.vault, registry)
+    body = book(world.http, since_ms=0)
+    (row,) = _notes(body)
+    assert (row["id"], row["track"], row["kind"]) == (f"memory:{note.id}", "learned", "note")
+    assert row["state"] == "in_effect"
+    change = registry.store.by_ref(f"lesson:{note.id}")
+    assert row["actions"]["take_back"]["path"] == f"/api/self-improvement/changes/{change.id}/undo"
+    # Counted once since the last look, and not among Self-improvement's entries.
+    heads = {h["loop"]: h for h in body["loops"]}
+    assert all(r["source"]["ref"] != change.id for r in body["changed"]["entries"])
+    learned_before = body["since"]["learned"]
+
+    # The vault records whole seconds: the last look is just before this one began.
+    look = int(datetime.now(UTC).timestamp()) * 1000 - 1
+    assert call(world.http, row["actions"]["take_back"]).status_code == 200
+    # The same effect as Undo on the Self-improvement page: ended in the memory, reverted there.
+    assert not world.vault.get(note.id).is_current(world.vault.now())
+    assert registry.store.get(change.id).state.value == "reverted"
+    after = book(world.http, since_ms=look)
+    (taken,) = _notes(after)
+    assert (taken["state"], taken["ended_by"]) == ("taken_back", "person")
+    assert taken["actions"]["take_back"] is None and taken["ended_ms"] > look
+    # Still one row, in the same loop's count; its ending is news since the last look.
+    assert {h["loop"]: h["entries"] for h in after["loops"]} == {
+        name: heads[name]["entries"] for name in heads
+    }
+    assert body["learned"]["total"] == after["learned"]["total"]
+    assert learned_before >= 1 and after["since"]["learned"] >= 1
+
+
+@pytest.mark.parametrize("how", ["end", "forget"])
+def test_a_how_to_ended_on_the_memory_page_is_never_said_to_be_taken_back_by_the_assistant(
+    world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The registry's sync closes the entry of a note gone from the memory as the
+    memory learner, a night later. That is bookkeeping: the book names nobody, and
+    dates the end when the memory recorded it."""
+    from dodaios.rsi import adopt
+
+    now = ["2026-03-01T08:00:00+00:00"]
+    vault = MemoryVault(tmp_path / "clocked.db", clock=lambda: now[0])
+    monkeypatch.setattr(vault_runtime, "active", lambda: vault)
+    registry = world.box.registry
+    note = _how_to(vault, registry)
+    now[0] = "2026-03-02T08:00:00+00:00"
+    if how == "end":
+        response = world.http.post(f"/api/memory/vault/items/{note.id}/end", headers=AT_THE_WINDOW)
+    else:
+        response = world.http.delete(f"/api/memory/vault/items/{note.id}", headers=AT_THE_WINDOW)
+    assert response.status_code == 200
+    assert adopt.how_tos(registry, vault) == {"adopted": 0, "closed": 1}  # the next night
+    moves = registry.store.history(registry.store.by_ref(f"lesson:{note.id}").id)
+    assert moves[-1]["actor"] == adopt.AUTHOR
+
+    notes = _notes(book(world.http))
+    if how == "forget":
+        assert notes == []  # forgotten: erased from the memory, so from the book too
+        vault.close()
+        return
+    (row,) = notes
+    assert (row["state"], row["ended_by"]) == ("archived", "")
+    assert row["ended_ms"] == int(datetime(2026, 3, 2, 8, tzinfo=UTC).timestamp() * 1000)
+    assert row["actions"]["take_back"] is None
+    vault.close()
+
+
+def test_a_how_to_taken_back_twice_is_named_by_the_last_time(world) -> None:
+    """The registry's sync closed the note's entry once and adopted it again; the
+    person then took it back from the book."""
     from dodaios.self_change.surfaces import State as ChangeState
-    from dodaios.self_change.surfaces import Surface
 
     registry = world.box.registry
-    ended_in_memory: list[str] = []
-    registry.register_reverter(adopt.PREFIX, lambda change: ended_in_memory.append(change.ref))
-    ref = f"{adopt.PREFIX}m-howto"
-
-    def note(state: ChangeState) -> Any:
-        return registry.note_external(
-            surface=Surface.LESSON, ref=ref, title="a how-to note", state=state, author=adopt.AUTHOR
-        )
-
-    change = note(ChangeState.LIVE)
-    note(ChangeState.REVERTED)  # the note ended in the memory: closed by the assistant
-    note(ChangeState.LIVE)  # and came back there
-    row = next(r for r in book(world.http)["changed"]["entries"] if r["source"]["ref"] == change.id)
-    assert row["state"] == "in_effect"
+    note = _how_to(world.vault, registry)
+    change = registry.store.by_ref(f"lesson:{note.id}")
+    registry.store.move(change.id, ChangeState.REVERTED, actor="memory-learner", note="gone")
+    registry.store.move(change.id, ChangeState.LIVE, actor="memory-learner", note="back")
+    (row,) = _notes(book(world.http))
+    assert row["state"] == "in_effect" and row["actions"]["take_back"] is not None
     assert call(world.http, row["actions"]["take_back"]).status_code == 200
-    assert ended_in_memory == [ref]
-
-    last = [m for m in registry.store.history(change.id) if m["dst"] == "reverted"][-1]
-    (taken,) = (
-        r for r in book(world.http)["changed"]["entries"] if r["source"]["ref"] == change.id
-    )
+    (taken,) = _notes(book(world.http))
     assert (taken["state"], taken["ended_by"]) == ("taken_back", "person")
-    assert taken["ended_ms"] == last["ts_ms"]
+    # Dated when the memory ended it, which the registry's Undo did.
+    (ended,) = (
+        r
+        for r in world.vault.audit_log()
+        if r["action"] == "invalidate" and r["memory_id"] == note.id
+    )
+    assert taken["ended_ms"] == int(datetime.fromisoformat(ended["at"]).timestamp() * 1000)
 
 
 def test_a_build_that_never_went_live_is_not_listed(world) -> None:
@@ -608,3 +700,111 @@ def test_a_build_that_never_went_live_is_not_listed(world) -> None:
     assert f"self_build:{old.id}" not in changed
     assert f"self_build:{dropped.id}" not in changed
     assert f"self_build:{world.build.id}" in changed
+
+
+def test_the_same_words_in_two_notebooks_stay_two_entries(
+    world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real notebook names the same words alike in USER.md and MEMORY.md; removing
+    one leaves the other in effect, and the book says so."""
+    from dodaios.memory.learning.notebook import JarvisNotebook
+
+    notes = JarvisNotebook(tmp_path / "society", budgets={"user": 600, "memory": 600})
+    words = "Works on the Dodaios project."
+    notes.apply(target="memory", operation="add", text=words, evidence="a")
+    notes.apply(target="user", operation="add", text=words, evidence="b")
+    (user_entry,) = notes.entries()["user"]
+    notes.apply(target="user", operation="remove", entry_id=user_entry.id, evidence="c")
+    assert [e.text for e in notes.entries()["memory"]] == [words]
+    monkeypatch.setattr(soul_routes, "_notebook_folder", lambda config: notes.folder)
+
+    found = {
+        r["facts"]["target"]: r
+        for r in book(world.http, loop="memory")["learned"]["entries"]
+        if r["what"] == words
+    }
+    assert sorted(found) == ["memory", "user"]
+    assert found["memory"]["state"] == "in_effect" and found["memory"]["ended_ms"] is None
+    assert found["user"]["state"] == "archived" and found["user"]["ended_ms"] is not None
+
+
+def test_a_memory_purged_while_its_replacement_still_names_it_is_skipped(world) -> None:
+    """A portable import's tombstone purges one version of a memory; the next
+    version's ``supersede`` row still names it. The memory loop stays readable."""
+    vault = world.vault
+    first = vault.remember("Lives in Hamburg.", "profile", origin="inferred").memory
+    second = vault.supersede(first.id, "Lives in Berlin.", origin="inferred").memory
+    vault.apply_tombstone(first.id, first.content_hash, vault.now(), "forgotten on another device")
+    assert vault.get(first.id) is None
+
+    body = book(world.http, loop="memory")
+    assert body["unreadable"] == []
+    learned = {r["what"]: r for r in body["learned"]["entries"]}
+    assert "Lives in Hamburg." not in learned
+    assert learned["Lives in Berlin."]["source"]["ref"] == second.id
+
+
+def test_the_vault_is_read_200_memories_deep_from_the_newest_1000_audit_rows(world) -> None:
+    """docs/learning-book.md, "Limits": the memories the newest 1,000 rows of the
+    vault's audit log name, 200 at most, the newest first."""
+    vault = world.vault
+    assert (
+        learning_book_routes._VAULT_AUDIT_ROWS == 1000 and learning_book_routes._MEMORY_ROWS == 200
+    )
+    old = vault.remember("Learned long ago.", "profile", origin="inferred").memory
+    # Pins and unpins share the log: 999 rows after the one that wrote it keep it in the window.
+    for i in range(999):
+        vault.pin(old.id, pinned=i % 2 == 0)
+    shown = [r["what"] for r in book(world.http, loop="memory", limit=100)["learned"]["entries"]]
+    assert "Learned long ago." in shown
+    vault.pin(old.id, pinned=False)  # one more and its row falls out of the window
+    shown = [r["what"] for r in book(world.http, loop="memory", limit=100)["learned"]["entries"]]
+    assert "Learned long ago." not in shown
+
+    for i in range(205):
+        vault.remember(f"Fact number {i}.", "profile", origin="inferred")
+    memory = next(h for h in book(world.http)["loops"] if h["loop"] == "memory")
+    assert memory["entries"] == 200
+    listed: list[str] = []
+    before = None
+    for _ in range(10):  # a cursor that never moves on fails, never hangs
+        params: dict[str, Any] = {"loop": "memory", "track": "learned", "limit": 100}
+        if before is not None:
+            params["before_ms"] = before
+        page = book(world.http, **params)["learned"]
+        listed += [r["source"]["ref"] for r in page["entries"]]
+        before = page["next_before_ms"]
+        if before is None:
+            break
+    else:
+        pytest.fail("paging never ended")
+    newest = [row["memory_id"] for row in vault.audit_log(limit=200)]
+    assert len(listed) == 200 and set(listed) == set(newest)
+
+
+def test_a_long_quote_is_shortened_as_the_profile_shortens_it(
+    world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limit = soul_routes._EVIDENCE_CHARS
+    said = "I said " + "very " * 100 + "much."
+    world.vault.remember(
+        "Talks at length.", "preference", origin="inferred", source={"evidence": said}
+    )
+    folder = tmp_path / "notebooks"
+    folder.mkdir()
+    line = {
+        "ts": "2026-03-01T08:00:00+00:00",
+        "target": "memory",
+        "operation": "add",
+        "before": "",
+        "after": "Writes long messages.",
+        "evidence": said,
+    }
+    (folder / notebook.LEDGER_NAME).write_text(json.dumps(line) + "\n", encoding="utf-8")
+    monkeypatch.setattr(soul_routes, "_notebook_folder", lambda config: folder)
+
+    found = {r["what"]: r for r in book(world.http, loop="memory")["learned"]["entries"]}
+    shortened = said[: limit - 1].rstrip() + "…"
+    assert found["Talks at length."]["source"]["evidence"] == shortened
+    assert found["Writes long messages."]["source"]["evidence"] == shortened
+    assert len(shortened) <= limit

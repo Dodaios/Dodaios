@@ -39,14 +39,19 @@ Every entry, whatever loop it comes from (`entries.py`):
   minimum says "too few to say".
 - `at_ms`: when it was learned or went into effect. Taking it back does not
   change it: a change taken back keeps the time it went into effect (the
-  registry's first move to trial or live), so its row stays where it was.
+  registry's first move to trial or live).
 - `state`: `on_trial`, `in_effect`, `taken_back`, `archived` or `locked`. It is
   the state the loop holds now, never the last event's name: a memory the vault
   ended or replaced is `archived`, and each version of it is listed once.
 - `ended_ms`: when a `taken_back` or `archived` entry ended (when the loop
-  recorded it), else `null`. The row's time is this one when it is set.
+  recorded it), else `null`. An entry's time is when it last changed, the later
+  of `at_ms` and `ended_ms` (`book.news_ms`): its row shows that time, and the
+  lists are ordered and paged by it, so they read newest first by the times
+  they show. An entry that ends moves up to when it ended.
 - `ended_by`: for a change taken back, `person` (from a page) or `assistant`
   (its own gate or the loop, by itself); `""` when the record does not say.
+  The memory keeps no record of who ended a memory, so a memory says `""`,
+  except a how-to taken back in Self-improvement (below).
 - `actions`: the loop's own routes for "Take back" and "Lock", or `null`.
 - `facts`: the loop's own row, for wording.
 
@@ -58,13 +63,14 @@ points and the shares stay on the Self-improvement page, one click away.
 ## Two tracks, never mixed
 
 - **Learned** (the fast clock): memories and notes from reviewed
-  conversations, Folio's lessons and checks. They apply from the moment they
-  are written. The book offers no button for them; forgetting a memory stays
-  on the assistant's profile.
+  conversations, the how-tos the assistant wrote for itself after a tool failed,
+  Folio's lessons and checks. They apply from the moment they are written. The
+  book offers no button for them, except the one Self-improvement offers for a
+  how-to; forgetting a memory stays on the assistant's profile.
 - **Changed** (the slow clock): builds that went on trial or were kept, and
-  the self-change registry's learned changes (settings, coding rules, notes the
-  assistant wrote for itself). Each went through a record that keeps the earlier
-  state. "Take back" is offered exactly where the loop's own page offers it: a
+  the self-change registry's learned changes (settings, coding rules). Each
+  went through a record that keeps the earlier state. "Take back" is offered
+  exactly where the loop's own page offers it: a
   build on trial or kept, and an archived build that made something ("Built for
   you" removes that too); a change in effect, but not a coding rule's candidate
   on trial. "Lock" is offered where the loop keeps locks (a setting and a coding
@@ -79,14 +85,28 @@ from another store or a calendar. A build the registry mirrors is listed
 once, as the build. Folio's goals are measurements, not something learned or
 changed, and stay on Folio's page.
 
+A how-to is listed once, as the memory's note under Learned. The registry
+keeps an entry for each from the night after it was written (`rsi.adopt`), with
+no words of it, only the memory's id. That entry is not a second row: the
+note's row takes from it what only the registry keeps (`LoopRead.lends`,
+`entries.lend`): Self-improvement's Undo as its "Take back" while it is in
+effect, the requests it was shown in as what was seen, and, once the person or
+the gate took it back there, who did ("Taken back", "By you"). When the note
+ends in the memory instead (the person ends or forgets it on the Memory page,
+the learner replaces it), the registry's sync closes its entry at its next
+round, as the memory learner. That close took nothing back: the note reads
+"Archived", dated when the memory ended it, and names nobody. A forgotten note
+is erased from the memory and is not listed. With Self-improvement unreadable
+the note is still listed, without its Undo; with the memory unreadable it is
+missing with the memory's other entries.
+
 ## The page
 
 One calm column, top to bottom:
 
 - **The title and one line under it**: how many entries are newer than the
   person's last look ("Since yesterday: 3 learned, 1 changed"); an entry that
-  ended since then counts too, and carries the dot, though its row stays where
-  it went into effect. Then, in a few
+  ended since then counts too, and carries the dot. Then, in a few
   words a loop that is paused, stopped or could not be read ("Built for you
   could not be read"). The window keeps the time of the last look in its own
   storage and sends it as `since_ms`; the backend stores nothing about it.
@@ -94,7 +114,8 @@ One calm column, top to bottom:
   at a time and filters both lists. The backend filters (`loop`), so a loop's
   rows are all there under its pill however far back they lie. A pill carries
   no count.
-- **Two lists**, Changed first, then Learned, each newest first. A list shows
+- **Two lists**, Changed first, then Learned, each newest first by the time
+  its rows show (when an entry began, or when it ended). A list shows
   six rows; "View all" opens it in full, and there "Show earlier entries" pages
   back in time. When a loop changes, the open pages are read again from the
   newest down, each starting below the last entry of the page above as it reads
@@ -102,8 +123,9 @@ One calm column, top to bottom:
   while earlier pages are open is never lost and never shown twice. A row is
   a state icon (glyph and tone together), a title on one
   line, one quiet line of facts ending in the time ("Built for you · Skill · On
-  trial · 4 hours ago"), and a dot when it is new since the last look. A row
-  has no button of its own.
+  trial · 4 hours ago"), and a dot when it is new since the last look. On a
+  narrow window the facts give way, with an ellipsis; the time stands whole. A
+  row has no button of its own.
 - **The detail**: a row opens its entry over the list, with a way back. There
   the one entry shape reads in full (where from, with the link into the loop's
   page; expected; seen so far; for a change taken back, who took it back: "By
@@ -133,7 +155,7 @@ navigation row. The page speaks of learning rounds, never of nights.
 | Parameter | Meaning |
 | --- | --- |
 | `since_ms` | the person's last look; `since` then counts what is newer per track |
-| `before_ms` | page back in time: entries older than this |
+| `before_ms` | page back in time: entries whose time (`news_ms`) is older than this |
 | `track` | `learned` or `changed`: page only that track (the other is `null`) |
 | `loop` | `memory`, `folio`, `self_build` or `self_improvement`: only that loop's entries, with their totals and `since`; `loops` and `unreadable` still name all four |
 | `limit` | entries per page, 1 to 100 (`PAGE_SIZE`, 20) |
@@ -170,9 +192,11 @@ case file in "Built for you"; the other entries open their loop's page.
   lessons, and the 200 changes taken back most recently (by the time they were
   taken back, not when they were made).
 - A notebook entry's state is the one its ledger lines leave it in: an add
-  opens it under its words' id (`society.notebook.identity`), a replace or a
-  remove of that id ends it. An entry added before the oldest line read is
-  known from its end alone and dated there.
+  opens it under its notebook and its words' id (`society.notebook.identity`),
+  a replace or a remove of that id in that notebook ends it. The id is the same
+  in every notebook, so the same words in USER.md and MEMORY.md are two
+  entries. An entry added before the oldest line read is known from its end
+  alone and dated there.
 - A vault memory that ended is dated by the vault's record of the end (the
   `invalidate` or `supersede` row), not by the date the fact stopped being true:
   that is when the book changed.
@@ -183,9 +207,15 @@ case file in "Built for you"; the other entries open their loop's page.
 
 `tests/unit/learning_book/test_learning_book.py` (the shape with all four loops
 faked, each unreadable in turn, paging, rows from another version, a notebook
-entry folded from its ledger, endings counted since the last look),
+entry folded from its ledger, the same words in two notebooks, endings counted
+since the last look, the lists ordered and paged by the time each row shows, a
+how-to listed once and who ended it),
 `test_learning_book_route.py` (the route over real stores; "Take back", "Lock"
 and the loops' buttons, the memory's pause included, through the loops' own
-routes; memories the vault ended, replaced or imported; changes taken back by
-the person, by the gate and twice; builds that never went live),
+routes; memories the vault ended, replaced, imported or purged by a tombstone;
+the vault's read window and its 200 memories; quotes shortened as the profile
+shortens them; a how-to taken back from the book, ended or forgotten on the
+Memory page, and taken back twice; the real notebook with the same words in two
+notebooks; changes taken back by the person and by the gate; builds that never
+went live),
 `views/LearningBookView.test.tsx` and `i18n/learning-book-i18n-parity.test.ts`.

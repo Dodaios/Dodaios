@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from dodaios.learning_book import LOOPS, PAGE_SIZE, STATES, TRACKS, LoopRead, build, loops
-from dodaios.learning_book.book import MAX_PAGE_SIZE
+from dodaios.learning_book.book import MAX_PAGE_SIZE, news_ms
 from dodaios.society.notebook import identity as notebook_identity
 
 DAY = 86_400_000
@@ -50,6 +50,19 @@ def memory_answer() -> dict[str, Any]:
                 "ended_at": None,
                 "evidence": "stop summarising everything",
                 "via": "review",
+            },
+            # A how-to the assistant wrote for itself; the self-change registry
+            # keeps an entry for it from the next night on (c-note).
+            {
+                "id": "m1",
+                "text": "Quote paths with spaces for the shell tool.",
+                "target": "memory",
+                "recorded_at": "2027-01-11T08:00:00+00:00",
+                "current": True,
+                "ended_at": None,
+                "evidence": "",
+                "via": "",
+                "note": "how_to",
             },
         ],
         # The learning ledger, newest first: an entry added and later removed.
@@ -314,8 +327,9 @@ def test_the_book_has_one_shape_for_all_four_loops() -> None:
         }
     for track in TRACKS:
         assert set(book[track]) == {"entries", "total", "next_before_ms"}
-        times = [row["at_ms"] for row in book[track]["entries"]]
-        assert times == sorted(times, reverse=True)  # newest first
+        # Newest first by the time each row shows: when it began, or when it ended.
+        times = [news_ms(row) for row in book[track]["entries"]]
+        assert times == sorted(times, reverse=True)
         for row in book[track]["entries"]:
             assert set(row) == ENTRY_KEYS
             assert row["track"] == track and row["state"] in STATES
@@ -327,7 +341,8 @@ def test_the_book_has_one_shape_for_all_four_loops() -> None:
     learned = {row["loop"] for row in book["learned"]["entries"]}
     changed = {row["loop"] for row in book["changed"]["entries"]}
     assert learned == {"memory", "folio"} and changed == {"self_build", "self_improvement"}
-    assert book["learned"]["total"] == 5 and book["changed"]["total"] == 5
+    # The how-to is listed once, as the memory's note; the registry's entry for it is not a row.
+    assert book["learned"]["total"] == 6 and book["changed"]["total"] == 4
 
 
 def test_each_loop_says_its_state_and_names_its_own_one_button() -> None:
@@ -355,7 +370,7 @@ def test_each_loop_says_its_state_and_names_its_own_one_button() -> None:
         "path": "/api/folio/pause",
         "body": {"paused": False},
     }
-    assert [heads[name]["entries"] for name in LOOPS] == [2, 3, 2, 3]
+    assert [heads[name]["entries"] for name in LOOPS] == [3, 3, 2, 2]
 
 
 def test_a_stopped_loop_reads_as_stopped_in_its_own_words() -> None:
@@ -380,7 +395,7 @@ def test_a_stopped_loop_reads_as_stopped_in_its_own_words() -> None:
 def test_an_entry_from_each_loop_says_what_why_expected_and_seen() -> None:
     rows = by_id(build(readers(), now_ms=NOW))
 
-    learned = next(r for r in rows.values() if r["loop"] == "memory" and r["state"] == "in_effect")
+    learned = rows["memory:mem-short"]
     assert learned["what"] == "Prefers answers without a summary at the end."
     assert learned["kind"] == "memory" and learned["source"]["section"] == "agent-instructions"
     assert learned["source"]["evidence"] == "stop summarising everything"
@@ -440,9 +455,18 @@ def test_an_entry_from_each_loop_says_what_why_expected_and_seen() -> None:
     }
     assert change["facts"]["change"]["target"] == "recall.min_score"
 
-    note = rows["self_improvement:c-note"]
-    assert note["kind"] == "note" and note["actions"]["lock"] is None
-    assert note["expected"] is None  # nothing was measured before it went in
+    # The how-to note: the memory's, with the Undo and the track only the registry keeps.
+    note = rows["memory:m1"]
+    assert (note["kind"], note["track"], note["state"]) == ("note", "learned", "in_effect")
+    assert note["at_ms"] == NOW - 4 * DAY  # written then; the registry adopted it a night later
+    assert note["actions"] == {
+        "take_back": {
+            "method": "POST",
+            "path": "/api/self-improvement/changes/c-note/undo",
+            "body": None,
+        },
+        "lock": None,
+    }
     assert note["observed"] == {
         "measured": True,
         "kind": "track",
@@ -450,6 +474,8 @@ def test_an_entry_from_each_loop_says_what_why_expected_and_seen() -> None:
         "shown_through": 5,
         "min_requests": 5,
     }
+    assert note["facts"]["note"] == "how_to"
+    assert "self_improvement:c-note" not in rows
     back = rows["self_improvement:c-back"]
     assert back["state"] == "taken_back" and back["actions"] == {"take_back": None, "lock": None}
     assert back["facts"]["change"]["target"] == "recall.turn_limit"
@@ -498,11 +524,11 @@ def test_the_page_works_with_every_loop_switched_off() -> None:
 
 def test_the_head_counts_what_is_newer_than_the_last_look() -> None:
     book = build(readers(), since_ms=NOW - 3 * DAY - 1, now_ms=NOW)
-    # Since then: one Folio lesson; one setting and one note went into effect.
-    assert book["since"] == {"since_ms": NOW - 3 * DAY - 1, "learned": 1, "changed": 2}
+    # Since then: one Folio lesson; one setting went into effect.
+    assert book["since"] == {"since_ms": NOW - 3 * DAY - 1, "learned": 1, "changed": 1}
     # The count is over everything, not over the page that is shown.
     short = build(readers(), since_ms=0, limit=1, now_ms=NOW)
-    assert (short["since"]["learned"], short["since"]["changed"]) == (5, 5)
+    assert (short["since"]["learned"], short["since"]["changed"]) == (6, 4)
 
 
 def test_a_track_pages_back_in_time_without_losing_or_repeating_an_entry() -> None:
@@ -581,12 +607,14 @@ def test_a_loop_filter_keeps_that_loops_entries_and_still_names_all_four_loops()
     # A loop's entries page back on their own: one per page, none lost, none twice.
     seen: list[str] = []
     before = None
-    while True:
+    for _ in range(10):  # a cursor that never moves on fails, never hangs
         page = build(readers(), loop="folio", track="learned", before_ms=before, limit=1)
         seen += [row["id"] for row in page["learned"]["entries"]]
         before = page["learned"]["next_before_ms"]
         if before is None:
             break
+    else:
+        pytest.fail("paging never ended")
     assert seen == ["folio:lesson:7", "folio:check:k1", "folio:check:k2"]
     with pytest.raises(ValueError):
         build(readers(), loop="goals")
@@ -814,14 +842,15 @@ def test_the_head_counts_what_ended_since_the_last_look() -> None:
     """A change taken back, a build archived or a memory ended after the last look is news."""
     # c-back went into effect at NOW - 6 days + 3 and was taken back at NOW - 5 days.
     book = build(readers(), since_ms=NOW - 5 * DAY - 1, now_ms=NOW)
-    assert book["since"]["changed"] == 4  # the build on trial, two changes in effect, c-back
-    assert build(readers(), since_ms=NOW - 5 * DAY, now_ms=NOW)["since"]["changed"] == 3
+    assert book["since"]["changed"] == 3  # the build on trial, the setting in effect, c-back
+    assert build(readers(), since_ms=NOW - 5 * DAY, now_ms=NOW)["since"]["changed"] == 2
     # The notebook entry about orion was removed at NOW - 6 days.
-    assert build(readers(), since_ms=NOW - 6 * DAY - 1, now_ms=NOW)["since"]["learned"] == 3
-    assert build(readers(), since_ms=NOW - 6 * DAY, now_ms=NOW)["since"]["learned"] == 2
-    # Ending never moves an entry in time: it stays where it went into effect.
+    assert build(readers(), since_ms=NOW - 6 * DAY - 1, now_ms=NOW)["since"]["learned"] == 4
+    assert build(readers(), since_ms=NOW - 6 * DAY, now_ms=NOW)["since"]["learned"] == 3
+    # An entry that ended keeps when it went into effect; its row shows when it ended.
     rows = by_id(build(readers(), now_ms=NOW))
     assert rows["self_improvement:c-back"]["at_ms"] == NOW - 6 * DAY + 3
+    assert news_ms(rows["self_improvement:c-back"]) == NOW - 5 * DAY
 
 
 def test_a_change_taken_back_keeps_why_what_was_expected_and_what_was_seen() -> None:
@@ -872,3 +901,233 @@ def test_a_build_that_never_went_live_is_not_listed_and_an_ended_one_says_when()
         {"builds": [{"id": "k", "state": "kept", "trial_started_ms": NOW - DAY, "updated_ms": NOW}]}
     ).entries[0]
     assert (kept["state"], kept["ended_ms"]) == ("in_effect", None)
+
+
+def test_the_same_words_in_two_notebooks_are_two_entries() -> None:
+    """The notebook gives the same words the same id in USER.md, MEMORY.md and SOUL.md:
+    an entry is known by its notebook and its id, so one never ends the other."""
+    words = "Works on the Dodaios project."
+
+    def line(ts: str, target: str, operation: str) -> dict[str, Any]:
+        return {
+            **ledger_line(ts, operation, **({"after": words} if operation == "add" else {})),
+            "target": target,
+            **(
+                {}
+                if operation == "add"
+                else {"before": words, "entry_id": notebook_identity(words)}
+            ),
+        }
+
+    lines = [  # newest first, as the ledger is read
+        line("06T08:00:00", "user", "remove"),
+        line("05T08:00:00", "soul", "add"),
+        line("04T08:00:00", "user", "add"),
+        line("03T08:00:00", "memory", "add"),
+    ]
+    rows = loops.memory({"running": True, "ledger": lines}).entries
+    found = {row["facts"]["target"]: row for row in rows}
+    assert sorted(found) == ["memory", "soul", "user"] and len(rows) == 3
+    assert (found["memory"]["state"], found["memory"]["ended_ms"]) == ("in_effect", None)
+    assert found["soul"]["state"] == "in_effect" and found["soul"]["kind"] == "note"
+    assert (found["user"]["state"], found["user"]["ended_ms"]) == (
+        "archived",
+        loops._stamp_ms("2027-01-06T08:00:00+00:00"),
+    )
+    assert len({row["id"] for row in rows}) == 3
+
+
+def test_the_book_knows_a_note_by_the_same_marks_the_loops_use() -> None:
+    """Named in ``loops.py`` so the book adds nothing to the app's start; pinned here."""
+    from dodaios.memory.vault import lessons
+    from dodaios.rsi import adopt
+
+    assert loops._HOW_TO == lessons.HOW_TO
+    assert loops._NOTE_PREFIX == adopt.PREFIX
+    assert loops._NOTE_SYNC == adopt.AUTHOR
+
+
+def test_a_note_the_registry_keeps_is_listed_once_as_the_memorys() -> None:
+    """Two tracks, never mixed: a how-to is the memory's note, written and ended there.
+
+    The registry's entry for it (``rsi.adopt``) is not a second row: the note's
+    row gets what only the registry keeps, its Undo and the requests it was shown in.
+    """
+    whole = by_id(build(readers(), since_ms=0, now_ms=NOW))
+    notes = [row for row in whole.values() if "Quote paths" in (row["what"] or "")]
+    assert [row["id"] for row in notes] == ["memory:m1"]
+    assert all(row["loop"] != "self_improvement" or row["kind"] != "note" for row in whole.values())
+
+    # Under the memory's pill it is the same row, Undo included; under Self-improvement's it is not.
+    mine = by_id(build(readers(), loop="memory", now_ms=NOW))["memory:m1"]
+    assert mine == whole["memory:m1"]
+    assert "memory:m1" not in by_id(build(readers(), loop="self_improvement", now_ms=NOW))
+
+    # Self-improvement unreadable: the note is still the memory's, without what the registry keeps.
+    alone = by_id(build(readers(broken=loops.SELF_IMPROVEMENT), now_ms=NOW))["memory:m1"]
+    assert alone["actions"]["take_back"] is None and alone["observed"] == {"measured": False}
+    # The memory unreadable: its notes are missing with it, never moved to the other track.
+    without = by_id(build(readers(broken=loops.MEMORY), now_ms=NOW))
+    assert not [row for row in without.values() if row["kind"] == "note"]
+
+    # A note the memory does not list (forgotten there) is not listed from the registry either.
+    answer = self_improvement_answer()
+    answer["overview"]["stack"][1]["target"] = "lesson:m-forgotten"
+    read = loops.self_improvement(answer)
+    assert "memory:m-forgotten" in read.lends and len(read.entries) == 2
+
+
+def _ended_note(actor: str | None, *, current: bool = False) -> dict[str, Any]:
+    """The how-to m1, ended in the memory at NOW - 2 days; its registry entry taken back
+    by ``actor`` at NOW - 1 day (the registry's sync runs a night after the note ended)."""
+    memory = memory_answer()
+    note = memory["memories"][1]
+    note.update(current=current, ended_at="2027-01-13T08:00:00+00:00")
+    improvement = self_improvement_answer()
+    row = improvement["overview"]["stack"].pop(1)
+    row.update(state="reverted", taken_back_ms=NOW - DAY)
+    if actor is not None:
+        row["taken_back_by"] = actor
+    improvement["taken_back"].append(row)
+    found = build(
+        {
+            **dict.fromkeys(LOOPS),
+            loops.MEMORY: lambda: loops.memory(memory),
+            loops.SELF_IMPROVEMENT: lambda: loops.self_improvement(improvement),
+        },
+        now_ms=NOW,
+    )
+    return by_id(found)["memory:m1"]
+
+
+def test_a_note_ended_says_who_took_it_back_and_never_names_the_registrys_sync() -> None:
+    ended_ms = loops._stamp_ms("2027-01-13T08:00:00+00:00")
+    # Taken back in Self-improvement (or from the book): by the person, or by the gate itself.
+    by_person = _ended_note("owner")
+    assert (by_person["state"], by_person["ended_by"]) == ("taken_back", "person")
+    assert (_ended_note("gate")["state"], _ended_note("gate")["ended_by"]) == (
+        "taken_back",
+        "assistant",
+    )
+    # Its time is the memory's record of the end.
+    assert by_person["ended_ms"] == ended_ms
+    # Ended in the memory (the person ended or forgot it on the Memory page, or the
+    # learner replaced it): the registry's sync only noticed a night later. Nobody is
+    # named, and it is dated when the memory ended it, not when the sync ran.
+    for actor in ("memory-learner", "", None):
+        synced = _ended_note(actor)
+        assert (synced["state"], synced["ended_by"], synced["ended_ms"]) == (
+            "archived",
+            "",
+            ended_ms,
+        )
+        assert synced["actions"]["take_back"] is None
+    # The memory holds it current: in effect, whatever the registry's entry says.
+    held = _ended_note("owner", current=True)
+    assert (held["state"], held["ended_ms"], held["ended_by"]) == ("in_effect", None, "")
+
+
+def test_a_note_ended_in_the_memory_before_the_registrys_sync_offers_no_take_back() -> None:
+    """Until the registry's sync runs, its entry for a note the memory ended is still
+    in effect, with its Undo. The note has ended: there is nothing left to take back."""
+    memory = memory_answer()
+    memory["memories"][1].update(current=False, ended_at="2027-01-13T08:00:00+00:00")
+    found = build(
+        {
+            **dict.fromkeys(LOOPS),
+            loops.MEMORY: lambda: loops.memory(memory),
+            loops.SELF_IMPROVEMENT: lambda: loops.self_improvement(self_improvement_answer()),
+        },
+        now_ms=NOW,
+    )
+    note = by_id(found)["memory:m1"]
+    assert (note["state"], note["ended_by"]) == ("archived", "")
+    assert note["actions"]["take_back"] is None
+
+
+def test_the_lists_read_newest_first_by_the_time_each_row_shows() -> None:
+    """A row shows when it began, or when it ended if that came later, and the
+    lists are ordered and paged by that time, so they read newest first."""
+    answer = {
+        "status": {},
+        "builds": [
+            {
+                "id": "b-new",
+                "kind": "skill",
+                "state": "trial",
+                "title": "new",
+                "trial_started_ms": NOW - 3 * DAY,
+                "undoable": True,
+            },
+            # On trial long ago, archived yesterday: its row says yesterday.
+            {
+                "id": "b-old",
+                "kind": "skill",
+                "state": "archived",
+                "title": "old",
+                "trial_started_ms": NOW - 10 * DAY,
+                "updated_ms": NOW - DAY,
+            },
+            {
+                "id": "b-mid",
+                "kind": "skill",
+                "state": "kept",
+                "title": "mid",
+                "trial_started_ms": NOW - 5 * DAY,
+                "updated_ms": NOW - 2 * DAY,
+            },
+        ],
+    }
+    only = {**dict.fromkeys(LOOPS), loops.SELF_BUILD: lambda: loops.self_build(answer)}
+    page = build(only, now_ms=NOW)["changed"]
+    assert [row["id"] for row in page["entries"]] == [
+        "self_build:b-old",
+        "self_build:b-new",
+        "self_build:b-mid",
+    ]
+    assert page["entries"][0]["at_ms"] == NOW - 10 * DAY  # when it began stays with it
+    # Paged by the same time: one per page, none lost, none twice.
+    seen: list[str] = []
+    cursors: list[int] = []
+    before = None
+    for _ in range(10):  # a cursor that never moves on fails, never hangs
+        page = build(only, track="changed", before_ms=before, limit=1, now_ms=NOW)["changed"]
+        seen += [row["id"] for row in page["entries"]]
+        before = page["next_before_ms"]
+        if before is None:
+            break
+        cursors.append(before)
+    else:
+        pytest.fail("paging never ended")
+    assert seen == ["self_build:b-old", "self_build:b-new", "self_build:b-mid"]
+    assert cursors == [NOW - DAY, NOW - 3 * DAY]
+
+    # Two entries that ended at one instant are never split between two pages,
+    # whenever each of them began.
+    twin = {**answer["builds"][1], "id": "b-twin", "trial_started_ms": NOW - 8 * DAY}
+    answer["builds"].append(twin)
+    first = build(only, track="changed", limit=1, now_ms=NOW)["changed"]
+    assert [row["id"] for row in first["entries"]] == ["self_build:b-old", "self_build:b-twin"]
+    assert first["next_before_ms"] == NOW - DAY
+
+
+def test_an_entry_in_effect_has_not_ended_whatever_its_loop_passes() -> None:
+    from dodaios.learning_book.entries import entry
+
+    def made(state: str) -> dict[str, Any]:
+        return entry(
+            loop="memory",
+            section="agent-instructions",
+            ref="r",
+            track="learned",
+            kind="memory",
+            what="x",
+            at_ms=NOW - DAY,
+            state=state,
+            ended_ms=NOW,
+            ended_by="person",
+        )
+
+    for state in ("in_effect", "on_trial", "locked"):
+        assert (made(state)["ended_ms"], made(state)["ended_by"]) == (None, "")
+    assert (made("archived")["ended_ms"], made("archived")["ended_by"]) == (NOW, "person")
