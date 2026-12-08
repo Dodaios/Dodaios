@@ -79,6 +79,11 @@ ORIGINS: dict[str, str] = {
     # change to either half can break the callers of the other, so each is judged as both.
     "dodaios/desktop_shell/bar_placement.py": "dodaios/ui/dodaiosbar/interaction.py",
     "dodaios/ui/dodaiosbar/interaction.py": "dodaios/desktop_shell/bar_placement.py",
+    # The plugin status reading was split out of the marketplace routes so the privacy
+    # overview can use it below ui; the routes keep their old names for it. A change to
+    # either half can break the callers of the other, so each is judged as both.
+    "dodaios/marketplace/plugin_status.py": "dodaios/ui/web/marketplace_routes.py",
+    "dodaios/ui/web/marketplace_routes.py": "dodaios/marketplace/plugin_status.py",
     # The WebSocket wire models moved next to the web channel; the old module re-exports
     # them. A change to either half can break the callers of the other, so each is judged
     # as both.
