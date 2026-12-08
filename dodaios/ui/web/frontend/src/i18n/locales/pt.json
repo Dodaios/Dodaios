@@ -11121,7 +11121,16 @@
     "move_waiting": "Muda para {target} quando esta resposta terminar",
     "move_waiting_hint": "após esta resposta",
     "cloud_continue_here": "Continuar aqui",
-    "cloud_continue_here_title": "Traz esta sessão da nuvem para este computador: sua próxima mensagem faz checkout do branch dela aqui e continua a conversa. Faça commit ou stash das alterações locais antes."
+    "cloud_continue_here_title": "Traz esta sessão da nuvem para este computador: sua próxima mensagem faz checkout do branch dela aqui e continua a conversa. Faça commit ou stash das alterações locais antes.",
+    "selection": {
+      "actions_aria": "Ações de seleção",
+      "ask_side_chat": "Perguntar no chat lateral",
+      "quote": "Citar",
+      "remove_quote": "Remover citação",
+      "show_quote": "Mostrar citação completa",
+      "hide_quote": "Recolher citação",
+      "quoted_label": "Texto citado"
+    }
   },
   "plan_review": {
     "open": "Abrir o plano",

@@ -1,6 +1,8 @@
 import { Group, MathUtils, PerspectiveCamera, Vector3 } from "three";
 
-import type { WorkshopId } from "../data/workshopRouter";
+import { WORKSHOP_IDS, type WorkshopId } from "../data/workshopRouter";
+import { arrivalSpot } from "./catwalks";
+import type { CollisionGrid } from "./collision";
 import type { MoveInput, Player, ViewMode } from "./player";
 import { AUDIT_CAMERA_PRESETS, type AuditCameraPresetId } from "./topology";
 import type { Tram } from "./tram";
@@ -113,6 +115,9 @@ export class CameraRig {
   private disposed = false;
   private walkReady = false;
   private auditOverride: AuditOverride | null = null;
+  private collision: CollisionGrid | null = null;
+  /** Where the person stands, by workshop, for the HUD. */
+  private here: WorkshopId = "w10";
 
   private readonly orbit = {
     target: new Vector3(0, 3, 0), goalTarget: new Vector3(0, 3, 0),
@@ -147,11 +152,14 @@ export class CameraRig {
     this.tramAdapter = wrapTramAnchor(options.tram);
     this.orderFlow = options.orderFlow;
     this.onModeChange = options.onModeChange;
-    this.mode = options.initialMode ?? "overview";
+    this.mode = options.initialMode ?? "walk";
 
-    this.host.addEventListener("keydown", this.onKeyDown);
-    this.host.addEventListener("keyup", this.onKeyUp);
-    this.host.addEventListener("blur", this.onBlur);
+    // Keys are read on the window: after a click on the HUD the focus sits on a button or the
+    // page, and walking must still work. Text fields and other overlays keep their keys.
+    window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("keyup", this.onKeyUp);
+    window.addEventListener("blur", this.onBlur);
+    document.addEventListener("pointerlockchange", this.onLockChange);
     this.canvas.addEventListener("pointerdown", this.onPointerDown);
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
@@ -166,16 +174,58 @@ export class CameraRig {
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
-    if (!enabled) { this.heldKeys.clear(); this.ptr.button = null; }
+    if (!enabled) { this.heldKeys.clear(); this.ptr.button = null; this.releasePointer(); }
+  }
+
+  /** The pointer is captured for looking around. */
+  isLooking(): boolean { return document.pointerLockElement === this.canvas; }
+
+  releasePointer(): void {
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+  }
+
+  /** What the person bumps into, once the world is built; re-checks where they stand. */
+  setCollision(grid: CollisionGrid): void {
+    this.collision = grid;
+    this.player.collision = grid;
+    if (this.walkReady) this.settle(this.player.position.x, this.player.position.y, this.player.position.z, this.player.yaw);
+  }
+
+  /** The workshop the person is at (or nearest to). */
+  whereabouts(): WorkshopId { return this.here; }
+
+  /** Put the person on a workshop's deck, looking into it. */
+  travelTo(id: WorkshopId): void {
+    const spot = arrivalSpot(id);
+    this.auditOverride = null;
+    if (this.mode !== "walk") { this.mode = "walk"; this.onModeChange?.("walk"); }
+    this.settle(spot.x, spot.y, spot.z, spot.yaw);
+    this.walkReady = true;
+    this.player.aboard = false;
+    this.player.figure.visible = this.player.view === "third";
+    this.here = id;
+  }
+
+  /** Stand at the free place nearest to (x, y, z) that has floor under it. */
+  private settle(x: number, y: number, z: number, yaw: number): void {
+    const ground = this.walk.groundBelow(x, y + 1, z, 4);
+    const feet = ground ? ground.y : y;
+    const free = this.collision?.nearestFit(x, feet, z, (px, pz) => this.walk.footing(px, feet, pz) !== null) ?? { x, z };
+    const footing = this.walk.footing(free.x, feet, free.z);
+    this.player.place(free.x, footing ? footing.y : feet, free.z, yaw);
+    this.player.footing = footing?.patch ?? ground?.patch ?? null;
   }
 
   setMode(next: CameraMode): void {
     if (this.disposed) return;
     const changed = next !== this.mode;
+    const fromTram = this.mode === "tram";
     this.mode = next;
     this.auditOverride = null;
     this.ptr.button = null;
     if (next === "walk") {
+      // Off the tram: on the deck of the workshop it stands at (or heads for).
+      if (fromTram && this.tramStop !== null) this.travelTo(WORKSHOP_IDS[this.tramStop()] ?? "w10");
       this.ensureWalkSpawn();
       this.player.aboard = false;
       this.player.figure.visible = this.player.view === "third";
@@ -281,9 +331,11 @@ export class CameraRig {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.host.removeEventListener("keydown", this.onKeyDown);
-    this.host.removeEventListener("keyup", this.onKeyUp);
-    this.host.removeEventListener("blur", this.onBlur);
+    window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("keyup", this.onKeyUp);
+    window.removeEventListener("blur", this.onBlur);
+    document.removeEventListener("pointerlockchange", this.onLockChange);
+    this.releasePointer();
     this.canvas.removeEventListener("pointerdown", this.onPointerDown);
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
@@ -340,18 +392,35 @@ export class CameraRig {
     this.camera.lookAt(o.target);
   }
 
+  /** Where the tram is (or goes next), for getting off; set by the engine. */
+  tramStop: (() => number) | null = null;
+
   private ensureWalkSpawn(): void {
     if (this.walkReady) return;
-    const grounded = this.walk.groundBelow(0, 3.0, 15.2, 6.0);
-    this.player.place(0, grounded ? grounded.y : 0, 15.2, 0);
-    this.player.footing = grounded?.patch ?? null;
+    // Everybody starts in the middle of the works: the south overlook of the final assembly.
+    const spot = arrivalSpot("w10");
+    this.settle(spot.x, spot.y, spot.z, spot.yaw);
+    this.here = "w10";
     this.walkReady = true;
+  }
+
+  private nearestWorkshop(): WorkshopId {
+    const p = this.player.position;
+    let best: WorkshopId = "w10";
+    let bestD = Infinity;
+    for (const id of WORKSHOP_IDS) {
+      const spot = arrivalSpot(id);
+      const d = (spot.x - p.x) ** 2 + (spot.z - p.z) ** 2 + 4 * (spot.y - p.y) ** 2;
+      if (d < bestD) { bestD = d; best = id; }
+    }
+    return best;
   }
 
   private updateWalk(dt: number, still: boolean, externalInput?: MoveInput): void {
     this.ensureWalkSpawn();
     this.player.update(dt, externalInput ?? this.readMoveInput(dt), this.walk, this.tramAdapter, still);
     this.player.applyCamera(this.camera, still, (x, y, z) => this.walk.footing(x, y, z, 2.5)?.y ?? null);
+    this.here = this.nearestWorkshop();
   }
 
   private initTramView(): void {
@@ -443,12 +512,23 @@ export class CameraRig {
 
   private isHeld(...codes: string[]): boolean { return codes.some((code) => this.heldKeys.has(code)); }
 
+  /** A key meant for the world: on the world, the page, or the Factory's own HUD, never in a field. */
+  private ownsKey(e: KeyboardEvent): boolean {
+    if (!this.enabled || isTextEntry(e.target) || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (!this.host.isConnected || this.host.getClientRects().length === 0) return false;
+    const el = e.target as HTMLElement | null;
+    if (!el || el === document.body || el === document.documentElement) return true;
+    if (typeof el.closest !== "function") return false;
+    return this.host.contains(el) || el.closest(".factory-hud") !== null;
+  }
+
   private readonly onKeyDown = (e: KeyboardEvent): void => {
-    if (!this.enabled || isTextEntry(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!this.ownsKey(e)) return;
     if (e.code === "KeyV" && !e.repeat && this.mode === "walk") { e.preventDefault(); this.toggleWalkView(); return; }
     if (MOVE_KEYS.has(e.code)) { this.heldKeys.add(e.code); e.preventDefault(); }
   };
   private readonly onKeyUp = (e: KeyboardEvent): void => { this.heldKeys.delete(e.code); };
+  private readonly onLockChange = (): void => { this.onModeChange?.(this.mode); };
   private readonly onBlur = (): void => { this.heldKeys.clear(); this.ptr.button = null; };
   private readonly onPointerUp = (): void => { this.ptr.button = null; };
   private readonly onContextMenu = (e: Event): void => { e.preventDefault(); };
@@ -457,10 +537,21 @@ export class CameraRig {
     if (!this.enabled || this.auditOverride) return;
     this.host.focus({ preventScroll: true });
     this.ptr.button = e.button; this.ptr.shift = e.shiftKey; this.ptr.lastX = e.clientX; this.ptr.lastY = e.clientY;
+    // A click in the world captures the mouse for looking around, like a game; Esc gives it back.
+    if (e.button === 0 && (this.mode === "walk" || this.mode === "tram") && !this.isLooking()) {
+      try {
+        const asked = this.canvas.requestPointerLock() as unknown;
+        if (asked instanceof Promise) asked.catch(() => undefined); // Refused: dragging still looks around.
+      } catch {
+        // This shell gives no pointer capture: dragging still looks around.
+      }
+    }
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
-    if (!this.enabled || this.ptr.button === null || this.auditOverride) return;
+    if (!this.enabled || this.auditOverride) return;
+    if (this.isLooking()) { this.ptr.dragX += e.movementX; this.ptr.dragY += e.movementY; return; }
+    if (this.ptr.button === null) return;
     const dx = e.clientX - this.ptr.lastX;
     const dy = e.clientY - this.ptr.lastY;
     this.ptr.lastX = e.clientX; this.ptr.lastY = e.clientY;
@@ -472,8 +563,9 @@ export class CameraRig {
   };
 
   private readonly onWheel = (e: WheelEvent): void => {
-    if (!this.enabled || this.auditOverride || (this.mode !== "overview" && this.mode !== "follow")) return;
+    if (!this.enabled || this.auditOverride || this.mode === "tram") return;
     e.preventDefault();
+    if (this.mode === "walk") { this.player.zoom(MathUtils.clamp(e.deltaY, -240, 240)); return; }
     this.ptr.wheel += MathUtils.clamp(e.deltaY, -240, 240);
   };
 }

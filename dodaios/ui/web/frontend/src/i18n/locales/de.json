@@ -11121,7 +11121,16 @@
     "move_waiting": "Zieht nach {target} um, sobald diese Antwort fertig ist",
     "move_waiting_hint": "nach dieser Antwort",
     "cloud_continue_here": "Hier weitermachen",
-    "cloud_continue_here_title": "Holt diese Cloud-Sitzung auf diesen Computer: Deine nächste Nachricht checkt ihren Branch hier aus und setzt ihr Gespräch fort. Lokale Änderungen vorher committen oder stashen."
+    "cloud_continue_here_title": "Holt diese Cloud-Sitzung auf diesen Computer: Deine nächste Nachricht checkt ihren Branch hier aus und setzt ihr Gespräch fort. Lokale Änderungen vorher committen oder stashen.",
+    "selection": {
+      "actions_aria": "Auswahlaktionen",
+      "ask_side_chat": "Im Side-Chat fragen",
+      "quote": "Zitieren",
+      "remove_quote": "Zitat entfernen",
+      "show_quote": "Vollständiges Zitat anzeigen",
+      "hide_quote": "Zitat einklappen",
+      "quoted_label": "Zitierter Text"
+    }
   },
   "plan_review": {
     "open": "Plan öffnen",

@@ -11121,7 +11121,16 @@
     "move_waiting": "本次回答完成后移到 {target}",
     "move_waiting_hint": "本次回答之后",
     "cloud_continue_here": "在此继续",
-    "cloud_continue_here_title": "把这个云端会话带到这台电脑：你的下一条消息会在这里检出它的分支并继续它的对话。请先提交或暂存本地更改。"
+    "cloud_continue_here_title": "把这个云端会话带到这台电脑：你的下一条消息会在这里检出它的分支并继续它的对话。请先提交或暂存本地更改。",
+    "selection": {
+      "actions_aria": "选中内容操作",
+      "ask_side_chat": "在侧边聊天中提问",
+      "quote": "引用",
+      "remove_quote": "移除引用",
+      "show_quote": "展开完整引用",
+      "hide_quote": "收起引用",
+      "quoted_label": "引用文本"
+    }
   },
   "plan_review": {
     "open": "打开计划",

@@ -348,7 +348,7 @@ describe("topology: spatial layout, viaduct curves, tram loop, and audit cameras
     expect(WORKSHOP_SITES.w01.radius).toBe(44);
     expect(WORKSHOP_SITES.w01.y).toBe(6.0);
     expect(WORKSHOP_SITES.w07.y).toBe(10.0);
-    expect(WORKSHOP_SITES.w09.trunkIndex).toBe(0);
+    expect(WORKSHOP_SITES.w09.trunkIndex).toBe(3);
     expect(WORKSHOP_SITES.w10).toMatchObject({ x: 0, y: 0, z: 0, radius: 0 });
   });
 
@@ -404,17 +404,18 @@ describe("topology: spatial layout, viaduct curves, tram loop, and audit cameras
       expect(expectedEnd.x).toBeCloseTo(Math.cos(trunkAngleRad) * HUB_DOCK_RADIUS, 4);
       expect(expectedEnd.z).toBeCloseTo(Math.sin(trunkAngleRad) * HUB_DOCK_RADIUS, 4);
 
-      // Verify smooth radial inward convergence and smooth descent (no erratic jumps)
+      // Verify smooth radial inward convergence and a gentle grade (no erratic jumps). A rail
+      // may climb a little where it comes back up out of an underpass below a walk bridge.
+      let prev: Vector3 | null = null;
       let prevR = Infinity;
-      let prevY = Infinity;
       for (let step = 0; step <= 24; step += 1) {
         const pt = curve.getPoint(step / 24);
         const r = Math.hypot(pt.x, pt.z);
         expect(r).toBeLessThanOrEqual(prevR + 0.25);
-        expect(pt.y).toBeLessThanOrEqual(prevY + 0.15);
+        if (prev) expect(Math.abs(pt.y - prev.y)).toBeLessThanOrEqual(0.6 * Math.hypot(pt.x - prev.x, pt.z - prev.z) + 0.05);
         expect(r).toBeGreaterThanOrEqual(HUB_DOCK_RADIUS - 0.15);
         prevR = r;
-        prevY = pt.y;
+        prev = pt;
       }
     }
   });

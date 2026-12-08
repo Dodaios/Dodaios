@@ -13,6 +13,7 @@ import pytest
 
 from dodaios.learning_book import LOOPS, PAGE_SIZE, STATES, TRACKS, LoopRead, build, loops
 from dodaios.learning_book.book import MAX_PAGE_SIZE
+from dodaios.society.notebook import identity as notebook_identity
 
 DAY = 86_400_000
 NOW = 1_800_000_000_000
@@ -28,6 +29,8 @@ ENTRY_KEYS = {
     "observed",
     "at_ms",
     "state",
+    "ended_ms",
+    "ended_by",
     "actions",
     "facts",
 }
@@ -36,23 +39,47 @@ ENTRY_KEYS = {
 def memory_answer() -> dict[str, Any]:
     return {
         "running": True,
-        "activity": [
+        "paused": False,
+        "memories": [
             {
-                "ts": "2027-01-10T08:00:00+00:00",
-                "source": "review: the person corrected it",
-                "target": "user",
-                "operation": "add",
+                "id": "mem-short",
                 "text": "Prefers answers without a summary at the end.",
+                "target": "user",
+                "recorded_at": "2027-01-10T08:00:00+00:00",
+                "current": True,
+                "ended_at": None,
                 "evidence": "stop summarising everything",
+                "via": "review",
             },
+        ],
+        # The learning ledger, newest first: an entry added and later removed.
+        "ledger": [
             {
                 "ts": "2027-01-09T08:00:00+00:00",
                 "target": "memory",
                 "operation": "remove",
-                "text": "The staging server is called orion.",
+                "entry_id": notebook_identity("The staging server is called orion."),
+                "before": "The staging server is called orion.",
+                "after": "",
                 "evidence": "",
             },
-            {"ts": "2027-01-08T08:00:00+00:00", "target": "soul", "operation": "add", "text": "  "},
+            {"ts": "2027-01-08T09:00:00+00:00", "operation": "review", "source": "idle"},
+            {
+                "ts": "2027-01-08T08:00:00+00:00",
+                "target": "memory",
+                "operation": "add",
+                "entry_id": "",
+                "before": "",
+                "after": "The staging server is called orion.",
+                "evidence": "orion is staging",
+                "source": "review: the person said so",
+            },
+            {
+                "ts": "2027-01-07T08:00:00+00:00",
+                "target": "soul",
+                "operation": "add",
+                "after": "  ",
+            },
         ],
     }
 
@@ -80,10 +107,30 @@ def self_build_answer() -> dict[str, Any]:
                 "state": "undone",
                 "title": "Morning digest",
                 "created_ms": NOW - 9 * DAY,
+                "trial_started_ms": NOW - 9 * DAY + 5,
+                "updated_ms": NOW - 8 * DAY,
             },
             # Still being made, or never live: nothing was changed, so the book lists none of it.
             {"id": "b-building", "kind": "skill", "state": "building", "title": "x"},
             {"id": "b-failed", "kind": "agent", "state": "failed", "title": "y"},
+            # A proposal an older version left, archived when the app started, and a build
+            # undone while it was still being made: neither was ever on trial.
+            {
+                "id": "b-retired",
+                "kind": "skill",
+                "state": "archived",
+                "title": "z",
+                "created_ms": NOW - 30 * DAY,
+                "trial_started_ms": 0,
+                "updated_ms": NOW - DAY,
+            },
+            {
+                "id": "b-dropped",
+                "kind": "skill",
+                "state": "undone",
+                "title": "w",
+                "updated_ms": NOW,
+            },
         ],
     }
 
@@ -143,15 +190,8 @@ def self_improvement_answer() -> dict[str, Any]:
                 },
             ],
         },
-        "changes": [
-            {
-                "id": "c-live",
-                "surface": "parameter",
-                "target": "recall.min_score",
-                "state": "live",
-                "author": "tuner",
-                "created_ms": NOW - 2 * DAY,
-            },
+        # Taken back, in the overview's own row shape (``rsi.overview._change``).
+        "taken_back": [
             {
                 "id": "c-back",
                 "surface": "parameter",
@@ -159,8 +199,14 @@ def self_improvement_answer() -> dict[str, Any]:
                 "state": "reverted",
                 "author": "tuner",
                 "reason": "cheaper on 12 tasks",
-                "created_ms": NOW - 6 * DAY,
-                "updated_ms": NOW - 5 * DAY,
+                "doc": "How many earlier turns recall reads.",
+                "before": 8,
+                "after": 4,
+                "since_ms": NOW - 6 * DAY + 3,
+                "admitted": {**admitted, "n": 140},
+                "last_check": {**admitted, "step": "settle", "verdict": "reject", "n": 90},
+                "taken_back_ms": NOW - 5 * DAY,
+                "taken_back_by": "gate",
             },
             {
                 "id": "c-own",
@@ -168,7 +214,9 @@ def self_improvement_answer() -> dict[str, Any]:
                 "target": "persona",
                 "state": "reverted",
                 "author": "owner",
-                "created_ms": NOW - 6 * DAY,
+                "since_ms": NOW - 6 * DAY,
+                "taken_back_ms": NOW - 6 * DAY,
+                "taken_back_by": "owner",
             },
         ],
     }
@@ -285,8 +333,13 @@ def test_the_book_has_one_shape_for_all_four_loops() -> None:
 def test_each_loop_says_its_state_and_names_its_own_one_button() -> None:
     heads = {head["loop"]: head for head in build(readers(), now_ms=NOW)["loops"]}
 
-    # The memory has no stop of its own: its state is shown without a button.
-    assert (heads["memory"]["state"], heads["memory"]["control"]) == ("running", None)
+    # The memory's own stop is the Memory page's "Pause learning", called as that page calls it.
+    assert heads["memory"]["state"] == "running"
+    assert heads["memory"]["control"] == {
+        "method": "PUT",
+        "path": "/api/memory/vault/pause",
+        "body": {"forever": True},
+    }
     assert heads["memory"]["section"] == "agent-instructions"
     assert heads["self_build"]["state"] == "running"
     assert heads["self_build"]["control"] == {
@@ -486,7 +539,23 @@ def test_a_row_another_version_wrote_does_not_break_the_page() -> None:
     assert odd.entries[1]["observed"] == {"measured": False, "kind": "runs", "passes": 0, "runs": 0}
     assert loops.self_build({"builds": "nope", "status": None}).entries == []
     assert loops.self_improvement({}).entries == []
-    assert loops.memory({"activity": [{"text": "no time", "ts": "soon"}]}).entries[0]["at_ms"] == 0
+    odd_memory = loops.memory(
+        {
+            "running": True,
+            "paused": "maybe",
+            "memories": [
+                None,
+                {"id": "m1", "text": "no time", "recorded_at": "soon"},
+                {"id": "m2"},
+            ],
+            "ledger": [{"operation": "add", "after": "no time either", "ts": None}, "line", {}],
+        }
+    )
+    assert [(row["what"], row["at_ms"]) for row in odd_memory.entries] == [
+        ("no time", 0),
+        ("no time either", 0),
+    ]
+    assert odd_memory.entries[0]["state"] == "archived"  # not said to be current: not in effect
 
 
 def test_the_head_counts_only_what_is_strictly_newer_than_the_last_look() -> None:
@@ -527,7 +596,8 @@ def test_take_back_on_a_build_is_offered_where_built_for_you_offers_undo() -> No
     """The rule of ``canUndo`` in views/selfBuild/BuildActions.tsx, and of ``self_build.undo``."""
 
     def built(state: str, **more: Any) -> dict[str, Any]:
-        return {"id": f"b-{state}", "kind": "skill", "state": state, "title": state, **more}
+        row = {"id": f"b-{state}", "kind": "skill", "state": state, "title": state}
+        return {**row, "trial_started_ms": NOW - DAY, **more}
 
     made = {"type": "skill", "id": "weekly-report"}
     answer = {
@@ -537,7 +607,7 @@ def test_take_back_on_a_build_is_offered_where_built_for_you_offers_undo() -> No
             built("kept", undoable=True, artefact=made),
             # Archived after its trial, the skill it made still exists: Undo removes it.
             {**built("archived", undoable=False, artefact=made), "id": "b-archived-made"},
-            # Archived before anything was made (an old proposal): nothing to undo.
+            # Archived after a trial whose artefact is gone: nothing left to undo.
             {**built("archived", undoable=False, artefact={}), "id": "b-archived-empty"},
             built("undone", undoable=False, artefact=made),
         ],
@@ -578,14 +648,15 @@ def test_a_candidate_on_trial_is_listed_without_take_back_as_on_its_own_page() -
 
 def test_a_change_taken_back_keeps_the_time_it_went_into_effect() -> None:
     answer = self_improvement_answer()
-    back = next(row for row in answer["changes"] if row["id"] == "c-back")
-    back["applied_ms"] = NOW - 5 * DAY - 7
+    back = next(row for row in answer["taken_back"] if row["id"] == "c-back")
     rows = {row["id"]: row for row in loops.self_improvement(answer).entries}
-    assert rows["self_improvement:c-back"]["at_ms"] == NOW - 5 * DAY - 7
+    assert rows["self_improvement:c-back"]["at_ms"] == NOW - 6 * DAY + 3
+    assert rows["self_improvement:c-back"]["ended_ms"] == NOW - 5 * DAY
     # Never applied (an older registry, or a row without the time): when it was made.
-    del back["applied_ms"]
+    del back["since_ms"]
+    back["created_ms"] = NOW - 7 * DAY
     rows = {row["id"]: row for row in loops.self_improvement(answer).entries}
-    assert rows["self_improvement:c-back"]["at_ms"] == NOW - 6 * DAY
+    assert rows["self_improvement:c-back"]["at_ms"] == NOW - 7 * DAY
 
 
 def test_a_mirrored_build_is_known_by_its_author_or_by_its_target() -> None:
@@ -604,3 +675,200 @@ def test_a_mirrored_build_is_known_by_its_author_or_by_its_target() -> None:
 def test_a_page_is_never_larger_than_the_most_one_request_may_ask_for() -> None:
     assert build(readers(), limit=10_000, now_ms=NOW)["page_size"] == MAX_PAGE_SIZE
     assert build(readers(), limit=0, now_ms=NOW)["page_size"] == 1
+
+
+def test_the_memorys_one_button_is_the_memory_pages_pause_learning() -> None:
+    """The vault's "Pause learning" is the memory's own stop: the head says it and names it."""
+    pause = "/api/memory/vault/pause"
+    running = loops.memory({"running": True, "paused": False})
+    assert (running.state, running.control) == (
+        "running",
+        {"method": "PUT", "path": pause, "body": {"forever": True}},
+    )
+    paused = loops.memory({"running": True, "paused": True})
+    assert (paused.state, paused.control) == (
+        "paused",
+        {"method": "PUT", "path": pause, "body": {}},
+    )
+    # Without the vault nothing can pause learning: no button, still running.
+    assert (
+        loops.memory({"running": True, "paused": None}).state,
+        loops.memory({"running": True}).control,
+    ) == (
+        "running",
+        None,
+    )
+    # Learning switched off in the settings: stopped, and the setting is its switch.
+    off = loops.memory({"running": False, "paused": True})
+    assert (off.state, off.control) == ("stopped", None)
+    heads = {
+        head["loop"]: head
+        for head in build({**dict.fromkeys(LOOPS), loops.MEMORY: lambda: paused}, now_ms=NOW)[
+            "loops"
+        ]
+    }
+    assert (heads["memory"]["state"], heads["memory"]["control"]["body"]) == ("paused", {})
+
+
+def ledger_line(
+    ts: str, operation: str, *, before: str = "", after: str = "", entry: str = ""
+) -> dict[str, Any]:
+    return {
+        "ts": f"2027-01-{ts}+00:00",
+        "target": "memory",
+        "operation": operation,
+        "entry_id": entry,
+        "before": before,
+        "after": after,
+        "evidence": f"said on {ts}",
+        "source": "review",
+    }
+
+
+def test_a_notebook_entry_is_listed_once_in_the_state_its_ledger_left_it() -> None:
+    """Every version of an entry once: an add opens it, a replace or remove of its id ends it."""
+    a, b = notebook_identity("Lives in Hamburg."), notebook_identity("Drinks coffee black.")
+    lines = [
+        ledger_line("09T08:00:00", "replace", before="Uses vim.", after="Uses helix.", entry="d"),
+        ledger_line("08T08:00:00", "remove", before="Works at night.", entry="c"),
+        ledger_line("07T08:00:00", "remove", before="Drinks coffee black.", entry=b),
+        # The same words again while the entry is there: the notebook keeps one, so does the book.
+        ledger_line("06T09:00:00", "add", after="Drinks coffee black."),
+        ledger_line("06T08:00:00", "add", after="Drinks coffee black."),
+        ledger_line(
+            "05T08:00:00", "replace", before="Lives in Hamburg.", after="Lives in Berlin.", entry=a
+        ),
+        ledger_line("04T08:00:00", "add", after="Lives in Hamburg."),
+    ]
+    rows = loops.memory({"running": True, "ledger": lines}).entries
+    found = {row["what"]: (row["state"], row["at_ms"], row["ended_ms"]) for row in rows}
+    stamp = loops._stamp_ms
+    day = lambda d: stamp(f"2027-01-{d}T08:00:00+00:00")  # noqa: E731
+    assert found == {
+        "Lives in Hamburg.": ("archived", day("04"), day("05")),
+        "Lives in Berlin.": ("in_effect", day("05"), None),
+        "Drinks coffee black.": ("archived", day("06"), day("07")),
+        # Added before the lines read: known from its end alone, and dated there.
+        "Works at night.": ("archived", day("08"), day("08")),
+        "Uses vim.": ("archived", day("09"), day("09")),
+        "Uses helix.": ("in_effect", day("09"), None),
+    }
+    assert len(rows) == len(found) == len({row["id"] for row in rows})
+    # Why it was written stays with it after it ended.
+    hamburg = next(row for row in rows if row["what"] == "Lives in Hamburg.")
+    assert hamburg["source"]["evidence"] == "said on 04T08:00:00"
+
+
+def test_an_added_entry_is_known_by_its_words_whatever_id_its_add_line_names() -> None:
+    """The review passes the model's ``entry_id`` through on an add, but the notebook
+    names the new entry after its words; the remove that ends it carries that name."""
+    words = "The staging server is called orion."
+    lines = [
+        ledger_line("05T08:00:00", "remove", before=words, entry=notebook_identity(words)),
+        ledger_line("04T08:00:00", "add", after=words, entry="e-the-model-made-up"),
+    ]
+    (row,) = loops.memory({"running": True, "ledger": lines}).entries
+    assert (row["what"], row["state"]) == (words, "archived")
+    assert row["ended_ms"] == loops._stamp_ms("2027-01-05T08:00:00+00:00")
+
+
+def test_a_vault_memory_is_in_effect_only_while_the_vault_holds_it_current() -> None:
+    rows = loops.memory(
+        {
+            "running": True,
+            "memories": [
+                {
+                    "id": "m-new",
+                    "text": "Lives in Berlin.",
+                    "target": "user",
+                    "recorded_at": "2027-01-12T08:00:00+00:00",
+                    "current": True,
+                    "ended_at": "2027-01-13T08:00:00+00:00",
+                    "evidence": "moved to Berlin",
+                },
+                {
+                    "id": "m-old",
+                    "text": "Lives in Hamburg.",
+                    "target": "user",
+                    "recorded_at": "2027-01-02T08:00:00+00:00",
+                    "current": False,
+                    "ended_at": "2027-01-12T08:00:00+00:00",
+                    "evidence": "I live in Hamburg",
+                },
+            ],
+        }
+    ).entries
+    found = {row["id"]: row for row in rows}
+    new, old = found["memory:m-new"], found["memory:m-old"]
+    # A current memory has not ended, whatever its row carries.
+    assert (new["state"], new["ended_ms"], new["ended_by"]) == ("in_effect", None, "")
+    assert (old["state"], old["ended_ms"]) == (
+        "archived",
+        loops._stamp_ms("2027-01-12T08:00:00+00:00"),
+    )
+    assert old["at_ms"] == loops._stamp_ms("2027-01-02T08:00:00+00:00")
+    assert old["source"]["evidence"] == "I live in Hamburg"
+
+
+def test_the_head_counts_what_ended_since_the_last_look() -> None:
+    """A change taken back, a build archived or a memory ended after the last look is news."""
+    # c-back went into effect at NOW - 6 days + 3 and was taken back at NOW - 5 days.
+    book = build(readers(), since_ms=NOW - 5 * DAY - 1, now_ms=NOW)
+    assert book["since"]["changed"] == 4  # the build on trial, two changes in effect, c-back
+    assert build(readers(), since_ms=NOW - 5 * DAY, now_ms=NOW)["since"]["changed"] == 3
+    # The notebook entry about orion was removed at NOW - 6 days.
+    assert build(readers(), since_ms=NOW - 6 * DAY - 1, now_ms=NOW)["since"]["learned"] == 3
+    assert build(readers(), since_ms=NOW - 6 * DAY, now_ms=NOW)["since"]["learned"] == 2
+    # Ending never moves an entry in time: it stays where it went into effect.
+    rows = by_id(build(readers(), now_ms=NOW))
+    assert rows["self_improvement:c-back"]["at_ms"] == NOW - 6 * DAY + 3
+
+
+def test_a_change_taken_back_keeps_why_what_was_expected_and_what_was_seen() -> None:
+    answer = self_improvement_answer()
+    back = {row["id"]: row for row in loops.self_improvement(answer).entries}[
+        "self_improvement:c-back"
+    ]
+    assert back["state"] == "taken_back" and back["actions"] == {"take_back": None, "lock": None}
+    assert back["what"] == "How many earlier turns recall reads."
+    assert back["source"]["count"] == 140 and back["source"]["evidence"] == "cheaper on 12 tasks"
+    assert back["expected"]["kind"] == "admitted" and back["expected"]["n"] == 140
+    assert back["observed"] == {
+        "measured": True,
+        "kind": "check",
+        "verdict": "reject",
+        "n": 90,
+        "diff": 0.4,
+        "low": 0.3,
+        "high": 0.5,
+    }
+    # The values it had, for the page's sentence, and who took it back: its gate, by itself.
+    assert (back["facts"]["change"]["before"], back["facts"]["change"]["after"]) == (8, 4)
+    assert (back["ended_ms"], back["ended_by"]) == (NOW - 5 * DAY, "assistant")
+
+    def taken_back_by(actor: str | None) -> str:
+        found = self_improvement_answer()
+        row = found["taken_back"][0]
+        if actor is None:
+            del row["taken_back_by"]
+        else:
+            row["taken_back_by"] = actor
+        return loops.self_improvement(found).entries[-1]["ended_by"]
+
+    assert taken_back_by("owner") == "person"
+    assert taken_back_by("trainer") == "assistant"
+    assert taken_back_by(None) == ""  # a registry that does not say
+
+
+def test_a_build_that_never_went_live_is_not_listed_and_an_ended_one_says_when() -> None:
+    rows = by_id(build(readers(), now_ms=NOW))
+    for never in ("b-retired", "b-dropped", "b-building", "b-failed"):
+        assert f"self_build:{never}" not in rows
+    undone = rows["self_build:b-undone"]
+    assert (undone["state"], undone["ended_ms"]) == ("taken_back", NOW - 8 * DAY)
+    assert rows["self_build:b-trial"]["ended_ms"] is None
+    # A build kept again after it was archived is in effect: it has not ended.
+    kept = loops.self_build(
+        {"builds": [{"id": "k", "state": "kept", "trial_started_ms": NOW - DAY, "updated_ms": NOW}]}
+    ).entries[0]
+    assert (kept["state"], kept["ended_ms"]) == ("in_effect", None)
