@@ -18,6 +18,8 @@ export interface CloudCapability {
   supports_live_reattach?: boolean;
   supports_approvals?: boolean;
   supports_permission_mode?: boolean;
+  /** A cloud session can come to this computer with its branch and conversation (teleport). */
+  continues_locally?: boolean;
 }
 
 export interface CloudEnvironmentOption {
