@@ -510,6 +510,14 @@ It is built in steps, so no call reads a whole repository:
    files by the folder they lie in. Tests, dependencies and build output are
    left out. A repository in a language no pattern knows yields a shorter
    list, never an error. At most 120 surfaces of each kind are put to a model.
+   What a survey holds is bounded whatever the repository commits: a file
+   larger than 512 KiB is not read, nor one in which more than 4,000 lines
+   match what a collector looks for, and a read of the whole tree keeps at most
+   20,000 such lines, the shallowest files first. Such a file declares nothing;
+   it is still a file of the tree. What git looks for starts with a literal or
+   is one character class at the start of a line, and every pattern Python
+   runs on a line takes time that grows with the length of the line, no
+   faster: a long line of `#[command(` once took git and Python each seconds.
 2. **A model groups them into jobs**, one call per round: at most 40 surfaces
    in, at most 12 jobs out. A round is shown the entries the map already has,
    so it can add evidence to one of them instead of wording the same job
@@ -531,12 +539,16 @@ A route, command, setting or heading is still there while its file is byte for
 byte the one it was last seen in (git's object id); a file that changed is
 read again on its own, whatever the collectors leave out of the whole tree
 (they read at most 40 READMEs, manifests or settings files, the shallowest
-first), and the item is gone when the file no longer declares it. An entry is
+first), and the item is gone when the file no longer declares it. An item
+found gone keeps the id of the last file that held it, so it is read again at
+every later revision while its file exists, until it is back. An entry is
 **current** exactly while some of its evidence is there, else **stale**; a
 stale entry is checked again at every later revision and is current again when
-its evidence returns or a round attaches new evidence to it. An entry keeps at
-most 24 evidence items, what is there before what is gone, so the cap only
-ever drops what is gone. Only surfaces that are new cost a model call.
+its evidence returns or a round attaches new evidence to it. An entry keeps
+every evidence item that is there (each surface is put to a model once, so one
+it dropped would never come back), and of what is gone only so much that it
+holds at most 24 items: the cap only ever drops what is gone. Only surfaces
+that are new cost a model call.
 
 **When git cannot read the tree** (a timeout, a missing object in a partial
 clone, no git), nothing is concluded from it: no entry changes, the revision is
@@ -562,15 +574,19 @@ other. These calls have no route yet; the page for the map comes with a later
 step.
 
 `nearest(store, project, text)` returns the entries closest to a text by words,
-current and stale ones, each with its state and a score from 0 to 1: a
-weighted Dice coefficient over the words of the job and its area. Function
-words (English, German, Spanish, Portuguese), words under three letters and
-bare numbers do not count; English plural, `-ing` and `-ed` endings are taken
-off; scripts written without spaces (Chinese, Japanese, Korean) are read as
-pairs of characters. A word weighs `log(1 + (N - n + 0.5) / (n + 0.5))` when
-`n` of the project's `N` entries hold it, so a word every entry holds says
-almost nothing. Nothing scored under 0.15 is returned: an empty list means no
-entry shares a word that tells jobs apart. It is scored in Python over the
+current and stale ones, each with its state and a score from 0 to 1: the
+weighted share of the entry's words (its job and its area) that the text
+holds. Function words (English, German, Spanish, Portuguese), words under
+three letters and bare numbers do not count; English plural, `-ing` and `-ed`
+endings are taken off; scripts written without spaces (Chinese, Japanese,
+Korean) are read as pairs of characters. A word weighs
+`log(1 + (N - n + 0.5) / (n + 0.5))` when `n` of the project's `N` entries
+hold it, so a word every entry holds says almost nothing. Words of the text
+that no entry holds do not count, so how long the text is does not change the
+score: a proposal of a page finds the entry it shares rare words with as
+surely as one line does. Nothing scored under 0.15 is returned: one word only
+that entry holds, in a job and area of up to six words, is above it, while a
+word every entry holds weighs almost nothing. It is scored in Python over the
 project's list rather than with SQLite FTS5: the answer is the same on every
 SQLite build and platform, the weights need the whole list anyway, and FTS5's
 `bm25` gives no weight at all to a word held by half of a small map.
