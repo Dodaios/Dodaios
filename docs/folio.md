@@ -346,14 +346,16 @@ one line, and a quiet line of at most three facts that ends with the row's
 time. Inside a section the newest row stands first, by that time. A check
 carries no time in the contract and stands last.
 
-A click on a row whose run has a coding thread opens that thread in the
-Agentic IDE; in the desktop app its pull request opens beside it, in the side
-panel's browser tab (`openRunThread` in `views/folio/Runs.tsx`). Outside the
-desktop app there is no side browser, so only the thread opens. Work that
-waits for review is the exception: its row opens its detail on the page,
-because approving, asking for changes and rejecting are done there; the detail
-links to the thread. Every other row opens its detail over the list, with a
-link back to the list.
+A click on a row opens its detail over the list, with a link back to the
+list. Work that waits for review shows approving, asking for changes and
+rejecting there; work in hand shows its "Stop" there. Neither action, nor the
+link to the coding thread, sits in a row: the link to the thread stands in
+the detail, beside the decision. The one row that leads straight away is a
+run of the history that has a coding thread: it opens that thread in the
+Agentic IDE. Wherever a run's thread opens, in the desktop app its pull
+request opens beside it, in the side panel's browser tab (`openRunThread` in
+`views/folio/Runs.tsx`). Outside the desktop app there is no side browser, so
+only the thread opens.
 
 **What it knows** is a row per cell under *Learned*
 (`views/folio/CellRecord.tsx`): an icon for one of six states, each with its

@@ -9,10 +9,10 @@
  * a line with the project's mode and level, and below it one calm column: a
  * field for an idea, a row of small buttons to pick a kind of work, and the
  * sections of the list (needs you, pull requests in work, ideas, history,
- * learned), every piece of work one row. A row whose run has a coding thread
- * leads to that thread with its pull request beside it; every other row opens
- * its detail over the list, with a way back and its decision right under the
- * title.
+ * learned), every piece of work one row. A row of the history whose run has a
+ * coding thread leads to that thread with its pull request beside it; every
+ * other row opens its detail over the list, with a way back and its decision
+ * (approve, stop, ...) and the link to the thread right under the title.
  *
  * Data: `GET /api/folio`. Live through `FolioChanged` (hooks/useWebSocket.ts)
  * and a 30-second read while the page is on screen. It never interrupts: an
@@ -286,13 +286,14 @@ function ProjectPage({ data, project, actions }: { data: FolioOverview; project:
     else if (run) show(`past:run:${id}`);
   };
   /**
-   * What a click on a row does. A run that has a coding thread and no decision
-   * waiting here leads to that thread, its pull request beside it. Work that
-   * waits for review opens here, because approving it is done on this page; so
-   * does everything that has no thread.
+   * What a click on a row does. A settled run that has a coding thread leads
+   * to that thread, its pull request beside it. Every other row opens its
+   * detail over the list first: work that waits for review, because approving
+   * it is done here, and work in hand, because stopping it is done here; both
+   * details link to the thread.
    */
   const open = (item: InboxItem) => {
-    const run = item.type === "work" || item.type === "past" ? item.run : undefined;
+    const run = item.type === "past" ? item.run : undefined;
     if (run?.thread) openRunThread(run);
     else show(item.key);
   };

@@ -3,9 +3,11 @@
  * assistant chose the ones it did; after that a project's page is one column:
  * a field for an idea, the kinds of work as a filter, and sections of rows
  * (what needs the person, the pull requests in work, the ideas, the history,
- * what it learned). A row whose run has a coding thread leads to that thread;
- * every other row opens its detail over the list, with a way back. Every action
- * reaches its route, and a failure is said beside the control, never in a toast.
+ * what it learned). A row of the history whose run has a coding thread leads
+ * to that thread; every other row, a run in work or in review included, opens
+ * its detail over the list, with a way back, its action and the thread link.
+ * Every action reaches its route, and a failure is said beside the control,
+ * never in a toast.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -155,7 +157,7 @@ function openRow(key: string): HTMLElement {
 /** The coding thread the Agentic IDE shows. */
 const threadOpen = () => useIdeThreadsStore.getState().selection?.sessionId;
 
-/** A run with a coding thread leads there on a click; without one its row opens its detail here. */
+/** A settled run with a coding thread leads there on a click; without one its row opens its entry of the history here. */
 function withoutThreads(): void {
   for (const run of state.runs) run.thread = "";
 }
@@ -417,16 +419,21 @@ describe("a project's page", () => {
     expect(document.activeElement).toBe(screen.getAllByTestId("folio-row").find((row) => row.dataset.key === "proposal:p-sync"));
   });
 
-  it("a row whose run has a coding thread leads to that thread", async () => {
+  it("a run in work or in review opens its detail first; a settled run with a coding thread leads to that thread", async () => {
+    useIdeThreadsStore.setState({ selection: { projectId: "", sessionId: null } });
     renderView();
     await screen.findByTestId("folio-project");
-    // In work, on a local branch: its thread.
-    fireEvent.click(rowOf("work:r-search"));
+    // In work, with a thread: its detail over the list, with the stop and the thread one click further.
+    const work = openRow("work:r-search");
+    expect(useEventStore.getState().activeSection).toBe("folio");
+    expect(threadOpen()).toBeNull();
+    expect(within(work).getByTestId("folio-stop")).toBeTruthy();
+    fireEvent.click(within(work).getByTestId("folio-open-thread"));
     expect(useEventStore.getState().activeSection).toBe("agentic-ide");
     expect(threadOpen()).toBe("thread-search");
-    expect(screen.queryByTestId("folio-pane")).toBeNull();
-    // A merged run: its thread. Outside the desktop app there is no side browser, and no window is opened for the pull request.
     useEventStore.setState({ activeSection: "folio" });
+    fireEvent.click(within(work).getByTestId("folio-back"));
+    // A merged run: its thread. Outside the desktop app there is no side browser, and no window is opened for the pull request.
     fireEvent.click(rowOf("past:run:r-dates"));
     expect(useEventStore.getState().activeSection).toBe("agentic-ide");
     expect(threadOpen()).toBe("thread-dates");
@@ -440,6 +447,16 @@ describe("a project's page", () => {
     useEventStore.setState({ activeSection: "folio" });
   });
 
+  it("no row holds an action or a link: the stop, the decision and the thread link live in the detail", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    wholeList();
+    for (const row of screen.getAllByTestId("folio-row")) {
+      expect(row.querySelectorAll("button, a, [role='button'], [role='link']")).toHaveLength(0);
+      for (const id of ["folio-stop", "folio-open-thread", "folio-approve"]) expect(within(row).queryByTestId(id)).toBeNull();
+    }
+  });
+
   it("in the desktop app the run's pull request opens beside its thread, in the side panel's browser", async () => {
     vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
     try {
@@ -449,10 +466,10 @@ describe("a project's page", () => {
       expect(threadOpen()).toBe("thread-dates");
       expect(useIdeBrowserLinkStore.getState().pending?.url).toBe(state.runs.find((run) => run.id === "r-dates")!.pr!.url);
       expect(useIdeSidePanelStore.getState().tabs).toContain("browser");
-      // A run on a local branch has no pull request to show: its thread alone.
+      // A run on a local branch has no pull request to show: its detail's link opens its thread alone.
       useIdeBrowserLinkStore.setState({ pending: null });
       useEventStore.setState({ activeSection: "folio" });
-      fireEvent.click(rowOf("work:r-search"));
+      fireEvent.click(within(openRow("work:r-search")).getByTestId("folio-open-thread"));
       expect(threadOpen()).toBe("thread-search");
       expect(useIdeBrowserLinkStore.getState().pending).toBeNull();
     } finally {
@@ -635,8 +652,6 @@ describe("proposals", () => {
 
 describe("work in hand", () => {
   it("shows where the run stands in the loop and its journal, with the nudges", async () => {
-    // A run whose coding thread is not there yet opens here.
-    withoutThreads();
     renderView();
     await screen.findByTestId("folio-project");
     const run = within(openRow("work:r-search")).getByTestId("folio-run-building");
@@ -675,12 +690,25 @@ describe("work in hand", () => {
     expect(rowKeys()).toContain("past:run:r-search");
   });
 
-  it("opens the agent's thread in the Agentic IDE from the row", async () => {
+  it("stops a run that has a coding thread from its detail, where its thread link stands beside the stop", async () => {
     renderView();
     await screen.findByTestId("folio-project");
-    fireEvent.click(rowOf("work:r-search"));
+    const run = within(openRow("work:r-search")).getByTestId("folio-run-building");
+    expect(useEventStore.getState().activeSection).toBe("folio");
+    expect(within(run).getByTestId("folio-open-thread")).toBeTruthy();
+    fireEvent.click(within(run).getByTestId("folio-stop"));
+    await waitFor(() => expect(writes()).toEqual(["POST /api/folio/runs/r-search/stop"]));
+    await waitFor(() => expect(screen.queryByTestId("folio-pane")).toBeNull());
+    expect(rowKeys()).toContain("past:run:r-search");
+  });
+
+  it("opens the agent's thread in the Agentic IDE from the run's detail", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    fireEvent.click(within(openRow("work:r-search")).getByTestId("folio-open-thread"));
     expect(useEventStore.getState().activeSection).toBe("agentic-ide");
     expect(useIdeThreadsStore.getState().layout).toBe("threads");
+    expect(threadOpen()).toBe("thread-search");
     useEventStore.setState({ activeSection: "folio" });
   });
 });
