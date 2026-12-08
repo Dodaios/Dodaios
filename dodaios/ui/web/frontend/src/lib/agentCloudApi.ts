@@ -15,6 +15,8 @@ export interface CloudCapability {
   supports_diff: boolean;
   supports_model?: boolean;
   supports_effort?: boolean;
+  supports_approvals?: boolean;
+  supports_permission_mode?: boolean;
 }
 
 export interface CloudEnvironmentOption {
