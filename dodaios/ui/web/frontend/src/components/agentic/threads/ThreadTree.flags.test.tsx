@@ -84,14 +84,15 @@ it("gives each flag kind the person's own name, shown on every thread with it", 
   expect(screen.getByTestId("thread-flag-s1").getAttribute("title")).toBe("Follow up");
 });
 
-it("marks a thread that runs in its provider's cloud on its logo, and only that one", () => {
+it("marks a thread that runs in its provider's cloud at the right of its row, and only that one", () => {
   useThreadChatStore.setState({ sessions: [
     { ...session("s1", "Fix login"), computer_id: "cloud" },
     { ...session("s2", "Ship docs"), computer_id: "cloud:env_1", started_by: "jarvis" },
     { ...session("s3", "Local work"), computer_id: "" },
   ] });
   render(<ThreadTree />);
-  expect(screen.getByTestId("thread-cloud-s1")).toBeTruthy();
+  // The mark sits among the row's right-hand marks, not on the agent logo.
+  expect(screen.getByTestId("thread-cloud-s1").className).not.toContain("absolute");
   // A thread Dodaios opened in the cloud carries both marks.
   expect(screen.getByTestId("thread-cloud-s2")).toBeTruthy();
   expect(screen.getByTestId("thread-started-by-s2")).toBeTruthy();
