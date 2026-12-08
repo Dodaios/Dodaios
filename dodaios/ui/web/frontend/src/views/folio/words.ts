@@ -14,9 +14,8 @@ import {
   type FolioRecord,
   type FolioRun,
   type FolioSourceRecord,
-  type FolioWorth,
-  type FolioWorthQuestion,
 } from "@/lib/folioApi";
+import type { FolioWorth, FolioWorthQuestion } from "@/lib/folioWorth";
 
 export type Translate = (key: string) => string;
 

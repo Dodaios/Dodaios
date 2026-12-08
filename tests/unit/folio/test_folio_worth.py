@@ -443,7 +443,8 @@ def test_no_question_while_a_run_waits_for_the_persons_review(plain: FolioStore)
 def test_an_answer_keeps_the_sentence_word_for_word(plain: FolioStore) -> None:
     now = 2 * DAY
     asked = _ask_and_answer(plain, "g1", "level", "", now)
-    said = "  Nützlich, aber zu teuer:\n zwei Tage für eine Zeile.  "
+    # Spaces at both ends, a line break and characters outside ASCII all stay as they were.
+    said = "  Useful, but too dear:\n two days — for one naïve line.  "
     with pytest.raises(worth.Refused):
         worth.answer(plain, asked.id, "maybe", said, now + 1)
     with pytest.raises(worth.Refused):
