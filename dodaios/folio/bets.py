@@ -997,49 +997,66 @@ def _advance_trial(store: FolioStore, bet: Bet, project: Project, stamp: int, sa
             return True
         return False
     if not trial.get("landed_ms"):
-        if run.state in ("failed", "declined", "closed"):
-            _end(store, bet, "shelved", {"code": "trial_not_built", "run": run.id}, stamp)
-            return True
-        if run.state != "merged":
-            return False
-        trial["run"] = run.id
-        if bet.measure.get("kind") == "references":
-            baseline = references(
-                project.folder, _default_ref(project, run), str(bet.measure["name"])
-            )
-            if baseline is None:  # git cannot say now: the landing is read again next pass
-                return False
-            trial["baseline"] = baseline
-        landed = max(run.updated_ms, bet.trial_ms)
-        trial["landed_ms"] = landed
-        trial["deadline_ms"] = landed + int(bet.measure["days"]) * DAY_MS
-        bet.data["trial"] = trial
-        bet.data["reading"] = {"count": 0, "at_ms": stamp}
-        _save(store, bet, stamp)
+        return _land_trial(store, bet, trial, run, project, stamp)
+    return _measure_trial(store, bet, run, project, stamp, say)
+
+
+def _land_trial(
+    store: FolioStore, bet: Bet, trial: dict[str, Any], run: Run, project: Project, stamp: int
+) -> bool:
+    """The trial's change merged: its days count from its landing, and a ``references``
+    measure reads what was there already."""
+    if run.state in ("failed", "declined", "closed"):
+        _end(store, bet, "shelved", {"code": "trial_not_built", "run": run.id}, stamp)
         return True
+    if run.state != "merged":
+        return False
+    trial["run"] = run.id
+    if bet.measure.get("kind") == "references":
+        baseline = references(project.folder, _default_ref(project, run), str(bet.measure["name"]))
+        if baseline is None:  # git cannot say now: the landing is read again next pass
+            return False
+        trial["baseline"] = baseline
+    landed = max(run.updated_ms, bet.trial_ms)
+    trial["landed_ms"] = landed
+    trial["deadline_ms"] = landed + int(bet.measure["days"]) * DAY_MS
+    bet.data["trial"] = trial
+    bet.data["reading"] = {"count": 0, "at_ms": stamp}
+    _save(store, bet, stamp)
+    return True
+
+
+def _measure_trial(
+    store: FolioStore, bet: Bet, run: Run, project: Project, stamp: int, say: Say
+) -> bool:
+    """Kept once its measure is reached; unused at the end of its days, its removal runs."""
     reading = bet.data.get("reading") or {}
-    deadline = int(trial["deadline_ms"])
-    if (
-        bet.measure.get("kind") == "references"
-        and stamp < deadline
-        and stamp - int(reading.get("at_ms") or 0) < READ_EVERY_MS
-    ):
+    deadline = int(bet.data["trial"]["deadline_ms"])
+    by_git = bet.measure.get("kind") == "references"
+    if by_git and stamp < deadline and stamp - int(reading.get("at_ms") or 0) < READ_EVERY_MS:
         return False
     used = count(bet, project, run)
     if used is not None:
         bet.data["reading"] = {"count": used, "at_ms": stamp}
-    if used is not None and used >= int(bet.measure["at_least"]):
-        _end(store, bet, "kept", {**_measured(bet), "code": "used"}, stamp)
-        return True
+        if used >= int(bet.measure["at_least"]):
+            _end(store, bet, "kept", {**_measured(bet), "code": "used"}, stamp)
+            return True
     if stamp < deadline:
         if (bet.data.get("reading") or {}).get("count") != reading.get("count"):
             _save(store, bet, stamp)
             return True
-        if bet.measure.get("kind") == "references" and used is not None:
+        if by_git and used is not None:
             _save(store, bet, stamp)  # the time of the reading, so git is asked once an hour
         return False
+    return _trial_over(store, bet, run, used, stamp, say)
+
+
+def _trial_over(
+    store: FolioStore, bet: Bet, run: Run, used: int | None, stamp: int, say: Say
+) -> bool:
+    """Its days are over and its measure was not reached."""
     if used is None:
-        # Its days are over but its use cannot be read: nothing is concluded from that.
+        # Its use cannot be read: nothing is concluded from that, and the bet waits.
         if not bet.data.get("unreadable"):
             bet.data["unreadable"] = True
             _save(store, bet, stamp)
@@ -1174,6 +1191,22 @@ def refuse_merge(store: FolioStore, run: Run) -> None:
         raise Refused("bet_prototype_never_merges")
 
 
+async def _close_pull(deps: Deps, data: Mapping[str, Any]) -> None:
+    """Close a prototype's pull request on GitHub; its branch stays."""
+    if data.get("host") != "github" or not isinstance(data.get("pr"), dict):
+        return
+    host = deps.host()
+    number = int(data["pr"].get("number") or 0)
+    if host is None or not number:
+        return
+    try:
+        pull = await asyncio.to_thread(host.get, str(data.get("repo") or ""), number)
+        if pull.state == "OPEN":
+            await asyncio.to_thread(host.close, pull)
+    except Exception:  # noqa: BLE001  # broad-except: GitHub not answering; the person can close it there
+        logger.opt(exception=True).info("folio: prototype pull request {} kept", number)
+
+
 async def close_prototype(deps: Deps, run: Run | None) -> None:
     """End a prototype's run that waits in review, keeping its branch.
 
@@ -1185,16 +1218,7 @@ async def close_prototype(deps: Deps, run: Run | None) -> None:
         return
     store = deps.store
     data = run.data
-    if data.get("host") == "github" and isinstance(data.get("pr"), dict):
-        host = deps.host()
-        number = int(data["pr"].get("number") or 0)
-        if host is not None and number:
-            try:
-                pull = await asyncio.to_thread(host.get, str(data.get("repo") or ""), number)
-                if pull.state == "OPEN":
-                    await asyncio.to_thread(host.close, pull)
-            except Exception:  # noqa: BLE001  # broad-except: GitHub not answering; the person can close it there
-                logger.opt(exception=True).info("folio: prototype pull request {} kept", number)
+    await _close_pull(deps, data)
     session_id = str(data.get("session_id") or "")
     if session_id:
         try:
@@ -1256,7 +1280,7 @@ def shares(store: FolioStore, project: str) -> dict[str, int]:
     raw = _loads(store.meta(_shares_key(project)), {})
     try:
         return check_shares(raw)
-    except Refused:
+    except Refused:  # none set yet (the usual case), or a damaged one: the default split holds
         return dict(DEFAULT_SHARES)
 
 
