@@ -51,6 +51,7 @@ export function formatCallElapsed(seconds: number): string {
 }
 
 export interface FocusedTurnItem {
+  estimatedSpokenChars?: number;
   id: string;
   text: string;
   live: boolean;
@@ -123,6 +124,8 @@ export function selectFocusedTurn({
         id: entry.id,
         text: entry.text,
         live: false,
+        ...(entry.who === "assistant" && entry.estimatedSpokenChars !== undefined
+          ? { estimatedSpokenChars: entry.estimatedSpokenChars } : {}),
         playbackEligible: active && speaker === "assistant" && idx === group.length - 1,
       })),
     };
@@ -147,7 +150,7 @@ function FocusedTranscriptLine({
   item: FocusedTurnItem;
 }) {
   const isUser = speaker === "user";
-  const spoken = useSpokenCursor(item.text, !isUser && item.playbackEligible, item.id);
+  const spoken = useSpokenCursor(item.text, !isUser && item.playbackEligible, item.id) ?? item.estimatedSpokenChars ?? null;
   const reading = !isUser && spoken !== null;
 
   return (
@@ -159,7 +162,7 @@ function FocusedTranscriptLine({
         reading ? "text-foreground" : item.live ? "text-foreground/85" : "text-foreground",
       )}
     >
-      <span className="sr-only">{who}: </span>
+      <span className="mr-2 font-medium text-muted-foreground">{who}:</span>
       {reading ? (
         <>
           <span className="text-foreground" data-testid="spoken-part">
@@ -412,6 +415,7 @@ export function CallWindow() {
       ? t("home.call.muted")
       : t(STATUS_KEY[shown] ?? STATUS_KEY.idle);
   const elapsedSeconds = effectiveStart ? (now - effectiveStart) / 1000 : 0;
+  const headerSpeaker = shown === "thinking" || shown === "speaking" ? "assistant" : focused.speaker;
   const speakerLabel = focused.speaker === "user" ? t("home.transcript_you") : name;
   const dotsActive = !ended && (shown === "speaking" || shown === "thinking" || shown === "connecting");
   const showInlineStatus = ended || (muted && live) || shown === "connecting" || shown === "thinking" || shown === "paused";
@@ -423,14 +427,14 @@ export function CallWindow() {
     <section
       data-testid="call-window"
       data-state={ended ? "ended" : shown}
-      data-speaker={focused.speaker}
+      data-speaker={headerSpeaker}
       role="region"
       aria-label={label}
       className={WINDOW}
     >
       <header className="relative flex items-center justify-between gap-3 border-b border-border/60 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          {focused.speaker === "user" ? (
+          {headerSpeaker === "user" ? (
             <Mic
               className={cn(
                 "h-3.5 w-3.5 shrink-0",
@@ -446,7 +450,7 @@ export function CallWindow() {
             </span>
           )}
           <span className="truncate text-[13px] font-medium text-foreground-strong" data-testid="call-speaker-name">
-            {speakerLabel}
+            {headerSpeaker === "user" ? t("home.transcript_you") : name}
           </span>
           <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground" data-testid="call-timer">
             {formatCallElapsed(elapsedSeconds)}

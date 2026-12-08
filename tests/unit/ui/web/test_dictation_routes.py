@@ -165,6 +165,25 @@ def test_settings_report_every_persisted_key(client: TestClient) -> None:
     assert body["settings"]["audio_max_files"] == 20
 
 
+def test_the_recording_cue_has_a_switch_and_reports_the_master(
+    app: FastAPI, client: TestClient
+) -> None:
+    """``sound`` is the dictation's own switch; the ``[ui].sound_effects``
+    master silences the cue as well, so the page is told about it."""
+    body = client.get("/api/dictation/settings").json()
+    assert body["settings"]["sound"] is True
+    assert body["sound_effects_master"] is True
+
+    off = client.put(
+        "/api/dictation/settings", json={"sound": False, "persist": False}
+    ).json()
+    assert off["settings"]["sound"] is False
+    assert app.state.config.dictation.sound is False
+
+    app.state.config.ui = SimpleNamespace(sound_effects=False)
+    assert client.get("/api/dictation/settings").json()["sound_effects_master"] is False
+
+
 def test_settings_offer_a_language_list_the_dropdown_can_render(
     client: TestClient,
 ) -> None:

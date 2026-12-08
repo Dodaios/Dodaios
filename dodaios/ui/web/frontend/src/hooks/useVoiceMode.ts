@@ -103,6 +103,7 @@ const RUNTIME_EVENT_SCAN_DEPTH = 8;
 export function useVoiceMode() {
   const qc = useQueryClient();
   const events = useEventStore((state) => state.events);
+  const browserSession = useEventStore((state) => state.browserVoiceSession);
   const voiceState = useEventStore((state) => state.voiceState);
   const realtimeDiscoveryStartedAt = useRef<number | null>(null);
   // Attempts inside the CURRENT discovery window. The query-lifetime
@@ -236,17 +237,18 @@ export function useVoiceMode() {
       markRealtimeStartPending();
       return;
     }
+    if (lastRuntimeEvent.name === "VoiceSessionEnded") setStartPendingUntil(0);
     qc.invalidateQueries({ queryKey: ["voice-mode"] });
   }, [lastRuntimeEvent, markRealtimeStartPending, qc]);
 
-  const sessionActive = q.data?.session_active ?? false;
+  const sessionActive = Boolean(browserSession || (q.data?.session_active && q.data.active_session_provider));
 
   // A voice session is audibly running (the voice state left IDLE) while this
   // snapshot still reports no realtime session: that gap IS the handshake.
   // Derived from state the client already has, so the connecting indicator is
   // never blocked on a backend event landing first.
   useEffect(() => {
-    if (voiceState === "idle" || sessionActive) return;
+    if (voiceState === "idle" || voiceState === "error" || sessionActive) return;
     markRealtimeStartPending();
   }, [markRealtimeStartPending, sessionActive, voiceState]);
 
@@ -303,9 +305,9 @@ export function useVoiceMode() {
     activeProviderLabel: q.data?.active_provider_label ?? null,
     activeModel: q.data?.active_model_label ?? q.data?.active_model ?? null,
     sessionActive,
-    activeSessionProvider: q.data?.active_session_provider ?? "",
+    activeSessionProvider: browserSession?.provider ?? q.data?.active_session_provider ?? "",
     activeSessionModel:
-      q.data?.active_session_model_label ?? q.data?.active_session_model ?? "",
+      browserSession ? browserSession.model : q.data?.active_session_model_label || q.data?.active_session_model || "",
     transitioning,
     /** Failure detail of the last start attempt; null while connecting or live. */
     lastStartError:

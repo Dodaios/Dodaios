@@ -129,6 +129,9 @@ class HotkeyDispatchMixin(_HostBase):
             # already, and a second one on the same hold would surprise.
             self._dictate_early_pending = False
             _pl.log.debug("Dictation key held alone — the early recording stays.")
+            if getattr(self, "_dictation_cue_owed", False) and self.dictation_active():
+                self._dictation_cue_owed = False
+                self._dictation_cue("start")
             return
         now = time.monotonic()
         last_seen = float(getattr(self, "_dictate_key_seen_at", 0.0))

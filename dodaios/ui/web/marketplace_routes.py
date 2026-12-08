@@ -1339,7 +1339,7 @@ def _community_payload(
                 }
             )
 
-        from dodaios.ui.looks.install import installed_ids
+        from dodaios.looks.install import installed_ids
 
         installed_looks = installed_ids()
         for look in getattr(index, "looks", []):
@@ -1940,7 +1940,7 @@ async def _install_community_agent(entry: Any, request: Request) -> dict[str, An
 
 async def _install_community_look(entry: Any) -> dict[str, Any]:
     """Download, check and unpack a marketplace look (docs/looks.md)."""
-    from dodaios.ui.looks.install import (
+    from dodaios.looks.install import (
         MAX_ARCHIVE_BYTES,
         LookInstallError,
         download,
@@ -2099,7 +2099,7 @@ async def community_remove_by_name(item_id: str, request: Request) -> dict[str, 
         result = await community_uninstall(item_id)
         return {**result, "kind": "plugin", "id": item_id}
 
-    from dodaios.ui.looks.install import installed_ids, uninstall
+    from dodaios.looks.install import installed_ids, uninstall
 
     if item_id in installed_ids():
         await asyncio.to_thread(uninstall, item_id)

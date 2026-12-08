@@ -89,7 +89,7 @@ _SOCIETY_SHUTDOWN_TIMEOUT_S = 22.0
 # compete with the wake-model load and the brain/MCP build for CPU and disk
 # (AP-26). A few seconds still lands it long before a realistic first wake
 # word, which is the entire point of warming.
-REALTIME_WARM_BOOT_DELAY_S = 5.0
+REALTIME_WARM_BOOT_DELAY_S = 1.5
 
 # Shared with the desktop shell's warm worker (``dodaios/ui/desktop_app.py``).
 # Both surfaces schedule onto ONE event loop in a desktop boot, so the task
@@ -244,10 +244,13 @@ class WebServer(
         if session is None or session.surface != "jarvis":
             return
         if getattr(event, "voice_delivery_id", ""):
-            from dodaios.agent_chat.call_report_message import post_call_report
+            from dodaios.core.voice_handoff import is_carried_by_chat
 
-            await post_call_report(service, event)
-            return
+            if not is_carried_by_chat(event.session_id, getattr(event, "request_id", "")):
+                from dodaios.agent_chat.call_report_message import post_call_report
+
+                await post_call_report(service, event)
+                return
         await service.post_notice(event.session_id, {
             "kind": "coding_result", "agent_name": event.agent_name,
             "assignment_id": event.request_id, "status": event.status,

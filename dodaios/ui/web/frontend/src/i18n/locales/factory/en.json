@@ -116,7 +116,10 @@
       "hint": "Click to look around · W A S D to walk · Space to jump · Shift to run · V to change view · Tab for the handheld",
       "hint_looking": "W A S D to walk · Space to jump · Shift to run · V to change view · Tab for the handheld · Esc frees the pointer",
       "view_first": "First person",
-      "view_third": "Third person"
+      "view_third": "Third person",
+      "sound_on": "Sound on",
+      "sound_off": "Sound off",
+      "workshops_nav": "Workshops"
     },
     "prompt": {
       "alight": "Get off at Stop {n}",
@@ -196,7 +199,7 @@
       },
       "calm": "Less camera motion",
       "calm_note": "No head bob and no swaying figures; the tram waits at the first stop.",
-      "sound_note": "The Factory has no sound.",
+      "sound_note": "Optional industrial soundscape; muted by default and can be toggled in the HUD.",
       "start_over": "Start the visit over"
     },
     "viewer": {
@@ -228,6 +231,24 @@
     "fallback": {
       "title": "The Factory needs 3D graphics",
       "body": "This computer or window has no 3D graphics right now. Your orders are still listed on the handheld, and you can answer agents from there."
+    },
+    "workshops": {
+      "w01": "01 Syntax Foundry",
+      "w02": "02 Code Assembly",
+      "w03": "03 App Surface",
+      "w04": "04 Glass Diagram",
+      "w05": "05 Sound Mill",
+      "w06": "06 Image Print",
+      "w07": "07 Film Works",
+      "w08": "08 3D Model Works",
+      "w09": "09 Game World",
+      "w10": "10 Final Assembly"
+    },
+    "camera": {
+      "overview": "Overview",
+      "walk": "Catwalk",
+      "tram": "Works tram",
+      "follow": "Follow piece"
     }
   }
 }

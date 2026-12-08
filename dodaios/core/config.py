@@ -716,7 +716,7 @@ _PET_ID_SHAPE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 #: The voice orb itself, the default "look" (docs/looks.md).
 ORB_LOOK_ID = "orb"
 
-#: The SHAPE of a look id (``dodaios.ui.looks.manifest.LOOK_ID_RE``) or "orb".
+#: The SHAPE of a look id (``dodaios.looks.manifest.LOOK_ID_RE``) or "orb".
 _LOOK_ID_SHAPE = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
 
 
@@ -1509,7 +1509,7 @@ class UIConfig(BaseModel):
     # sanitizes corruption.
     bar_size_scale: float = 1.0
     # Follow the mouse across monitors, keeping the SAME relative spot; hosts without per-monitor
-    # geometry stay single-monitor (dodaios/ui/dodaiosbar/interaction.py).
+    # geometry stay single-monitor (dodaios/desktop_shell/bar_placement.py).
     bar_follow_cursor_monitor: bool = True
     # Active pet (docs/pets.md): built-in or user-created ``u...`` id. A missing id falls back where
     # it is resolved; the validator sanitizes only the SHAPE. Old desktop-pet keys are ignored
@@ -2328,8 +2328,8 @@ class DictationConfig(BaseModel):
 
     #: Too short and the app has not read the clipboard yet.
     paste_delay_after_ms: int = Field(default=120, ge=0, le=2000)
-
     restore_clipboard: bool = True
+    sound: bool = True  # A cue at recording start and stop; ``[ui].sound_effects`` mutes it too.
 
     #: Remove fillers with the deterministic rules in ``dodaios.dictation.cleanup``; no model call.
     remove_fillers: bool = True

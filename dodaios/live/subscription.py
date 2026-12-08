@@ -686,7 +686,10 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
         # in the gateway. Its tool calls carry their own user utterance.
         async with nullcontext() if side_order else self._delegation_lock:
             assert self._tools is not None and self._ledger is not None
-            if self._closing or revision != self._tools.revision:
+            if (
+                self._stop_if_closing(identifier, prompt, [], application_event)
+                or revision != self._tools.revision
+            ):
                 return
             fragments = await asyncio.to_thread(self._ledger.transcript, self.session_id)
             items = seed_messages(
@@ -716,7 +719,10 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 return
             # Transcript persistence above yields. Do not let an overtaken job
             # consume the queue or start another inference with old authority.
-            if self._closing or revision != self._tools.revision:
+            if (
+                self._stop_if_closing(identifier, latest, [], application_event)
+                or revision != self._tools.revision
+            ):
                 return
             last_request = self._append_request_items(
                 items, identifier, latest, application_event=application_event,
@@ -773,8 +779,11 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                     rounds = 0
                     while rounds < round_limit:
                         rounds += 1
-                        if (self._closing or self._tools.cancel_token.is_cancelled()
-                                or revision != self._tools.revision):
+                        if (
+                            self._stop_if_closing(identifier, latest, items, application_event)
+                            or self._tools.cancel_token.is_cancelled()
+                            or revision != self._tools.revision
+                        ):
                             return
                         if len(json.dumps(items, ensure_ascii=False).encode("utf-8")) > 16_000_000:
                             await self._failure("context_capacity")
@@ -828,7 +837,7 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                                 - (time.monotonic() - started)
                             )
                         for call in calls:
-                            if self._closing:
+                            if self._stop_if_closing(identifier, latest, items, application_event):
                                 return
                             result, inspection_progress = await self._run_delegated_tool(
                                 call, revision, inspection_progress,
@@ -991,6 +1000,13 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
                 text = t("realtime.output_language_failure", self._language)
                 output = []
         if self._closing or revision != self._tools.revision:
+            if self._closing:
+                from dodaios.live.chat_handoff import handoff_subscription_reply
+
+                handoff_subscription_reply(
+                    self, identifier, text, language,
+                    application_event=application_event, revision=revision,
+                )
             return
         if remember and output:
             self._remember(output)
@@ -1008,6 +1024,22 @@ class SubscriptionLiveVoiceSession(LiveVoiceSession):
             self._steering_receipts.clear()
             self._unfinished_groups.clear()
         log.info("Subscription result submitted to the live voice session.")
+
+    def _stop_if_closing(
+        self,
+        identifier: str,
+        request_text: str,
+        items: list[dict[str, Any]],
+        application_event: bool,
+    ) -> bool:
+        if not self._closing:
+            return False
+        from dodaios.live.chat_handoff import handoff_subscription_interrupted
+
+        handoff_subscription_interrupted(
+            self, identifier, request_text, items, application_event=application_event
+        )
+        return True
 
     async def _run_delegated_tool(
         self, call: dict, revision: int, inspection_progress: str | None,

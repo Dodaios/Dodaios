@@ -505,6 +505,11 @@ class ScrollbackMirror:
         text = "".join(parts)
         return text[2:] if text.startswith("\r\n") else text
 
+    @property
+    def cursor_position(self) -> tuple[int, int]:
+        """Zero-based cursor on the active screen, for terminal position queries."""
+        return self._screen.cy, self._screen.cx
+
     def cursor_text(self) -> str:
         """Scroll region, cursor position and colour — written after the modes."""
         screen = self._primary

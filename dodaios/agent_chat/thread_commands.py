@@ -66,9 +66,7 @@ _MODEL_RUNNERS: Final[frozenset[str]] = frozenset(
 )
 
 #: Coding-thread runners that accept reasoning effort.
-_EFFORT_RUNNERS: Final[frozenset[str]] = frozenset(
-    {"codex-cli", "agy-cli", "grok-cli", "opencode-cli"}
-)
+_EFFORT_RUNNERS: Final[frozenset[str]] = frozenset({"codex-cli", "agy-cli", "grok-cli"})
 
 #: Coding-thread runners that support a ``plan`` permission mode.
 _PLAN_RUNNERS: Final[frozenset[str]] = frozenset(
@@ -698,6 +696,13 @@ async def _exec_handover(service: Any, session: Any, runner: str, args: str) -> 
     }
     if target_provider != session.provider:
         fields["account_id"] = ""
+    from dodaios.agent_chat.thread_sessions import handover_placement
+
+    computer_id, cwd = await asyncio.to_thread(handover_placement, session, runner, target_runner)
+    if computer_id != (session.computer_id or ""):
+        fields["computer_id"] = computer_id
+    if cwd != session.cwd:
+        fields["cwd"] = cwd
     service.store.update_session(sid, **fields)
     await _emit_session_patch(service, sid, {**fields, "vendor_session": ""})
     label = context_handover.seat_label(target_provider, target_model)

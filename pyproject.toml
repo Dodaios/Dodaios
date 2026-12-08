@@ -12,7 +12,7 @@ build-backend = "setuptools.build_meta"
 # that depends on this one at the same version and re-declares its extras and
 # [project.scripts] (scripts/ci/build_distributions.py).
 name = "dodaios"
-version = "6.0.1"
+version = "6.1.1"
 description = "All your coding agents in one chat. Open source, installed on your own machine."
 requires-python = ">=3.11,<3.15"
 readme = "README.md"
@@ -227,7 +227,7 @@ dependencies = [
     # speed extra is optional and pulled source-only httptools on Windows ARM64.
     "uvicorn>=0.32",
     "websockets>=13",
-    "filelock>=4.2.1",  # security floor: advisories fixed in 4.2.1
+    "filelock>=4.3.0",  # security floor: advisories fixed in 4.3.0
     "jsonschema>=4.23",
     "packaging>=24.0",
     # Skill-System + MCP (Phase 1c). The loaders already parse frontmatter via
@@ -1021,10 +1021,10 @@ dodaios = [
     "ui/pets/template/*.json",
     "ui/pets/template/*.png",
     # Built-in looks (docs/looks.md), read via Path(__file__) in
-    # dodaios/ui/looks/loader.py.
-    "ui/looks/builtin/*/*.json",
-    "ui/looks/builtin/*/*.html",
-    "ui/looks/builtin/*/*.svg",
+    # dodaios/looks/loader.py.
+    "looks/builtin/*/*.json",
+    "looks/builtin/*/*.html",
+    "looks/builtin/*/*.svg",
     # Built-in skills: SKILL.md plus their reference/asset/script support
     # files (e.g. skill-creator ships references/, scripts/, agents/,
     # assets/ alongside its SKILL.md). Extension-scoped rather than

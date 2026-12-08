@@ -1107,6 +1107,9 @@
     "delivery_failed": "Failed",
     "placeholder": "Ask anything…",
     "placeholder_jarvis": "Ask anything, @ to mention, / for actions",
+    "memories_used_one": "1 memory used",
+    "memories_used_many": "{n} memories used",
+    "memories_used_none": "No memories used",
     "placeholder_working": "Write “stop” to stop…",
     "empty_subtitle": "{name} with a keyboard — the same assistant the microphone reaches. The model you pick is what {name} runs on for this chat.",
     "empty_subtitle_agent": "A coding agent works on the files in this folder — not on your memory, your wiki or your calendar. Pick a model. Then ask.",
@@ -10867,6 +10870,7 @@
     "in_worktree": "Works in the worktree {worktree}",
     "started_by_lead": "Started by {name}",
     "started_by_agent": "Started by a Dodaios agent",
+    "runs_in_cloud": "Runs in the provider's cloud",
     "pr_state_open": "Open",
     "pr_state_draft": "Draft",
     "pr_state_queued": "In merge queue",
@@ -12496,6 +12500,10 @@
       "paper": {
         "name": "Paper",
         "description": "Warm cream paper with brown ink and no animation."
+      },
+      "winter": {
+        "name": "Winter",
+        "description": "Frosted arctic blue and crisp snow with gentle flakes falling."
       }
     }
   },

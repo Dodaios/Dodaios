@@ -693,7 +693,7 @@
       "local_review": "A alteração aguarda a tua revisão no branch local {branch}.",
       "pull_opened": "Pull request #{number} aberto.",
       "pull_adopted": "O agente abriu o pull request #{number} por conta própria; assumido.",
-      "pull_held": "O pull request fica como rascunho e sem merge automático, para que nada seja integrado sem ser visto.",
+      "pull_held": "Merge automático desligado no pull request aberto, para que nada seja integrado sem ser visto.",
       "ci_failed": "As verificações do pull request falharam ({checks}); de volta ao agente.",
       "merge_refused": "Não integrado: {reason}",
       "merged": "Integrado tal como foi construído.",

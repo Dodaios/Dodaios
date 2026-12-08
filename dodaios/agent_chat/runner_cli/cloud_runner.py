@@ -27,7 +27,7 @@ from typing import Any, Final
 
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.events import make_event
-from dodaios.agent_chat.runner_cli.base import CliUnavailable
+from dodaios.agent_chat.runner_cli.base import CliUnavailable, _argv_prompt, _json_flag_value
 from dodaios.agent_chat.runner_cli.claude_cloud_stream import (
     fetch_claude_cloud_status,
     fetch_latest_sequence_num,
@@ -103,7 +103,7 @@ def _detect_github_repo(cwd: Path) -> str:
     try:
         from dodaios.agentic_ide import github_link
 
-        return github_link.bound_repository(cwd) or github_link.remote_repository(cwd)
+        return github_link.folder_repository(cwd)
     except (OSError, ImportError) as exc:
         log.debug("github repo detection skipped for %s: %s", cwd, exc)
         return ""
@@ -306,12 +306,18 @@ def _build_claude_cloud_argv(
     if model:
         argv += ["--model", model]
     if effort == "ultracode":
-        argv += ["--effort", "xhigh", "--settings", json.dumps({"ultracode": True})]
+        argv += [
+            "--effort",
+            "xhigh",
+            "--settings",
+            _json_flag_value(prefix, json.dumps({"ultracode": True})),
+        ]
     elif effort:
         argv += ["--effort", effort]
     if resume:
         return [*argv, "-p", "--output-format", "json", "--cloud", resume], prompt, None
-    if os.name == "nt" and len(prompt) > _WIN_ARGV_MAX_CHARS:
+    safe_prompt = _argv_prompt(prefix, prompt)
+    if os.name == "nt" and len(safe_prompt) > _WIN_ARGV_MAX_CHARS:
         return (
             [],
             None,
@@ -327,7 +333,7 @@ def _build_claude_cloud_argv(
                 "Use the default Claude Cloud target for Anthropic-hosted environments.",
             )
         argv += ["--environment", cloud_env]
-    argv += ["--cloud", prompt]
+    argv += ["--cloud", safe_prompt]
     return argv, None, None
 
 
@@ -901,6 +907,12 @@ async def run_async_cloud_turn(
     cloud_branch: str = "",
 ) -> tuple[str, str | None, str | None]:
     """Execute one turn against an async provider cloud CLI."""
+    if cloud_repo and not resume:
+        # A thread set up before the repository was renamed still names the old
+        # one; GitHub answers under both, but the cloud should see today's name.
+        from dodaios.agentic_ide import github_link
+
+        cloud_repo = await asyncio.to_thread(github_link.current_repository, cloud_repo)
     try:
         if runner == "claude-cli":
             return await _run_claude_cloud_turn(

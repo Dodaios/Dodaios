@@ -86,6 +86,7 @@ class CallAudio:
         self.turn: Callable[[str], Awaitable[None]] | None = None
         #: The person's level on the Dodaios Bar comes from what reaches the
         #: client only: the call's own voice in the microphone moved it too.
+        self.completed: Callable[[], Awaitable[None]] | None = None
         self._meter = f"google-call-{id(self)}"
 
     async def start(self) -> str:
@@ -240,16 +241,22 @@ class CallAudio:
             self._quiet_until = time.monotonic() + _ECHO_TAIL_S + max(0.0, min(latency, 1.0))
         self._speaker_warned = False
 
-    async def _on_speaker(self, step: Callable[[], Awaitable[object]]) -> None:
+    @property
+    def played_seconds(self) -> float:
+        return self._playback.played_seconds if self._playback else 0.0
+
+    async def _on_speaker(self, step: Callable[[], Awaitable[object]]) -> object:
         """One step on the app's speaker. A fault there never cuts the line:
         the person is still heard, and the next answer opens the speaker anew."""
         try:
-            await step()
+            return await step()
         except Exception as exc:  # broad-except: an audio backend's faults share no type; logged
             if not self._speaker_warned:
                 # Once per answer: the frames of one answer fail the same way.
                 self._speaker_warned = True
                 log.warning("Google call: the speaker failed (%s: %s)", type(exc).__name__, exc)
+
+        return None
 
     async def _play(self, pcm: bytes, rate: int) -> None:
         playback = self._playback
@@ -283,7 +290,9 @@ class CallAudio:
         playback = self._playback
         if playback is not None:
             # Returns once the answer has been played out.
-            await self._on_speaker(playback.finish_turn)
+            drained = await self._on_speaker(playback.finish_turn)
+            if drained and self._talking and self.completed and not self.pipe._player.output_muted:
+                await self.completed()
         await self._heard_out()
 
     async def _clear(self) -> None:

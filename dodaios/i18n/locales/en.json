@@ -693,7 +693,7 @@
       "local_review": "The change waits on the local branch {branch} for your review.",
       "pull_opened": "Opened pull request #{number}.",
       "pull_adopted": "The agent opened pull request #{number} itself; taken over.",
-      "pull_held": "Held the pull request as a draft with auto-merge off, so nothing merges unseen.",
+      "pull_held": "Kept auto-merge off on the open pull request, so nothing merges unseen.",
       "ci_failed": "Checks on the pull request failed ({checks}); sent back to the agent.",
       "merge_refused": "Not merged: {reason}",
       "merged": "Merged as built.",

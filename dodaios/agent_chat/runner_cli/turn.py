@@ -605,6 +605,28 @@ async def _prepare_handover_prompt(
     return packet.apply(raw_prompt)
 
 
+def _recall_query(user_text: str, recall_text: str | None) -> str:
+    """Return the clean user message for vault recall in ``build_identity``."""
+    return user_text if recall_text is None else recall_text
+
+
+def _cli_memory_watch(identity: bool, handle: Any) -> Any:
+    """Listen for a Jarvis CLI seat's prompt. A coding thread has no identity."""
+    if not identity:
+        return None
+    from dodaios.agent_chat.memories_used import open_memory_watch
+
+    return open_memory_watch("cli", handle.emit, handle.turn_id)
+
+
+def _close_cli_memory_watch(token: Any) -> None:
+    if token is None:
+        return
+    from dodaios.agent_chat.memories_used import close_memory_watch
+
+    close_memory_watch(token)
+
+
 async def run_cli_turn(
     handle: TurnHandle,
     user_text: str,
@@ -613,6 +635,7 @@ async def run_cli_turn(
     identity: bool = False,
     bridge: Any | None = None,
     always_allowed: set[str] | None = None,
+    recall_text: str | None = None,
 ) -> str | None:
     """Run one CLI turn. Returns the vendor session id to persist (or None).
 
@@ -634,6 +657,9 @@ async def run_cli_turn(
     recovery = ToolRecovery()
     original_emit = handle.emit
     original_ask = handle.request_approval
+    # Capture the clean user query before lead framing, language notes, or
+    # coding-thread prompts are wrapped around ``user_text``.
+    identity_user_text = _recall_query(user_text, recall_text)
     # A lead turn is kept with what the CLI was handed and its first move,
     # for the replay benchmark (``dodaios.rsi.lead_turns``).
     lead_record = _rc._lead_record(handle, user_text) if identity else None
@@ -687,7 +713,7 @@ async def run_cli_turn(
         ident = await dodaios_harness.build_identity(
             session_id=session.session_id,
             turn_id=handle.turn_id,
-            user_text=user_text,
+            user_text=identity_user_text,
             history=handle.history,
             resume=resume,
             with_file=(runner in _CLAUDE_CODE_RUNNERS),
@@ -721,6 +747,9 @@ async def run_cli_turn(
     user_text = _frame_coding_prompt(prompt_body, runner, handle, new_conversation=resume is None)
     tool_context = register_turn(session.session_id) if identity else None
     record_token = _rc._LEAD_RECORD.set(lead_record)
+    # A Jarvis CLI seat carries the vault block in the identity or the message.
+    # A coding thread (no identity) does not, and is not watched.
+    memory_watch = _cli_memory_watch(identity, handle)
     try:
         outcome = await _rc._run_cli_once(
             handle, user_text, runner, resume, identity=ident, bridge=bridge
@@ -745,7 +774,7 @@ async def run_cli_turn(
                 ident = await dodaios_harness.build_identity(
                     session_id=session.session_id,
                     turn_id=handle.turn_id,
-                    user_text=user_text,
+                    user_text=identity_user_text,
                     history=handle.history,
                     resume=None,
                     with_file=(runner in _CLAUDE_CODE_RUNNERS),
@@ -825,6 +854,7 @@ async def run_cli_turn(
                 resume=resume,
             )
     finally:
+        _close_cli_memory_watch(memory_watch)
         _rc._LEAD_RECORD.reset(record_token)
         _TURN_SEATS.reset(seats_token)
         unregister_turn(session.session_id, tool_context)
@@ -833,6 +863,9 @@ async def run_cli_turn(
             bridge.disarm(ref)
         if ident is not None:
             dodaios_harness.remove_identity_file(ident.path)
+    from dodaios.agent_chat.memories_used import drain_memories_used
+
+    await drain_memories_used()
     await handle.emit(
         make_event(
             "turn_finished",

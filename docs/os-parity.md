@@ -674,7 +674,7 @@ workspace still ends its agent.
 
 One capability probe, `pty_host_client.host_available()` (a PTY backend exists
 and the build is not frozen), decides it on every OS. The host is spawned
-detached through `dodaios.ui.relauncher.spawn_detached`: on Windows with
+detached through `dodaios.desktop_shell.relauncher.spawn_detached`: on Windows with
 `DETACHED_PROCESS | CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB` (retried
 without breakaway when a parent job forbids it), on macOS and Linux with
 `start_new_session`. It owns the ConPTY / POSIX PTYs and their kill-on-close
@@ -744,15 +744,22 @@ least 1920 CSS pixels wide and at 100 % below that (`defaultAppZoomLevel` in
 `lib/appZoom.ts`). The start level is settled once per profile and stored; a
 level the person picked earlier is kept. The reset chord returns to that
 start level, not to 100 %. The level goes to the WebView engine,
-never to CSS `zoom`, so `100vh` layouts reflow instead of overflowing:
-Windows sets WebView2 `ZoomFactor` on the UI thread, macOS 11+ sets
-WKWebView `pageZoom` on the main thread, Linux sets WebKitGTK
+never to CSS `zoom`, so `100vh` layouts reflow instead of overflowing. The
+Electron shell zooms the asking window over its preload bridge
+(`setZoomFactor`, no backend round trip). The pywebview shell goes through
+`/api/window/zoom`: Windows sets WebView2 `ZoomFactor` on the UI thread,
+macOS 11+ sets WKWebView `pageZoom` on the main thread, Linux sets WebKitGTK
 `zoom_level` on the GLib loop (`dodaios/ui/window_zoom.py`). The Qt backend,
 macOS 10.x, a browser tab and a headless server answer `ok: false`; the page
-then leaves the keys alone (a browser keeps its own zoom). `+` and `-` are
+then leaves the keys alone (a browser keeps its own zoom). Only that answer
+turns app zoom off; a request that merely failed is tried again. The page is
+the only thing that zooms: the Electron shell's menu is Electron's default
+menu without its zoom entries (`electron_shell/app_menu.js`), which zoomed
+off the ladder whenever the page left the keys alone. `+` and `-` are
 matched by the character typed, so German and US layouts both work
-(`lib/appZoom.ts`). Windows verified live on the Dev instance; macOS and
-Linux branches are unit-tested with fakes only. Tests:
+(`lib/appZoom.ts`); `=` typed with no key position (a mouse utility's
+button) and the `ZoomIn` / `ZoomOut` keys of devices with zoom buttons count
+too. Windows verified live on the Dev instance. Tests:
 `tests/unit/ui/test_window_zoom.py`, `src/lib/appZoom.test.ts`,
 `src/hooks/useAppZoom.test.tsx`.
 
@@ -765,8 +772,30 @@ its middle-click auto-scroll; on Linux it is left alone, because it pastes.
 The engine's own Ctrl + wheel zoom is cancelled everywhere, because it would
 skip the ladder, the size bubble and the stored level. Surfaces that zoom
 their own content on Ctrl + wheel (whiteboard, run graph, team canvas, clip
-timeline) carry `data-own-wheel-zoom` and keep both gestures. Tests:
-`src/lib/appZoomWheel.test.ts`; checked on Windows in a WebView2 window.
+timeline) carry `data-own-wheel-zoom` and keep both gestures. The wheel
+steps once per notch, counted like Chrome in `wheelDeltaY` (120 per notch):
+pixels alone made Windows set to one line per notch need two notches and a
+high-resolution wheel step twice per notch. Both measures are multiplied by
+the zoom level, and nine tenths of a notch count as one: zoomed in, the engine
+shrinks a notch by the level and rounds it (at 110 % to 109 units and to a
+hair under 100 px), and before that every step past 100 % took two notches on
+Windows and macOS. A touchpad pinch reports no
+notches and is measured in pixels. A held press ends when an event shows the
+button up; WebKit reports no buttons on wheel events, so there only a move,
+a release, a key or another button ends it. Tests:
+`src/lib/appZoomWheel.test.ts`.
+
+Real input on all three systems: the workflow `app-zoom-input.yml` runs
+`scripts/ci/app_zoom_input/run.mjs` on Linux (Xvfb), Windows and macOS. It
+starts the real Electron shell with the app's own `useAppZoom`, sends every
+gesture through the OS like a physical device (XTest, user32, Quartz) and
+checks the level the app chose and the zoom the engine drew: the keys,
+Ctrl + wheel at 100 % and zoomed in, the held and the clicked wheel, plain
+scrolling, and nothing zooming while app zoom is off. Its job summary lists
+the wheel events the engine reported for each failed gesture; the JSON
+report keeps every raw event. Run it locally with `xvfb-run node
+scripts/ci/app_zoom_input/run.mjs` after `npm ci` in the frontend and in
+`dodaios/ui/electron_shell`.
 
 ## Window caption (2026-09-21, T2)
 
@@ -1383,7 +1412,7 @@ experiences today.
 | P-35 | Low | Desktop shell | The embedded browser's profile is PERSISTENT (`webview.start(private_mode=False, storage_path=<data>/webview)`) so the frontend's `localStorage` — deck/classic surface, pane sizes, favourites, theme cache — survives a restart (2026-08-18: pywebview's default private mode parked the WebView2 profile in a fresh `%TEMP%` folder per launch and the interface forgot every pick). The same call is honoured by every pywebview backend (Edge `UserDataFolder`, WebKitGTK `WebsiteDataManager`, Qt profile path, Cocoa's default persistent data store) but has only been RUN against Windows/WebView2 | `dodaios/ui/desktop_app.py::webview_storage_dir` | Honest everywhere: a checkout without a writable data directory falls back to the per-user directory, then to private mode with a logged warning — the interface still works, it only forgets its cosmetic picks. macOS/Linux live check pending: resize a pane, restart, confirm the size is still there |
 | P-36 | Low | Coding-CLI panes | DeepSeek Harness is the one registered CLI whose interface is NOT the terminal. Upstream removed its terminal front door and publishes no `@deepseek-ai/dsh-tui*` bundle (checked 2026-08-22), so the two shipped profiles are `web` — a server the pane boots, whose UI opens in the default browser — and `headless`, which answers one task and exits. The pane therefore runs and is detected like every other entry, but declines the keystroke channel (`accepts_typed_prompts=False`), so the prompt bar, voice fan-out and CLI never type into it, and it has no transcript, recap or conversation resume | `dodaios/workspace/agents.py` (the `deepseek-harness` entry), `dodaios/agentic_ide/session.py::accepts_prompts`, upstream `apps/cli/README.md` | Identical on all three OSes — one npm package, one Node entrypoint, no native binary and no OS-specific installer. The one difference is not ours: on a host with no browser (headless Linux, an SSH launch) the harness prints its URL instead of opening it, which is the honest degradation and leaves the pane usable over a forwarded port |
 
-| P-37 | Low | Dev instance | A second desktop app from the same checkout (`--instance dev` / `DODAIOS_INSTANCE=dev`, see `docs/dev-instance.md`) is built OS-neutral — own `data-dev/`, ports +100, own single-instance lock, window title, DEV-badged icon, no wake word / global hotkeys / chat channels / autostart / on-screen overlay (the dev app boots the NullOverlay at runtime and its overlay-style route answers 409, so a pick there can never rewrite the shared `jarvis.toml`) — but only the WINDOWS identity layer has been run live: AUMID `PersonalJarvis.PersonalJarvis.Dev`, Start-Menu shortcut `Personal Jarvis Dev.lnk`, branded `PersonalJarvisDev.exe`, tray tooltip. Linux gets its own `.desktop` entry + `StartupWMClass` through the same code path (unverified live). macOS has NO separate bundle for the dev instance: the dock shows the default app's bundle icon, and an in-app restart of the dev instance re-enters through the interpreter directly (`build_launch_command` skips the LaunchServices bundle for a non-default instance, because `open -a` would not carry `DODAIOS_INSTANCE` and would bring it back as a second default app) — so the restarted dev app has no TCC attachment of its own | `dodaios/core/instance.py`, `dodaios/desktop_shell/icon_utils.py` (instance-bound constants), `dodaios/ui/relauncher.py::build_launch_command` | Windows: full parity, verified live. Linux desktop: expected parity (title, icon, tray, data, ports), entry unverified. macOS: functional (data, ports, title, ambient duties, in-app restart), dock icon degrades as described — the dev window is still told apart by its title and the DEV tag in the sidebar |
+| P-37 | Low | Dev instance | A second desktop app from the same checkout (`--instance dev` / `DODAIOS_INSTANCE=dev`, see `docs/dev-instance.md`) is built OS-neutral — own `data-dev/`, ports +100, own single-instance lock, window title, DEV-badged icon, no wake word / global hotkeys / chat channels / autostart / on-screen overlay (the dev app boots the NullOverlay at runtime and its overlay-style route answers 409, so a pick there can never rewrite the shared `jarvis.toml`) — but only the WINDOWS identity layer has been run live: AUMID `PersonalJarvis.PersonalJarvis.Dev`, Start-Menu shortcut `Personal Jarvis Dev.lnk`, branded `PersonalJarvisDev.exe`, tray tooltip. Linux gets its own `.desktop` entry + `StartupWMClass` through the same code path (unverified live). macOS has NO separate bundle for the dev instance: the dock shows the default app's bundle icon, and an in-app restart of the dev instance re-enters through the interpreter directly (`build_launch_command` skips the LaunchServices bundle for a non-default instance, because `open -a` would not carry `DODAIOS_INSTANCE` and would bring it back as a second default app) — so the restarted dev app has no TCC attachment of its own | `dodaios/core/instance.py`, `dodaios/desktop_shell/icon_utils.py` (instance-bound constants), `dodaios/desktop_shell/relauncher.py::build_launch_command` | Windows: full parity, verified live. Linux desktop: expected parity (title, icon, tray, data, ports), entry unverified. macOS: functional (data, ports, title, ambient duties, in-app restart), dock icon degrades as described — the dev window is still told apart by its title and the DEV tag in the sidebar |
 
 | P-40 | Low | Local realtime | The spawn-time FREE-accelerator-memory gate (2026-09-01, BUG-204's unfixed half) reads free VRAM only through NVIDIA tooling (NVML, else `nvidia-smi memory.free`). Apple unified memory and ROCm have no cheap free-memory reading here, so those hosts answer `(0.0, "none")` = *unknown* — and an unknown reading deliberately ALLOWS the spawn (AP-22: refusing on a number nobody can read would brick every non-NVIDIA box; the install preflight already vouched for the hardware class) | `dodaios/hardware/detection.py::free_accelerator_gb`, `dodaios/realtime/local_server/supervisor.py::_accelerator_memory_refusal`, `tests/contract/test_accelerator_memory_probe.py` | NVIDIA hosts (all OSes): a card provably too full refuses with one honest log line and the hosted fallback takes the call. macOS/ROCm: unchanged behaviour — the gate is a no-op there by design, recorded here so nobody "fixes" the asymmetry by inventing a free-memory number |
 | P-41 | Info | Process priority | Autostart process priority is a WINDOWS-only defect class: Task Scheduler's default (7) started the whole tree BelowNormal (BUG-210); the fix (`-Priority 5` + raise-only `ensure_normal_process_priority`) is capability-gated and a quiet no-op elsewhere. macOS LaunchAgents already run `ProcessType=Interactive` (`dodaios/autostart/macos.py`) and Linux XDG autostart is not niced — neither OS needs, nor gets, a priority write. The JarvisBar loop-waker (BUG-202) stays Windows-only for the same shape of reason: the lost-timer sleep is a Tcl *Windows notifier* failure mode; X11/Aqua notifiers wait on a socket/run loop and have never shown it (`dodaios/core/process_utils.py::thread_message_loop_wake_supported`) | `dodaios/autostart/windows.py`, `dodaios/core/process_utils.py::ensure_normal_process_priority` | macOS/Linux: nothing to repair, nothing written. A future report of a frozen Linux bar should be diagnosed fresh (py-spy), never "fixed" by porting the WM_NULL waker to a platform whose notifier cannot lose timers that way |

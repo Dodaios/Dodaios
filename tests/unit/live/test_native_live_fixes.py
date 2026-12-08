@@ -227,6 +227,7 @@ async def test_no_own_model_means_the_adapter_default_not_another_providers(call
     await live.start()
     try:
         assert provider.opened_with[0].model == ""
+        assert live.sent("audio_ready")[0]["model"] == "provider-default"
     finally:
         await live.session.end()
 

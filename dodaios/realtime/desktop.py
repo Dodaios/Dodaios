@@ -553,6 +553,15 @@ class DesktopRealtimePlayback:
             raise RuntimeError("Cannot change realtime sample rate during playback")
         self._sample_rate = rate
 
+    @property
+    def played_seconds(self) -> float:
+        """Device-written audio belonging to this turn, less output latency."""
+        player = self._player
+        rate = getattr(player, "_active_device_rate", 0)
+        if not rate or self._task is None or player.last_write_owner_task_id != id(self._task):
+            return 0.0
+        return max(0.0, player.frames_written / rate - player.output_latency_s)
+
     async def finish_turn(self) -> bool:
         """Confirm only a turn that drained without cancellation or timeout."""
         queue, task = self._queue, self._task

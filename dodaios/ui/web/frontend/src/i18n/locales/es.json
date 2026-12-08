@@ -1107,6 +1107,9 @@
     "delivery_failed": "Error",
     "placeholder": "Pregunta lo que quieras…",
     "placeholder_jarvis": "Pregunta lo que quieras, @ para mencionar, / para acciones",
+    "memories_used_one": "1 recuerdo usado",
+    "memories_used_many": "{n} recuerdos usados",
+    "memories_used_none": "Ningún recuerdo usado",
     "placeholder_working": "«stop» para detener…",
     "empty_subtitle": "{name} con teclado: el mismo asistente que atiende el micrófono. El modelo que elijas es sobre lo que corre {name} en este chat.",
     "empty_subtitle_agent": "Un agente de código trabaja en los archivos de esta carpeta, no en tu memoria, tu wiki ni tu calendario. Elige un modelo. Luego pregunta.",
@@ -10867,6 +10870,7 @@
     "in_worktree": "Trabaja en el worktree {worktree}",
     "started_by_lead": "Iniciado por {name}",
     "started_by_agent": "Iniciado por un agente de Dodaios",
+    "runs_in_cloud": "Se ejecuta en la nube del proveedor",
     "pr_state_open": "Abierto",
     "pr_state_draft": "Borrador",
     "pr_state_queued": "En la cola de fusión",
@@ -12496,6 +12500,10 @@
       "paper": {
         "name": "Papel",
         "description": "Papel crema cálido con tinta marrón, sin animación."
+      },
+      "winter": {
+        "name": "Invierno",
+        "description": "Azul ártico helado y nieve fresca con copos que caen despacio."
       }
     }
   },

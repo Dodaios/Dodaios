@@ -117,7 +117,7 @@ _LOCK_ACQUIRE_TIMEOUT = 0.0
 #: Delay before the selected realtime transport is pre-opened in the
 #: background. Long enough to stay out of the brain/MCP build's CPU and disk
 #: window, far shorter than a user reaching for the wake word.
-_REALTIME_WARM_DELAY_S = 5.0
+_REALTIME_WARM_DELAY_S = 1.5
 
 #: How long the warm waits for voice to report itself usable before warming
 #: anyway. Voice never becoming usable is normal on a host with no microphone,
@@ -289,13 +289,11 @@ class SingleInstanceError(RuntimeError):
 # ---------------------------------------------------------------------------
 
 
-# The file sink and its writer thread live in ``dodaios.ui.desktop_log`` so the
-# launcher can install them BEFORE this module (and the config graph it drags
-# in) is imported. Re-exported here: the names are part of this module's
-# surface for tests and for the crash hooks below.
-from dodaios.ui.desktop_log import (  # noqa: E402 — keep the section grouping
-    _AsyncLogWriter,  # noqa: F401 — re-exported for tests
-    _install_desktop_log_sink,
+# The file sink and its writer thread live in ``dodaios.desktop_shell.desktop_log``
+# so the launcher can install them BEFORE this module (and the config graph it
+# drags in) is imported. The crash hooks below use the sink installer.
+from dodaios.desktop_shell.desktop_log import (  # noqa: E402 — keep the section grouping
+    install_desktop_log_sink,
 )
 
 _CRASH_HOOKS_INSTALLED = False
@@ -1905,7 +1903,7 @@ class DesktopApp:
         # data/jarvis_desktop.log so every crash is visible. Idempotent:
         # calling add() with an identical sink would duplicate it, hence the
         # module-global guard.
-        _install_desktop_log_sink(DATA_DIR / "jarvis_desktop.log")
+        install_desktop_log_sink(DATA_DIR / "jarvis_desktop.log")
         # ...and the sink alone is not enough: it only records what someone
         # logs. A thread that dies on an exception reports to a stderr that
         # does not exist here, so the crash that matters most is the one the
@@ -2759,7 +2757,7 @@ class DesktopApp:
         An overlay style that needs a brand-new Tk root (e.g. bar → voice orb)
         cannot be applied live (BUG-031 — ``Tcl_AsyncDelete`` cross-thread
         abort). Instead of asking the user to close + reopen by hand, this
-        spawns a detached relauncher (``dodaios.ui.relauncher``) that waits for
+        spawns a detached relauncher (``dodaios.desktop_shell.relauncher``) that waits for
         THIS process to exit — releasing the single-instance mutex — and then
         starts a fresh launcher, and triggers a clean quit 0.8 s later (the same
         path as the tray "Quit": ``_user_requested_quit`` + ``window.destroy``).
@@ -2802,7 +2800,7 @@ class DesktopApp:
         """
         from loguru import logger
 
-        from dodaios.ui.relauncher import (
+        from dodaios.desktop_shell.relauncher import (
             desktop_launch_args,
             detached_creationflags,
             fresh_user_env,
@@ -2889,7 +2887,7 @@ class DesktopApp:
         """
         from loguru import logger
 
-        from dodaios.ui.relauncher import run_restart_quit_sequence
+        from dodaios.desktop_shell.relauncher import run_restart_quit_sequence
 
         window = getattr(self, "_window", None)
         if window is None and not self._detached_windows and not getattr(

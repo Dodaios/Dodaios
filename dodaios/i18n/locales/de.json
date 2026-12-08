@@ -693,7 +693,7 @@
       "local_review": "Die Änderung wartet auf dem lokalen Branch {branch} auf deine Durchsicht.",
       "pull_opened": "Pull Request #{number} eröffnet.",
       "pull_adopted": "Der Agent hat Pull Request #{number} selbst eröffnet; übernommen.",
-      "pull_held": "Pull Request als Entwurf gehalten und Auto-Merge abgeschaltet, damit nichts ungesehen gemergt wird.",
+      "pull_held": "Auto-Merge am offenen Pull Request abgeschaltet, damit nichts ungesehen gemergt wird.",
       "ci_failed": "Prüfungen am Pull Request sind fehlgeschlagen ({checks}); zurück an den Agenten.",
       "merge_refused": "Nicht gemergt: {reason}",
       "merged": "Unverändert gemergt.",

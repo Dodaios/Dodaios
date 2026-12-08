@@ -105,6 +105,34 @@ def _signature(schema: Any) -> str:
     return ", ".join(parts)
 
 
+def _spoken_turns(text: str) -> list[tuple[str, str]]:
+    """Every user turn inside ``<talker_agent_context>``, paired with its timestamp."""
+    talk = _TALK.search(text)
+    if talk is None:
+        return [("", text)] if text else []
+    turns: list[tuple[str, str]] = []
+    stamp = ""
+    said: list[str] = []
+    for line in talk.group(1).splitlines():
+        stripped = line.strip()
+        match = _TALK_LINE.match(stripped)
+        if match is None:
+            continue
+        if match.group(1) == "talker":
+            if said:
+                turns.append((stamp, " ".join(said)))
+                said = []
+            continue
+        if not said:
+            stamp = stripped.partition("]")[0]
+        words = match.group(2).strip().strip('"').rstrip("-").strip()
+        if words:
+            said.append(words)
+    if said:
+        turns.append((stamp, " ".join(said)))
+    return turns
+
+
 def spoken_request(text: str) -> str:
     """The person's own words out of what the client hands its thinking model.
 
@@ -115,32 +143,6 @@ def spoken_request(text: str) -> str:
     """
     turns = _spoken_turns(text)
     return turns[-1][1] if turns else ""
-
-
-def _spoken_turns(text: str) -> list[tuple[str, str]]:
-    talk = _TALK.search(text)
-    if talk is None:
-        return [("", text)]
-    turns: list[tuple[str, str]] = []
-    stamp = ""
-    said: list[str] = []
-    for line in talk.group(1).splitlines():
-        match = _TALK_LINE.match(line.strip())
-        if match is None:
-            continue
-        if match.group(1) == "talker":
-            if said:
-                turns.append((stamp, " ".join(said)))
-                said = []
-            continue
-        if not said:
-            stamp = line.strip().partition("]")[0]
-        words = match.group(2).strip().strip('"').rstrip("-").strip()
-        if words:
-            said.append(words)
-    if said:
-        turns.append((stamp, " ".join(said)))
-    return turns
 
 
 def _tool_line(item: Any, limit: int) -> str:
@@ -226,6 +228,9 @@ class GoogleVoiceTools:
         self._manager: Any = None
         self._launch_lock = asyncio.Lock()
         self._launch_results: dict[tuple[str, str], dict[str, Any]] = {}
+        self._fulfilled_orders: set[tuple[str, str]] = set()
+        #: In-flight tool executions retained across MCP teardown on hangup.
+        self._inflight: set[asyncio.Task[Any]] = set()
 
     def bind(self, call_id: str, used: list[tuple[int, str]]) -> None:
         """Act for the call ``call_id`` from now on: tools started ready for the next call.
@@ -236,6 +241,7 @@ class GoogleVoiceTools:
         self.call_id = call_id
         self._launch_results.clear()
         self.used = used
+        self._fulfilled_orders.clear()
         if self.bridge is not None:
             self.bridge.approve_for(f"voice:{call_id}")
 
@@ -397,6 +403,41 @@ class GoogleVoiceTools:
             return ""
         return str(data.get("lastUserInput") or "")
 
+    def _client_prompt(self, name: str) -> str:
+        return spoken_request(self._client_briefing(name))[:16000]
+
+    def _resolve_client_prompt(self, briefing: str) -> tuple[str, tuple[str, str] | None]:
+        """Resolve the user words governing this tool call across brief mid-flight asides."""
+        turns = _spoken_turns(briefing)
+        if not turns:
+            return "", None
+        latest_stamp, latest_words = turns[-1]
+        from dodaios.realtime.tools import (
+            is_brief_midflight_interjection,
+            is_explicit_action_order,
+        )
+
+        if is_explicit_action_order(latest_words, language=self.language):
+            return latest_words[:16000], (latest_stamp, latest_words)
+        if is_brief_midflight_interjection(latest_words, language=self.language):
+            for prev_stamp, prev_words in reversed(turns[:-1]):
+                if is_brief_midflight_interjection(prev_words, language=self.language):
+                    continue
+                order_key = (prev_stamp, prev_words)
+                if (
+                    is_explicit_action_order(prev_words, language=self.language)
+                    and order_key not in self._fulfilled_orders
+                ):
+                    return prev_words[:16000], order_key
+                break
+        return latest_words[:16000], None
+
+    def _is_consequential_call(self, name: str, arguments: dict[str, Any]) -> bool:
+        probe = getattr(self.bridge, "is_consequential_call", None)
+        if callable(probe):
+            return bool(probe(name, arguments))
+        return not bool(self.bridge.allows_unprompted_read(name))
+
     async def invoke(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not self.admitted:
             return {"success": False, "error": "The voice call is not active."}
@@ -422,7 +463,7 @@ class GoogleVoiceTools:
                     self._launch_results[launch] = {
                         "success": False, "error": "Launch unconfirmed. Inspect the work board.",
                     }
-                    result = await self._execute(name, arguments, launch[1])
+                    result = await self._execute(name, arguments, launch[1][:16000], launch)
                     output = result.get("output")
                     if (isinstance(output, dict)
                             and output.get("status") in {"image_selection_required", "needs_revision"}
@@ -433,21 +474,89 @@ class GoogleVoiceTools:
                     else:
                         self._launch_results[launch] = result
                     return result
-        return await self._execute(name, arguments, spoken_request(briefing))
+        client_prompt, order_key = self._resolve_client_prompt(briefing)
+        return await self._execute(name, arguments, client_prompt, order_key)
 
-    async def _execute(self, name: str, arguments: dict[str, Any], words: str) -> dict[str, Any]:
-        with voice_tool_scope(self.call_id):
-            _, result = await self.bridge.execute_client_tool(
-                name, arguments, client_prompt=words[:16000],
+    async def _execute(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        client_prompt: str,
+        order_key: tuple[str, str] | None,
+    ) -> dict[str, Any]:
+        from dodaios.core.voice_handoff import (
+            InflightVoiceWork,
+            mark_inflight_delivered,
+            record_post_hangup_result,
+            record_tool_executed,
+            track_inflight_work,
+        )
+
+        call_id = self.call_id
+        work_id = f"google:{call_id}:{secrets.token_hex(6)}"
+
+        async def _run_tool() -> dict[str, Any]:
+            with voice_tool_scope(call_id, request=client_prompt):
+                _, tool_result = await self.bridge.execute_client_tool(
+                    name, arguments, client_prompt=client_prompt,
+                )
+            if name == "workspace-orchestrate" and arguments.get("action") == "create":
+                from dodaios.live.launch_order import LaunchOrder
+
+                reply = LaunchOrder("", client_prompt, receipt=tool_result).required_reply(
+                    self.language,
+                )
+                if reply:
+                    tool_result = {**tool_result, "success": False, "message": reply}
+            if tool_result.get("success"):
+                self.used.append((time.time_ns(), name))
+                if order_key is not None and self._is_consequential_call(name, arguments):
+                    self._fulfilled_orders.add(order_key)
+            record_tool_executed(
+                call_id,
+                name,
+                summary=client_prompt[:200],
+                succeeded=bool(tool_result.get("success")),
             )
-        if name == "workspace-orchestrate" and arguments.get("action") == "create":
-            from dodaios.live.launch_order import LaunchOrder
+            if not self.admitted:
+                record_post_hangup_result(
+                    call_id,
+                    InflightVoiceWork(
+                        work_id=work_id,
+                        tool=name,
+                        summary=client_prompt[:200],
+                        request_text=client_prompt,
+                        language=self.language,
+                        settled=True,
+                        status="done" if tool_result.get("success") else "failed",
+                        result=tool_result,
+                        requires_followup=True,
+                    ),
+                )
+            return tool_result
 
-            reply = LaunchOrder("", words, receipt=result).required_reply(self.language)
-            if reply:
-                result = {**result, "success": False, "message": reply}
-        if result.get("success"):
-            self.used.append((time.time_ns(), name))
+        task: asyncio.Task[dict[str, Any]] = asyncio.create_task(
+            _run_tool(), name=f"google-voice-tool-{name[:24]}"
+        )
+        self._inflight.add(task)
+        task.add_done_callback(self._inflight.discard)
+        track_inflight_work(
+            call_id,
+            InflightVoiceWork(
+                work_id=work_id,
+                tool=name,
+                summary=client_prompt[:200],
+                request_text=client_prompt,
+                language=self.language,
+                future=task,
+                requires_followup=True,
+            ),
+        )
+        # Shield the running tool from an MCP HTTP disconnect when the user
+        # hangs up mid-execution so already-started work finishes cleanly.
+        result = await asyncio.shield(task)
+        if self.admitted:
+            mark_inflight_delivered(call_id, work_id)
         return result
 
     def _server(self) -> Any:

@@ -15,7 +15,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from dodaios.agentic_ide.screen import ScreenBuffer
+from dodaios.agentic_ide.scrollback import ScrollbackMirror
 from dodaios.agentic_ide.terminal_input import TerminalQueryResponder
 from dodaios.agentic_ide.transcript import strip_ansi
 from dodaios.terminal.pty_manager import PtyManager
@@ -228,7 +228,7 @@ class _Screen:
         #: The line opened while the voice still read a greeting nobody hears.
         self.unheard = False
         self._tail = ""
-        self._display = ScreenBuffer(cols=120, rows=40, scrollback=0)
+        self._display = ScrollbackMirror(cols=120, rows=40, limit_rows=240, limit_chars=48_000)
         self._queries = TerminalQueryResponder()
         self._query_tail = ""
         self._busy_at = float("-inf")
@@ -244,7 +244,7 @@ class _Screen:
         count = combined.count(query)
         self._query_tail = combined[-(len(query) - 1) :]
         if count:
-            row, col = self._display.visible_cursor or (0, 0)
+            row, col = self._display.cursor_position
             reply += f"\x1b[{row + 1};{col + 1}R" * count
         return reply
 
@@ -286,22 +286,24 @@ class _Screen:
         if live is None:
             return
         word = live[1]
-        if word.lower().startswith("you:"):
-            self.state, self.heard = "listening", word[4:].strip()
+        heard = re.match(r"^(?:listening\s*·\s*)?you:\s*(.*)$", word, re.I)
+        if heard:
+            self.state, self.heard = "listening", heard.group(1).strip()
         elif word.lower() in _STATES:
             self.state, self.heard = word.lower(), ""
 
     def exchange(self) -> tuple[str, str]:
         """The person's last understood line and the answer to it so far, as drawn."""
-        rows = self._display.display()
-        start = 0
-        for index, row in enumerate(rows):
-            if "started voice chat" in row.lower():
-                start = index + 1
         said, answer = "", list[str]()
-        for row in rows[start:]:
-            if row.startswith("> ") and row[2:].strip():
+        for styled in self._display.rows_text().split("\r\n"):
+            row = strip_ansi(styled)
+            if "started voice chat" in row.lower():
+                said, answer = "", []
+            elif row.startswith("> ") and row[2:].strip():
                 said, answer = " ".join(row[2:].split()), []
+            elif said and not answer and styled.lstrip().startswith("\x1b[0;1;34m"):
+                # The client wraps a question in the same bold blue as its prompt.
+                said = " ".join((said + " " + row).split())
             elif said and _ANSWER_ROW.match(row):
                 answer.append(" ".join(row.split()))
         return said, " ".join(answer)
@@ -380,7 +382,7 @@ async def _await_entitlement(manager: PtyManager, tid: str, screen: _Screen, sta
             result = _entitlement(status)
             if result != "checking":
                 return result
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0.05)
     return screen.error or ("sign_in" if screen.signed_out else "unavailable")
 
 
@@ -475,7 +477,7 @@ async def _open_ready(
     yet and the call may start a fresh client.
     """
     manager.write(tid, "/voice live")
-    await asyncio.sleep(0.1)
+    await asyncio.sleep(0.05)
     manager.write(tid, "\r")
     try:
         await asyncio.wait_for(screen.ready.wait(), _READY_START)
@@ -536,11 +538,20 @@ async def _follow(
     last = ""
     was_silent = False
     drawn: tuple[str, str, str] = ("", "", "")
+    awaiting_answer = False
     while not screen.finished.is_set():
         if words is not None and (seen := (screen.heard, *screen.exchange())) != drawn:
+            if seen[0]:
+                awaiting_answer = False
+            elif seen[1] and (seen[1] != drawn[1] or drawn[0]):
+                awaiting_answer = True
             drawn = seen
             await words(*seen)
         now = screen.phase()
+        if now == "speaking":
+            awaiting_answer = False
+        elif now == "listening" and awaiting_answer:
+            now = "thinking"
         if screen.unheard:
             # The greeting nobody hears is still being read: for the person
             # the call listens. It is over with the first other state.
@@ -594,6 +605,7 @@ class ClientControls:
         self.tid = tid
         self._muted = False
         #: What the person's client was set to before this call, in percent.
+        self.model = ""
         self.own_volume = own_volume
         #: Whether this call typed a volume: the client then saved it for good.
         self.volume_typed = False
@@ -806,6 +818,7 @@ class VoiceClient:
         #: The opening message was sent; its answer may still be on its way.
         self.opened = asyncio.Event()
         self._at_prompt = False
+        self.model = ""
         self._handle: ClientControls | None = None
         self._stack = AsyncExitStack()
         self._closed = False
@@ -838,8 +851,8 @@ class VoiceClient:
         account = await _await_entitlement(self.manager, self.tid, self.screen, status)
         self._at_prompt = account == "eligible"
         if self._at_prompt and not self.check_only:
-            plan, model = _account_facts(status)
-            log.info("Google call: plan %s, thinking model %s", plan or "?", model or "?")
+            plan, self.model = _account_facts(status)
+            log.info("Google call: plan %s, thinking model %s", plan or "?", self.model or "?")
             checking.unlink()
             status.unlink(missing_ok=True)
             if self.harness is not None:
@@ -890,6 +903,7 @@ class VoiceClient:
         try:
             if controls is not None:
                 self._handle = await _controls(self.manager, self.tid, self.audio)
+                self._handle.model = self.model
                 controls(self._handle)
             await report("active")
             own = self._handle is not None and self._handle.own_audio

@@ -131,3 +131,14 @@ describe("paths in a thread's answer", () => {
     expect(screen.queryByTestId("chat-path-link")).toBeNull();
   });
 });
+
+describe("a name written without its folder", () => {
+  it("carries the folders the same answer names in full", () => {
+    const open = vi.fn();
+    render(<ChatPathOpener.Provider value={open}>
+      <ChatMarkdown text={"All files are in `C:\\Users\\me\\Downloads\\logo\\`:\n\n- `logo.png`"} />
+    </ChatPathOpener.Provider>);
+    fireEvent.click(screen.getByText("logo.png"));
+    expect(open).toHaveBeenCalledWith("logo.png", undefined, ["C:/Users/me/Downloads/logo"]);
+  });
+});

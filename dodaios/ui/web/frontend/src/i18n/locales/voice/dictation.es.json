@@ -7,6 +7,8 @@
       "listening": "Escuchando",
       "start": "Iniciar dictado",
       "stop": "Detener dictado",
+      "sound": "Reproducir un sonido al iniciar y terminar el dictado",
+      "sound_master_off": "Los efectos de sonido están desactivados para toda la app en Ajustes.",
       "unavailable": "El dictado no está configurado en este ordenador.",
       "cannot_type": "Ahora mismo no se puede escribir texto en otras apps.",
       "engine_no_key": "No hay ninguna clave guardada para {configured}, así que la voz se reconoce en este ordenador.",

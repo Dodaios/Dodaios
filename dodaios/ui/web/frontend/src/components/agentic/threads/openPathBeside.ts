@@ -38,13 +38,14 @@ async function findInProject(path: string, folder: string): Promise<string | nul
 
 /**
  * Resolve a clicked chat path from the thread's folder. A relative path
- * can also name a unique match deeper in the project, or a home-relative
- * path such as Downloads/notes.md.
+ * can also name a file in a folder the answer named, a unique match deeper
+ * in the project, or a home-relative path such as Downloads/notes.md.
  */
 export async function resolveChatPath(
   workspaceId: string,
   path: string,
   folder: string,
+  answerFolders: string[] = [],
 ): Promise<{ target: OpenedPath; absolute: string }> {
   const absolute = absoluteFilePath(path, folder);
   const open = async (candidate: string) => {
@@ -55,6 +56,14 @@ export async function resolveChatPath(
     return await open(absolute);
   } catch (error) {
     if (!isRelative(path) || !folder) throw error;
+  }
+  // Before the project search: the answer's own folder says which copy it means.
+  for (const named of answerFolders) {
+    try {
+      return await open(absoluteFilePath(path, named));
+    } catch {
+      // Not in this one; the next place may hold it.
+    }
   }
   const inProject = await findInProject(path, folder);
   if (inProject && inProject !== absolute) {
@@ -67,6 +76,6 @@ export async function resolveChatPath(
   return open(`~/${path.trim().replace(/^\.[\\/]/, "").replace(/\\/g, "/")}`);
 }
 
-export function openPathBeside(path: string, folder: string, line?: number): void {
-  useSideFileStore.getState().show({ path, folder, diff: null, fromChat: true, line });
+export function openPathBeside(path: string, folder: string, line?: number, folders?: string[]): void {
+  useSideFileStore.getState().show({ path, folder, diff: null, fromChat: true, line, folders });
 }

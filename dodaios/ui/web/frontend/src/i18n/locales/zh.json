@@ -1107,6 +1107,9 @@
     "delivery_failed": "失败",
     "placeholder": "随便问点什么…",
     "placeholder_jarvis": "随便问点什么，输入 @ 提及，输入 / 执行操作",
+    "memories_used_one": "使用了 1 条记忆",
+    "memories_used_many": "使用了 {n} 条记忆",
+    "memories_used_none": "未使用记忆",
     "placeholder_working": "输入“stop”停止…",
     "empty_subtitle": "用键盘与 {name} 交流——它和麦克风那头是同一个助手。你选择的模型就是 {name} 在本次对话中使用的模型。",
     "empty_subtitle_agent": "编程智能体只处理此文件夹中的文件——不会访问你的记忆、知识库或日历。选择一个模型，然后提问。",
@@ -10867,6 +10870,7 @@
     "in_worktree": "在 worktree {worktree} 中工作",
     "started_by_lead": "由 {name} 启动",
     "started_by_agent": "由 Dodaios 智能体启动",
+    "runs_in_cloud": "在服务商的云端运行",
     "pr_state_open": "打开",
     "pr_state_draft": "草稿",
     "pr_state_queued": "在合并队列中",
@@ -12496,6 +12500,10 @@
       "paper": {
         "name": "纸张",
         "description": "温暖的米色纸张配棕色墨水，没有动画。"
+      },
+      "winter": {
+        "name": "冬日",
+        "description": "冰霜蓝与初雪白，轻柔的雪花缓缓飘落。"
       }
     }
   },

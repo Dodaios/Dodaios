@@ -620,6 +620,9 @@ async def test_desktop_voice_launch_after_status_uses_selected_pixels_once(deliv
             result = await tool.execute(args, ctx)
             return name, {"success": result.success, "output": result.output}
 
+        def allows_unprompted_read(self, name):
+            return False
+
     voice = GoogleVoiceTools(None, "call-A", "en", Bridge())
     voice.admitted = True
     note = tmp_path / "request.json"

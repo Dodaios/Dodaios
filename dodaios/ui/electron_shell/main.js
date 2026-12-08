@@ -13,6 +13,7 @@ const {
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const { appMenuTemplate } = require("./app_menu");
 const { BrowserSurfaceManager, clampZoom } = require("./browser_manager");
 const { createControlServer } = require("./control_server");
 const { isAllowedWebUrl } = require("./user_agent");
@@ -294,15 +295,19 @@ function runWindowCommand(action, view = null) {
   return { ok: false, reason: "unknown_action" };
 }
 
-function setWindowZoom(factor, view = null) {
-  const wc = targetWebContentsForView(view);
-  if (!wc) return { ok: false, reason: "no_window" };
+function zoomWebContents(wc, factor) {
+  if (!wc || wc.isDestroyed()) return { ok: false, reason: "no_window" };
   const clamped = clampZoom(factor);
   wc.setZoomFactor(clamped);
-  if (!view && surfaceManager) {
+  // The native browser surfaces sit at page coordinates of the main window.
+  if (surfaceManager && mainView && wc === mainView.webContents) {
     surfaceManager.syncAllBounds();
   }
   return { ok: true, zoom: clamped };
+}
+
+function setWindowZoom(factor, view = null) {
+  return zoomWebContents(targetWebContentsForView(view), factor);
 }
 
 function openDetachedWindow(view, title, urlPath) {
@@ -351,8 +356,10 @@ function registerIpc() {
   ipcMain.handle("dodaios:desktop:window-command", (_e, { action, view }) =>
     runWindowCommand(action, view),
   );
-  ipcMain.handle("dodaios:desktop:set-zoom", (_e, { factor, view }) =>
-    setWindowZoom(factor, view),
+  // The page that asks is the one zoomed: a detached window zooms itself
+  // without having to name its view.
+  ipcMain.handle("dodaios:desktop:set-zoom", (event, { factor }) =>
+    zoomWebContents(event.sender, factor),
   );
   ipcMain.handle("dodaios:desktop:open-external", async (_e, { url }) => {
     if (!isAllowedWebUrl(url)) return { ok: false, reason: "bad_url" };
@@ -508,6 +515,7 @@ async function startControlServer() {
 }
 
 app.whenReady().then(async () => {
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform)));
   registerIpc();
   createMainWindow();
   const listening = await startControlServer();
