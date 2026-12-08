@@ -271,7 +271,7 @@ def test_a_decision_rebuilds_the_candidates_the_rule_was_given(tmp_path: Path) -
             was.proposal.created_ms,
         )
         assert (now.settled, now.mastered) == (was.settled, was.mastered)
-        assert now.rank() == was.rank()
+        assert (now.cell.outcomes if now.cell else ()) == (was.cell.outcomes if was.cell else ())
     cell = rebuilt[0].cell
     assert cell is not None and cell.outcomes == (
         "clean",
