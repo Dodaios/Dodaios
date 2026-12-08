@@ -124,6 +124,9 @@ export type SectionId =
   // plugins and skills — browsable and installable in one place instead of
   // scattered across unrelated sections.
   | "marketplace"
+  // The learning book: everything the assistant learned and changed by itself,
+  // from all four learning loops, in one shape (docs/learning-book.md).
+  | "learning-book"
   // Built for you: everything Dodaios built on its own initiative (the
   // self-building loop, docs/self-build.md) — why, how it was checked, what it
   // cost — with keep, undo and the loop's pause in one place.
@@ -184,6 +187,7 @@ export const SECTION_IDS = [
   "chat-workspace",
   "agentic-ide-classic",
   "marketplace",
+  "learning-book",
   "self-build",
   "self-improvement",
   "folio",
@@ -307,6 +311,7 @@ export const SECTION_LABELS: Record<SectionId, string> = {
   "chat-workspace": "Chat",
   "agentic-ide-classic": "Terminal grid",
   marketplace: "Marketplace",
+  "learning-book": "Learning book",
   "self-build": "Built for you",
   "self-improvement": "Self-improvement",
   folio: "Ideas & Implementation",

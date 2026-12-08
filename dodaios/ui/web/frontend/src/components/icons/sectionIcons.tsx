@@ -124,6 +124,16 @@ export const AgentsIcon = defineIcon(
   </>,
 );
 
+/** An open book with a line of writing: what the assistant learned, in one place. */
+export const LearningBookIcon = defineIcon(
+  "LearningBookIcon",
+  <>
+    <path d="M12 6.5C10.2 5.2 7.6 4.6 4 4.8v13.4c3.6-.2 6.2.4 8 1.7 1.8-1.3 4.4-1.9 8-1.7V4.8c-3.6-.2-6.2.4-8 1.7Z" />
+    <path d="M12 6.5v13.4" />
+    <path d="M15.5 9.2c.9-.3 1.7-.4 2.5-.5" />
+  </>,
+);
+
 /** A block set down beside the one it was built on: something made for you. */
 export const BuiltIcon = defineIcon(
   "BuiltIcon",
