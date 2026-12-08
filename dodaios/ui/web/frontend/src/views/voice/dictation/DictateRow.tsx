@@ -1,6 +1,7 @@
 import { Mic, Square } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import type { DictationStatus } from "@/hooks/useDictation";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -23,9 +24,22 @@ export interface DictateRowProps {
   /** A start or stop request is on its way. */
   busy: boolean;
   onToggle: () => void;
+  /** The start and stop cue: `undefined` while the settings are not loaded. */
+  sound?: boolean;
+  /** The app-wide sound switch is off, so the cue is silent whatever `sound` says. */
+  soundMuted?: boolean;
+  onSoundChange?: (sound: boolean) => void;
 }
 
-export function DictateRow({ status, loading, busy, onToggle }: DictateRowProps) {
+export function DictateRow({
+  status,
+  loading,
+  busy,
+  onToggle,
+  sound,
+  soundMuted = false,
+  onSoundChange,
+}: DictateRowProps) {
   const t = useT();
 
   if (loading) return <LoadingGroup rows={1} testId="dictation-row-loading" />;
@@ -63,6 +77,25 @@ export function DictateRow({ status, loading, busy, onToggle }: DictateRowProps)
           </Button>
         </span>
       </Row>
+      {sound !== undefined && onSoundChange && (
+        <Row
+          label={t("voiceui.dictation.sound")}
+          below={
+            soundMuted ? (
+              <p className="pb-2 text-body text-muted-foreground" data-testid="dictation-sound-muted">
+                {t("voiceui.dictation.sound_master_off")}
+              </p>
+            ) : undefined
+          }
+        >
+          <Switch
+            checked={sound}
+            onCheckedChange={onSoundChange}
+            aria-label={t("voiceui.dictation.sound")}
+            data-testid="dictation-sound"
+          />
+        </Row>
+      )}
     </Group>
   );
 }

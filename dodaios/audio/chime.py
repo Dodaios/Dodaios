@@ -132,9 +132,64 @@ def generate_screen_capture_pcm(
     return (np.clip(wave, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
 
 
+def _dictation_blip(
+    start_hz: float,
+    end_hz: float,
+    *,
+    sample_rate: int,
+    amplitude: float,
+    duration_s: float = 0.11,
+) -> bytes:
+    """One soft blip whose pitch glides from ``start_hz`` to ``end_hz``.
+
+    A sine with a trace of its octave, a 4 ms attack and a fast decay: a
+    rounded "pop" rather than a beep. The glide carries the meaning (up =
+    listening, down = done), so the two dictation cues can share one voice.
+    Starts after ``SCREEN_CAPTURE_PREROLL_S`` of silence for the same reason
+    the appshot cue does: a freshly opened stream swallows its first samples.
+    """
+    preroll = int(SCREEN_CAPTURE_PREROLL_S * sample_rate)
+    n = int(duration_s * sample_rate)
+    t = np.arange(n, dtype=np.float64) / float(sample_rate)
+    glide = np.clip(t / (duration_s * 0.6), 0.0, 1.0)
+    freq = start_hz * (end_hz / start_hz) ** glide
+    phase = 2.0 * np.pi * np.cumsum(freq) / float(sample_rate)
+    wave = np.sin(phase) + 0.18 * np.sin(2.0 * phase)
+    attack = np.clip(t / 0.004, 0.0, 1.0)
+    decay = np.exp(-t * 26.0)
+    fade_out = np.clip((duration_s - t) / 0.012, 0.0, 1.0)
+    wave *= attack * decay * fade_out
+    wave *= amplitude / max(float(np.max(np.abs(wave))), 1e-9)
+    wave = np.concatenate([np.zeros(preroll), wave])
+    return (np.clip(wave, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
+
+
+def generate_dictation_start_pcm(
+    sample_rate: int = 24_000,
+    amplitude: float = 0.2,
+) -> bytes:
+    """The "now listening" cue of a dictation: one soft blip gliding UP.
+
+    Quiet and short on purpose. It plays while the microphone opens, so on
+    loudspeakers its tail can reach the recording; at this level and length
+    the speech detector does not take it for speech.
+    """
+    return _dictation_blip(520.0, 880.0, sample_rate=sample_rate, amplitude=amplitude)
+
+
+def generate_dictation_stop_pcm(
+    sample_rate: int = 24_000,
+    amplitude: float = 0.17,
+) -> bytes:
+    """The "got it" cue when a dictation stops recording: the blip gliding DOWN."""
+    return _dictation_blip(880.0, 520.0, sample_rate=sample_rate, amplitude=amplitude)
+
+
 # Pre-generated at import time — loaded once by the pipeline
 CHIME_PCM: bytes = generate_chime_pcm()
 CHIME_SAMPLE_RATE: int = 24_000
 DISCONNECT_PCM: bytes = generate_disconnect_pcm()
 READY_PCM: bytes = generate_ready_pcm()
 SCREEN_CAPTURE_PCM: bytes = generate_screen_capture_pcm()
+DICTATION_START_PCM: bytes = generate_dictation_start_pcm()
+DICTATION_STOP_PCM: bytes = generate_dictation_stop_pcm()

@@ -7,6 +7,8 @@
       "listening": "正在聆听",
       "start": "开始听写",
       "stop": "停止听写",
+      "sound": "听写开始和结束时播放提示音",
+      "sound_master_off": "整个应用的音效已在设置中关闭。",
       "unavailable": "这台电脑尚未设置听写。",
       "cannot_type": "目前无法在其他应用中输入文字。",
       "engine_no_key": "没有为 {configured} 保存密钥，因此语音在这台电脑上识别。",

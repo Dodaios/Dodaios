@@ -61,6 +61,9 @@ export const WSCommand = z.object({
     "terminal.close",
     // Chat mic-dictation: payload {mode:"start"|"stop"} — transcribe-only.
     "stt_dictate",
+    // What this window did with a dictation routed into the app:
+    // payload {id, result}.
+    "dictation_delivery",
     // Drag-drop a mission card onto the Jarvis dock — pulls the sub-agent
     // task into the live conversation context.
     "mission.inject",
