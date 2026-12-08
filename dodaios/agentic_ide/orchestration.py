@@ -17,6 +17,7 @@ import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from functools import partial
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -24,7 +25,7 @@ from dodaios.core.protocols import CodingSessionGateway
 from dodaios.core.workspace_view import VIEW_CHAT, VIEW_GRID
 from dodaios.live.state import LiveLedger
 
-from . import pane_launch
+from . import pane_launch, thread_launch
 from .awareness import snapshot
 from .chat_threads import (
     ChatThreads,
@@ -942,10 +943,9 @@ class WorkspaceOrchestrator:
         rows = [row for row, _ in wanted]
         name = str(args.get("name") or "").strip()
         prompt = str(args.get("prompt") or "").strip()
-        # The thread list is grouped by project: the folder must be one. The
-        # receipt names it, so a bare folder (a project made a moment ago) does
-        # not read as "in no project" to the one who asked.
-        listed = await asyncio.to_thread(_ensure_project, folder)
+        listed = await asyncio.to_thread(
+            thread_launch.ensure_local_project, folder, _ensure_project
+        )
         if not place["project_id"] and listed is not None:
             place = {**place, "project": listed.name, "project_id": listed.id}
         created: list[dict[str, Any]] = []
@@ -956,18 +956,15 @@ class WorkspaceOrchestrator:
         worktrees: dict[str, Any] = {}
         try:
             for row, picks in wanted:
-                # The CLI's own name as the IDE shows it ("Claude Code"),
-                # numbered when the request opens several of one kind.
                 shown = _label_of(row.id)
                 seen[shown] = seen.get(shown, 0) + 1
                 several = sum(1 for other in rows if other.id == row.id) > 1
                 label = name if name and len(rows) == 1 else (
                     f"{shown} {seen[shown]}" if several else shown
                 )
-                # A checkout of its own for the thread, only with
-                # ``[rsi] worktree_per_run = true`` (off by default); else
-                # ``None`` and the thread runs in the project folder.
-                made = await asyncio.to_thread(workdir.for_new_thread, folder, label)
+                made = await asyncio.to_thread(
+                    thread_launch.worktree_for_thread, folder, label, picks
+                )
                 thread = self.threads.create(
                     folder=made.folder if made is not None else folder, row=row, name=label,
                     title=name if name and len(rows) == 1 else "",
@@ -1092,8 +1089,9 @@ class WorkspaceOrchestrator:
 
         installed = await _installed_clis()
         folder = place["folder"]
-        needs_catalog = args.get("model") or args.get("speed") or any(
-            isinstance(entry, dict) and (entry.get("model") or entry.get("speed"))
+        needs_catalog = args.get("model") or args.get("speed") or args.get("effort") or any(
+            isinstance(entry, dict)
+            and (entry.get("model") or entry.get("speed") or entry.get("effort"))
             for entry in args.get("agents") or []
         )
         live = await live_catalog(folder, installed) if needs_catalog else None
@@ -1103,11 +1101,22 @@ class WorkspaceOrchestrator:
         if not isinstance(groups, list):
             return groups
         try:
-            for row in dict.fromkeys(row for row, *_ in groups):
+            checked: set[tuple[str, str]] = set()
+            for row, _count, picks in groups:
+                if not thread_launch.needs_local_runner_check(picks):
+                    continue
+                account_id = picks.get("account_id", "")
+                key = (row.id, account_id)
+                if key in checked:
+                    continue
+                checked.add(key)
                 if not installed.get(row.agent, False):
                     raise ValueError(f"Could not confirm {row.label} is installed here.")
                 await asyncio.to_thread(coding_runner, row)
-                await asyncio.to_thread(check_launch_login, row)
+                if account_id:
+                    await asyncio.to_thread(check_launch_login, row, account_id=account_id)
+                else:
+                    await asyncio.to_thread(check_launch_login, row)
         except ValueError as exc:  # Return the runner setup error before allocating threads.
             return {
                 "status": "not_accepted", "success": False, "reason": str(exc),
@@ -1149,25 +1158,31 @@ class WorkspaceOrchestrator:
         self, args: dict[str, Any], service: Any, installed: dict[str, bool] | None = None,
         live: dict[str, list[dict[str, Any]]] | None = None, folder: str = "",
     ) -> list[tuple[Any, int, dict[str, str]]] | dict[str, Any] | str:
-        """``(chat provider, count, model, effort and speed)`` per requested CLI.
-
-        A reply when a CLI name is not one, and a sentence when a CLI can only
-        run as a terminal pane (one the person added has no chat mode).
-        """
+        """``(chat provider, count, resolved launch picks)`` per requested CLI."""
         raw = args.get("agents")
         entries = raw if isinstance(raw, list) and raw else [args]
         groups: list[tuple[Any, int, dict[str, str]]] = []
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
-            spoken = str(entry.get("cli") or args.get("cli") or "").strip()
             picks = {
                 key: str(entry.get(key) or args.get(key) or "").strip()
                 for key in ("model", "effort", "speed")
             }
-            row = self._thread_provider(spoken, picks, service, installed, live, folder)
+            spoken, computer_raw, remote_ssh = thread_launch.infer_cli_and_remote(
+                entry, args, picks
+            )
+            row = self._thread_provider(
+                spoken, picks, service, None if remote_ssh else installed, live, folder
+            )
             if isinstance(row, (str, dict)):
                 return row
+            err = thread_launch.resolve_group_options(
+                entry, args, row=row, picks=picks, computer_raw=computer_raw,
+                folder=folder, live=live,
+            )
+            if err is not None:
+                return err
             try:
                 count = int(entry.get("count") or 1)
             except (TypeError, ValueError):  # a malformed count falls back to one thread
@@ -1179,34 +1194,14 @@ class WorkspaceOrchestrator:
         return groups or "No coding CLI was named; opened in the grid."
 
     def _thread_place(self, args: dict[str, Any], graph: dict[str, Any]) -> dict[str, Any]:
-        """The folder a new chat thread works in, or the reply saying why none.
-
-        A thread needs a folder, not an open workspace: a named or visible
-        workspace gives its folder, else the named project its own, else the
-        absolute ``folder`` the request carries.
-        """
-        from pathlib import Path
-
+        """The folder a new chat thread works in, or the reply saying why none."""
         place = {"project": "", "workspace": "", "project_id": "", "workspace_id": ""}
         given = str(args.get("folder") or "").strip()
         if given:
-            path = Path(given).expanduser()
-            if not path.is_absolute() or not path.is_dir():
-                return {
-                    "status": "needs_clarification",
-                    "kind": "folder",
-                    "reason": f"The folder {given} does not exist. Give an absolute path or a "
-                              "known project; create a new folder first (find-app-action "
-                              "'create folder').",
-                    "candidates": [
-                        {"project": p["name"], "folder": p["path"]} for p in graph["projects"]
-                    ],
-                }
-            return {**place, "folder": str(path.resolve())}
+            return thread_launch.resolve_explicit_folder(args, given, graph, place)
         project_ref = str(args.get("project_id") or args.get("project") or "")
         workspace_ref = str(args.get("workspace_id") or args.get("workspace") or "")
         if workspace_ref or not project_ref:
-            # A closed workspace still names its folder; a thread does not need it open.
             workspaces = {
                 w["id"]: (p, w) for p in graph["projects"] for w in p["workspaces"]
             }
@@ -1234,6 +1229,9 @@ class WorkspaceOrchestrator:
                 **place, "project": matched[0]["name"], "project_id": matched[0]["id"],
                 "folder": str(matched[0]["path"]),
             }
+        cloud_folder = thread_launch.cloud_fallback_folder(args, project_ref, workspace_ref)
+        if cloud_folder is not None:
+            return {**place, "folder": cloud_folder}
         return {
             "status": "needs_clarification",
             "kind": "project",

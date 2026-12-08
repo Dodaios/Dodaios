@@ -259,19 +259,29 @@ class ChatThreads:
         model: str = "",
         effort: str = "",
         speed: str = "",
+        computer_id: str = "",
+        cloud_repo: str = "",
+        cloud_branch: str = "",
+        permission_mode: str = "",
+        build_mode: str = "",
+        account_id: str = "",
     ) -> dict[str, Any]:
         """Open one empty thread in ``folder``; its row for the creation receipt.
 
         ``model`` is the resolved catalog id, and ``effort`` is the requested
-        level. Speed is the catalog tier ID. An empty pick uses the CLI's default. Nothing runs
+        level. Speed is the catalog tier ID. ``computer_id`` is ``""`` for this
+        computer, ``"cloud"`` / ``"cloud:<env>"`` for provider cloud, or a
+        connected SSH computer id. An empty pick uses the CLI's default. Nothing runs
         yet: the task follows as a :meth:`send`, so the caller can record the
         new thread before a slow start can outlive the request.
         """
         from dodaios.agent_chat.launch_models import coding_runner
+        from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
         from dodaios.society.coding_threads import access_mode
 
         service = self._chat()
-        runner = coding_runner(row)
+        remote_ssh = bool(computer_id) and not is_cloud_target(computer_id)
+        runner = row.runner if remote_ssh else coding_runner(row)
         session = service.create_session(
             provider=row.id,
             model=model,
@@ -279,8 +289,14 @@ class ChatThreads:
             speed=speed,
             cwd=folder,
             # The app's default access mode, the one a grid pane opens in too
-            # (for Claude Code and Codex that is the mode that never asks).
-            permission_mode=access_mode(runner, "build"),
+            # (for Claude Code and Codex that is the mode that never asks),
+            # unless the caller asked for a specific permission mode (e.g. plan).
+            permission_mode=permission_mode or access_mode(runner, "build"),
+            build_mode=build_mode,
+            computer_id=computer_id,
+            cloud_repo=cloud_repo,
+            cloud_branch=cloud_branch,
+            account_id=account_id,
             title=_clip(title, 80),
             surface=THREAD_SURFACE,
         )
@@ -297,6 +313,11 @@ class ChatThreads:
             **({"model": session.model} if session.model else {}),
             **({"effort": session.effort} if session.effort else {}),
             **({"speed": session.speed} if session.speed else {}),
+            **({"computer_id": session.computer_id} if session.computer_id else {}),
+            **({"cloud_repo": session.cloud_repo} if session.cloud_repo else {}),
+            **({"cloud_branch": session.cloud_branch} if session.cloud_branch else {}),
+            **({"permission_mode": session.permission_mode} if permission_mode else {}),
+            **({"account_id": session.account_id} if session.account_id else {}),
         }
 
     async def announce(self, reply_session_id: str, session_id: str) -> None:
