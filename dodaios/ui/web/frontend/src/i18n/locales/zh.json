@@ -8049,6 +8049,16 @@
       "turns_many": "{count} 轮对话",
       "turns_partial": "{included}/{total} 轮对话",
       "tokens": "约 {tokens} tokens"
+    },
+    "thread_moved": {
+      "kept": "现在运行在{where}。智能体保留它的对话。",
+      "fresh": "现在运行在{where}。智能体在那里用本线程的上下文开始新的对话。",
+      "teleport": "现在运行在这台电脑。你的下一条消息会把云端会话带到这里：检出它的分支并继续它的对话。",
+      "dropped": "线程保持原位：要移动到的位置已不可用。",
+      "carry_failed": "无法从{where}取回对话，因此智能体用本线程的上下文开始新的对话。",
+      "here": "这台电脑",
+      "cloud": "云端",
+      "computer": "另一台电脑"
     }
   },
   "work_trace": {
@@ -11103,7 +11113,11 @@
       "chip_title": "将此线程的上下文交接给其他代理或模型",
       "search_placeholder": "搜索代理或模型…",
       "no_connected": "请先连接一个编码代理"
-    }
+    },
+    "move_waiting": "本次回答完成后移到 {target}",
+    "move_waiting_hint": "本次回答之后",
+    "cloud_continue_here": "在此继续",
+    "cloud_continue_here_title": "把这个云端会话带到这台电脑：你的下一条消息会在这里检出它的分支并继续它的对话。请先提交或暂存本地更改。"
   },
   "plan_review": {
     "open": "打开计划",
