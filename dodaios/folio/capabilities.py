@@ -268,11 +268,13 @@ _FUNCTION_WORDS: Final[frozenset[str]] = frozenset(
         " where which while who whom why will with would you your yours"
     ).split()
     + (  # i18n-allow: input vocabulary
-        "alle allem allen aller alles als auch auf aus bei bin bis bist das dass dem den"
-        " der des die dir doch durch ein eine einem einen einer eines für hat hatte habe"
-        " haben ihm ihn ihr ihre im ist jede jedem jeden jeder jedes kann können man mit"
-        " nach nicht noch nur oder sein seine sich sie sind über um und uns unter vom von"
-        " vor war was wenn wer wie wir wird werden zum zur"
+        "alle allem allen aller alles als auch auf aus bei bin bis"  # i18n-allow
+        " bist das dass dem den der des die dir doch durch ein eine"  # i18n-allow
+        " einem einen einer eines für hat hatte habe haben ihm ihn"  # i18n-allow
+        " ihr ihre im ist jede jedem jeden jeder jedes kann können"  # i18n-allow
+        " man mit nach nicht noch nur oder sein seine sich sie sind"  # i18n-allow
+        " über um und uns unter vom von vor war was wenn wer wie wir"  # i18n-allow
+        " wird werden zum zur"  # i18n-allow
     ).split()
     + (  # i18n-allow: input vocabulary
         "algo con cada como cual cuando del donde el ella ellos esa ese eso esta este esto"
