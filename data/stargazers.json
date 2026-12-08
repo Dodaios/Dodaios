@@ -1,10 +1,10 @@
 {
   "repo": "Dodaios/Dodaios",
-  "count": 485,
+  "count": 486,
   "forks": 194,
-  "placed": 102,
-  "stated": 122,
-  "generatedAt": "2026-12-08T09:47:55.107Z",
+  "placed": 103,
+  "stated": 123,
+  "generatedAt": "2026-12-08T09:58:48.861Z",
   "clusters": [
     {
       "lat": 22.687,
@@ -487,6 +487,13 @@
       "lon": 121.435,
       "label": "Shanghai",
       "country": "China",
+      "count": 1
+    },
+    {
+      "lat": 38.127,
+      "lon": 13.348,
+      "label": "Sicily",
+      "country": "Italy",
       "count": 1
     },
     {
