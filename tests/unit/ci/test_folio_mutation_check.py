@@ -82,3 +82,9 @@ def test_only_changes_to_folio_or_its_harness_run_the_check() -> None:
     assert check.watched(["tests/unit/folio/test_folio_world_scenarios.py"])
     assert check.watched(["tests\\folio_world\\truth.py"])
     assert check.watched(["tests/unit/folio/test_charter.py", "docs/folio.md"]) == []
+
+
+def test_a_change_to_a_test_that_judges_a_mutant_runs_the_check() -> None:
+    """Weakening a test a mutant is judged by must not slip past the gate."""
+    judges = sorted({test.partition("::")[0] for mutant in check.MUTANTS for test in mutant.tests})
+    assert check.watched(judges) == judges

@@ -172,7 +172,7 @@ describe("normalizeOverview", () => {
             },
             { kind: "test", level: 2, settled: 9, standing: "losing" },
           ],
-          sources: [{ source: "scout", declined: 3, rest: { since_ms: 5 } }, { source: "idea" }],
+          sources: [{ source: "scout", declined: 3, at_ms: 7, rest: { since_ms: 5 } }, { source: "idea", at_ms: "soon" }],
         },
       ],
       goals: [
@@ -197,9 +197,11 @@ describe("normalizeOverview", () => {
         declined: 3,
         discarded: 0,
         merged: 0,
+        at_ms: 7,
         rest: { since_ms: 5, until_ms: 0, declined: 0, discarded: 0 },
       },
-      { source: "idea", proposed: 0, started: 0, declined: 0, discarded: 0, merged: 0, rest: null },
+      // A time that is not a number, or none from an older backend, is no time.
+      { source: "idea", proposed: 0, started: 0, declined: 0, discarded: 0, merged: 0, at_ms: 0, rest: null },
     ]);
     // A goal of a kind this page has no sentence for is left out.
     expect(data.goals).toEqual([

@@ -419,22 +419,13 @@
       "discarded": "discarded"
     },
     "checks": {
-      "title": "Checks and lessons",
-      "checks": "Checks",
-      "empty": "When a mistake comes back, {name} writes a check for it. The checks appear here.",
       "when": "applies: {trigger}",
       "tally": "passed {passes}, failed {fails}",
       "origin": "from: {origin}",
       "archived": "archived"
     },
-    "lessons": {
-      "title": "Lessons",
-      "empty": "What {name} learns from work that failed or had to be changed is written here."
-    },
     "goals": {
       "title": "Goals {name} set itself",
-      "about": "{name} writes these goals from its own record. A goal is judged once its runs are in, with the numbers, and its target is never changed afterwards.",
-      "empty": "No goal yet. {name} sets the first one the next time it looks at this project.",
       "baseline_none": "When it was set, no such run had finished here.",
       "set": "set {when}",
       "judged": "judged {when}",
@@ -489,12 +480,13 @@
       "nudges": "follow-up orders per run, median: {value}",
       "mastered_title": "At least four of its last five runs were merged unchanged. {name} starts other kinds of work first.",
       "sources": "Where the proposals come from",
-      "sources_empty": "No proposal has been written here yet.",
       "source": {
+        "proposed": "proposed: {n}",
         "started": "started: {n}",
         "declined": "declined by the agent: {n}",
         "discarded": "discarded by you: {n}",
-        "merged": "merged: {n}"
+        "merged": "merged: {n}",
+        "row": "{n} of {total} started"
       },
       "rest": "Resting since {since}: its last {n} proposals were declined or discarded (declined: {declined}, discarded: {discarded}). Until {until} {name} starts none of its proposals by itself. You can still approve them.",
       "state": {
@@ -513,15 +505,12 @@
         "failed": "Failed",
         "declined": "Declined by the agent"
       },
-      "marks": "Its last runs, the oldest first: {what}",
       "standing": {
         "losing": "Losing ground: its recent runs went worse than the ones before.",
         "resting": "Resting: {name} starts none of this work by itself for now."
       },
       "last_one": "Its last run",
-      "last": "Its last {n} runs, the newest first",
-      "legend_states": "What the shapes say",
-      "legend_marks": "How a run ended"
+      "last": "Its last {n} runs, the newest first"
     },
     "research": {
       "scope": "Scoping the question",

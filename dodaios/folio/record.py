@@ -15,8 +15,9 @@ is estimated.
   "too few runs to say". It is always counts, "x of n", never a percentage.
 * A cell is **mastered** once it has :data:`MASTERED_SPAN` settled runs and
   :data:`MASTERED_CLEAN` of the last :data:`MASTERED_SPAN` merged as built.
-* Per **source** of proposals the record counts what was started, declined by
-  the coding agent, discarded by the person and merged. A source whose last
+* Per **source** of proposals the record counts what was proposed, started,
+  declined by the coding agent, discarded by the person and merged, and when
+  one of its proposals last changed. A source whose last
   :data:`REST_AFTER` decided proposals were all declined or discarded is
   **rested**: for :data:`REST_MS` Folio starts none of its proposals by itself
   (they still show, and the person can seal them). A later merge of one of its
@@ -237,7 +238,8 @@ def resting(store: FolioStore, project: str, now: int) -> dict[str, Rest]:
 
 
 def sources(proposals: list[Proposal], rests: dict[str, Rest]) -> list[dict[str, Any]]:
-    """Per source: what was started, declined, discarded and merged, and its rest."""
+    """Per source: what was proposed, started, declined, discarded and merged, when one of
+    its proposals last changed, and its rest."""
     out: list[dict[str, Any]] = []
     for source in sorted({p.source for p in proposals}):
         own = [p for p in proposals if p.source == source]
@@ -250,6 +252,8 @@ def sources(proposals: list[Proposal], rests: dict[str, Rest]) -> list[dict[str,
                 "declined": sum(1 for p in own if p.state == "declined"),
                 "discarded": sum(1 for p in own if p.state == "discarded"),
                 "merged": sum(1 for p in own if p.state == "merged"),
+                # When something last happened to one of its proposals: the time of its row.
+                "at_ms": max(p.updated_ms for p in own),
                 "rest": None
                 if rest is None
                 else {
