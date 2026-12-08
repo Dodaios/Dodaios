@@ -253,6 +253,50 @@ describe("the Dictation tab", () => {
   });
 });
 
+describe("the recording sound switch", () => {
+  const sound = () => screen.queryByTestId("dictation-sound");
+
+  it("waits for the settings, then shows what is saved", () => {
+    dictation();
+    const view = render(<DictationTab />);
+    expect(sound()).toBeNull();
+    view.unmount();
+
+    dictation({ settings: { sound: true }, soundMaster: true });
+    render(<DictationTab />);
+    expect(sound()?.getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByTestId("dictation-sound-muted")).toBeNull();
+  });
+
+  it("saves the choice at once", async () => {
+    const saveSettings = vi.fn().mockResolvedValue(undefined);
+    dictation({ settings: { sound: true }, soundMaster: true, saveSettings });
+    render(<DictationTab />);
+    await act(async () => {
+      fireEvent.click(sound()!);
+    });
+    expect(saveSettings).toHaveBeenCalledWith({ sound: false });
+    expect(toasts()).toEqual([]);
+  });
+
+  it("says when the choice could not be saved", async () => {
+    const saveSettings = vi.fn().mockRejectedValue(new Error("offline"));
+    dictation({ settings: { sound: false }, soundMaster: true, saveSettings });
+    render(<DictationTab />);
+    await act(async () => {
+      fireEvent.click(sound()!);
+    });
+    expect(saveSettings).toHaveBeenCalledWith({ sound: true });
+    expect(toasts().map((toast) => toast.kind)).toEqual(["error"]);
+  });
+
+  it("says why it has no effect while all sounds of the app are off", () => {
+    dictation({ settings: { sound: true }, soundMaster: false });
+    render(<DictationTab />);
+    expect(screen.getByTestId("dictation-sound-muted").textContent).toBeTruthy();
+  });
+});
+
 describe("the recognizer notice", () => {
   const engine = (reason: string) => ({
     local: reason !== "other_provider",
