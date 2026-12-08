@@ -289,7 +289,9 @@ frame. Static parts are drawn in batches per 36 m square, so the parts behind
 the camera are skipped. Without a frame cap a frame takes 2.3 to 3.8 ms. All
 ten workshops are reached on foot from the start, the closest two sleds ever
 came was 4.6 m, and sleds stopped 2.6 m from a person standing on a level
-crossing.
+crossing. In the Dodaios Dev app (pull request build) the scene was ready
+after 2.8 s, the person stood in walk mode at the hub, third person, and
+every workshop was reachable.
 
 **Automated, without graphics** (run on Windows; CI runs them on Linux): the
 order reducer against recorded and scripted logs, the three routes, the
