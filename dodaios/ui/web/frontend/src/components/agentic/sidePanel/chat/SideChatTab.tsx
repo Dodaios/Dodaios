@@ -12,6 +12,9 @@ import { AgentModelPicker, EffortPicker } from "@/components/agentic/threads/Thr
 import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "@/components/agentic/threads/ThreadPopover";
 import { ThreadTimeline } from "@/components/agentic/threads/ThreadTimeline";
 import { shortAge } from "@/components/agentic/threads/threadModel";
+import { ComposerQuoteStrip } from "@/components/agentic/threads/ComposerQuoteStrip";
+import { formatQuotedMessage, NO_QUOTES, SIDE_CHAT_QUOTE_KEY, useComposerQuotesStore } from "@/components/agentic/threads/threadQuotes";
+import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 import { useSideChatStore } from "./sideChatStore";
 
@@ -70,6 +73,10 @@ export function SideChatTab() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyAnchor = useRef<HTMLButtonElement | null>(null);
   const input = useRef<HTMLTextAreaElement | null>(null);
+  const quotes = useComposerQuotesStore((state) => state.byTarget[SIDE_CHAT_QUOTE_KEY] ?? NO_QUOTES);
+  const quoteFocusNonce = useComposerQuotesStore((state) => state.focusNonce[SIDE_CHAT_QUOTE_KEY] ?? 0);
+  const sidePanelOpen = useIdeSidePanelStore((state) => state.open);
+  const sidePanelActive = useIdeSidePanelStore((state) => state.active);
 
   const setMessage = useCallback((value: string) => {
     setMessageState(value);
@@ -88,8 +95,18 @@ export function SideChatTab() {
   const sendRef = useRef<() => void>(() => undefined);
   const dictation = useComposerDictation(setDictated, () => sendRef.current());
 
-  // A local model loads while the message is typed or dictated, not after send.
-  const composing = dictation.dictating || message.trim().length > 0;
+  // Focusing when "Ask in side chat" or "Quote" stages a passage here (fresh mount or keepAlive switch).
+  const lastQuoteFocus = useRef(0);
+  useEffect(() => {
+    if (quoteFocusNonce === 0 || quoteFocusNonce === lastQuoteFocus.current) return;
+    lastQuoteFocus.current = quoteFocusNonce;
+    const frame = requestAnimationFrame(() => input.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [quoteFocusNonce, sidePanelOpen, sidePanelActive]);
+
+  // A local model loads while the message is typed, quoted, or dictated, not after send.
+  const hasQuotes = quotes.length > 0;
+  const composing = dictation.dictating || message.trim().length > 0 || hasQuotes;
   useEffect(() => {
     if (composing) preloadLocalModel(draft.provider, draft.model);
   }, [composing, draft.provider, draft.model]);
@@ -129,7 +146,7 @@ export function SideChatTab() {
   const provider = providers.find((option) => option.id === draft.provider) ?? null;
   const running = busy || timeline.items.some((item) => item.type === "turn" && item.status === "running");
   const hasFiles = files.attachments.length > 0;
-  const canSend = (message.trim().length > 0 || hasFiles || dictation.awaitingText)
+  const canSend = (message.trim().length > 0 || hasQuotes || hasFiles || dictation.awaitingText)
     && !running && files.analyzing === 0 && Boolean(provider?.connected);
   const started = timeline.items.length > 0;
 
@@ -139,23 +156,26 @@ export function SideChatTab() {
       return;
     }
     const text = message.trim();
-    // A file alone is a whole message: a dropped screenshot plus Enter.
-    if ((!text && !hasFiles) || running) return;
+    // A quote or file alone is a whole message: a dropped screenshot or quoted passage plus Enter.
+    if ((!text && !hasQuotes && !hasFiles) || running) return;
     if (files.analyzing > 0) return; // it would go without its contents
     const sessionAtSend = activeSessionId;
     const held = files.take();
+    const takenQuotes = useComposerQuotesStore.getState().takeQuotes(SIDE_CHAT_QUOTE_KEY);
+    const outgoing = formatQuotedMessage(takenQuotes, text);
     setMessage("");
     setAttachError("");
     const store = useSideChatStore.getState();
-    const outcome = await store.send(text, held.attachments);
-    // A message that never left comes back into the box, files included.
+    const outcome = await store.send(outgoing, held.attachments);
+    // A message that never left comes back into the box, quotes and files included.
     if (outcome === "failed" || (outcome === undefined && useSideChatStore.getState().lastError)) {
       setMessage(text);
+      useComposerQuotesStore.getState().restoreQuotes(SIDE_CHAT_QUOTE_KEY, takenQuotes);
       restoreHeldFiles(useSideChatStore, sessionAtSend ?? "", held);
     } else {
       releaseHeldFiles(held);
     }
-  }, [activeSessionId, dictation, files, hasFiles, message, running, setMessage]);
+  }, [activeSessionId, dictation, files, hasFiles, hasQuotes, message, running, setMessage]);
   sendRef.current = () => void send();
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -221,7 +241,8 @@ export function SideChatTab() {
       </header>
 
       {started
-        ? <ThreadTimeline items={timeline.items} sessionId={activeSessionId} bottomInset={0} tone="chat" />
+        ? <ThreadTimeline items={timeline.items} sessionId={activeSessionId} bottomInset={0} tone="chat"
+          onQuote={(selectedText) => { useComposerQuotesStore.getState().addQuote(SIDE_CHAT_QUOTE_KEY, selectedText); }} />
         : <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center" data-testid="side-chat-empty">
           <h2 className="text-xl font-medium text-foreground-strong">{t("ide_side_panel.chat.empty_title")}</h2>
           <p className="mt-2 max-w-xs text-sm leading-6 text-muted-foreground">{t("ide_side_panel.chat.empty_hint")}</p>
@@ -232,6 +253,7 @@ export function SideChatTab() {
         <div className="relative rounded-3xl">
           <WinterComposerHat size="sm" />
           <div data-winter-composer="true" className="overflow-hidden rounded-3xl border border-border bg-card shadow-[0_8px_24px_-12px_rgb(var(--scrim-rgb)/0.5)] transition-colors focus-within:border-border-strong">
+          {hasQuotes && <ComposerQuoteStrip quotes={quotes} onRemove={(id) => useComposerQuotesStore.getState().removeQuote(SIDE_CHAT_QUOTE_KEY, id)} className="px-3 pt-3" />}
           {(hasFiles || files.analyzing > 0) && <div className="px-3 pt-3">
             <ChatAttachmentStrip attachments={files.attachments} analyzing={files.analyzing}
               onRemove={files.remove} previews={files.previews} look="thumbnail" />
