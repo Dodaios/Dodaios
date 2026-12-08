@@ -23,6 +23,7 @@ import {
   ExtensionsIcon,
   FeedbackIcon,
   FolioIcon,
+  LearningBookIcon,
   AssistantIcon,
   MarketplaceIcon,
   FactoryIcon,
@@ -131,6 +132,15 @@ export const NAV_GROUPS: NavItem[][] = [
     // Named agents are no longer part of the product (2026-11-11): the
     // assistant and the Agentic IDE are. The id stays until its page goes.
     { id: "agents", labelKey: "nav.agents", icon: AgentsIcon, retired: true },
+    // The learning book — everything the assistant learned and changed by
+    // itself, on one page. It stands before the three pages it summarises
+    // (docs/learning-book.md).
+    {
+      id: "learning-book",
+      labelKey: "nav.learning_book",
+      icon: LearningBookIcon,
+      fallbackLabel: "Learning book",
+    },
     // Built for you — what the self-building loop made on its own, why, and
     // the one place to undo it or pause the loop (docs/self-build.md).
     {

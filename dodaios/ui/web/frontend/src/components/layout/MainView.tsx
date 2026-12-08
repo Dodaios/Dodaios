@@ -137,6 +137,11 @@ const MarketplaceView = lazyView(["marketplace"], () =>
     default: m.MarketplaceView,
   })),
 );
+const LearningBookView = lazyView(["learning-book"], () =>
+  import("@/views/LearningBookView").then((m) => ({
+    default: m.LearningBookView,
+  })),
+);
 const SelfBuildView = lazyView(["self-build"], () =>
   import("@/views/SelfBuildView").then((m) => ({
     default: m.SelfBuildView,
@@ -548,6 +553,9 @@ function SwitchOnActiveSection({ active }: { active: string }) {
     // place, installable without leaving the app.
     case "marketplace":
       return <MarketplaceView />;
+    // The learning book: what all four learning loops learned and changed, on one page.
+    case "learning-book":
+      return <LearningBookView />;
     // Built for you: every self-built thing, with keep, undo and the pause.
     case "self-build":
       return <SelfBuildView />;
