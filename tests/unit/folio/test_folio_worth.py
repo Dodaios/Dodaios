@@ -1,0 +1,575 @@
+"""Was it worth it? (#2363): at most one question a week, asked where the answer teaches
+most; an unanswered question is no answer; two "not worth it" in a row rest a kind of
+goal; the switch turns the question off and changes nothing else.
+
+Time is injected: Folio's pass reads the harness's simulated clock
+(``tests/folio_world/clock.py``), and the module's own functions take the moment as an
+argument. No model, no network, no real clock.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from dodaios.folio import goals, loop, worth
+from dodaios.folio import store as store_mod
+from dodaios.folio.context import Deps
+from dodaios.folio.loop import Folio
+from dodaios.folio.store import FolioStore, Goal, Project, Proposal, Run
+from dodaios.ui.web.folio_routes import router
+from tests.folio_world.clock import EPOCH_MS, SimClock
+from tests.unit.self_build.code_sandbox import sandbox
+
+from .test_folio_learning import ended, proposal
+from .world import make_world
+
+DAY = 86_400_000
+HOUR = 3_600_000
+KEY = "k"
+
+
+# ------------------------------------------------------------------ a project on a clock
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> SimClock:
+    """The one clock Folio's pass and its store read."""
+    ticking = SimClock(EPOCH_MS)
+    monkeypatch.setattr(store_mod, "now_ms", ticking)
+    monkeypatch.setattr(loop, "now_ms", ticking)
+    return ticking
+
+
+def _store(tmp_path: Path) -> FolioStore:
+    return FolioStore(tmp_path / "folio.db")
+
+
+def _folio(store: FolioStore) -> Folio:
+    """Folio's loop with nothing but its store: the pass counts, it never builds."""
+
+    def absent(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("a test of the question about worth never builds")
+
+    deps = Deps(
+        store=store,
+        config=lambda: SimpleNamespace(ui=SimpleNamespace(language="en")),
+        thread=None,
+        host=lambda: None,
+        seat=absent,
+        brief=absent,
+        assess=absent,
+        review=absent,
+    )
+    return Folio(deps, library_projects=list, library_threads=lambda project_id: [])
+
+
+def _project(store: FolioStore, key: str = KEY) -> None:
+    store.sync_project(
+        key,
+        folder=f"/work/{key}",
+        name=key,
+        repo="",
+        active=True,
+        activity={},
+        blocked="",
+        has_tests=True,
+    )
+    store.set_project(key, choice="on", mode=2)
+
+
+def _merge(store: FolioStore, n: int, *, key: str = KEY, kind: str = "fix") -> Run:
+    """A proposal of the scouts, run and merged as built, at the clock's time."""
+    added = store.add_proposal(
+        Proposal(
+            id="",
+            project=key,
+            source="scout",
+            kind=kind,
+            title=f"Work {n}",
+            prompt="Do it.",
+            dedupe=f"work-{n}",
+        )
+    )
+    assert added is not None
+    run = store.open_run(added, 2)
+    store.update_proposal(added.id, state="merged")
+    return store.save_run(run, state="merged")
+
+
+def _here(key: str = KEY) -> list[Project]:
+    return [Project(key=key, folder=f"/work/{key}")]
+
+
+def _facts(runs: list[Run], proposals: list[Proposal]) -> Any:
+    return lambda key: (runs, proposals)
+
+
+def _met(store: FolioStore, ident: str, kind: str, at: int, state: str = "met") -> Goal:
+    """A goal of ``kind`` that ended ``state`` at ``at``."""
+    opened = store.open_goal(
+        Goal(
+            id=ident,
+            project=KEY,
+            kind=kind,
+            subject="1" if kind == "level" else "",
+            metric="clean_runs",
+            target=3,
+            span=5,
+            unit="runs",
+            opened_ms=at - DAY,
+        )
+    )
+    return store.settle_goal(opened, state, {"counted": 5, "value": 3}, at)
+
+
+def _ask_and_answer(
+    store: FolioStore, ident: str, kind: str, said: str, now: int
+) -> worth.Question:
+    """A goal of ``kind`` met just now, asked about at ``now`` and answered ``said``."""
+    _met(store, ident, kind, now - HOUR)
+    assert worth.step(store, _here(), _facts([], []), now)
+    (asked,) = worth.questions(store, states=("open",))
+    assert asked.ref == ident
+    if said:
+        return worth.answer(store, asked.id, said, "", now + 1)
+    return asked
+
+
+@pytest.fixture
+def plain(tmp_path: Path) -> Iterator[FolioStore]:
+    store = _store(tmp_path)
+    yield store
+    store.close()
+
+
+# ------------------------------------------------------------------ at most one a week
+
+
+def test_never_more_than_one_question_in_seven_days(tmp_path: Path, clock: SimClock) -> None:
+    """Folio's pass, every hour for nine weeks, with a new merged run every hour to ask
+    about: one question a week, never two within seven days, and not one fewer."""
+    store = _store(tmp_path)
+    _project(store)
+    folio = _folio(store)
+    for hour in range(9 * 7 * 24):
+        _merge(store, hour, kind=("fix", "test", "chore")[hour % 3])
+        folio.learn()
+        clock.advance(HOUR)
+    asked = sorted(q.asked_ms for q in worth.questions(store))
+    gaps = [later - earlier for earlier, later in zip(asked, asked[1:], strict=False)]
+    assert len(asked) == 9, "one question in each of the nine weeks"
+    assert min(gaps) >= worth.WEEK_MS, gaps
+    for start in asked:
+        within = [at for at in asked if start <= at < start + worth.WEEK_MS]
+        assert within == [start], "never two questions in seven days"
+
+
+def test_the_next_question_waits_the_whole_week(plain: FolioStore) -> None:
+    """Seven days from the last question asked, to the millisecond, answered or not."""
+    runs = [ended(f"r{n}", f"p{n}", "merged", 1_000 + n) for n in range(4)]
+    proposals = [proposal(f"p{n}", kind=("fix", "test", "chore", "feature")[n]) for n in range(4)]
+    start = 2 * DAY
+    assert worth.step(plain, _here(), _facts(runs, proposals), start)
+    first = worth.questions(plain)[0]
+    worth.answer(plain, first.id, "worth", "", start + HOUR)  # answering early changes nothing
+    almost = start + worth.WEEK_MS - 1
+    assert worth.step(plain, _here(), _facts(runs, proposals), almost) is False
+    assert len(worth.questions(plain)) == 1
+    assert worth.step(plain, _here(), _facts(runs, proposals), almost + 1)
+    assert len(worth.questions(plain)) == 2
+
+
+def test_each_piece_of_work_is_asked_about_once(plain: FolioStore) -> None:
+    runs = [ended("r1", "p1", "merged", 1_000)]
+    proposals = [proposal("p1")]
+    now = DAY
+    assert worth.step(plain, _here(), _facts(runs, proposals), now)
+    # Unanswered, then a week later: the same run is not asked about again.
+    assert worth.step(plain, _here(), _facts(runs, proposals), now + worth.WEEK_MS) is True
+    assert [q.state for q in worth.questions(plain)] == ["unanswered"]
+    assert worth.candidates(plain, KEY, runs, proposals, now + worth.WEEK_MS) == []
+
+
+def test_what_can_be_asked_about(plain: FolioStore) -> None:
+    """Goals that reached their target and merged runs of the last fourteen days."""
+    now = 30 * DAY
+    for ident, state in (("g-met", "met"), ("g-cost", "met_at_a_cost"), ("g-missed", "missed")):
+        _met(plain, ident, "nudges", now - DAY, state)
+    _met(plain, "g-old", "nudges", now - worth.PERIOD_MS)
+    runs = [
+        ended("r-merged", "p1", "merged", now - DAY),
+        ended("r-failed", "p1", "failed", now - DAY),
+        ended("r-closed", "p1", "closed", now - DAY),
+        ended("r-old", "p1", "merged", now - worth.PERIOD_MS),
+    ]
+    found = worth.candidates(plain, KEY, runs, [proposal("p1")], now)
+    assert sorted(c.ref for c in found) == ["g-cost", "g-met", "r-merged"]
+    by_ref = {c.ref: c for c in found}
+    assert by_ref["g-met"].topic == "goal:nudges"
+    assert by_ref["r-merged"].topic == "cell:scout/fix/1"
+    assert by_ref["r-merged"].facts["title"] == "Work p1"
+
+
+# ------------------------------------------------------------------ where the answer teaches most
+
+
+def test_the_topic_with_the_fewest_answers_comes_first_then_the_most_even() -> None:
+    def candidate(ref: str, topic: str, at: int) -> worth.Candidate:
+        return worth.Candidate(KEY, "run", ref, topic, {}, at)
+
+    found = [
+        candidate("a", "cell:scout/fix/1", 50),
+        candidate("b", "cell:scout/test/1", 40),
+        candidate("c", "goal:level", 30),
+        candidate("d", "goal:nudges", 20),
+    ]
+    counted = {
+        (KEY, "cell:scout/fix/1"): (2, 0),
+        (KEY, "cell:scout/test/1"): (1, 1),
+        (KEY, "goal:level"): (2, 1),
+        (KEY, "goal:nudges"): (1, 0),
+    }
+    # The fewest answers: nudges, with one.
+    assert worth.choose(found, counted) == found[3]
+    # Two each: the evenly split one (1 to 1) before the one that is all "worth it".
+    counted[(KEY, "goal:nudges")] = (3, 0)
+    assert worth.choose(found, counted) == found[1]
+    # A topic nobody answered yet comes before everything else.
+    unasked = candidate("e", "cell:idea/fix/1", 10)
+    assert worth.choose([*found, unasked], counted) == unasked
+    # Equal in both: the newest piece of work.
+    counted = {}
+    assert worth.choose(found, counted) == found[0]
+    assert worth.choose([], counted) is None
+
+
+def test_the_counts_go_into_the_record_per_kind_of_goal_and_per_cell(plain: FolioStore) -> None:
+    now = 2 * DAY
+    _ask_and_answer(plain, "g1", "level", "worth", now)
+    _ask_and_answer(plain, "g2", "level", "not_worth", now + worth.WEEK_MS)
+    runs = [ended("r1", "p1", "merged", now + 2 * worth.WEEK_MS - HOUR)]
+    assert worth.step(plain, _here(), _facts(runs, [proposal("p1")]), now + 2 * worth.WEEK_MS)
+    asked = worth.questions(plain, states=("open",))[0]
+    worth.answer(plain, asked.id, "worth", "", now + 2 * worth.WEEK_MS + 1)
+    counted = worth.counts(plain, KEY, now + 3 * worth.WEEK_MS)
+    assert counted == {
+        "goals": [
+            {
+                "kind": "level",
+                "worth": 1,
+                "not_worth": 1,
+                "answered": 2,
+                "too_few": True,
+                "needed": worth.ANSWERS_NEEDED,
+                "rest_until_ms": 0,
+            }
+        ],
+        "cells": [
+            {
+                "source": "scout",
+                "kind": "fix",
+                "level": 1,
+                "worth": 1,
+                "not_worth": 0,
+                "answered": 1,
+                "too_few": True,
+                "needed": worth.ANSWERS_NEEDED,
+            }
+        ],
+    }
+
+
+# ------------------------------------------------------------------ unanswered is no answer
+
+
+def test_an_unanswered_question_disappears_and_is_not_counted(plain: FolioStore) -> None:
+    now = 2 * DAY
+    asked = _ask_and_answer(plain, "g1", "nudges", "", now)
+    assert worth.shown(plain, now + worth.OPEN_MS - 1, {KEY}) == asked
+    # Its time is up: the next pass ends it, and the page no longer shows it.
+    assert worth.step(plain, _here(), _facts([], []), now + worth.OPEN_MS)
+    assert worth.shown(plain, now + worth.OPEN_MS, {KEY}) is None
+    (gone,) = worth.questions(plain)
+    assert (gone.state, gone.answer, gone.closed_ms) == ("unanswered", "", now + worth.OPEN_MS)
+    # No answer, not "no": counted nowhere, and it cannot be answered late.
+    assert worth.tally(plain) == {}
+    assert worth.counts(plain, KEY, now + worth.OPEN_MS) == {"goals": [], "cells": []}
+    with pytest.raises(worth.Refused):
+        worth.answer(plain, gone.id, "not_worth", "", now + worth.OPEN_MS + 1)
+    # A question whose time is up cannot be answered even before a pass ended it.
+    later = _ask_and_answer(plain, "g2", "nudges", "", now + worth.WEEK_MS)
+    with pytest.raises(worth.Refused):
+        worth.answer(plain, later.id, "worth", "", later.until_ms)
+
+
+def test_unanswered_questions_neither_rest_nor_break_a_rest(plain: FolioStore) -> None:
+    """Two "not worth it" in a row with a question nobody answered between them rest the
+    kind; three questions nobody answered rest nothing."""
+    now = 2 * DAY
+    for n in range(3):
+        _ask_and_answer(plain, f"u{n}", "level", "", now + n * worth.WEEK_MS)
+    assert worth.resting(plain, KEY, now + 3 * worth.WEEK_MS) == {}
+    start = now + 3 * worth.WEEK_MS
+    _ask_and_answer(plain, "n1", "level", "not_worth", start)
+    _ask_and_answer(plain, "n2", "level", "", start + worth.WEEK_MS)
+    second = _ask_and_answer(plain, "n3", "level", "not_worth", start + 2 * worth.WEEK_MS)
+    assert worth.resting(plain, KEY, second.closed_ms) == {
+        "level": second.closed_ms + worth.REST_MS
+    }
+
+
+# ------------------------------------------------------------------ a kind of goal rests
+
+
+def _wants_nudges() -> tuple[list[Run], list[Proposal]]:
+    """A record that asks for a level goal and a "fewer follow-up orders" goal."""
+    runs = [ended(f"r{n}", "p", "merged", 100 + n, nudges=4) for n in range(5)]
+    return runs, [proposal("p")]
+
+
+def test_two_not_worth_in_a_row_rest_the_kind_of_goal(plain: FolioStore) -> None:
+    now = 2 * DAY
+    _ask_and_answer(plain, "g1", "nudges", "not_worth", now)
+    assert worth.resting(plain, KEY, now + DAY) == {}, "once is not twice in a row"
+    second = _ask_and_answer(plain, "g2", "nudges", "not_worth", now + worth.WEEK_MS)
+    until = second.closed_ms + worth.REST_MS
+    assert worth.resting(plain, KEY, second.closed_ms) == {"nudges": until}
+    assert worth.counts(plain, KEY, second.closed_ms)["goals"][0]["rest_until_ms"] == until
+
+    # While it rests no goal of that kind opens; the other kinds still do.
+    runs, proposals = _wants_nudges()
+    goals.review(plain, KEY, runs, proposals, until - 1)
+    assert [g.kind for g in plain.goals(KEY, states=("open",))] == ["level"]
+    # Only in its own project.
+    goals.review(plain, "other", runs, proposals, until - 1)
+    assert sorted(g.kind for g in plain.goals("other", states=("open",))) == ["level", "nudges"]
+    # Once the rest is over the record opens it again.
+    goals.review(plain, KEY, runs, proposals, until)
+    assert sorted(g.kind for g in plain.goals(KEY, states=("open",))) == ["level", "nudges"]
+
+
+def test_worth_it_between_two_not_worth_it_rests_nothing(plain: FolioStore) -> None:
+    now = 2 * DAY
+    _ask_and_answer(plain, "g1", "nudges", "not_worth", now)
+    _ask_and_answer(plain, "g2", "nudges", "worth", now + worth.WEEK_MS)
+    third = _ask_and_answer(plain, "g3", "nudges", "not_worth", now + 2 * worth.WEEK_MS)
+    assert worth.resting(plain, KEY, third.closed_ms) == {}
+    # Not worth it on another kind does not count toward this one.
+    _ask_and_answer(plain, "g4", "level", "not_worth", now + 3 * worth.WEEK_MS)
+    assert worth.resting(plain, KEY, now + 4 * worth.WEEK_MS) == {}
+    # A "worth it" on a resting kind ends its rest at once.
+    _ask_and_answer(plain, "g5", "nudges", "not_worth", now + 4 * worth.WEEK_MS)
+    assert "nudges" in worth.resting(plain, KEY, now + 5 * worth.WEEK_MS - 1)
+    _ask_and_answer(plain, "g6", "nudges", "worth", now + 5 * worth.WEEK_MS)
+    assert worth.resting(plain, KEY, now + 5 * worth.WEEK_MS + 2) == {}
+
+
+def test_a_resting_level_kind_keeps_at_most_two_goals_open(plain: FolioStore) -> None:
+    """A level goal the project fell below waits while the kind rests: nothing takes its
+    place, and it still counts toward the two open goals."""
+    now = 2 * DAY
+    _ask_and_answer(plain, "g1", "level", "not_worth", now)
+    second = _ask_and_answer(plain, "g2", "level", "not_worth", now + worth.WEEK_MS)
+    later = second.closed_ms + 1
+    # A level-2 goal is open, but the project is at level 1 now (no level-2 run counted).
+    plain.open_goal(
+        Goal(
+            id="lv2",
+            project=KEY,
+            kind="level",
+            subject="2",
+            metric="clean_runs",
+            target=3,
+            span=5,
+            unit="runs",
+            after_ms=later,
+            opened_ms=later,
+        )
+    )
+    runs, proposals = _wants_nudges()
+    goals.review(plain, KEY, runs, proposals, later + 1)
+    open_now = plain.goals(KEY, states=("open",))
+    assert sorted((g.kind, g.subject) for g in open_now) == [("level", "2"), ("nudges", "")]
+    assert len(open_now) <= goals.MAX_OPEN
+
+
+# ------------------------------------------------------------------ never while a review waits
+
+
+def test_no_question_while_a_run_waits_for_the_persons_review(plain: FolioStore) -> None:
+    runs = [ended("r1", "p1", "merged", 1_000)]
+    proposals = [
+        proposal("p1"),
+        Proposal(id="p2", project=KEY, source="scout", kind="fix", title="t", prompt="x"),
+    ]
+    waiting = plain.open_run(proposals[1], 1)
+    plain.save_run(waiting, state="review")
+    now = 2 * DAY
+    assert worth.step(plain, _here(), _facts(runs, proposals), now) is False
+    assert worth.questions(plain) == []
+    plain.save_run(waiting, state="merged")
+    assert worth.step(plain, _here(), _facts(runs, proposals), now + 1)
+    asked = worth.questions(plain)[0]
+    assert worth.shown(plain, now + 2, {KEY}) == asked
+    # A run that comes into review later hides the open question until it is decided.
+    another = plain.open_run(proposals[1], 1)
+    plain.save_run(another, state="review")
+    assert worth.shown(plain, now + 3, {KEY}) is None
+    assert worth.page(plain, now + 3, {KEY}) == {"asking": True, "question": None}
+    plain.save_run(another, state="closed")
+    assert worth.shown(plain, now + 4, {KEY}) == asked
+    # A question about a project Folio no longer looks after is not shown.
+    assert worth.shown(plain, now + 4, {"another"}) is None
+
+
+# ------------------------------------------------------------------ the answer
+
+
+def test_an_answer_keeps_the_sentence_word_for_word(plain: FolioStore) -> None:
+    now = 2 * DAY
+    asked = _ask_and_answer(plain, "g1", "level", "", now)
+    said = "  Nützlich, aber zu teuer:\n zwei Tage für eine Zeile.  "
+    with pytest.raises(worth.Refused):
+        worth.answer(plain, asked.id, "maybe", said, now + 1)
+    with pytest.raises(worth.Refused):
+        worth.answer(plain, asked.id, "worth", "x" * (worth.NOTE_CHARS + 1), now + 1)
+    with pytest.raises(worth.Refused):
+        worth.answer(plain, "no-such-question", "worth", "", now + 1)
+    kept = worth.answer(plain, asked.id, "not_worth", said, now + 2)
+    assert worth.question(plain, asked.id) == kept
+    assert kept.note == said and kept.answer == "not_worth" and kept.state == "answered"
+    # Answered once: never again, and the file itself refuses to rewrite it.
+    with pytest.raises(worth.Refused):
+        worth.answer(plain, asked.id, "worth", "", now + 3)
+    conn, _lock = plain.database()
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE worth SET answer = 'worth' WHERE id = ?", (asked.id,))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE worth SET topic = 'goal:nudges' WHERE id = ?", (asked.id,))
+    # A sentence of nothing but blanks is no sentence.
+    other = _ask_and_answer(plain, "g2", "level", "", now + worth.WEEK_MS)
+    assert worth.answer(plain, other.id, "worth", " \n ", now + worth.WEEK_MS + 1).note == ""
+
+
+# ------------------------------------------------------------------ the switch
+
+
+def test_the_switch_turns_the_question_off_and_changes_nothing_else(plain: FolioStore) -> None:
+    now = 2 * DAY
+    _ask_and_answer(plain, "g1", "nudges", "not_worth", now)
+    second = _ask_and_answer(plain, "g2", "nudges", "not_worth", now + worth.WEEK_MS)
+    open_one = _ask_and_answer(plain, "g3", "level", "", now + 2 * worth.WEEK_MS)
+    at = open_one.asked_ms + 1
+    rests, counted = worth.resting(plain, KEY, at), worth.counts(plain, KEY, at)
+
+    assert worth.set_asking(plain, False, at) is True
+    assert worth.asking(plain) is False
+    assert worth.question(plain, open_one.id).state == "unanswered"  # type: ignore[union-attr]
+    assert worth.page(plain, at, {KEY}) == {"asking": False, "question": None}
+    # Off: nothing is asked, however long it stays off ...
+    _met(plain, "g4", "level", at + worth.WEEK_MS)
+    assert worth.step(plain, _here(), _facts([], []), at + 2 * worth.WEEK_MS) is False
+    assert len(worth.questions(plain)) == 3
+    # ... and nothing else changed: the answers, the counts and the rest stand.
+    assert worth.resting(plain, KEY, at) == rests == {"nudges": second.closed_ms + worth.REST_MS}
+    assert worth.counts(plain, KEY, at) == counted
+    # On again: the next question when one is due.
+    assert worth.set_asking(plain, True, at + 2 * worth.WEEK_MS) is False
+    assert worth.step(plain, _here(), _facts([], []), at + 2 * worth.WEEK_MS)
+
+
+# ------------------------------------------------------------------ the page and the route
+
+
+@pytest.fixture
+async def client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: SimClock
+) -> AsyncIterator[tuple[TestClient, TestClient, FolioStore]]:
+    """A project Folio looks after, one merged run, and the pass that asks about it; then
+    the person at the window (the app's session cookie) and an agent (none)."""
+    world = make_world(tmp_path, monkeypatch)
+    key = world.add(sandbox(tmp_path), threads=3)
+    await world.folio.sync()
+    await world.folio.confirm()
+    world.store.set_project(key, choice="on", mode=2)
+    _merge(world.store, 1, key=key)
+    clock.advance(HOUR)
+    assert world.folio.learn()
+    app = FastAPI()
+    app.state.folio = world.folio
+    app.include_router(router)
+    person, agent = TestClient(app), TestClient(app)
+    agent.cookies.clear()  # an agent has no browser session
+    yield person, agent, world.store
+    world.store.close()
+
+
+def test_the_page_carries_the_question_and_the_counts(
+    client: tuple[TestClient, TestClient, FolioStore],
+) -> None:
+    http, _agent, store = client
+    page = http.get("/api/folio").json()
+    question = page["worth"]["question"]
+    (known,) = page["record"]
+    (run,) = store.runs()
+    assert page["worth"]["asking"] is True
+    assert question["project"] == known["project"] == run.project
+    assert (question["about"], question["ref"]) == ("run", run.id)
+    assert question["facts"] == {"title": "Work 1", "source": "scout", "kind": "fix", "level": 1}
+    assert question["until_ms"] - question["asked_ms"] == worth.OPEN_MS
+    assert sorted(question) == sorted(
+        ("id", "project", "about", "ref", "topic", "facts", "finished_ms", "asked_ms", "until_ms")
+    )
+    assert known["worth"] == {"goals": [], "cells": []}
+
+
+def test_only_the_person_answers_and_the_answer_counts(
+    client: tuple[TestClient, TestClient, FolioStore],
+) -> None:
+    http, agent, store = client
+    question = http.get("/api/folio").json()["worth"]["question"]
+    body = {"question": question["id"], "answer": "worth", "note": "Saved me an hour."}
+    assert agent.post("/api/folio/worth", json=body).status_code == 403
+    assert worth.question(store, question["id"]).state == "open"  # type: ignore[union-attr]
+    answered = http.post("/api/folio/worth", json=body)
+    assert answered.status_code == 200
+    assert answered.json() == {"asking": True, "question": None}
+    kept = worth.question(store, question["id"])
+    assert kept is not None and (kept.answer, kept.note) == ("worth", "Saved me an hour.")
+    (known,) = http.get("/api/folio").json()["record"]
+    cells = known["worth"]["cells"]
+    assert [(c["kind"], c["worth"], c["answered"]) for c in cells] == [("fix", 1, 1)]
+    # Answered once only.
+    again = http.post("/api/folio/worth", json=body)
+    assert again.status_code == 409
+
+
+def test_the_route_takes_an_answer_or_the_switch(
+    client: tuple[TestClient, TestClient, FolioStore],
+) -> None:
+    http, agent, store = client
+    question = http.get("/api/folio").json()["worth"]["question"]
+    for wrong in (
+        {},
+        {"answer": "worth"},
+        {"question": question["id"], "answer": "worth", "asking": False},
+        {"question": question["id"], "answer": "perhaps"},
+        {"question": question["id"], "answer": "worth", "note": "x" * (worth.NOTE_CHARS + 1)},
+    ):
+        assert http.post("/api/folio/worth", json=wrong).status_code == 422, wrong
+    assert agent.post("/api/folio/worth", json={"asking": False}).status_code == 403
+    assert worth.asking(store) is True
+    off = http.post("/api/folio/worth", json={"asking": False})
+    assert off.status_code == 200 and off.json() == {"asking": False, "question": None}
+    assert worth.asking(store) is False
+    assert http.get("/api/folio").json()["worth"] == {"asking": False, "question": None}
+    on = http.post("/api/folio/worth", json={"asking": True})
+    assert on.status_code == 200 and on.json()["asking"] is True

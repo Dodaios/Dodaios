@@ -1,0 +1,548 @@
+"""Was it worth it? One question a week about one finished piece of work, answered with a tap.
+
+Learnable is not the same as worthwhile, and only the person can say which results
+were worth the effort. Their attention is scarce, so Folio asks rarely, and about the
+piece of work whose answer it is least sure of. All of it is counting; no model is
+asked.
+
+* **What can be asked about** (:func:`candidates`): a goal of a project Folio looks
+  after that ended ``met`` or ``met_at_a_cost``, and a run that was merged, in the last
+  :data:`PERIOD_MS`. Each is asked about once and never again.
+* **Which one** (:func:`choose`): every candidate belongs to a *topic* in its project:
+  its kind of goal (``goal:level``) or its cell (``cell:scout/fix/1``). The topic with
+  the fewest answers so far comes first; among those, the one whose answers are most
+  evenly split; then the newest piece of work.
+* **When** (:func:`step`): at most one question in :data:`WEEK_MS`, counted from the
+  moment the last one was asked, answered or not; never while the switch is off; never
+  while a run waits for the person's review, and an open question is not shown then
+  either (:func:`shown`). Nothing is spoken and no notice is sent: the question is an
+  ordinary row of the page's "Needs you".
+* **Unanswered**: a question disappears after :data:`OPEN_MS`. That is no answer, not
+  "no": it is counted nowhere.
+* **The answer** (:func:`answer`): ``worth`` or ``not_worth``, and an optional sentence
+  kept word for word.
+* **What follows**: the counts per kind of goal and per cell go into the record
+  (:func:`counts`). Two "not worth it" in a row on one kind of goal rest that kind in
+  its project for :data:`REST_MS` (:func:`resting`): Folio opens no goal of that kind
+  then (``goals.review``). A goal of that kind that is open stays open: its bet stands.
+  A "worth it" on the kind ends the rest at once.
+* **The switch** (:data:`META_ASKING`, :func:`set_asking`): off, nothing is asked and an
+  open question ends unanswered. Nothing else changes: answers, counts and rests stay
+  as they were.
+
+What a goal or a cell is measured with is not touched: an answer only counts, and a
+rest only keeps a kind of goal from opening.
+
+The table ``worth`` lives in ``folio.db`` and belongs to this module, like the
+capability map's tables: the store lends its connection and the table is created here.
+A question, once asked, keeps what it asked, and once it ended (answered or not) it
+stays as it ended; ``folio.db`` itself refuses either update.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import weakref
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+from .store import FolioStore, Project, Proposal, Run, _loads
+
+#: Seven days: the most the person is asked, counted from the last question asked.
+WEEK_MS: Final[int] = 7 * 86_400_000
+#: An unanswered question disappears after three days: long enough to be seen on the
+#: visits of an ordinary week, short enough never to stand beside the next one.
+OPEN_MS: Final[int] = 3 * 86_400_000
+#: What finished in the last fourteen days can be asked about: two weekly questions, so a
+#: week in which no question could be shown (a run waited for review) loses nothing.
+PERIOD_MS: Final[int] = 14 * 86_400_000
+#: How long a kind of goal rests after two "not worth it" in a row: four weekly
+#: questions. Longer than a source rests (14 days), because the person said it twice.
+REST_MS: Final[int] = 28 * 86_400_000
+#: "Not worth it" this many times in a row on a kind of goal rests it.
+REST_AFTER: Final[int] = 2
+#: Fewer answers on a topic than this, and the page and the API say it is too few to
+#: say: the three a goal's prediction needs (``goals.PREDICT_FROM``).
+ANSWERS_NEEDED: Final[int] = 3
+#: The longest sentence the person may add. Kept word for word, so a longer one is
+#: refused rather than cut.
+NOTE_CHARS: Final[int] = 1_000
+#: The two answers.
+ANSWERS: Final[tuple[str, ...]] = ("worth", "not_worth")
+#: How the goals end that can be asked about: the target was reached.
+ASKED_GOALS: Final[tuple[str, ...]] = ("met", "met_at_a_cost")
+#: The goals of one project one look reads, the newest opened first.
+GOALS_READ: Final[int] = 200
+#: The switch, in ``meta``: ``"0"`` is off; anything else (and nothing) is on.
+META_ASKING: Final[str] = "worth.asking"
+
+_SCHEMA: Final[str] = """
+CREATE TABLE IF NOT EXISTS worth (
+    id          TEXT PRIMARY KEY,
+    project     TEXT NOT NULL,
+    about       TEXT NOT NULL,
+    ref         TEXT NOT NULL,
+    topic       TEXT NOT NULL,
+    facts       TEXT NOT NULL DEFAULT '{}',
+    finished_ms INTEGER NOT NULL,
+    asked_ms    INTEGER NOT NULL,
+    until_ms    INTEGER NOT NULL,
+    state       TEXT NOT NULL DEFAULT 'open',
+    answer      TEXT NOT NULL DEFAULT '',
+    note        TEXT NOT NULL DEFAULT '',
+    closed_ms   INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (about, ref)
+);
+CREATE INDEX IF NOT EXISTS worth_asked ON worth(asked_ms);
+CREATE INDEX IF NOT EXISTS worth_project ON worth(project, state);
+CREATE TRIGGER IF NOT EXISTS worth_keeps_its_question
+BEFORE UPDATE OF id, project, about, ref, topic, facts, finished_ms, asked_ms, until_ms ON worth
+BEGIN SELECT RAISE(ABORT, 'a question keeps what it asked'); END;
+CREATE TRIGGER IF NOT EXISTS worth_keeps_its_end
+BEFORE UPDATE ON worth WHEN OLD.state <> 'open'
+BEGIN SELECT RAISE(ABORT, 'a question that ended stays as it ended'); END;
+"""
+_COLS: Final[str] = (
+    "id, project, about, ref, topic, facts, finished_ms, asked_ms, until_ms, state, answer,"
+    " note, closed_ms"
+)
+#: The stores whose connection already holds the table.
+_READY: weakref.WeakSet[FolioStore] = weakref.WeakSet()
+
+
+class Refused(ValueError):
+    """An answer or a switch that cannot be taken; the message says why."""
+
+
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    """A finished piece of work that may be asked about."""
+
+    project: str
+    #: ``goal`` or ``run``.
+    about: str
+    #: The goal's or the run's id.
+    ref: str
+    #: What the answers are counted under: ``goal:<kind>`` or ``cell:<source>/<kind>/<level>``.
+    topic: str
+    #: What the page names it by: the goal's kind, subject, numbers and end, or the run's
+    #: title and cell.
+    facts: dict[str, Any]
+    #: When the goal ended or the run was merged.
+    finished_ms: int
+
+
+@dataclass(slots=True)
+class Question:
+    """One question asked, and how it ended."""
+
+    id: str
+    project: str
+    about: str
+    ref: str
+    topic: str
+    facts: dict[str, Any]
+    finished_ms: int
+    asked_ms: int
+    #: It disappears unanswered at this moment.
+    until_ms: int
+    #: ``open``, ``answered`` or ``unanswered``.
+    state: str = "open"
+    #: ``worth`` or ``not_worth`` once answered; ``""`` otherwise.
+    answer: str = ""
+    #: The person's sentence, word for word; ``""`` when they gave none.
+    note: str = ""
+    closed_ms: int = 0
+
+
+def _db(store: FolioStore) -> tuple[sqlite3.Connection, threading.RLock]:
+    conn, lock = store.database()
+    if store not in _READY:
+        with lock:
+            conn.executescript(_SCHEMA)
+        _READY.add(store)
+    return conn, lock
+
+
+def _question(row: Any) -> Question:
+    return Question(
+        id=str(row[0]),
+        project=str(row[1]),
+        about=str(row[2]),
+        ref=str(row[3]),
+        topic=str(row[4]),
+        facts=_loads(row[5], {}),
+        finished_ms=int(row[6]),
+        asked_ms=int(row[7]),
+        until_ms=int(row[8]),
+        state=str(row[9]),
+        answer=str(row[10]),
+        note=str(row[11]),
+        closed_ms=int(row[12]),
+    )
+
+
+def questions(
+    store: FolioStore, project: str = "", *, states: Sequence[str] = ()
+) -> list[Question]:
+    """The questions asked, the newest first."""
+    where: list[str] = []
+    args: list[Any] = []
+    if project:
+        where.append("project = ?")
+        args.append(project)
+    if states:
+        where.append(f"state IN ({', '.join('?' for _ in states)})")
+        args.extend(states)
+    clause = f" WHERE {' AND '.join(where)}" if where else ""
+    conn, lock = _db(store)
+    with lock:
+        rows = conn.execute(
+            f"SELECT {_COLS} FROM worth{clause} ORDER BY asked_ms DESC, id DESC",  # noqa: S608 - fixed columns, bound values
+            args,
+        ).fetchall()
+    return [_question(row) for row in rows]
+
+
+def question(store: FolioStore, question_id: str) -> Question | None:
+    conn, lock = _db(store)
+    with lock:
+        row = conn.execute(
+            f"SELECT {_COLS} FROM worth WHERE id = ?",  # noqa: S608 - fixed column list
+            (question_id,),
+        ).fetchone()
+    return _question(row) if row else None
+
+
+# ------------------------------------------------------------------ the switch
+
+
+def asking(store: FolioStore) -> bool:
+    """Is the question on? It is until the person switches it off."""
+    return store.meta(META_ASKING, "1") != "0"
+
+
+def set_asking(store: FolioStore, on: bool, now: int) -> bool:
+    """The person's switch. Off ends an open question unanswered; nothing else changes.
+
+    True when an open question ended.
+    """
+    store.set_meta(META_ASKING, "1" if on else "0")
+    if on:
+        return False
+    return _close_open(store, now, only_due=False)
+
+
+def _close_open(store: FolioStore, now: int, *, only_due: bool) -> bool:
+    """End open questions unanswered: every one, or only those whose time is up."""
+    conn, lock = _db(store)
+    clause = " AND until_ms <= ?" if only_due else ""
+    args: tuple[Any, ...] = (now, now) if only_due else (now,)
+    with lock:
+        done = conn.execute(
+            "UPDATE worth SET state = 'unanswered', closed_ms = ?"  # noqa: S608 - fixed clause
+            f" WHERE state = 'open'{clause}",
+            args,
+        )
+        conn.commit()
+    return bool(done.rowcount)
+
+
+# ------------------------------------------------------------------ what can be asked
+
+
+def cell_topic(proposal: Proposal) -> str:
+    """The topic of a run: its cell, ``cell:<source>/<kind>/<level>``."""
+    return f"cell:{proposal.source}/{proposal.kind}/{proposal.level}"
+
+
+def _asked(store: FolioStore, project: str) -> set[tuple[str, str]]:
+    conn, lock = _db(store)
+    with lock:
+        rows = conn.execute("SELECT about, ref FROM worth WHERE project = ?", (project,)).fetchall()
+    return {(str(row[0]), str(row[1])) for row in rows}
+
+
+def candidates(
+    store: FolioStore, project: str, runs: list[Run], proposals: list[Proposal], now: int
+) -> list[Candidate]:
+    """What finished in ``project`` in the last :data:`PERIOD_MS` and was never asked about:
+    goals that reached their target, and merged runs."""
+    since = now - PERIOD_MS
+    asked = _asked(store, project)
+    found: list[Candidate] = []
+    for goal in store.goals(project, states=ASKED_GOALS, limit=GOALS_READ):
+        if goal.settled_ms <= since or ("goal", goal.id) in asked:
+            continue
+        facts = {
+            "kind": goal.kind,
+            "subject": goal.subject,
+            "target": goal.target,
+            "span": goal.span,
+            "unit": goal.unit,
+            "state": goal.state,
+        }
+        found.append(
+            Candidate(project, "goal", goal.id, f"goal:{goal.kind}", facts, goal.settled_ms)
+        )
+    by_id = {p.id: p for p in proposals}
+    for run in runs:
+        proposal = by_id.get(run.proposal)
+        if run.state != "merged" or run.updated_ms <= since or proposal is None:
+            continue
+        if ("run", run.id) in asked:
+            continue
+        facts = {
+            "title": proposal.title,
+            "source": proposal.source,
+            "kind": proposal.kind,
+            "level": proposal.level,
+        }
+        found.append(Candidate(project, "run", run.id, cell_topic(proposal), facts, run.updated_ms))
+    return found
+
+
+def tally(store: FolioStore, project: str = "") -> dict[tuple[str, str], tuple[int, int]]:
+    """The answers so far per ``(project, topic)``: ``(worth, not worth)``.
+
+    Only answered questions count: one that disappeared unanswered is no answer.
+    """
+    counted: dict[tuple[str, str], tuple[int, int]] = {}
+    for asked in questions(store, project, states=("answered",)):
+        worth, not_worth = counted.get((asked.project, asked.topic), (0, 0))
+        if asked.answer == "worth":
+            worth += 1
+        else:
+            not_worth += 1
+        counted[(asked.project, asked.topic)] = (worth, not_worth)
+    return counted
+
+
+def rank(candidate: Candidate, counted: dict[tuple[str, str], tuple[int, int]]) -> tuple[Any, ...]:
+    """The order of the choice, smallest first: the fewest answers on its topic, then the
+    most evenly split, then the newest piece of work."""
+    worth, not_worth = counted.get((candidate.project, candidate.topic), (0, 0))
+    return (worth + not_worth, abs(worth - not_worth), -candidate.finished_ms, candidate.ref)
+
+
+def choose(
+    found: Sequence[Candidate], counted: dict[tuple[str, str], tuple[int, int]]
+) -> Candidate | None:
+    """The candidate whose answer teaches most; ``None`` when there is none."""
+    if not found:
+        return None
+    return min(found, key=lambda candidate: rank(candidate, counted))
+
+
+# ------------------------------------------------------------------ asking
+
+
+def _waiting_review(store: FolioStore) -> bool:
+    """A run waits for the person's review: no question is asked or shown meanwhile."""
+    return bool(store.runs(states=("review",), limit=1))
+
+
+def due(store: FolioStore, now: int) -> bool:
+    """No question was asked in the last :data:`WEEK_MS`, and none is open."""
+    conn, lock = _db(store)
+    with lock:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM worth WHERE asked_ms > ? OR state = 'open'",
+            (now - WEEK_MS,),
+        ).fetchone()
+    return not (row and int(row[0]))
+
+
+def _ask(store: FolioStore, chosen: Candidate, now: int) -> Question:
+    asked = Question(
+        id=f"{chosen.about}-{chosen.ref}",
+        project=chosen.project,
+        about=chosen.about,
+        ref=chosen.ref,
+        topic=chosen.topic,
+        facts=dict(chosen.facts),
+        finished_ms=chosen.finished_ms,
+        asked_ms=now,
+        until_ms=now + OPEN_MS,
+    )
+    conn, lock = _db(store)
+    with lock:
+        conn.execute(
+            f"INSERT INTO worth ({_COLS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",  # noqa: S608 - fixed column list
+            (
+                asked.id,
+                asked.project,
+                asked.about,
+                asked.ref,
+                asked.topic,
+                json.dumps(asked.facts),
+                asked.finished_ms,
+                asked.asked_ms,
+                asked.until_ms,
+                asked.state,
+                asked.answer,
+                asked.note,
+                asked.closed_ms,
+            ),
+        )
+        conn.commit()
+    return asked
+
+
+def step(
+    store: FolioStore,
+    projects: Sequence[Project],
+    facts: Callable[[str], tuple[list[Run], list[Proposal]]],
+    now: int,
+) -> bool:
+    """Blocking: end the question that is due, then ask this week's, if one may be asked.
+
+    ``projects``: the projects Folio looks after; ``facts``: one project's runs and
+    proposals. True when a question was asked or ended.
+    """
+    changed = _close_open(store, now, only_due=True)
+    if not asking(store) or _waiting_review(store) or not due(store, now):
+        return changed
+    found = [
+        candidate
+        for project in projects
+        for candidate in candidates(store, project.key, *facts(project.key), now)
+    ]
+    chosen = choose(found, tally(store))
+    if chosen is None:
+        return changed
+    _ask(store, chosen, now)
+    return True
+
+
+def answer(store: FolioStore, question_id: str, said: str, note: str, now: int) -> Question:
+    """The person's answer to an open question: ``worth`` or ``not_worth``, and their
+    sentence word for word. Refused for a question that is not open any more."""
+    if said not in ANSWERS:
+        raise Refused("the answer is worth or not_worth")
+    if len(note) > NOTE_CHARS:
+        raise Refused(f"the sentence is longer than {NOTE_CHARS} characters")
+    asked = question(store, question_id)
+    if asked is None:
+        raise Refused("no such question")
+    if asked.state != "open" or asked.until_ms <= now:
+        raise Refused("this question is not open any more")
+    kept = note if note.strip() else ""
+    conn, lock = _db(store)
+    with lock:
+        done = conn.execute(
+            "UPDATE worth SET state = 'answered', answer = ?, note = ?, closed_ms = ?"
+            " WHERE id = ? AND state = 'open'",
+            (said, kept, now, question_id),
+        )
+        conn.commit()
+    if not done.rowcount:
+        raise Refused("this question is not open any more")
+    asked.state, asked.answer, asked.note, asked.closed_ms = "answered", said, kept, now
+    return asked
+
+
+# ------------------------------------------------------------------ what follows
+
+
+def resting(store: FolioStore, project: str, now: int) -> dict[str, int]:
+    """The kinds of goal of ``project`` that rest right now, with the moment each rest ends.
+
+    A kind rests for :data:`REST_MS` from its :data:`REST_AFTER`-th "not worth it" in a
+    row; questions that went unanswered are no answer and neither break nor lengthen it.
+    """
+    answered: dict[str, list[Question]] = {}
+    for asked in questions(store, project, states=("answered",)):
+        if asked.about == "goal":
+            answered.setdefault(asked.topic.removeprefix("goal:"), []).append(asked)
+    rests: dict[str, int] = {}
+    for kind, said in answered.items():
+        said.sort(key=lambda q: (q.closed_ms, q.id), reverse=True)
+        last = said[:REST_AFTER]
+        if len(last) < REST_AFTER or any(q.answer != "not_worth" for q in last):
+            continue
+        until = last[0].closed_ms + REST_MS
+        if until > now:
+            rests[kind] = until
+    return rests
+
+
+def _count(worth: int, not_worth: int) -> dict[str, Any]:
+    answered = worth + not_worth
+    return {
+        "worth": worth,
+        "not_worth": not_worth,
+        "answered": answered,
+        "too_few": answered < ANSWERS_NEEDED,
+        "needed": ANSWERS_NEEDED,
+    }
+
+
+def counts(store: FolioStore, project: str, now: int) -> dict[str, Any]:
+    """The answers of one project per kind of goal and per cell, for the record.
+
+    ``{"goals": [{"kind", "worth", "not_worth", "answered", "too_few", "needed",
+    "rest_until_ms"}], "cells": [{"source", "kind", "level", ...the same counts}]}``.
+    Every number is a count; with fewer than :data:`ANSWERS_NEEDED` answers ``too_few``
+    says so.
+    """
+    rests = resting(store, project, now)
+    counted = tally(store, project)
+    kinds = {topic.removeprefix("goal:") for _p, topic in counted if topic.startswith("goal:")}
+    goals = [
+        {
+            "kind": kind,
+            **_count(*counted.get((project, f"goal:{kind}"), (0, 0))),
+            "rest_until_ms": rests.get(kind, 0),
+        }
+        for kind in sorted(kinds | set(rests))
+    ]
+    cells: list[dict[str, Any]] = []
+    for (_project, topic), numbers in sorted(counted.items()):
+        if not topic.startswith("cell:"):
+            continue
+        source, kind, level = (topic.removeprefix("cell:").split("/") + ["", "", ""])[:3]
+        cells.append(
+            {
+                "source": source,
+                "kind": kind,
+                "level": int(level) if level.isdigit() else 0,
+                **_count(*numbers),
+            }
+        )
+    return {"goals": goals, "cells": cells}
+
+
+def shown(store: FolioStore, now: int, projects: Collection[str]) -> Question | None:
+    """The question the page shows: open, not due yet, of a project Folio looks after, the
+    switch on, and no run waiting for the person's review."""
+    if not asking(store) or _waiting_review(store):
+        return None
+    for asked in questions(store, states=("open",)):
+        if asked.until_ms > now and asked.project in projects:
+            return asked
+    return None
+
+
+def to_json(asked: Question) -> dict[str, Any]:
+    """A question as the page gets it."""
+    return {
+        "id": asked.id,
+        "project": asked.project,
+        "about": asked.about,
+        "ref": asked.ref,
+        "topic": asked.topic,
+        "facts": asked.facts,
+        "finished_ms": asked.finished_ms,
+        "asked_ms": asked.asked_ms,
+        "until_ms": asked.until_ms,
+    }
+
+
+def page(store: FolioStore, now: int, projects: Collection[str]) -> dict[str, Any]:
+    """What the page gets: whether the question is on, and the question it shows, if any."""
+    asked = shown(store, now, projects)
+    return {"asking": asking(store), "question": to_json(asked) if asked is not None else None}

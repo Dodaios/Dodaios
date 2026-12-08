@@ -11,7 +11,8 @@ call. From then on one pass every :data:`TICK_S`:
 3. carry on runs an app restart interrupted;
 4. count what the settled runs say (:meth:`Folio.learn`): which sources of
    proposals are rested, which of Folio's own goals are met or missed, which
-   goal the record asks for next;
+   goal the record asks for next, and whether this week's question about a
+   finished piece of work is due (:mod:`.worth`);
 5. while not paused: look for new work in one project (:meth:`Folio.scout`),
    then start the next run, one at a time: first what the person approved,
    then, in a project at mode 2 or 3, the proposal within the project's level
@@ -49,6 +50,7 @@ from . import (
     review,
     scouts,
     signals,
+    worth,
 )
 from .choice import Candidate, Choice, choose
 from .context import META_CONFIRMED, META_HOLD_UNTIL, META_PAUSED, BuildError, Deps
@@ -263,9 +265,16 @@ class Folio:
                 changed = self._give_up(project, stamp) or changed
             elif project.enabled and not project.blocked:
                 changed = self._learn(project, stamp) or changed
+        changed = self._ask_worth(stamp) or changed
         if changed:
             self.changed()
         return changed
+
+    def _ask_worth(self, stamp: int) -> bool:
+        """Blocking: end the question about worth whose time is up, and ask this week's if
+        one is due (:func:`.worth.step`). True when one was asked or ended."""
+        looked_after = [p for p in self.store.projects() if p.enabled and not p.blocked]
+        return worth.step(self.store, looked_after, self._facts, stamp)
 
     def _give_up(self, project: Project, stamp: int) -> bool:
         """Blocking: a project that is gone or switched off fills no window any more, so its
@@ -574,6 +583,39 @@ class Folio:
 
         await asyncio.to_thread(write)
         self.changed()
+
+    # ------------------------------------------------------------ was it worth it
+
+    async def answer_worth(self, question: str, said: str, note: str = "") -> dict[str, Any]:
+        """The person's answer to the question about a finished piece of work: ``worth`` or
+        ``not_worth``, and their sentence, kept word for word."""
+
+        def write() -> dict[str, Any]:
+            try:
+                worth.answer(self.store, question, said, note, now_ms())
+            except worth.Refused as exc:
+                raise BuildError(str(exc)) from exc
+            return self._worth_json(now_ms())
+
+        shown = await asyncio.to_thread(write)
+        self.changed()
+        return shown
+
+    async def ask_worth(self, on: bool) -> dict[str, Any]:
+        """The person's switch for the question. Off, nothing is asked and an open question
+        ends unanswered; nothing else changes."""
+
+        def write() -> dict[str, Any]:
+            worth.set_asking(self.store, on, now_ms())
+            return self._worth_json(now_ms())
+
+        shown = await asyncio.to_thread(write)
+        self.changed()
+        return shown
+
+    def _worth_json(self, stamp: int) -> dict[str, Any]:
+        looked_after = {p.key for p in self.store.projects() if p.enabled}
+        return worth.page(self.store, stamp, looked_after)
 
     # ------------------------------------------------------------ runs
 
@@ -899,7 +941,11 @@ class Folio:
         return {
             "level": int(capability.level(runs, by_id)["now"]),
             "rested": frozenset(rests),
-            "record": {"project": project.key, **known},
+            "record": {
+                "project": project.key,
+                **known,
+                "worth": worth.counts(self.store, project.key, stamp),
+            },
             "goals": goals.page(self.store, project.key, runs, proposals),
             "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
         }
@@ -955,6 +1001,7 @@ class Folio:
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
             "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],
+            "worth": worth.page(store, stamp, set(learned)),
         }
 
 
