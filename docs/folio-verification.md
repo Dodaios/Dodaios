@@ -280,7 +280,8 @@ points (the bar is 1):
 Seeds 5 and 6 are not baseline seeds; they show that the bar is not won on
 every world. On seed 5 the lot is unusually strong and neither rule clears
 the bar (the reference rule leads by 0.8). Seed 3 is the narrow one of the
-four: moving one of the choice's constants by a step (`TRY_FIRST`,
+four: it clears the bar by 0.1 points, and moving one of the choice's
+constants by a step (`TRY_FIRST`,
 `FLAT_AFTER`, `FLAT_GAIN`, `LOOK_AGAIN_MS`, `WAIT_WEIGHT`) moves its lead by
 about 0.3 points either way. The decaying cells keep 0.75 to 0.81 of their
 chance over the second half (the frozen rule let them fall to 0.2 to 0.33).
