@@ -69,6 +69,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_folio_decisions.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -85,6 +86,10 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: The decision log's own rules where no world reaches them: the lot, the cap (#2347).
+_DECISIONS = "tests/unit/folio/test_folio_decisions.py"
+#: The scenario that replays the decision log (#2347).
+_REPLAY = f"{_SCENARIOS}::test_replaying_the_decision_log_reproduces_every_recorded_choice"
 
 
 @dataclass(frozen=True)
@@ -521,6 +526,81 @@ MUTANTS: tuple[Mutant, ...] = (
         "if check.fails + 1 >= ARCHIVE_AFTER_FAILS:",
         (f"{_SCENARIOS}::test_a_check_that_keeps_failing_is_archived",),
         "a check is archived once its failures are 3 above its passes, not after 3 failures",
+    ),
+    # ------------------------------------------------------------ the decision log (#2347)
+    Mutant(
+        "sealed-run-logged",
+        "choice",
+        "decisions.py",
+        'if choice.reason == "sealed":',
+        "if False:",
+        (_REPLAY,),
+        "a run the person sealed is not Folio's choice and leaves no decision",
+    ),
+    Mutant(
+        "decision-forgets-alternatives",
+        "choice",
+        "loop.py",
+        "among=tuple(free),",
+        "among=tuple(free[:1]),",
+        (_REPLAY,),
+        "a decision holds every proposal Folio could have started",
+    ),
+    Mutant(
+        "decision-forgets-the-project-order",
+        "choice",
+        "decisions.py",
+        "place=candidate.place,",
+        "place=0,",
+        (_REPLAY,),
+        "replaying the log with Folio's rule reproduces every recorded choice",
+    ),
+    Mutant(
+        "decision-reverses-the-record",
+        "choice",
+        "decisions.py",
+        '"outcomes": "".join(_LETTERS[name] for name in self.outcomes),',
+        '"outcomes": "".join(_LETTERS[name] for name in reversed(self.outcomes)),',
+        (_REPLAY,),
+        "a decision holds the record of each kind of work as it was, the newest run first",
+    ),
+    Mutant(
+        "decision-outcome-is-the-state",
+        "choice",
+        "decisions.py",
+        "        return record.outcome(run)\n",
+        "        return run.state\n",
+        (_REPLAY,),
+        "once its run settles, a decision holds how it ended, as the record counts it",
+    ),
+    Mutant(
+        "held-run-logged-as-failed",
+        "choice",
+        "decisions.py",
+        'return STOPPED if run.state == STOPPED else ""',
+        'return "failed" if run.state == STOPPED else ""',
+        (_REPLAY,),
+        "a stopped or held run is not an end and is never counted as one",
+    ),
+    Mutant(
+        "replay-mixes-the-lot-in",
+        "choice",
+        "decisions.py",
+        'part = parts["lot" if decision.lot else "rule"]',
+        'part = parts["rule"]',
+        (
+            f"{_DECISIONS}::test_replay_of_another_rule_counts_as_expected_with_the_drawn_runs_apart",
+        ),
+        "a replay counts the runs drawn by lot apart",
+    ),
+    Mutant(
+        "log-drops-the-newest",
+        "choice",
+        "decisions.py",
+        "(SELECT n FROM decisions WHERE project = ? ORDER BY n DESC LIMIT ?)",
+        "(SELECT n FROM decisions WHERE project = ? ORDER BY n ASC LIMIT ?)",
+        (f"{_DECISIONS}::test_the_log_keeps_a_stated_number_per_project_and_drops_the_oldest",),
+        "the log keeps the newest decisions of a project and drops the oldest",
     ),
 )
 

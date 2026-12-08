@@ -253,6 +253,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
+| `decisions` | every run Folio chose by itself: what it could have chosen, what it knew then, why it chose, and how the run ended (`decisions.py` owns this table) |
 
 **Reusable checks.** A `CHECK:` command that passed is stored as a candidate
 with the folder its change lived in. When a change it passed is merged, the
@@ -497,6 +498,29 @@ start by itself, it prefers the kind of work it knows least about:
 The first line of every run's journal says why it was started ("Chosen
 because no run of this kind of work has finished here yet.").
 
+### The decision log (`decisions.py`)
+
+Every run Folio starts by itself leaves one decision in `decisions`: when it
+was chosen, the proposal and the reason its journal gives, whether it was
+drawn by lot, and every proposal Folio could have started at that moment, in
+the order the rule was given them, each with the record of its kind of work
+as counts (how each settled run ended, the newest first, and when the newest
+ended). The decision also holds the open goals of those projects and how many
+runs Folio had opened before. Once the run has ended, the pass attaches how:
+merged as built, corrected, closed, failed or declined; a run that was stopped
+or held is written down as stopped, which is no end, since its proposal is
+offered again. What the person sealed is not Folio's choice and leaves no
+decision. The log holds ids, kinds of work, counts and times, never a title,
+prompt or note, and keeps the newest 500 decisions per project.
+
+A **replay** gives a choice rule every stored decision as it was and counts
+how often the rule picks what was picked and, where it agrees and the run has
+ended, how those runs ended, as "x of n"; below 10 known ends it says it has
+too few to go by. The decisions drawn by lot are counted apart: only there was
+the run picked without any rule, so only there do the runs a rule agrees with
+show fairly how that rule's runs would end. Folio's own rule, replayed, picks
+what it picked on every decision (`tests/folio_world`, #2347).
+
 ## The capability map (`capabilities.py`)
 
 Per project, a list of what the product can do today, worded as things a user
@@ -716,6 +740,8 @@ force for nothing.
 - The choice of the next run is a fixed order, not a measured learning
   progress: it prefers what has few runs and an uncertain outcome. It does not
   yet prefer the cell where the record is improving fastest.
+- The decision log is written and can be replayed, but nothing replays it on
+  its own and the page does not show it: no other rule is judged on it yet.
 
 ## Tests
 

@@ -1,0 +1,455 @@
+"""The decision log: every run Folio chose by itself, with what it could have chosen.
+
+Each time Folio starts a run of its own choice (:mod:`.choice`), it writes down
+what it could have started and what it knew at that moment, so that another
+choice rule can later be judged on the same decisions without paying for a
+single new run (:func:`replay`). Once the run has ended, its outcome is
+attached (:meth:`DecisionLog.settle`). What the person sealed is not Folio's
+choice and is never written down.
+
+One row of the table ``decisions`` holds:
+
+* when the choice was made, the project of the chosen proposal, the chosen
+  proposal and the run it started;
+* the reason (a key under ``folio.choice`` and its fields, as the run's first
+  journal line says it) and whether the run was drawn by lot (the run is
+  marked ``explored``);
+* every proposal the rule could have chosen, in the order it was given them:
+  the proposal's id, project, the project's place in the order, its kind of
+  work (source, kind, level), its size and when it was proposed; and the
+  record of that kind of work at the moment, as counts: how each of its settled
+  runs ended, the newest first, and when the newest ended;
+* the open goals of those projects: kind, subject, metric, target and window;
+* how many runs Folio had opened before this one, so a lot seeded with that
+  number draws the same again;
+* once the run ended: how (one of :data:`.record.OUTCOMES`), or ``stopped``
+  when it was stopped or held, which is not an end: its proposal is offered
+  again and a later decision may start it.
+
+There is no text in it: no title, prompt, note, lesson or journal line, only
+ids, kinds of work, counts and times that ``folio.db`` already holds. The table
+keeps the newest :data:`KEEP` decisions per project and drops the oldest.
+
+The table lives in ``folio.db`` and belongs to this module (the store only
+lends its connection); it is created the first time the log is used.
+
+**Replay.** :func:`replay` gives a choice rule (:data:`Rule`) every stored
+decision as it was and counts how often the rule picks what was picked, and
+how the runs it would have picked ended where that is known: the runs of the
+decisions it agrees with, whose outcome is attached. The decisions drawn by
+lot are counted apart. Only there was the run picked without any rule, every
+admissible proposal equally likely, so only there do the runs a rule agrees
+with form a fair sample of what that rule would start; on Folio's own
+decisions a rule that resembles Folio's is favoured by what was tried.
+:func:`current` is Folio's own rule as :mod:`.choice` holds it today; it agrees
+with itself on every stored decision.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any, Final
+
+from . import record
+from .choice import Candidate, Choice, choose
+from .record import Cell
+from .store import FolioStore, Goal, Project, Proposal, Run, _loads, now_ms
+
+#: Decisions kept per project; the oldest go. More than the runs the record reads
+#: (:data:`.record.RUNS_READ`, 400), so every run the record still counts keeps its
+#: decision; at the cap of four self-started runs a day, about four months.
+KEEP: Final[int] = 500
+#: With fewer runs of known end than this, a replay says it has too few to go by: one
+#: more run would move a share by a tenth or more.
+KNOWN_FROM: Final[int] = 10
+#: How a run that was stopped or held is written down: not an end, and not an outcome.
+STOPPED: Final[str] = "stopped"
+#: One letter per settled run in the stored record of a kind of work.
+_LETTERS: Final[dict[str, str]] = {
+    "clean": "c",
+    "corrected": "x",
+    "closed": "r",
+    "failed": "f",
+    "declined": "d",
+}
+_OUTCOME_OF: Final[dict[str, str]] = {letter: name for name, letter in _LETTERS.items()}
+
+_SCHEMA: Final[tuple[str, ...]] = (
+    """
+    CREATE TABLE IF NOT EXISTS decisions (
+        n        INTEGER PRIMARY KEY AUTOINCREMENT,
+        project  TEXT NOT NULL,
+        at_ms    INTEGER NOT NULL,
+        run      TEXT NOT NULL,
+        proposal TEXT NOT NULL,
+        reason   TEXT NOT NULL,
+        fields   TEXT NOT NULL DEFAULT '{}',
+        lot      INTEGER NOT NULL DEFAULT 0,
+        opened   INTEGER NOT NULL DEFAULT 0,
+        offered  TEXT NOT NULL DEFAULT '[]',
+        goals    TEXT NOT NULL DEFAULT '[]',
+        outcome  TEXT NOT NULL DEFAULT '',
+        ended_ms INTEGER NOT NULL DEFAULT 0
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS decisions_project ON decisions(project, n)",
+)
+_COLS: Final[str] = (
+    "n, project, at_ms, run, proposal, reason, fields, lot, opened, offered, goals,"
+    " outcome, ended_ms"
+)
+
+
+def ending(run: Run) -> str:
+    """How a decision's run ended: one of :data:`.record.OUTCOMES`, :data:`STOPPED`, or
+    ``""`` while it has not ended."""
+    if run.state in record.SETTLED:
+        return record.outcome(run)
+    return STOPPED if run.state == STOPPED else ""
+
+
+@dataclass(frozen=True, slots=True)
+class Offered:
+    """One proposal the rule could have chosen, as it stood at the decision."""
+
+    proposal: str
+    project: str
+    #: The project's place in the order the projects were read.
+    place: int
+    source: str
+    kind: str
+    level: int
+    size: str
+    created_ms: int
+    #: How the settled runs of its kind of work ended, the newest first.
+    outcomes: tuple[str, ...] = ()
+    #: When the newest of them ended; 0 before the first.
+    last_ms: int = 0
+
+    @classmethod
+    def of(cls, candidate: Candidate) -> Offered:
+        proposal, cell = candidate.proposal, candidate.cell
+        return cls(
+            proposal=proposal.id,
+            project=candidate.project.key,
+            place=candidate.place,
+            source=proposal.source,
+            kind=proposal.kind,
+            level=proposal.level,
+            size=proposal.size,
+            created_ms=proposal.created_ms,
+            outcomes=cell.outcomes if cell is not None else (),
+            last_ms=cell.ended_ms[0] if cell is not None and cell.ended_ms else 0,
+        )
+
+    def counts(self) -> dict[str, int]:
+        """Its kind of work's settled runs, per way they ended."""
+        return {"settled": len(self.outcomes)} | {
+            name: self.outcomes.count(name) for name in record.OUTCOMES
+        }
+
+    def candidate(self) -> Candidate:
+        """The candidate as the rule was given it, rebuilt from what was stored."""
+        proposal = Proposal(
+            id=self.proposal,
+            project=self.project,
+            source=self.source,
+            kind=self.kind,
+            title="",
+            prompt="",
+            size=self.size,
+            level=self.level,
+            created_ms=self.created_ms,
+        )
+        cell = None
+        if self.outcomes:
+            cell = Cell(
+                source=self.source,
+                kind=self.kind,
+                level=self.level,
+                outcomes=self.outcomes,
+                ended_ms=(self.last_ms,),
+            )
+        return Candidate(proposal, Project(key=self.project, folder=""), cell, self.place)
+
+    def to_row(self) -> dict[str, Any]:
+        return {
+            "id": self.proposal,
+            "project": self.project,
+            "place": self.place,
+            "source": self.source,
+            "kind": self.kind,
+            "level": self.level,
+            "size": self.size,
+            "created_ms": self.created_ms,
+            "outcomes": "".join(_LETTERS[name] for name in self.outcomes),
+            "last_ms": self.last_ms,
+        }
+
+    @classmethod
+    def from_row(cls, row: dict[str, Any]) -> Offered:
+        return cls(
+            proposal=str(row.get("id", "")),
+            project=str(row.get("project", "")),
+            place=int(row.get("place", 0)),
+            source=str(row.get("source", "")),
+            kind=str(row.get("kind", "")),
+            level=int(row.get("level", 1)),
+            size=str(row.get("size", "small")),
+            created_ms=int(row.get("created_ms", 0)),
+            outcomes=tuple(
+                _OUTCOME_OF[letter]
+                for letter in str(row.get("outcomes", ""))
+                if letter in _OUTCOME_OF
+            ),
+            last_ms=int(row.get("last_ms", 0)),
+        )
+
+
+def _goal_row(goal: Goal) -> dict[str, Any]:
+    return {
+        "id": goal.id,
+        "project": goal.project,
+        "kind": goal.kind,
+        "subject": goal.subject,
+        "metric": goal.metric,
+        "target": goal.target,
+        "span": goal.span,
+        "unit": goal.unit,
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """One choice Folio made by itself, with what it could have chosen and how it ended."""
+
+    n: int
+    project: str
+    at_ms: int
+    run: str
+    #: The proposal that was chosen.
+    proposal: str
+    reason: str
+    fields: dict[str, Any] = field(default_factory=dict)
+    #: Drawn by lot: every admissible proposal was equally likely.
+    lot: bool = False
+    #: How many runs Folio had opened before this one.
+    opened: int = 0
+    offered: tuple[Offered, ...] = ()
+    #: The open goals of the projects offered: ``{"id", "project", "kind", "subject",
+    #: "metric", "target", "span", "unit"}``.
+    goals: tuple[dict[str, Any], ...] = ()
+    #: How the run ended (:func:`ending`); ``""`` until it has.
+    outcome: str = ""
+    ended_ms: int = 0
+
+    def candidates(self) -> list[Candidate]:
+        """What the rule was given, in its order, rebuilt from what was stored."""
+        return [offered.candidate() for offered in self.offered]
+
+    def open_goals(self) -> list[Goal]:
+        """The goals that were open, rebuilt from what was stored."""
+        return [
+            Goal(
+                id=str(row.get("id", "")),
+                project=str(row.get("project", "")),
+                kind=str(row.get("kind", "")),
+                subject=str(row.get("subject", "")),
+                metric=str(row.get("metric", "")),
+                target=int(row.get("target", 0)),
+                span=int(row.get("span", 0)),
+                unit=str(row.get("unit", "")),
+            )
+            for row in self.goals
+        ]
+
+    @property
+    def known(self) -> bool:
+        """The run ended, and how is an outcome the record counts."""
+        return self.outcome in record.OUTCOMES
+
+
+#: A choice rule as :func:`replay` runs it: one stored decision in, the id of the
+#: proposal it would start out (``None`` for none).
+Rule = Callable[[Decision], str | None]
+
+
+def current(decision: Decision) -> str | None:
+    """Folio's own rule as :mod:`.choice` holds it now, given what the decision knew."""
+    picked = choose(decision.candidates())
+    return picked.proposal.id if picked is not None else None
+
+
+@dataclass(slots=True)
+class _Tally:
+    decisions: int = 0
+    agree: int = 0
+    ended: dict[str, int] = field(default_factory=lambda: dict.fromkeys(record.OUTCOMES, 0))
+
+    def to_json(self) -> dict[str, Any]:
+        known = sum(self.ended.values())
+        return {
+            "decisions": self.decisions,
+            "agree": self.agree,
+            "known": known,
+            "outcomes": dict(self.ended),
+            "too_few": known < KNOWN_FROM,
+        }
+
+
+def replay(rule: Rule, decisions: Iterable[Decision]) -> dict[str, dict[str, Any]]:
+    """Run ``rule`` over ``decisions`` and count, apart for Folio's rule and the lot:
+
+    ``decisions``: how many; ``agree``: how many times the rule picked what was picked;
+    ``known``: of those, how many runs ended with an outcome; ``outcomes``: how they
+    ended (:data:`.record.OUTCOMES`); ``too_few``: fewer than :data:`KNOWN_FROM` known.
+    Counts only, "x of n": ``agree`` of ``decisions``, ``outcomes.clean`` of ``known``.
+    """
+    parts = {"rule": _Tally(), "lot": _Tally()}
+    for decision in decisions:
+        part = parts["lot" if decision.lot else "rule"]
+        part.decisions += 1
+        if rule(decision) != decision.proposal:
+            continue
+        part.agree += 1
+        if decision.known:
+            part.ended[decision.outcome] += 1
+    return {name: part.to_json() for name, part in parts.items()}
+
+
+# ------------------------------------------------------------------ the table
+
+
+class DecisionLog:
+    """The ``decisions`` table of one ``folio.db``."""
+
+    def __init__(self, store: FolioStore) -> None:
+        self.store = store
+        self._conn, self._lock = store.database()
+        self._ready = False
+
+    def _table(self) -> None:
+        """Create the table the first time it is used (never on the way to a first pass)."""
+        if self._ready:
+            return
+        with self._lock:
+            for statement in _SCHEMA:
+                self._conn.execute(statement)
+            self._conn.commit()
+        self._ready = True
+
+    def record(self, choice: Choice, run: Run) -> Decision | None:
+        """Write down the choice that started ``run``; ``None`` for what the person sealed,
+        which is not Folio's choice."""
+        if choice.reason == "sealed":
+            return None
+        self._table()
+        store = self.store
+        projects = list(dict.fromkeys(candidate.project.key for candidate in choice.among))
+        goals = [_goal_row(goal) for key in projects for goal in store.goals(key, states=("open",))]
+        offered = [Offered.of(candidate) for candidate in choice.among]
+        stamp = choice.at_ms or now_ms()
+        lot = bool(run.data.get("explored"))
+        opened = max(0, store.runs_since(0) - 1)
+        project = choice.project.key
+        with self._lock:
+            cursor = self._conn.execute(
+                "INSERT INTO decisions (project, at_ms, run, proposal, reason, fields, lot,"
+                " opened, offered, goals) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    project,
+                    stamp,
+                    run.id,
+                    choice.proposal.id,
+                    choice.reason,
+                    json.dumps(choice.fields, sort_keys=True),
+                    int(lot),
+                    opened,
+                    json.dumps([item.to_row() for item in offered]),
+                    json.dumps(goals),
+                ),
+            )
+            self._conn.execute(
+                "DELETE FROM decisions WHERE project = ? AND n NOT IN"
+                " (SELECT n FROM decisions WHERE project = ? ORDER BY n DESC LIMIT ?)",
+                (project, project, KEEP),
+            )
+            self._conn.commit()
+        return Decision(
+            n=int(cursor.lastrowid or 0),
+            project=project,
+            at_ms=stamp,
+            run=run.id,
+            proposal=choice.proposal.id,
+            reason=choice.reason,
+            fields=dict(choice.fields),
+            lot=lot,
+            opened=opened,
+            offered=tuple(offered),
+            goals=tuple(goals),
+        )
+
+    def settle(self, project: str, runs: Iterable[Run]) -> int:
+        """Attach how each run of ``project``'s open decisions ended, where it has; how many
+        were attached. ``runs``: the project's runs as the pass read them; a run not among
+        them is read from the store."""
+        self._table()
+        with self._lock:
+            waiting = self._conn.execute(
+                "SELECT n, run FROM decisions WHERE project = ? AND outcome = ''", (project,)
+            ).fetchall()
+        if not waiting:
+            return 0
+        by_id = {run.id: run for run in runs}
+        attached = 0
+        for n, run_id in waiting:
+            run = by_id.get(str(run_id)) or self.store.run(str(run_id))
+            end = ending(run) if run is not None else ""
+            if run is None or not end:
+                continue
+            with self._lock:
+                self._conn.execute(
+                    "UPDATE decisions SET outcome = ?, ended_ms = ? WHERE n = ?",
+                    (end, run.updated_ms, int(n)),
+                )
+                self._conn.commit()
+            attached += 1
+        return attached
+
+    @staticmethod
+    def _decision(row: Any) -> Decision:
+        return Decision(
+            n=int(row[0]),
+            project=str(row[1]),
+            at_ms=int(row[2]),
+            run=str(row[3]),
+            proposal=str(row[4]),
+            reason=str(row[5]),
+            fields=_loads(row[6], {}),
+            lot=bool(row[7]),
+            opened=int(row[8]),
+            offered=tuple(
+                Offered.from_row(item) for item in _loads(row[9], []) if isinstance(item, dict)
+            ),
+            goals=tuple(item for item in _loads(row[10], []) if isinstance(item, dict)),
+            outcome=str(row[11]),
+            ended_ms=int(row[12]),
+        )
+
+    def decisions(self, project: str = "") -> list[Decision]:
+        """The stored decisions of ``project`` (of every project when empty), the newest
+        first: at most :data:`KEEP` per project."""
+        self._table()
+        where, args = ("WHERE project = ?", (project,)) if project else ("", ())
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_COLS} FROM decisions {where} ORDER BY n DESC",  # noqa: S608 - fixed columns and clause, bound values
+                args,
+            ).fetchall()
+        return [self._decision(row) for row in rows]
+
+    def replay(self, rule: Rule = current, *, project: str = "") -> dict[str, dict[str, Any]]:
+        """:func:`replay` of ``rule`` over the stored decisions of ``project`` (or all)."""
+        return replay(rule, self.decisions(project))
