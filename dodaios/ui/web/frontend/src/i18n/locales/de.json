@@ -7944,6 +7944,7 @@
       "runtime_updating": "Die Laufzeit des Agenten aktualisiert gerade ihre Daten. Versuch es gleich noch einmal.",
       "still_starting": "Der Agent startet noch. Versuch es gleich noch einmal.",
       "app_restarted": "Die App wurde neu gestartet, während dieser Durchgang lief. Schick die Nachricht noch einmal.",
+      "missing_workdir": "Der Arbeitsordner dieses Threads existiert nicht mehr. Wähle einen vorhandenen Ordner oder starte einen neuen Thread.",
       "stall": "{runtime} hat {minutes} Min. lang keine Antwort vom Modell bekommen, deshalb wurde der Durchgang gestoppt. Versuch es noch einmal.",
       "stall_local": "{runtime} hat {minutes} Min. lang keine Antwort vom lokalen Modell bekommen, deshalb wurde der Durchgang gestoppt. Das Modell ist vielleicht ausgelastet, langsam oder wartet, bis ein anderes Modell fertig geladen ist. Versuch es noch einmal oder wähle ein kleineres Modell.",
       "internal": "{runtime} hatte einen internen Fehler und hat diesen Durchgang beendet. Versuch es noch einmal.",
