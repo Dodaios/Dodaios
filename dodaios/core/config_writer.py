@@ -38,6 +38,7 @@ from .config import (
     OllamaModelOptions,
     clear_config_cache,
 )
+from .realtime_drift_pin import follow_realtime_choice
 
 log = logging.getLogger(__name__)
 
@@ -1470,13 +1471,11 @@ def migrate_retired_voice_pipeline(*, path: Path = DEFAULT_CONFIG_FILE) -> bool:
 def set_realtime_provider(provider: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
     """Persist the active realtime-voice provider to ``[brain.realtime] provider``.
 
-    ``provider`` is a realtime-tier id (e.g. ``"openai-realtime"``). TOML-only
-    by design: ``brain.realtime`` is NOT in the drift-guard's reference
-    snapshot, so it is never reverted.
-    Takes effect on the next voice session / restart — the realtime client is
-    not wired in yet (Phase 2).
+    ``provider`` is a realtime-tier id (e.g. ``"gemini-live"``). A drift-guard
+    pin on the key follows (:mod:`dodaios.core.realtime_drift_pin`).
     """
     _patch_realtime_provider_toml(path, provider)
+    follow_realtime_choice({"provider": provider})
 
 
 def set_realtime_fallback_provider(provider: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
@@ -1485,10 +1484,11 @@ def set_realtime_fallback_provider(provider: str, *, path: Path = DEFAULT_CONFIG
     The factory tries the fallback after the primary during the SAME handshake
     (dodaios/realtime/factory.py reads ``provider`` then ``fallback_provider``),
     so an explicit fallback is how a subscription primary degrades honestly
-    instead of silently losing realtime voice. Same TOML-only rationale as
+    instead of silently losing realtime voice. A pin follows, as in
     :func:`set_realtime_provider`.
     """
     _patch_realtime_provider_toml(path, provider, key="fallback_provider")
+    follow_realtime_choice({"fallback_provider": provider})
 
 
 def set_voice_engine_settings(
