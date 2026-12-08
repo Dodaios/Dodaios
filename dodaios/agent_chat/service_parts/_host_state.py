@@ -118,6 +118,9 @@ class AgentChatHostState:
     def _restore_credential_save(session_id: str, spec: CredentialSpec, owner: str | None=...) -> Callable | None:
         raise NotImplementedError
 
+    async def _make_waiting_move(self, session_id: str) -> None:
+        raise NotImplementedError
+
     def _running_turn_id(self, session_id: str) -> str | None:
         raise NotImplementedError
 

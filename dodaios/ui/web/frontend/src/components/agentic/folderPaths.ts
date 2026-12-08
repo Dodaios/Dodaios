@@ -185,21 +185,67 @@ export function samePath(a: string | null, b: string | null): boolean {
   return tidy(a) === tidy(b);
 }
 
+const WORD_SPLIT = /[\s/\\._-]+/;
+
+function subsequenceMatches(needle: string, target: string): boolean {
+  if (needle.length < 3 || needle.length > target.length) return false;
+  let pos = -1;
+  let first = -1;
+  let boundaryHits = 0;
+  for (const ch of needle) {
+    const next = target.indexOf(ch, pos + 1);
+    if (next < 0) return false;
+    if (first < 0) first = next;
+    if (next === 0 || " _-./\\".includes(target[next - 1])) boundaryHits += 1;
+    pos = next;
+  }
+  const span = pos - first + 1;
+  return needle.length / span >= 0.45 || boundaryHits * 2 >= needle.length;
+}
+
 /**
- * The folders that match a typed word: names that START with it first, names
- * that merely contain it after, each group in the order it came in.
+ * The folders that match a typed query via hybrid ranking: names starting with
+ * it first, substring matches next, then multi-token and initials/subsequence
+ * matches — each group preserving its incoming order.
  */
 export function matchByName<T extends { name: string }>(entries: T[], word: string): T[] {
-  const needle = word.toLowerCase();
+  const needle = word.trim().toLowerCase();
   if (!needle) return entries;
+  const tokens = needle.split(WORD_SPLIT).filter(Boolean);
+  const dotQuery = needle.startsWith(".");
   const starts: T[] = [];
   const contains: T[] = [];
+  const multiToken: T[] = [];
+  const fuzzy: T[] = [];
   for (const entry of entries) {
     const name = entry.name.toLowerCase();
-    if (name.startsWith(needle)) starts.push(entry);
-    else if (name.includes(needle)) contains.push(entry);
+    if (dotQuery && !name.startsWith(".")) continue;
+    if (name.startsWith(needle)) {
+      starts.push(entry);
+      continue;
+    }
+    if (name.includes(needle)) {
+      contains.push(entry);
+      continue;
+    }
+    if (dotQuery) continue;
+    const words = name.split(WORD_SPLIT).filter(Boolean);
+    if (tokens.length >= 2 && tokens.every((tok) => words.some((w) => w.includes(tok)))) {
+      multiToken.push(entry);
+      continue;
+    }
+    if (needle.length >= 2 && words.length >= 2) {
+      const initials = words.map((w) => w[0]).join("");
+      if (initials.includes(needle)) {
+        fuzzy.push(entry);
+        continue;
+      }
+    }
+    if (tokens.length === 1 && subsequenceMatches(needle, name)) {
+      fuzzy.push(entry);
+    }
   }
-  return [...starts, ...contains];
+  return [...starts, ...contains, ...multiToken, ...fuzzy];
 }
 
 /** `owner/name` as GitHub allows it; the backend checks the same pattern. */

@@ -9,6 +9,11 @@
               counted it yet ("not measured");
 ``at_ms``     when it was learned or went into effect;
 ``state``     one of :data:`STATES`;
+``ended_ms``  when an entry that is no longer in effect ended (taken back,
+              archived, replaced), as the loop recorded it; ``None`` while it
+              is in effect, and where the loop keeps no time;
+``ended_by``  who ended it, where the loop records that: :data:`BY_ASSISTANT`,
+              :data:`BY_PERSON`, or "" when the loop does not say;
 ``actions``   the loop's own routes for "Take back" and "Lock", where it has them.
 
 Sentences for the person are not built here: the page words numbers and names in
@@ -32,6 +37,12 @@ TAKEN_BACK: Final = "taken_back"
 ARCHIVED: Final = "archived"
 LOCKED: Final = "locked"
 STATES: Final[tuple[str, ...]] = (ON_TRIAL, IN_EFFECT, TAKEN_BACK, ARCHIVED, LOCKED)
+#: States of an entry that is no longer in effect: only these carry ``ended_ms``.
+ENDED: Final[frozenset[str]] = frozenset({TAKEN_BACK, ARCHIVED})
+
+#: Who ended an entry, where the loop records it.
+BY_ASSISTANT: Final = "assistant"
+BY_PERSON: Final = "person"
 
 #: What a loop is doing, as the head of the page says it.
 RUNNING: Final = "running"
@@ -64,9 +75,13 @@ def text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def post(path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+def call(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     """A loop's own route, as the page calls it."""
-    return {"method": "POST", "path": path, "body": body}
+    return {"method": method, "path": path, "body": body}
+
+
+def post(path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    return call("POST", path, body)
 
 
 def entry(
@@ -86,7 +101,10 @@ def entry(
     take_back: dict[str, Any] | None = None,
     lock: dict[str, Any] | None = None,
     facts: dict[str, Any] | None = None,
+    ended_ms: int | None = None,
+    ended_by: str = "",
 ) -> dict[str, Any]:
+    ended = state in ENDED
     return {
         "id": f"{loop}:{ref}",
         "loop": loop,
@@ -104,6 +122,9 @@ def entry(
         "observed": observed if observed is not None else {"measured": False},
         "at_ms": at_ms,
         "state": state,
+        # An entry in effect has not ended, whatever time a loop's row carries.
+        "ended_ms": ended_ms if ended and ended_ms else None,
+        "ended_by": ended_by if ended else "",
         "actions": {"take_back": take_back, "lock": lock},
         "facts": facts or {},
     }

@@ -88,6 +88,9 @@ class CloudCapability:
     requires_env: bool = False
     supports_env: bool = False
     portal_url: str = ""
+    #: One cloud session's web page is this prefix plus the vendor's session id
+    #: (``cloud_session_url``); the thread list's cloud mark links there.
+    session_url_prefix: str = ""
     supports_apply: bool = False
     supports_diff: bool = False
     supports_model: bool = True
@@ -95,6 +98,10 @@ class CloudCapability:
     supports_live_reattach: bool = False
     supports_approvals: bool = False
     supports_permission_mode: bool = False
+    #: A cloud session can come to this computer with its conversation: the
+    #: CLI's teleport checks out the session's branch here and resumes it
+    #: (``dodaios.agent_chat.thread_moves``).
+    continues_locally: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -120,6 +127,7 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         requires_env=False,
         supports_env=False,
         portal_url="https://claude.ai/code",
+        session_url_prefix="https://claude.ai/code/",
         supports_apply=True,
         supports_diff=False,
         supports_model=True,
@@ -127,6 +135,7 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         supports_live_reattach=True,
         supports_approvals=True,
         supports_permission_mode=True,
+        continues_locally=True,
     ),
     # Neither ``codex cloud exec`` nor the WHAM ``/backend-api/wham/tasks`` API
     # accepts per-task model or reasoning-effort selection; Codex Cloud always
@@ -137,6 +146,7 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         requires_env=False,
         supports_env=False,
         portal_url="https://chatgpt.com/codex",
+        session_url_prefix="https://chatgpt.com/codex/tasks/",
         supports_apply=True,
         supports_diff=True,
         supports_model=False,
@@ -153,6 +163,7 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         requires_env=False,
         supports_env=False,
         portal_url="https://app.devin.ai",
+        session_url_prefix="https://app.devin.ai/sessions/",
         supports_apply=False,
         supports_diff=False,
         supports_model=True,
@@ -245,13 +256,8 @@ def cloud_session_url(runner: str, vendor_session: str | None) -> str:
         return ""
     if sid.startswith(("https://", "http://")):
         return sid
-    if runner == "claude-cli":
-        return f"https://claude.ai/code/{sid}"
-    if runner == "codex-cli":
-        return f"https://chatgpt.com/codex/tasks/{sid}"
-    if runner == "devin-cli":
-        return f"https://app.devin.ai/sessions/{sid}"
-    return ""
+    cap = RUNNER_CLOUD.get(runner)
+    return f"{cap.session_url_prefix}{sid}" if cap and cap.session_url_prefix else ""
 
 
 def _parse_codex_environments(payload: Any) -> list[dict[str, str]]:
