@@ -56,6 +56,11 @@ export function goalRow(t: Translate, goal: FolioGoal, locale: string): { title:
   return { title: said("name") || t("folio.goals.title"), line: said(goal.state === "open" ? progressKey : "result") };
 }
 
+/** "1 of 4 proposals": how much of a goal's window is counted, for its row. */
+export function goalCounted(t: Translate, goal: FolioGoal): string {
+  return fill(t(`folio.goals.row.${goal.unit === "proposals" ? "proposals" : "runs"}`), { counted: goal.progress.counted, span: goal.span });
+}
+
 /** One goal: its state, what it asks for, where it stands or how it ended, and what it started from. */
 export function GoalDetail({ goal, locale }: { goal: FolioGoal; locale: string }) {
   const t = useT();
