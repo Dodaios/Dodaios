@@ -23,7 +23,15 @@ type Call = { url: string; method: string; body: Record<string, unknown> | undef
 
 const MINUTE = 60_000;
 
-const drafted = (id: string, text: string, quote: string, at_ms = Date.now() - MINUTE): CharterLine => ({
+/**
+ * The time the test starts at, read once. A fixture takes every time it needs from it, as the
+ * rows of one draft share the draft's time; reading the clock once per row would give rows of
+ * one fixture different times whenever a millisecond passed between them, and their order
+ * (the newest first) to chance.
+ */
+let start: number;
+
+const drafted = (id: string, text: string, quote: string, at_ms = start - MINUTE): CharterLine => ({
   id,
   text,
   by: "folio",
@@ -37,7 +45,7 @@ const noLines = () => Object.fromEntries(CHARTER_SECTIONS.map((s) => [s, []])) a
 
 function charterOf(state: Charter["state"], over: Partial<Charter> = {}): Charter {
   const sections = noLines();
-  const madeAt = Date.now() - MINUTE;
+  const madeAt = start - MINUTE;
   if (state !== "none") {
     sections.audience = [drafted("a1", "Field engineers who work offline.", "field engineers who work without a network")];
     sections.limits = [
@@ -52,7 +60,7 @@ function charterOf(state: Charter["state"], over: Partial<Charter> = {}): Charte
     in_force: state === "confirmed" || state === "amendment",
     stamp: 100,
     revision: "a".repeat(40),
-    confirmed_ms: state === "confirmed" || state === "amendment" ? Date.now() - 3_600_000 : 0,
+    confirmed_ms: state === "confirmed" || state === "amendment" ? start - 3_600_000 : 0,
     drafted_ms: state === "none" ? 0 : madeAt,
     changed_ms: waits ? madeAt : 0,
     sections,
@@ -88,7 +96,11 @@ function backend() {
     if (method === "POST" && match[2] === "/confirm") {
       charter = { ...charter, state: "confirmed", in_force: true, confirmed_ms: now, changed_ms: 0, removed: noLines(), stamp: charter.stamp + 1 };
     }
-    if (method === "POST" && match[2] === "/discard") charter = charterOf(charter.in_force ? "confirmed" : "none");
+    if (method === "POST" && match[2] === "/discard") {
+      // What waits goes; what the last reading of the files found stays on the page (charter.page()).
+      const { drafted_ms, drafted: count, kept, missing } = charter;
+      charter = { ...charterOf(charter.in_force ? "confirmed" : "none"), drafted_ms, drafted: count, kept, missing, stamp: charter.stamp + 1 };
+    }
     if (method === "PUT") {
       const sent = body!.sections as Record<string, { id: string; text: string }[]>;
       const before = new Map(CHARTER_SECTIONS.flatMap((s) => charter.sections[s]).map((line) => [line.id, line]));
@@ -170,6 +182,11 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  // The clock moves on between any two reads, as it can on a slow or loaded machine: a test
+  // whose fixture read it twice and relied on getting the same time back fails here every run.
+  let clock = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => (clock += 1));
+  start = Date.now();
   charter = charterOf("draft");
   calls = [];
   failing = {};
@@ -180,6 +197,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("the way to the charter", () => {
@@ -248,7 +266,7 @@ describe("the page reads as one list", () => {
   });
 
   it("puts the newest line first and a line without a time last", async () => {
-    const now = Date.now();
+    const now = start;
     charter = charterOf("draft");
     charter.sections.limits = [
       drafted("old", "An old line.", "It runs without servers of our own.", now - 3 * 86_400_000),
@@ -270,7 +288,7 @@ describe("the page reads as one list", () => {
   it("shows six rows of a list until the person asks for all of them", async () => {
     charter = charterOf("draft");
     charter.sections.principles = Array.from({ length: 8 }, (_, n) =>
-      drafted(`p${n}`, `Principle ${n + 1}.`, "Proj is a pocket calculator.", Date.now() - (n + 1) * MINUTE),
+      drafted(`p${n}`, `Principle ${n + 1}.`, "Proj is a pocket calculator.", start - (n + 1) * MINUTE),
     );
     const page = await openCharter();
     const principles = section(page, "principles");
@@ -367,6 +385,28 @@ describe("a line opens over the list", () => {
     expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
     expect(screen.getByTestId("folio-charter-detail")).toBeTruthy();
   });
+
+  it("says a refusal only in the detail of the line it came from, never in another line's", async () => {
+    failing = { "/charter": [409, "charter_changed"] };
+    const page = await openCharter();
+    const removing = await openLine(section(page, "limits"), 1);
+    fireEvent.click(within(removing).getByTestId("folio-charter-remove"));
+    await within(removing).findByTestId("folio-charter-line-error");
+    fireEvent.click(within(removing).getByTestId("folio-charter-detail-back"));
+    await waitFor(() => expect(screen.queryByTestId("folio-charter-detail")).toBeNull());
+
+    // Nothing was done to these lines: neither one of another list nor the other line of the same list says it.
+    for (const [list, at] of [["audience", 0], ["limits", 0]] as const) {
+      const other = await openLine(section(page, list), at);
+      expect(within(other).getByTestId("folio-charter-edit")).toBeTruthy();
+      expect(within(other).queryByTestId("folio-charter-line-error")).toBeNull();
+      fireEvent.click(within(other).getByTestId("folio-charter-detail-back"));
+      await waitFor(() => expect(screen.queryByTestId("folio-charter-detail")).toBeNull());
+    }
+    // Nor the head, nor the field.
+    expect(within(page).queryByTestId("folio-charter-action-error")).toBeNull();
+    expect(within(page).queryByTestId("folio-charter-add-error")).toBeNull();
+  });
 });
 
 describe("the field at the top", () => {
@@ -426,7 +466,13 @@ describe("the decision", () => {
     fireEvent.click(within(page).getByTestId("folio-charter-confirm"));
     await waitFor(() => expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("confirmed"));
     expect(sent("/charter/confirm").map((c) => c.body)).toEqual([{ seen: 100 }]);
-    expect(within(page).getByTestId("folio-charter-facts").textContent).toBe("Harbor Notes · In force · confirmed now");
+    // What the reading of the files kept is still said once nothing waits, as the page said it before it was a list.
+    expect(within(page).getByTestId("folio-charter-facts").textContent).toBe(
+      "Harbor Notes · In force · 3 of 4 drafted lines kept · confirmed now",
+    );
+    expect(within(page).getByTestId("folio-charter-missing").textContent).toBe(
+      "Not found in this project: an index of the docs, decision records.",
+    );
     expect(within(page).queryByTestId("folio-charter-confirm")).toBeNull();
     expect(within(page).queryByTestId("folio-charter-discard")).toBeNull();
     expect(within(rows(section(page, "limits"))[0]).getByTestId("folio-charter-line-title").textContent).toContain("In force:");
@@ -462,9 +508,30 @@ describe("the other states", () => {
     expect(rawKeys()).toEqual([]);
   });
 
+  it("a discarded draft leaves no charter, and the head still says what the reading of the files kept and did not find", async () => {
+    const page = await openCharter();
+    fireEvent.click(within(page).getByTestId("folio-charter-discard"));
+    await waitFor(() => expect(within(page).getByTestId("folio-charter-facts").dataset.state).toBe("none"));
+    expect(sent("/charter/discard").map((c) => c.body)).toEqual([{ seen: 100 }]);
+    expect(within(page).getByTestId("folio-charter-facts").textContent).toBe("Harbor Notes · No charter yet · 3 of 4 drafted lines kept");
+    expect(within(page).getByTestId("folio-charter-missing").textContent).toBe(
+      "Not found in this project: an index of the docs, decision records.",
+    );
+    expect(within(page).getAllByTestId("folio-charter-empty")).toHaveLength(5);
+    expect(rawKeys()).toEqual([]);
+  });
+
+  it("a confirmed charter read fresh counts what its last draft kept", async () => {
+    charter = charterOf("confirmed");
+    const page = await openCharter();
+    expect(within(page).getByTestId("folio-charter-facts").textContent).toBe(
+      "Harbor Notes · In force · 3 of 4 drafted lines kept · confirmed 1 hour ago",
+    );
+  });
+
   it("a draft for a project without a README is short, says what was not found and cannot be confirmed empty", async () => {
     const empty = charterOf("none");
-    charter = { ...empty, state: "draft", drafted_ms: Date.now(), changed_ms: Date.now(), missing: ["readme", "docs_index", "decisions", "instructions"] };
+    charter = { ...empty, state: "draft", drafted_ms: start, changed_ms: start, missing: ["readme", "docs_index", "decisions", "instructions"] };
     const page = await openCharter();
     expect(within(page).getByTestId("folio-charter-missing").textContent).toBe(
       "Not found in this project: a README, an index of the docs, decision records, instruction files for coding agents.",
@@ -478,7 +545,7 @@ describe("the other states", () => {
 
   it("an amendment shows what would be new and what would go, and that the confirmed charter still stands", async () => {
     const base = charterOf("amendment");
-    const now = Date.now();
+    const now = start;
     charter = {
       ...base,
       // The amendment came from a draft: it was made when the files were read.

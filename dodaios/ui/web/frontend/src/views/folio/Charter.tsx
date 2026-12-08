@@ -131,9 +131,12 @@ function withChange(
 
 // ------------------------------------------------------------------ the rows
 
+/** A row's key: a line by its id, a confirmed line that would go by its id under its own prefix. */
+type RowKey = `line:${string}` | `gone:${string}`;
+
 /** One row of a list: a line as it stands, or, in an amendment, a confirmed line that would go. */
 export interface CharterRow {
-  key: string;
+  key: RowKey;
   section: CharterSection;
   line: CharterLine;
   /** A confirmed line that confirming the amendment would remove. */
@@ -149,8 +152,8 @@ export interface CharterRow {
  */
 export function charterRows(charter: Charter, section: CharterSection): CharterRow[] {
   const rows: CharterRow[] = [
-    ...charter.sections[section].map((line) => ({ key: `line:${line.id}`, section, line, gone: false, at: line.at_ms })),
-    ...charter.removed[section].map((line) => ({ key: `gone:${line.id}`, section, line, gone: true, at: charter.changed_ms })),
+    ...charter.sections[section].map((line): CharterRow => ({ key: `line:${line.id}`, section, line, gone: false, at: line.at_ms })),
+    ...charter.removed[section].map((line): CharterRow => ({ key: `gone:${line.id}`, section, line, gone: true, at: charter.changed_ms })),
   ];
   return rows
     .map((row, order) => ({ row, order }))
@@ -231,8 +234,11 @@ function Row({ row, look, onOpen }: { row: CharterRow; look: RowLook; onOpen: ()
 
 // ------------------------------------------------------------------ the page
 
-/** Where the last action started: its answer is said beside that control. */
-type Origin = "head" | "add" | "line";
+/**
+ * Where the last action started: its answer is said beside that control. An action on a line
+ * names the row it came from, so its refusal is said in that line's detail and in no other.
+ */
+type Origin = "head" | "add" | RowKey;
 
 export function CharterPage({ project, actions, onBack }: { project: FolioProject; actions: FolioActions; onBack: () => void }) {
   const t = useT();
@@ -389,9 +395,9 @@ function CharterBody({ charter, project, actions }: { charter: Charter; project:
         locale={locale}
         now={now}
         busy={busy}
-        error={errorAt("line")}
+        error={current ? errorAt(current.key) : ""}
         onClose={() => setOpened(null)}
-        onSave={(row, change) => save("line", row.section, change)}
+        onSave={(row, change) => save(row.key, row.section, change)}
       />
     </>
   );
@@ -437,7 +443,9 @@ function CharterHead({
     project.name,
     t(`folio.charter.state.${charter.state}`),
     waits && t(`folio.charter.force.${charter.state}`),
-    waits && charter.drafted > 0 && fill(t("folio.charter.kept"), { n: charter.kept, total: charter.drafted }),
+    // What the last reading of the files kept stays said whatever came after it: a confirmation,
+    // the person's edits, a discard. The line of what was not found below holds to the same rule.
+    charter.drafted_ms > 0 && charter.drafted > 0 && fill(t("folio.charter.kept"), { n: charter.kept, total: charter.drafted }),
     madeAt,
   ]);
   const missing =
