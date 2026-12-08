@@ -95,6 +95,10 @@ class CloudCapability:
     supports_live_reattach: bool = False
     supports_approvals: bool = False
     supports_permission_mode: bool = False
+    #: A cloud session can come to this computer with its conversation: the
+    #: CLI's teleport checks out the session's branch here and resumes it
+    #: (``dodaios.agent_chat.thread_moves``).
+    continues_locally: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -127,6 +131,7 @@ RUNNER_CLOUD: Final[dict[str, CloudCapability]] = {
         supports_live_reattach=True,
         supports_approvals=True,
         supports_permission_mode=True,
+        continues_locally=True,
     ),
     # Neither ``codex cloud exec`` nor the WHAM ``/backend-api/wham/tasks`` API
     # accepts per-task model or reasoning-effort selection; Codex Cloud always

@@ -273,6 +273,12 @@ class SendMixin(_HostBase):
         session = self.store.get_session(session_id)
         if session is None:
             raise _s.NoSuchSession(session_id)
+        if session.pending_move and not self.is_running(session_id):
+            from dodaios.agent_chat import thread_moves
+
+            # A move that waited for a turn the app lost (a restart) is made
+            # before this one starts where the person last picked.
+            session = await thread_moves.apply_pending_move(self, session_id) or session
         # Nothing was typed for a background result: it passes the gates a
         # control-owned message passes, and keeps the person's standing.
         control_owned = control_owned or background_result
@@ -1309,6 +1315,18 @@ class SendMixin(_HostBase):
             except Exception:
                 _s.log.exception("chat completion hook failed for %s", st.turn_id)
 
+    async def _make_waiting_move(self, session_id: str) -> None:
+        """Move the thread where the person picked while its turn ran (``pending_move``)."""
+        stored = self.store.get_session(session_id)
+        if stored is None or not stored.pending_move or self.is_running(session_id):
+            return
+        from dodaios.agent_chat import thread_moves
+
+        try:
+            await thread_moves.apply_pending_move(self, session_id)
+        except Exception:  # noqa: BLE001  # broad-except: the move waits on; the next send makes it
+            _s.log.exception("agent chat: waiting move of %s failed", session_id)
+
     async def _send_turn_cleanup(
         self, st: _SendState, origin: _s.ChatTurn, origin_token: Token[_s.ChatTurn | None]
     ) -> None:
@@ -1321,6 +1339,7 @@ class SendMixin(_HostBase):
             await stop_chat_browser(session_id)
         if self._running.get(session_id) is st.run:
             self._running.pop(session_id, None)
+        await self._make_waiting_move(session_id)
         stored_session = self.store.get_session(session_id)
         st.set_chat_read_only(
             session_id,
