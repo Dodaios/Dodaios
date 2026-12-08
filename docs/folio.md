@@ -242,6 +242,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | Table | Holds |
 | --- | --- |
 | `projects` | the person's choice, the mode, the activity reading |
+| `charters` | per project: the confirmed charter, what waits for the person, and what the last draft read (`charter.py` owns this table) |
 | `investigations` | resumable questions, checked revisions, evidence, decisions and stage results |
 | `proposals` | the proposed work with its prompt, hypothesis, measure and objection |
 | `runs` | branch, thread, checks, critic verdict, pull request |
@@ -425,6 +426,67 @@ start by itself, it prefers the kind of work it knows least about:
 The first line of every run's journal says why it was started ("Chosen
 because no run of this kind of work has finished here yet.").
 
+## The charter (`charter.py`)
+
+Each project Folio looks after has one charter: five short lists that say who
+the project is for (`audience`), which jobs it takes off people (`jobs`), what
+it stands for (`principles`), which limits no proposal may cross (`limits`,
+each one sentence a proposal can be checked against) and what it deliberately
+is not (`not`). Folio drafts it; the person confirms it. On the page it is
+reached from the project's head ("Charter").
+
+**The draft** is one model call under the background policy, on the path
+research uses (`investigate.answer`): a subscription or a local model, never a
+per-token key. It reads four kinds of file from git at one fixed revision,
+never from the checkout: the README at the root, the docs index
+(`docs/README.md` or `docs/index.md`), the newest 12 decision records (a
+folder `adr`, `adrs` or `decisions`), and the agent instruction files the
+brief knows. Only regular tracked files are read, by their blob. The files are
+data in the call and cannot change its rules.
+
+**The evidence rule** is the learning notebook's: every drafted line names a
+file and quotes a passage of 12 characters or more, and Python looks that
+passage up in the part of that file the model was shown (whitespace and letter
+case aside). A line whose passage is not there is dropped (`grounded`). The
+page says how many lines were kept, as "x of n", and which kinds of file were
+not found. A project with none of the four gets a draft without lines that
+says so, and no model is asked.
+
+**In force.** Nothing is in force until the person confirms it at the app's
+window. `charter.in_force(path, project)` is the one reading the rest of Folio
+may use; it answers `None` for a draft, for the person's unconfirmed edits and
+for a waiting amendment. Nothing reads it yet: filtering proposals by the
+charter is a later step (#2358), so a project works exactly as before, with or
+without a charter.
+
+**The person's lines.** The person can reword every line, remove one and add
+their own; their lines need no quote. Each change leaves a version that waits
+for their confirmation, also on a confirmed charter, which stays in force
+until then. A later draft keeps the person's lines, does not bring back a
+drafted line they removed, and leaves out a drafted line that rests on the
+passage of a line they reworded. An edit and a confirmation carry the stamp of
+what the person read; a charter that moved since is not touched.
+
+**A changed revision** never rewrites a confirmed charter. When the files it
+was read from changed, Folio may draft an amendment, at most once in 7 days
+per project: a confirmed line stays word for word while its passage is still
+in its file, a line whose passage is gone is proposed for removal, and lines
+on new passages are proposed as additions. The amendment waits for the person
+and can be discarded; the same files are not read a second time.
+
+**When Folio drafts by itself.** Once per project, in the slot of a research
+pass, after its step. After that a new draft is the person's to ask for on the
+page, except for the amendment above. While anything waits for the person,
+nothing is drafted. A model that gives no usable answer is not asked again by
+itself.
+
+Routes, all under `/api/folio/projects/{key}/charter`: `GET` (the charter),
+`POST /draft`, `PUT` (the person's lines), `POST /confirm`, `POST /discard`.
+
+Limits fixed in code (`charter.py`): 6 drafted lines per list, 12 lines per
+list in all, 240 characters per line, 12,000 characters read per file (3,000
+per decision record).
+
 ## Who may do what
 
 The choice of projects, the mode, a seal, an approval and switching the loop
@@ -432,11 +494,19 @@ back on need the person at the app's window. An agent with the control key can
 read the page, add an idea, ask for changes and pause the loop; it cannot
 approve its own work.
 
+A charter is the person's word about a project. Writing its lines, confirming
+it and discarding what waits need the person at the app's window, like a seal.
+An agent with the control key can read it and ask for a draft, which is in
+force for nothing.
+
 ## Not built yet
 
 - Work across several repositories in one run (level 4 work is proposed, and
   always waits for the person).
 - A second critic on another model than the one that wrote the change.
+- The charter is not used yet: no proposal is checked against it (#2358). Its
+  lines are not checked for instruction-like wording either; the person reads
+  every line before it counts.
 - Folio does not change its own rules. The thresholds above (3 in a row, 14
   days, 4 of 5, the goal targets) are fixed in code; a missed goal leaves a
   lesson and nothing else.

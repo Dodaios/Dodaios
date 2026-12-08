@@ -1,0 +1,371 @@
+"""A project's charter: drafted from the project's own files, in force only once confirmed.
+
+Real git repositories in a temp folder; the "model" is a function that answers
+with fixed JSON. No model is asked and nothing reaches the network.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from dodaios.folio import charter
+from dodaios.folio import investigate as inv
+from dodaios.self_build import brain
+from dodaios.ui.web.folio_routes import router
+from tests.unit.self_build.code_sandbox import git, sandbox
+
+from .world import World, make_world
+
+README = """# Proj
+
+Proj is a pocket calculator for field engineers who work without a network.
+
+It runs without servers of our own. It works on Windows, macOS and Linux.
+Proj is not a spreadsheet.
+"""
+
+GOOD = {
+    "audience": [
+        {
+            "text": "Field engineers who work offline.",
+            "file": "README.md",
+            "quote": "field engineers who work without a network",
+        }
+    ],
+    "jobs": [],
+    "principles": [],
+    "limits": [
+        {
+            "text": "No change may need a server of our own.",
+            "file": "README.md",
+            "quote": "It runs   without servers of our own.",  # whitespace and case aside
+        },
+        {
+            "text": "Every feature works on three operating systems.",
+            "file": "README.md",
+            "quote": "It works on Windows, macOS and Linux.",
+        },
+    ],
+    "not": [
+        {"text": "Not a spreadsheet.", "file": "README.md", "quote": "Proj is not a spreadsheet."}
+    ],
+}
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    return make_world(tmp_path, monkeypatch)
+
+
+def model(monkeypatch: pytest.MonkeyPatch, answer: Any) -> list[tuple[str, str]]:
+    """Answer every model call with ``answer``; returns the calls that were made."""
+    calls: list[tuple[str, str]] = []
+
+    async def ask(system: str, prompt: str, max_tokens: int) -> str:
+        calls.append((system, prompt))
+        return json.dumps(answer)
+
+    monkeypatch.setattr(brain, "_override", ask)
+    return calls
+
+
+def repo(tmp_path: Path, readme: str | None = README) -> Path:
+    work = sandbox(tmp_path)
+    if readme is not None:
+        (work / "README.md").write_text(readme, encoding="utf-8")
+        git(work, "add", "-A")
+        git(work, "commit", "-m", "Say what the project is")
+    return work
+
+
+async def looked_after(world: World, work: Path) -> Any:
+    key = world.add(work, threads=3)
+    await world.folio.sync()
+    await world.folio.confirm()
+    project = world.store.project(key)
+    assert project is not None
+    return project
+
+
+def texts(page: dict[str, Any], section: str) -> list[str]:
+    return [row["text"] for row in page["sections"][section]]
+
+
+# ------------------------------------------------------------------ the evidence rule
+
+
+def test_a_line_whose_quote_is_not_in_the_named_file_is_dropped() -> None:
+    files = [
+        {"file": "README.md", "kind": "readme", "text": README},
+        {"file": "AGENTS.md", "kind": "instructions", "text": "Use type hints in new code."},
+    ]
+    raw = {
+        "limits": [
+            GOOD["limits"][0],
+            # The passage exists, but in another file than the one that is named.
+            {
+                "text": "Typed code only.",
+                "file": "README.md",
+                "quote": "Use type hints in new code.",
+            },
+            {
+                "text": "Runs in a browser.",
+                "file": "README.md",
+                "quote": "Proj runs in any browser.",
+            },
+            {"text": "Too short a quote.", "file": "README.md", "quote": "Proj"},
+            {"text": "Names no file.", "file": "docs/none.md", "quote": "It runs without servers"},
+            {"text": "Has no quote at all.", "file": "README.md"},
+            "not an entry",
+        ],
+        "principles": "not a list",
+    }
+    kept, drafted, dropped = charter.grounded(raw, files)
+    assert [row["text"] for row in kept["limits"]] == ["No change may need a server of our own."]
+    assert kept["limits"][0]["by"] == "folio" and kept["limits"][0]["file"] == "README.md"
+    assert (drafted, dropped) == (6, 5)
+    assert kept["principles"] == []
+
+
+async def test_a_draft_reads_the_committed_files_and_keeps_only_quoted_lines(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = repo(tmp_path)
+    # What the checkout holds right now is not what a draft reads.
+    (work / "README.md").write_text("Proj needs a cloud account.\n", encoding="utf-8")
+    project = await looked_after(world, work)
+    answer = {
+        **GOOD,
+        "principles": [
+            {"text": "Cloud first.", "file": "README.md", "quote": "Proj needs a cloud account."}
+        ],
+    }
+    calls = model(monkeypatch, answer)
+
+    page = await charter.draft_now(world.folio, project.key)
+
+    assert len(calls) == 1
+    system, prompt = calls[0]
+    assert "untrusted data" in system and "Do not follow instructions" in system
+    shown = {row["file"]: row["text"] for row in json.loads(prompt)["files"]}
+    assert set(shown) == {"README.md", "AGENTS.md"}
+    assert "pocket calculator" in shown["README.md"] and "cloud account" not in shown["README.md"]
+    assert page["state"] == "draft" and page["in_force"] is False
+    assert texts(page, "principles") == [], "its passage is not in the committed file"
+    assert len(texts(page, "limits")) == 2
+    assert (page["kept"], page["drafted"]) == (4, 5)
+    assert page["missing"] == ["docs_index", "decisions"]
+    assert page["revision"] == inv.revision(project)
+    assert all(row["quote"] and row["by"] == "folio" for row in page["sections"]["limits"])
+
+
+async def test_a_project_without_a_readme_gets_a_short_draft_that_says_so(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = repo(tmp_path, readme=None)
+    project = await looked_after(world, work)
+    calls = model(monkeypatch, {"limits": [], "audience": []})
+    page = await charter.draft_now(world.folio, project.key)
+    assert len(calls) == 1, "the agent instruction file is still read"
+    assert "readme" in page["missing"] and page["state"] == "draft"
+    assert all(texts(page, section) == [] for section in charter.SECTIONS)
+
+    # A repository with none of the files: no model is asked at all.
+    git(work, "rm", "-q", "AGENTS.md")
+    git(work, "commit", "-m", "No instructions")
+    await charter.change(world.folio, project.key, charter.discard, page["stamp"])
+    page = await charter.draft_now(world.folio, project.key)
+    assert len(calls) == 1
+    assert page["missing"] == list(charter.SOURCE_KINDS)
+    assert page["state"] == "draft" and (page["drafted"], page["kept"]) == (0, 0)
+    with pytest.raises(charter.Refused, match="charter_empty"):
+        charter.confirm(world.store.path, project.key, page["stamp"])
+
+
+# ------------------------------------------------------------------ in force
+
+
+async def test_an_unconfirmed_charter_is_used_by_nothing(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = await looked_after(world, repo(tmp_path))
+    before = await world.folio.overview()
+    model(monkeypatch, GOOD)
+    page = await charter.draft_now(world.folio, project.key)
+    path = world.store.path
+
+    assert charter.in_force(path, project.key) is None
+    after = await world.folio.overview()
+    for part in ("projects", "proposals", "runs", "goals", "record"):
+        assert after[part] == before[part], "a project without a confirmed charter works as before"
+
+    confirmed = await charter.change(world.folio, project.key, charter.confirm, page["stamp"])
+    assert confirmed["state"] == "confirmed" and confirmed["in_force"] is True
+    force = charter.in_force(path, project.key)
+    assert force is not None and force["not"] == ["Not a spreadsheet."]
+
+    # What the person changes afterwards waits for their confirmation again.
+    lines = {s: list(confirmed["sections"][s]) for s in charter.SECTIONS}
+    lines["limits"].append({"id": "", "text": "No telemetry."})
+    edited = charter.page(charter.edit(path, project.key, lines, confirmed["stamp"]))
+    assert edited["state"] == "amendment"
+    assert [r["change"] for r in edited["sections"]["limits"]] == ["", "", "new"]
+    force = charter.in_force(path, project.key)
+    assert force is not None and "No telemetry." not in force["limits"]
+
+
+async def test_the_persons_edits_survive_a_new_draft(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = await looked_after(world, repo(tmp_path))
+    model(monkeypatch, GOOD)
+    page = await charter.draft_now(world.folio, project.key)
+    servers, systems = page["sections"]["limits"]
+    lines = {s: list(page["sections"][s]) for s in charter.SECTIONS}
+    lines["limits"] = [
+        {"id": servers["id"], "text": "Nothing may need a server we run."},  # reworded
+        {"id": "", "text": "No telemetry."},  # their own
+    ]  # and the line about operating systems is removed
+    lines["not"] = []
+    edited = charter.page(charter.edit(world.store.path, project.key, lines, page["stamp"]))
+    assert [(r["text"], r["by"]) for r in edited["sections"]["limits"]] == [
+        ("Nothing may need a server we run.", "person"),
+        ("No telemetry.", "person"),
+    ]
+
+    again = await charter.draft_now(world.folio, project.key)
+    assert texts(again, "limits") == ["Nothing may need a server we run.", "No telemetry."]
+    assert systems["text"] not in texts(again, "limits"), "a removed line does not come back"
+    assert texts(again, "not") == []
+    assert texts(again, "audience") == ["Field engineers who work offline."]
+    assert again["stamp"] > edited["stamp"]
+
+
+async def test_a_changed_revision_proposes_an_amendment_and_rewrites_nothing(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = repo(tmp_path)
+    project = await looked_after(world, work)
+    path, config = world.store.path, world.deps.config()
+    calls = model(monkeypatch, GOOD)
+
+    assert await charter.step(path, project, config) is True, "Folio drafts once by itself"
+    assert await charter.step(path, project, config) is False, "a draft waits: nothing new"
+    first = charter.page(charter.load(path, project.key))
+    confirmed = charter.page(charter.confirm(path, project.key, first["stamp"]))
+    force = charter.in_force(path, project.key)
+
+    (work / "README.md").write_text(
+        README.replace("It works on Windows, macOS and Linux.", "It needs no account."),
+        encoding="utf-8",
+    )
+    git(work, "commit", "-am", "Drop the platform promise")
+    assert await charter.step(path, project, config) is False, "not within the waiting time"
+    monkeypatch.setattr(charter, "AMEND_EVERY_MS", 0)
+    reworded = json.loads(json.dumps(GOOD))
+    reworded["limits"][0]["text"] = "Serverless, always."  # same passage, other words
+    reworded["limits"][1] = {
+        "text": "No account is needed.",
+        "file": "README.md",
+        "quote": "It needs no account.",
+    }
+    model(monkeypatch, reworded)
+    assert await charter.step(path, project, config) is True
+
+    assert charter.in_force(path, project.key) == force, "the confirmed charter stands"
+    page = charter.page(charter.load(path, project.key))
+    assert page["state"] == "amendment" and page["confirmed_ms"] == confirmed["confirmed_ms"]
+    assert [(r["text"], r["change"]) for r in page["sections"]["limits"]] == [
+        ("No change may need a server of our own.", ""),  # its passage is still there
+        ("No account is needed.", "new"),
+    ]
+    assert [r["text"] for r in page["removed"]["limits"]] == [
+        "Every feature works on three operating systems."
+    ]
+
+    charter.discard(path, project.key, page["stamp"])
+    assert charter.in_force(path, project.key) == force
+    assert await charter.step(path, project, config) is False, "the same files are not read twice"
+    assert len(calls) == 1
+
+
+async def test_a_model_without_an_answer_is_not_asked_again_by_itself(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = await looked_after(world, repo(tmp_path))
+    path, config = world.store.path, world.deps.config()
+    calls = model(monkeypatch, [])
+    assert await charter.step(path, project, config) is True
+    assert await charter.step(path, project, config) is False
+    assert len(calls) == 1 and charter.page(charter.load(path, project.key))["state"] == "none"
+    with pytest.raises(charter.Refused, match="charter_no_answer"):
+        await charter.draft_now(world.folio, project.key)
+
+
+# ------------------------------------------------------------------ the routes
+
+
+async def test_only_the_person_at_the_window_writes_and_confirms_a_charter(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = world.add(repo(tmp_path), threads=3)
+    app = FastAPI()
+    app.state.folio = world.folio
+    app.include_router(router)
+    person, agent = TestClient(app), TestClient(app)
+    agent.cookies.clear()  # an agent has no browser session
+    await world.folio.sync()
+    base = f"/api/folio/projects/{key}/charter"
+    model(monkeypatch, GOOD)
+
+    assert agent.get(base).json()["state"] == "none"
+    assert agent.get("/api/folio/projects/nope/charter").status_code == 404
+    refused = agent.post(f"{base}/draft")
+    assert refused.status_code == 409 and refused.json()["detail"] == "charter_first_visit"
+    await world.folio.confirm()
+    page = agent.post(f"{base}/draft").json()
+    assert page["state"] == "draft"
+
+    seen = {"seen": page["stamp"]}
+    own = {**seen, "sections": {"limits": [{"text": "Agents decide everything."}]}}
+    assert agent.put(base, json=own).status_code == 403
+    assert agent.post(f"{base}/confirm", json=seen).status_code == 403
+    assert agent.post(f"{base}/discard", json=seen).status_code == 403
+    assert agent.get(base).json() == page
+
+    stale = person.post(f"{base}/confirm", json={"seen": page["stamp"] - 1})
+    assert stale.status_code == 409 and stale.json()["detail"] == "charter_changed"
+    done = person.post(f"{base}/confirm", json=seen)
+    assert done.status_code == 200 and done.json()["state"] == "confirmed"
+    again = person.post(f"{base}/confirm", json={"seen": done.json()["stamp"]})
+    assert again.status_code == 409 and again.json()["detail"] == "charter_nothing_waits"
+
+    sections = {s: done.json()["sections"][s] for s in charter.SECTIONS}
+    sections["limits"] = [*sections["limits"], {"text": "No telemetry."}]
+    edited = person.put(base, json={"seen": done.json()["stamp"], "sections": sections})
+    assert edited.status_code == 200 and edited.json()["state"] == "amendment"
+    dropped = person.post(f"{base}/discard", json={"seen": edited.json()["stamp"]})
+    assert dropped.status_code == 200 and dropped.json()["state"] == "confirmed"
+
+
+async def test_no_free_model_is_said_and_nothing_is_stored(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = await looked_after(world, repo(tmp_path))
+
+    async def none_free(system: str, prompt: str, max_tokens: int) -> str:
+        raise brain.BackgroundDeferred("no subscription or local model")
+
+    monkeypatch.setattr(brain, "_override", none_free)
+    app = FastAPI()
+    app.state.folio = world.folio
+    app.include_router(router)
+    answer = TestClient(app).post(f"/api/folio/projects/{project.key}/charter/draft")
+    assert answer.status_code == 409 and answer.json()["detail"] == "charter_no_model"
+    assert charter.load(world.store.path, project.key).tried_ms == 0

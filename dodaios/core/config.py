@@ -1509,7 +1509,7 @@ class UIConfig(BaseModel):
     # sanitizes corruption.
     bar_size_scale: float = 1.0
     # Follow the mouse across monitors, keeping the SAME relative spot; hosts without per-monitor
-    # geometry stay single-monitor (dodaios/ui/dodaiosbar/interaction.py).
+    # geometry stay single-monitor (dodaios/desktop_shell/bar_placement.py).
     bar_follow_cursor_monitor: bool = True
     # Active pet (docs/pets.md): built-in or user-created ``u...`` id. A missing id falls back where
     # it is resolved; the validator sanitizes only the SHAPE. Old desktop-pet keys are ignored

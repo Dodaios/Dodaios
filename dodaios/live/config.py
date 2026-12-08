@@ -23,6 +23,17 @@ if TYPE_CHECKING:
     from dodaios.core.live_config import LiveConfig
 
 
+def validate_live_config(cfg: LiveConfig) -> None:
+    """Validate LiveConfig without constructing the full prompt payload."""
+    effective = (
+        cfg.for_session().model_copy(update={"auth_mode": "api_key"})
+        if cfg.auth_mode == "chatgpt_subscription"
+        else cfg
+    )
+    if not effective.configured or not effective.backend_model.strip():
+        raise ValueError("Choose a GPT-Live thinking model in API Keys before starting voice.")
+
+
 def build_session_config(
     cfg: LiveConfig, *, language: str, tools: list[dict], identity: str = ""
 ) -> dict:

@@ -37,6 +37,7 @@ from . import (
     builder,
     capability,
     capacity,
+    charter,
     checks,
     critic,
     explore,
@@ -447,14 +448,23 @@ class Folio:
             return await self._team_talk(project.repo.rpartition("/")[2] or project.name)
 
         waiting = self.store.proposals(project=project.key, states=("proposed", "queued"))
-        work = asyncio.create_task(
-            self._research.step(
+
+        async def step() -> None:
+            await self._research.step(
                 project,
                 self._asked.get(project.key, []),
                 room=MAX_OPEN_PROPOSALS - len(waiting),
                 team=team,
             )
-        )
+            # In the same slot: the charter this project lacks, or an amendment that is due.
+            await charter.step(
+                self.store.path,
+                project,
+                self.deps.config(),
+                occupied_seats=self._research.occupied_seats,
+            )
+
+        work = asyncio.create_task(step())
         try:
             while not work.done():
                 await asyncio.wait({work}, timeout=1)

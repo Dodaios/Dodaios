@@ -5,6 +5,7 @@ import {
   fetchVoiceRuntimeState,
   requestVoiceCall,
   requestVoiceHangup,
+  type VoiceCallBinding,
 } from "@/lib/voiceApi";
 import { voiceStartRefusalKey } from "@/lib/voiceStartRefusal";
 import { useEventStore, type VoiceState } from "@/store/events";
@@ -56,7 +57,7 @@ export function useVoiceCall() {
   const busy = requestBusy || selectionPending;
   const active = isVoiceActive(voiceState);
 
-  const toggleCall = useCallback(async () => {
+  const toggleCall = useCallback(async (binding?: VoiceCallBinding) => {
     if (busy || voiceState === "connecting") return;
     setBusy(true);
     try {
@@ -65,7 +66,7 @@ export function useVoiceCall() {
         if (!stopBrowserVoiceCall()) await requestVoiceHangup();
       } else {
         try {
-          const { armed, reason } = await requestVoiceCall();
+          const { armed, reason } = await requestVoiceCall(binding);
           if (!armed) {
             const message = t(voiceStartRefusalKey(reason));
             if (reason === "busy") {
