@@ -493,6 +493,133 @@ async def test_a_check_kept_by_a_later_merge_guards_the_folder_of_that_merge(
     assert (kept.command, kept.state, kept.trigger) == (command, "active", "tests/")
 
 
+EXTRA_OK = "def test_extra():\n    assert True\n"
+EXTRA_BAD = "def test_extra():\n    assert False\n"
+BROKEN = "def test_broken():\n    assert False\n"
+SUB = "def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n"
+
+
+async def test_a_check_named_for_an_earlier_version_is_not_kept_by_the_merge(
+    world: World, tmp_path: Path
+) -> None:
+    """The run named its check first, for a version of its change the judge refused (the
+    suite failed). The next version failed that check; the last named none and passed.
+    The merged change never passed the check, so the merge does not keep it, and the next,
+    unrelated change is not judged with it."""
+    key = await ready(world, tmp_path, mode=2)
+    command = "python -m pytest -q extra/test_extra.py"
+
+    def first(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "calc.py", MUL)
+        thread.write(sid, "extra/test_extra.py", EXTRA_OK)
+        thread.write(sid, "tests/test_broken.py", BROKEN)
+        thread.say(sid, turn, f"Added mul.\n\nCHECK: {command}")
+
+    def second(thread: FakeThread, sid: str, turn: str) -> None:
+        (Path(thread.folders[sid]) / "tests" / "test_broken.py").unlink()
+        thread.write(sid, "extra/test_extra.py", EXTRA_BAD)
+        thread.say(sid, turn, f"Fixed the suite.\n\nCHECK: {command}")
+
+    def third(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.say(sid, turn, "Fixed it; the suite passes now.")
+
+    world.thread.script = [first, second, third]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert any("A check you named" in sent for sent in world.thread.sent), world.thread.sent
+    stored = [(c.command, c.state, c.origin) for c in world.store.checks(key)]
+    assert stored == [(command, "candidate", run.id)], "the first version passed it"
+    assert run.data["proved"] == [] and run.data["area"] == ""
+
+    world.host.set(1, state="MERGED", head_oid=run.data["head"])
+    await world.folio.tick()
+    assert [r.state for r in world.store.runs()] == ["merged"]
+    after = [(c.command, c.state) for c in world.store.checks(key)]
+    assert after == [(command, "candidate")], "no version that was merged passed it"
+
+    world.store.add_proposal(
+        Proposal(
+            id="",
+            project=key,
+            source="scout",
+            kind="feature",
+            title="Add a sub function",
+            prompt="Add sub(a, b) next to add in calc.py.",
+            dedupe="sub",
+        )
+    )
+
+    def build_sub(thread: FakeThread, sid: str, turn: str) -> None:
+        thread.write(sid, "calc.py", SUB)
+        thread.say(sid, turn, "Added sub.")
+
+    world.thread.script = [build_sub]
+    await world.folio.tick()
+    await world.finish_runs()
+    later = next(r for r in world.store.runs() if r.id != run.id)
+    assert later.state == "review", later.note
+    assert command not in later.data["tests"]
+    assert [(c.passes, c.fails) for c in world.store.checks(key)] == [(0, 0)]
+
+
+def build_in(files: dict[str, str], command: str) -> Any:
+    """The agent's whole change is ``files``, and it names ``command`` as its check."""
+
+    def build(thread: FakeThread, sid: str, turn: str) -> None:
+        for path, text in files.items():
+            thread.write(sid, path, text)
+        thread.say(sid, turn, f"Done.\n\nCHECK: {command}")
+
+    return build
+
+
+@pytest.mark.parametrize(
+    ("files", "command", "noted", "folder"),
+    [
+        pytest.param(
+            {"lib/extra.py": "EXTRA = 1\n", "tests/test_add_more.py": ADD_TEST},
+            "python -m pytest -q tests/test_add_more.py",
+            "tests/",
+            "",
+            id="two-top-level-folders-the-root",
+        ),
+        pytest.param(
+            {"pkg/core/test_core.py": EXTRA_OK, "pkg/web/page.py": "PAGE = 1\n"},
+            "python -m pytest -q pkg/core/test_core.py",
+            "pkg/core/",
+            "pkg/",
+            id="two-folders-under-one",
+        ),
+        pytest.param(
+            {".storybook/test_story.py": EXTRA_OK, ".storybook/main.py": "MAIN = 1\n"},
+            "python -m pytest -q .storybook/test_story.py",
+            "docs/",
+            ".storybook/",
+            id="a-folder-whose-name-starts-with-a-dot",
+        ),
+    ],
+)
+async def test_a_merged_change_keeps_its_check_for_the_folder_that_holds_all_its_files(
+    world: World, tmp_path: Path, files: dict[str, str], command: str, noted: str, folder: str
+) -> None:
+    """An earlier run noted the check for a narrower or another folder; the merged change
+    lies in several folders (or in one whose name starts with a dot). The check guards the
+    deepest folder that holds every file of the merged change, the root included."""
+    key = await ready(world, tmp_path, mode=2)
+    world.store.note_check(key, command, trigger=noted, origin="an-earlier-run")
+    world.thread.script = [build_in(files, command)]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.data["proved"] == [command] and run.data["area"] == folder
+
+    world.host.set(1, state="MERGED", head_oid=run.data["head"])
+    await world.folio.tick()
+    kept = world.store.checks(key)[0]
+    assert (kept.command, kept.state, kept.trigger) == (command, "active", folder)
+
+
 async def test_an_agent_opened_pull_request_is_adopted_and_held(
     world: World, tmp_path: Path
 ) -> None:

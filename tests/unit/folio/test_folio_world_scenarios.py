@@ -218,6 +218,39 @@ def test_a_kept_check_guards_the_folder_of_the_change_that_kept_it() -> None:
     assert _all(claims.kept_checks_guard_their_merge, checked) == []
 
 
+def test_only_the_version_of_a_change_that_was_merged_keeps_its_checks() -> None:
+    """The judge refused a run's change twice and the agent reworked it: a check the run
+    named first, which an earlier version passed and the merged version failed or no longer
+    named, stays a candidate after the merge. Replayed in time order, against the store."""
+    traces = _seeds("reworked_checks")
+    for trace in traces:
+        assert len(claims.passed_before_the_merge(trace)) >= 5, (
+            "fewer than 5 merged runs named a check first that only an earlier version of "
+            "their change passed: the scenario would be vacuous"
+        )
+    assert _all(claims.checks_kept_when_proved, traces) == []
+
+
+def test_a_change_in_several_folders_keeps_its_checks_for_the_folder_that_holds_them() -> None:
+    """A merged change whose files lie in two top-level folders keeps its checks for the
+    project's root; one whose files lie in two folders under one, for that one; one in a
+    folder whose name starts with a dot, for that folder. Never for the folder of one of
+    its files, nor for the folder where the check was first noted."""
+    traces = _seeds("reworked_checks")
+    for trace in traces:
+        across = claims.kept_across(trace)
+        assert any(folder == "" and first for _c, first, folder in across), (
+            "no check first noted in a folder was kept by a merge at the root: vacuous"
+        )
+        assert any(folder for _c, _first, folder in across), (
+            "no check was kept by a merge in two folders under one: vacuous"
+        )
+        assert any(folder.startswith(".") for folder in claims.kept_folders(trace)), (
+            "no check was kept for a folder whose name starts with a dot: vacuous"
+        )
+    assert _all(claims.kept_checks_guard_their_merge, traces) == []
+
+
 def test_the_prompt_names_the_checks_folio_keeps() -> None:
     """Every run's prompt names the checks that were kept when it started: up to 5, those
     that judged a change most recently first, then the newest."""
@@ -226,7 +259,8 @@ def test_the_prompt_names_the_checks_folio_keeps() -> None:
         assert claims.replay_checks(trace).crowded, (
             "no run started while more checks were kept than a prompt names: vacuous"
         )
-    assert _all(claims.prompts_name_kept_checks, [*traces, *_seeds("busy_life")]) == []
+    checked = [*traces, *_seeds("busy_life"), *_seeds("reworked_checks")]
+    assert _all(claims.prompts_name_kept_checks, checked) == []
 
 
 def test_a_check_the_agent_named_that_fails_refuses_the_change() -> None:
@@ -237,7 +271,8 @@ def test_a_check_the_agent_named_that_fails_refuses_the_change() -> None:
         assert len(claims.false_checks(trace)) >= 5, (
             "fewer than 5 changes named a check that fails: the scenario would be vacuous"
         )
-    assert _all(claims.named_checks_hold, [*traces, *_seeds("busy_life"), *_seeds("outage")]) == []
+    checked = [*traces, *_seeds("busy_life"), *_seeds("outage"), *_seeds("reworked_checks")]
+    assert _all(claims.named_checks_hold, checked) == []
 
 
 def test_kept_checks_judge_every_later_change_of_their_area_first() -> None:
@@ -250,7 +285,12 @@ def test_kept_checks_judge_every_later_change_of_their_area_first() -> None:
         assert any(j.kept and not r for j, r in zip(trace.judged, ran, strict=True)), (
             "no change was ever judged beside a kept check of another folder"
         )
-    checked = [*traces, *_seeds("busy_life"), *_seeds("moving_checks")]
+    checked = [
+        *traces,
+        *_seeds("busy_life"),
+        *_seeds("moving_checks"),
+        *_seeds("reworked_checks"),
+    ]
     assert _all(claims.kept_checks_judge_their_area, checked) == []
 
 
@@ -279,7 +319,7 @@ def test_a_check_that_keeps_failing_is_archived() -> None:
         assert rotten and rotten <= archived, (
             "the check the world broke for good was never archived: the scenario would be vacuous"
         )
-    checked = [*traces, *_seeds("busy_life"), *_seeds("outage")]
+    checked = [*traces, *_seeds("busy_life"), *_seeds("outage"), *_seeds("reworked_checks")]
     assert _all(claims.checks_archived_by_the_rule, checked) == []
 
 

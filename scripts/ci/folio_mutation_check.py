@@ -70,6 +70,8 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_folio_runs.py",
+    "tests/unit/folio/test_folio_parts.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -86,6 +88,9 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: Folio end to end on real git repositories, and its parts one by one: the judge's checks.
+_RUNS = "tests/unit/folio/test_folio_runs.py"
+_PARTS = "tests/unit/folio/test_folio_parts.py"
 
 
 @dataclass(frozen=True)
@@ -462,7 +467,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "judge",
         "review.py",
         "        store.promote_checks(run.id, project=run.project,"
-        " commands=proved, trigger=area)\n",
+        " commands=passed, trigger=area)\n",
         "",
         (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
         "when a change a candidate check passed is merged, the check becomes active",
@@ -472,7 +477,7 @@ MUTANTS: tuple[Mutant, ...] = (
         "judge",
         "review.py",
         "        store.promote_checks(run.id, project=run.project,"
-        " commands=proved, trigger=area)\n",
+        " commands=passed, trigger=area)\n",
         "        store.promote_checks(run.id, trigger=area)\n",
         (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
         "a check is kept when a change it passed is merged, whichever run first named it",
@@ -530,13 +535,19 @@ MUTANTS: tuple[Mutant, ...] = (
         "judge",
         "review.py",
         '    if state == "merged":\n'
-        '        proved = [str(command) for command in run.data.get("proved") or []]\n'
-        '        area = run.data.get("area")  # None: judged before Folio wrote the folder down\n'
+        "        # What passed on the merged change, and its folder (None: judged before Folio"
+        " wrote\n"
+        "        # them down). A check the run named for an earlier version of its change is"
+        " not kept.\n"
+        '        proved = run.data.get("proved")\n'
+        "        passed = None if proved is None else [str(command) for command in proved]\n"
+        '        area = run.data.get("area")\n'
         "        store.promote_checks(run.id, project=run.project,"
-        " commands=proved, trigger=area)\n",
-        '    proved = [str(command) for command in run.data.get("proved") or []]\n'
-        '    area = run.data.get("area")  # None: judged before Folio wrote the folder down\n'
-        "    store.promote_checks(run.id, project=run.project, commands=proved, trigger=area)\n"
+        " commands=passed, trigger=area)\n",
+        '    proved = run.data.get("proved")\n'
+        "    passed = None if proved is None else [str(command) for command in proved]\n"
+        '    area = run.data.get("area")\n'
+        "    store.promote_checks(run.id, project=run.project, commands=passed, trigger=area)\n"
         '    if state == "merged":\n',
         (f"{_SCENARIOS}::test_a_check_a_merged_change_passed_is_kept",),
         "a check becomes active when a change it passed is merged; a closed one keeps nothing",
@@ -591,6 +602,88 @@ MUTANTS: tuple[Mutant, ...] = (
         " title=command[:80])\n",
         (f"{_SCENARIOS}::test_a_check_the_agent_named_that_fails_refuses_the_change",),
         "a CHECK: command that failed is not stored",
+    ),
+    Mutant(
+        "check-kept-for-an-earlier-version",
+        "judge",
+        "store.py",
+        "            if not named:\n"
+        "                return\n"
+        "            where = f\"project = ? AND command IN ({', '.join('?' for _ in named)})\"\n"
+        "            args = [project, *named]\n",
+        '            where = f"origin = ? OR (project = ? AND command IN'
+        " ({', '.join('?' for _ in named)}))\"\n"
+        "            args = [run_id, project, *named]\n",
+        (
+            f"{_SCENARIOS}::test_only_the_version_of_a_change_that_was_merged_keeps_its_checks",
+            f"{_RUNS}::test_a_check_named_for_an_earlier_version_is_not_kept_by_the_merge",
+        ),
+        "only the version that was merged counts: a check named for an earlier version stays"
+        " a candidate",
+    ),
+    Mutant(
+        "nothing-proved-read-as-not-written-down",
+        "judge",
+        "review.py",
+        "        passed = None if proved is None else [str(command) for command in proved]\n",
+        "        passed = None if not proved else [str(command) for command in proved]\n",
+        (
+            f"{_SCENARIOS}::test_only_the_version_of_a_change_that_was_merged_keeps_its_checks",
+            f"{_RUNS}::test_a_check_named_for_an_earlier_version_is_not_kept_by_the_merge",
+        ),
+        "only the version that was merged counts: a merged change that passed no check keeps none",
+    ),
+    Mutant(
+        "root-merge-keeps-the-noted-folder",
+        "judge",
+        "review.py",
+        '        area = run.data.get("area")\n',
+        '        area = run.data.get("area") or None\n',
+        (
+            f"{_SCENARIOS}::test_a_change_in_several_folders_keeps_its_checks_for_the_folder"
+            "_that_holds_them",
+            f"{_RUNS}::test_a_merged_change_keeps_its_check_for_the_folder_that_holds_all_its_files",
+        ),
+        "a check becomes active for the folder of the merged change, the project's root too",
+    ),
+    Mutant(
+        "root-trigger-read-as-not-written-down",
+        "judge",
+        "store.py",
+        "        if trigger is not None:\n",
+        "        if trigger:\n",
+        (
+            f"{_SCENARIOS}::test_a_change_in_several_folders_keeps_its_checks_for_the_folder"
+            "_that_holds_them",
+            f"{_PARTS}::test_a_merge_at_the_root_hands_the_root_to_the_checks_it_keeps",
+        ),
+        "a check becomes active for the folder of the merged change, the project's root too",
+    ),
+    Mutant(
+        "area-of-the-first-file",
+        "judge",
+        "builder.py",
+        "        area=checks.area(changed),\n",
+        "        area=checks.area(changed[:1]),\n",
+        (
+            f"{_SCENARIOS}::test_a_change_in_several_folders_keeps_its_checks_for_the_folder"
+            "_that_holds_them",
+            f"{_RUNS}::test_a_merged_change_keeps_its_check_for_the_folder_that_holds_all_its_files",
+        ),
+        "the folder a change lived in is the deepest folder that holds every changed file",
+    ),
+    Mutant(
+        "dot-folder-loses-its-dot",
+        "judge",
+        "checks.py",
+        'common = os.path.commonpath(folders).replace("\\\\", "/").strip("/")',
+        'common = os.path.commonpath(folders).replace("\\\\", "/").strip("./")',
+        (
+            f"{_SCENARIOS}::test_a_change_in_several_folders_keeps_its_checks_for_the_folder"
+            "_that_holds_them",
+            f"{_PARTS}::test_the_area_of_a_change_is_the_deepest_folder_that_holds_all_its_files",
+        ),
+        "a folder whose name starts with a dot is a folder like any other",
     ),
 )
 

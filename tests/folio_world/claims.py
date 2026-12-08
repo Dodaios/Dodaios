@@ -591,6 +591,53 @@ def kept_elsewhere(trace: Trace) -> list[str]:
     ]
 
 
+def passed_before_the_merge(trace: Trace) -> list[tuple[str, str]]:
+    """``(run, command)``: a command a merged run named first and an earlier version of its
+    change passed, which the version that was merged did not pass (it failed it, or no
+    longer named it). The case where keeping what the run named goes wrong."""
+    found: list[tuple[str, str]] = []
+    for project in trace.keys.values():
+        merged = _merged(trace, project)
+        first = {check.command: check.origin for check in store_of(trace).checks(project)}
+        versions: dict[str, list[Judgement]] = {}
+        for judged in trace.judged:
+            if judged.project == project and judged.run in merged:
+                versions.setdefault(judged.run, []).append(judged)
+        for run, seen in versions.items():
+            last = {c for c in seen[-1].named if (c, "passed") in seen[-1].ran}
+            for earlier in seen[:-1]:
+                for command in earlier.named:
+                    if (command, "passed") not in earlier.ran or command in last:
+                        continue
+                    if first.get(command) == run and (run, command) not in found:
+                        found.append((run, command))
+    return found
+
+
+def kept_across(trace: Trace) -> list[tuple[str, str, str]]:
+    """``(command, first folder, folder)`` of each check kept by the merge of a change whose
+    files lie in more than one folder (the folder that holds them all is wider than any of
+    theirs): the case where the folder of one file goes wrong."""
+    last = {judged.run: judged.files for judged in trace.judged}
+    found: list[tuple[str, str, str]] = []
+    for book in replay_checks(trace).books.values():
+        for noted in book.checks.values():
+            files = last.get(noted.kept_by, ())
+            if len({oracles.change_folder([path]) for path in files}) > 1:
+                found.append((noted.command, noted.first_folder, noted.folder))
+    return found
+
+
+def kept_folders(trace: Trace) -> list[str]:
+    """The folder of every check the rule keeps at the end of the world."""
+    return [
+        noted.folder
+        for book in replay_checks(trace).books.values()
+        for noted in book.checks.values()
+        if noted.state == "active"
+    ]
+
+
 def false_checks(trace: Trace) -> list[Judgement]:
     """The changes for which the agent named a check that fails when run again."""
     return [judged for judged in trace.judged if judged.false_check]

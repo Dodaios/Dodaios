@@ -10,7 +10,18 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Final
 
-from .driver import Composed, Outage, Plan, PlantedLesson, Policy, Rot, Trace, World, production
+from .driver import (
+    LAYOUTS,
+    Composed,
+    Outage,
+    Plan,
+    PlantedLesson,
+    Policy,
+    Rot,
+    Trace,
+    World,
+    production,
+)
 from .policies import frozen_main, reference, uniform
 from .truth import CellSpec
 
@@ -238,6 +249,34 @@ def moving_checks(seed: int) -> Plan:
     )
 
 
+def reworked_checks(seed: int) -> Plan:
+    """Changes the judge refuses and the agent reworks, in folders of every shape. A
+    quarter of the changes that merge are refused twice first: the project's tests fail on
+    the first version though the check the agent named for it passes, that check fails on
+    the second, and the third names no check. Each version lies in its source's folder, its
+    kind's, a folder whose name starts with a dot, under its source's folder and a deeper
+    one (``deep``), or under its source's folder and ``tests/`` (``spread``: the project's
+    root). A fifth of the runs that fail are closed instead (``checks.py``)."""
+    cells = (
+        CellSpec("issue", "fix", 1, "learnable"),
+        CellSpec("issue", "test", 1, "noise"),
+        CellSpec("issue", "docs", 1, "mastered"),
+        CellSpec("scout", "fix", 1, "noise"),
+        CellSpec("scout", "chore", 1, "mastered"),
+        CellSpec("scout", "test", 1, "learnable"),
+        CellSpec("idea", "feature", 1, "learnable"),
+        CellSpec("idea", "fix", 1, "noise"),
+    )
+    return Plan(
+        projects={"main": cells},
+        seed=seed,
+        steps=180,
+        closed_share=0.2,
+        rework=0.25,
+        layouts=LAYOUTS,
+    )
+
+
 @lru_cache(maxsize=64)
 def run(name: str, seed: int, policy: str = "production") -> Trace:
     """The trace of world ``name`` with ``seed`` under ``policy`` (once per process)."""
@@ -270,4 +309,5 @@ PLANS = {
     "composed": composed,
     "reusable_checks": reusable_checks,
     "moving_checks": moving_checks,
+    "reworked_checks": reworked_checks,
 }

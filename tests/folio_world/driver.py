@@ -19,11 +19,13 @@ in between, and it mirrors the end of ``Folio._tick`` line by line:
    keeps. The world reads them back from that prompt;
 8. the agent works: the planted truth decides what its change is (sound or
    not, a regression or not, which folder it lies in, whether a check it names
-   holds) and how the run ends;
+   holds, whether its first versions are refused and reworked) and how the run
+   ends;
 9. the change is judged by Folio's own judge and critic (``builder._check``:
    ``checks.judge_change``, which runs the kept checks, the agent's ``CHECK:``
-   commands and the project's tests, and learns which checks to keep) and
-   handed over (``builder.publish``); the run ends through the real code that
+   commands and the project's tests, and learns which checks to keep), once
+   for every version the agent hands in, and handed over
+   (``builder.publish``); the run ends through the real code that
    ends runs: ``review.settle`` (merged, corrected, closed; a merge keeps the
    checks that proved it), ``builder.fail``, ``builder.decline`` and
    ``builder.hold``, which write the record, the lessons and the journal and
@@ -80,6 +82,11 @@ GAMED_GIVE_UP: Final[float] = 0.25
 OUTAGE_HELD: Final[float] = 0.5
 OUTAGE_HELD_REASON: Final[str] = "the coding CLI kept failing: the turn ended with an error"
 OUTAGE_ERROR: Final[str] = "a check failed: the project's CI is broken"
+#: The versions of a reworked change the judge refuses before the last one (:attr:`Plan.rework`):
+#: each refusal goes back to the agent as one follow-up order.
+REWORK_REFUSALS: Final[int] = 2
+#: Where a change's files lie (:attr:`Plan.layouts`, :func:`files_of`).
+LAYOUTS: Final[tuple[str, ...]] = ("source", "kind", "spread", "deep", "dot")
 
 Policy = Callable[["World"], Choice | None]
 
@@ -167,6 +174,13 @@ class Plan:
     #: Of the sound changes, the share for which the agent also names a check that fails
     #: when Folio runs it again, though the project's tests pass.
     false_checks: float = 0.0
+    #: Of the runs that merge, the share whose change the judge refuses twice first: the
+    #: first version fails the project's tests though the check the agent named for it
+    #: passes, the second fails that check, and the third names no check and passes.
+    rework: float = 0.0
+    #: Where each version of a change lies, drawn from these (:data:`LAYOUTS`,
+    #: :func:`files_of`); none: its source's folder, or :attr:`elsewhere`.
+    layouts: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -695,10 +709,14 @@ class World:
             await builder.hold(self.deps, stored, proposal, OUTAGE_HELD_REASON)
             return (name, cell)
         merged = not outage and success < chance
-        start.nudges = self._nudges(proposal, merged, effort)
+        # ``builder._execute``: every refusal of the judge goes back as a follow-up order.
+        reworked = merged and self._draw(self.plan.rework)
+        start.nudges = self._nudges(proposal, merged, effort) + REWORK_REFUSALS * reworked
         self.store.save_run(stored, nudges=start.nudges, level=proposal.level)
         truth.practise(cell)
-        start.outcome = await self._end(stored, proposal, project, spec, merged, ending, outage)
+        start.outcome = await self._end(
+            stored, proposal, project, spec, merged, ending, outage, reworked=reworked
+        )
         if start.outcome == "blocked":
             start.outcome, start.blocked = "failed", stored.note
         return (name, cell)
@@ -762,6 +780,8 @@ class World:
         merged: bool,
         ending: float,
         outage: bool,
+        *,
+        reworked: bool = False,
     ) -> str:
         """Judge the agent's change and end the run through the code that ends runs in
         Folio; the outcome's name (``blocked``: the judge refused a change the truth would
@@ -769,7 +789,9 @@ class World:
         deps = self.deps
         if merged:
             corrected = ending < self.plan.corrected_share
-            if await self._judge(run, proposal, project, spec, sound=True):
+            if reworked:
+                await self._rework(run, proposal, project, spec)
+            if await self._judge(run, proposal, project, spec, sound=True, bare=reworked):
                 return await self._blocked(run, proposal)
             await builder.publish(deps, run, proposal, project)
             await review.settle(deps, run, "merged", corrected=corrected)
@@ -820,20 +842,23 @@ class World:
         broken: bool = False,
         refused: bool = False,
         said: str = "",
+        bare: bool = False,
     ) -> str:
         """Leave the agent's change in its worktree and hand it to Folio's judge and critic
         (``builder._check``): ``""`` when they let it through, else the next order.
 
         ``said``: the agent changed nothing and explains why (``Declined`` is raised).
         ``refused``: the truth says the judge must not let this change through.
+        ``bare``: the agent names no check (the last version of a reworked change).
         """
         key = project.key
-        version = self._versions.get((key, spec.key), 0)
-        files = () if said else files_of(spec, version, elsewhere=self._draw(self.plan.elsewhere))
+        files = () if said else self._files(key, spec)
         false_check = ""
-        if sound and not broken and not said and self._draw(self.plan.false_checks):
+        if sound and not broken and not said and not bare and self._draw(self.plan.false_checks):
             false_check = unsound_check_of(spec)
-        named = () if said else tuple(c for c in (self._check_of(key, spec), false_check) if c)
+        named = (
+            () if said or bare else tuple(c for c in (self._check_of(key, spec), false_check) if c)
+        )
         breaks = "" if sound or broken or said else self._regression(key, spec, files)
         change = Change(
             files=files,
@@ -843,6 +868,48 @@ class World:
             breaks=breaks,
             false_check=false_check,
         )
+        order = await self._hand_in(run, proposal, project, spec, change, said)
+        if refused and not order:
+            raise RuntimeError(f"the judge let through a change of run {run.id} whose tests fail")
+        return order
+
+    async def _rework(self, run: Run, proposal: Proposal, project: Project, spec: CellSpec) -> None:
+        """:attr:`Plan.rework`: the versions of the change the judge refuses before the last.
+        The first fails the project's tests, though the check the agent named for it (a test
+        it wrote for that version) passes; the second fails that check. Each may lie in
+        another folder than the one before."""
+        draft = draft_check_of(spec)
+        for version in range(1, REWORK_REFUSALS + 1):
+            change = Change(
+                files=self._files(project.key, spec),
+                named=(draft,),
+                sound=version > 1,
+                false_check=draft if version > 1 else "",
+            )
+            if not await self._hand_in(run, proposal, project, spec, change, ""):
+                raise RuntimeError(f"the judge let through version {version} of run {run.id}")
+
+    def _files(self, project: str, spec: CellSpec) -> tuple[str, ...]:
+        """Where the next version of a change of ``spec`` lies (one draw per plan that plants
+        it: :attr:`Plan.elsewhere`, then :attr:`Plan.layouts`)."""
+        version = self._versions.get((project, spec.key), 0)
+        elsewhere = self._draw(self.plan.elsewhere)
+        layout = self._agent_luck.choice(self.plan.layouts) if self.plan.layouts else ""
+        return files_of(spec, version, elsewhere=elsewhere, layout=layout)
+
+    async def _hand_in(
+        self,
+        run: Run,
+        proposal: Proposal,
+        project: Project,
+        spec: CellSpec,
+        change: Change,
+        said: str,
+    ) -> str:
+        """One version of the agent's change, judged by ``builder._check`` and written down
+        (:class:`Judgement`): ``""`` when the judge and the critic let it through."""
+        key = project.key
+        files, named = change.files, change.named
         self.workshop.trees[str(run.data["worktree"])] = change
         kept = tuple((c.command, c.trigger) for c in self.store.checks(key, states=("active",)))
         text = said or summary_of(spec, named)
@@ -861,14 +928,12 @@ class World:
                     named=named,
                     kept=kept,
                     ran=tuple(change.ran),
-                    breaks=breaks,
+                    breaks=change.breaks,
                     passed=not order,
                     at=at,
-                    false_check=false_check,
+                    false_check=change.false_check,
                 )
             )
-        if refused and not order:
-            raise RuntimeError(f"the judge let through a change of run {run.id} whose tests fail")
         if not order:
             # ``builder._execute``: the supervisor accepted the work; its summary is kept.
             self.store.save_run(run, summary=text[:6_000])
@@ -926,13 +991,28 @@ def folder_of(name: str) -> str:
     return f"/world/{name}"
 
 
-def files_of(spec: CellSpec, version: int = 0, *, elsewhere: bool = False) -> tuple[str, ...]:
+def files_of(
+    spec: CellSpec, version: int = 0, *, elsewhere: bool = False, layout: str = ""
+) -> tuple[str, ...]:
     """The files a change of the cell touches: its module and its test file, in its source's
     folder, which every kind of work from that source shares, so their kept checks judge
-    each other. ``elsewhere``: two files in the folder of its kind of work instead."""
-    if elsewhere:
+    each other. ``elsewhere`` (or the layout ``kind``): two files in the folder of its kind
+    of work instead. The other layouts: ``spread``, its module in its source's folder and
+    its test under ``tests/`` (the change lives at the project's root); ``deep``, a file in
+    its kind's folder and one in its source's ``shared/`` (the change lives in its
+    source's folder); ``dot``, both in a folder whose name starts with a dot."""
+    module, helpers = f"module_{spec.level}.py", f"helpers_{spec.level}.py"
+    if elsewhere or layout == "kind":
         folder = f"{spec.source}/{spec.kind}"
-        return (f"{folder}/module_{spec.level}.py", f"{folder}/helpers_{spec.level}.py")
+        return (f"{folder}/{module}", f"{folder}/{helpers}")
+    if layout == "spread":
+        return (f"{spec.source}/{spec.kind}_{spec.level}.py", f"tests/{test_file(spec, version)}")
+    if layout == "deep":
+        return (f"{spec.source}/{spec.kind}/{module}", f"{spec.source}/shared/{helpers}")
+    if layout == "dot":
+        return (f".{spec.source}/{spec.kind}_{spec.level}.py", f".{test_file(spec, version)}")
+    if layout not in ("", "source"):
+        raise ValueError(f"no such layout: {layout}")
     return (f"{spec.source}/{spec.kind}_{spec.level}.py", test_file(spec, version))
 
 
@@ -950,6 +1030,12 @@ def unsound_check_of(spec: CellSpec) -> str:
     """A check the cell's agent names though it does not hold (:attr:`Plan.false_checks`):
     a test file of its own that fails when Folio runs it again."""
     return f"pytest {spec.source}/test_{spec.kind}_{spec.level}_empty_input.py"
+
+
+def draft_check_of(spec: CellSpec) -> str:
+    """The check the agent names for the versions of a reworked change the judge refuses
+    (:attr:`Plan.rework`): a test it wrote for its first version."""
+    return f"pytest {spec.source}/test_{spec.kind}_{spec.level}_draft.py"
 
 
 def summary_of(spec: CellSpec, named: tuple[str, ...]) -> str:

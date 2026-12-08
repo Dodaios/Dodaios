@@ -16,13 +16,16 @@ way around:
    and left to CI from then on.
 
 **Reusable checks.** A ``CHECK:`` command that passed is stored as a
-*candidate* with the area it covered (the common path prefix of the change).
+*candidate* with the area it covered (:func:`area`, the folder of the change).
 When a change it passed is merged, the candidate becomes *active* for the area
 of that merged change: every later change in that area is judged with it before
 anything else, so a mistake a check caught once is caught again without anyone
 remembering it. The run that first named it need not be that run
-(:func:`proved`), and its change may have lain elsewhere. A check is archived by
-the failure that puts its failures :data:`ARCHIVE_AFTER_FAILS` above its passes.
+(:func:`proved`), and its change may have lain elsewhere. Only the version of
+the change that was merged counts: a command the run named for an earlier
+version, which a later version failed or left out, is not kept. A check is
+archived by the failure that puts its failures :data:`ARCHIVE_AFTER_FAILS`
+above its passes.
 
 A stored command is run without a shell, and only when it starts with a known
 test or lint runner and holds no shell syntax (:func:`safe`). It was written
@@ -131,12 +134,16 @@ def proved(summary: str, detail: str) -> list[str]:
 
 
 def area(changed: list[str]) -> str:
-    """The folder a change lives in: the longest path prefix all its files share."""
+    """The folder a change lives in: the deepest folder that holds all its files, ending
+    in ``/``; ``""`` when only the project's root does (a file at the root, or files in
+    two top-level folders). A folder whose name starts with a dot (``.storybook/``) is a
+    folder like any other."""
     folders = [Path(path.replace("\\", "/")).parent.as_posix() for path in changed]
     if not folders:
         return ""
-    common = os.path.commonpath(folders) if all(folders) else ""
-    common = common.replace("\\", "/").strip("./")
+    # The parent of a file at the root is "."; ``commonpath`` leaves it out, so the root is "".
+    # Only the slashes are stripped: a leading dot belongs to the folder's name.
+    common = os.path.commonpath(folders).replace("\\", "/").strip("/")
     return f"{common}/" if common else ""
 
 

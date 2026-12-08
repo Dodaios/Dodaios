@@ -189,6 +189,32 @@ def test_a_check_applies_to_its_area() -> None:
     assert not checks.applies(check, ["docs/x.md"])
 
 
+@pytest.mark.parametrize(
+    ("changed", "folder"),
+    [
+        (["src/api/a.ts", "tests/api/test_a.ts"], ""),
+        (["src/api/a.ts", "src/web/b.ts"], "src/"),
+        (["src/api/a.ts"], "src/api/"),
+        (["a.py"], ""),
+        ([], ""),
+        ([".storybook/main.ts", ".storybook/preview.ts"], ".storybook/"),
+        ([".github/x/a.yml", ".github/y/b.yml"], ".github/"),
+        (["pkg./x.py"], "pkg./"),
+        (["src\\api\\a.ts", "src\\api\\b.ts"], "src/api/"),
+    ],
+)
+def test_the_area_of_a_change_is_the_deepest_folder_that_holds_all_its_files(
+    changed: list[str], folder: str
+) -> None:
+    """Two top-level folders: the root. A folder whose name starts or ends with a dot is a
+    folder like any other, and a check kept for it judges the changes in it."""
+    assert checks.area(changed) == folder
+    if folder:
+        check = Check(id="1", project="k", command="pytest", trigger=folder)
+        assert checks.applies(check, [changed[-1].replace("\\", "/")])
+        assert not checks.applies(check, ["elsewhere/x.py"])
+
+
 def test_a_failing_stored_check_stops_the_change(tmp_path: Path) -> None:
     work = sandbox(tmp_path)
     store = FolioStore(tmp_path / "f.db")
@@ -252,6 +278,39 @@ def test_a_check_kept_by_a_later_merge_guards_the_folder_of_that_merge(tmp_path:
 
     store.promote_checks("r_later", project="k", commands=["npm test"], trigger="docs/")
     assert store.checks("k")[0].trigger == "src/api/"
+
+
+def test_a_merge_keeps_only_what_passed_on_the_merged_change(tmp_path: Path) -> None:
+    """The run named a check first for an earlier version of its change; the version that
+    was merged passed nothing (or another check). Only what it passed is kept. A run judged
+    before Folio wrote down what passed (``commands=None``) keeps what it named first."""
+    store = FolioStore(tmp_path / "f.db")
+    store.note_check("k", "pytest tests/draft.py", trigger="src/", origin="r1")
+    store.note_check("k", "pytest tests/final.py", trigger="src/", origin="r0")
+    store.promote_checks("r1", project="k", commands=[], trigger="")
+    assert {c.command: c.state for c in store.checks("k")} == {
+        "pytest tests/draft.py": "candidate",
+        "pytest tests/final.py": "candidate",
+    }
+    store.promote_checks("r1", project="k", commands=["pytest tests/final.py"], trigger="")
+    assert {c.command: (c.state, c.trigger) for c in store.checks("k")} == {
+        "pytest tests/draft.py": ("candidate", "src/"),
+        "pytest tests/final.py": ("active", ""),
+    }
+    store.promote_checks("r1")
+    assert {c.command: c.state for c in store.checks("k")} == {
+        "pytest tests/draft.py": "active",
+        "pytest tests/final.py": "active",
+    }
+
+
+def test_a_merge_at_the_root_hands_the_root_to_the_checks_it_keeps(tmp_path: Path) -> None:
+    """``""`` is the project's root, a folder like any other; only ``None`` (not written
+    down) leaves the noted folder."""
+    store = FolioStore(tmp_path / "f.db")
+    store.note_check("k", "pytest tests/a.py", trigger="src/api/", origin="r0")
+    store.promote_checks("r1", project="k", commands=["pytest tests/a.py"], trigger="")
+    assert (store.checks("k")[0].state, store.checks("k")[0].trigger) == ("active", "")
 
 
 def test_a_run_judged_before_folders_were_written_down_keeps_the_noted_folder(
