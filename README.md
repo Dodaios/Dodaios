@@ -53,10 +53,10 @@
 
 ---
 
-https://github.com/user-attachments/assets/846e353a-558f-47a7-ba00-4f635d78a099
+https://github.com/user-attachments/assets/b4dea2b4-6f60-4f73-ac46-f5e8ac0b3beb
 
 <p align="center">
-  <sub>One spoken request, zero tab-switching: the assistant writes a codebase-grounded coding brief, launches a coding agent in an isolated Git worktree, queues a two-slide release note for when the change lands, and reports back when it is done.</sub>
+  <sub>Three coding threads, started by hand, run side by side, each in its own Git worktree. Open an edited file and read the diff; later, the assistant connects two threads: one documented what the other changed.</sub>
 </p>
 
 ## The problem
