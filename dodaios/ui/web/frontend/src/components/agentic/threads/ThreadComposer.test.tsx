@@ -5,6 +5,7 @@ import { createAgentChatStore } from "@/store/agentChat";
 import { ThreadComposer } from "./ThreadComposer";
 import { useRecalledMessages } from "./recalledMessages";
 import { ThreadChatContext } from "./threadModel";
+import { useComposerQuotesStore } from "./threadQuotes";
 
 const provider: AgentChatProvider = {
   id: "coding-seat", label: "Coding seat", family: "anthropic", agent: "claude", runner: "claude-cli",
@@ -64,6 +65,7 @@ function deferred<T>() {
 afterEach(() => {
   cleanup();
   useRecalledMessages.setState(useRecalledMessages.getInitialState());
+  useComposerQuotesStore.setState({ byTarget: {}, focusNonce: {} });
 });
 
 describe("ThreadComposer", () => {
@@ -215,5 +217,26 @@ describe("ThreadComposer", () => {
     expect(useRecalledMessages.getState().bySession[threadKey]).toEqual(["u-1"]);
     expect(box.value).toBe("Take this back");
     expect(document.activeElement).toBe(box);
+  });
+
+  it("sends staged quotes as blockquotes and restores them on Escape recall", () => {
+    const { store, threadKey, box, send, write, clickSend } = mount();
+    act(() => {
+      useComposerQuotesStore.getState().addQuote(threadKey, "hook blocked turn");
+    });
+    expect(screen.getByTestId("composer-quote").textContent).toContain("hook blocked turn");
+    write("Why?");
+    clickSend();
+
+    expect(send).toHaveBeenCalledExactlyOnceWith("> hook blocked turn\n\nWhy?", [], [], expect.any(Function), undefined);
+    expect(screen.queryByTestId("composer-quotes")).toBeNull();
+
+    act(() => store.getState().ingest({
+      seq: 1, ts_ms: 1, kind: "user_message", payload: { text: "> hook blocked turn\n\nWhy?" },
+    } as AgentChatEvent));
+
+    expect(fireEvent.keyDown(window, { key: "Escape" })).toBe(false);
+    expect(box.value).toBe("Why?");
+    expect(screen.getByTestId("composer-quote").textContent).toContain("hook blocked turn");
   });
 });

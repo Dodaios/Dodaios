@@ -53,10 +53,10 @@
 
 ---
 
-https://github.com/user-attachments/assets/846e353a-558f-47a7-ba00-4f635d78a099
+https://github.com/user-attachments/assets/519f6172-fbfc-4d95-b128-40fad95adbbf
 
 <p align="center">
-  <sub>One spoken request, zero tab-switching: the assistant writes a codebase-grounded coding brief, launches a coding agent in an isolated Git worktree, queues a two-slide release note for when the change lands, and reports back when it is done.</sub>
+  <sub>The 3-minute explainer: the copy-paste problem, three coding threads side by side in their own Git worktrees, a changelog written as a document, voice, permissions, local files and keys, and how to install.</sub>
 </p>
 
 ## The problem

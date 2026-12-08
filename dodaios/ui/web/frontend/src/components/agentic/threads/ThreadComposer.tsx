@@ -32,6 +32,8 @@ import {
   caretRectInMirror, insertMention, linksToMentions, mentionLabel, mentionSpans, mentionsToLinks, offsetInMirror, outsideMentions,
   type ThreadMention,
 } from "./threadMentions";
+import { ComposerQuoteStrip } from "./ComposerQuoteStrip";
+import { formatQuotedMessage, NO_QUOTES, useComposerQuotesStore, type ComposerQuote } from "./threadQuotes";
 
 /**
  * Runners that take a message while their turn is open, at work or waiting
@@ -52,12 +54,13 @@ function providerOfThread(sessionId: string): string {
 }
 
 /**
- * The message sent last, with its files, when it went and where the thread
- * stood then, so Escape can take it back. Module-level: a thread's first
- * message swaps the empty-thread composer for the timeline one.
+ * The message sent last, with its files and quotes, when it went and where the
+ * thread stood then, so Escape can take it back. Module-level: a thread's
+ * first message swaps the empty-thread composer for the timeline one.
  */
 interface SentMessage {
   text: string;
+  quotes: ComposerQuote[];
   files: HeldFiles;
   sentMs: number;
   /** The thread it went to; null when the send creates the thread. */
@@ -433,6 +436,9 @@ export function ThreadComposer({
   const [problem, setProblem] = useState("");
   const [starting, setStarting] = useState(false);
   const [mentions, setMentionsState] = useState<ThreadMention[]>(() => draftMentions.get(threadKey) ?? []);
+  const quotes = useComposerQuotesStore((state) => state.byTarget[threadKey] ?? NO_QUOTES);
+  const quoteFocusNonce = useComposerQuotesStore((state) => state.focusNonce[threadKey] ?? 0);
+  const lastQuoteFocus = useRef(quoteFocusNonce);
   // Where a thread dragged over the box would land, drawn as a caret in the text.
   const [dropCaret, setDropCaret] = useState<{ offset: number; left: number; top: number; height: number } | null>(null);
   const [mentionDrag, setMentionDrag] = useState(false);
@@ -533,6 +539,17 @@ export function ThreadComposer({
     if (autoFocusNonce > 0) textareaRef.current?.focus();
   }, [autoFocusNonce]);
 
+  useEffect(() => {
+    lastQuoteFocus.current = useComposerQuotesStore.getState().focusNonce[threadKey] ?? 0;
+  }, [threadKey]);
+
+  useEffect(() => {
+    if (quoteFocusNonce === lastQuoteFocus.current) return;
+    lastQuoteFocus.current = quoteFocusNonce;
+    dictationOwner = threadKey;
+    textareaRef.current?.focus();
+  }, [quoteFocusNonce, threadKey]);
+
   // Grow with the text, up to a third of the window.
   useEffect(() => {
     const box = textareaRef.current;
@@ -603,7 +620,9 @@ export function ThreadComposer({
   }, [chat, prepareDraft, onSessionCreated]);
 
   /** A message that did not go comes back into its thread's box, ahead of anything typed since. */
-  const giveBack = useCallback((key: string, sentText: string) => {
+  const giveBack = useCallback((key: string, sentText: string, sentQuotes: readonly ComposerQuote[] = []) => {
+    if (sentQuotes.length > 0) useComposerQuotesStore.getState().restoreQuotes(key, sentQuotes);
+    if (!sentText) return;
     // The thread links it was sent with stand as named threads again.
     const back = linksToMentions(sentText, providerOfThread);
     const current = drafts.get(key) ?? "";
@@ -632,12 +651,13 @@ export function ThreadComposer({
     // not go out without them.
     // Every thread named in it goes as a thread link: the bubble shows it as
     // that thread's link, and the agent is told which thread it is.
-    const text = mentionsToLinks((drafts.get(threadKey) ?? value).trim(), draftMentions.get(threadKey) ?? []);
-    if (!text && files.attachments.length === 0) return;
+    const typedText = mentionsToLinks((drafts.get(threadKey) ?? value).trim(), draftMentions.get(threadKey) ?? []);
+    const pendingQuotes = useComposerQuotesStore.getState().byTarget[threadKey] ?? NO_QUOTES;
+    if (!typedText && pendingQuotes.length === 0 && files.attachments.length === 0) return;
     if (files.analyzing > 0 || starting) return;
     // "/clear" starts the thread's conversation over (the store and the
     // backend do it); a thread that does not exist yet has nothing to clear.
-    const clears = files.attachments.length === 0 && isClearCommand(text);
+    const clears = files.attachments.length === 0 && pendingQuotes.length === 0 && isClearCommand(typedText);
     if (clears && !activeSessionId && !busy) {
       setValue("");
       setProblem("");
@@ -687,6 +707,8 @@ export function ThreadComposer({
     }
     const key = threadKey;
     const held = files.take();
+    const takenQuotes = useComposerQuotesStore.getState().takeQuotes(key);
+    const text = formatQuotedMessage(takenQuotes, typedText);
     const attachments = held.attachments;
     setValue("");
     setMentions([]);
@@ -697,42 +719,42 @@ export function ThreadComposer({
       // While it only waits on background tasks, the message reaches it now.
       releaseHeldFiles(held);
       const sent = await dispatch(text, attachments, undefined, free ? undefined : steers ? "after" : undefined);
-      if (!sent) giveBack(key, text);
+      if (!sent) giveBack(key, typedText, takenQuotes);
       return;
     }
     if (clears) {
       // No message is written for it, so there is none to take back with Escape.
-      if (!(await dispatch(text, attachments))) giveBack(key, text);
+      if (!(await dispatch(text, attachments))) giveBack(key, typedText, takenQuotes);
       return;
     }
     const before = chat.getState();
-    const message: SentMessage = { text, files: held, sentMs: Date.now(), sessionId: before.activeSessionId, afterSeq: before.timeline.lastSeq };
+    const message: SentMessage = { text: typedText, quotes: takenQuotes, files: held, sentMs: Date.now(), sessionId: before.activeSessionId, afterSeq: before.timeline.lastSeq };
     keepSent(message);
     const sent = await dispatch(text, attachments, message);
     if (!sent) {
-      // It never reached the agent: the words and files come back, in a new
-      // thread's draft and in an open thread alike.
+      // It never reached the agent: the words, quotes, and files come back, in
+      // a new thread's draft and in an open thread alike.
       if (lastSent === message) lastSent = null;
-      giveBack(key, text);
+      giveBack(key, typedText, takenQuotes);
       if (key === keyRef.current) files.restore(held);
       else releaseHeldFiles(held);
     }
   };
 
   // Escape soon after sending stops the turn, takes the message out of the
-  // thread and puts it, files included, back into the box to edit and send again.
+  // thread and puts it, quotes and files included, back into the box to edit and send again.
   const recall = useRef<() => boolean>(() => false);
   const typeaheadOpen = useRef(false);
   typeaheadOpen.current = typeahead.open;
   recall.current = () => {
     const asked = lastSent && recallableItem(timeline, lastSent, activeSessionId, Date.now());
     if (!lastSent || !asked) return false;
-    const { text, files: held } = lastSent;
+    const { text, quotes: recalledQuotes, files: held } = lastSent;
     lastSent = null;
     setPaused(true);
     if (activeSessionId) useRecalledMessages.getState().hide(activeSessionId, asked.id);
     void chat.getState().cancel("thread-recall");
-    giveBack(threadKey, text);
+    giveBack(threadKey, text, recalledQuotes);
     files.restore(held);
     textareaRef.current?.focus();
     return true;
@@ -857,7 +879,7 @@ export function ThreadComposer({
     },
   };
 
-  const canSend = (value.trim().length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
+  const canSend = (value.trim().length > 0 || quotes.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
   const error = problem || lastError || "";
 
   return <div className="selection-text-only mx-auto w-full max-w-3xl">
@@ -883,6 +905,7 @@ export function ThreadComposer({
       {/* Keyed by thread: a half-typed answer or an old error never carries over to another thread's card. */}
       <QuestionPanel key={`q:${threadKey}`} timeline={timeline} />
       {!running && <PlanPanel key={`p:${threadKey}`} timeline={timeline} provider={provider} draft={draft} />}
+      {quotes.length > 0 && <ComposerQuoteStrip quotes={quotes} onRemove={(id) => useComposerQuotesStore.getState().removeQuote(threadKey, id)} className="px-3 pt-3 sm:px-4" />}
       {(files.attachments.length > 0 || files.analyzing > 0) && <div className="px-3 pt-3 sm:px-4">
         <ChatAttachmentStrip attachments={files.attachments} analyzing={files.analyzing}
           onRemove={files.remove} previews={files.previews} look="thumbnail" />

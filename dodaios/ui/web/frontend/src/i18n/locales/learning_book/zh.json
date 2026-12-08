@@ -91,6 +91,10 @@
       "archived": "已归档",
       "locked": "已锁定"
     },
+    "ended": {
+      "assistant": "由助手自己",
+      "person": "由你"
+    },
     "what": {
       "coding_policy": "一条关于如何引导编码代理的规则"
     },
