@@ -35,7 +35,7 @@ export type NoticeAsk =
 
 /** Whose notice it is; the tile draws this subject's logo or face. */
 export type NoticeMark =
-  | { type: "plugin"; id: string }
+  | { type: "plugin"; id: string; artwork?: PluginAttentionItem["artwork"] }
   /** A command-line tool the assistant can use (GitHub's `gh`), not a coding agent. */
   | { type: "tool"; id: string }
   | { type: "provider"; id: string }
@@ -242,17 +242,17 @@ function needsNotices(rows: StatusRow[], t: Translate): RailNotice[] {
 function pluginNotices(items: PluginAttentionItem[], t: Translate): RailNotice[] {
   const ended = (item: PluginAttentionItem) => (item.status === "needs_reauth" ? 0 : 1);
   return items.filter((item) => item.id).sort((a, b) => ended(a) - ended(b)).map((item): RailNotice => {
-    const name = item.name || item.id;
+    const name = item.name.trim() || item.id;
     const reconnect = item.status === "needs_reauth";
     return {
       key: `plugin:${item.id}`,
       ask: reconnect ? "reconnect" : "trouble",
       tone: "trouble",
-      mark: { type: "plugin", id: item.id },
+      mark: { type: "plugin", id: item.id, artwork: item.artwork },
       subject: name,
       title: fill(t(reconnect ? "rail_notice.reconnect_title" : "rail_notice.plugin_error_title"), { who: name }),
       detail: fill(t(reconnect ? "rail_notice.reconnect_detail" : "rail_notice.plugin_error_detail"), { who: name }),
-      action: t(reconnect ? "rail_notice.reconnect_action" : "rail_notice.plugin_error_action"),
+      action: reconnect ? fill(t("plugins_view.reconnect_named"), { plugin: name }) : t("rail_notice.plugin_error_action"),
       count: 1,
       target: reconnect ? { type: "reconnect", pluginId: item.id } : { type: "plugin", pluginId: item.id },
       stamp: item.reauthAt ? `${item.status}:${item.reauthAt}` : undefined,

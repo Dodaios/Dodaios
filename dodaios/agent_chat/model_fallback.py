@@ -45,7 +45,7 @@ EXHAUSTED_KIND: Final[str] = "model_fallback_exhausted"
 #: ``[agentic_ide] model_fallback_chains`` names one.
 DEFAULT_CHAINS: Final[dict[str, tuple[str, ...]]] = {
     "claude-cli": ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"),
-    "codex-cli": ("gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"),
+    "codex-cli": ("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"),
 }
 
 #: What a resumed thread is told after the switch. The CLI has the whole

@@ -525,8 +525,8 @@ def test_a_frozen_build_starts_the_turn_host_from_its_own_executable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from dodaios.core import frozen
+    from dodaios.desktop_shell import relauncher
     from dodaios.terminal import pty_host_client
-    from dodaios.ui import relauncher
 
     started: list[list[str]] = []
     monkeypatch.setattr(frozen, "is_frozen", lambda: True)

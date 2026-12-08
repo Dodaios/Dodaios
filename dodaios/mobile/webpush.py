@@ -197,10 +197,16 @@ class WebPushSender:
 
     def _client(self) -> Any:
         if self._pool is None:
+            from dodaios.core.http_guard import public_only_async
             from dodaios.core.http_pool import HttpClientPool
 
             self._pool = HttpClientPool(
-                timeout_s=15, client_kwargs={"follow_redirects": False, "trust_env": False}
+                timeout_s=15,
+                client_kwargs={
+                    "follow_redirects": False,
+                    "trust_env": False,
+                    **public_only_async(schemes=("https",)),
+                },
             )
         return self._pool.client()
 

@@ -227,4 +227,47 @@ describe("WakeWordPanel (via SettingsView)", () => {
       ).toBe(true);
     });
   });
+
+  it("omits the wake-word engine picker and saves with engine 'auto'", async () => {
+    const putBodies: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url === "/api/settings/wake-word" && (init?.method ?? "GET") === "GET") {
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve(makeWakeWordGET("Nova")),
+          });
+        }
+        if (url === "/api/settings/wake-word" && init?.method === "PUT") {
+          putBodies.push(JSON.parse(String(init.body)));
+          return Promise.resolve({
+            ok: true,
+            json: () =>
+              Promise.resolve({
+                ok: true,
+                phrase: "Nova",
+                engine: "auto",
+                resolved_engine: "vosk_kws",
+                degraded: false,
+                wake_available: true,
+                message: "Saved.",
+                persisted: true,
+                restart_required: false,
+              }),
+          });
+        }
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+      }),
+    );
+
+    render(<SettingsView />);
+
+    await waitFor(() => screen.getByText("Wake Word"));
+    expect(screen.queryByRole("combobox", { name: "Engine" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save wake word" }));
+    await waitFor(() => expect(putBodies.length).toBeGreaterThan(0));
+    expect(putBodies[0]).toMatchObject({ phrase: "Nova", engine: "auto", persist: true });
+  });
 });

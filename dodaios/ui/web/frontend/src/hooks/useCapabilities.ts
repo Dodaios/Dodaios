@@ -25,7 +25,11 @@ export interface Capabilities {
 let _cache: Capabilities | null = null;
 let _inflight: Promise<Capabilities> | null = null;
 
-function loadCapabilities(): Promise<Capabilities> {
+/**
+ * The capabilities for a caller outside React (an action that runs on a
+ * click): the same cached, shared request the hook reads.
+ */
+export function loadCapabilities(): Promise<Capabilities> {
   if (_cache) return Promise.resolve(_cache);
   if (_inflight) return _inflight;
   // Promise.resolve().then(...) so a missing/relative-URL fetch (e.g. in a unit

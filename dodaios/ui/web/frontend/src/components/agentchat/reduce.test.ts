@@ -645,6 +645,46 @@ describe("work handed to a coding thread", () => {
   });
 });
 
+describe("memories used", () => {
+  it("keeps the lines that were sent on the message, including none, and survives a replay", () => {
+    const events = [
+      ev("user_message", { text: "When is Lea's birthday?" }),
+      ev("turn_started", { turn_id: "t1" }),
+      ev("memories_used", { turn_id: "t1", lines: ["- Lea's birthday is on 14 March."] }),
+      ev("user_message", { text: "And the hike?" }),
+      ev("turn_started", { turn_id: "t2" }),
+      ev("memories_used", { turn_id: "t2", lines: [] }),
+    ];
+    const live = events.reduce(reduceEvent, EMPTY_TIMELINE);
+    const replay = reduceEvents(EMPTY_TIMELINE, events);
+    expect(live).toEqual(replay);
+    expect(live.items.filter((item) => item.type === "user")).toMatchObject([
+      { text: "When is Lea's birthday?", memories: ["- Lea's birthday is on 14 March."] },
+      { text: "And the hike?", memories: [] },
+    ]);
+  });
+
+  it("leaves a message with no record untouched", () => {
+    const timeline = reduceEvents(EMPTY_TIMELINE, [ev("user_message", { text: "hello" })]);
+    expect(timeline.items[0]).not.toHaveProperty("memories");
+  });
+
+  it("does not attach a turn's lines to an earlier message", () => {
+    const timeline = reduceEvents(EMPTY_TIMELINE, [
+      ev("user_message", { text: "first" }),
+      ev("turn_started", { turn_id: "t1" }),
+      ev("memories_used", { turn_id: "t1", lines: ["- first fact"] }),
+      ev("user_message", { text: "second" }),
+      ev("turn_started", { turn_id: "t2" }),
+      ev("memories_used", { turn_id: "t2", lines: ["- second fact"] }),
+    ]);
+    expect(timeline.items.filter((item) => item.type === "user")).toMatchObject([
+      { text: "first", memories: ["- first fact"] },
+      { text: "second", memories: ["- second fact"] },
+    ]);
+  });
+});
+
 describe("context window", () => {
   it("keeps the newest reading of the main agent, live and stored", () => {
     const tl = reduceEvents(EMPTY_TIMELINE, [

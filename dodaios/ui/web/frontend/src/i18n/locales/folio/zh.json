@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Folio",
+    "title": "创意与实现",
     "subtitle": "{name} 在你的代码项目里提议和构建的工作。什么可以运行、什么可以合并，由你在这里决定。",
-    "loading": "正在加载 Folio",
+    "loading": "正在加载 创意与实现",
     "error": {
-      "unavailable": "Folio 还没有在这个应用里运行。请重启应用。如果这条消息仍然出现，应用日志里写着原因。",
-      "load": "无法加载 Folio（{detail}）。请确认应用正在运行，然后重试。",
+      "unavailable": "创意与实现 还没有在这个应用里运行。请重启应用。如果这条消息仍然出现，应用日志里写着原因。",
+      "load": "无法加载 创意与实现（{detail}）。请确认应用正在运行，然后重试。",
       "retry": "重试"
     },
     "status": {
@@ -116,7 +116,7 @@
     "pr": {
       "link": "拉取请求 #{number}",
       "draft": "草稿",
-      "ready": "可以合并",
+      "ready": "已开放待审查",
       "checks": "检查：{checks}",
       "check": {
         "success": "已通过",
@@ -256,6 +256,87 @@
         "review": "审阅"
       }
     },
+    "charter": {
+      "open": "章程",
+      "title": "项目章程",
+      "back": "返回工作",
+      "loading": "正在读取章程",
+      "working": "正在处理",
+      "state": {
+        "none": "还没有章程",
+        "draft": "有一份草稿等你确认",
+        "confirmed": "已生效",
+        "amendment": "有修改等你确认"
+      },
+      "lead": {
+        "none": "这个项目还没有章程。{name} 可以根据项目自己的文件起草一份，你也可以自己写。章程说明项目为谁而做、坚持什么，以及任何提议都不能越过的界限。",
+        "draft": "这是一份草稿。在你确认之前，其中任何内容都不生效。你可以改写每一行、删除某一行，也可以添加自己的内容。",
+        "confirmed": "你在{when}确认了这份章程。在你确认修改之前，它保持不变。",
+        "amendment": "这些修改在等你确认。在你确认之前，你已确认的章程继续有效。"
+      },
+      "draft": "根据项目文件起草",
+      "redraft": "重新读取文件",
+      "confirm": "确认章程",
+      "confirm_changes": "确认修改",
+      "discard": "丢弃草稿",
+      "discard_changes": "丢弃修改",
+      "kept": "起草的 {total} 行中保留了 {n} 行。如果一行引用的段落不在它所指的文件里，这一行就会被去掉。",
+      "missing": "这个项目里没有找到：{what}。",
+      "missing_kind": {
+        "readme": "README 文件",
+        "docs_index": "文档索引",
+        "decisions": "决策记录",
+        "instructions": "给编码代理的说明文件"
+      },
+      "section": {
+        "audience": {
+          "title": "为谁而做",
+          "hint": "这个项目服务的人。"
+        },
+        "jobs": {
+          "title": "替人完成的事",
+          "hint": "人们用它做成什么，用他们自己的话说。"
+        },
+        "principles": {
+          "title": "坚持什么",
+          "hint": "难以抉择时，项目遵循的原则。"
+        },
+        "limits": {
+          "title": "硬性界限",
+          "hint": "每条一句话，可以用来检验一项提议。任何提议都不能越过。"
+        },
+        "not": {
+          "title": "有意不做什么",
+          "hint": "项目特意不包含的内容。"
+        }
+      },
+      "empty": "还没有内容。",
+      "yours": "你写的",
+      "change": {
+        "new": "新增",
+        "changed": "已改"
+      },
+      "removed": "将被删除",
+      "edit": "改写",
+      "edit_label": "改写这一部分的一行：{what}",
+      "remove": "删除",
+      "save": "保存",
+      "cancel": "取消",
+      "add": "添加这一行",
+      "add_label": "为这一部分添加你自己的一行：{what}",
+      "add_placeholder": "你自己的一行",
+      "error": {
+        "load": "无法读取章程。{detail}",
+        "charter_changed": "在你阅读之后章程有了变化。请再看一遍，然后再决定。",
+        "charter_no_model": "目前没有空闲的订阅或本地模型可以做这件事。没有产生任何费用。请稍后再试，或者自己写。",
+        "charter_no_answer": "模型没有给出可用的回答。请再试一次，或者自己写。",
+        "charter_empty": "章程至少需要一行内容。",
+        "charter_nothing_waits": "没有等待你确认的内容。",
+        "charter_first_visit": "请先确认 {name} 照看哪些项目。",
+        "charter_no_revision": "这个项目没有可以读取的提交。",
+        "charter_no_project": "这个项目已不在项目库中。"
+      }
+    },
     "chronicle": {
       "title": "历史记录",
       "empty": "已完成和已放弃的工作记录在这里，最新的在前。",
@@ -289,7 +370,7 @@
       "watching": "正在关注你的项目",
       "paused": "已暂停",
       "open_pr": "在 GitHub 上打开",
-      "status_title": "Folio 最近做了什么",
+      "status_title": "创意与实现 最近做了什么",
       "pr": {
         "draft": "草稿",
         "open": "打开",
@@ -345,7 +426,10 @@
       "state": {
         "open": "进行中",
         "met": "已达成",
-        "missed": "未达成"
+        "missed": "未达成",
+        "met_at_a_cost": "已达成，但有代价",
+        "given_up": "已放弃",
+        "superseded": "已被取代"
       },
       "level": {
         "name": "达到第 {next} 级",
@@ -401,6 +485,23 @@
         "merged": "已合并：{n}"
       },
       "rest": "自 {since} 起休整：它最近的 {n} 项提议都被谢绝或丢弃（谢绝：{declined}，丢弃：{discarded}）。在 {until} 之前，{name} 不会自行开始它的任何提议。你仍然可以批准它们。"
+    },
+    "research": {
+      "scope": "确定研究问题",
+      "title": "研究",
+      "inspect": "检查项目现状",
+      "sources": "阅读来源",
+      "compare": "比较方案",
+      "verify": "核验证据",
+      "ready": "等待开发空位",
+      "building": "跟进开发",
+      "closed": "研究已结束",
+      "measured": "已衡量效果",
+      "unknown": "证据尚不充分",
+      "references": "证据",
+      "unread": "未能读取的来源",
+      "capacity": "研究正在等待空闲资源。",
+      "retry": "研究稍后将重试。"
     }
   }
 }

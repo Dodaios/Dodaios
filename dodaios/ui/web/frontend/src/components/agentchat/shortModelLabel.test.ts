@@ -13,5 +13,6 @@ describe("shortModelLabel", () => {
     expect(shortModelLabel("Claude", "Claude")).toBe("Claude");
     expect(shortModelLabel("Claudette 2", "Claude")).toBe("Claudette 2");
     expect(shortModelLabel("Opus 5.5", "")).toBe("Opus 5.5");
+    expect(shortModelLabel("Gemini 3.1 Pro", "Gemini CLI")).toBe("Gemini 3.1 Pro");
   });
 });

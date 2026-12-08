@@ -104,18 +104,40 @@ export function isLocalBrowserAddress(url: string): boolean {
 
 const FRAME_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals allow-downloads";
 
+function isLoopbackHost(host: string): boolean {
+  return /^(localhost|127(?:\.\d{1,3}){3}|\[::1\]|::1|0\.0\.0\.0)$/.test(host.toLowerCase());
+}
+
+function defaultPort(protocol: string): string {
+  return protocol === "https:" ? "443" : protocol === "http:" ? "80" : "";
+}
+
 /**
  * The `sandbox` of the frame that shows `url`.
  *
  * A dev server needs its own origin (storage, its API), so a framed page
- * keeps it. The one exception is an address of the app itself: a frame with
- * both scripts and its origin is no sandbox at all there, and whatever the
- * app's address serves would run with the app's own rights.
+ * keeps it. The one exception is an address of the app itself (including
+ * loopback aliases such as `localhost` vs `127.0.0.1` on the same port):
+ * a frame with both scripts and its origin is no sandbox at all there, and
+ * whatever the app's address serves would run with the app's own rights.
  */
 export function browserFrameSandbox(url: string, appOrigin: string = window.location.origin): string {
   let own = true;
   try {
-    own = new URL(url).origin === appOrigin;
+    const target = new URL(url);
+    const app = new URL(appOrigin);
+    if (target.origin === app.origin) {
+      own = true;
+    } else if (
+      target.protocol === app.protocol &&
+      (target.port || defaultPort(target.protocol)) === (app.port || defaultPort(app.protocol)) &&
+      isLoopbackHost(target.hostname) &&
+      isLoopbackHost(app.hostname)
+    ) {
+      own = true;
+    } else {
+      own = false;
+    }
   } catch {
     // An address that does not parse gets the tighter sandbox.
   }

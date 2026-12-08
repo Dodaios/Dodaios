@@ -104,7 +104,7 @@ def _probe(mode: str) -> dict[str, Any]:
 
 def _finalize(root: str) -> int:
     """Run inside the detached child: apply the staged update, or roll back."""
-    from dodaios.ui.relauncher import finalize_pending_update
+    from dodaios.desktop_shell.relauncher import finalize_pending_update
 
     return 0 if finalize_pending_update(root) else 1
 
@@ -237,7 +237,7 @@ def _running_app_pid() -> int | None:
 def _stop_background_service(pid: int, *, wait: Callable[..., bool] | None = None) -> bool:
     """Ask the windowless background service to hand back and wait for it."""
     from dodaios.core.background_service import clear_handover_request, request_handover
-    from dodaios.ui.relauncher import wait_for_pid_exit
+    from dodaios.desktop_shell.relauncher import wait_for_pid_exit
 
     wait = wait or wait_for_pid_exit
     request_handover()
@@ -248,7 +248,7 @@ def _stop_background_service(pid: int, *, wait: Callable[..., bool] | None = Non
 
 
 def _result_file_name() -> str:
-    from dodaios.ui.relauncher import UPDATE_RESULT_FILENAME
+    from dodaios.desktop_shell.relauncher import UPDATE_RESULT_FILENAME
 
     return UPDATE_RESULT_FILENAME
 

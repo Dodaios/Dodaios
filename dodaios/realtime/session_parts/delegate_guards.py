@@ -495,6 +495,21 @@ class _DelegateGuardsMixin(_HostBase):
         self._delegate_delivery_status[delivery_id] = "detached_pending"
         self._delegate_delivery_claims += 1
         self._delegate_delivery_recoveries += 1
+        from dodaios.core.voice_handoff import InflightVoiceWork, record_post_hangup_result
+
+        record_post_hangup_result(
+            self.session_id,
+            InflightVoiceWork(
+                work_id=f"rt:{delivery_id}",
+                tool="realtime_delegate",
+                request_text=str(getattr(turn_state, "user_text", "") or ""),
+                language=language,
+                settled=True,
+                status="done" if turn_state.result_success else "failed",
+                reply_text=text,
+                requires_followup=False,
+            ),
+        )
         try:
             from dodaios.core.events import AnnouncementRequested
 

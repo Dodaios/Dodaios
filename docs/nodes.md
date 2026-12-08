@@ -790,6 +790,45 @@ The assistant works on nodes through one tool
 
 A node is named by its id or by its exact title.
 
+### Unfinished nodes
+
+An agent builds a node in steps: a skeleton first, then its content
+(`docs/node-live-build.md`). A skeleton that is never filled is not a finished
+node. `dodaios/nodes/gaps.py` reads a spec and names the places that hold
+nothing yet:
+
+| Type | An empty place |
+|------|----------------|
+| docs | No text at all, or a heading with nothing under it and no filled part below it. |
+| slides | A slide that holds nothing of its layout: a blank slide, or a content layout with a title only. The opening, a divider and the closing slide are complete with their title. |
+| sheets | A sheet with no row that holds a value. |
+| data | No section, or a section without text, metric, chart or table. |
+
+The check judges emptiness only, never quality. Each type's reader is the
+`gaps` function of its `NodeKind`. A whiteboard and a clip are built with
+their own tools and are not read.
+
+The `node` tool uses it on every write:
+
+* `create` and `update` name what is still empty and tell the agent to fill
+  it. Only a write that leaves nothing empty asks for the `look`.
+* The node's job in the ledger (`dodaios/orchestrator/jobs.py`) is `blocked`
+  with the list of empty places while there are any. The write that fills the
+  last one ends it as `done`.
+* `look`, `get` and `list` name the empty places too (`still_empty`).
+
+The store records whose write a node's content is (`built_by` in the node's
+`extra`, set from `live.writing`). An assistant's write sets the mark; the
+person's edit or save takes it away. Only a node with the mark counts as
+unfinished: a new node the person made themselves is empty and theirs. The
+library card of an unfinished node says so (`unfinished` on the card).
+
+### Judging a change
+
+Whether a change to the tool, a guide or a renderer made the nodes better is
+judged on a fixed set of real requests, built before and after and shown as
+pictures side by side: [the node yardstick](node-yardstick.md).
+
 ## The `whiteboard` tool
 
 The assistant draws on whiteboards through a second tool
@@ -998,7 +1037,8 @@ last recorded.
    `NODE_TYPES` in `nodeModel.ts`. Add the other names people use to
    `_ALIASES`.
 2. Write `dodaios/nodes/kinds/<type>.py` with `normalize`, `render`,
-   `preview`, `starter` and `GUIDE`. Send every text from the spec through
+   `preview`, `starter` and `GUIDE`. If the `node` tool writes the type's
+   content, add a reader for its empty places to `dodaios/nodes/gaps.py`. Send every text from the spec through
    the helpers in `dodaios/nodes/shell.py`; they escape. Build the page with
    `shell.document`.
 3. Add the preview shape of the type to `nodeModel.ts` and a cover for the
@@ -1024,6 +1064,7 @@ one.
 | Renderers | `dodaios/nodes/kinds/` |
 | Whiteboard scene, page, pictures, actions | `dodaios/nodes/board/` |
 | Upkeep | `dodaios/nodes/refresh.py` |
+| What an agent left empty | `dodaios/nodes/gaps.py` |
 | The library's cards | `dodaios/nodes/library.py` |
 | The tools | `dodaios/plugins/tool/node.py`, `dodaios/plugins/tool/whiteboard.py` |
 | HTTP API | `dodaios/ui/web/nodes_routes.py` |

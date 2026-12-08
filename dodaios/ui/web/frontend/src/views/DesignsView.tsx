@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { Check, Loader2, Palette, Pencil, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
 
 import { DesignPreview } from "@/components/designs/DesignPreview";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button } from "@/components/ui/button";
 import { useThemeValue } from "@/hooks/useTheme";
@@ -125,9 +126,11 @@ export function DesignsView() {
 
         <form
           onSubmit={(e) => void ask(e)}
-          className="mb-8 rounded-xl border border-border bg-card p-5"
+          className="relative mb-8 rounded-xl border border-border bg-card p-5"
           data-testid="designs-ask"
+          data-winter-composer="true"
         >
+          <WinterComposerHat />
           <label htmlFor="designs-ask-input" className="flex items-center gap-2 text-base font-medium text-foreground">
             <Sparkles className="h-4 w-4 text-accent" aria-hidden />
             {t("designs.ask.title")}

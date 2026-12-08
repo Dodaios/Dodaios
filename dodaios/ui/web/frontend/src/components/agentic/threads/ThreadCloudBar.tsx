@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Cloud, Copy, Download, ExternalLink, FileDiff, Loader2, RefreshCw } from "lucide-react";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import {
@@ -8,8 +8,11 @@ import {
   type CloudCapability,
   type CloudStatusResponse,
 } from "@/lib/agentCloudApi";
+import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { useT } from "@/i18n";
+
+const AUTO_POLL_MS = 10_000;
 
 function fallbackCloudUrl(cloud: CloudCapability, vendorSession: string): string {
   const sid = vendorSession.trim();
@@ -20,17 +23,30 @@ function fallbackCloudUrl(cloud: CloudCapability, vendorSession: string): string
   return cloud.portal_url;
 }
 
+function statusPillClass(state: string): string {
+  const low = state.toLowerCase();
+  if (low === "ready" || low === "applied" || low === "active") {
+    return "bg-emerald-500/15 text-emerald-400";
+  }
+  if (low === "failed" || low === "error") {
+    return "bg-destructive/15 text-destructive";
+  }
+  return "bg-secondary text-foreground";
+}
+
 /**
  * Compact action bar above the composer for async provider-cloud threads
- * (Claude Cloud sessions and Codex Cloud tasks): open in web, refresh status,
+ * (Claude Cloud, Codex Cloud, Devin Cloud): auto-polls status, open in web,
  * inspect diff, apply locally or copy the CLI teleport command.
  */
 export function ThreadCloudBar({
   session,
   cloud,
+  running = false,
 }: {
   session: AgentChatSession;
   cloud: CloudCapability;
+  running?: boolean;
 }) {
   const t = useT();
   const pushToast = useEventStore((state) => state.pushToast);
@@ -38,58 +54,112 @@ export function ThreadCloudBar({
   const [diff, setDiff] = useState<string | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
   const [busy, setBusy] = useState<"" | "status" | "diff" | "apply">("");
-
   const vendorSession = (session.vendor_session ?? "").trim();
+  const taskRunning = cloud.mode === "task" && running;
+  // A slow read for an earlier turn may finish after the next turn is done.
+  const requestKey = useMemo(() => ({ sessionId: session.session_id, vendorSession, taskRunning }),
+    [session.session_id, vendorSession, taskRunning]);
+  const activeRequest = useRef(requestKey);
+  activeRequest.current = requestKey;
+
+  // Reset per-thread state when switching sessions.
+  useEffect(() => {
+    setStatus(null);
+    setDiff(null);
+    setDiffOpen(false);
+    setBusy("");
+  }, [requestKey]);
+
+  const loadStatus = useCallback(async (announce: boolean) => {
+    const sid = session.session_id;
+    if (!vendorSession || cloud.mode !== "task" || taskRunning) return;
+    if (announce) setBusy("status");
+    try {
+      const next = await fetchSessionCloudStatus(sid);
+      if (activeRequest.current !== requestKey) return;
+      setStatus(next);
+      if (announce && next.summary) pushToast("info", next.summary);
+    } catch (error) {
+      if (activeRequest.current === requestKey && announce) {
+        pushToast("error", error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      if (activeRequest.current === requestKey && announce) setBusy("");
+    }
+  }, [session.session_id, vendorSession, cloud.mode, taskRunning, requestKey, pushToast]);
+
+  // Initial status fetch + auto-poll while task is pending/running.
+  useEffect(() => {
+    if (!vendorSession || cloud.mode !== "task") return;
+    void loadStatus(false);
+  }, [vendorSession, cloud.mode, loadStatus]);
+
+  const statusText = status?.status ?? "";
+  useEffect(() => {
+    if (!vendorSession || cloud.mode !== "task" || taskRunning) return;
+    if (statusText && statusText !== "pending" && statusText !== "running") return;
+    const timer = window.setInterval(() => { void loadStatus(false); }, AUTO_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [vendorSession, cloud.mode, taskRunning, statusText, loadStatus]);
+
   if (!vendorSession || cloud.mode === "stream") return null;
 
   const webUrl = status?.url || fallbackCloudUrl(cloud, vendorSession);
-
-  const refreshStatus = async () => {
-    setBusy("status");
-    try {
-      const next = await fetchSessionCloudStatus(session.session_id);
-      setStatus(next);
-      if (next.summary) pushToast("info", next.summary);
-    } catch (error) {
-      pushToast("error", error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy("");
-    }
-  };
+  const statusLabel = taskRunning ? t("common.running") : statusText;
+  const canDiff = cloud.supports_diff && !taskRunning && (status?.can_diff ?? cloud.mode !== "task");
+  const canApply = cloud.supports_apply && !taskRunning && (status?.can_apply ?? cloud.mode !== "task");
 
   const toggleDiff = async () => {
     if (diffOpen) {
       setDiffOpen(false);
       return;
     }
+    const sid = session.session_id;
     setBusy("diff");
     try {
-      const next = await fetchSessionCloudDiff(session.session_id);
+      const next = await fetchSessionCloudDiff(sid);
+      if (activeRequest.current !== requestKey) return;
       setDiff(next.diff || t("ide_threads.cloud_diff_empty"));
       setDiffOpen(true);
     } catch (error) {
-      pushToast("error", error instanceof Error ? error.message : String(error));
+      if (activeRequest.current === requestKey) {
+        pushToast("error", error instanceof Error ? error.message : String(error));
+      }
     } finally {
-      setBusy("");
+      if (activeRequest.current === requestKey) setBusy("");
     }
   };
 
   const applyOrTeleport = async () => {
+    const sid = session.session_id;
     setBusy("apply");
     try {
-      const result = await applySessionCloudResult(session.session_id);
+      const result = await applySessionCloudResult(sid);
+      if (activeRequest.current !== requestKey) return;
       if (result.applied) {
         pushToast("success", result.output || t("ide_threads.cloud_applied"));
+        void loadStatus(false);
       } else if (result.command) {
+        let copied = false;
         if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(result.command);
+          try {
+            await navigator.clipboard.writeText(result.command);
+            copied = true;
+          } catch {
+            copied = false;
+          }
         }
-        pushToast("success", `${t("ide_threads.cloud_teleport_copied")}: ${result.command}`);
+        pushToast(
+          copied ? "success" : "info",
+          copied ? `${t("ide_threads.cloud_teleport_copied")}: ${result.command}` : result.command,
+        );
       }
     } catch (error) {
-      pushToast("error", error instanceof Error ? error.message : String(error));
+      if (activeRequest.current === requestKey) {
+        pushToast("error", error instanceof Error ? error.message : String(error));
+      }
     } finally {
-      setBusy("");
+      if (activeRequest.current === requestKey) setBusy("");
     }
   };
 
@@ -101,15 +171,15 @@ export function ThreadCloudBar({
           <Cloud aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent" />
           <span className="font-medium text-foreground">{cloud.label}</span>
           <span className="max-w-[180px] truncate font-mono text-[11px]">{vendorSession}</span>
-          {status?.status && (
-            <span className="rounded-md bg-secondary px-1.5 py-0.5 text-[11px] text-foreground">
-              {status.status}
+          {statusLabel && (
+            <span className={cn("rounded-md px-1.5 py-0.5 text-[11px]", statusPillClass(taskRunning ? "running" : statusText))}>
+              {statusLabel}
             </span>
           )}
         </div>
         <div className="flex items-center gap-1.5">
           {cloud.mode === "task" && (
-            <button type="button" onClick={() => void refreshStatus()} disabled={busy !== ""}
+            <button type="button" onClick={() => void loadStatus(true)} disabled={busy !== "" || taskRunning}
               data-testid="thread-cloud-refresh"
               className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-50">
               {busy === "status" ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : <RefreshCw className="h-3 w-3" aria-hidden />}
@@ -117,7 +187,7 @@ export function ThreadCloudBar({
             </button>
           )}
           {cloud.supports_diff && (
-            <button type="button" onClick={() => void toggleDiff()} disabled={busy !== ""}
+            <button type="button" onClick={() => void toggleDiff()} disabled={busy !== "" || !canDiff}
               data-testid="thread-cloud-diff"
               className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-50">
               {busy === "diff" ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : <FileDiff className="h-3 w-3" aria-hidden />}
@@ -125,7 +195,7 @@ export function ThreadCloudBar({
             </button>
           )}
           {cloud.supports_apply && (
-            <button type="button" onClick={() => void applyOrTeleport()} disabled={busy !== ""}
+            <button type="button" onClick={() => void applyOrTeleport()} disabled={busy !== "" || !canApply}
               data-testid="thread-cloud-apply"
               className="inline-flex h-6 items-center gap-1 rounded-md bg-accent/15 px-2 text-xs font-medium text-accent transition-colors hover:bg-accent/25 disabled:opacity-50">
               {busy === "apply"

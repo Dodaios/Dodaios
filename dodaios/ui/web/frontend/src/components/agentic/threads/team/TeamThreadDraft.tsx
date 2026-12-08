@@ -22,6 +22,7 @@ import { rankModels } from "@/lib/modelRanking";
 import { cn } from "@/lib/utils";
 import { useEventStore } from "@/store/events";
 import { useIdeThreadsStore } from "@/store/ideThreads";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 
 /** A seat's models, strongest first; the earlier versions of each line follow the current ones. */
 function rankedOptions(seat: TeamSeat | undefined) {
@@ -253,7 +254,9 @@ export function TeamThreadDraft({ project }: { project: IdeProject }) {
       </section>
 
       <form onSubmit={(event) => { event.preventDefault(); void start(); }}
-        className="flex items-end gap-1 rounded-[24px] border border-border bg-secondary px-2 py-1.5 focus-within:border-border-strong">
+        data-winter-composer="true"
+        className="relative flex items-end gap-1 rounded-[24px] border border-border bg-secondary px-2 py-1.5 focus-within:border-border-strong">
+        <WinterComposerHat />
         <textarea key={focusNonce} autoFocus value={task} rows={3} onChange={(event) => setTask(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {

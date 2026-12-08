@@ -214,7 +214,7 @@ Deterministic, regex-based, O(1), no model call. An LLM classifier on the voice
 path is exactly the latency tax AP-9 forbids, and it would make the "did it look
 at my screen?" question unanswerable after the fact.
 
-Three tiers of evidence, all defined per supported locale (de/en/es today, and a
+Three tiers of evidence, all defined per supported locale (de/en/es/pt today, and a
 new locale is a data entry, not code):
 
 - **Explicit** → `SCREEN`: a look-verb bound to a screen object or a deictic

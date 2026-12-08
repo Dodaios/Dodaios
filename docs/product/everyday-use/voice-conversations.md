@@ -8,7 +8,7 @@ order: 2
 diataxis: explanation
 status: active
 owner: maintainers
-last_reviewed: 2026-11-24
+last_reviewed: 2026-12-03
 phase: "-"
 audience: end-user
 tags: [voice, microphone, wake-word, speech-recognition, realtime, language]
@@ -88,10 +88,10 @@ separate speech-to-text, Brain, and text-to-speech chain for calls.
 |---|---|---|
 | **OpenAI GPT-Live** | An OpenAI API key | Has its own voice, thinking model, and instructions settings on the same tab |
 | **OpenAI GPT-Live (ChatGPT subscription)** | A ChatGPT sign-in | Experimental; uses the subscription's access and limits and never switches to an API key on its own |
-| **Gemini Live** | A Gemini API key | |
+| **Gemini Live** | A Gemini API key or a personal Google AI subscription | Choose API key or subscription on the card. With an API key it uses `gemini-4-live` by default (`gemini-3.8-live` is also available). The subscription runs the call in Google's own client on this computer: the client must be installed and signed in, the call works only at this computer, and it never switches to an API key or another provider on its own. There Google's client picks the live model, and the card offers the voice, interruptions, the speaking speed, the thinking model and your own instructions |
 | **Vertex AI Live** | A Vertex AI key | |
 | **xAI Grok Live** | The xAI API key, the same key as the xAI Grok Brain and xAI Text to Speech | Models `grok-voice-latest` (default) and `grok-voice-3.0`; voices such as Eve (default), Ara, Leo, Rex, and Sal; billed per minute on your xAI account |
-| **Local voice** | No account | Experimental cards that run the call on this computer or on a local server you set up |
+| **Local voice** | No account | Experimental; runs the call on a local server you set up |
 
 | Question | Answer |
 |---|---|
@@ -99,8 +99,9 @@ separate speech-to-text, Brain, and text-to-speech chain for calls.
 | How does interruption work? | Browser audio uses echo cancellation; desktop interruption is checked locally to avoid reacting to speaker echo |
 | What happens on failure? | Another ready realtime provider can take the call, and the app says so because billing may differ. When no realtime provider is ready, the call does not start: it ends and says why |
 
-Pick the provider on its card under **API Keys & Providers > Live calls**. The
-call status at the top of that tab says what the current call actually uses.
+Pick the provider in the **Realtime model** list under **API Keys & Providers >
+Live calls**; its settings appear below the list. The call status at the top
+of that tab says what the current call actually uses.
 Changing the provider during an active desktop call reconnects that call with
 the new choice; otherwise the change applies to the next call.
 
@@ -112,8 +113,8 @@ settings.
 - Desktop wake detection runs locally and only activates the session.
 - A hosted realtime provider receives the live conversation audio. The Voice
   Input, Brain, and Read-aloud voice selections do not change that.
-- The experimental **Local voice** cards keep the call on this computer or on
-  a local server you set up.
+- The experimental **Local voice** entry keeps the call on a local server you
+  set up.
 - A request handed to the planner and Tool Model uses those models. If they
   are hosted, the request text can leave the device, and the effective provider
   is reported in the session data.
@@ -190,6 +191,12 @@ recognized user text, recorded replies, spoken notices, and available provider
 details by voice session. It does not save the microphone audio for these
 views. If a provider supplies no transcript for part of an exchange,
 Dodaios cannot reconstruct those missing words later.
+
+After a call, the conversation shows one card with the call's length and a
+short recap; select it to read the full transcript in a window of its own.
+The spoken lines themselves are not shown as chat messages. A link, list or
+code the assistant sent you during the call, and a coding agent's report that
+arrived after you hung up, appear as messages.
 
 **Run Inspector** adds captured routing, tool, timing, approval, and error
 details. Dictation uses the separate history on its own tab and can retain

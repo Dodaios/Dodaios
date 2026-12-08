@@ -208,18 +208,20 @@ def _note_lead_input(
     if record is None or record.session_id != session_id:
         return  # not a lead turn, or another chat's run started from inside one
     try:
-        record.planned(
-            lead_model_input(
-                runner=runner,
-                model=model,
-                effort=effort,
-                prompt=prompt,
-                identity=identity,
-                resume=resume,
-                tools="--mcp-config" in plan.argv,
-            ),
+        planned = lead_model_input(
+            runner=runner,
+            model=model,
+            effort=effort,
+            prompt=prompt,
+            identity=identity,
             resume=resume,
+            tools="--mcp-config" in plan.argv,
         )
+        # The lines under the message are the ones this CLI is handed.
+        from dodaios.memory.vault.attached import record_sent_prompt
+
+        record_sent_prompt(planned.system, planned.message, source="cli")
+        record.planned(planned, resume=resume)
     except Exception:  # noqa: BLE001 - the record is best effort, never the turn's problem
         log.debug("agent chat: lead turn input not recorded", exc_info=True)
 
@@ -301,17 +303,30 @@ async def _maybe_run_async_cloud_turn(
         return True, cloud_env, None
     from dodaios.agent_chat.runner_cli.cloud_runner import run_async_cloud_turn
 
+    cloud_effort = effort
+    if runner == "claude-cli" and handle.session.model:
+        from dodaios.agent_chat.catalog import claude_model_efforts
+
+        session_provider = str(getattr(handle.session, "provider", "") or "claude-api")
+        session_effort = str(getattr(handle.session, "effort", effort) or effort)
+        cloud_effort = effort_for_model(
+            session_provider,
+            session_effort,
+            claude_model_efforts(handle.session.model),
+        )
     status, err, sid = await run_async_cloud_turn(
         handle,
         runner=runner,
         prompt=prompt,
         cwd=cwd,
         model=handle.session.model,
-        effort=effort,
+        effort=cloud_effort,
         resume=resume,
         cloud_env=cloud_env,
+        cloud_repo=str(getattr(handle.session, "cloud_repo", "") or ""),
+        cloud_branch=str(getattr(handle.session, "cloud_branch", "") or ""),
     )
-    return True, cloud_env, _Outcome(status, err, {}, sid, None)
+    return True, cloud_env, _Outcome(status, err, {}, None, sid)
 
 
 async def _run_cli_once(

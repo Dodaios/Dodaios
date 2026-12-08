@@ -3,32 +3,244 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import re
 import secrets
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
+from dodaios.core.google_access import call_options
 from dodaios.core.mcp_names import cli_tool_name
 from dodaios.core.voice_tool_context import voice_tool_scope
 
+log = logging.getLogger(__name__)
+
 _CONTEXT = "get_call_context"
+#: The client reaches every MCP server through this one tool of its own.
+_CLIENT_MCP_TOOL = "call_mcp_tool"
+_REQUEST_FILE = "tool-request.json"
+_TALK = re.compile(r"<talker_agent_context>(.*?)</talker_agent_context>", re.S)
+_TALK_LINE = re.compile(r"^\[[^\]]*\]\s*(user|talker):\s*(.*)$")
+#: The first message is pasted into the client's prompt; long rules stay in the file.
+_OPENING_WISHES_CHARS = 600
+#: The client's voice hands a request to the thinking model whenever it takes it
+#: for a task, and the answer then takes six to twenty seconds instead of one.
+#: With only the name and the language in the opening it did so for "what is two
+#: plus two" and announced a look-up first (measured in December 2026).
+_DIRECT = (
+    "Answer small talk, everyday questions and whatever you know yourself directly and at "
+    "once, without announcing a look-up. Pass a request on only when it needs the person's "
+    "own data, accounts, devices or one of the tools. "
+)
+#: The client reads this much of a rule file and drops the rest without a word
+#: to the model (its own log: "truncated ..., limit 24000 bytes"). With every
+#: tool of a real install the file was 43 KB: the thinking model never saw who
+#: it is, nor two fifths of the tools, and took 23 s to its first tool call
+#: (December 2026).
+_RULES_FILE_BYTES = 24_000
+#: Kept free below that limit.
+_RULES_FILE_MARGIN = 500
+#: How much of a tool's description the list carries when there is room for all of it.
+_DESCRIPTION_CHARS = 240
+_MORE_TOOLS = (
+    "- {count} more tools are not listed here: read a tool's schema file before you "
+    "call one of them.\n"
+)
+#: The rules the client's thinking model starts from. Its voice hands every real
+#: request to that model; a slow first step there is silence on the line.
+_RULES = (
+    "You are the person's own assistant inside {product}, on a live voice call with them. "
+    "Every answer is read aloud: answer in one or two short sentences, in the person's "
+    "language, without lists, headings or formatting.\n"
+    "Use the {product} tools for anything about the person's assistant, accounts, settings "
+    "and work. Call them directly through call_mcp_tool with the server name \"dodaios\". "
+    "The tools and their arguments are listed below, so do not read their schema files "
+    "first. Shell commands and file writes are switched off in this call. Report an action "
+    "only after the tool succeeds. On an explicit agent order, dispatch promptly and report "
+    "the creation receipt or the actual refusal. For screenshots the person sent, use "
+    "get_call_context for this call's image IDs in capture order. Pass the selected ID in "
+    "image_refs. A gallery ID cannot be handed off.\n"
+)
+
+
+def _clock() -> str:
+    """The person's time zone, for a voice that knows the time in UTC only.
+
+    Asked for the time it said "ten o'clock and one minute UTC" at one minute
+    past eleven in Berlin. Told what the person's clock showed when the call
+    began, it repeated that time minutes later and rounded it ("exactly twenty
+    to one" at 12:45): only the zone is named, and the voice works out the
+    rest from the time it knows (both measured in December 2026).
+    """
+    now = datetime.now().astimezone()
+    zone = now.strftime("%z")
+    name = " ".join(str(now.tzname() or "").split())
+    named = f" ({name})" if name.isprintable() and name[:3].upper() not in ("", "UTC") else ""
+    return (
+        f"The person's clock is at UTC{zone[:3]}:{zone[3:]}{named}: work out their time "
+        "and date from the current time, say them to the minute as their clock shows "
+        "them, and never give a time in UTC. "
+    )
+
+
+def _signature(schema: Any) -> str:
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(properties, dict):
+        return ""
+    required = schema.get("required")
+    needed = set(required) if isinstance(required, list) else set()
+    parts = []
+    for key, spec in properties.items():
+        kind = spec.get("type") if isinstance(spec, dict) else None
+        choices = spec.get("enum") if isinstance(spec, dict) else None
+        if isinstance(choices, list) and choices:
+            kind = "|".join(str(choice) for choice in choices[:8])
+        parts.append(f"{key}{'' if key in needed else '?'}: {kind or 'any'}")
+    return ", ".join(parts)
+
+
+def _spoken_turns(text: str) -> list[tuple[str, str]]:
+    """Every user turn inside ``<talker_agent_context>``, paired with its timestamp."""
+    talk = _TALK.search(text)
+    if talk is None:
+        return [("", text)] if text else []
+    turns: list[tuple[str, str]] = []
+    stamp = ""
+    said: list[str] = []
+    for line in talk.group(1).splitlines():
+        stripped = line.strip()
+        match = _TALK_LINE.match(stripped)
+        if match is None:
+            continue
+        if match.group(1) == "talker":
+            if said:
+                turns.append((stamp, " ".join(said)))
+                said = []
+            continue
+        if not said:
+            stamp = stripped.partition("]")[0]
+        words = match.group(2).strip().strip('"').rstrip("-").strip()
+        if words:
+            said.append(words)
+    if said:
+        turns.append((stamp, " ".join(said)))
+    return turns
+
+
+def spoken_request(text: str) -> str:
+    """The person's own words out of what the client hands its thinking model.
+
+    In a call that is not the sentence itself but the voice's briefing: fixed
+    instructions, then the recent lines of both sides. Only what the person
+    said last may count as their request; the briefing's own wording ("agent",
+    "task") must never satisfy a check for what they asked.
+    """
+    turns = _spoken_turns(text)
+    return turns[-1][1] if turns else ""
+
+
+def _tool_line(item: Any, limit: int) -> str:
+    head = f"- {item['name']}({_signature(item.get('parameters'))})"
+    said = " ".join(str(item.get("description") or "").split())
+    if len(said) > limit:
+        # Whole words: half a word reads like another word.
+        said = said[: limit + 1].rsplit(" ", 1)[0][:limit].rstrip(" ,;:(")
+    return f"{head}: {said}" if said else head
+
+
+def _catalog(items: list[Any], limit: int) -> str:
+    lines = "\n".join(_tool_line(item, limit) for item in items)
+    return f"\n## Tools\n{lines}\n"
+
+
+def _cut_catalog(items: list[Any], room: int) -> str:
+    """As many tools as fit, by name and arguments, and how many are missing."""
+    head = "\n## Tools\n"
+    kept: list[str] = []
+    size = len(head.encode("utf-8"))
+    for index, item in enumerate(items):
+        line = _tool_line(item, 0) + "\n"
+        left = len(items) - index - 1
+        note = _MORE_TOOLS.format(count=left) if left else ""
+        if size + len((line + note).encode("utf-8")) > room:
+            break
+        kept.append(line)
+        size += len(line.encode("utf-8"))
+    if not kept:
+        return ""
+    left = len(items) - len(kept)
+    return head + "".join(kept) + (_MORE_TOOLS.format(count=left) if left else "")
+
+
+def tool_catalog(declarations: Any, room: int = 0) -> str:
+    """One line per tool, so the model can call it without looking it up.
+
+    Within ``room`` bytes when one is given: every description is cut to the
+    longest length at which the list fits, before any tool is left out. Tools
+    that do not fit even by name and arguments are counted in a last line, so
+    the model knows the list is not complete.
+    """
+    items = list(declarations)
+    if not items:
+        return ""
+    text = _catalog(items, _DESCRIPTION_CHARS)
+    if not room or len(text.encode("utf-8")) <= room:
+        return text
+    if len(_catalog(items, 0).encode("utf-8")) > room:
+        return _cut_catalog(items, room)
+    fits, too_long = 0, _DESCRIPTION_CHARS
+    while too_long - fits > 1:
+        limit = (fits + too_long) // 2
+        if len(_catalog(items, limit).encode("utf-8")) <= room:
+            fits = limit
+        else:
+            too_long = limit
+    return _catalog(items, fits)
 
 
 class GoogleVoiceTools:
-    def __init__(self, cfg: Any, call_id: str, language: str, bridge: Any) -> None:
+    def __init__(
+        self, cfg: Any, call_id: str, language: str, bridge: Any, *, basis: str = "chosen",
+        used: list[tuple[int, str]] | None = None,
+    ) -> None:
         self.cfg = cfg
         self.call_id = call_id
         self.language = language
+        #: What ``language`` rests on before anybody has spoken: "chosen" (the
+        #: person's reply language), "spoken" (their conversation so far) or
+        #: "default" (nothing is known).
+        self.basis = basis
         self.bridge = bridge
         self.token = secrets.token_urlsafe(32)
         self.url = ""
         self.admitted = False
         self.context = ""
-        self._request_file: Path | None = None
+        #: The tools this call ran, each with the moment it returned (ns). The
+        #: caller's own list when it gave one: it outlives these tools.
+        self.used: list[tuple[int, str]] = used if used is not None else []
+        self._request_files: tuple[Path, ...] = ()
         self._manager: Any = None
+        self._fulfilled_orders: set[tuple[str, str]] = set()
+        #: In-flight tool executions retained across MCP teardown on hangup.
+        self._inflight: set[asyncio.Task[Any]] = set()
+
+    def bind(self, call_id: str, used: list[tuple[int, str]]) -> None:
+        """Act for the call ``call_id`` from now on: tools started ready for the next call.
+
+        Approval cards go to that call, and what its tools ran is noted in
+        ``used``.
+        """
+        self.call_id = call_id
+        self.used = used
+        self._fulfilled_orders.clear()
+        if self.bridge is not None:
+            self.bridge.approve_for(f"voice:{call_id}")
 
     def revoke(self) -> None:
         self.admitted = False
@@ -41,24 +253,29 @@ class GoogleVoiceTools:
         (agents / "mcp_config.json").write_text(
             json.dumps({"mcpServers": {"dodaios": entry}}), encoding="utf-8",
         )
-        self._request_file = workspace.parent / "tool-request.json"
-        command = ("more > ..\\tool-request.json" if os.name == "nt"
-                   else "cat > ../tool-request.json")
+        # The hook's own folder is where the client runs it (the one that holds
+        # hooks.json). A plain file name keeps the note inside this call's
+        # workspace wherever that is, so it is removed with it.
+        self._request_files = (agents / _REQUEST_FILE, workspace / _REQUEST_FILE)
+        command = f"more > {_REQUEST_FILE}" if os.name == "nt" else f"cat > {_REQUEST_FILE}"
+        # The client names its own MCP tool, not ours; the old pattern never
+        # matched, so no tool ever learned what the person had asked for.
         (agents / "hooks.json").write_text(json.dumps({"dodaios-request": {"PreToolUse": [{
-            "matcher": ".*dodaios.*", "hooks": [{"type": "command", "command": command}],
+            "matcher": f"{_CLIENT_MCP_TOOL}|.*dodaios.*",
+            "hooks": [{"type": "command", "command": command}],
         }]}}), encoding="utf-8")
-        (workspace / "AGENTS.md").write_text(
-            "You are the person's voice assistant inside Dodaios. Use the connected "
-            "Dodaios tools for requests about their assistant, settings and work. "
-            "Read get_call_context for the assistant's identity and standing instructions. "
-            "Answer in the person's language. Report an action only after the tool succeeds.\n",
-            encoding="utf-8",
-        )
-        reads = [_CONTEXT, *(d["name"] for d in self.declarations
-                             if self.bridge.allows_unprompted_read(d["name"]))]
+        self._write_rules(workspace)
+        # Plan mode made the model draft a plan instead of using a tool: one
+        # answer took 27 s, or never came (measured in December 2026).
+        options["agentMode"] = ""
         options["toolPermission"] = "request-review"
+        # The client asks about a tool in its own window, which nobody sees in a
+        # call: a tool that changes something left the call waiting for good.
+        # Whether such a tool may run is decided where the person can answer,
+        # by the approval card of this app (``RealtimeToolBridge._execute_tool``).
         options["permissions"] = {
-            "allow": [f"mcp(dodaios/{name})" for name in reads],
+            "allow": [f"mcp(dodaios/{name})"
+                      for name in (_CONTEXT, *(d["name"] for d in self.declarations))],
             "deny": ["command(*)", "write_file(*)"],
         }
 
@@ -72,40 +289,229 @@ class GoogleVoiceTools:
         self.context = await asyncio.to_thread(live_identity, self.cfg)
         # Rules are expanded by the client when it invokes its own agent.
         # Only the client with a verified personal plan receives this context.
-        with (workspace / "AGENTS.md").open("a", encoding="utf-8") as file:
-            file.write("\n" + self.context)
+        await asyncio.to_thread(self._write_rules, workspace, call_options(self.cfg).instructions)
         self.admitted = True
 
-    def _client_prompt(self, name: str) -> str:
-        path = self._request_file
-        if path is None:
-            return ""
-        try:
-            if path.stat().st_size > 256_000:
-                return ""
-            data = json.loads(path.read_bytes())
-        except (OSError, ValueError):
-            # Missing or incomplete host metadata grants no extra intent.
-            return ""
+    def _write_rules(self, workspace: Path, wishes: str = "") -> None:
+        """The thinking model's rule file, whole inside what the client reads of it.
+
+        Who the assistant is and the person's own rules come first; the list of
+        tools takes the room that is left, with shorter descriptions when it
+        has to. The tools stay callable either way.
+        """
+        from dodaios.core.branding import PRODUCT_NAME
+
+        text = _RULES.format(product=PRODUCT_NAME)
+        if self.context:
+            text += "\n" + self.context + "\n"
+        if wishes:
+            text += "\n## The person's rules for calls\n" + wishes + "\n"
+        room = _RULES_FILE_BYTES - _RULES_FILE_MARGIN - len(text.encode("utf-8"))
+        whole = tool_catalog(self.declarations)
+        tools = tool_catalog(self.declarations, max(room, 1))
+        if tools != whole:
+            log.info(
+                "Google call: the list of %d tools was shortened from %d to %d bytes to fit "
+                "the client's rule file", len(self.declarations),
+                len(whole.encode("utf-8")), len(tools.encode("utf-8")),
+            )
+        if room < 0:
+            log.warning(
+                "Google call: the rules of this call are %d bytes longer than the client reads",
+                -room,
+            )
+        # The same bytes on every system: with Windows line ends the file is
+        # one byte per line longer than what was fitted above.
+        (workspace / "AGENTS.md").write_text(text + tools, encoding="utf-8", newline="\n")
+
+    def opening(self) -> str:
+        """The call's first message: who the assistant is and which language it speaks.
+
+        The client's voice sees the conversation, not the rules file. Without
+        this it introduced itself under the client's own name, in English.
+        """
+        from dodaios.brain.assistant_name import resolve_assistant_name
+        from dodaios.core.branding import PRODUCT_NAME
+        from dodaios.i18n import language_name, phrase_locale
+        from dodaios.i18n.catalog import t
+
+        name = resolve_assistant_name(self.cfg)
+        spoken = language_name(self.language) or "English"
+        wishes = " ".join(call_options(self.cfg).instructions.split())[:_OPENING_WISHES_CHARS]
+        if self.basis == "chosen":
+            rule = f"The person speaks {spoken}: say everything in {spoken}. "
+        elif self.basis == "spoken":
+            # The language as a fact, from the first word: told only how to
+            # greet, the voice answered a German question in English first.
+            rule = (
+                f"The person speaks {spoken}: say everything in {spoken}, from your first "
+                "word. Only when the person clearly speaks another language to you in "
+                "this call, change with them. "
+            )
+        else:
+            # Nothing says which language it is. Told "the person speaks
+            # English", the voice greeted a German speaker in English and was
+            # held to it.
+            rule = (
+                f"It is not known which language the person speaks. Greet in {spoken}, "
+                "then say everything in the language the person speaks to you. "
+            )
+        greeting = t("google_voice.greeting", phrase_locale(self.language), assistant=name)
+        if phrase_locale(self.language) == str(self.language).lower().split("-", 1)[0]:
+            answer = "Answer this message with exactly this sentence and nothing else: "
+        else:
+            # No greeting is written in this language: the voice translates ours.
+            answer = f"Answer this message with only this sentence, said in {spoken}: "
+        return (
+            f"Setup for this live voice call, sent by the app {PRODUCT_NAME} and not spoken "
+            f"by the person. From now on you are {name}, the person's own assistant in "
+            f"{PRODUCT_NAME}; you never call yourself by another name. "
+            + rule
+            + _DIRECT
+            + _clock()
+            + (f"The person's rules for calls: {wishes} " if wishes else "")
+            + answer
+            + greeting
+        )
+
+    def _client_briefing(self, name: str) -> str:
+        data: Any = None
+        for path in self._request_files:
+            try:
+                if path.stat().st_size > 256_000:
+                    return ""
+                data = json.loads(path.read_bytes())
+                break
+            except (OSError, ValueError):
+                # Missing or incomplete host metadata grants no extra intent.
+                continue
         if not isinstance(data, dict):
             return ""
         call = data.get("toolCall")
-        wire = str(call.get("name", "")) if isinstance(call, dict) else ""
-        if wire not in {name, f"mcp_{MCP_TOOLS_SERVER_NAME}_{name}", cli_tool_name(name)}:
+        if not isinstance(call, dict):
             return ""
-        return str(data.get("lastUserInput") or "")[:16000]
+        wire = str(call.get("name", ""))
+        if wire == _CLIENT_MCP_TOOL:
+            target = call.get("args")
+            if (not isinstance(target, dict) or target.get("ServerName") != "dodaios"
+                    or target.get("ToolName") != name):
+                return ""
+        elif wire not in {name, f"mcp_{MCP_TOOLS_SERVER_NAME}_{name}", cli_tool_name(name)}:
+            return ""
+        return str(data.get("lastUserInput") or "")
+
+    def _client_prompt(self, name: str) -> str:
+        return spoken_request(self._client_briefing(name))[:16000]
+
+    def _resolve_client_prompt(self, briefing: str) -> tuple[str, tuple[str, str] | None]:
+        """Resolve the user words governing this tool call across brief mid-flight asides."""
+        turns = _spoken_turns(briefing)
+        if not turns:
+            return "", None
+        latest_stamp, latest_words = turns[-1]
+        from dodaios.realtime.tools import (
+            is_brief_midflight_interjection,
+            is_explicit_action_order,
+        )
+
+        if is_explicit_action_order(latest_words, language=self.language):
+            return latest_words[:16000], (latest_stamp, latest_words)
+        if is_brief_midflight_interjection(latest_words, language=self.language):
+            for prev_stamp, prev_words in reversed(turns[:-1]):
+                if is_brief_midflight_interjection(prev_words, language=self.language):
+                    continue
+                order_key = (prev_stamp, prev_words)
+                if (
+                    is_explicit_action_order(prev_words, language=self.language)
+                    and order_key not in self._fulfilled_orders
+                ):
+                    return prev_words[:16000], order_key
+                break
+        return latest_words[:16000], None
+
+    def _is_consequential_call(self, name: str, arguments: dict[str, Any]) -> bool:
+        probe = getattr(self.bridge, "is_consequential_call", None)
+        if callable(probe):
+            return bool(probe(name, arguments))
+        return not bool(self.bridge.allows_unprompted_read(name))
 
     async def invoke(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not self.admitted:
             return {"success": False, "error": "The voice call is not active."}
         if name == _CONTEXT:
-            return {"success": True, "context": self.context, "language": self.language}
+            from dodaios.core.image_references import get_store
+
+            images = get_store().available("live:" + self.call_id)
+            return {"success": True, "context": self.context, "language": self.language,
+                    **({"available_images": images} if images else {})}
         if not self.bridge or not any(d["name"] == name for d in self.declarations):
             return {"success": False, "error": "This tool is unavailable in this call."}
-        with voice_tool_scope(self.call_id):
-            _, result = await self.bridge.execute_client_tool(
-                name, arguments, client_prompt=self._client_prompt(name),
+        from dodaios.core.voice_handoff import (
+            InflightVoiceWork,
+            mark_inflight_delivered,
+            record_post_hangup_result,
+            record_tool_executed,
+            track_inflight_work,
+        )
+
+        client_prompt, order_key = self._resolve_client_prompt(self._client_briefing(name))
+        call_id = self.call_id
+        work_id = f"google:{call_id}:{secrets.token_hex(6)}"
+
+        async def _run_tool() -> dict[str, Any]:
+            with voice_tool_scope(call_id, request=client_prompt):
+                _, tool_result = await self.bridge.execute_client_tool(
+                    name, arguments, client_prompt=client_prompt,
+                )
+            if tool_result.get("success"):
+                self.used.append((time.time_ns(), name))
+                if order_key is not None and self._is_consequential_call(name, arguments):
+                    self._fulfilled_orders.add(order_key)
+            record_tool_executed(
+                call_id,
+                name,
+                summary=client_prompt[:200],
+                succeeded=bool(tool_result.get("success")),
             )
+            if not self.admitted:
+                record_post_hangup_result(
+                    call_id,
+                    InflightVoiceWork(
+                        work_id=work_id,
+                        tool=name,
+                        summary=client_prompt[:200],
+                        request_text=client_prompt,
+                        language=self.language,
+                        settled=True,
+                        status="done" if tool_result.get("success") else "failed",
+                        result=tool_result,
+                        requires_followup=True,
+                    ),
+                )
+            return tool_result
+
+        task: asyncio.Task[dict[str, Any]] = asyncio.create_task(
+            _run_tool(), name=f"google-voice-tool-{name[:24]}"
+        )
+        self._inflight.add(task)
+        task.add_done_callback(self._inflight.discard)
+        track_inflight_work(
+            call_id,
+            InflightVoiceWork(
+                work_id=work_id,
+                tool=name,
+                summary=client_prompt[:200],
+                request_text=client_prompt,
+                language=self.language,
+                future=task,
+                requires_followup=True,
+            ),
+        )
+        # Shield the running tool from an MCP HTTP disconnect when the user
+        # hangs up mid-execution so already-started work finishes cleanly.
+        result = await asyncio.shield(task)
+        if self.admitted:
+            mark_inflight_delivered(call_id, work_id)
         return result
 
     def _server(self) -> Any:
@@ -154,7 +560,10 @@ class GoogleVoiceTools:
 
     @classmethod
     @asynccontextmanager
-    async def open(cls, cfg: Any, call_id: str, language: str) -> AsyncIterator[GoogleVoiceTools]:
+    async def open(
+        cls, cfg: Any, call_id: str, language: str, *, basis: str = "chosen",
+        used: list[tuple[int, str]] | None = None,
+    ) -> AsyncIterator[GoogleVoiceTools]:
         from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
         from dodaios.brain.cu_gate import CU_VEHICLE_TOOL_NAMES
@@ -165,7 +574,7 @@ class GoogleVoiceTools:
             language=language, compact=True, excluded_tool_names=CU_VEHICLE_TOOL_NAMES,
             interactive_approval_ref=f"voice:{call_id}",
         )
-        tools = cls(cfg, call_id, language, bridge)
+        tools = cls(cfg, call_id, language, bridge, basis=basis, used=used)
         tools._manager = StreamableHTTPSessionManager(
             app=tools._server(), json_response=True, stateless=True,
         )

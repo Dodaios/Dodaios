@@ -81,11 +81,13 @@ class LaunchPicks:
     provider: str = ""
     model_args: tuple[str, ...] = ()
     effort_args: tuple[str, ...] = ()
+    #: Per-level argv overrides when one level needs extra flags (for example,
+    #: a base effort level paired with a ``--settings`` JSON payload).
+    effort_overrides: tuple[tuple[str, tuple[str, ...]], ...] = field(default_factory=tuple)
     permission_args: tuple[tuple[str, tuple[str, ...]], ...] = field(default_factory=tuple)
     #: Which permission ladder describes the modes above, when it is not the
     #: one behind ``provider``. For a CLI with no catalog row of its own —
-    #: OpenCode, Kimi — this is what gives its modes real sentences instead of
-    #: their bare ids.
+    #: Kimi — this is what gives its modes real sentences instead of their bare ids.
     ladder: str = ""
     #: True for a CLI that REFUSES a model pick unless an effort level comes
     #: with it (``agy``: a base Gemini id without ``--effort`` is an error).
@@ -97,6 +99,13 @@ class LaunchPicks:
     def permission_modes(self) -> tuple[str, ...]:
         """The modes this CLI can be launched into, in the declared order."""
         return tuple(mode for mode, _ in self.permission_args)
+
+    def effort_argv(self, level: str) -> tuple[str, ...]:
+        """The flags for ``level`` — a declared override when present, else ``effort_args``."""
+        for name, argv in self.effort_overrides:
+            if name == level:
+                return argv
+        return _fill(self.effort_args, level) if self.effort_args else ()
 
     def permission_argv(self, mode: str) -> tuple[str, ...] | None:
         """The flags for ``mode``, or None when this CLI does not know it."""
@@ -610,8 +619,8 @@ def launch_argv(
             (m.get("efforts") for m in offered_models(agent, live) if m["id"] == chosen), None,
         )
         level = snap_to_ladder(level, _COMMON_EFFORTS if own is None else own)
-    if level and picks.effort_args:
-        argv += _fill(picks.effort_args, level)
+    if level and (picks.effort_args or picks.effort_overrides):
+        argv += list(picks.effort_argv(level))
     if mode := normalize_permission(agent, permission_mode):
         argv += list(picks.permission_argv(mode) or ())
     return tuple(argv)

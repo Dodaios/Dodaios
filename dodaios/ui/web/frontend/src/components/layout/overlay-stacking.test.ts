@@ -139,7 +139,7 @@ describe("overlay stacking guard", () => {
       expect(match, `${path} no longer carries ${pattern}`).not.toBeNull();
       return Number(match![1]);
     };
-    const nodeWindow = zOf("components/nodes/peek/NodePeekWindow.tsx", /fixed inset-0 z-\[(\d+)\]/);
+    const nodeWindow = zOf("components/nodes/peek/peekFrame.ts", /absolute inset-0 z-\[(\d+)\]/);
     const typeahead = zOf("components/agentchat/ComposerTypeahead.tsx", /fixed z-\[(\d+)\]/);
     const addMenu = zOf("components/agentchat/ComposerAddMenu.tsx", /fixed z-\[(\d+)\]/);
     const caption = zOf("components/layout/TopBar.tsx", /fixed inset-x-0 top-0 z-\[(\d+)\]/);

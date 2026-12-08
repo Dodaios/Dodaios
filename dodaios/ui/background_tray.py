@@ -122,7 +122,7 @@ def open_desktop_app() -> bool:
     try:
         from dodaios.core.background_service import source_root
         from dodaios.core.instance import current_instance
-        from dodaios.ui.relauncher import (
+        from dodaios.desktop_shell.relauncher import (
             build_launch_command,
             fresh_user_env,
             mark_desktop_spawn,

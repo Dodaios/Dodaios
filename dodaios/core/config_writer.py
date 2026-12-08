@@ -873,7 +873,7 @@ DICTATION_SETTING_KEYS = (
     "paste_chord",
     "paste_delay_ms",
     "paste_delay_after_ms",
-    "restore_clipboard",
+    "restore_clipboard", "sound",
     "remove_fillers",
     "auto_paragraphs",
     "filler_max_removed_fraction",

@@ -489,8 +489,8 @@ class NativeCodexGoal:
 
     async def _run(self, handle: Any, objective: str) -> str | None:
         started_at = time.monotonic()
+        from .dodaios_harness import apply_env, build_identity, codex_config_args
         from .events import make_event
-        from .dodaios_harness import build_identity, codex_config_args
         from .runner_cli import (
             ACCOUNT_OVERRIDE,
             _account_env,
@@ -503,7 +503,7 @@ class NativeCodexGoal:
         session = handle.session
         token = ACCOUNT_OVERRIDE.set(session.account_id or "")
         try:
-            env = _account_env("codex")
+            env = apply_env(_account_env("codex"))
         finally:
             ACCOUNT_OVERRIDE.reset(token)
         argv = [*codex_argv_prefix(), "app-server", *codex_config_args(session.session_id)]

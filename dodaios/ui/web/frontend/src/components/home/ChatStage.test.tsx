@@ -199,6 +199,39 @@ describe("ChatStage (agent chat)", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ["openai-live", "gpt-live-1", "idle"],
+    ["gemini-live", "gemini-live-2.5-flash-native-audio", "error"],
+  ] as const)("shows the connected %s model until the call ends", (provider, model, end) => {
+    const { setVoice } = useEventStore.getState();
+    setVoice("connecting");
+    render(<ChatStage />);
+    const brain = within(screen.getByTestId("composer-brain"));
+    const chatLabel = brain.getByTestId("composer-model").textContent;
+    act(() => setVoice("listening", { provider, model }));
+    expect(brain.getByRole("status").textContent).toBe(model);
+    act(() => setVoice("speaking"));
+    expect(brain.getByRole("status").textContent).toBe(model);
+    act(() => setVoice(end));
+    expect(brain.getByTestId("composer-model").textContent).toBe(chatLabel);
+    act(() => setVoice("idle"));
+  });
+
+  it("reads a desktop call's model from its runtime snapshot", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({
+        session_active: true, active_provider: "openai-realtime", active_model: "gpt-realtime",
+        active_session_provider: "gemini-live", active_session_model: "gemini-live-active",
+      }),
+    }));
+    useEventStore.getState().setVoice("listening");
+    render(<ChatStage />);
+    const brain = within(screen.getByTestId("composer-brain"));
+    expect(await brain.findByText("gemini-live-active")).toBeTruthy();
+    act(() => useEventStore.getState().setVoice("idle"));
+    expect(brain.getByTestId("composer-model")).toBeTruthy();
+  });
+
   it("opens on a short greeting over the quiet composer when there is nothing yet", () => {
     render(<ChatStage />);
     expect(screen.getByTestId("chat-stage").getAttribute("data-empty")).toBe("true");

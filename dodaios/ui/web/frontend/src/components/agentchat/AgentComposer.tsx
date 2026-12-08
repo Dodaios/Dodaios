@@ -48,11 +48,14 @@ import type { NodeType } from "@/components/nodes/nodeModel";
 import { captureComposerDraftTarget, readComposerDraft, useComposerDraft, writeComposerDraft, type MessageDraft } from "./composerDrafts";
 import { useAppshotClaim } from "@/components/agentchat/useAppshotClaim";
 import { PetMark } from "@/components/pets/PetMark";
+import { ComposerModelDisplay } from "./ComposerModelDisplay";
 import { useVoiceModeSwitch } from "@/components/home/assistantStatus";
 import { fill, useT } from "@/i18n";
 import { attachFilePasteBridge } from "@/lib/editActions";
 import { cn } from "@/lib/utils";
 import { warmVoiceCall } from "@/lib/voiceApi";
+import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
+import { ComposerPick as Pick } from "./ComposerPick";
 import "./composerPill.css";
 
 /**
@@ -816,6 +819,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
       ref={cardRef}
       data-testid="agent-composer"
       data-tour="chat-composer"
+      data-winter-composer="true"
       data-dragging={files.dragging ? "true" : undefined}
       data-shape={minimal ? "card" : undefined}
       // The whole card is the drop target, not just the text box: someone
@@ -830,6 +834,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         files.dragging && "border-primary/60",
       )}
     >
+      <WinterComposerHat />
       {files.dragging && (
         <div
           data-testid="composer-drop-overlay"
@@ -911,9 +916,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                 }}
                 disabled={!connected || busy}
               />
-              {/* Who answers and how hard it thinks read as one phrase:
-                  "Opus 5.5 · High". Each half opens its own menu. */}
-              <div className="composer-chat-brain" data-testid="composer-brain">
+              <ComposerModelDisplay active={voiceMode.active}>
                 <ComposerBrainPicker
                   value={brainValue(draft.provider, draft.model)}
                   groups={brainGroups}
@@ -962,7 +965,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                     />
                   </span>
                 )}
-              </div>
+              </ComposerModelDisplay>
             </div>
             <div className="composer-chat-trail">
               {/* What the assistant may do: stance glyph, label and chevron. */}
@@ -1351,72 +1354,16 @@ function liveHealthFor(
   return live;
 }
 
-/** One pick on the IDE composer's bottom row — a pill-sized Combobox. */
-function Pick({
-  testId,
-  ariaLabel,
-  value,
-  groups,
-  onChange,
-  fallbackLabel,
-  searchPlaceholder,
-  icon,
-  disabled,
-  title,
-  className,
-}: {
-  testId: string;
-  ariaLabel: string;
-  value: string;
-  groups: ComboboxGroup[];
-  onChange: (value: string) => void;
-  fallbackLabel?: string;
-  searchPlaceholder?: string;
-  icon?: React.ReactNode;
-  disabled?: boolean;
-  title?: string;
-  className?: string;
-}) {
-  // The Combobox draws the selected option's own icon; the leading glyph here
-  // is the column's, shown when the option has none (model, effort, permission).
-  const selectedHasIcon = groups.some((g) => g.options.some((o) => o.value === value && o.icon));
-  return (
-    <span className={cn("inline-flex min-w-0 items-center", className)} title={title}>
-      {icon && !selectedHasIcon && (
-        <span className="-mr-6 ml-2 shrink-0 text-muted-foreground" aria-hidden>
-          {icon}
-        </span>
-      )}
-      <Combobox
-        value={value}
-        groups={groups}
-        onChange={onChange}
-        ariaLabel={ariaLabel}
-        fallbackLabel={fallbackLabel}
-        searchPlaceholder={searchPlaceholder}
-        disabled={disabled}
-        testId={testId}
-        triggerHint={false}
-        className={cn(
-          "h-7 w-auto max-w-[200px] gap-1.5 rounded-lg border-transparent bg-transparent py-0 pr-1.5 text-xs font-medium text-foreground shadow-none",
-          "hover:border-transparent hover:bg-secondary focus-visible:ring-1",
-          icon && !selectedHasIcon ? "pl-7" : "pl-1.5",
-        )}
-      />
-    </span>
-  );
-}
-
 /**
  * A model's name without its family's word when the provider's mark already
- * says it: "Claude Opus 5.5" from "Claude Code" reads "Opus 5.5". A name that
- * would be left empty, or that does not start with that word, stays whole.
+ * says it: "Claude Opus 5.5" from "Claude Code" reads "Opus 5.5". A name left
+ * empty, or not led by that word, or by only a version ("Gemini 3.1 Pro"), stays.
  */
 export function shortModelLabel(label: string, providerLabel: string): string {
   const family = providerLabel.trim().split(/\s+/)[0] ?? "";
   if (!family || !label.toLowerCase().startsWith(`${family.toLowerCase()} `)) return label;
   const rest = label.slice(family.length).trim();
-  return rest || label;
+  return rest && !/^\d/.test(rest) ? rest : label;
 }
 
 /** The front page's one round action — voice mode or Send. */

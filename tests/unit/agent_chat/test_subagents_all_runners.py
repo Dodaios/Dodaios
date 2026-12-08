@@ -243,7 +243,16 @@ def test_grok_stream_tracks_background_promoted_subagent_to_completion() -> None
         st,
     )
     # subagent_started(background=True) MUST precede tool_result so reducer keeps it running.
-    assert [e["kind"] for e in promoted] == ["subagent_started", "tool_result"]
+    # The agent now runs beside the main one, so the list of background work follows.
+    assert [e["kind"] for e in promoted] == ["subagent_started", "tool_result", "background_tasks"]
+    assert promoted[-1]["payload"]["tasks"] == [
+        {
+            "id": "sub-uuid-1",
+            "text": "[reviewer] PR check",
+            "kind": "agent",
+            "agent_id": "call-sub-1",
+        }
+    ]
     assert promoted[0]["payload"]["background"] is True
     assert promoted[0]["payload"]["thread_id"] == "sub-uuid-1"
     assert "sub-uuid-1" in st.open_tasks

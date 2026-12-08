@@ -11,6 +11,7 @@ import { fill, useT } from "@/i18n";
 import type { FolioActions } from "@/hooks/useFolio";
 import type { FolioMode, FolioProject } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
+import { CharterLink } from "./Charter";
 import { ErrorLine } from "./parts";
 
 const MODES: readonly { mode: FolioMode; icon: ReactNode }[] = [
@@ -107,12 +108,23 @@ export function Blocked({ reason, title, ...rest }: { reason: string; title: str
   );
 }
 
-/** The mode switch and the level, for the right end of the project's tab line. */
-export function ProjectHead({ project, actions }: { project: FolioProject; actions: FolioActions }) {
+/** The mode switch and the level, for the right end of the project's tab line; with `onCharter`, the way to the charter. */
+export function ProjectHead({
+  project,
+  actions,
+  charterOpen = false,
+  onCharter,
+}: {
+  project: FolioProject;
+  actions: FolioActions;
+  charterOpen?: boolean;
+  onCharter?: () => void;
+}) {
   const error = actions.error(`project:${project.key}`);
   return (
     <div className="flex flex-col items-end gap-1" data-testid="folio-project-head" data-project={project.key}>
       <div className="flex flex-wrap items-center justify-end gap-x-5 gap-y-2">
+        {onCharter && <CharterLink project={project} open={charterOpen} onOpen={onCharter} />}
         <LevelLine project={project} />
         <ModeSwitch project={project} actions={actions} />
       </div>

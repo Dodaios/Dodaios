@@ -44,6 +44,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HARNESS = REPO_ROOT / "scripts" / "measure_desktop_boot.py"
+DIST_INDEX = REPO_ROOT / "dodaios" / "ui" / "web" / "dist" / "index.html"
 TTU_LATEST = REPO_ROOT / "desktop-ttu-latest.json"
 LATEST = REPO_ROOT / "desktop-boot-latest.json"
 
@@ -100,6 +101,9 @@ def main() -> int:
     )
     if not HARNESS.exists():
         print(f"boot-budget: harness missing ({HARNESS}) — skipping", flush=True)
+        return SKIP_EXIT
+    if not DIST_INDEX.is_file():
+        print(f"boot-budget: frontend build missing ({DIST_INDEX}) — skipping", flush=True)
         return SKIP_EXIT
 
     voice = _audio_capable()

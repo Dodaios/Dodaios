@@ -14,7 +14,11 @@ is disqualified (design decision AD-T1).
 **Which realtime connections can take a call.** A phone line carries plain
 audio, so the connection has to take that audio itself. A connection that needs
 a browser to set up its audio (a WebRTC offer, such as the GPT-Live connections)
-cannot serve a phone line. When no connection that can is set up, Twilio tells
+cannot serve a phone line. Gemini Live on a personal Google subscription
+cannot either: its audio belongs to the official client at the desk, and while
+that mode is selected no realtime connection is offered to a phone call, even
+if another provider has a key (`realtime_phone_ready` in
+`dodaios/realtime/factory.py`). When no connection that can is set up, Twilio tells
 the caller so and hangs up; a call never falls back to another voice engine.
 
 > **Cloud-first.** The telephony feature is an **optional extra**

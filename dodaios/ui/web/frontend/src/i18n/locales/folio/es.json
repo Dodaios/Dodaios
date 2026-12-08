@@ -1,11 +1,11 @@
 {
   "folio": {
-    "title": "Folio",
+    "title": "Ideas y desarrollo",
     "subtitle": "Lo que {name} propone y construye en tus proyectos de código. Aquí decides qué puede ejecutarse y qué se fusiona.",
-    "loading": "Cargando Folio",
+    "loading": "Cargando Ideas y desarrollo",
     "error": {
-      "unavailable": "Folio todavía no funciona en esta aplicación. Reinicia la aplicación. Si este mensaje sigue, el registro de la aplicación dice por qué.",
-      "load": "No se pudo cargar Folio ({detail}). Comprueba que la aplicación está en marcha y vuelve a intentarlo.",
+      "unavailable": "Ideas y desarrollo todavía no funciona en esta aplicación. Reinicia la aplicación. Si este mensaje sigue, el registro de la aplicación dice por qué.",
+      "load": "No se pudo cargar Ideas y desarrollo ({detail}). Comprueba que la aplicación está en marcha y vuelve a intentarlo.",
       "retry": "Reintentar"
     },
     "status": {
@@ -116,7 +116,7 @@
     "pr": {
       "link": "Pull request #{number}",
       "draft": "borrador",
-      "ready": "listo para fusionar",
+      "ready": "abierto para revisión",
       "checks": "Comprobaciones: {checks}",
       "check": {
         "success": "superadas",
@@ -256,6 +256,87 @@
         "review": "Revisión"
       }
     },
+    "charter": {
+      "open": "Carta",
+      "title": "Carta del proyecto",
+      "back": "Volver al trabajo",
+      "loading": "Leyendo la carta",
+      "working": "En ello",
+      "state": {
+        "none": "Aún no hay carta",
+        "draft": "Un borrador te espera",
+        "confirmed": "En vigor",
+        "amendment": "Hay cambios que te esperan"
+      },
+      "lead": {
+        "none": "Este proyecto aún no tiene carta. {name} puede redactar una a partir de los archivos del propio proyecto, o puedes escribir tú las líneas. Una carta dice para quién es el proyecto, qué defiende y qué límites no puede cruzar ninguna propuesta.",
+        "draft": "Esto es un borrador. Nada de él está en vigor hasta que lo confirmes. Puedes reformular cada línea, quitarla y añadir las tuyas.",
+        "confirmed": "Confirmaste esta carta {when}. Sigue como está hasta que confirmes un cambio.",
+        "amendment": "Estos cambios te esperan. La carta que confirmaste sigue en vigor hasta que los confirmes."
+      },
+      "draft": "Redactarla a partir de los archivos del proyecto",
+      "redraft": "Leer los archivos otra vez",
+      "confirm": "Confirmar la carta",
+      "confirm_changes": "Confirmar los cambios",
+      "discard": "Descartar el borrador",
+      "discard_changes": "Descartar los cambios",
+      "kept": "Se conservaron {n} de {total} líneas redactadas. Una línea se descarta cuando el pasaje que cita no está en el archivo que nombra.",
+      "missing": "No se encontró en este proyecto: {what}.",
+      "missing_kind": {
+        "readme": "un README",
+        "docs_index": "un índice de la documentación",
+        "decisions": "registros de decisiones",
+        "instructions": "archivos de instrucciones para agentes de código"
+      },
+      "section": {
+        "audience": {
+          "title": "Para quién es",
+          "hint": "Las personas para las que está hecho este proyecto."
+        },
+        "jobs": {
+          "title": "Tareas que quita a las personas",
+          "hint": "Lo que alguien consigue hacer con él, con sus propias palabras."
+        },
+        "principles": {
+          "title": "Lo que defiende",
+          "hint": "A qué se atiene el proyecto cuando una decisión es difícil."
+        },
+        "limits": {
+          "title": "Límites firmes",
+          "hint": "Una frase cada uno, para poder comprobar una propuesta contra ella. Ninguna propuesta puede cruzar uno."
+        },
+        "not": {
+          "title": "Lo que deliberadamente no es",
+          "hint": "Lo que el proyecto deja fuera a propósito."
+        }
+      },
+      "empty": "Aún no hay ninguna línea.",
+      "yours": "Tu línea",
+      "change": {
+        "new": "Nueva",
+        "changed": "Cambiada"
+      },
+      "removed": "Se quitaría",
+      "edit": "Reformular",
+      "edit_label": "Reformular una línea en: {what}",
+      "remove": "Quitar",
+      "save": "Guardar",
+      "cancel": "Cancelar",
+      "add": "Añadir la línea",
+      "add_label": "Una línea tuya para: {what}",
+      "add_placeholder": "Una línea tuya",
+      "error": {
+        "load": "No se pudo leer la carta. {detail}",
+        "charter_changed": "La carta cambió desde que la leíste. Mírala otra vez y decide después.",
+        "charter_no_model": "Ahora mismo no hay ninguna suscripción ni modelo local libre para esto. No se cobró nada. Inténtalo más tarde o escribe tú las líneas.",
+        "charter_no_answer": "El modelo no dio una respuesta utilizable. Inténtalo de nuevo o escribe tú las líneas.",
+        "charter_empty": "Una carta necesita al menos una línea.",
+        "charter_nothing_waits": "Nada espera tu confirmación.",
+        "charter_first_visit": "Confirma primero de qué proyectos se ocupa {name}.",
+        "charter_no_revision": "Este proyecto no tiene ningún commit que se pueda leer.",
+        "charter_no_project": "Este proyecto ya no está en la biblioteca."
+      }
+    },
     "chronicle": {
       "title": "Historial",
       "empty": "El trabajo terminado y el abandonado se anotan aquí, el más reciente primero.",
@@ -289,7 +370,7 @@
       "watching": "Vigilando tus proyectos",
       "paused": "En pausa",
       "open_pr": "Abrir en GitHub",
-      "status_title": "Lo último que hizo Folio",
+      "status_title": "Lo último que hizo Ideas y desarrollo",
       "pr": {
         "draft": "borrador",
         "open": "abierto",
@@ -345,7 +426,10 @@
       "state": {
         "open": "abierta",
         "met": "cumplida",
-        "missed": "no cumplida"
+        "missed": "no cumplida",
+        "met_at_a_cost": "cumplida con un coste",
+        "given_up": "abandonada",
+        "superseded": "sustituida"
       },
       "level": {
         "name": "Alcanzar el nivel {next}",
@@ -401,6 +485,23 @@
         "merged": "fusionadas: {n}"
       },
       "rest": "En reposo desde el {since}: sus últimas {n} propuestas fueron declinadas o descartadas (declinadas: {declined}, descartadas: {discarded}). Hasta el {until} {name} no empieza ninguna de sus propuestas por su cuenta. Aun así puedes aprobarlas."
+    },
+    "research": {
+      "scope": "Delimitando la pregunta",
+      "title": "Investigaciones",
+      "inspect": "Revisando el proyecto",
+      "sources": "Leyendo fuentes",
+      "compare": "Comparando enfoques",
+      "verify": "Verificando las pruebas",
+      "ready": "En espera de desarrollo",
+      "building": "Seguimiento del desarrollo",
+      "closed": "Investigación cerrada",
+      "measured": "Impacto medido",
+      "unknown": "Pruebas insuficientes",
+      "references": "Pruebas",
+      "unread": "Fuentes que no se pudieron leer",
+      "capacity": "La investigación espera recursos libres.",
+      "retry": "La investigación se reintentará más tarde."
     }
   }
 }
