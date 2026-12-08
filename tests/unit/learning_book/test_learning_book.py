@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from dodaios.learning_book import LOOPS, PAGE_SIZE, STATES, TRACKS, LoopRead, build, loops
+from dodaios.learning_book.book import MAX_PAGE_SIZE
 
 DAY = 86_400_000
 NOW = 1_800_000_000_000
@@ -486,3 +487,120 @@ def test_a_row_another_version_wrote_does_not_break_the_page() -> None:
     assert loops.self_build({"builds": "nope", "status": None}).entries == []
     assert loops.self_improvement({}).entries == []
     assert loops.memory({"activity": [{"text": "no time", "ts": "soon"}]}).entries[0]["at_ms"] == 0
+
+
+def test_the_head_counts_only_what_is_strictly_newer_than_the_last_look() -> None:
+    # The Folio lesson was written at exactly NOW - DAY: seen at that look, so not new.
+    book = build(readers(), since_ms=NOW - DAY, now_ms=NOW)
+    assert book["since"]["learned"] == 0
+    assert build(readers(), since_ms=NOW - DAY - 1, now_ms=NOW)["since"]["learned"] == 1
+
+
+def test_a_loop_filter_keeps_that_loops_entries_and_still_names_all_four_loops() -> None:
+    whole = build(readers(), since_ms=0, now_ms=NOW)
+    for name in LOOPS:
+        book = build(readers(), since_ms=0, loop=name, now_ms=NOW)
+        assert [head["loop"] for head in book["loops"]] == list(LOOPS)
+        assert book["loops"] == whole["loops"] and book["unreadable"] == []
+        for track in TRACKS:
+            expected = [r["id"] for r in whole[track]["entries"] if r["loop"] == name]
+            assert [r["id"] for r in book[track]["entries"]] == expected
+            assert book[track]["total"] == len(expected)
+            # What is new is counted over the entries the answer is about.
+            assert book["since"][track] == len(expected)
+
+    # A loop's entries page back on their own: one per page, none lost, none twice.
+    seen: list[str] = []
+    before = None
+    while True:
+        page = build(readers(), loop="folio", track="learned", before_ms=before, limit=1)
+        seen += [row["id"] for row in page["learned"]["entries"]]
+        before = page["learned"]["next_before_ms"]
+        if before is None:
+            break
+    assert seen == ["folio:lesson:7", "folio:check:k1", "folio:check:k2"]
+    with pytest.raises(ValueError):
+        build(readers(), loop="goals")
+
+
+def test_take_back_on_a_build_is_offered_where_built_for_you_offers_undo() -> None:
+    """The rule of ``canUndo`` in views/selfBuild/BuildActions.tsx, and of ``self_build.undo``."""
+
+    def built(state: str, **more: Any) -> dict[str, Any]:
+        return {"id": f"b-{state}", "kind": "skill", "state": state, "title": state, **more}
+
+    made = {"type": "skill", "id": "weekly-report"}
+    answer = {
+        "status": {},
+        "builds": [
+            built("trial", undoable=True, artefact=made),
+            built("kept", undoable=True, artefact=made),
+            # Archived after its trial, the skill it made still exists: Undo removes it.
+            {**built("archived", undoable=False, artefact=made), "id": "b-archived-made"},
+            # Archived before anything was made (an old proposal): nothing to undo.
+            {**built("archived", undoable=False, artefact={}), "id": "b-archived-empty"},
+            built("undone", undoable=False, artefact=made),
+        ],
+    }
+    offered = {row["id"]: row["actions"]["take_back"] for row in loops.self_build(answer).entries}
+    assert offered["self_build:b-archived-made"] == {
+        "method": "POST",
+        "path": "/api/self-build/b-archived-made/undo",
+        "body": None,
+    }
+    assert {key for key, action in offered.items() if action} == {
+        "self_build:b-trial",
+        "self_build:b-kept",
+        "self_build:b-archived-made",
+    }
+
+
+def test_a_candidate_on_trial_is_listed_without_take_back_as_on_its_own_page() -> None:
+    """The Self-improvement page offers Undo only on its stack, never on a candidate."""
+    answer = self_improvement_answer()
+    answer["overview"]["candidates"].append(
+        {
+            "id": "c-canary",
+            "surface": "coding_policy",
+            "target": "policy:tests#candidate",
+            "state": "trial",
+            "author": "trainer",
+            "since_ms": NOW - DAY,
+            "lockable": False,
+        }
+    )
+    rows = {row["id"]: row for row in loops.self_improvement(answer).entries}
+    canary = rows["self_improvement:c-canary"]
+    assert canary["state"] == "on_trial" and canary["actions"]["take_back"] is None
+    # What is in effect from the stack can still be taken back.
+    assert rows["self_improvement:c-live"]["actions"]["take_back"] is not None
+
+
+def test_a_change_taken_back_keeps_the_time_it_went_into_effect() -> None:
+    answer = self_improvement_answer()
+    back = next(row for row in answer["changes"] if row["id"] == "c-back")
+    back["applied_ms"] = NOW - 5 * DAY - 7
+    rows = {row["id"]: row for row in loops.self_improvement(answer).entries}
+    assert rows["self_improvement:c-back"]["at_ms"] == NOW - 5 * DAY - 7
+    # Never applied (an older registry, or a row without the time): when it was made.
+    del back["applied_ms"]
+    rows = {row["id"]: row for row in loops.self_improvement(answer).entries}
+    assert rows["self_improvement:c-back"]["at_ms"] == NOW - 6 * DAY
+
+
+def test_a_mirrored_build_is_known_by_its_author_or_by_its_target() -> None:
+    def mirror(**row: Any) -> dict[str, Any]:
+        return {"surface": "skill", "state": "live", "since_ms": NOW, **row}
+
+    answer = self_improvement_answer()
+    answer["overview"]["stack"] += [
+        mirror(id="by-author", author="self-build", target="weekly-report"),
+        mirror(id="by-target", author="tuner", target="build:b-trial"),
+    ]
+    listed = {row["id"] for row in loops.self_improvement(answer).entries}
+    assert not listed & {"self_improvement:by-author", "self_improvement:by-target"}
+
+
+def test_a_page_is_never_larger_than_the_most_one_request_may_ask_for() -> None:
+    assert build(readers(), limit=10_000, now_ms=NOW)["page_size"] == MAX_PAGE_SIZE
+    assert build(readers(), limit=0, now_ms=NOW)["page_size"] == 1

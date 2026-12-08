@@ -6,16 +6,29 @@
  * WebSocket invalidates `learningBookKeys.all` with them. The memory has no
  * such event, so a slow poll brings its new notes.
  *
+ * A track opened in full, or filtered by one loop, is one infinite query: every
+ * refetch reads its pages again from the newest one down, each anchored at the
+ * page before it as it reads now. So an entry that arrives, leaves or moves in
+ * time while earlier pages are open is never lost and never shown twice.
+ *
  * "Since your last look" is kept in this window's storage, not in the backend:
  * the book has no store of its own (docs/learning-book.md).
  */
-import { useIsFetching, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useIsFetching,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { TRACKS, learningBookApi, type BookAction, type BookEntry, type LearningBook, type Track } from "@/lib/learningBookApi";
 
 export const learningBookKeys = {
   all: ["learning-book"] as const,
   first: (sinceMs: number | null) => ["learning-book", "first", sinceMs] as const,
-  older: (track: Track, beforeMs: number) => ["learning-book", "older", track, beforeMs] as const,
+  /** One track, all of its pages read so far; `loop` null for every loop. */
+  track: (track: Track, loop: string | null) => ["learning-book", "track", track, loop] as const,
 };
 
 /** The loops' own pages: an action from the book makes them read again too. */
@@ -46,7 +59,7 @@ export function noteLook(now = Date.now()): void {
   }
 }
 
-/** The head and the newest page of both tracks. */
+/** The head and the newest page of both tracks, over every loop. */
 export function useLearningBook(sinceMs: number | null) {
   return useQuery({
     queryKey: learningBookKeys.first(sinceMs),
@@ -56,15 +69,38 @@ export function useLearningBook(sinceMs: number | null) {
   });
 }
 
-/** The pages further back in one track, one per `before` the person asked for. */
-export function useOlderEntries(track: Track, befores: number[]) {
-  return useQueries({
-    queries: befores.map((beforeMs) => ({
-      queryKey: learningBookKeys.older(track, beforeMs),
-      queryFn: ({ signal }: { signal: AbortSignal }) => learningBookApi.read({ track, beforeMs }, signal),
-      retry: false,
-    })),
+/**
+ * One track page by page back in time, for every loop (`loop` null) or one.
+ *
+ * `seed` is an answer already in hand whose newest page of this track stands in
+ * for the first page until the query has read its own (the head's, for every
+ * loop), so opening a section in full shows its rows at once. It is never
+ * stored as the query's data. `enabled` false keeps the query idle: a folded
+ * section under "All" reads the head's page and costs nothing.
+ */
+export function useTrackPages(
+  track: Track,
+  loop: string | null,
+  { enabled, seed }: { enabled: boolean; seed?: LearningBook | null },
+) {
+  return useInfiniteQuery({
+    queryKey: learningBookKeys.track(track, loop),
+    queryFn: ({ pageParam, signal }) => learningBookApi.read({ track, loop, beforeMs: pageParam }, signal),
+    initialPageParam: null as number | null,
+    // The next page starts below the last entry of the page before it, as it reads now.
+    getNextPageParam: (last) => last[track]?.next_before_ms ?? null,
+    placeholderData: seed ? { pages: [seed], pageParams: [null] } : undefined,
+    enabled,
+    refetchInterval: SAFETY_POLL_MS,
+    retry: false,
   });
+}
+
+/** The answers a cached query holds: one for the head, one per page of a track. */
+function answersOf(data: unknown): LearningBook[] {
+  if (!data || typeof data !== "object") return [];
+  const pages = (data as Partial<InfiniteData<LearningBook>>).pages;
+  return Array.isArray(pages) ? pages : [data as LearningBook];
 }
 
 /**
@@ -78,15 +114,16 @@ export function useFreshEntry(snapshot: BookEntry | null): BookEntry | null {
   useIsFetching({ queryKey: learningBookKeys.all });
   if (!snapshot) return null;
   // Newest answer first: a page left over from an earlier visit must not win.
-  const answers = client
+  const cached = client
     .getQueryCache()
     .findAll({ queryKey: learningBookKeys.all })
     .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt);
-  for (const answer of answers) {
-    const book = answer.state.data as LearningBook | undefined;
-    for (const track of TRACKS) {
-      const found = book?.[track]?.entries.find((entry) => entry.id === snapshot.id);
-      if (found) return found;
+  for (const query of cached) {
+    for (const book of answersOf(query.state.data)) {
+      for (const track of TRACKS) {
+        const found = book[track]?.entries.find((entry) => entry.id === snapshot.id);
+        if (found) return found;
+      }
     }
   }
   return snapshot;

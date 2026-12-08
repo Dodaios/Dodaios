@@ -2,15 +2,17 @@
  * The learning book's sentences: every entry in the same four parts, whatever
  * loop it comes from. The backend sends facts and counts; the words are here.
  *
- * A change of the Self-improvement loop is worded with that page's own helpers
+ * A change of the Self-improvement loop is named with that page's own helpers
  * and strings (`views/selfImprovement/`, the `self_improvement` chunk), so the
- * book and the page call the same change by the same name.
+ * book and the page call the same change by the same name. What it was expected
+ * to do is the book's own sentence: every number in it is a count of tasks or
+ * requests, never a share or a difference in points (that page has them).
  */
 import { fill } from "@/i18n";
 import type { BookEntry, LoopHead } from "@/lib/learningBookApi";
 import type { LearnedChange, Measurement, NoteTrack } from "@/lib/selfImprovementApi";
-import { claimWords, isPolicy, policyProof, policySentence } from "../selfImprovement/policy";
-import { effectWords, fmtValue, lineSentence, paramTitle } from "../selfImprovement/words";
+import { claimWords, isPolicy, policySentence } from "../selfImprovement/policy";
+import { certainty, fmtValue, lineSentence, paramTitle } from "../selfImprovement/words";
 
 type T = (key: string) => string;
 
@@ -111,8 +113,40 @@ export function evidenceWords(t: T, entry: BookEntry): string {
   return entry.source.evidence;
 }
 
+/** A count of `share` of `n`: a share the loop keeps, said as how many of how many. */
+function countOf(share: unknown, n: number): number | null {
+  return typeof share === "number" && Number.isFinite(share) && n > 0 ? Math.round(share * n) : null;
+}
+
+/**
+ * The measurement that let a change in, in counts: on how many tasks (or, for a
+ * coding rule, requests) it was measured and which way it went. The difference
+ * itself is a score in points and stays on the Self-improvement page.
+ */
+export function proofWords(t: T, found: Measurement | null | undefined): string {
+  const n = typeof found?.n === "number" && found.n > 0 ? Math.round(found.n) : 0;
+  if (!found || !n) return t("learning_book.proof.none");
+  if (found.metric) {
+    // A coding rule's trial: requests with it, against requests without it.
+    const m = typeof found.n_reference === "number" ? Math.round(found.n_reference) : 0;
+    if (found.metric === "pass") {
+      const passed = countOf(found.arms?.candidate?.pass, n);
+      const without = countOf(found.arms?.reference?.pass, m);
+      if (passed !== null && without !== null) return fill(t("learning_book.proof.pass"), { passed, n, without, m });
+      if (passed !== null) return fill(t("learning_book.proof.pass_alone"), { passed, n });
+    }
+    if (found.metric === "cost" || found.metric === "p") return fill(t(`learning_book.proof.${found.metric}`), { n, m });
+    return fill(t("learning_book.proof.requests"), { n, m });
+  }
+  if (typeof found.low !== "number" || typeof found.high !== "number") return t("learning_book.proof.none");
+  const where = certainty(found.low, found.high);
+  if (where !== "unclear") return fill(t(`learning_book.proof.${where}`), { n });
+  const cheaper = typeof found.cost_diff === "number" && found.cost_diff < 0;
+  return fill(t(cheaper ? "learning_book.proof.as_good" : "learning_book.proof.unclear"), { n });
+}
+
 /** What it was expected to do. */
-export function expectedWords(t: T, entry: BookEntry, locale: string): string {
+export function expectedWords(t: T, entry: BookEntry): string {
   const expected = entry.expected;
   const change = entry.loop === "self_improvement" ? changeOf(entry) : null;
   if (change && isPolicy(change)) {
@@ -122,8 +156,7 @@ export function expectedWords(t: T, entry: BookEntry, locale: string): string {
   if (!expected) return t("learning_book.expected.none");
   if (expected.kind === "case") return str(expected.text) || t("learning_book.expected.none");
   if (expected.kind === "admitted" && change) {
-    const admitted = (change.admitted ?? null) as Measurement | null;
-    const proof = isPolicy(change) ? policyProof(t, admitted, locale) : effectWords(t, admitted, locale);
+    const proof = proofWords(t, (change.admitted ?? null) as Measurement | null);
     return fill(t("learning_book.expected.admitted"), { proof });
   }
   if (expected.kind === "remembered") {

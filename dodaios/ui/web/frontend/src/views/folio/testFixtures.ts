@@ -43,6 +43,7 @@ export function readingOverview(): FolioOverview {
   return {
     paused: false,
     investigations: [],
+    capabilities: [],
     research_wait: "",
     first_visit: true,
     syncing: true,
@@ -75,6 +76,7 @@ export function firstVisitOverview(): FolioOverview {
   return {
     paused: false,
     investigations: [],
+    capabilities: [],
     research_wait: "",
     first_visit: true,
     syncing: false,
@@ -587,6 +589,7 @@ export function workingOverview(now = Date.now()): FolioOverview {
   return {
     paused: false,
     investigations: [],
+    capabilities: [],
     research_wait: "",
     first_visit: false,
     syncing: false,
