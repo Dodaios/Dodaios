@@ -322,6 +322,33 @@ def test_a_kind_of_work_is_mastered_after_four_clean_runs_of_the_last_five() -> 
     assert cell("cc").uncertainty == 0.5 and cell("cf").uncertainty == 0.0
 
 
+def test_a_cell_names_its_last_five_settled_runs_the_newest_first() -> None:
+    proposals = [proposal("p")]
+
+    def last(states: str) -> list[dict[str, object]]:
+        (cell,) = record.to_json(history("p", states), proposals, {})["cells"]
+        return cell["last"]
+
+    # Oldest first: clean, corrected, failed, closed, declined, clean, clean.
+    assert last("cxfrdcc") == [
+        {"id": "p-7", "outcome": "clean", "at_ms": 7},
+        {"id": "p-6", "outcome": "clean", "at_ms": 6},
+        {"id": "p-5", "outcome": "declined", "at_ms": 5},
+        {"id": "p-4", "outcome": "closed", "at_ms": 4},
+        {"id": "p-3", "outcome": "failed", "at_ms": 3},
+    ], "five at most, each with its id, one of the record's outcomes and when it ended"
+    assert last("xc") == [
+        {"id": "p-2", "outcome": "clean", "at_ms": 2},
+        {"id": "p-1", "outcome": "corrected", "at_ms": 1},
+    ]
+    assert len(last("c" * 9)) == record.LAST_RUNS == 5
+    held = [*history("p", "c"), ended("held", "p", "stopped", 9)]
+    (cell,) = record.to_json(held, proposals, {})["cells"]
+    assert cell["last"] == [{"id": "p-1", "outcome": "clean", "at_ms": 1}], (
+        "a stopped run is no end"
+    )
+
+
 # ------------------------------------------------------------------ a source rests
 
 

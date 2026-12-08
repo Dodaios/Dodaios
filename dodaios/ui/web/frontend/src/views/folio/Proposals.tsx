@@ -3,15 +3,11 @@
  * claim it would test and how that would be measured, the critic's objection,
  * where it saw the problem, and the order the coding agent would get. The
  * decision (build it or discard it) stands right under the title.
- *
- * Also the form for an idea of the person's own, which opens in the same pane.
  */
 import { useId, useState } from "react";
 import { Check, ChevronRight } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import type { FolioActions } from "@/hooks/useFolio";
 import { aboveLevel, folioApi, type FolioProject, type FolioProposal } from "@/lib/folioApi";
 import { cn } from "@/lib/utils";
@@ -160,79 +156,5 @@ export function ProposalDetail({
         )}
       </div>
     </article>
-  );
-}
-
-/** "Add my own idea": a title and the order for the coding agent, in the reading pane. */
-export function OwnIdea({ project, actions, onClose }: { project: FolioProject; actions: FolioActions; onClose: () => void }) {
-  const t = useT();
-  const [title, setTitle] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [missing, setMissing] = useState(false);
-  const key = `idea:${project.key}`;
-  const titleId = useId();
-  const promptId = useId();
-  const error = missing ? t("folio.idea.missing") : actions.error(key);
-
-  const send = async () => {
-    if (!title.trim() || !prompt.trim()) {
-      setMissing(true);
-      return;
-    }
-    setMissing(false);
-    const done = await actions.run(key, () => folioApi.propose(project.key, title.trim(), prompt.trim()));
-    if (done) onClose();
-  };
-
-  return (
-    <form
-      className={PANE}
-      data-testid="folio-idea-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void send();
-      }}
-    >
-      <DetailHead title={t("folio.idea.open")} />
-      <div className="flex flex-col gap-2">
-        <label htmlFor={titleId} className="text-title font-semibold text-foreground-strong">
-          {t("folio.idea.title_label")}
-        </label>
-        <Input
-          id={titleId}
-          value={title}
-          maxLength={160}
-          autoFocus
-          data-testid="folio-idea-title"
-          onChange={(event) => setTitle(event.target.value)}
-          placeholder={t("folio.idea.title_placeholder")}
-        />
-      </div>
-      <div className="flex flex-col gap-2">
-        <label htmlFor={promptId} className="text-title font-semibold text-foreground-strong">
-          {t("folio.idea.prompt_label")}
-        </label>
-        <Textarea
-          id={promptId}
-          value={prompt}
-          rows={6}
-          className="text-reading"
-          data-testid="folio-idea-prompt"
-          onChange={(event) => setPrompt(event.target.value)}
-          placeholder={t("folio.idea.prompt_placeholder")}
-        />
-      </div>
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="submit" disabled={actions.busy(key)} data-testid="folio-idea-send">
-            {t("folio.idea.send")}
-          </Button>
-          <Button type="button" variant="ghost" onClick={onClose}>
-            {t("folio.idea.cancel")}
-          </Button>
-        </div>
-        {error && <ErrorLine>{error}</ErrorLine>}
-      </div>
-    </form>
   );
 }

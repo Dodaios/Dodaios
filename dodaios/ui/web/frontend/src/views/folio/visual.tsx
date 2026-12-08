@@ -139,7 +139,7 @@ export function PrBadge({ run, compact = false }: { run: FolioRun; compact?: boo
 
 // ------------------------------------------------------------------ a proposal at a glance
 
-const KIND_ICON: Record<string, ReactNode> = {
+export const KIND_ICON: Record<string, ReactNode> = {
   fix: <Bug aria-hidden="true" />,
   test: <TestTube aria-hidden="true" />,
   feature: <Sparkles aria-hidden="true" />,
