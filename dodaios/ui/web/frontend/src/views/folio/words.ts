@@ -60,6 +60,8 @@ export interface ProjectPage {
   building: FolioRun[];
   review: FolioRun[];
   settled: FolioRun[];
+  /** Settled runs a kind of work names that the page's window of runs lacks: no row of the list, a kind of work's detail opens them. */
+  named: FolioRun[];
   /** Proposals that ended without ever becoming a run. */
   dropped: FolioProposal[];
   titles: ReadonlyMap<string, string>;
@@ -78,6 +80,7 @@ export interface ProjectPage {
 export function projectPage(data: FolioOverview, project: FolioProject): ProjectPage {
   const proposals = data.proposals.filter((p) => p.project === project.key);
   const runs = data.runs.filter((r) => r.project === project.key);
+  const named = (data.named_runs ?? []).filter((r) => r.project === project.key);
   const ended = ["merged", "closed", "failed", "declined", "stopped"];
   return {
     project,
@@ -88,8 +91,10 @@ export function projectPage(data: FolioOverview, project: FolioProject): Project
     building: runs.filter((r) => r.state === "building").sort((a, b) => b.updated_ms - a.updated_ms),
     review: runs.filter((r) => r.state === "review").sort((a, b) => b.updated_ms - a.updated_ms),
     settled: runs.filter((r) => ended.includes(r.state)).sort((a, b) => b.updated_ms - a.updated_ms),
+    named,
     dropped: proposals.filter((p) => ["rejected", "discarded", "failed", "closed"].includes(p.state) && !p.run),
-    titles: new Map(data.proposals.map((p) => [p.id, p.title])),
+    // A named run's work is older than the page's proposals: its title comes with the run.
+    titles: new Map([...named.map((run): [string, string] => [run.proposal, run.title]), ...data.proposals.map((p): [string, string] => [p.id, p.title])]),
     kinds: new Map(data.proposals.map((p) => [p.id, p.kind as string])),
     levels: new Map(data.proposals.map((p) => [p.id, p.level as number])),
     checks: data.checks.filter((check) => check.project === project.key),
@@ -235,6 +240,17 @@ export function inbox(page: ProjectPage, kind = ""): Inbox {
     { id: "learned", items: only(learned) },
   ];
   return { groups, all: groups.flatMap((group) => group.items) };
+}
+
+/**
+ * What a key opens: a row of the list or, for a run a kind of work names that
+ * the page's window lacks, its entry of the history; null once it is gone.
+ */
+export function itemOf(page: ProjectPage, key: string): InboxItem | null {
+  const row = inbox(page).all.find((item) => item.key === key);
+  if (row) return row;
+  const run = page.named.find((known) => `past:run:${known.id}` === key);
+  return run ? { key, type: "past", run } : null;
 }
 
 /** The kinds of work that occur in a project, in the page's order; a kind it has no word for follows them. */

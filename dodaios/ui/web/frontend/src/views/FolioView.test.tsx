@@ -984,9 +984,17 @@ describe("the goals it set itself and what it knows about its work", () => {
     await screen.findByTestId("folio-project");
     const goal = rowOf("goal:g-level");
     expect(within(goal).getByTestId("folio-row-title").textContent).toBe("Open: Reach level 3");
-    expect(within(goal).getByTestId("folio-row-meta").textContent).toMatch(/^2 of 5 runs so far, 1 of them merged unchanged\. \u00b7 created /);
-    expect(within(rowOf("goal:g-nudges")).getByTestId("folio-row-meta").textContent).toMatch(/^The median over 5 runs was 1\. \u00b7 updated /);
-    expect(within(rowOf("goal:g-first")).getByTestId("folio-row-meta").textContent).toMatch(/^2 of 5 runs were merged unchanged\. \u00b7 updated /);
+    // A goal's line is facts that end with its time, like every other row: how it ended, how far
+    // its window is counted. Its sentences stand in its detail.
+    const line = (key: string) => [
+      within(rowOf(key)).getByTestId("folio-row-facts").textContent,
+      within(rowOf(key)).getByTestId("folio-row-when").textContent,
+    ];
+    expect(line("goal:g-level")).toEqual(["2 of 5 runs", " \u00b7 created 3 days ago"]);
+    expect(line("goal:g-source")).toEqual(["1 of 4 proposals", expect.stringMatching(/^ \u00b7 created /)]);
+    expect(line("goal:g-nudges")).toEqual(["Met \u00b7 5 of 5 runs", expect.stringMatching(/^ \u00b7 updated /)]);
+    expect(line("goal:g-first")).toEqual(["Missed \u00b7 5 of 5 runs", expect.stringMatching(/^ \u00b7 updated /)]);
+    expect(within(goal).getByTestId("folio-row-meta").textContent).not.toContain("so far");
     // What it knows: one row for each kind of work and level, its state as the icon and its counts as the line.
     const fix = rowOf("cell:scout:fix:1");
     expect(within(fix).getByTestId("folio-row-title").textContent).toBe("Fix \u00b7 level 1 work");
@@ -1000,6 +1008,31 @@ describe("the goals it set itself and what it knows about its work", () => {
     // No legend on the page, and no percentage anywhere.
     expect(screen.queryByTestId("folio-cell-legend")).toBeNull();
     expect(screen.getByTestId("folio-group-learned").textContent).not.toContain("%");
+  });
+
+  it("ends every row's line with its time, which the facts give way to on a narrow window", async () => {
+    renderView();
+    await screen.findByTestId("folio-project");
+    rowKeys();
+    const rows = screen.getAllByTestId("folio-row");
+    // Research has no time in the contract, a check neither: every other row has one.
+    const timed = rows.filter((row) => !["research", "check"].includes(row.dataset.type ?? ""));
+    expect(new Set(timed.map((row) => row.dataset.type))).toEqual(new Set(["review", "proposal", "work", "past", "goal", "cell", "source", "lesson"]));
+    for (const row of timed) {
+      const meta = within(row).getByTestId("folio-row-meta");
+      const when = within(row).getByTestId("folio-row-when");
+      expect(meta.lastElementChild, row.dataset.key).toBe(when);
+      // The time keeps its width; only the facts before it are cut, with an ellipsis.
+      expect(when.className).toContain("shrink-0");
+      expect(when.textContent).toMatch(/(created|updated) /);
+      const facts = within(row).queryByTestId("folio-row-facts");
+      if (facts) {
+        expect(facts.className).toContain("min-w-0");
+        expect(facts.className).toContain("truncate");
+        expect(when.textContent!.startsWith(" · ")).toBe(true);
+      }
+      expect(meta.className).toContain("min-w-0");
+    }
   });
 
   it("opens each goal by itself, as a sentence with its baseline, its progress in counts and its result", async () => {
@@ -1165,6 +1198,30 @@ describe("the goals it set itself and what it knows about its work", () => {
     const lines = within(openRow("cell:scout:fix:1")).getAllByTestId("folio-cell-run");
     expect(lines.map((line) => line.querySelectorAll("button").length)).toEqual([1, 1, 1, 0, 1]);
     expect(lines[3].textContent).toBe("Merged unchanged");
+  });
+
+  it("a run older than the page's window opens from its kind of work, and the history does not list it", async () => {
+    // The backend sends such a run apart from the window: its entry of the history, with the title of its work.
+    const older = state.runs.find((run) => run.id === "r-older-4")!;
+    state.runs = state.runs.filter((run) => run !== older);
+    state.proposals = state.proposals.filter((proposal) => proposal.id !== older.proposal);
+    state.named_runs = [{ ...older, title: "Remove the unused export helper" }];
+    renderView();
+    await screen.findByTestId("folio-project");
+    expect(rowKeys()).not.toContain("past:run:r-older-4");
+    expect(groupKeys("past")).toContain("past:run:r-older-5");
+
+    const lines = within(openRow("cell:scout:fix:1")).getAllByTestId("folio-cell-run");
+    expect(lines.map((line) => line.querySelectorAll("button").length)).toEqual([1, 1, 1, 1, 1]);
+    fireEvent.click(within(lines[4]).getByRole("button", { name: /Remove the unused export helper/ }));
+    const entry = within(screen.getByTestId("folio-pane")).getByTestId("folio-chronicle-entry");
+    expect(entry.dataset.run).toBe("r-older-4");
+    expect(entry.dataset.outcome).toBe("declined");
+    expect(entry.textContent).toContain("Remove the unused export helper");
+    expect(entry.textContent).toContain("The helper is used by the print view, so nothing was removed.");
+    // Back on the list, it is still not a row of the history.
+    fireEvent.click(screen.getByTestId("folio-back"));
+    expect(rowKeys()).not.toContain("past:run:r-older-4");
   });
 
   it("lists every source of proposals as a row, and opens each with its counts and its rest", async () => {
