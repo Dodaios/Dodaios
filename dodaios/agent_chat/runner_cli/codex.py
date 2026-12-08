@@ -467,6 +467,8 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
         # A completed turn wins over a retryable error seen on the way.
         st.status = "done"
         st.error = None
+        st.last_error = None
+        st.limit = LimitSignal()
         return out
     if kind == "turn.failed":
         st.status = "error"
