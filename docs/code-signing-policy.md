@@ -65,14 +65,13 @@ unless specifically requested by the user or the person installing or operating
 it. Dodaios contacts a service only when you connect and use it, for
 example a model provider, a speech provider or a plugin you configured. Those
 services handle data under their own privacy policies. Details are in
-[Privacy and Local Data](product/privacy-safety-and-support/privacy-and-local-data.md)
-and the privacy section of [SECURITY.md](../SECURITY.md#privacy).
+[Privacy and Local Data](product/privacy-safety-and-support/privacy-and-local-data.md).
 
 ## Report a problem
 
 If you believe a file signed with this project's certificate is malicious or
 breaks this policy, report it privately as described in
-[SECURITY.md](../SECURITY.md). You can also contact SignPath at
+[SECURITY.md](../.github/SECURITY.md). You can also contact SignPath at
 support@signpath.io.
 
 ## Maintainer setup
