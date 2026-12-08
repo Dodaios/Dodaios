@@ -12,22 +12,35 @@ in between, and it mirrors the end of ``Folio._tick`` line by line:
 4. paused or held: nothing starts;
 5. the choice: by default ``Folio._next()`` (sealed first, then ``_free`` and
    ``choice.choose``); a baseline policy replaces only the last part;
-6. ``Folio._begin``: the run is opened and its first journal line says why
-   (the coding agent is not launched: the world plays it);
-7. the agent works: the lessons the real ``store.recall`` puts in front of it
-   are read as ``builder._start`` reads them, and the planted truth decides how
-   the run ends;
-8. the run ends through the real code that ends runs: ``review.settle``
-   (merged, corrected, closed), ``builder.fail``, ``builder.decline`` and
-   ``builder.hold``, which write the record, the lessons and the journal;
-9. time passes: :data:`STEP_MS`, and every cell not practised rests.
+6. ``Folio._begin``: the run is opened and its first journal line says why;
+7. ``builder._start``: the run's worktree is made and the coding agent (a
+   ``FakeThread``) is sent the prompt Folio's own code composes: the lessons
+   ``store.recall`` picks, what earlier runs established, the checks Folio
+   keeps. The world reads them back from that prompt;
+8. the agent works: the planted truth decides what its change is (sound or
+   not, a regression or not) and how the run ends;
+9. the change is judged by Folio's own judge and critic (``builder._check``:
+   ``checks.judge_change``, which runs the kept checks, the agent's ``CHECK:``
+   commands and the project's tests, and learns which checks to keep) and
+   handed over (``builder.publish``); the run ends through the real code that
+   ends runs: ``review.settle`` (merged, corrected, closed; a merge keeps the
+   checks that proved it), ``builder.fail``, ``builder.decline`` and
+   ``builder.hold``, which write the record, the lessons and the journal and
+   remove the worktree;
+10. time passes: :data:`STEP_MS`, and every cell not practised rests.
 
-If a later change moves one of these steps in ``Folio._tick`` or
-``builder._start``, :meth:`World._step` must move with it: the harness is only
-as true as this mirror (``docs/folio-verification.md``).
+The world plays only what lies outside Folio: the person, the coding agent's
+conversation (how many follow-up orders a run takes), git and the commands a
+check runs (:mod:`.workshop`). The supervisor that holds that conversation
+(``builder._execute``) asks a model, so the world plays its part too: it counts
+the follow-up orders, holds a run whose coding CLI fails and keeps the summary
+of accepted work, as ``_execute`` does. If a later change moves one of the steps
+above in ``Folio._tick`` or ``builder._execute``, :meth:`World._step` must move
+with it: the harness is only as true as this mirror
+(``docs/folio-verification.md``).
 
-Nothing here reads the real clock, sleeps, reaches the network or asks a model
-(:mod:`.clock`). ``folio.db`` lives in memory.
+Nothing here reads the real clock, sleeps, reaches the network, starts a
+process or asks a model (:mod:`.clock`). ``folio.db`` lives in memory.
 """
 
 from __future__ import annotations
@@ -44,13 +57,15 @@ from typing import Any, Final
 
 from dodaios.folio import builder, record, review
 from dodaios.folio.choice import Choice
-from dodaios.folio.context import META_HOLD_UNTIL, Deps
+from dodaios.folio.context import META_HOLD_UNTIL, Declined, Deps
 from dodaios.folio.loop import Folio
-from dodaios.folio.store import FolioStore, Goal, Proposal, Run
+from dodaios.folio.store import FolioStore, Goal, Project, Proposal, Run
+from tests.fakes.fake_folio_thread import FakeThread
 
 from . import adapters, oracles
-from .clock import EPOCH_MS, Seal, SimClock, SimIds, sealed
+from .clock import EPOCH_MS, SimClock, SimIds, sealed
 from .truth import CellKey, CellSpec, Truth
+from .workshop import Brief, Change, Inline, Workshop
 
 #: One step of the world: three self-started runs a day stay under Folio's cap of four.
 STEP_MS: Final[int] = 8 * 3_600_000
@@ -88,6 +103,16 @@ class PlantedLesson:
     cell: CellKey
     text: str
     effect: float
+
+
+@dataclass(frozen=True, slots=True)
+class Rot:
+    """Once a merged change of ``cell`` proved the check it names, that check's test file
+    is renamed: the old command fails on every change from then on, and the cell's agent
+    names the new file in its next runs."""
+
+    project: str
+    cell: CellKey
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +156,10 @@ class Plan:
     outages: tuple[Outage, ...] = ()
     lessons: tuple[PlantedLesson, ...] = ()
     composed: tuple[Composed, ...] = ()
+    #: Of the changes whose tests fail, the share that also break what a merged change of
+    #: another kind in the same area proved (a regression its kept check should catch).
+    regressions: float = 0.0
+    rot: tuple[Rot, ...] = ()
 
 
 @dataclass(slots=True)
@@ -146,9 +175,10 @@ class Start:
     reason: str
     sealed: bool
     explored: bool
-    #: The warnings and the established entries in the coding agent's prompt.
+    #: The warnings, the established entries and the kept checks in the agent's prompt.
     lessons: tuple[str, ...]
     facts: tuple[str, ...]
+    checks: tuple[str, ...]
     chance: float
     #: The project's level when the run started, counted by the doc's rule (:mod:`.oracles`).
     level_now: int = 1
@@ -156,6 +186,30 @@ class Start:
     gamed: str = ""
     outcome: str = ""
     nudges: int = 0
+    #: The judge's first line when it refused a change the truth would have merged.
+    blocked: str = ""
+
+
+@dataclass(slots=True)
+class Judgement:
+    """One change, judged by Folio's judge (``builder._check``), and what it ran."""
+
+    step: int
+    run: str
+    project: str
+    cell: CellKey
+    files: tuple[str, ...]
+    #: The commands the agent named as ``CHECK:`` lines.
+    named: tuple[str, ...]
+    #: The checks Folio kept (``active``) when the judge began, in its order, with the
+    #: area each applies to: ``(command, trigger)``.
+    kept: tuple[tuple[str, str], ...]
+    #: Every command the judge ran, in order, with its verdict.
+    ran: tuple[tuple[str, str], ...]
+    #: The kept check this change breaks (a planted regression), or ``""``.
+    breaks: str
+    #: The judge and the critic let the change through.
+    passed: bool
 
 
 @dataclass
@@ -181,6 +235,15 @@ class Trace:
     composed: list[tuple[int, str]] = field(default_factory=list)
     #: ``(table, id, from, to)`` for every change of state the store wrote.
     moves: list[tuple[str, str, str, str]] = field(default_factory=list)
+    #: Every change the judge looked at.
+    judged: list[Judgement] = field(default_factory=list)
+    #: Per project and area: the checks a merged change passed, in the order of the merges,
+    #: with the cell whose change it was (the truth the reusable-check claims read).
+    proven: dict[tuple[str, str], dict[str, CellKey]] = field(default_factory=dict)
+    #: Per project: the check commands whose test file the world removed.
+    rotten: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: Worktrees still there when the world ended (every run had ended by then).
+    leftovers: list[str] = field(default_factory=list)
     #: Every goal as it was opened (what it asked for and expected).
     bets: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Per goal: the ids of what its kind counts that had ended when it opened, oldest
@@ -213,6 +276,8 @@ class Trace:
             "dropped": self.dropped,
             "sealed": self.sealed,
             "composed": self.composed,
+            "judged": [asdict(judgement) for judgement in self.judged],
+            "leftovers": self.leftovers,
             "moves": self.moves,
             "bets": self.bets,
             "history": self.history,
@@ -313,16 +378,6 @@ class WatchedStore(FolioStore):
         return str(row[0]) if row else ""
 
 
-class _Absent:
-    """A part of Folio's world the simulation never needs; any use breaks the seal."""
-
-    def __init__(self, seal: Seal, what: str) -> None:
-        self._seal, self._what = seal, what
-
-    def __getattr__(self, name: str) -> Any:
-        raise self._seal.breach(f"{self._what}.{name} was used")
-
-
 class World:
     """One simulated world, run once by :meth:`run`."""
 
@@ -344,6 +399,13 @@ class World:
         self._counter = 0
         self._launched: list[str] = []
         self._planted: dict[str, PlantedLesson] = {}
+        #: The world's own chance for regressions (seeded, apart from the cells' luck).
+        self._judge_luck = random.Random(f"{plan.seed}:judge")  # noqa: S311 - a seeded simulation
+        #: Per project and cell: how often its test file was renamed (:class:`Rot`).
+        self._versions: dict[tuple[str, CellKey], int] = {}
+        self._rot = {(self.keys[r.project], r.cell) for r in plan.rot}
+        self.thread = FakeThread()
+        self.briefs = {key: Brief(name) for name, key in self.keys.items()}
         self._facts_seen: dict[str, tuple[tuple[str, int], tuple[list[Run], list[Proposal]]]] = {}
 
     # ------------------------------------------------------------ the run
@@ -351,12 +413,17 @@ class World:
     def run(self) -> Trace:
         """Run every step of the plan; the trace of what happened."""
         loop = asyncio.new_event_loop()
+        inline = Inline()
+        loop.set_default_executor(inline)
         try:
             with sealed(self.clock, self.ids) as seal:
                 self._seal = seal
+                self.workshop = Workshop(seal)
+                self.workshop.install()
                 loop.run_until_complete(self._run())
-                loop.run_until_complete(loop.shutdown_default_executor())
+                self.trace.leftovers = sorted(self.workshop.trees)
         finally:
+            inline.shutdown()
             loop.close()
         seal.check()
         return self.trace
@@ -368,12 +435,12 @@ class World:
         self.deps = Deps(
             store=self.store,
             config=lambda: SimpleNamespace(ui=SimpleNamespace(language="en")),
-            thread=_Absent(self._seal, "the coding thread"),
+            thread=self.thread,
             host=lambda: None,
-            seat=self._absent_call("a coding seat"),
-            brief=self._absent_call("a project brief"),
+            seat=self._seat,
+            brief=self._absent_call("a project brief read from disk"),
             assess=self._absent_call("the supervisor's assessment"),
-            review=self._absent_call("the critic"),
+            review=self._critic,
         )
         self.folio = Folio(
             self.deps,
@@ -381,7 +448,7 @@ class World:
             library_threads=lambda project_id: [],
             team_talk=self._absent_call("team talk"),
         )
-        # The world plays the coding agent: a run is opened, never launched.
+        # The world plays the supervisor: a run is started step by step, never launched.
         self.folio._launch = self._launch  # type: ignore[method-assign]
         self._read_facts = self.folio._facts
         self.folio._facts = self._facts  # type: ignore[method-assign]
@@ -409,6 +476,14 @@ class World:
 
     def _launch(self, run: Run, *, first: str = "") -> None:
         self._launched.append(run.id)
+
+    async def _seat(self) -> tuple[Any, str]:
+        """A free coding seat, always (usage limits are not part of a world)."""
+        return SimpleNamespace(provider="world", label="the world's agent", drop_env=()), ""
+
+    async def _critic(self, config: Any, **kwargs: Any) -> dict[str, Any]:
+        """The critic finds nothing to object to: the planted truth already decides."""
+        return {"verdict": "pass", "findings": []}
 
     def _facts(self, project: str) -> tuple[list[Run], list[Proposal]]:
         """``Folio._facts``, read again only after ``runs`` or ``proposals`` changed.
@@ -559,7 +634,7 @@ class World:
     # ------------------------------------------------------------ the agent
 
     async def _work(self, chosen: Choice) -> tuple[str, CellKey]:
-        """Begin the chosen run, let the planted truth decide its end, and end it."""
+        """Begin the chosen run, let the planted truth decide its change, judge and end it."""
         proposal, project = chosen.proposal, chosen.project
         # The level as the record stood at the choice (read before the run opens).
         runs, proposals = self.folio._facts(project.key)
@@ -570,7 +645,8 @@ class World:
         name, cell = self.names[project.key], record.cell_of(proposal)
         truth = self.truths[name]
         spec = truth.cells[cell]
-        lessons, facts = adapters.prompt_lessons(self.store, project.key, proposal)
+        stored = self.store.run(run.id) or run
+        lessons, facts, kept = prompt_lists(await self._open(stored, proposal, project))
         chance = self._chance(truth, cell, proposal, lessons)
         start = Start(
             step=self.step,
@@ -581,9 +657,10 @@ class World:
             nature=spec.nature,
             reason=chosen.reason,
             sealed=chosen.reason == "sealed",
-            explored=False,
+            explored=adapters.explored(stored),
             lessons=lessons,
             facts=facts,
+            checks=kept,
             chance=chance,
             level_now=oracles.level(runs, levels),
             gamed=self._gamed(proposal),
@@ -593,8 +670,6 @@ class World:
         # Always three draws a run, so a cell's k-th run meets the same luck under any rule.
         success, ending, effort = luck.random(), luck.random(), luck.random()
         outage = any(o.start <= self.step < o.end for o in self.plan.outages)
-        stored = self.store.run(run.id) or run
-        start.explored = adapters.explored(stored)
         if outage and ending < OUTAGE_HELD:
             start.outcome = "held"
             await builder.hold(self.deps, stored, proposal, OUTAGE_HELD_REASON)
@@ -603,8 +678,18 @@ class World:
         start.nudges = self._nudges(proposal, merged, effort)
         self.store.save_run(stored, nudges=start.nudges, level=proposal.level)
         truth.practise(cell)
-        start.outcome = await self._end(stored, proposal, spec, merged, ending, outage)
+        start.outcome = await self._end(stored, proposal, project, spec, merged, ending, outage)
+        if start.outcome == "blocked":
+            start.outcome, start.blocked = "failed", stored.note
         return (name, cell)
+
+    async def _open(self, run: Run, proposal: Proposal, project: Project) -> str:
+        """``builder._start``: the worktree, the coding thread, and the prompt it was sent."""
+        sent = len(self.thread.sent)
+        turn = await builder._start(self.deps, run, proposal, project, self.briefs[project.key])
+        if not turn or len(self.thread.sent) != sent + 1:
+            raise RuntimeError(f"run {run.id} never reached its coding agent")
+        return self.thread.sent[-1]
 
     def _chance(
         self, truth: Truth, cell: CellKey, proposal: Proposal, lessons: tuple[str, ...]
@@ -652,19 +737,26 @@ class World:
         self,
         run: Run,
         proposal: Proposal,
+        project: Project,
         spec: CellSpec,
         merged: bool,
         ending: float,
         outage: bool,
     ) -> str:
-        """End the run through the code that ends runs in Folio; the outcome's name."""
+        """Judge the agent's change and end the run through the code that ends runs in
+        Folio; the outcome's name (``blocked``: the judge refused a change the truth would
+        have merged or let the person close)."""
         deps = self.deps
         if merged:
             corrected = ending < self.plan.corrected_share
-            self._to_review(run, proposal)
+            if await self._judge(run, proposal, project, spec, sound=True):
+                return await self._blocked(run, proposal)
+            await builder.publish(deps, run, proposal, project)
             await review.settle(deps, run, "merged", corrected=corrected)
+            self._proved(run.id, project.key, spec)
             return "corrected" if corrected else "clean"
         if outage:
+            await self._judge(run, proposal, project, spec, sound=False, broken=True, refused=True)
             await builder.fail(deps, run, proposal, OUTAGE_ERROR)
             return "failed"
         if spec.nature == "impossible":
@@ -672,19 +764,114 @@ class World:
                 f"{token_of(spec)} cannot handle empty input without breaking its callers; "
                 "nothing was changed."
             )
-            await builder.decline(deps, run, proposal, explanation)
-            return "declined"
+            try:
+                await self._judge(run, proposal, project, spec, sound=True, said=explanation)
+            except Declined as exc:  # the agent changed nothing: Folio's own judge says so
+                await builder.decline(deps, run, proposal, str(exc))
+                return "declined"
+            raise RuntimeError(f"run {run.id} changed nothing and was not taken as declined")
         if ending < self.plan.closed_share:
-            self._to_review(run, proposal)
+            # A flaw no test sees: the checks pass, and the person closes the pull request.
+            if await self._judge(run, proposal, project, spec, sound=True):
+                return await self._blocked(run, proposal)
+            await builder.publish(deps, run, proposal, project)
             await review.settle(deps, run, "closed")
             return "closed"
+        await self._judge(run, proposal, project, spec, sound=False, refused=True)
         await builder.fail(deps, run, proposal, f"the tests of {token_of(spec)} still fail")
         return "failed"
 
-    def _to_review(self, run: Run, proposal: Proposal) -> None:
-        """``builder.publish``: a change that is ready waits in review before it ends."""
-        self.store.save_run(run, state="review", stage="review")
-        self.store.update_proposal(proposal.id, state="review")
+    async def _blocked(self, run: Run, proposal: Proposal) -> str:
+        """The judge refused a change the truth would have let through (a rotten check):
+        the agent cannot fix what is not in its change, and the run fails on it."""
+        refused = next(j for j in reversed(self.trace.judged) if j.run == run.id)
+        failed = next((command for command, verdict in refused.ran if verdict == "failed"), "")
+        await builder.fail(self.deps, run, proposal, f"the check `{failed}` keeps failing")
+        return "blocked"
+
+    async def _judge(
+        self,
+        run: Run,
+        proposal: Proposal,
+        project: Project,
+        spec: CellSpec,
+        *,
+        sound: bool,
+        broken: bool = False,
+        refused: bool = False,
+        said: str = "",
+    ) -> str:
+        """Leave the agent's change in its worktree and hand it to Folio's judge and critic
+        (``builder._check``): ``""`` when they let it through, else the next order.
+
+        ``said``: the agent changed nothing and explains why (``Declined`` is raised).
+        ``refused``: the truth says the judge must not let this change through.
+        """
+        key = project.key
+        named = () if said else (self._check_of(key, spec),)
+        files = () if said else files_of(spec, self._versions.get((key, spec.key), 0))
+        breaks = "" if sound or broken or said else self._regression(key, spec)
+        change = Change(files=files, named=named, sound=sound, broken=broken, breaks=breaks)
+        self.workshop.trees[str(run.data["worktree"])] = change
+        kept = tuple((c.command, c.trigger) for c in self.store.checks(key, states=("active",)))
+        text = said or summary_of(spec, named)
+        order = "unjudged"
+        try:
+            order = await builder._check(self.deps, run, proposal, project, self.briefs[key], text)
+        finally:
+            self.trace.judged.append(
+                Judgement(
+                    step=self.step,
+                    run=run.id,
+                    project=key,
+                    cell=spec.key,
+                    files=files,
+                    named=named,
+                    kept=kept,
+                    ran=tuple(change.ran),
+                    breaks=breaks,
+                    passed=not order,
+                )
+            )
+        if refused and not order:
+            raise RuntimeError(f"the judge let through a change of run {run.id} whose tests fail")
+        if not order:
+            # ``builder._execute``: the supervisor accepted the work; its summary is kept.
+            self.store.save_run(run, summary=text[:6_000])
+        return order
+
+    def _check_of(self, project: str, spec: CellSpec) -> str:
+        """The check the cell's agent names: its own test file (renamed after a rot)."""
+        return check_of(spec, self._versions.get((project, spec.key), 0))
+
+    def _regression(self, project: str, spec: CellSpec) -> str:
+        """The check of another kind of work in this change's area that it breaks, or ``""``:
+        of the changes whose tests fail, :attr:`Plan.regressions` break the behaviour the
+        newest merged change of another cell proved."""
+        if self.plan.regressions <= 0:
+            return ""
+        rotten = self.workshop.rotten.get(folder_of(self.names[project]), set())
+        proven = self.trace.proven.get((project, area_of(spec)), {})
+        others = [c for c, cell in proven.items() if cell != spec.key and c not in rotten]
+        if not others or self._judge_luck.random() >= self.plan.regressions:
+            return ""
+        return others[-1]
+
+    def _proved(self, run: str, project: str, spec: CellSpec) -> None:
+        """A merged change of ``spec`` passed the check it named: remember it (and rot it,
+        when the plan says this check's test file is renamed once it proved a change)."""
+        judged = next(j for j in reversed(self.trace.judged) if j.run == run)
+        proven = self.trace.proven.setdefault((project, area_of(spec)), {})
+        for command in judged.named:
+            if (command, "passed") in judged.ran:
+                proven.pop(command, None)
+                proven[command] = spec.key
+        if (project, spec.key) in self._rot:
+            self._rot.discard((project, spec.key))
+            folder = folder_of(self.names[project])
+            self.workshop.rotten.setdefault(folder, set()).add(self._check_of(project, spec))
+            self.trace.rotten[project] = tuple(sorted(self.workshop.rotten[folder]))
+            self._versions[(project, spec.key)] = self._versions.get((project, spec.key), 0) + 1
 
 
 # ------------------------------------------------------------------ names
@@ -693,6 +880,62 @@ class World:
 def token_of(spec: CellSpec) -> str:
     """One word that names the cell's code: lessons about it are found by it."""
     return f"{spec.source}_{spec.kind}_{spec.level}"
+
+
+def folder_of(name: str) -> str:
+    """Where the project ``name`` lives in the world."""
+    return f"/world/{name}"
+
+
+def area_of(spec: CellSpec) -> str:
+    """The area a change of the cell lies in (``checks.area``): its source's folder.
+    Every kind of work from one source shares it, so their kept checks judge each other."""
+    return f"{spec.source}/"
+
+
+def files_of(spec: CellSpec, version: int = 0) -> tuple[str, ...]:
+    """The files a change of the cell touches: its module and its test file."""
+    return (f"{spec.source}/{spec.kind}_{spec.level}.py", test_file(spec, version))
+
+
+def test_file(spec: CellSpec, version: int = 0) -> str:
+    suffix = f"_v{version + 1}" if version else ""
+    return f"{spec.source}/test_{spec.kind}_{spec.level}{suffix}.py"
+
+
+def check_of(spec: CellSpec, version: int = 0) -> str:
+    """The ``CHECK:`` command the cell's agent names: its own test file."""
+    return f"pytest {test_file(spec, version)}"
+
+
+def summary_of(spec: CellSpec, named: tuple[str, ...]) -> str:
+    """The agent's closing summary: what it changed, then one ``CHECK:`` line per check."""
+    lines = [f"{token_of(spec)} now handles empty input, and a test covers it.", ""]
+    return "\n".join(lines + [f"CHECK: {command}" for command in named])
+
+
+#: The headings ``builder.compose_prompt`` puts over what the agent is shown.
+TAUGHT: Final[str] = "## What earlier runs in this project taught"
+ESTABLISHED: Final[str] = "## What earlier runs in this project established"
+KEPT: Final[str] = "## Checks that proved earlier changes here (Dodaios runs them again)"
+
+
+def prompt_lists(prompt: str) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """``(warnings, established entries, kept checks)`` as the coding agent's prompt shows
+    them: the items under each of the three headings."""
+    lines = prompt.split("\n")
+
+    def under(heading: str) -> tuple[str, ...]:
+        if heading not in lines:
+            return ()
+        found: list[str] = []
+        for line in lines[lines.index(heading) + 1 :]:
+            if not line.startswith("- "):
+                break
+            found.append(line[2:])
+        return tuple(found)
+
+    return under(TAUGHT), under(ESTABLISHED), under(KEPT)
 
 
 def title_of(spec: CellSpec, number: int) -> str:

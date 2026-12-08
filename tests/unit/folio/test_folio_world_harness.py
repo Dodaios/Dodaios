@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import socket
+import subprocess
+import sys
 import time
 
 import pytest
 
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
+from dodaios.folio import builder
 from dodaios.folio.choice import Choice
+from dodaios.folio.context import BuildError
+from dodaios.folio.store import Project, Proposal
 from tests.folio_world import worlds
 from tests.folio_world.clock import EPOCH_MS, SimClock, SimIds, WorldLeak, sealed
-from tests.folio_world.driver import STEP_MS, Outage, Plan, World, production
+from tests.folio_world.driver import STEP_MS, Outage, Plan, World, production, prompt_lists
 from tests.folio_world.truth import (
     DECAY_FLOOR,
     DECAY_TOP,
@@ -23,6 +30,7 @@ from tests.folio_world.truth import (
     CellSpec,
     Truth,
 )
+from tests.folio_world.workshop import Change, Workshop
 
 
 def _small(seed: int) -> Plan:
@@ -66,6 +74,88 @@ def test_the_seal_stops_sleeping_and_the_network() -> None:
             asyncio.run(asyncio.sleep(0.01))
     assert time.sleep is real_sleep
     assert len(seal.leaks) == 3
+
+
+def test_the_seal_stops_processes() -> None:
+    """No git, no test command and no coding CLI starts while the world runs."""
+    real_popen, real_system = subprocess.Popen, os.system
+    with sealed(SimClock(EPOCH_MS), SimIds()) as seal:
+        with pytest.raises(WorldLeak):
+            subprocess.run(
+                [sys.executable, "-c", "pass"], check=False, creationflags=NO_WINDOW_CREATIONFLAGS
+            )
+        with pytest.raises(WorldLeak):
+            os.system("exit 0")  # noqa: S605 - never runs: the seal refuses it
+    assert subprocess.Popen is real_popen and os.system is real_system
+    assert len(seal.leaks) == 2
+
+
+def test_the_workshop_answers_only_what_a_run_asks_of_git() -> None:
+    """A worktree is made once, read only after the agent worked in it, and removed once;
+    git is asked nothing but the commit a worktree is at."""
+    with sealed(SimClock(EPOCH_MS), SimIds()) as seal:
+        shop = Workshop(seal)
+        made = shop.make("/p", "folio/a", "main")
+        path = made["worktree"]
+        with pytest.raises(BuildError):
+            shop.make("/p", "folio/a", "main")
+        with pytest.raises(WorldLeak):
+            shop.collect(path, "folio/a", made["base_sha"], "fix: a")
+        shop.trees[path] = Change(files=("src/a.py",), named=("pytest tests/test_a.py",))
+        assert shop.collect(path, "folio/a", made["base_sha"], "fix: a") == ["src/a.py"]
+        assert shop.run_command(["pytest", "tests/test_a.py"], path, timeout=1)[0] == "passed"
+        assert shop.head(["rev-parse", "HEAD"], path)
+        with pytest.raises(WorldLeak):
+            shop.head(["push", "origin"], path)
+        assert shop.remove("/p", path, "folio/a")
+        with pytest.raises(WorldLeak):
+            shop.remove("/p", path, "folio/a")
+        assert len(seal.leaks) == 3
+        seal.leaks.clear()
+
+
+def test_the_world_reads_the_prompt_as_the_agent_gets_it() -> None:
+    """The warnings, established entries and kept checks the world reads from a prompt are
+    exactly the lists ``builder.compose_prompt`` was given, whatever the task text holds."""
+    proposal = Proposal(
+        id="p",
+        project="k",
+        source="issue",
+        kind="fix",
+        title="t",
+        prompt="Do this:\n- one\n- two",
+    )
+    lists = (["a warning", "- dash"], ["a fact"], ["pytest tests/test_a.py", "ruff check src"])
+    prompt = builder.compose_prompt(
+        proposal=proposal,
+        project=Project(key="k", folder="/p"),
+        worktree="/p/.worktrees/x",
+        branch="x",
+        base="main",
+        host="local",
+        mode=1,
+        brief_text="- not a list of the three",
+        lessons=lists[0],
+        facts=lists[1],
+        known_checks=lists[2],
+        tests=["python -m pytest"],
+    )
+    assert prompt_lists(prompt) == tuple(tuple(items) for items in lists)
+    bare = builder.compose_prompt(
+        proposal=proposal,
+        project=Project(key="k", folder="/p"),
+        worktree="/p/.worktrees/x",
+        branch="x",
+        base="main",
+        host="local",
+        mode=1,
+        brief_text="",
+        lessons=[],
+        facts=[],
+        known_checks=[],
+        tests=[],
+    )
+    assert prompt_lists(bare) == ((), (), ())
 
 
 def test_a_swallowed_leak_still_fails_the_world() -> None:
