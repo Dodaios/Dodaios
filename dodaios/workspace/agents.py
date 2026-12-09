@@ -686,7 +686,17 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         homepage="https://antigravity.google",
         description="Google's terminal coding agent — billed against the Google subscription.",
         install=_antigravity_install(),
+        # Force alternate-screen rendering so embedded panes fill the whole tile
+        # and reflow cleanly across grid resizes instead of pinning to the top rows.
+        launch_args=("--settings", '{"altScreenMode":"always"}'),
         trust=ANTIGRAVITY_TRUST,
+        # Official Windows installs place a ``.cmd`` shim in ``<root>/shim/``
+        # beside ``<root>/bin/agy.exe``; invoking the binary directly avoids
+        # wedging ``cmd.exe`` between ConPTY and the TUI.
+        win_shim=WinShim(
+            relative_path=("..", "bin", "agy.exe"),
+            kind="exe",
+        ),
         # No AccountSpec: ``GEMINI_HOME`` is shared; ``agy`` has no ``login`` subcommand.
         extra_path_dirs=("~/.local/bin",),
         file_reference="at",
@@ -928,7 +938,7 @@ def behind_win_shim(spec: WorkspaceAgent, shim: str) -> tuple[str, ...] | None:
         return None
     prefix = Path(shim).resolve().parent
     for relative_path in (layout.relative_path, *layout.fallback_relative_paths):
-        target = prefix.joinpath(*relative_path)
+        target = prefix.joinpath(*relative_path).resolve()
         if not target.is_file():
             continue
         if layout.kind == "exe":
