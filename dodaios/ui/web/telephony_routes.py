@@ -32,7 +32,7 @@ import logging
 import re
 import time
 from typing import Any, cast
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlsplit
 
 import anyio
 from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect
@@ -749,13 +749,21 @@ async def post_voice(request: Request) -> Response:
             algorithm=algorithm,
         )
         if not valid:
+            parsed_public = urlsplit(public_voice_url)
+            public_host = parsed_public.netloc.rsplit("@", 1)[-1]
+            query_keys = sorted(request.query_params.keys())
+            query_param_count = len(request.query_params.multi_items())
             log.warning(
                 "telephony: rejected /voice with invalid signature "
-                "(public_voice_url=%r, query=%r, sig_present=%s, sig_len=%d, "
+                "(path=%r, public_scheme=%r, public_host=%r, query_keys=%s, "
+                "query_param_count=%d, sig_present=%s, sig_len=%d, "
                 "sig_settings_present=%s, algorithm=%r, content_type=%r, "
                 "param_keys=%s, auth_token_set=%s, host=%r, xf_host=%r, xf_proto=%r)",
-                public_voice_url,
-                request.url.query,
+                request.url.path,
+                parsed_public.scheme,
+                public_host,
+                query_keys,
+                query_param_count,
                 bool(signature),
                 len(signature),
                 bool(sig_settings),

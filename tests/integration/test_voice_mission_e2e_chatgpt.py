@@ -151,6 +151,7 @@ def short_root(request: pytest.FixtureRequest) -> Path:
 @pytest.mark.asyncio
 async def test_chatgpt_mission_writes_proof_file_and_reaches_approved(
     short_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Boots the full Phase-6 stack with ``[brain.sub_jarvis].provider=chatgpt``,
     dispatches one mission, waits for completion, and verifies three
@@ -160,6 +161,17 @@ async def test_chatgpt_mission_writes_proof_file_and_reaches_approved(
     ``CriticVerdictReady`` event with verdict=approve was published on
     the mission bus.
     """
+    # Hermetic test runs point JARVIS_DATA_DIR at an empty temp dir (no
+    # jarvis.toml), so load_config() would otherwise default worker=None and
+    # primary='ollama'. Pin the ChatGPT worker provider explicitly and suppress
+    # Windows User-registry env refresh so the live worker/critic path runs on
+    # CodexDirectWorker + _invoke_via_codex_direct as documented.
+    monkeypatch.setattr(
+        "dodaios.core.config.refresh_persisted_env_from_user_registry",
+        lambda *a, **kw: {},
+    )
+    monkeypatch.delenv("JARVIS__BRAIN__SUB_JARVIS__PROVIDER", raising=False)
+    monkeypatch.setenv("JARVIS__BRAIN__WORKER__PROVIDER", "chatgpt")
     # Use a dedicated EMPTY git repo as the worker base, not Personal
     # Jarvis itself. If we used the real repo, the worker would clone
     # main into the per-task worktree and see ~500 source files; live

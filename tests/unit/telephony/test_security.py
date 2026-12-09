@@ -7,6 +7,8 @@ from urllib.parse import quote, urlencode
 from twilio.request_validator import RequestValidator
 
 from dodaios.telephony.security import (
+    MAX_QUERY_LEN,
+    _query_encoding_candidates,
     constant_time_equals,
     generate_call_secret,
     public_url_for,
@@ -78,13 +80,13 @@ def test_public_wss_url_swaps_scheme():
 def test_validate_signature_accepts_query_encoding_equivalents():
     token = "abcdef1234567890"
     base = "https://jarvis.example.com/api/telephony/voice"
-    opening = "Hey vedant sir, it's Omen. Can you hear me clearly now?"
+    opening = "Hello, it's a test call. Can you hear me clearly now?"
     params = {"CallSid": "CA1", "From": "+4930", "To": "+4940"}
 
     plus_url = f"{base}?{urlencode({'opening': opening})}"
     pct_url = f"{base}?{urlencode({'opening': opening}, quote_via=quote, safe='')}"
     subdelim_url = (
-        f"{base}?opening=Hey%20vedant%20sir,%20it's%20Omen.%20Can%20you%20hear%20me%20clearly%20now?"
+        f"{base}?opening=Hello,%20it's%20a%20test%20call.%20Can%20you%20hear%20me%20clearly%20now?"
     )
 
     sig_plus = RequestValidator(token).compute_signature(plus_url, params)
@@ -216,4 +218,148 @@ def test_validate_signature_supports_algorithm_header_and_json_body_sha256():
         url=url,
         params=body,
         algorithm="HMAC_SHA256",
+    )
+    assert validate_twilio_signature(
+        auth_token=token,
+        signature=sig,
+        url=url,
+        params=body,
+        algorithm="sha256",
+    )
+
+    form_url = "https://jarvis.example.com/api/telephony/voice"
+    form_params = {"CallSid": "CA1", "From": "+4930"}
+    form_sig = RequestValidator(token).compute_signature(
+        form_url, form_params, algorithm="HMAC_SHA256"
+    )
+    assert validate_twilio_signature(
+        auth_token=token,
+        signature=form_sig,
+        url=form_url,
+        params=form_params,
+        algorithm="sha256",
+    )
+
+
+def test_validate_signature_fallback_hmac_sha256_when_validator_rejects_algorithm(monkeypatch):
+    import hashlib
+
+    import twilio.request_validator as rv
+
+    token = "abcdef1234567890"
+    form_url = "https://jarvis.example.com/api/telephony/voice"
+    form_params = {"CallSid": "CA1", "From": "+4930"}
+    sha256_form_sig = RequestValidator(token).compute_signature(
+        form_url, form_params, algorithm="HMAC_SHA256"
+    )
+    sha1_form_sig = RequestValidator(token).compute_signature(form_url, form_params)
+
+    body = '{"CallSid":"CA1"}'
+    body_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    body_url = f"https://jarvis.example.com/api/telephony/voice?bodySHA256={body_hash}"
+    sha256_body_sig = RequestValidator(token).compute_signature(
+        body_url, {}, algorithm="HMAC_SHA256"
+    )
+
+    real_validator_cls = RequestValidator
+
+    class _LegacyValidator:
+        """Simulates twilio>=8.0 RequestValidator before ``algorithm`` was supported."""
+
+        def __init__(self, auth_token: str) -> None:
+            self._inner = real_validator_cls(auth_token)
+
+        def compute_signature(self, uri: str, params) -> str:  # noqa: ANN001
+            return self._inner.compute_signature(uri, params)
+
+        def validate(self, uri: str, params, signature: str) -> bool:  # noqa: ANN001
+            return bool(self._inner.validate(uri, params, signature))
+
+    monkeypatch.setattr(rv, "RequestValidator", _LegacyValidator)
+
+    assert validate_twilio_signature(
+        auth_token=token,
+        signature=sha256_form_sig,
+        url=form_url,
+        params=form_params,
+        algorithm="HMAC_SHA256",
+    )
+    assert validate_twilio_signature(
+        auth_token=token,
+        signature=sha256_form_sig,
+        url=form_url,
+        params=form_params,
+        algorithm="sha256",
+    )
+    assert validate_twilio_signature(
+        auth_token=token,
+        signature=sha256_body_sig,
+        url=body_url,
+        params=body,
+        algorithm="HMAC_SHA256",
+    )
+    # Tampered JSON body must fail bodySHA256 verification on fallback path.
+    assert not validate_twilio_signature(
+        auth_token=token,
+        signature=sha256_body_sig,
+        url=body_url,
+        params='{"CallSid":"CA_EVIL"}',
+        algorithm="HMAC_SHA256",
+    )
+    # SHA-1 still delegates cleanly without passing algorithm=.
+    assert validate_twilio_signature(
+        auth_token=token,
+        signature=sha1_form_sig,
+        url=form_url,
+        params=form_params,
+        algorithm=None,
+    )
+
+
+def test_validate_signature_rejects_sha256_mismatch():
+    import hashlib
+
+    token = "abcdef1234567890"
+    url = "https://jarvis.example.com/api/telephony/voice"
+    params = {"CallSid": "CA1", "From": "+4930"}
+    assert not validate_twilio_signature(
+        auth_token=token,
+        signature="invalid-signature",
+        url=url,
+        params=params,
+        algorithm="HMAC_SHA256",
+    )
+
+    body = '{"CallSid":"CA1"}'
+    body_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    body_url = f"{url}?bodySHA256={body_hash}"
+    sig = RequestValidator(token).compute_signature(body_url, {}, algorithm="HMAC_SHA256")
+    assert not validate_twilio_signature(
+        auth_token=token,
+        signature=sig,
+        url=body_url,
+        params='{"CallSid":"CA2"}',
+        algorithm="HMAC_SHA256",
+    )
+
+
+def test_query_encoding_candidates_skips_expansion_for_oversized_query():
+    oversized = "opening=" + ("a+b%20" * ((MAX_QUERY_LEN // 5) + 5))
+    assert len(oversized) > MAX_QUERY_LEN
+    assert _query_encoding_candidates(oversized) == [oversized]
+
+    token = "abcdef1234567890"
+    base = "https://jarvis.example.com/api/telephony/voice"
+    params = {"CallSid": "CA1"}
+    exact_url = f"{base}?{oversized}"
+    alt_url = f"{base}?{oversized.replace('+', '%20')}"
+
+    sig_exact = RequestValidator(token).compute_signature(exact_url, params)
+    sig_alt = RequestValidator(token).compute_signature(alt_url, params)
+
+    assert validate_twilio_signature(
+        auth_token=token, signature=sig_exact, url=exact_url, params=params
+    )
+    assert not validate_twilio_signature(
+        auth_token=token, signature=sig_alt, url=exact_url, params=params
     )

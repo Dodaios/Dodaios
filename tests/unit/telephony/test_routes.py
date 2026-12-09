@@ -489,14 +489,14 @@ def test_voice_webhook_outbound_branch_returns_opening(app, secret_store, fake_c
     [
         # Exact plus-encoded query (urlencode default)
         (
-            urlencode({"opening": "Hey vedant sir, it's Omen. Can you hear me clearly now?"}),
-            urlencode({"opening": "Hey vedant sir, it's Omen. Can you hear me clearly now?"}),
+            urlencode({"opening": "Hello, it's a test call. Can you hear me clearly now?"}),
+            urlencode({"opening": "Hello, it's a test call. Can you hear me clearly now?"}),
         ),
         # Signed with plus-encoding, forwarded with RFC 3986 %20 percent-encoding
         (
-            urlencode({"opening": "Hey vedant sir, it's Omen. Can you hear me clearly now?"}),
+            urlencode({"opening": "Hello, it's a test call. Can you hear me clearly now?"}),
             urlencode(
-                {"opening": "Hey vedant sir, it's Omen. Can you hear me clearly now?"},
+                {"opening": "Hello, it's a test call. Can you hear me clearly now?"},
                 quote_via=quote,
                 safe="",
             ),
@@ -504,27 +504,27 @@ def test_voice_webhook_outbound_branch_returns_opening(app, secret_store, fake_c
         # Signed with %20 percent-encoding, forwarded with plus-encoding
         (
             urlencode(
-                {"opening": "Hey vedant sir, it's Omen. Can you hear me clearly now?"},
+                {"opening": "Hello, it's a test call. Can you hear me clearly now?"},
                 quote_via=quote,
                 safe="",
             ),
-            urlencode({"opening": "Hey vedant sir, it's Omen. Can you hear me clearly now?"}),
+            urlencode({"opening": "Hello, it's a test call. Can you hear me clearly now?"}),
         ),
         # Signed with unencoded RFC 3986 sub-delims (, ' ?), forwarded with plus-encoding
         (
-            "opening=Hey%20vedant%20sir,%20it's%20Omen.%20Can%20you%20hear%20me%20clearly%20now?",
-            urlencode({"opening": "Hey vedant sir, it's Omen. Can you hear me clearly now?"}),
+            "opening=Hello,%20it's%20a%20test%20call.%20Can%20you%20hear%20me%20clearly%20now?",
+            urlencode({"opening": "Hello, it's a test call. Can you hear me clearly now?"}),
         ),
         # Signed with plus-encoding, forwarded with unencoded sub-delims
         (
-            urlencode({"opening": "Hey vedant sir, it's Omen. Can you hear me clearly now?"}),
-            "opening=Hey%20vedant%20sir,%20it's%20Omen.%20Can%20you%20hear%20me%20clearly%20now%3F",
+            urlencode({"opening": "Hello, it's a test call. Can you hear me clearly now?"}),
+            "opening=Hello,%20it's%20a%20test%20call.%20Can%20you%20hear%20me%20clearly%20now%3F",
         ),
         # Signed with lowercase hex percent-escapes, forwarded with uppercase hex
         (
-            "opening=Hey%20vedant%20sir%2c%20it%27s%20Omen.%20Can%20you%20hear%20me%20clearly%20now%3f",
+            "opening=Hello%2c%20it%27s%20a%20test%20call.%20Can%20you%20hear%20me%20clearly%20now%3f",
             urlencode(
-                {"opening": "Hey vedant sir, it's Omen. Can you hear me clearly now?"},
+                {"opening": "Hello, it's a test call. Can you hear me clearly now?"},
                 quote_via=quote,
                 safe="",
             ),
@@ -540,7 +540,7 @@ def test_voice_webhook_outbound_accepts_opening_with_spaces_and_punctuation(
 ):
     from twilio.request_validator import RequestValidator
 
-    opening = "Hey vedant sir, it's Omen. Can you hear me clearly now?"
+    opening = "Hello, it's a test call. Can you hear me clearly now?"
     signed_url = f"https://jarvis.example.com/api/telephony/voice?{signed_query}"
     params = {
         "CallSid": "CAOUT_PUNCT",
@@ -578,7 +578,7 @@ def test_voice_webhook_rejects_replayed_queryless_signature_with_opening(
         "Direction": "inbound",
     }
     sig = RequestValidator(secret_store["twilio_auth_token"]).compute_signature(base_url, params)
-    query = urlencode({"opening": "Hey vedant sir, it's Omen."})
+    query = urlencode({"opening": "Hello, this is a test call."})
     with TestClient(app) as client:
         r = client.post(
             f"/api/telephony/voice?{query}",
@@ -619,7 +619,7 @@ def test_voice_webhook_rejects_tampered_opening_and_plus_confusion(
             headers={"X-Twilio-Signature": sig_plus},
         )
         r_tamper = client.post(
-            "/api/telephony/voice?opening=Hey+vedant+sir",
+            "/api/telephony/voice?opening=Hello+test+caller",
             data=params,
             headers={"X-Twilio-Signature": sig_hello},
         )
@@ -653,7 +653,7 @@ def test_place_call_url_round_trips_through_voice_webhook(
             self.calls = _Calls()
 
     monkeypatch.setattr(twilio.rest, "Client", _Client)
-    opening = "Hey vedant sir, it's Omen. Can you hear me clearly now?"
+    opening = "Hello, it's a test call. Can you hear me clearly now?"
     place_call(
         to="+4915112345678",
         opening=opening,
@@ -760,7 +760,7 @@ def test_voice_webhook_accepts_real_twilio_outbound_form_payload_with_opening(
 ):
     from twilio.request_validator import RequestValidator
 
-    opening = "Hey vedant sir, it's Omen. Can you hear me clearly now?"
+    opening = "Hello, it's a test call. Can you hear me clearly now?"
     signed_query = (
         urlencode({"opening": opening}, quote_via=quote, safe="")
         if use_pct_encoding
@@ -836,10 +836,11 @@ def test_voice_webhook_rejection_logs_safe_non_secret_diagnostics(
     import logging
 
     bad_sig = "bad-sig"
+    raw_query = "opening=ConfidentialCallerGreeting"
     with caplog.at_level(logging.WARNING, logger="dodaios.telephony.routes"):
         with TestClient(app) as client:
             r = client.post(
-                "/api/telephony/voice?opening=Hello",
+                f"/api/telephony/voice?{raw_query}",
                 data={"CallSid": "CA_BAD", "From": "+4930", "To": "+4940"},
                 headers={
                     "X-Twilio-Signature": bad_sig,
@@ -852,15 +853,20 @@ def test_voice_webhook_rejection_logs_safe_non_secret_diagnostics(
     messages = [rec.getMessage() for rec in caplog.records if "rejected /voice" in rec.getMessage()]
     assert len(messages) == 1
     msg = messages[0]
-    assert "public_voice_url='https://jarvis.example.com/api/telephony/voice?opening=Hello'" in msg
-    assert "query='opening=Hello'" in msg
+    assert "path='/api/telephony/voice'" in msg
+    assert "public_scheme='https'" in msg
+    assert "public_host='jarvis.example.com'" in msg
+    assert "query_keys=['opening']" in msg
+    assert "query_param_count=1" in msg
     assert "sig_present=True" in msg
     assert f"sig_len={len(bad_sig)}" in msg
     assert "param_keys=['CallSid', 'From', 'To']" in msg
     assert "auth_token_set=True" in msg
     assert "xf_host='proxy.example.com'" in msg
     assert "xf_proto='https'" in msg
-    # Secrets and raw signature values must never appear in logs.
+    # Raw query values, raw query string, secrets, and signature values must never appear in logs.
+    assert "ConfidentialCallerGreeting" not in msg
+    assert raw_query not in msg
     assert secret_store["twilio_auth_token"] not in msg
     assert bad_sig not in msg
 

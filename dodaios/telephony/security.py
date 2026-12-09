@@ -21,30 +21,38 @@ hard-fail or allow in a test/dev context).
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import hmac
+import inspect
 import re
 import secrets
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
-from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urlsplit, urlunsplit
+from urllib.parse import (
+    parse_qs,
+    parse_qsl,
+    quote,
+    quote_plus,
+    urlencode,
+    urlparse,
+    urlsplit,
+    urlunsplit,
+)
 
 #: Characters a person may type around the digits of a phone number.
 _NUMBER_PUNCTUATION = frozenset("+ -()./")
 _INVALID_PCT_ESCAPE_RE = re.compile(r"%(?![0-9a-fA-F]{2})")
 _PCT_ESCAPE_RE = re.compile(r"%[0-9a-fA-F]{2}")
+_PCT_20_RE = re.compile(r"%20", re.IGNORECASE)
 
-# Deterministic query-encoding profiles Twilio or reverse proxies/tunnels may
-# produce for the same parsed query pairs. Delimiters (&, =, +, #, %) are never
-# included in `safe` so pair boundaries and `+` vs `%2B` remain unambiguous.
-_QUERY_SAFE_PROFILES: tuple[str, ...] = (
-    "",
-    "/",
-    "!'()*",
-    "!'()*/",
-    "!'()*,",
-    "!'()*,/:;?@$",
-    " !'()*,/:;?@$",
-)
+#: Maximum query-string length for which encoding variants are expanded.
+MAX_QUERY_LEN = 2048
+
+# RFC 3986 sub-delims / path-safe characters reverse proxies or tunnels may leave
+# unencoded. Delimiters (&, =, +, #, %) are excluded so pair boundaries and
+# '+' vs '%2B' remain unambiguous.
+_RFC3986_SAFE = "!'()*,/:;?@$"
 
 
 def normalize_caller(number: str | None) -> str:
@@ -103,6 +111,8 @@ def _query_encoding_candidates(raw_query: str) -> list[str]:
     """
     if not raw_query:
         return []
+    if len(raw_query) > MAX_QUERY_LEN:
+        return [raw_query]
 
     candidates: list[str] = [raw_query]
     if _INVALID_PCT_ESCAPE_RE.search(raw_query):
@@ -117,31 +127,23 @@ def _query_encoding_candidates(raw_query: str) -> list[str]:
     if not pairs:
         return candidates
 
-    raw_variants = [
+    pct_canonical = urlencode(pairs, doseq=False, safe="", quote_via=quote)
+    raw_variants = (
         raw_query,
         _normalize_pct_hex(raw_query, upper=True),
         _normalize_pct_hex(raw_query, upper=False),
         raw_query.replace("+", "%20"),
-        re.sub(r"%20", "+", raw_query, flags=re.IGNORECASE),
-    ]
-    for variant in raw_variants:
-        candidates.append(variant)
-        candidates.append(_normalize_pct_hex(variant, upper=True))
-        candidates.append(_normalize_pct_hex(variant, upper=False))
-
-    for quote_via in (quote_plus, quote):
-        for safe in _QUERY_SAFE_PROFILES:
-            encoded = urlencode(pairs, doseq=False, safe=safe, quote_via=quote_via)
-            candidates.append(encoded)
-            candidates.append(_normalize_pct_hex(encoded, upper=False))
-            if "~" in encoded:
-                tilde_encoded = encoded.replace("~", "%7E")
-                candidates.append(tilde_encoded)
-                candidates.append(_normalize_pct_hex(tilde_encoded, upper=False))
+        _PCT_20_RE.sub("+", raw_query),
+        urlencode(pairs, doseq=False, safe="", quote_via=quote_plus),
+        pct_canonical,
+        _normalize_pct_hex(pct_canonical, upper=False),
+        urlencode(pairs, doseq=False, safe=_RFC3986_SAFE, quote_via=quote),
+        urlencode(pairs, doseq=False, safe=_RFC3986_SAFE, quote_via=quote_plus),
+    )
 
     verified: list[str] = [raw_query]
     seen = {raw_query}
-    for candidate in candidates[1:]:
+    for candidate in raw_variants[1:]:
         if candidate in seen or _INVALID_PCT_ESCAPE_RE.search(candidate):
             continue
         try:
@@ -156,7 +158,10 @@ def _query_encoding_candidates(raw_query: str) -> list[str]:
 
 def _webhook_url_candidates(url: str) -> list[str]:
     """Return ``url`` plus equivalent host-case and query-encoding variants."""
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # Unparseable webhook URL returns exact input for strict compare.
+        return [url]
     netlocs = [parts.netloc]
     lower_netloc = parts.netloc.lower()
     if lower_netloc and lower_netloc != parts.netloc:
@@ -219,6 +224,106 @@ def signature_algorithm_from_header(header_value: str | None) -> str | None:
     return None
 
 
+def _normalize_signature_algorithm(algorithm: str | None) -> str | None:
+    """Map supported Twilio signature algorithm names to canonical constants."""
+    if algorithm is None or not algorithm.strip():
+        return "HMAC_SHA1"
+    normalized = algorithm.strip().upper().replace("-", "_")
+    if normalized in {"HMAC_SHA1", "SHA1"}:
+        return "HMAC_SHA1"
+    if normalized in {"HMAC_SHA256", "SHA256"}:
+        return "HMAC_SHA256"
+    return None
+
+
+def _accepts_algorithm_kwarg(fn: Any) -> bool:
+    """Return True if ``fn`` accepts an ``algorithm`` keyword argument."""
+    try:
+        parameters = inspect.signature(fn).parameters
+    except (TypeError, ValueError):  # Non-inspectable C/bound callables assume legacy API.
+        return False
+    return "algorithm" in parameters or any(
+        param.kind == inspect.Parameter.VAR_KEYWORD for param in parameters.values()
+    )
+
+
+def _validator_supports_algorithm(validator: Any) -> bool:
+    """Return True when both ``validate`` and ``compute_signature`` accept ``algorithm``."""
+    validate_fn = getattr(validator, "validate", None)
+    if not callable(validate_fn) or not _accepts_algorithm_kwarg(validate_fn):
+        return False
+    compute_fn = getattr(validator, "compute_signature", None)
+    if callable(compute_fn) and not _accepts_algorithm_kwarg(compute_fn):
+        return False
+    return True
+
+
+def _uri_port_variants(uri: str) -> tuple[str, str]:
+    """Return ``(uri_without_port, uri_with_port)`` matching Twilio's validator."""
+    parsed = urlparse(uri)
+    if parsed.port:
+        uri_with_port = parsed.geturl()
+        host, _, _port = parsed.netloc.rpartition(":")
+        uri_without_port = parsed._replace(netloc=host).geturl()
+    else:
+        uri_without_port = parsed.geturl()
+        port = 443 if parsed.scheme == "https" else 80
+        uri_with_port = parsed._replace(netloc=f"{parsed.netloc}:{port}").geturl()
+    return uri_without_port, uri_with_port
+
+
+def _compute_twilio_hmac_sha256(
+    auth_token: str,
+    uri: str,
+    params: Mapping[str, Any],
+) -> str:
+    """Compute Twilio's base64 HMAC-SHA256 signature for ``uri`` and ``params``."""
+    payload = uri
+    if params:
+        for param_name in sorted(set(params)):
+            if hasattr(params, "getall"):
+                values = params.getall(param_name)
+            elif hasattr(params, "getlist"):
+                values = params.getlist(param_name)
+            else:
+                values = [params[param_name]]
+            for value in sorted(set(values)):
+                payload += param_name + value
+    mac = hmac.new(auth_token.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256)
+    return base64.b64encode(mac.digest()).decode("utf-8").strip()
+
+
+def _validate_hmac_sha256(
+    *,
+    auth_token: str,
+    uri: str,
+    params: Mapping[str, Any] | str,
+    signature: str,
+) -> bool:
+    """Fallback HMAC-SHA256 validator when ``RequestValidator`` lacks ``algorithm``."""
+    parsed = urlparse(uri)
+    query = parse_qs(parsed.query)
+    valid_body_hash = True
+    effective_params: Mapping[str, Any]
+    if isinstance(params, str):
+        body_hashes = query.get("bodySHA256")
+        if not body_hashes:
+            return False
+        computed_hash = hashlib.sha256(params.encode("utf-8")).hexdigest().strip()
+        valid_body_hash = hmac.compare_digest(computed_hash, body_hashes[0])
+        effective_params = {}
+    else:
+        effective_params = params
+
+    uri_without_port, uri_with_port = _uri_port_variants(uri)
+    sig_without_port = _compute_twilio_hmac_sha256(auth_token, uri_without_port, effective_params)
+    sig_with_port = _compute_twilio_hmac_sha256(auth_token, uri_with_port, effective_params)
+    return valid_body_hash and (
+        hmac.compare_digest(sig_without_port, signature)
+        or hmac.compare_digest(sig_with_port, signature)
+    )
+
+
 def validate_twilio_signature(
     *,
     auth_token: str | None,
@@ -249,6 +354,9 @@ def validate_twilio_signature(
     target_url = (url or "").strip()
     if not auth_token or not sig or not target_url:
         return False
+    normalized_algorithm = _normalize_signature_algorithm(algorithm)
+    if normalized_algorithm is None:
+        return False
     try:
         from twilio.request_validator import (
             RequestValidator,
@@ -257,17 +365,36 @@ def validate_twilio_signature(
         return False
     validator = RequestValidator(auth_token)
     normalized_params = _normalize_twilio_params(params)
-    try:
-        if algorithm is None:
-            return any(
-                validator.validate(candidate_url, normalized_params, sig)
-                for candidate_url in _webhook_url_candidates(target_url)
+
+    def _validate_candidate(candidate_url: str) -> bool:
+        if isinstance(normalized_params, str) and "bodySHA256" not in parse_qs(
+            urlparse(candidate_url).query
+        ):
+            return False
+        if normalized_algorithm == "HMAC_SHA1":
+            return bool(validator.validate(candidate_url, normalized_params, sig))
+        if _validator_supports_algorithm(validator):
+            return bool(
+                validator.validate(
+                    candidate_url,
+                    normalized_params,
+                    sig,
+                    algorithm=normalized_algorithm,
+                )
             )
+        return _validate_hmac_sha256(
+            auth_token=auth_token,
+            uri=candidate_url,
+            params=normalized_params,
+            signature=sig,
+        )
+
+    try:
         return any(
-            validator.validate(candidate_url, normalized_params, sig, algorithm=algorithm)
+            _validate_candidate(candidate_url)
             for candidate_url in _webhook_url_candidates(target_url)
         )
-    except Exception:  # noqa: BLE001 - never let a malformed input raise
+    except ValueError:  # Malformed URL/IPv6 bracket errors reject signature as False.
         return False
 
 

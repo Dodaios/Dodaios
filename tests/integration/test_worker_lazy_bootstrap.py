@@ -14,7 +14,6 @@ the already-built Brain.
 from __future__ import annotations
 
 import os
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -134,7 +133,15 @@ def test_force_spawn_heuristic_triggers_when_tool_present() -> None:
     via the bypass at manager.py:909, which is correct behaviour and unrelated
     to the lazy-resolver fix.
     """
+    from dodaios.core.config import BrainTierConfig
+
     brain = build_default_brain(tier="router")
+    # Hermetic test runs have no keyring secrets, so load_config() defaults to
+    # primary='ollama' and worker=None, which _heavy_worker_provider_viable()
+    # rejects. Pin a viable worker provider (matching test_routing.py) so this
+    # test exercises the lazy-resolver heuristic rather than keyless fallback.
+    if brain._config.brain.worker is None:
+        brain._config.brain.worker = BrainTierConfig(provider="claude-api")
     # These phrases rely on the legacy verb heuristic, which only fires in
     # permissive mode (the shipped default is "strict", which requires explicit
     # spawn phrases). This test targets the lazy-resolver fix — that the tool is
@@ -299,8 +306,8 @@ def test_set_worker_bootstrap_failed_round_trips() -> None:
 @pytest.mark.asyncio
 async def test_execute_short_circuits_on_bootstrap_failed() -> None:
     """When the bootstrap-failed sentinel is set, spawn_worker must
-    return the permanent-failure ack ("konnte nicht initialisiert werden")  # i18n-allow (matches production error text)
-    INSTEAD of the transient "noch nicht bereit" message. The user is  # i18n-allow (matches production error text)
+    return the permanent-failure ack ("konnte nicht initialisiert werden")  # i18n-allow
+    INSTEAD of the transient "noch nicht bereit" message. The user is  # i18n-allow
     otherwise told to wait for something that will never happen."""
     brain = build_default_brain(tier="router")
     tool = brain._tools["spawn_worker"]
@@ -312,6 +319,6 @@ async def test_execute_short_circuits_on_bootstrap_failed() -> None:
     )
     assert result.success is False
     assert result.error is not None
-    assert "konnte nicht initialisiert werden" in result.error  # i18n-allow (matches production error text)
+    assert "konnte nicht initialisiert werden" in result.error  # i18n-allow
     # Make sure we didn't fall through to the transient-failure branch.
     assert "noch nicht bereit" not in result.error  # i18n-allow (matches production error text)

@@ -21,13 +21,20 @@ Failed runs retain their diagnostic log under ``eval-results/`` (gitignored).
 from __future__ import annotations
 
 import asyncio
+import gc
+import inspect
+import logging
+import os
+import shutil
 import socket
 import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -46,6 +53,11 @@ from dodaios.agent_runtimes.base import RuntimeTurn  # noqa: E402
 from dodaios.agent_runtimes.model_map import prepare_route  # noqa: E402
 from dodaios.core import runtime_refs  # noqa: E402
 from dodaios.core.config import load_config  # noqa: E402
+
+log = logging.getLogger(__name__)
+
+_SHARING_VIOLATION_WINERROR = 32
+_DEFAULT_RMTREE_DELAYS_S: tuple[float, ...] = (0.05, 0.1, 0.2, 0.4, 0.8, 1.5, 2.0)
 
 
 def _free_port() -> int:
@@ -197,25 +209,27 @@ async def main(name: str, provider: str, wanted: str) -> int:
 
         runner_api.build_brain = lambda provider, model: ReplayRuntimeBrain()
     try:
-        with tempfile.TemporaryDirectory(prefix=f"jarvis-{name}-gateway-e2e-") as directory:
-            tmp = Path(directory)
-            base.runtimes_root = lambda: tmp / "agent_runtimes"
-            ledger.set_ledger_path(tmp / "usage.db")
-            gateway._CATALOG = ModelCatalog(cache_path=tmp / "catalog.json")
-            result = 1
-            try:
-                result = await _check(name, provider, wanted, tmp, replay=replay)
-                return result
-            finally:
-                await driver(name).stop()
-                await asyncio.to_thread(ledger.flush)
-                # Gateway calls are metered: the ledger writer holds usage.db in
-                # this folder open, so it is closed (pointed back) before the
-                # folder is removed — on Windows an open file blocks that.
-                await asyncio.to_thread(ledger.set_ledger_path, previous_ledger)
-                gateway._CATALOG = previous_catalog
-                if result != 0:
-                    _keep_diagnostics(name, tmp)
+        tmp = Path(tempfile.mkdtemp(prefix=f"jarvis-{name}-gateway-e2e-"))
+        base.runtimes_root = lambda: tmp / "agent_runtimes"
+        ledger.set_ledger_path(tmp / "usage.db")
+        gateway._CATALOG = ModelCatalog(cache_path=tmp / "catalog.json")
+        result = 1
+        body_failed = False
+        try:
+            result = await _check(name, provider, wanted, tmp, replay=replay)
+            return result
+        except BaseException:
+            body_failed = True
+            raise
+        finally:
+            await _teardown_run(
+                name=name,
+                tmp=tmp,
+                previous_ledger=previous_ledger,
+                previous_catalog=previous_catalog,
+                keep_diagnostics=result != 0,
+                suppress_errors=body_failed,
+            )
     finally:
         gateway._client = previous_client
         gateway.subscription_ready = previous_ready
@@ -224,6 +238,206 @@ async def main(name: str, provider: str, wanted: str) -> int:
         ledger.set_ledger_path(previous_ledger)
         base.runtimes_root = previous_root
         runtime_refs.set_api_base_url(previous_url or "")
+
+
+def _is_sharing_violation(exc: BaseException) -> bool:
+    """Return whether *exc* is a Windows file-sharing violation (``WinError 32``)."""
+    return (
+        isinstance(exc, OSError)
+        and getattr(exc, "winerror", None) == _SHARING_VIOLATION_WINERROR
+    )
+
+
+def _rmtree_with_retry(
+    path: Path,
+    *,
+    delays: Sequence[float] = _DEFAULT_RMTREE_DELAYS_S,
+    sleep: Callable[[float], None] = time.sleep,
+    rmtree: Callable[[Path], None] = shutil.rmtree,
+) -> None:
+    """Remove *path* recursively, retrying boundedly on Windows ``WinError 32`` locks."""
+    if not path.exists():
+        return
+    for attempt, delay in enumerate((*delays, None), start=1):
+        try:
+            rmtree(path)
+            return
+        except OSError as exc:
+            if not _is_sharing_violation(exc) or delay is None:
+                raise
+            log.info(
+                "Temporary directory %s still locked (WinError 32, attempt %d/%d); "
+                "retrying in %.2fs: %s",
+                path,
+                attempt,
+                len(delays) + 1,
+                delay,
+                exc,
+            )
+            gc.collect()
+            sleep(delay)
+
+
+def _path_prefixes(tmp: Path) -> tuple[str, ...]:
+    candidates = {tmp}
+    try:
+        candidates.add(tmp.resolve())
+    except OSError as exc:
+        log.debug("Failed to resolve temp path %s during process scan: %s", tmp, exc)
+    return tuple(sorted({os.path.normcase(os.path.normpath(str(p))) for p in candidates}))
+
+
+def _matches_temp_dir(value: str, prefixes: tuple[str, ...]) -> bool:
+    if not value:
+        return False
+    normal = os.path.normcase(os.path.normpath(value))
+    return any(
+        normal == prefix or normal.startswith(prefix.rstrip("\\/") + os.sep)
+        for prefix in prefixes
+    )
+
+
+def _lingering_runtime_processes(tmp: Path) -> list[Any]:
+    """Return running processes anchored in *tmp* (excluding this process)."""
+    import psutil
+
+    prefixes = _path_prefixes(tmp)
+    own_pid = os.getpid()
+    matched: dict[int, Any] = {}
+    candidates: list[Any] = []
+    try:
+        candidates.extend(psutil.Process(own_pid).children(recursive=True))
+    except (psutil.Error, OSError) as exc:
+        log.debug("Failed to list direct child processes during cleanup: %s", exc)
+    try:
+        candidates.extend(psutil.process_iter(["pid"]))
+    except (psutil.Error, OSError) as exc:
+        log.debug("Failed to enumerate processes during cleanup: %s", exc)
+    for proc in candidates:
+        pid = getattr(proc, "pid", None)
+        if not isinstance(pid, int) or pid == own_pid or pid in matched:
+            continue
+        try:
+            cwd = proc.cwd()
+        except (psutil.Error, OSError):  # process exited or access denied on unrelated OS process
+            cwd = ""
+        try:
+            cmdline = proc.cmdline()
+        except (psutil.Error, OSError):  # process exited or access denied on unrelated OS process
+            cmdline = []
+        if _matches_temp_dir(cwd, prefixes) or any(
+            prefix in os.path.normcase(os.path.normpath(arg))
+            for arg in cmdline
+            for prefix in prefixes
+        ):
+            matched[pid] = proc
+    return list(matched.values())
+
+
+def _reap_lingering_runtime_processes(tmp: Path, *, timeout_s: float = 5.0) -> None:
+    """Wait for or terminate any surviving processes anchored inside *tmp*."""
+    import psutil
+
+    matched = _lingering_runtime_processes(tmp)
+    if not matched:
+        return
+    pids = [proc.pid for proc in matched]
+    log.info("Waiting for lingering runtime process(es) %s under %s", pids, tmp)
+    _gone, alive = psutil.wait_procs(matched, timeout=min(timeout_s, 1.0))
+    if not alive:
+        return
+    for proc in alive:
+        try:
+            proc.terminate()
+        except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
+            log.debug("Could not terminate lingering pid %s: %s", proc.pid, exc)
+    _gone, alive = psutil.wait_procs(alive, timeout=min(timeout_s, 2.0))
+    if not alive:
+        return
+    for proc in alive:
+        try:
+            proc.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
+            log.debug("Could not kill lingering pid %s: %s", proc.pid, exc)
+    psutil.wait_procs(alive, timeout=min(timeout_s, 2.0))
+
+
+async def _close_gateway_resources() -> None:
+    """Close cached gateway HTTP clients, refresh tasks, and provider brains."""
+    for client in list(gateway._CLIENTS.values()):  # noqa: SLF001 — release pooled sockets
+        pool = getattr(client, "_http_pool", None) or getattr(client, "http_pool", None)
+        if pool is not None and callable(getattr(pool, "aclose", None)):
+            await pool.aclose()
+            continue
+        for method_name in ("aclose", "close"):
+            closer = getattr(client, method_name, None)
+            if not callable(closer):
+                continue
+            outcome = closer()
+            if inspect.isawaitable(outcome):
+                await outcome
+            break
+
+    refresh_tasks = list(gateway._METADATA_REFRESH.values())  # noqa: SLF001 — cancel refreshes
+    gateway._METADATA_REFRESH.clear()  # noqa: SLF001
+    for task in refresh_tasks:
+        task.cancel()
+    if refresh_tasks:
+        await asyncio.gather(*refresh_tasks, return_exceptions=True)
+
+    gateway.reset()
+
+    closing_tasks = list(gateway._CLOSING)  # noqa: SLF001 — wait for brain client closures
+    if closing_tasks:
+        await asyncio.gather(*closing_tasks, return_exceptions=True)
+
+
+async def _teardown_run(
+    *,
+    name: str,
+    tmp: Path,
+    previous_ledger: Path,
+    previous_catalog: Any,
+    keep_diagnostics: bool,
+    suppress_errors: bool,
+) -> None:
+    """Stop runtimes, close SQLite/gateway handles, save diagnostics, and remove *tmp*."""
+    from dodaios.costs import ledger
+
+    first_error: BaseException | None = None
+
+    async def run_step(label: str, action: Callable[[], Any]) -> None:
+        nonlocal first_error
+        try:
+            outcome = action()
+            if inspect.isawaitable(outcome):
+                await outcome
+        except Exception as exc:  # noqa: BLE001 — teardown must complete all steps before failing
+            log.warning("Gateway e2e cleanup step %s failed: %s", label, exc, exc_info=True)
+            if first_error is None:
+                first_error = exc
+
+    await run_step("stop runtime driver", lambda: driver(name).stop())
+    await run_step(
+        "reap lingering runtime processes",
+        lambda: asyncio.to_thread(_reap_lingering_runtime_processes, tmp),
+    )
+    await run_step("close gateway resources", _close_gateway_resources)
+    await run_step("flush usage ledger", lambda: asyncio.to_thread(ledger.flush))
+    # Gateway calls are metered: the ledger writer holds usage.db in this
+    # folder open, so it is closed (pointed back) before the folder is removed
+    # — on Windows an open file blocks removal.
+    await run_step(
+        "close usage ledger",
+        lambda: asyncio.to_thread(ledger.set_ledger_path, previous_ledger),
+    )
+    gateway._CATALOG = previous_catalog  # noqa: SLF001 — restore prior catalog reference
+    if keep_diagnostics:
+        await run_step("keep diagnostics", lambda: _keep_diagnostics(name, tmp))
+    gc.collect()
+    await run_step("remove temporary directory", lambda: asyncio.to_thread(_rmtree_with_retry, tmp))
+    if first_error is not None and not suppress_errors:
+        raise first_error
 
 
 def _keep_diagnostics(name: str, tmp: Path) -> None:
