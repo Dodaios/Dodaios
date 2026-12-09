@@ -29,9 +29,9 @@ account) so every consent screen looks consistent and survives team changes:
 
 ---
 
-## 1. Wave 1 — Already-shipped families (5 families, 16 plugins)
+## 1. Wave 1 — Already-shipped families (6 families, 17 plugins)
 
-These five families already ship a public `client_id` in
+These six families already ship a public `client_id` in
 `dodaios/marketplace/publisher_clients.py`. No end-user developer setup is
 needed, but production verification, rebranding, or clean E2E evidence is still
 pending.
@@ -41,12 +41,13 @@ pending.
 | `google` | `gmail`, `google_drive`, `google_calendar`, `youtube_music`, `youtube_studio`, `google_cloud` | Desktop PKCE + broker | `/oauth/google/token` | 1. Rename consent screen from "Personal Jarvis" to "Dodaios". 2. Switch Google Auth Platform audience from **Testing** to **In Production** (removes the hard 7-day refresh expiry). 3. Submit Google OAuth Verification (sensitive: Calendar, YouTube, Cloud; restricted: Gmail `mail.google.com`, Drive `drive` -> requires annual CASA Tier-2 assessment for >100 users). 4. Remove local expert `own` override on maintainer box and run clean 7-stage E2E pass. | Indefinite in Production (revoked only after 6 months idle, password change on Gmail scopes, >100 live tokens, or project-wide revoke). |
 | `microsoft` | `outlook`, `onedrive`, `teams`, `sharepoint`, `onenote`, `microsoft_todo`, `azure` | Public Entra PKCE (no secret, no broker) | None | 1. Rename Entra app to `Dodaios`. 2. Complete **Microsoft Partner Network Publisher Verification** (removes the "unverified" warning in consent). 3. Verify `http://127.0.0.1:43891/oauth/callback` across all 7 plugins in a clean 7-stage E2E pass. | Indefinite sliding 90-day window (local 12h keep-alive keeps it warm; enterprise Conditional Access policies may enforce shorter org ceilings). |
 | `github` | `github` | Device Flow (no secret, no broker) | None | 1. Rename OAuth App to `Dodaios` with current logo. 2. Run clean 7-stage E2E pass (`connect -> smoke -> reconnect -> restart`). | **Non-expiring** (GitHub OAuth App user tokens do not expire unless revoked or idle 1 year). |
-| `slack` | `slack` | PKCE + HTTPS broker callback | `/oauth/slack/token`, `/oauth/slack/callback` | 1. Confirm `SLACK_CLIENT_SECRET` is set in production Cloudflare Worker. 2. Confirm `https://token.personaljarvis.ai/oauth/slack/callback` (and future `dodaios.ai` alias) is registered in the Slack app. 3. Enable **Public Distribution** / submit to Slack Marketplace. 4. Run clean 7-stage E2E pass. | Access token 12h; rotating refresh token stays alive while refreshed regularly (unrotated PKCE refresh tokens cap at 30 days). |
+| `gitlab` | `gitlab` | Public PKCE (`http://127.0.0.1:3126/oauth/callback`, `api` scope, no secret, no broker) | None | 1. Confirm app name/logo on gitlab.com (`Dodaios`). 2. Run clean 7-stage E2E pass (`connect -> smoke -> reconnect -> restart`). | Access token 2h; rotating refresh token stays alive indefinitely while refreshed. |
+| `slack` | `slack` | PKCE + HTTPS broker callback | `/oauth/slack/token`, `/oauth/slack/callback` | 1. Confirm `SLACK_CLIENT_SECRET` is set in production Cloudflare Worker (verified live). 2. Confirm `https://token.personaljarvis.ai/oauth/slack/callback` (and future `dodaios.ai` alias) is registered in the Slack app. 3. Enable **Public Distribution** / submit to Slack Marketplace. 4. Run clean 7-stage E2E pass. | Access token 12h; rotating refresh token stays alive while refreshed regularly (unrotated PKCE refresh tokens cap at 30 days). |
 | `figma` | `figma` | PKCE + broker (`client_secret_basic`) | `/oauth/figma/token` | 1. Submit the Figma OAuth app for **Public Review** (currently draft-only for its own team). 2. Run clean 7-stage E2E pass with a non-team account. | 90-day access token + refreshable via broker (`https://api.figma.com/v1/oauth/refresh`). |
 
 ---
 
-## 2. Wave 2 — Missing publisher OAuth families (10 families + Shopify draft)
+## 2. Wave 2 — Missing publisher OAuth families (9 families + Shopify draft)
 
 Register these apps in priority order, add any confidential secret to the
 Cloudflare Worker (`workers/token-broker`), add the public `client_id` to
@@ -55,16 +56,7 @@ secret or HTTPS callback is required), then run the 7-stage E2E audit.
 
 ### 2a. Fast registrations (no lengthy marketplace gate)
 
-#### 1. `gitlab` (`gitlab`)
-- **Portal:** `https://gitlab.com/-/user_settings/applications` (or Dodaios GitLab Group -> Settings -> Applications)
-- **App type:** Public PKCE application (`Confidential: unchecked`) — **no broker required** when registered as non-confidential PKCE.
-- **Redirect URI:** `http://127.0.0.1:3126/oauth/callback`
-- **Scopes:** `api`
-- **Token endpoint:** `https://gitlab.com/oauth/token`
-- **Code wiring:** Move the already-provisioned public `client_id` into `SHIPPED_PUBLIC_CLIENT_IDS["gitlab"]` (note: a local publisher secret already exists on the maintainer machine; verify it is non-confidential before shipping).
-- **Refresh longevity:** Access token 2h; refresh token rotates and stays alive indefinitely while refreshed.
-
-#### 2. `x` (`x`)
+#### 1. `x` (`x`)
 - **Portal:** `https://developer.x.com/en/portal/projects-and-apps`
 - **App type:** OAuth 2.0 App (`Native App` for public PKCE without secret, or `Web App / Confidential` with Basic Auth via broker `/oauth/x/token`).
   - Recommendation: test **Native App (Public PKCE)** first so no broker secret is needed; if X requires confidential auth for the chosen tier, route through `/oauth/x/token` (`client_secret_basic`).

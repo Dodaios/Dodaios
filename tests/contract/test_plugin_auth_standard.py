@@ -698,8 +698,16 @@ async def test_list_plugins_exposes_fallback_and_device_standard(monkeypatch):
     gitlab = by_id["gitlab"]
     assert gitlab["fallback_auth"]["mode"] == "pat_paste"
     assert gitlab["auth_standard"]["fallback"] is True
-    assert gitlab["auth_standard"]["ready"] is False
-    assert gitlab["oauth_client_configured"] is False
+    assert gitlab["auth_standard"]["ready"] is True
+    assert gitlab["auth_standard"]["source"] == "publisher"
+    assert gitlab["oauth_client_configured"] is True
+
+    # HubSpot still waits for its publisher client, so the PAT fallback stays active.
+    hubspot = by_id["hubspot"]
+    assert hubspot["fallback_auth"]["mode"] == "pat_paste"
+    assert hubspot["auth_standard"]["fallback"] is True
+    assert hubspot["auth_standard"]["ready"] is False
+    assert hubspot["oauth_client_configured"] is False
 
     outlook = by_id["outlook"]
     assert outlook["fallback_auth"] is None

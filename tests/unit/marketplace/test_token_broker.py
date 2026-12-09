@@ -188,8 +188,22 @@ def test_broker_family_lookup_is_exact() -> None:
     assert broker_family_for_client(GOOGLE_ID) == "google"
     assert broker_family_for_client(SLACK_ID) == "slack"
     assert broker_family_for_client(SHIPPED_PUBLIC_CLIENT_IDS["microsoft"]) is None
+    assert broker_family_for_client(SHIPPED_PUBLIC_CLIENT_IDS["gitlab"]) is None
     assert broker_family_for_client("own.apps.googleusercontent.com") is None
     assert broker_family_for_client(None) is None
+
+
+def test_shipped_gitlab_public_client_needs_no_secret_or_broker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _secrets(monkeypatch, {})
+    placeholder = "REPLACE_WITH_JARVIS_GITLAB_CLIENT_ID"
+    resolved = resolve_client("gitlab", placeholder, None)
+    assert resolved.client_id == SHIPPED_PUBLIC_CLIENT_IDS["gitlab"]
+    assert resolved.client_secret is None
+    assert resolved.source == "publisher"
+    assert resolved.token_broker is None
+    assert is_standard_ready("gitlab", placeholder) is True
 
 
 def test_brokers_are_https_on_the_project_host() -> None:
