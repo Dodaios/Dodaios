@@ -208,6 +208,21 @@ def _account_facts(path: Path) -> tuple[str, str]:
     return str(data.get("plan_tier") or ""), str(name or "")
 
 
+def _is_duplicate_paragraph(previous: str, current: str) -> bool:
+    """True when ``current`` repeats or streams the start of ``previous``.
+
+    Google's client prints a thinking-model reply in the scrollback and then
+    streams the same text a second time while the voice reads it aloud.
+    """
+    prev = previous.casefold()
+    curr = current.casefold()
+    if prev == curr:
+        return True
+    if not curr or not prev.startswith(curr):
+        return False
+    return len(curr) >= 12 or len(curr.split()) >= 2
+
+
 class _Screen:
     """Keep only enough text to recognize the client's own call controls."""
 
@@ -294,19 +309,45 @@ class _Screen:
 
     def exchange(self) -> tuple[str, str]:
         """The person's last understood line and the answer to it so far, as drawn."""
-        said, answer = "", list[str]()
+        said = ""
+        paragraphs: list[str] = []
+        current: list[str] = []
+
+        def flush() -> None:
+            if not current:
+                return
+            para = " ".join(current)
+            current.clear()
+            if paragraphs and _is_duplicate_paragraph(paragraphs[-1], para):
+                if len(para) > len(paragraphs[-1]):
+                    paragraphs[-1] = para
+                return
+            paragraphs.append(para)
+
         for styled in self._display.rows_text().split("\r\n"):
             row = strip_ansi(styled)
             if "started voice chat" in row.lower():
-                said, answer = "", []
+                said = ""
+                paragraphs.clear()
+                current.clear()
             elif row.startswith("> ") and row[2:].strip():
-                said, answer = " ".join(row[2:].split()), []
-            elif said and not answer and styled.lstrip().startswith("\x1b[0;1;34m"):
+                said = " ".join(row[2:].split())
+                paragraphs.clear()
+                current.clear()
+            elif (
+                said
+                and not paragraphs
+                and not current
+                and styled.lstrip().startswith("\x1b[0;1;34m")
+            ):
                 # The client wraps a question in the same bold blue as its prompt.
                 said = " ".join((said + " " + row).split())
             elif said and _ANSWER_ROW.match(row):
-                answer.append(" ".join(row.split()))
-        return said, " ".join(answer)
+                current.append(" ".join(row.split()))
+            else:
+                flush()
+        flush()
+        return said, " ".join(paragraphs)
 
     def quiet_for(self) -> float:
         """Seconds since the thinking model's spinner last moved."""

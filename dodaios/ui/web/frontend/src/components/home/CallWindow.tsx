@@ -1,10 +1,10 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Mic, MicOff, Phone, Settings2, SlidersHorizontal, Volume2, VolumeX, X } from "lucide-react";
 
 import { useVoiceCall } from "@/components/agentic/useVoiceCall";
 import { useSpokenCursor } from "@/components/home/useSpokenCursor";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { useStickToBottom } from "@/hooks/useStickToBottom";
+import { scrollViewportOf, useStickToBottom } from "@/hooks/useStickToBottom";
 import { fill, useT } from "@/i18n";
 import { resolveAgentChatApproval } from "@/lib/agentChatApi";
 import { requestApiKeysTab } from "@/lib/apiKeysTab";
@@ -168,6 +168,9 @@ function FocusedTranscriptLine({
           <span className="text-foreground" data-testid="spoken-part">
             {item.text.slice(0, spoken)}
           </span>
+          {spoken < item.text.length && (
+            <span data-spoken-caret="true" className="inline-block h-[1em] w-0 align-baseline" aria-hidden />
+          )}
           <span className="text-muted-foreground/55 transition-colors duration-150" data-testid="unspoken-part">
             {item.text.slice(spoken)}
           </span>
@@ -291,7 +294,41 @@ export function CallWindow() {
   const hasWords = focused.items.length > 0;
 
   const { rootRef, contentRef, follow } = useStickToBottom();
-  useLayoutEffect(follow, [follow, focused]);
+  const scrollRootRef = useRef<HTMLElement | null>(null);
+  const readingManualScrollRef = useRef(false);
+  const attachScrollRoot = useCallback(
+    (node: HTMLElement | null) => {
+      scrollRootRef.current = node;
+      rootRef(node);
+    },
+    [rootRef],
+  );
+  const activeTurnKey = `${focused.speaker}:${focused.items[focused.items.length - 1]?.id ?? ""}`;
+  useEffect(() => {
+    readingManualScrollRef.current = false;
+  }, [activeTurnKey]);
+  useLayoutEffect(() => {
+    const root = scrollRootRef.current;
+    const caret = root?.querySelector("[data-spoken-caret='true']") as HTMLElement | null;
+    if (caret && root) {
+      if (readingManualScrollRef.current) return;
+      const viewport = scrollViewportOf(root);
+      if (viewport && viewport.scrollHeight > viewport.clientHeight + 2) {
+        const vpRect = viewport.getBoundingClientRect();
+        const caretRect = caret.getBoundingClientRect();
+        const relTop = caretRect.top - vpRect.top;
+        const relBottom = caretRect.bottom - vpRect.top;
+        const topMargin = 24;
+        const bottomMargin = Math.min(48, viewport.clientHeight * 0.35);
+        if (relTop < topMargin || relBottom > viewport.clientHeight - bottomMargin) {
+          const targetTop = viewport.scrollTop + relTop - viewport.clientHeight * 0.38;
+          viewport.scrollTop = Math.max(0, Math.min(viewport.scrollHeight - viewport.clientHeight, targetTop));
+        }
+        return;
+      }
+    }
+    follow();
+  }, [follow, focused]);
 
   const name = assistantName || t("agentic_grid.voice_bubble.assistant_fallback");
   const label = fill(t("home.call.label"), { name });
@@ -557,7 +594,13 @@ export function CallWindow() {
         </Suspense>
       ) : hasWords ? (
         <ScrollArea
-          ref={rootRef}
+          ref={attachScrollRoot}
+          onWheel={() => {
+            readingManualScrollRef.current = true;
+          }}
+          onPointerDown={() => {
+            readingManualScrollRef.current = true;
+          }}
           className="call-transcript-scroll relative min-h-0 flex-1"
           data-testid="call-transcript"
         >

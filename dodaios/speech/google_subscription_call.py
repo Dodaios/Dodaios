@@ -282,8 +282,15 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
     async def track_playback() -> None:
         while True:
             if ready and desk is not None and desk.talking and not pipe._hangup_event.is_set():
-                await captions.advance(desk.played_seconds * options.speed)
-            await asyncio.sleep(0.08)
+                await captions.advance(
+                    desk.played_seconds * options.speed,
+                    utterance_id=desk.utterance_id,
+                )
+            await asyncio.sleep(0.04)
+
+    async def complete_utterance() -> None:
+        duration = desk.last_utterance_seconds if desk is not None else 0.0
+        await captions.complete(duration * options.speed if duration > 0 else None)
 
     def record(turns: tuple[Any, ...]) -> None:
         if not said.done():
@@ -303,7 +310,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
         if state in ("early", "active"):
             if desk is not None:
                 desk.turn = played
-                desk.completed = captions.complete
+                desk.completed = complete_utterance
                 if state == "active":
                     # The client hears the person: kept words go first.
                     desk.open = True

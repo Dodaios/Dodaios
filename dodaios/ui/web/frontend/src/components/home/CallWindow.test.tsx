@@ -45,12 +45,35 @@ describe("CallWindow (docked voice call card)", () => {
     useEventStore.setState({ voiceState: "speaking", transcription: "", assistantName: "Dodaios" });
     const caption = { id: "live:call:a0", ts: 1, who: "assistant" as const, text: "Seven plus five", estimatedSpokenChars: 0 };
     useHomeStore.setState({ transcript: [caption], liveReply: "", callProblem: null });
-    render(<CallWindow />);
+    const { container } = render(<CallWindow />);
     expect(screen.getByTestId("call-speaker-name").textContent).toBe("Dodaios");
     expect(screen.getByTestId("unspoken-part").textContent).toBe(caption.text);
+    expect(container.querySelector("[data-spoken-caret='true']")).toBeTruthy();
     act(() => useHomeStore.setState({ transcript: [{ ...caption, estimatedSpokenChars: 5 }] }));
     expect(screen.getByTestId("spoken-part").textContent).toBe("Seven");
     expect(screen.getByTestId("unspoken-part").textContent).toBe(" plus five");
+    expect(container.querySelector("[data-spoken-caret='true']")).toBeTruthy();
+    act(() => useHomeStore.setState({ transcript: [{ ...caption, estimatedSpokenChars: caption.text.length }] }));
+    expect(screen.getByTestId("spoken-part").textContent).toBe("Seven plus five");
+    expect(screen.getByTestId("unspoken-part").textContent).toBe("");
+    expect(container.querySelector("[data-spoken-caret='true']")).toBeNull();
+  });
+
+  it("renders long multi-line user transcripts completely without single-line truncation", () => {
+    useEventStore.setState({ voiceState: "listening", transcription: "", transcriptionFinal: true });
+    const longParagraph = Array.from({ length: 65 }, (_, i) => `Word${i + 1}`).join(" ");
+    useHomeStore.setState({
+      transcript: [{ id: "live:call:u0", ts: 1, who: "user", text: longParagraph }],
+      liveReply: "",
+      callProblem: null,
+    });
+    render(<CallWindow />);
+    const line = screen.getByTestId("transcript-line");
+    expect(line.textContent).toContain("Word1 ");
+    expect(line.textContent).toContain(" Word65");
+    expect(line.className).toContain("whitespace-pre-wrap");
+    expect(line.className).not.toContain("truncate");
+    expect(line.className).not.toContain("line-clamp-1");
   });
 
   it("shows the assistant thinking while the question is still attributed to the user", () => {

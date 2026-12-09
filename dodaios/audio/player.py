@@ -620,6 +620,7 @@ class AudioPlayer:
         fixtures, hot-reload) can arm the counters without the full ctor.
         """
         self.frames_written: int = 0
+        self.first_write_ns: int = 0
         self.last_write_ns: int = 0
         # Owner of the current playback-progress counter. ``SpeechPipeline``
         # creates one ``play_chunks`` task for the main turn while background
@@ -628,6 +629,20 @@ class AudioPlayer:
         # progress for the still-silent main turn and trip the mid-playback
         # stall watchdog.
         self.last_write_owner_task_id: int | None = None
+
+    def _reset_progress(self, owner_task_id: int | None) -> None:
+        self.last_write_owner_task_id = owner_task_id
+        self.first_write_ns = 0
+        self.last_write_ns = 0
+        self.frames_written = 0
+
+    def _record_write_progress(self, frame_count: int) -> None:
+        now_ns = time.monotonic_ns()
+        written = getattr(self, "frames_written", 0)
+        if written == 0:
+            self.first_write_ns = now_ns
+        self.frames_written = written + frame_count
+        self.last_write_ns = now_ns
 
     def _get_play_lock(self) -> asyncio.Lock:
         if self._play_lock is None:
@@ -1313,8 +1328,7 @@ class AudioPlayer:
             # defaults keep this resilient for ``__new__``-built instances (test
             # fixtures / hot-reload) that skipped ``_init_progress`` — progress
             # telemetry must never be the thing that crashes playback.
-            self.frames_written = getattr(self, "frames_written", 0) + int(out.shape[0])
-            self.last_write_ns = time.monotonic_ns()
+            self._record_write_progress(int(out.shape[0]))
             if underflowed:
                 log.warning(
                     "PortAudio underflow during write (frames=%d, source=%dHz, "
@@ -1414,9 +1428,7 @@ class AudioPlayer:
         # not just the first, and closes the lock-wait window (a lock held by a
         # non-writing op such as a slow stream-open must not leave a stale value
         # visible to the watchdog).
-        self.last_write_owner_task_id = owner_task_id
-        self.last_write_ns = 0
-        self.frames_written = 0
+        self._reset_progress(owner_task_id)
         # Lazy lock acquisition (2026-06-20 'preamble spoken AFTER the answer'):
         # pull the first NON-EMPTY chunk BEFORE taking the play lock. The
         # streaming answer's play task is created at turn-start and, on a long
