@@ -138,7 +138,7 @@ export function NativeElectronBrowser() {
   const showStartPage = !currentUrl;
   const showingNative = Boolean(bridge && active && visible && !showStartPage);
   const domOccluded = useBrowserOcclusion(stageRef, showingNative);
-  const occluded = domOccluded || snapshotAnnotateMode;
+  const occluded = domOccluded || snapshotAnnotateMode || Boolean(activeDraft);
 
   // Initialize surface and subscribe to native browser state + keyboard shortcuts.
   useEffect(() => {
@@ -845,21 +845,6 @@ export function NativeElectronBrowser() {
         />
       )}
 
-      {/* Dodaios-native comment composer with microphone dictation */}
-      {!showStartPage && activeDraft && (
-        <BrowserAnnotationComposer
-          draft={activeDraft}
-          nextNumber={annotations.length + 1}
-          onSave={saveDraftComment}
-          onDelete={
-            activeDraft.mode === "edit" && activeDraft.annotationId
-              ? () => removeAnnotation(activeDraft.annotationId!)
-              : undefined
-          }
-          onCancel={cancelDraftComment}
-        />
-      )}
-
       {/* Inline Find-in-Page bar */}
       {findOpen && !showStartPage && (
         <div
@@ -996,6 +981,37 @@ export function NativeElectronBrowser() {
                 onClear={clearAnnotations}
                 onExit={toggleAnnotate}
               />
+            )}
+            {activeDraft && (
+              <div
+                className="pointer-events-auto absolute inset-0 z-25"
+                onPointerDown={() => cancelDraftComment()}
+              >
+                {!snapshotAnnotateMode && (
+                  <div
+                    className="pointer-events-none absolute rounded border-2 border-dashed border-foreground/70 bg-foreground/[0.06]"
+                    style={{
+                      left: activeDraft.rect.x,
+                      top: activeDraft.rect.y,
+                      width: Math.max(12, activeDraft.rect.width),
+                      height: Math.max(12, activeDraft.rect.height),
+                    }}
+                  />
+                )}
+                <BrowserAnnotationComposer
+                  draft={activeDraft}
+                  nextNumber={annotations.length + 1}
+                  containerWidth={stageRef.current?.clientWidth ?? 0}
+                  containerHeight={stageRef.current?.clientHeight ?? 0}
+                  onSave={saveDraftComment}
+                  onDelete={
+                    activeDraft.mode === "edit" && activeDraft.annotationId
+                      ? () => removeAnnotation(activeDraft.annotationId!)
+                      : undefined
+                  }
+                  onCancel={cancelDraftComment}
+                />
+              </div>
             )}
           </>
         )}

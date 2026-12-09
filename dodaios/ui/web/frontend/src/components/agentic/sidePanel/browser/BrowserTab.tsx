@@ -223,19 +223,6 @@ function FallbackBrowserTab() {
       onClear={() => { setAnnotations([]); setActiveDraft(null); syncFallbackToComposer([]); }}
       onToggleMode={() => { setAnnotateMode((v) => !v); setActiveDraft(null); }}
     />}
-    {url && activeDraft && <BrowserAnnotationComposer
-      draft={activeDraft}
-      nextNumber={annotations.length + 1}
-      onSave={saveFallbackDraft}
-      onDelete={activeDraft.mode === "edit" && activeDraft.annotationId ? () => {
-        const id = activeDraft.annotationId!;
-        const next = annotations.filter((a) => a.id !== id).map((a, idx) => ({ ...a, number: idx + 1 }));
-        setAnnotations(next);
-        setActiveDraft(null);
-        syncFallbackToComposer(next);
-      } : undefined}
-      onCancel={() => setActiveDraft(null)}
-    />}
     {!local && state.tabs.length > 1 && <BrandedSelect value={state.target}
       ariaLabel={t("society.browser_live.tabs")} disabled={!state.manual}
       options={state.tabs.map((tab) => ({ value: tab.id, label: tab.url || "about:blank" }))}
@@ -282,6 +269,25 @@ function FallbackBrowserTab() {
         onClear={() => { setAnnotations([]); setActiveDraft(null); syncFallbackToComposer([]); }}
         onExit={() => { setAnnotateMode(false); setActiveDraft(null); }}
       />}
+      {url && activeDraft && (
+        <div className="pointer-events-auto absolute inset-0 z-25" onPointerDown={() => setActiveDraft(null)}>
+          <BrowserAnnotationComposer
+            draft={activeDraft}
+            nextNumber={annotations.length + 1}
+            containerWidth={stage.current?.clientWidth ?? 0}
+            containerHeight={stage.current?.clientHeight ?? 0}
+            onSave={saveFallbackDraft}
+            onDelete={activeDraft.mode === "edit" && activeDraft.annotationId ? () => {
+              const id = activeDraft.annotationId!;
+              const next = annotations.filter((a) => a.id !== id).map((a, idx) => ({ ...a, number: idx + 1 }));
+              setAnnotations(next);
+              setActiveDraft(null);
+              syncFallbackToComposer(next);
+            } : undefined}
+            onCancel={() => setActiveDraft(null)}
+          />
+        </div>
+      )}
     </div>
   </section>;
 }

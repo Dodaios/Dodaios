@@ -3,26 +3,50 @@ import { ArrowUp, Trash2, X } from "lucide-react";
 import { DictationButton } from "@/components/agentchat/DictationButton";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
 import { useT } from "@/i18n";
-import type { BrowserAnnotationDraft } from "@/lib/electronBrowser";
+import type { BrowserAnnotationDraft, BrowserAnnotationRect } from "@/lib/electronBrowser";
 import { shortAnnotationTarget } from "./browserAnnotations";
 
+const POPOVER_W = 280;
+const POPOVER_H = 128;
+const MARGIN = 8;
+const GAP = 8;
+
+function computeFloatingPosition(
+  anchor: BrowserAnnotationRect,
+  containerWidth: number,
+  containerHeight: number,
+): { left: number; top: number } {
+  const w = Math.max(containerWidth, POPOVER_W + MARGIN * 2);
+  const h = Math.max(containerHeight, POPOVER_H + MARGIN * 2);
+  let top = anchor.y + anchor.height + GAP;
+  if (top + POPOVER_H > h - MARGIN) {
+    top = Math.max(MARGIN, anchor.y - POPOVER_H - GAP);
+  }
+  const left = Math.max(MARGIN, Math.min(anchor.x, w - POPOVER_W - MARGIN));
+  return { left, top };
+}
+
 /**
- * Minimal, Dodaios-native comment composer for in-app browser annotations.
+ * Compact, floating Dodaios-native comment composer anchored right next to the
+ * annotated element or region inside the browser stage — zero layout shift.
  *
- * Matches Dodaios's own `ThreadComposer` surface and controls: neutral card,
- * quiet index + element breadcrumb, borderless auto-sizing textarea, built-in
- * Dodaios `DictationButton` (live waveform + STT), and a circular submit button.
- * Saving automatically attaches the comment to the active prompt composer.
+ * Uses Dodaios's own calm card tokens, a compact borderless textarea, the real
+ * `DictationButton` microphone (live waveform + STT), and a circular submit
+ * button that automatically attaches the comment to the active prompt composer.
  */
 export function BrowserAnnotationComposer({
   draft,
   nextNumber,
+  containerWidth,
+  containerHeight,
   onSave,
   onDelete,
   onCancel,
 }: {
   draft: BrowserAnnotationDraft;
   nextNumber: number;
+  containerWidth: number;
+  containerHeight: number;
   onSave: (comment: string) => void;
   onDelete?: () => void;
   onCancel: () => void;
@@ -48,7 +72,7 @@ export function BrowserAnnotationComposer({
     const box = inputRef.current;
     if (!box) return;
     box.style.height = "auto";
-    box.style.height = `${Math.min(box.scrollHeight, 132)}px`;
+    box.style.height = `${Math.min(box.scrollHeight, 96)}px`;
   }, [text]);
 
   const commit = () => {
@@ -84,20 +108,24 @@ export function BrowserAnnotationComposer({
     createdAt: 0,
   });
   const canSave = text.trim().length > 0 || dictation.awaitingText;
+  const pos = computeFloatingPosition(draft.rect, containerWidth, containerHeight);
 
   return (
     <div
       data-testid="browser-annotation-composer"
-      className="shrink-0 border-b border-border/60 bg-background px-2.5 py-2"
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      style={{ left: pos.left, top: pos.top }}
+      className="pointer-events-auto absolute z-30 w-[280px] max-w-[calc(100%-16px)]"
     >
-      <div className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-[0_2px_10px_-4px_rgb(var(--scrim-rgb)/0.22)] transition-colors focus-within:border-foreground/25">
-        {/* Subtle top metadata row */}
-        <div className="flex items-center gap-2 px-3 pt-2 pb-0.5 text-[11px]">
-          <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-foreground px-1 text-[10px] font-semibold tabular-nums text-background">
+      <div className="overflow-hidden rounded-xl border border-border/80 bg-card/98 shadow-[0_12px_32px_-8px_rgb(var(--scrim-rgb)/0.45)] backdrop-blur-md transition-colors focus-within:border-foreground/25">
+        {/* Compact target header */}
+        <div className="flex items-center gap-1.5 px-2.5 pt-2 pb-0.5 text-[11px]">
+          <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-foreground px-1 text-[10px] font-semibold tabular-nums text-background">
             {pinNumber}
           </span>
           <span
-            className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground"
+            className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground"
             title={draft.element?.selector || targetLabel}
           >
             {targetLabel}
@@ -106,13 +134,13 @@ export function BrowserAnnotationComposer({
             type="button"
             aria-label={t("ide_side_panel.browser.annotate_cancel")}
             onClick={onCancel}
-            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/80 transition-colors hover:bg-secondary hover:text-foreground"
+            className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-muted-foreground/80 transition-colors hover:bg-secondary hover:text-foreground"
           >
-            <X size={12} aria-hidden />
+            <X size={11} aria-hidden />
           </button>
         </div>
 
-        {/* Clean borderless textarea */}
+        {/* Compact borderless textarea */}
         <textarea
           ref={inputRef}
           data-testid="browser-annotation-input"
@@ -129,12 +157,12 @@ export function BrowserAnnotationComposer({
             }
           }}
           placeholder={t("ide_side_panel.browser.annotate_placeholder")}
-          className="block max-h-[132px] min-h-[40px] w-full resize-none bg-transparent px-3 py-1.5 text-[13px] leading-5 text-foreground outline-none placeholder:text-muted-foreground/60"
+          className="block max-h-[96px] min-h-[34px] w-full resize-none bg-transparent px-2.5 py-1 text-xs leading-5 text-foreground outline-none placeholder:text-muted-foreground/60"
         />
 
-        {/* Bottom controls: optional delete on left, Dictation Mic + circular Save on right */}
-        <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-0.5">
-          <div className="flex items-center gap-1">
+        {/* Compact bottom bar: Delete / Enter hint + Dodaios Dictation Mic + circular Save */}
+        <div className="flex items-center justify-between gap-1.5 px-2 pb-1.5 pt-0.5">
+          <div className="flex items-center">
             {draft.mode === "edit" && onDelete ? (
               <button
                 type="button"
@@ -142,18 +170,18 @@ export function BrowserAnnotationComposer({
                 onClick={onDelete}
                 aria-label={t("ide_side_panel.browser.annotate_delete")}
                 title={t("ide_side_panel.browser.annotate_delete")}
-                className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
               >
-                <Trash2 size={12} aria-hidden />
+                <Trash2 size={11} aria-hidden />
                 <span>{t("ide_side_panel.browser.annotate_delete")}</span>
               </button>
             ) : (
-              <span className="px-1 text-[11px] text-muted-foreground/55 select-none">
+              <span className="px-1 text-[10px] text-muted-foreground/55 select-none">
                 Enter ↵
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             <DictationButton
               dictating={dictation.dictating}
               transcribing={dictation.finishing}
@@ -163,7 +191,7 @@ export function BrowserAnnotationComposer({
               startLabel={t("chats_view.dictation_start")}
               stopLabel={t("chats_view.dictation_stop")}
               shape="round"
-              idleClassName="h-7 w-7 text-foreground/75 hover:bg-secondary hover:text-foreground"
+              idleClassName="h-6 w-6 text-foreground/75 hover:bg-secondary hover:text-foreground"
             />
             <button
               type="button"
@@ -172,9 +200,9 @@ export function BrowserAnnotationComposer({
               onClick={handleSave}
               aria-label={t("ide_side_panel.browser.annotate_save")}
               title={t("ide_side_panel.browser.annotate_save")}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-foreground text-background transition-all hover:opacity-90 disabled:opacity-30"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-foreground text-background transition-all hover:opacity-90 disabled:opacity-30"
             >
-              <ArrowUp size={14} aria-hidden />
+              <ArrowUp size={13} aria-hidden />
             </button>
           </div>
         </div>
