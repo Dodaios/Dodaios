@@ -1222,7 +1222,25 @@
       "logo_color": "0866FF",
       "featured": false,
       "longevity": "provider_limited",
+      "oauth_client_family": "meta",
       "auth": {
+        "mode": "oauth_pkce_loopback",
+        "authorization_url": "https://www.facebook.com/v23.0/dialog/oauth",
+        "token_url": "https://graph.facebook.com/v23.0/oauth/access_token",
+        "client_id": "REPLACE_WITH_JARVIS_META_APP_ID",
+        "callback_port": 43891,
+        "callback_path": "/oauth/callback",
+        "scopes": [
+          "pages_show_list",
+          "pages_read_engagement",
+          "pages_manage_posts",
+          "instagram_basic",
+          "instagram_content_publish"
+        ],
+        "scope_separator": "comma",
+        "refresh_supported": false
+      },
+      "fallback_auth": {
         "mode": "pat_paste",
         "token_creation_url": "https://developers.facebook.com/tools/explorer/",
         "token_prefix": "",

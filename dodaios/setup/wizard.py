@@ -613,6 +613,7 @@ SECRETS: list[SecretSpec] = [
             ("hubspot", "HubSpot", "https://app.hubspot.com/"),
             ("discord", "Discord", "https://discord.com/developers/applications"),
             ("shopify", "Shopify", "https://partners.shopify.com/"),
+            ("meta", "Meta", "https://developers.facebook.com/apps/"),
         )
         for prefix, env_prefix, kind in (
             ("", "", "your own"),

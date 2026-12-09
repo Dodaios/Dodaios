@@ -562,7 +562,7 @@ async def test_poll_error_reports_machine_code():
 
 
 def _migrated_dual_mode_ids():
-    return ["github", "gitlab", "figma", "hubspot"]
+    return ["github", "gitlab", "figma", "hubspot", "meta"]
 
 
 @pytest.mark.parametrize("plugin_id", _migrated_dual_mode_ids())

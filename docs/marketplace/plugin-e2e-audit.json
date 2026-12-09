@@ -1882,50 +1882,50 @@
     {
       "plugin_id": "meta",
       "result": "BLOCKED",
-      "config_fingerprint": "6e3ac480076fa13d6a0e90500308404b558a2cb0b8deb722a324eba0f8008048",
+      "config_fingerprint": "8d2675e24c8b1969e8022265693529960252a215b839388922a95af159673397",
       "initial_state": "connect_attempt",
       "evidence": {
         "ui": {
           "status": "PASS",
-          "detail": "Connect Meta (Facebook & Instagram)\n\nAccess token · Access Token\n\n1\nGenerate a token at Meta (Facebook & Instagram)\n\nCreate a long-lived user token for your own Meta app. Request pages_show_list, pages_read_engagement, pages_manage_posts, instagram_basic and instagram_content_publish. App review may be required for other users. Paste the token here.\n\nOpen Meta (Facebook & Instagram) tokens\nCopy\n\nOr copy this link and open it in your browser yourself.\n\n2\nPaste the token below\nCancel\nConnect",
+          "detail": "Prior UI attempt observed before the 2026-12-09 migration to browser-primary oauth_pkce_loopback with collapsed pat_paste expert fallback; new dialog has contract tests only and has not been re-exercised live.",
           "reference": "docs/marketplace/plugin-auth-audit.md#audit-matrix"
         },
         "browser": {
           "status": "BLOCKED",
-          "detail": "Browser completion was not verified in this audit. Current UI still requires a token. Publisher confidential HTTPS OAuth broker and app review are missing; Meta does offer OAuth.",
+          "detail": "Browser completion was not verified. Meta now uses browser-primary oauth_pkce_loopback with PAT fallback and its Cloudflare HTTPS broker route (/oauth/meta/token + /oauth/meta/callback on token.dodaios.ai) is deployed in standby, but the publisher Meta app registration and Meta Business/App Review are still pending.",
           "reference": "docs/marketplace/plugin-auth-audit.md#audit-matrix"
         },
         "callback": {
           "status": "BLOCKED",
-          "detail": "Callback completion was not verified in this audit. Current UI still requires a token. Publisher confidential HTTPS OAuth broker and app review are missing; Meta does offer OAuth.",
+          "detail": "Callback completion was not verified. Publisher Meta app registration and Meta Business/App Review are still pending.",
           "reference": "docs/marketplace/plugin-auth-audit.md#audit-matrix"
         },
         "connected": {
           "status": "BLOCKED",
-          "detail": "Connected completion was not verified in this audit. Current UI still requires a token. Publisher confidential HTTPS OAuth broker and app review are missing; Meta does offer OAuth.",
+          "detail": "Connected completion was not verified. Publisher Meta app registration and Meta Business/App Review are still pending.",
           "reference": "docs/marketplace/plugin-auth-audit.md#audit-matrix"
         },
         "smoke": {
           "status": "BLOCKED",
-          "detail": "Smoke completion was not verified in this audit. Current UI still requires a token. Publisher confidential HTTPS OAuth broker and app review are missing; Meta does offer OAuth.",
+          "detail": "Smoke completion was not verified. Publisher Meta app registration and Meta Business/App Review are still pending.",
           "reference": "docs/marketplace/plugin-auth-audit.md#audit-matrix"
         },
         "reconnect": {
           "status": "BLOCKED",
-          "detail": "Reconnect completion was not verified in this audit. Current UI still requires a token. Publisher confidential HTTPS OAuth broker and app review are missing; Meta does offer OAuth.",
+          "detail": "Reconnect completion was not verified. Publisher Meta app registration and Meta Business/App Review are still pending.",
           "reference": "docs/marketplace/plugin-auth-audit.md#audit-matrix"
         },
         "restart": {
           "status": "BLOCKED",
-          "detail": "Restart completion was not verified in this audit. Current UI still requires a token. Publisher confidential HTTPS OAuth broker and app review are missing; Meta does offer OAuth.",
+          "detail": "Restart completion was not verified. Publisher Meta app registration and Meta Business/App Review are still pending.",
           "reference": "docs/marketplace/plugin-auth-audit.md#audit-matrix"
         }
       },
       "blocker": {
-        "reason": "Current UI still requires a token. Publisher confidential HTTPS OAuth broker and app review are missing; Meta does offer OAuth.",
+        "reason": "Meta is now wired for browser-primary oauth_pkce_loopback with a collapsed PAT expert fallback and a standby Cloudflare HTTPS broker route (/oauth/meta/token + /oauth/meta/callback on token.dodaios.ai), but the publisher Meta app registration and Meta Business/App Review are still pending.",
         "owner": "Project publisher",
-        "next_action": "Provision the reviewed publisher app and confidential HTTPS broker, implement the browser default, then test Graph access and lifecycle.",
-        "evidence": "Connect Meta (Facebook & Instagram)\n\nAccess token · Access Token\n\n1\nGenerate a token at Meta (Facebook & Instagram)\n\nCreate a long-lived user token for your own Meta app. Request pages_show_list, pages_read_engagement, pages_manage_posts, instagram_basic and instagram_content_publish. App review may be required for other users. Paste the token here.\n\nOpen Meta (Facebook & Instagram) tokens\nCopy\n\nOr copy this link and open it in your browser yourself.\n\n2\nPaste the token below\nCancel\nConnect"
+        "next_action": "Register the shared Meta Business app (redirect https://token.dodaios.ai/oauth/meta/callback), complete Meta Business Verification and App Review, provision META_CLIENT_ID / META_CLIENT_SECRET on the Cloudflare broker and SHIPPED_PUBLIC_CLIENT_IDS, then complete a clean 7-stage E2E pass.",
+        "evidence": "2026-12-09: migrated meta to oauth_pkce_loopback + pat_paste fallback with live Cloudflare standby callback route; contract tests pass, live browser consent awaits reviewed publisher Meta app."
       }
     },
     {

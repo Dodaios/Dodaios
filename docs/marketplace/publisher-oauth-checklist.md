@@ -22,9 +22,9 @@ account) so every consent screen looks consistent and survives team changes:
 - [ ] **Publisher account:** dedicated company mailbox (`ops@dodaios.ai`) + 2FA + shared password-manager vault for all developer portals.
 - [ ] **Public trust pages on `dodaios.ai`:** Homepage, Privacy Policy (explicitly disclosing local OS keyring storage and stateless token-broker forwarding), Terms of Service, and Support email — required by Google, Microsoft, Meta, Slack, Figma, Zoom, HubSpot, and LinkedIn app reviews.
 - [ ] **Consistent app branding:** square PNG/SVG icon, app display name `Dodaios`, identical description across every portal.
-- [ ] **Token Broker domain & hardening (`workers/token-broker`):**
-  - Keep `https://token.personaljarvis.ai/oauth/*` live as a compatibility alias for existing stored grants (`Tokens.extra["token_broker"]`).
-  - Add `https://token.dodaios.ai/oauth/*` as the canonical broker host once DNS/TLS is configured, plus a secret-free `/health` endpoint and synthetic daily uptime alerts.
+- [x] **Token Broker domain (`workers/token-broker`):**
+  - `https://token.dodaios.ai/oauth/*` is **live** as a Cloudflare custom domain alongside `https://token.personaljarvis.ai/oauth/*` (kept as a compatibility alias for existing stored grants).
+  - Remaining hardening: add a secret-free `/health` endpoint and synthetic daily uptime alerts.
   - Enforce strict grant validation on every broker route: accept only `authorization_code` (with PKCE `code_verifier` and allowed loopback or broker callback `redirect_uri`) and `refresh_token`. Never store or log tokens.
 
 ---
@@ -115,9 +115,10 @@ secret or HTTPS callback is required), then run the 7-stage E2E audit.
 - **Refresh longevity caveat:** Standard LinkedIn apps issue **60-day access tokens with no refresh token**; 1-year refresh tokens are granted only to approved LinkedIn Marketing/Partner apps. Document this honestly on the plugin card if partner approval is not obtained.
 
 #### 9. `meta` (`meta` — Facebook & Instagram)
-- **Current state:** Still `pat_paste` in `seed_catalog.json`; must be upgraded to `oauth_pkce_loopback` (or `hosted` broker flow) to satisfy the browser-auth standard.
+- **Current state:** Upgraded to browser-primary `oauth_pkce_loopback` (`https://www.facebook.com/v23.0/dialog/oauth` + `https://graph.facebook.com/v23.0/oauth/access_token`) with the legacy `pat_paste` path preserved as a collapsed expert fallback, and Cloudflare broker route `/oauth/meta/token` + `/oauth/meta/callback` live in standby on `https://token.dodaios.ai`.
 - **Portal:** `https://developers.facebook.com/apps/` (Business-type app linked to a verified Meta Business Portfolio)
 - **App type:** Confidential HTTPS OAuth app -> broker route `/oauth/meta/token` + `/oauth/meta/callback` (Meta requires HTTPS redirect URIs and `client_secret`).
+- **Redirect URL:** `https://token.dodaios.ai/oauth/meta/callback`
 - **Scopes:** `pages_show_list pages_read_engagement pages_manage_posts instagram_basic instagram_content_publish`
 - **Review:** **Meta Business Verification + Meta App Review** (screencast + privacy policy + data deletion callback URL) required for public users.
 - **Token exchange bonus:** The broker can exchange short-lived user tokens for long-lived tokens (60 days) and derive **non-expiring Page access tokens** once approved.
