@@ -9,6 +9,7 @@
     "audio_unavailable": "Antigravity necesita un micrófono y altavoces en este equipo.",
     "local_only": "Abre Dodaios en el equipo que tiene el micrófono y los altavoces.",
     "busy": "Ya hay una llamada con Antigravity abierta.",
+    "tools_unavailable": "Las herramientas de Dodaios todavía se están iniciando. Espera un momento e intenta llamar de nuevo.",
     "greeting": "Hola, soy {assistant}. ¿En qué te puedo ayudar?"
   },
   "brain": {

@@ -2,18 +2,20 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import re
 import secrets
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from dodaios.core import runtime_refs
 from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
 from dodaios.core.google_access import call_options
 from dodaios.core.mcp_names import cli_tool_name
@@ -32,6 +34,16 @@ from dodaios.speech.hangup import (
 )
 
 log = logging.getLogger(__name__)
+
+
+class ToolsUnavailableError(RuntimeError):
+    """Raised when Dodaios tools are not yet ready for a Google voice call."""
+
+
+#: How long a fresh call waits for Dodaios tools during boot before refusing.
+_TOOLS_WAIT_S = 15.0
+#: Poll cadence while waiting for the supervisor tool gateway during boot.
+_TOOLS_POLL_S = 0.1
 
 _CONTEXT = "get_call_context"
 _END_CALL = "end_call"
@@ -65,6 +77,80 @@ _MORE_TOOLS = (
     "- {count} more tools are not listed here: read a tool's schema file before you "
     "call one of them.\n"
 )
+_MORE_TOOLS_NAMESPACED = (
+    "- {count} more tools are not listed here ({namespaces}): read a tool's schema file "
+    "before you call one of them.\n"
+)
+#: Core voice/orchestration/assistant tools placed first in AGENTS.md so external
+#: marketplace plugins never crowd them out of the client's 24 KB rule-file window.
+_PRIORITY_TOOL_NAMES: frozenset[str] = frozenset({
+    "workspace-orchestrate",
+    "workspace-git",
+    "delegate_to_agent",
+    "spawn_worker",
+    "spawn-worker",
+    "message_agent",
+    "ask_agent",
+    "await_jobs",
+    "job_status",
+    "job_stop",
+    "verify_delegate",
+    "follow_thread",
+    "computer",
+    "take_appshot",
+    "screen_snapshot",
+    "read_visible_ui_state",
+    "open_app",
+    "switch_window",
+    "click_element",
+    "show_on_screen",
+    "show_result_card",
+    "navigate",
+    "create_artifact",
+    "write_report",
+    "remember",
+    "recall",
+    "memory-search",
+    "memory-forget",
+    "update_soul",
+    "update_profile",
+    "product_help",
+    "search_web",
+    "run_shell",
+    "gmail",
+    "google_calendar",
+    "google_drive",
+    "reminders",
+    "slack",
+    "spotify",
+    "youtube_music",
+    "home_assistant",
+    "missions-list",
+    "mission-amend",
+    "mission-result",
+    "mission-cancel",
+    "society_status",
+    "society-agent-catalog",
+    "society-create-routine",
+    "society-list-routines",
+    "society-update-routine",
+    "society-routine-operation",
+    "society-check-readiness",
+    "society-switch-agent-model",
+    "find-app-action",
+    "run-app-action",
+    "run-skill",
+    "skills-list",
+    "get_config_value",
+    "set_config_value",
+    "brain-switch",
+    "realtime-switch",
+    "tts-switch",
+    "stt-switch",
+    "reply-language-set",
+    "contact-lookup",
+    "call-contact",
+})
 #: The rules the client's thinking model starts from. Its voice hands every real
 #: request to that model; a slow first step there is silence on the line.
 _RULES = (
@@ -73,17 +159,104 @@ _RULES = (
     "language, without lists, headings or formatting.\n"
     "Use the {product} tools for anything about the person's assistant, accounts, settings "
     "and work. Call them directly through call_mcp_tool with the server name \"dodaios\". "
-    "The tools and their arguments are listed below, so do not read their schema files "
-    "first. Shell commands and file writes are switched off in this call. Report an action "
-    "only after the tool succeeds. On an explicit agent order, dispatch promptly and report "
-    "the creation receipt or the actual refusal. For screenshots the person sent, use "
-    "get_call_context for this call's image IDs in capture order. Pass the selected ID in "
-    "image_refs. A gallery ID cannot be handed off. "
+    "The primary tools and their arguments are listed below, so do not read their schema "
+    "files first. The client's own local shell and file-write tools are switched off in this "
+    "call; use the {product} MCP tools through call_mcp_tool (server \"dodaios\") for all "
+    "actions, coding agents, and system work. Report an action only after the tool succeeds. "
+    "On an explicit agent order, dispatch promptly and report the creation receipt or the "
+    "actual refusal. For screenshots the person sent, use get_call_context for this call's "
+    "image IDs in capture order. Pass the selected ID in image_refs. A gallery ID cannot be "
+    "handed off. "
     "When the person asks to hang up or end the call in any language, call end_call through "
     "call_mcp_tool with server name \"dodaios\". Dodaios asks for confirmation first: wait "
     "for a separate explicit yes to that question and then call end_call again. Never claim "
     "to have hung up unless end_call succeeded.\n"
 )
+
+
+def current_tools_fingerprint() -> str:
+    """Short fingerprint of the active voice tool catalog, or ``""`` when not ready."""
+    from dodaios.brain.cu_gate import CU_VEHICLE_TOOL_NAMES
+
+    gateway = runtime_refs.get_supervisor_tool_gateway()
+    if gateway is None:
+        return ""
+    try:
+        read = getattr(gateway, "voice_catalog", gateway.catalog)
+        descriptors = read()
+    except Exception as exc:  # broad-except: unreadable catalog means tools are not ready
+        log.debug("Google call: tool catalog probe failed (%s)", type(exc).__name__)
+        return ""
+    names = sorted(
+        str(item.name)
+        for item in (descriptors or ())
+        if str(getattr(item, "name", "")) not in CU_VEHICLE_TOOL_NAMES
+    )
+    if not names:
+        return ""
+    return hashlib.sha256("\n".join(names).encode("utf-8")).hexdigest()[:16]
+
+
+async def _acquire_tool_bridge(
+    language: str, call_id: str, *, wait_s: float,
+) -> Any:
+    """Acquire a non-empty RealtimeToolBridge, waiting briefly during boot if allowed."""
+    from dodaios.brain.cu_gate import CU_VEHICLE_TOOL_NAMES
+    from dodaios.realtime.tools import RealtimeToolBridge
+
+    async def _build() -> Any:
+        bridge = RealtimeToolBridge.from_supervisor_gateway(
+            language=language, compact=True, excluded_tool_names=CU_VEHICLE_TOOL_NAMES,
+            interactive_approval_ref=f"voice:{call_id}",
+        )
+        if bridge is not None:
+            if bridge.declarations:
+                return bridge
+            await bridge.close()
+        return None
+
+    bridge = await _build()
+    if bridge is not None:
+        return bridge
+    if wait_s <= 0:
+        raise ToolsUnavailableError("Dodaios tools are not ready yet.")
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    deadline = started + wait_s
+    ready = asyncio.Event()
+
+    def _on_gateway(_gateway: Any) -> None:
+        if not loop.is_closed():
+            loop.call_soon_threadsafe(ready.set)
+
+    log.info("Google call: waiting up to %.0f s for Dodaios tools to finish starting", wait_s)
+    runtime_refs.add_supervisor_gateway_listener(_on_gateway)
+    try:
+        while True:
+            bridge = await _build()
+            if bridge is not None:
+                log.info(
+                    "Google call: Dodaios tools became ready after %.1f s (%d tools)",
+                    loop.time() - started,
+                    len(bridge.declarations),
+                )
+                return bridge
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            ready.clear()
+            try:
+                await asyncio.wait_for(ready.wait(), min(_TOOLS_POLL_S, remaining))
+            except TimeoutError:  # poll cadence elapsed; re-check gateway readiness
+                continue
+    finally:
+        runtime_refs.remove_supervisor_gateway_listener(_on_gateway)
+    log.warning(
+        "Google call: Dodaios tools were still unavailable after %.1f s; "
+        "refusing to open a tool-less call",
+        wait_s,
+    )
+    raise ToolsUnavailableError("Dodaios tools are not ready yet.")
 
 
 def _clock() -> str:
@@ -176,41 +349,80 @@ def _catalog(items: list[Any], limit: int) -> str:
     return f"\n## Tools\n{lines}\n"
 
 
-def _cut_catalog(items: list[Any], room: int) -> str:
+def _tool_rank(item: Any, catalog_names: Mapping[str, str] | None) -> int:
+    """Lower rank appears earlier in AGENTS.md: core Dodaios tools before external plugins."""
+    wire = str(item.get("name") or "")
+    raw = str(catalog_names.get(wire, wire)) if catalog_names else wire
+    if raw in _PRIORITY_TOOL_NAMES or wire in _PRIORITY_TOOL_NAMES:
+        return 0
+    if "/" in raw or raw.startswith("mcp__"):
+        return 3
+    if raw.startswith("cli_") or wire.startswith("cli_"):
+        return 2
+    return 1
+
+
+def _omitted_note(
+    omitted: list[Any], catalog_names: Mapping[str, str] | None,
+) -> str:
+    if not omitted:
+        return ""
+    namespaces: set[str] = set()
+    for item in omitted:
+        wire = str(item["name"])
+        raw = str(catalog_names.get(wire, wire)) if catalog_names else wire
+        namespace, sep, _rest = raw.partition("/")
+        if sep and namespace:
+            namespaces.add(namespace)
+    if namespaces:
+        return _MORE_TOOLS_NAMESPACED.format(
+            count=len(omitted), namespaces=", ".join(sorted(namespaces)[:16]),
+        )
+    return _MORE_TOOLS.format(count=len(omitted))
+
+
+def _cut_catalog(
+    items: list[Any], room: int, *, catalog_names: Mapping[str, str] | None = None,
+) -> str:
     """As many tools as fit, by name and arguments, and how many are missing."""
     head = "\n## Tools\n"
     kept: list[str] = []
     size = len(head.encode("utf-8"))
     for index, item in enumerate(items):
         line = _tool_line(item, 0) + "\n"
-        left = len(items) - index - 1
-        note = _MORE_TOOLS.format(count=left) if left else ""
+        note = _omitted_note(items[index + 1 :], catalog_names)
         if size + len((line + note).encode("utf-8")) > room:
             break
         kept.append(line)
         size += len(line.encode("utf-8"))
     if not kept:
         return ""
-    left = len(items) - len(kept)
-    return head + "".join(kept) + (_MORE_TOOLS.format(count=left) if left else "")
+    note = _omitted_note(items[len(kept) :], catalog_names)
+    return head + "".join(kept) + note
 
 
-def tool_catalog(declarations: Any, room: int = 0) -> str:
+def tool_catalog(
+    declarations: Any, room: int = 0, *, catalog_names: Mapping[str, str] | None = None,
+) -> str:
     """One line per tool, so the model can call it without looking it up.
 
-    Within ``room`` bytes when one is given: every description is cut to the
-    longest length at which the list fits, before any tool is left out. Tools
-    that do not fit even by name and arguments are counted in a last line, so
-    the model knows the list is not complete.
+    Core Dodaios tools are placed ahead of connected CLIs and external
+    namespaced plugin/MCP tools so a busy plugin set never crowds core tools
+    out of the client's 24 KB rule-file window. Within ``room`` bytes when one
+    is given: every description is cut to the longest length at which the list
+    fits, before any tool is left out. Tools that do not fit even by name and
+    arguments are counted in a last line, so the model knows the list is not
+    complete.
     """
     items = list(declarations)
     if not items:
         return ""
+    items.sort(key=lambda item: _tool_rank(item, catalog_names))
     text = _catalog(items, _DESCRIPTION_CHARS)
     if not room or len(text.encode("utf-8")) <= room:
         return text
     if len(_catalog(items, 0).encode("utf-8")) > room:
-        return _cut_catalog(items, room)
+        return _cut_catalog(items, room, catalog_names=catalog_names)
     fits, too_long = 0, _DESCRIPTION_CHARS
     while too_long - fits > 1:
         limit = (fits + too_long) // 2
@@ -334,6 +546,21 @@ class GoogleVoiceTools:
     def declarations(self) -> tuple[dict[str, Any], ...]:
         return self.bridge.declarations if self.bridge is not None else ()
 
+    @property
+    def has_tools(self) -> bool:
+        """Whether this harness exposes actual Dodaios tools (not only call meta-tools)."""
+        return bool(self.bridge is not None and self.declarations)
+
+    def _catalog_names(self) -> dict[str, str]:
+        resolver = getattr(self.bridge, "catalog_name", None)
+        if not callable(resolver):
+            return {}
+        return {
+            str(d["name"]): str(resolver(d["name"]))
+            for d in self.declarations
+            if "name" in d
+        }
+
     async def admit(self, workspace: Path) -> None:
         from dodaios.live.identity import live_identity
 
@@ -358,8 +585,9 @@ class GoogleVoiceTools:
         if wishes:
             text += "\n## The person's rules for calls\n" + wishes + "\n"
         room = _RULES_FILE_BYTES - _RULES_FILE_MARGIN - len(text.encode("utf-8"))
-        whole = tool_catalog(self.declarations)
-        tools = tool_catalog(self.declarations, max(room, 1))
+        names = self._catalog_names()
+        whole = tool_catalog(self.declarations, catalog_names=names)
+        tools = tool_catalog(self.declarations, max(room, 1), catalog_names=names)
         if tools != whole:
             log.info(
                 "Google call: the list of %d tools was shortened from %d to %d bytes to fit "
@@ -708,17 +936,13 @@ class GoogleVoiceTools:
         on_confirm_hangup: Any = None,
         on_cancel_hangup: Any = None,
         on_hangup_armed: Any = None,
+        wait_for_tools_s: float = _TOOLS_WAIT_S,
     ) -> AsyncIterator[GoogleVoiceTools]:
         from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
-        from dodaios.brain.cu_gate import CU_VEHICLE_TOOL_NAMES
         from dodaios.core.loopback_mcp import LoopbackMcpListener
-        from dodaios.realtime.tools import RealtimeToolBridge
 
-        bridge = RealtimeToolBridge.from_supervisor_gateway(
-            language=language, compact=True, excluded_tool_names=CU_VEHICLE_TOOL_NAMES,
-            interactive_approval_ref=f"voice:{call_id}",
-        )
+        bridge = await _acquire_tool_bridge(language, call_id, wait_s=wait_for_tools_s)
         tools = cls(
             cfg, call_id, language, bridge, basis=basis, used=used,
             hangup=hangup, on_ask_hangup=on_ask_hangup,

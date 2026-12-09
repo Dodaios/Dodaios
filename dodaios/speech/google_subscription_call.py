@@ -23,7 +23,11 @@ from dodaios.sessions.constants import HANGUP_VOICE_PATTERN
 from dodaios.speech.google_call_captions import CallCaptions
 from dodaios.speech.google_call_hangup import GoogleCallHangup
 from dodaios.speech.google_call_standby import Terms, standby
-from dodaios.speech.google_voice_tools import GoogleVoiceTools
+from dodaios.speech.google_voice_tools import (
+    GoogleVoiceTools,
+    ToolsUnavailableError,
+    current_tools_fingerprint,
+)
 
 log = logging.getLogger(__name__)
 #: Calls whose client is still hanging up; held so the task is not collected.
@@ -145,7 +149,7 @@ class _Media:
 async def call_terms(pipe: Any) -> Terms:
     """What a client must be told for a call that started now."""
     language, basis = await _opening_language(pipe)
-    return Terms(language, basis, call_options(pipe._config))
+    return Terms(language, basis, call_options(pipe._config), current_tools_fingerprint())
 
 
 def _cue_seconds() -> float:
@@ -420,7 +424,7 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
     await pipe._transition(pl._REALTIME_CONNECTING_STATE)
     if pipe._hangup_event.is_set():
         return pl.HANGUP_HOTKEY
-    held = await standby.take(Terms(language, basis, options))
+    held = await standby.take(Terms(language, basis, options, current_tools_fingerprint()))
     desk = await _own_audio(pipe, options.interruptions, held.server if held is not None else None)
     if held is not None and desk is None:
         # The app's audio could not be opened: the client held ready expects it.
@@ -449,6 +453,9 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
             await report("audio_unavailable")
             return pl.HANGUP_ERROR
         await call
+    except ToolsUnavailableError:
+        log.warning("Google subscription call refused: Dodaios tools are not ready")
+        await report("tools_unavailable")
     except (OSError, RuntimeError, ImportError) as exc:
         log.warning("Google subscription call unavailable (%s)", type(exc).__name__)
         await report("unavailable")

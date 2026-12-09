@@ -956,6 +956,10 @@ class RealtimeToolBridge:
     def declarations(self) -> tuple[dict[str, Any], ...]:
         return self._declarations
 
+    def catalog_name(self, wire: str) -> str:
+        """Return the original catalog name behind a declared wire name, or ``wire``."""
+        return self._wire_to_name.get(wire, wire)
+
     def allows_unprompted_read(self, wire: str) -> bool:
         """Only fixed, read-only tools may skip the external client's own prompt."""
         item = self._descriptors.get(self._wire_to_name.get(wire, ""))

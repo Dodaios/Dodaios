@@ -35,6 +35,10 @@ FIRST_S = 2.0
 AFTER_CALL_S = 0.5
 #: How often the client held ready is compared with what a call would need now.
 CHECK_EVERY_S = 300.0
+#: Retry cadence while waiting for Dodaios tools to finish booting.
+TOOLS_RETRY_S = 1.0
+#: Coalesce bursts of BrainToolsChanged events (e.g. boot plugin connects) into one refresh.
+TOOLS_CHANGE_DEBOUNCE_S = 3.0
 #: A client held this long is replaced, whether or not it was used.
 MAX_AGE_S = 6 * 3600.0
 #: How long a call waits for a client that is being made ready.
@@ -92,6 +96,7 @@ class Terms:
     language: str
     basis: str
     options: Any
+    tools_fingerprint: str = ""
 
 
 async def _drop_voice(_pcm: bytes, _rate: int) -> None:
@@ -127,14 +132,31 @@ class ReadyClient:
         """Started and told who it is; the answer to that may still be on its way."""
         return self.client is not None and self.client.opened.is_set()
 
+    @property
+    def has_tools(self) -> bool:
+        """Whether this client carries Dodaios tools (never a tool-less boot-race shell)."""
+        if self.harness is None:
+            return True
+        if hasattr(self.harness, "has_tools"):
+            return bool(self.harness.has_tools)
+        declarations = getattr(self.harness, "declarations", None)
+        if declarations is None:
+            return True
+        return len(declarations) > 0
+
     def fits(self, terms: Terms) -> bool:
         """Whether this client can carry a call that needs ``terms``."""
-        return self.alive and self.terms == terms and time.monotonic() - self.made_at < MAX_AGE_S
+        return (
+            self.alive
+            and self.has_tools
+            and self.terms == terms
+            and time.monotonic() - self.made_at < MAX_AGE_S
+        )
 
     async def prepare(self, cfg: Any, executable: str) -> bool:
         from dodaios.live.antigravity_handoff import VoiceClient
         from dodaios.live.client_audio import ClientAudio
-        from dodaios.speech.google_voice_tools import GoogleVoiceTools
+        from dodaios.speech.google_voice_tools import GoogleVoiceTools, ToolsUnavailableError
 
         terms = self.terms
         opened: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
@@ -146,6 +168,7 @@ class ReadyClient:
             try:
                 async with GoogleVoiceTools.open(
                     cfg, f"ready-{uuid4()}", terms.language, basis=terms.basis,
+                    wait_for_tools_s=0.0,
                 ) as harness:
                     opened.set_result(harness)
                     await self._done.wait()
@@ -155,7 +178,14 @@ class ReadyClient:
                 raise
 
         self._tools = asyncio.create_task(hold(), name="google-call-ready-tools")
-        self.harness = await opened
+        try:
+            self.harness = await opened
+        except ToolsUnavailableError:
+            log.info("Google call: Dodaios tools are not ready yet; deferring standby client")
+            return False
+        if not self.has_tools:
+            log.warning("Google call: refusing to hold a tool-less standby client")
+            return False
         self.server = ClientAudio(_drop_voice, _nothing, _nothing)
         await self.server.start()
         self._stack.push_async_callback(self.server.close)
@@ -226,6 +256,12 @@ class Standby:
         self._closing: set[asyncio.Task[None]] = set()
         #: A call runs: no client is made beside it.
         self.in_call = False
+        #: Waiting for Dodaios tools to finish booting before preparing a client.
+        self._awaiting_tools = False
+        self._tools_wait_logged = False
+        self._bus: Any = None
+        self._tools_debounce: asyncio.Task[None] | None = None
+        self._gateway_listener_registered = False
 
     def keep(self, pipe: Any) -> None:
         """Keep a client ready for ``pipe``'s calls from now on.
@@ -235,6 +271,55 @@ class Standby:
         """
         if self._keeper is None or self._keeper.done():
             self._keeper = asyncio.create_task(self._keep(pipe), name="google-call-ready")
+        self._attach_tool_watchers(pipe)
+
+    def _attach_tool_watchers(self, pipe: Any) -> None:
+        if not self._gateway_listener_registered:
+            from dodaios.core import runtime_refs
+
+            runtime_refs.add_supervisor_gateway_listener(self._on_gateway_ready)
+            self._gateway_listener_registered = True
+        bus = getattr(pipe, "_bus", None)
+        if bus is not None and bus is not self._bus and callable(getattr(bus, "subscribe", None)):
+            self._detach_bus_watcher()
+            from dodaios.core.events import BrainToolsChanged
+
+            bus.subscribe(BrainToolsChanged, self._on_tools_changed)
+            self._bus = bus
+
+    def _detach_bus_watcher(self) -> None:
+        bus, self._bus = self._bus, None
+        if bus is not None and callable(getattr(bus, "unsubscribe", None)):
+            from dodaios.core.events import BrainToolsChanged
+
+            try:
+                bus.unsubscribe(BrainToolsChanged, self._on_tools_changed)
+            except Exception as exc:  # broad-except: teardown cleanup never blocks
+                log.debug("Google call: tool-change unsubscribe skipped (%s)", type(exc).__name__)
+
+    def _on_gateway_ready(self, _gateway: Any) -> None:
+        self.nudge(immediate=True)
+
+    async def _on_tools_changed(self, _event: Any) -> None:
+        if self.in_call:
+            return
+        if self._ready is None and (self._making is None or self._making.done()):
+            self.nudge(immediate=True)
+            return
+        self._schedule_tools_refresh()
+
+    def _schedule_tools_refresh(self) -> None:
+        if self._tools_debounce is not None and not self._tools_debounce.done():
+            self._tools_debounce.cancel()
+
+        async def _debounced() -> None:
+            await asyncio.sleep(TOOLS_CHANGE_DEBOUNCE_S)
+            if not self.in_call:
+                self.nudge(immediate=True)
+
+        self._tools_debounce = asyncio.create_task(
+            _debounced(), name="google-call-tools-debounce"
+        )
 
     def after_call(self) -> None:
         """A call is over: make the next client ready soon."""
@@ -269,11 +354,16 @@ class Standby:
             deadline = loop.time() + _READY_WAIT_S
             while not making.done() and loop.time() < deadline:
                 candidate = self._candidate
-                if candidate is not None and candidate.opened:
-                    if candidate.fits(terms):
-                        candidate.taken = True
-                        return candidate
-                    break
+                if candidate is not None:
+                    if candidate.terms != terms:
+                        making.cancel()
+                        break
+                    if candidate.opened:
+                        if candidate.fits(terms):
+                            candidate.taken = True
+                            return candidate
+                        making.cancel()
+                        break
                 await asyncio.sleep(0.05)
         ready, self._ready = self._ready, None
         if ready is None:
@@ -285,6 +375,16 @@ class Standby:
         return None
 
     async def close(self) -> None:
+        if self._gateway_listener_registered:
+            from dodaios.core import runtime_refs
+
+            runtime_refs.remove_supervisor_gateway_listener(self._on_gateway_ready)
+            self._gateway_listener_registered = False
+        self._detach_bus_watcher()
+        debounce, self._tools_debounce = self._tools_debounce, None
+        if debounce is not None:
+            debounce.cancel()
+            await asyncio.gather(debounce, return_exceptions=True)
         keeper, self._keeper = self._keeper, None
         if keeper is not None:
             keeper.cancel()
@@ -310,7 +410,6 @@ class Standby:
                     await asyncio.sleep(AFTER_CALL_S)
             except TimeoutError:  # the regular look, nobody nudged
                 pass
-            delay = CHECK_EVERY_S
             if not swept:
                 swept = True
                 try:
@@ -321,6 +420,7 @@ class Standby:
                 await self._refresh(pipe)
             except Exception as exc:  # broad-except: a failed preparation only costs speed; logged
                 log.warning("Google call: no client held ready (%s: %s)", type(exc).__name__, exc)
+            delay = TOOLS_RETRY_S if self._awaiting_tools else CHECK_EVERY_S
 
     async def _refresh(self, pipe: Any) -> None:
         from dodaios.core.google_access import client_path, subscription_selected
@@ -331,18 +431,40 @@ class Standby:
             return
         executable = client_path()
         if not subscription_selected(pipe._config) or not executable or environment_bridge():
+            self._awaiting_tools = False
+            self._tools_wait_logged = False
             ready, self._ready = self._ready, None
             if ready is not None:
                 await ready.close()
             return
         now = await call_terms(pipe)
+        if not now.tools_fingerprint:
+            self._awaiting_tools = True
+            if not self._tools_wait_logged:
+                self._tools_wait_logged = True
+                log.info("Google call: waiting for Dodaios tools before holding a client ready")
+            ready, self._ready = self._ready, None
+            if ready is not None:
+                await ready.close()
+            return
+        self._awaiting_tools = False
+        self._tools_wait_logged = False
         if self._ready is not None:
             if self._ready.fits(now):
                 return
+            if self._ready.terms.tools_fingerprint != now.tools_fingerprint:
+                log.info("Google call: Dodaios tools changed; refreshing the client held ready")
             ready, self._ready = self._ready, None
             await ready.close()
-        self._making = asyncio.create_task(self._make(pipe._config, executable, now))
-        await asyncio.shield(self._making)
+        making = asyncio.create_task(self._make(pipe._config, executable, now))
+        self._making = making
+        try:
+            await asyncio.shield(making)
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if making.cancelled() and (current is None or not current.cancelling()):
+                return
+            raise
 
     async def _make(self, cfg: Any, executable: str, terms: Terms) -> ReadyClient | None:
         ready = ReadyClient(terms)
