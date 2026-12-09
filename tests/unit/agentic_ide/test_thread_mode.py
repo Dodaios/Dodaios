@@ -184,6 +184,95 @@ def test_a_thread_the_cli_did_not_name_gets_a_topic_title(tmp_path, monkeypatch)
         assert row["title"] == "Thread mode titles"
 
 
+def test_single_session_routes_and_snapshot_keep_the_list_title_and_cli_title(
+    tmp_path, monkeypatch
+) -> None:
+    """Clicking a thread opens its WebSocket snapshot; it must carry the same title as the list."""
+    from dodaios.sessions import chat_titles
+
+    class _Titler:
+        def titles_for(self, requests):
+            return {(r.kind, r.conv_id): "Sidebar thread title" for r in requests}
+
+    monkeypatch.setattr(chat_titles, "titler_for_state", lambda state: _Titler())
+    monkeypatch.setattr(cli_title, "session_title", lambda *args, **kwargs: "")
+    app, service = _chat_app(tmp_path)
+    session = service.store.create_session(
+        provider="claude-api",
+        model="",
+        effort="",
+        cwd=str(tmp_path),
+        permission_mode="default",
+        surface="agent",
+    )
+    raw = "Hello, I told you before that I want the sidebar thread title to stay put..."
+    service.store.append_event(session.session_id, make_event("user_message", {"text": raw}))
+
+    with TestClient(app) as client:
+        listed = client.get("/api/agent-chat/sessions?surface=agent").json()["sessions"][0]
+        assert listed["title"] == "Sidebar thread title"
+        assert listed["cli_title"] == ""
+        assert listed["code"] == session.session_id[:6]
+
+        with client.websocket_connect(f"/api/agent-chat/sessions/{session.session_id}/ws") as ws:
+            snap = ws.receive_json()["session"]
+        assert snap["title"] == "Sidebar thread title"
+        assert snap["cli_title"] == ""
+        assert snap["code"] == session.session_id[:6]
+
+        detail = client.get(f"/api/agent-chat/sessions/{session.session_id}").json()["session"]
+        assert detail["title"] == "Sidebar thread title"
+        assert detail["cli_title"] == ""
+        assert detail["code"] == session.session_id[:6]
+
+        patched = client.patch(
+            f"/api/agent-chat/sessions/{session.session_id}", json={"effort": "low"}
+        ).json()
+        assert patched["title"] == "Sidebar thread title"
+        assert patched["cli_title"] == ""
+        assert patched["code"] == session.session_id[:6]
+
+        # A manual rename stays verbatim and is not stripped back by the titler.
+        renamed = client.patch(
+            f"/api/agent-chat/sessions/{session.session_id}", json={"title": "Hello custom title"}
+        ).json()
+        assert renamed["title"] == "Hello custom title"
+        assert renamed["cli_title"] == ""
+
+        with client.websocket_connect(f"/api/agent-chat/sessions/{session.session_id}/ws") as ws:
+            snap_after = ws.receive_json()["session"]
+        assert snap_after["title"] == "Hello custom title"
+        assert snap_after["cli_title"] == ""
+
+    # A thread whose coding CLI named its own conversation carries `cli_title` in its snapshot too.
+    monkeypatch.setattr(
+        cli_title,
+        "session_title",
+        lambda agent, sid, account="": "Fix login test" if agent == "claude" else "",
+    )
+    cli_session = service.store.create_session(
+        provider="claude-api",
+        model="",
+        effort="",
+        cwd=str(tmp_path),
+        permission_mode="default",
+        surface="agent",
+    )
+    service.store.append_event(
+        cli_session.session_id, make_event("user_message", {"text": "fix the login test please"})
+    )
+    service.store.update_session(
+        cli_session.session_id, vendor_session="6f1c2d1e-0000-4000-8000-000000000001"
+    )
+    with TestClient(app) as client:
+        with client.websocket_connect(
+            f"/api/agent-chat/sessions/{cli_session.session_id}/ws"
+        ) as ws:
+            snap_cli = ws.receive_json()["session"]
+        assert snap_cli["cli_title"] == "Fix login test"
+        assert snap_cli["code"] == cli_session.session_id[:6]
+
+
 def test_the_titler_reads_the_person_s_words_of_a_message_with_files(
     tmp_path, monkeypatch
 ) -> None:

@@ -1,6 +1,7 @@
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
+import { applySessionPatch, mergeSessionRow } from "./agentChatRows";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
 import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
 
@@ -679,11 +680,9 @@ export function createAgentChatStore(
           }
           const base = afterSeq > 0 ? prev.timeline : EMPTY_TIMELINE;
           const tl = reduceEvents(base, frame.events ?? []);
-          const session = aligned(frame.session, tl);
-          const sessions = prev.sessions.map((row) => {
-            if (row.session_id !== session.session_id) return row;
-            return surface === "agent" ? { ...row, ...session } : aligned(row, tl);
-          });
+          const existing = prev.sessions.find((row) => row.session_id === frame.session!.session_id) ?? (prev.activeSession?.session_id === frame.session!.session_id ? prev.activeSession : undefined);
+          const session = aligned(mergeSessionRow(existing, frame.session), tl);
+          const sessions = prev.sessions.map((row) => (row.session_id !== session.session_id ? row : surface === "agent" ? session : aligned(row, tl)));
           set({
             activeSession: session,
             sessions: sessions.some((row, index) => row !== prev.sessions[index]) ? sessions : prev.sessions,
@@ -1070,14 +1069,10 @@ export function createAgentChatStore(
             set((s) => {
               const latest = patchRevisions.get(sid) === revision;
               const active = s.activeSessionId === sid && latest;
-              if (active) reconciledDraft = draftFromSession(session);
-              return {
-                activeSession: active ? session : s.activeSession,
-                draft: reconciledDraft ?? s.draft,
-                sessions: latest
-                  ? s.sessions.map((x) => (x.session_id === sid ? { ...x, ...session } : x))
-                  : s.sessions,
-              };
+              const existing = s.sessions.find((x) => x.session_id === sid) ?? (s.activeSession?.session_id === sid ? s.activeSession : undefined);
+              const merged = mergeSessionRow(existing, session);
+              if (active) reconciledDraft = draftFromSession(merged);
+              return { activeSession: active ? merged : s.activeSession, draft: reconciledDraft ?? s.draft, sessions: latest ? s.sessions.map((x) => (x.session_id === sid ? merged : x)) : s.sessions };
             });
             if (reconciledDraft) writeDraft(DRAFT_KEY, reconciledDraft);
           } catch (err) {
@@ -1483,7 +1478,7 @@ export function createAgentChatStore(
         if (tl !== st.timeline) patch.timeline = tl;
         let session = st.activeSession;
         if (patch.timeline && tl.sessionPatch && session) {
-          session = { ...session, ...tl.sessionPatch } as AgentChatSession;
+          session = applySessionPatch(session, tl.sessionPatch);
           patch.activeSession = session;
           patch.draft = draftFromSession(session);
           if (surface !== "jarvis") writeDraft(DRAFT_KEY, patch.draft);
@@ -1497,7 +1492,7 @@ export function createAgentChatStore(
           }
           const sessions = st.sessions.map((row) => {
             if (row.session_id !== sid) return row;
-            const updated = surface === "agent" && tl.sessionPatch ? { ...row, ...tl.sessionPatch } : row;
+            const updated = surface === "agent" && tl.sessionPatch ? applySessionPatch(row, tl.sessionPatch) : row;
             return aligned(updated, tl);
           });
           if (sessions.some((row, index) => row !== st.sessions[index])) patch.sessions = sessions;

@@ -289,6 +289,7 @@ async def get_session(
         ensure(session_id)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
+    await asyncio.to_thread(_r._decorate_session_title, request, svc, session, d)
     events = await asyncio.to_thread(svc.store.list_events, session_id, tail=tail)
     if session.surface == "jarvis":
         events = await asyncio.to_thread(
@@ -633,6 +634,9 @@ async def patch_session(
     await _announce_move(svc, session_id, session, current, fields, runner)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
+    await asyncio.to_thread(
+        _r._decorate_session_title, request, svc, session, d, retitle=body.title is None
+    )
     return d
 
 

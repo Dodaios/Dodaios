@@ -10,6 +10,7 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    WebSocket,
 )
 
 from dodaios.agent_chat.permissions import (
@@ -99,7 +100,36 @@ def _cli_title(svc: Any, session: Any) -> str:
     return thread_finder.cli_title_of(svc.store, session)
 
 
-def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None:
+def _decorate_session_title(
+    conn: Request | WebSocket,
+    svc: Any,
+    session: Any,
+    row: dict[str, Any],
+    *,
+    retitle: bool = True,
+) -> None:
+    """Give a single-session response the same title and code as the session list.
+
+    The list endpoint (``GET /sessions``) adds ``cli_title``, ``code`` and the
+    titler's topic title on ``surface == "agent"``. Without the same fields, a
+    WebSocket snapshot or ``PATCH`` reply carries the raw opening message and
+    overwrites the sidebar row until the next list poll.
+    """
+    if session.surface != "agent":
+        return
+    row["cli_title"] = _r._cli_title(svc, session)
+    row["code"] = thread_finder.thread_code(session.session_id)
+    if (
+        retitle
+        and not row["cli_title"]
+        and session.title
+        and session.message_count > 0
+        and svc.store.title_is_automatic(session)
+    ):
+        _r._title_chats(conn, svc, [row])
+
+
+def _title_chats(request: Request | WebSocket, svc: Any, rows: list[dict[str, Any]]) -> None:
     """Give the Jarvis chats and the IDE's threads a topic title, not their first words.
 
     The ``jarvis`` surface — the front page's own history — and the ``agent``
@@ -172,7 +202,8 @@ def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None
     if not requests:
         return
     try:
-        titles = chat_titles.titler_for_state(request.app.state).titles_for(requests)
+        state = getattr(getattr(request, "app", None), "state", None)
+        titles = chat_titles.titler_for_state(state).titles_for(requests)
     except Exception:  # noqa: BLE001 - the stored title is a fine answer; logged
         _r.log.warning("Dodaios chat titles unavailable, keeping the stored ones", exc_info=True)
         return
