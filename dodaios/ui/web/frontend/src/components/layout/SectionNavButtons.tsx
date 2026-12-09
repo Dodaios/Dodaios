@@ -4,7 +4,7 @@ import { useT } from "@/i18n";
 import { useEventStore } from "@/store/events";
 import { useSectionHistory } from "@/hooks/useSectionHistory";
 import { goHome } from "@/components/layout/NavRail";
-import { useSectionCoversSidebar } from "@/lib/fullscreenSections";
+import { isPluginSection, useSectionCoversSidebar } from "@/lib/fullscreenSections";
 import { useNavSidebarStore } from "@/store/navSidebar";
 
 /**
@@ -44,7 +44,10 @@ export function SectionNavButtons() {
   const forwardLabel = t("topbar.nav_forward");
   const homeLabel = t("topbar.nav_home");
   const coversSidebar = useSectionCoversSidebar();
-  const folded = useNavSidebarStore((state) => state.collapsed || state.narrow);
+  const inPlugins = useEventStore((state) => isPluginSection(state.activeSection));
+  const navFolded = useNavSidebarStore((state) => state.collapsed || state.narrow);
+  const extensionsFolded = useNavSidebarStore((state) => state.extensionsCollapsed);
+  const folded = inPlugins ? extensionsFolded : navFolded;
   const sidebarLabel = t(folded ? "topbar.sidebar_show" : "topbar.sidebar_hide");
 
   return (
@@ -69,7 +72,14 @@ export function SectionNavButtons() {
         <button
           type="button"
           data-testid="section-nav-sidebar"
-          onClick={() => useNavSidebarStore.getState().toggle()}
+          onClick={() => {
+            const store = useNavSidebarStore.getState();
+            if (inPlugins) {
+              store.toggleExtensions();
+            } else {
+              store.toggle();
+            }
+          }}
           aria-label={sidebarLabel}
           aria-expanded={!folded}
           title={sidebarLabel}

@@ -613,7 +613,7 @@ export function PluginsView({
   const shell = (content: React.ReactNode) => (
     <div className="flex h-full min-h-0 flex-col bg-transparent">
       <ScrollArea key={pageKey} className="flex-1">
-        <div className="mx-auto w-full max-w-[1040px] px-6 pb-14 pt-14 sm:px-10">{content}</div>
+        <div className="mx-auto w-full max-w-[1040px] px-6 pb-14 pt-10 sm:px-10">{content}</div>
       </ScrollArea>
       {dialogs}
     </div>

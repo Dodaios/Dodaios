@@ -317,6 +317,7 @@ export function MainView() {
   );
   if (!isOverlaySection(active) && backgroundSection !== active) setBackgroundSection(active);
   const displayed = isOverlaySection(active) ? backgroundSection : active;
+  const pluginOpen = isPluginArea(active);
   const soloOverlay = solo && isOverlaySection(active);
 
   const placements: Placement[] = soloOverlay
@@ -331,7 +332,7 @@ export function MainView() {
       : [{ section: displayed, leafId: null, rect: FULL_RECT, focused: true }];
 
   const idePlacement = placements.find((item) => isCoding(item.section));
-  const stickyActive = !!idePlacement?.rect;
+  const stickyActive = !!idePlacement?.rect && !pluginOpen;
   const [stickyMounted, setStickyMounted] = useState(stickyActive);
   useEffect(() => {
     if (stickyActive) setStickyMounted(true);
@@ -359,7 +360,11 @@ export function MainView() {
       style={tiled && wallpaper ? { backgroundImage: `url("${wallpaper}")` } : undefined}
       data-testid={tiled ? "tiling-stage" : undefined}
     >
-      <div className="absolute inset-0" style={tiled ? { padding: TILE_GAP / 2 } : undefined}>
+      <div
+        className={cn("absolute inset-0", pluginOpen && !solo && "hidden")}
+        aria-hidden={pluginOpen && !solo ? true : undefined}
+        style={tiled ? { padding: TILE_GAP / 2 } : undefined}
+      >
         <div className="relative h-full w-full">
           {stickyMounted && !soloOverlay && (
             <TileFrame

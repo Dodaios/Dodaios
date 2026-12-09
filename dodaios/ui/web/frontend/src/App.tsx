@@ -66,7 +66,7 @@ import { installDictationFocusTracker } from "@/lib/dictationTarget";
 import { SubscriptionRealtimeTransportBroker } from "@/components/voice/SubscriptionRealtimeTransportBroker";
 import { BrowserRealtimeControl } from "@/components/voice/BrowserRealtimeControl";
 import { cn } from "@/lib/utils";
-import { useSectionFullscreen } from "@/lib/fullscreenSections";
+import { isPluginSection, useSectionFullscreen } from "@/lib/fullscreenSections";
 import { useNavSidebarStore } from "@/store/navSidebar";
 
 /**
@@ -262,6 +262,9 @@ export default function App() {
   const activeSection = useEventStore((s) => s.activeSection);
   // Agents, Docs and the Wiki fill the window; the caption's home and back buttons leave them.
   const sectionFullscreen = useSectionFullscreen();
+  // Plugins, MCPs & Skills keep the 52 px icon rail visible and render their own
+  // Extensions navigation column beside it instead of the chat/project list.
+  const pluginSection = isPluginSection(activeSection);
   const solo = useEventStore((s) => s.solo);
 
   /*
@@ -332,20 +335,24 @@ export default function App() {
           <Sidebar
             width={sidebar.size}
             collapsed={navCollapsed}
+            railOnly={pluginSection}
           />
 
-          {/* The seam between the sidebar's list and the main area, on every page. It lies over
-              the edge and takes no width, so the line under the caption runs through. */}
-          <PaneResizer
-            showLine={false}
-            className="z-30 -mx-[3px]"
-            orientation="vertical"
-            onPointerDown={startSidebarResize}
-            onDoubleClick={sidebar.reset}
-            onNudge={sidebar.nudge}
-            active={sidebar.isResizing}
-            title={t("sidebar.resize_hint")}
-          />
+          {/* The seam between the sidebar's list and the main area, on every page that
+              renders the chat/project list. It lies over the edge and takes no width, so
+              the line under the caption runs through. */}
+          {!pluginSection && (
+            <PaneResizer
+              showLine={false}
+              className="z-30 -mx-[3px]"
+              orientation="vertical"
+              onPointerDown={startSidebarResize}
+              onDoubleClick={sidebar.reset}
+              onNudge={sidebar.nudge}
+              active={sidebar.isResizing}
+              title={t("sidebar.resize_hint")}
+            />
+          )}
         </>
       )}
 

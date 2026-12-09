@@ -40,6 +40,13 @@ export interface SidebarProps {
    * sidebar still renders standalone.
    */
   collapsed?: boolean;
+  /**
+   * Render only the 52 px icon rail without the chat/project list column.
+   * Used when the active section (Plugins, MCPs & Skills) provides its own
+   * navigation column beside the rail. Keeps `NavRail`'s `railed` state
+   * untouched so the rail icons stay fixed in place.
+   */
+  railOnly?: boolean;
 }
 
 /** Width the list column was designed at, and the one a double-click restores.
@@ -110,6 +117,7 @@ export const SIDEBAR_RAIL_AT_WIDTH = 168;
 export function Sidebar({
   width = SIDEBAR_DEFAULT_WIDTH,
   collapsed = false,
+  railOnly = false,
 }: SidebarProps = {}) {
   const t = useT();
   const profilePrefetch = useSectionPrefetch("profile");
@@ -160,6 +168,7 @@ export function Sidebar({
   // one alone is enough. The rail itself never leaves, because losing it would
   // make the folded sidebar a dead end rather than a narrow one.
   const railed = collapsed || width < SIDEBAR_RAIL_AT_WIDTH;
+  const hideList = railed || railOnly;
 
   // Lit while any hub section is on screen — the profile button IS the hub's
   // entry point, so it carries the "you are here" state for all of them.
@@ -177,9 +186,10 @@ export function Sidebar({
     // app-wide layers (toasts, docks, dialogs) all sit at z-40 and above and
     // really do cover this column.
     <aside
-      style={{ width: railed ? SIDEBAR_RAIL_WIDTH : SIDEBAR_RAIL_WIDTH + width }}
+      style={{ width: hideList ? SIDEBAR_RAIL_WIDTH : SIDEBAR_RAIL_WIDTH + width }}
       data-testid="sidebar"
       data-railed={railed ? "true" : "false"}
+      data-rail-only={railOnly ? "true" : "false"}
       className="relative isolate z-20 flex h-full shrink-0 bg-background pt-8"
     >
       <div style={{ width: SIDEBAR_RAIL_WIDTH }} data-testid="sidebar-rail" className="flex h-full shrink-0 flex-col">
@@ -232,7 +242,7 @@ export function Sidebar({
         </div>
       </div>
 
-      {!railed && (
+      {!hideList && (
         <div data-testid="sidebar-list" className="jarvis-nav-surface flex h-full min-w-0 flex-1 flex-col border-l border-t border-border border-l-border-strong">
           <SidebarHead />
           {/* The bar shows on hover only; its kept room makes a row as wide as one in the head (index.css). */}

@@ -621,6 +621,28 @@ describe("Sidebar collapse state", () => {
     expect(screen.queryByTestId("sidebar-collapse-toggle")).toBeNull();
     expect(screen.getByTestId("sidebar")).toBeTruthy();
   });
+
+  test("railOnly shows only the 52 px icon rail without shifting the rail icons", () => {
+    act(() => useEventStore.setState({ activeSection: "plugins" }));
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <Sidebar width={SIDEBAR_DEFAULT_WIDTH} collapsed={false} railOnly />
+      </QueryClientProvider>,
+    );
+
+    const aside = screen.getByTestId("sidebar");
+    expect(aside.dataset.railOnly).toBe("true");
+    expect(aside.dataset.railed).toBe("false");
+    expect(aside.style.width).toBe(`${SIDEBAR_RAIL_WIDTH}px`);
+    expect(screen.getByTestId("sidebar-rail")).toBeTruthy();
+    expect(screen.queryByTestId("sidebar-list")).toBeNull();
+    // Keeps NavRail in non-railed mode so icons do not shift down when opening Plugins.
+    expect(screen.queryByTestId("sidebar-assistant")).toBeNull();
+    expect(screen.getByTestId("sidebar-shortcut-plugins").getAttribute("aria-current")).toBe("page");
+  });
 });
 
 describe("the sidebar's rail holds the pages reached most and what needs the person", () => {

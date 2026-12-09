@@ -131,7 +131,10 @@ export function NavRail({ railed = false }: {
             return (
               <li key={id}>
                 <Named name={label}>
-                  <button type="button" data-testid={`sidebar-shortcut-${id}`} data-tour={`nav-${item.id}`} onClick={() => setActive(id)}
+                  <button type="button" data-testid={`sidebar-shortcut-${id}`} data-tour={`nav-${item.id}`} onClick={() => {
+                    if (id === "plugins") useNavSidebarStore.getState().setExtensionsCollapsed(false);
+                    setActive(id);
+                  }}
                     aria-label={label} aria-current={here ? "page" : undefined}
                     className={cn(RAIL_BUTTON, here && RAIL_BUTTON_ON)}>
                     <Icon aria-hidden strokeWidth={1.75} className={RAIL_GLYPH} />
