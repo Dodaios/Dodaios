@@ -40,8 +40,13 @@ import {
 } from "@/lib/electronBrowser";
 import { SidePanelOnScreen } from "../sidePanelOnScreen";
 import { browserShortcuts, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
-import { resolveActiveComposerTarget, useBrowserAnnotationsStore } from "./browserAnnotations";
+import {
+  burnAnnotationsOntoImageDataUrl,
+  resolveActiveComposerTarget,
+  useBrowserAnnotationsStore,
+} from "./browserAnnotations";
 import { BrowserAnnotationsBar } from "./BrowserAnnotationsBar";
+import { FallbackAnnotationOverlay } from "./FallbackAnnotationOverlay";
 import { useOnScreen } from "./browserViewport";
 import { useIdeBrowserLinkStore } from "./ideBrowserLinks";
 import { useNativeBrowserArea } from "./nativeBrowserArea";
@@ -102,20 +107,25 @@ export function NativeElectronBrowser() {
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [annotateMode, setAnnotateMode] = useState(false);
+  const [snapshotAnnotateMode, setSnapshotAnnotateMode] = useState(false);
   const [annotations, setAnnotations] = useState<BrowserAnnotation[]>([]);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [attachingAnnotations, setAttachingAnnotations] = useState(false);
   const [justAttached, setJustAttached] = useState(false);
   const [snapshotUrl, setSnapshotUrl] = useState("");
   const prevOccludedRef = useRef(false);
   const annotateModeRef = useRef(false);
   annotateModeRef.current = annotateMode;
+  const attachRef = useRef<() => void>(() => {});
+  const toggleAnnotateRef = useRef<() => void>(() => {});
 
   const pending = useIdeBrowserLinkStore((store) => store.pending);
 
   const currentUrl = surface?.url && surface.url !== "about:blank" ? surface.url : "";
   const showStartPage = !currentUrl;
   const showingNative = Boolean(bridge && active && visible && !showStartPage);
-  const occluded = useBrowserOcclusion(stageRef, showingNative);
+  const domOccluded = useBrowserOcclusion(stageRef, showingNative);
+  const occluded = domOccluded || snapshotAnnotateMode;
 
   // Initialize surface and subscribe to native browser state + keyboard shortcuts.
   useEffect(() => {
@@ -145,17 +155,10 @@ export function NativeElectronBrowser() {
           findInputRef.current?.focus();
           findInputRef.current?.select();
         });
-      } else if (payload.action === "toggle-annotate" && bridge.setAnnotateMode) {
-        const next = !annotateModeRef.current;
-        setAnnotateMode(next);
-        void bridge.setAnnotateMode(SURFACE_ID, next, {
-          placeholder: t("ide_side_panel.browser.annotate_placeholder"),
-          save: t("ide_side_panel.browser.annotate_save"),
-          cancel: t("ide_side_panel.browser.annotate_cancel"),
-          delete: t("ide_side_panel.browser.annotate_delete"),
-          regionLabel: t("ide_side_panel.browser.annotate_region"),
-          hint: t("ide_side_panel.browser.annotate_hint"),
-        });
+      } else if (payload.action === "toggle-annotate") {
+        toggleAnnotateRef.current();
+      } else if (payload.action === "attach-annotations") {
+        attachRef.current();
       }
     });
 
@@ -305,19 +308,52 @@ export function NativeElectronBrowser() {
   };
 
   const toggleAnnotate = useCallback(() => {
-    if (!bridge || !bridge.setAnnotateMode || showStartPage) return;
+    if (!bridge || showStartPage) return;
     const next = !annotateMode;
-    setAnnotateMode(next);
     setJustAttached(false);
-    void bridge.setAnnotateMode(SURFACE_ID, next, {
-      placeholder: t("ide_side_panel.browser.annotate_placeholder"),
-      save: t("ide_side_panel.browser.annotate_save"),
-      cancel: t("ide_side_panel.browser.annotate_cancel"),
-      delete: t("ide_side_panel.browser.annotate_delete"),
-      regionLabel: t("ide_side_panel.browser.annotate_region"),
-      hint: t("ide_side_panel.browser.annotate_hint"),
-    });
+    if (!next) {
+      setAnnotateMode(false);
+      setSnapshotAnnotateMode(false);
+      if (bridge.setAnnotateMode) {
+        void bridge.setAnnotateMode(SURFACE_ID, false).catch(() => {});
+      }
+      return;
+    }
+
+    const enterSnapshotFallback = () => {
+      setSnapshotAnnotateMode(true);
+      setAnnotateMode(true);
+    };
+
+    if (!bridge.setAnnotateMode) {
+      enterSnapshotFallback();
+      return;
+    }
+
+    setAnnotateMode(true);
+    void bridge
+      .setAnnotateMode(SURFACE_ID, true, {
+        placeholder: t("ide_side_panel.browser.annotate_placeholder"),
+        save: t("ide_side_panel.browser.annotate_save"),
+        cancel: t("ide_side_panel.browser.annotate_cancel"),
+        delete: t("ide_side_panel.browser.annotate_delete"),
+        regionLabel: t("ide_side_panel.browser.annotate_region"),
+        hint: t("ide_side_panel.browser.annotate_hint"),
+      })
+      .then((res) => {
+        if (!res || !res.ok) {
+          enterSnapshotFallback();
+        } else {
+          setSnapshotAnnotateMode(false);
+        }
+      })
+      .catch(() => {
+        // Older Electron main process without the new IPC handler: fall back
+        // seamlessly to annotating over a captured snapshot right away.
+        enterSnapshotFallback();
+      });
   }, [bridge, annotateMode, showStartPage, t]);
+  toggleAnnotateRef.current = toggleAnnotate;
 
   const removeAnnotation = useCallback(
     (id: string) => {
@@ -325,27 +361,32 @@ export function NativeElectronBrowser() {
         .filter((a) => a.id !== id)
         .map((a, idx) => ({ ...a, number: idx + 1 }));
       setAnnotations(next);
-      if (bridge?.syncAnnotations) {
-        void bridge.syncAnnotations(SURFACE_ID, next);
+      if (!snapshotAnnotateMode && bridge?.syncAnnotations) {
+        void bridge.syncAnnotations(SURFACE_ID, next).catch(() => {});
       }
     },
-    [annotations, bridge],
+    [annotations, bridge, snapshotAnnotateMode],
   );
 
   const clearAnnotations = useCallback(() => {
     setAnnotations([]);
-    if (bridge?.syncAnnotations) {
-      void bridge.syncAnnotations(SURFACE_ID, []);
+    if (!snapshotAnnotateMode && bridge?.syncAnnotations) {
+      void bridge.syncAnnotations(SURFACE_ID, []).catch(() => {});
     }
-  }, [bridge]);
+  }, [bridge, snapshotAnnotateMode]);
 
   const focusAnnotation = useCallback(
     (id: string) => {
+      if (snapshotAnnotateMode) {
+        setHighlightedId(id);
+        window.setTimeout(() => setHighlightedId(null), 900);
+        return;
+      }
       if (bridge?.focusAnnotation) {
-        void bridge.focusAnnotation(SURFACE_ID, id);
+        void bridge.focusAnnotation(SURFACE_ID, id).catch(() => {});
       }
     },
-    [bridge],
+    [bridge, snapshotAnnotateMode],
   );
 
   const attachAnnotationsToPrompt = useCallback(async () => {
@@ -358,15 +399,36 @@ export function NativeElectronBrowser() {
       let capturedAnnotations = annotations;
       let capturedUrl = currentUrl;
       let capturedTitle = surface?.title || "";
-      if (bridge.captureAnnotatedSnapshot) {
-        const res = await bridge.captureAnnotatedSnapshot(SURFACE_ID);
-        if (res.ok) {
-          screenshotDataUrl = res.dataUrl || "";
-          if (Array.isArray(res.annotations) && res.annotations.length > 0) {
-            capturedAnnotations = res.annotations;
+      if (snapshotAnnotateMode) {
+        const stageRect = stageRef.current?.getBoundingClientRect();
+        screenshotDataUrl = await burnAnnotationsOntoImageDataUrl(
+          snapshotUrl,
+          annotations,
+          stageRect?.width ?? 0,
+          stageRect?.height ?? 0,
+        );
+      } else if (bridge.captureAnnotatedSnapshot) {
+        try {
+          const res = await bridge.captureAnnotatedSnapshot(SURFACE_ID);
+          if (res.ok) {
+            screenshotDataUrl = res.dataUrl || "";
+            if (Array.isArray(res.annotations) && res.annotations.length > 0) {
+              capturedAnnotations = res.annotations;
+            }
+            if (res.url) capturedUrl = res.url;
+            if (res.title) capturedTitle = res.title;
           }
-          if (res.url) capturedUrl = res.url;
-          if (res.title) capturedTitle = res.title;
+        } catch {
+          const fallbackSnap = await bridge.captureSnapshot(SURFACE_ID).catch(() => ({ ok: false, dataUrl: "" }));
+          if (fallbackSnap.ok && fallbackSnap.dataUrl) {
+            const stageRect = stageRef.current?.getBoundingClientRect();
+            screenshotDataUrl = await burnAnnotationsOntoImageDataUrl(
+              fallbackSnap.dataUrl,
+              annotations,
+              stageRect?.width ?? 0,
+              stageRect?.height ?? 0,
+            );
+          }
         }
       }
       useBrowserAnnotationsStore.getState().attachBundle(target, {
@@ -377,18 +439,20 @@ export function NativeElectronBrowser() {
       });
       setAnnotations([]);
       setAnnotateMode(false);
+      setSnapshotAnnotateMode(false);
       setJustAttached(true);
-      if (bridge.syncAnnotations) {
-        void bridge.syncAnnotations(SURFACE_ID, []);
+      if (!snapshotAnnotateMode && bridge.syncAnnotations) {
+        void bridge.syncAnnotations(SURFACE_ID, []).catch(() => {});
       }
-      if (bridge.setAnnotateMode) {
-        void bridge.setAnnotateMode(SURFACE_ID, false);
+      if (!snapshotAnnotateMode && bridge.setAnnotateMode) {
+        void bridge.setAnnotateMode(SURFACE_ID, false).catch(() => {});
       }
       window.setTimeout(() => setJustAttached(false), 2600);
     } finally {
       setAttachingAnnotations(false);
     }
-  }, [bridge, annotations, attachingAnnotations, currentUrl, surface?.title]);
+  }, [bridge, annotations, attachingAnnotations, currentUrl, surface?.title, snapshotAnnotateMode, snapshotUrl]);
+  attachRef.current = () => void attachAnnotationsToPrompt();
 
   const tabs = surface?.tabs ?? [];
   const zoomPercent = Math.round((surface?.zoomFactor ?? 1) * 100);
@@ -751,15 +815,28 @@ export function NativeElectronBrowser() {
             </div>
           </div>
         ) : (
-          occluded &&
-          snapshotUrl && (
-            <img
-              src={snapshotUrl}
-              alt=""
-              data-testid="electron-browser-occlusion-snapshot"
-              className="pointer-events-none h-full w-full object-cover"
-            />
-          )
+          <>
+            {occluded && snapshotUrl && (
+              <img
+                src={snapshotUrl}
+                alt=""
+                data-testid="electron-browser-occlusion-snapshot"
+                className="pointer-events-none h-full w-full object-cover"
+              />
+            )}
+            {snapshotAnnotateMode && (
+              <FallbackAnnotationOverlay
+                active={annotateMode}
+                url={currentUrl}
+                annotations={annotations}
+                highlightedId={highlightedId}
+                onChange={setAnnotations}
+                onAttach={() => void attachAnnotationsToPrompt()}
+                onClear={clearAnnotations}
+                onExit={toggleAnnotate}
+              />
+            )}
+          </>
         )}
       </div>
     </section>

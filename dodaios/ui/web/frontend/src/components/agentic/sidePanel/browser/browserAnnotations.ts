@@ -272,6 +272,41 @@ export function burnAnnotationsOntoCanvas(
   }
 }
 
+/**
+ * Draw numbered annotation boxes and badges onto a PNG data URL (used when
+ * annotating over a captured browser snapshot) and return the annotated PNG.
+ */
+export async function burnAnnotationsOntoImageDataUrl(
+  imageDataUrl: string,
+  annotations: readonly BrowserAnnotation[],
+  stageWidth: number,
+  stageHeight: number,
+): Promise<string> {
+  if (!imageDataUrl || typeof Image === "undefined") return imageDataUrl;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(imageDataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0);
+        const burned = burnAnnotationsOntoCanvas(canvas, annotations, stageWidth, stageHeight);
+        resolve(burned || imageDataUrl);
+      } catch {
+        resolve(imageDataUrl);
+      }
+    };
+    img.onerror = () => resolve(imageDataUrl);
+    img.src = imageDataUrl;
+  });
+}
+
 interface BrowserAnnotationsState {
   byTarget: Record<string, BrowserAnnotationBundle[]>;
   pendingScreenshots: Record<string, PendingBrowserScreenshot[]>;

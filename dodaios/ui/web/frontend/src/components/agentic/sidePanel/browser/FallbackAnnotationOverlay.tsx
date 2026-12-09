@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useT } from "@/i18n";
+import { fill, useT } from "@/i18n";
 import type { BrowserAnnotation, BrowserAnnotationRect } from "@/lib/electronBrowser";
 
 interface DraftBox {
@@ -20,6 +20,8 @@ export function FallbackAnnotationOverlay({
   annotations,
   highlightedId,
   onChange,
+  onAttach,
+  onClear,
   onExit,
 }: {
   active: boolean;
@@ -27,6 +29,8 @@ export function FallbackAnnotationOverlay({
   annotations: readonly BrowserAnnotation[];
   highlightedId: string | null;
   onChange: (next: BrowserAnnotation[]) => void;
+  onAttach?: () => void;
+  onClear?: () => void;
   onExit: () => void;
 }) {
   const t = useT();
@@ -35,12 +39,14 @@ export function FallbackAnnotationOverlay({
   const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
   const [dragCurrent, setDragCurrent] = useState<{ x: number; y: number } | null>(null);
   const [draft, setDraft] = useState<DraftBox | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (!active) {
       setDragStart(null);
       setDragCurrent(null);
       setDraft(null);
+      setContextMenu(null);
     }
   }, [active]);
 
@@ -142,7 +148,15 @@ export function FallbackAnnotationOverlay({
       ref={rootRef}
       data-testid="fallback-annotation-overlay"
       className={`absolute inset-0 z-20 ${active ? "pointer-events-auto cursor-crosshair" : "pointer-events-none"}`}
+      onContextMenu={(e) => {
+        if (!active) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const pt = localPoint(e.clientX, e.clientY);
+        setContextMenu(pt);
+      }}
       onPointerDown={(e) => {
+        if (contextMenu) setContextMenu(null);
         if (!active || e.button !== 0 || e.target !== e.currentTarget) return;
         e.preventDefault();
         setDraft(null);
@@ -219,6 +233,78 @@ export function FallbackAnnotationOverlay({
             height: liveDragRect.height,
           }}
         />
+      )}
+
+      {/* Right-click context menu */}
+      {contextMenu && (
+        <div
+          data-testid="fallback-annotation-context-menu"
+          role="menu"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="pointer-events-auto absolute z-40 min-w-[190px] rounded-lg border border-border bg-card p-1 text-xs text-foreground shadow-xl"
+          style={{
+            left: Math.max(8, Math.min(contextMenu.x, Math.max(8, (rootRef.current?.clientWidth ?? 320) - 200))),
+            top: Math.max(8, Math.min(contextMenu.y, Math.max(8, (rootRef.current?.clientHeight ?? 240) - 140))),
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const pt = contextMenu;
+              setContextMenu(null);
+              setDraft({
+                mode: "new",
+                rect: { x: Math.max(0, pt.x - 16), y: Math.max(0, pt.y - 16), width: 32, height: 32 },
+                comment: "",
+              });
+            }}
+            className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left hover:bg-secondary"
+          >
+            {t("ide_side_panel.browser.annotate")}
+          </button>
+          {annotations.length > 0 && onAttach && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null);
+                onAttach();
+              }}
+              className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left font-medium text-accent hover:bg-secondary"
+            >
+              {annotations.length === 1
+                ? t("ide_side_panel.browser.annotate_attach_one")
+                : fill(t("ide_side_panel.browser.annotate_attach_many"), { count: annotations.length })}
+            </button>
+          )}
+          {annotations.length > 0 && onClear && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setContextMenu(null);
+                onClear();
+              }}
+              className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-destructive hover:bg-secondary"
+            >
+              {t("ide_side_panel.browser.annotate_clear")}
+            </button>
+          )}
+          <div className="my-1 border-t border-border/60" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setContextMenu(null);
+              onExit();
+            }}
+            className="flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-muted-foreground hover:bg-secondary hover:text-foreground"
+          >
+            {t("ide_side_panel.browser.annotate_done")}
+          </button>
+        </div>
       )}
 
       {/* Inline comment popover */}

@@ -287,4 +287,31 @@ describe("NativeElectronBrowser via BrowserTab", () => {
     expect(staged[0].screenshotDataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
     expect(useBrowserAnnotationsStore.getState().pendingScreenshots["sess-42"]).toHaveLength(1);
   });
+
+  it("falls back to interactive snapshot annotation overlay when native IPC handler is unavailable", async () => {
+    const initial = makeState({ url: "https://github.com/", title: "GitHub" });
+    const { bridge } = installFakeBridge(initial);
+    (bridge.setAnnotateMode as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error("No handler registered for 'dodaios:browser:set-annotate-mode'"),
+    );
+
+    render(<BrowserTab />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("electron-browser-annotate-toggle"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId("fallback-annotation-overlay")).toBeTruthy();
+    // Right-click opens context menu inside the fallback overlay
+    fireEvent.contextMenu(screen.getByTestId("fallback-annotation-overlay"), {
+      clientX: 40,
+      clientY: 50,
+    });
+    expect(screen.getByTestId("fallback-annotation-context-menu")).toBeTruthy();
+  });
 });

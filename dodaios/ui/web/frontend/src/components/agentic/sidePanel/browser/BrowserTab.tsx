@@ -225,6 +225,8 @@ function FallbackBrowserTab() {
         annotations={annotations}
         highlightedId={highlightedId}
         onChange={setAnnotations}
+        onAttach={attachFallbackAnnotations}
+        onClear={() => setAnnotations([])}
         onExit={() => setAnnotateMode(false)}
       />}
     </div>

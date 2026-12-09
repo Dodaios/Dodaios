@@ -462,6 +462,49 @@ class BrowserSurfaceManager {
     const wc = tab.view.webContents;
     if (wc.isDestroyed()) return;
     const template = [];
+    const zoom = wc.getZoomFactor() || 1;
+    const cssX = Math.round((Number(params.x) || 0) / zoom);
+    const cssY = Math.round((Number(params.y) || 0) / zoom);
+    const annotCount = Array.isArray(tab.annotations) ? tab.annotations.length : 0;
+
+    // Top-level annotation actions so users can comment on any element or manage
+    // comments directly via right-click without reaching for the toolbar.
+    template.push(
+      {
+        label: "Comment on this element…",
+        click: () => {
+          void this.annotateAtPoint(surface.id, cssX, cssY);
+        },
+      },
+      {
+        label: tab.annotateMode ? "Exit Annotation Mode" : "Start Annotation Mode",
+        type: "checkbox",
+        checked: Boolean(tab.annotateMode),
+        click: () => {
+          void this.setAnnotateMode(surface.id, !tab.annotateMode);
+        },
+      },
+    );
+    if (annotCount > 0) {
+      template.push(
+        {
+          label:
+            annotCount === 1
+              ? "Attach 1 comment to prompt"
+              : `Attach ${annotCount} comments to prompt`,
+          click: () => {
+            this.onShortcut({ surfaceId: surface.id, action: "attach-annotations" });
+          },
+        },
+        {
+          label: "Clear comments",
+          click: () => {
+            void this.syncAnnotations(surface.id, []);
+          },
+        },
+      );
+    }
+    template.push({ type: "separator" });
 
     if (params.misspelledWord && Array.isArray(params.dictionarySuggestions)) {
       for (const suggestion of params.dictionarySuggestions.slice(0, 5)) {
@@ -519,12 +562,6 @@ class BrowserSurfaceManager {
       { label: "Forward", enabled: canGoForward(wc), click: () => goForward(wc) },
       { label: "Reload", click: () => wc.reload() },
       { type: "separator" },
-      {
-        label: "Annotate Element",
-        click: () => {
-          void this.annotateAtPoint(surface.id, params.x, params.y);
-        },
-      },
       {
         label: "Inspect Element",
         click: () => {

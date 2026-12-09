@@ -55,7 +55,7 @@ export interface ElectronBrowserBounds {
 
 export interface ElectronBrowserShortcut {
   surfaceId: string;
-  action: "focus-address" | "find" | "toggle-annotate";
+  action: "focus-address" | "find" | "toggle-annotate" | "attach-annotations";
 }
 
 export interface BrowserAnnotationRect {

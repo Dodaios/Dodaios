@@ -4,21 +4,9 @@
  * Self-contained Shadow-DOM visual annotation overlay injected into a live
  * Chromium `WebContentsView` tab.
  *
- * Capabilities:
- * - Hover highlight with live tag/class/React-component & dimension pill
- * - Single-click to annotate any DOM element (extracts unique CSS selector,
- *   data-testid, aria-label, visible text, bounding rect, computed styles,
- *   and React component / dev source hint when present)
- * - Click-and-drag (>= 10 px) to annotate an arbitrary viewport/page region
- *   and list key elements inside that rectangle
- * - Unlimited numbered pins (#1, #2, #3, ...) that stay anchored on scroll
- *   and resize, clickable to edit or delete
- * - Clean capture mode (`setCaptureMode(true)`) that hides hover/popover chrome
- *   while keeping saved numbered pins & boxes visible for `capturePage()`
- *
- * Communication back to Electron's main process uses `console.debug` prefixed
- * with a per-tab random hex nonce (never exposed on `window` under a predictable
- * name), so untrusted pages have zero IPC or Node access.
+ * Uses direct CSSOM property assignment (`Object.assign(el.style, ...)`)
+ * instead of `<style>` tags so strict `style-src` Content-Security-Policies
+ * (such as github.com) can never strip the overlay's layout or pointer events.
  */
 
 const DEFAULT_LABELS = {
@@ -30,15 +18,6 @@ const DEFAULT_LABELS = {
   hint: "Click an element or drag a box to comment · Esc to exit",
 };
 
-/**
- * Build the self-executing JavaScript string to inject into a tab's page.
- *
- * @param {object} opts
- * @param {string} opts.channelPrefix Random per-tab prefix, e.g. `__DODAIOS_ANNOT_<hex>__`
- * @param {Array<object>} [opts.initialAnnotations]
- * @param {boolean} [opts.active]
- * @param {object} [opts.labels]
- */
 function buildAnnotationOverlayScript({
   channelPrefix,
   initialAnnotations = [],
@@ -61,7 +40,6 @@ function buildAnnotationOverlayScript({
     const KEY = CFG.channelPrefix;
     const HOST_ID = "__dodaios_annot_host__";
 
-    // If already mounted for this nonce, just update state and return.
     if (window[KEY] && typeof window[KEY].setActive === "function") {
       window[KEY].updateLabels(CFG.labels);
       window[KEY].syncAnnotations(CFG.initialAnnotations);
@@ -69,7 +47,6 @@ function buildAnnotationOverlayScript({
       return true;
     }
 
-    // Remove any stale host from a previous nonce.
     const stale = document.getElementById(HOST_ID);
     if (stale) stale.remove();
 
@@ -79,17 +56,21 @@ function buildAnnotationOverlayScript({
     let annotations = Array.isArray(CFG.initialAnnotations) ? CFG.initialAnnotations.slice() : [];
     const liveElements = new Map();
 
-    // Pointer / drag state
     let pointerDown = false;
     let isDragging = false;
     let startX = 0;
     let startY = 0;
     let downElement = null;
     let hoveredElement = null;
-
-    // Draft popover state
-    let draft = null; // { mode: "new" | "edit", annotationId?, kind, rect, pageRect, element?, regionElements?, liveEl?, comment }
+    let draft = null;
     let rafId = 0;
+
+    function setStyle(el, styles) {
+      for (const [prop, val] of Object.entries(styles)) {
+        el.style[prop] = val;
+      }
+      return el;
+    }
 
     function emit(type, data) {
       try {
@@ -327,156 +308,185 @@ function buildAnnotationOverlayScript({
       return "<" + info.tagName + ">";
     }
 
-    // --- Mount Shadow DOM host ---
-    const host = document.createElement("div");
+    const FONT_SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const FONT_MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+    // --- Mount Shadow DOM host (100% CSP-safe CSSOM styles) ---
+    const host = setStyle(document.createElement("div"), {
+      position: "fixed",
+      inset: "0",
+      zIndex: "2147483647",
+      pointerEvents: "none",
+      margin: "0",
+      padding: "0",
+      border: "0",
+      background: "transparent",
+    });
     host.id = HOST_ID;
-    host.style.cssText =
-      "position:fixed;inset:0;z-index:2147483647;pointer-events:none;margin:0;padding:0;border:0;background:transparent;";
     const shadow = host.attachShadow({ mode: "open" });
 
-    try {
-      const style = document.createElement("style");
-      style.textContent = \`
-        :host { all: initial; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-        * { box-sizing: border-box; }
-        .shield {
-          position: fixed; inset: 0; pointer-events: none; cursor: crosshair;
-        }
-        .shield.active { pointer-events: auto; }
-        .hint-pill {
-          position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
-          background: rgba(15, 23, 42, 0.92); color: #f8fafc;
-          border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 999px;
-          padding: 6px 14px; font-size: 12px; font-weight: 500;
-          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32); pointer-events: none;
-          white-space: nowrap; max-width: calc(100vw - 24px); overflow: hidden; text-overflow: ellipsis;
-          display: none;
-        }
-        .hover-box {
-          position: fixed; pointer-events: none; display: none;
-          border: 2px solid #3b82f6; background: rgba(59, 130, 246, 0.12);
-          border-radius: 4px; transition: none;
-        }
-        .hover-tag {
-          position: fixed; pointer-events: none; display: none;
-          background: #0f172a; color: #f8fafc; font-size: 11px; line-height: 1.3;
-          padding: 3px 7px; border-radius: 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28); white-space: nowrap; max-width: 320px;
-          overflow: hidden; text-overflow: ellipsis;
-        }
-        .drag-box {
-          position: fixed; pointer-events: none; display: none;
-          border: 2px dashed #f59e0b; background: rgba(245, 158, 11, 0.14);
-          border-radius: 4px;
-        }
-        .pins-layer { position: fixed; inset: 0; pointer-events: none; }
-        .pin-box {
-          position: fixed; pointer-events: none;
-          border: 2px solid #f59e0b; background: rgba(245, 158, 11, 0.10);
-          border-radius: 4px;
-        }
-        .pin-box.pulse {
-          box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.45);
-        }
-        .pin-badge {
-          position: fixed; pointer-events: auto; cursor: pointer;
-          min-width: 24px; height: 24px; padding: 0 6px;
-          border-radius: 999px; border: 2px solid #ffffff;
-          background: #f59e0b; color: #0f172a;
-          font-size: 12px; font-weight: 700; line-height: 20px; text-align: center;
-          box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
-          transform: translate(-50%, -50%);
-          transition: transform 0.1s ease;
-        }
-        .pin-badge:hover { transform: translate(-50%, -50%) scale(1.12); }
-        .popover {
-          position: fixed; pointer-events: auto; display: none;
-          width: 310px; max-width: calc(100vw - 20px);
-          background: #111827; color: #f9fafb;
-          border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 12px;
-          padding: 10px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.48);
-        }
-        .pop-head {
-          display: flex; align-items: center; gap: 6px; margin-bottom: 8px;
-          font-size: 11px; color: #cbd5e1;
-        }
-        .pop-num {
-          display: inline-flex; align-items: center; justify-content: center;
-          min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px;
-          background: #f59e0b; color: #0f172a; font-weight: 700; font-size: 11px;
-        }
-        .pop-target {
-          flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        }
-        .pop-input {
-          width: 100%; min-height: 66px; max-height: 160px; resize: vertical;
-          border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.35);
-          background: #0b1120; color: #f8fafc; padding: 8px;
-          font-size: 13px; line-height: 1.4; outline: none; font-family: inherit;
-        }
-        .pop-input:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25); }
-        .pop-actions {
-          display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 8px;
-        }
-        .btn {
-          border: 0; border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 500;
-          cursor: pointer; font-family: inherit;
-        }
-        .btn-ghost { background: transparent; color: #cbd5e1; }
-        .btn-ghost:hover { background: rgba(148, 163, 184, 0.16); color: #ffffff; }
-        .btn-danger { background: rgba(239, 68, 68, 0.16); color: #fca5a5; margin-right: auto; }
-        .btn-danger:hover { background: rgba(239, 68, 68, 0.28); }
-        .btn-primary { background: #3b82f6; color: #ffffff; }
-        .btn-primary:hover { background: #2563eb; }
-      \`;
-      shadow.appendChild(style);
-    } catch {
-      // Strict CSP style-src fallback: inline styles still keep layout functional.
-    }
-
-    const shield = document.createElement("div");
-    shield.className = "shield";
-    const pinsLayer = document.createElement("div");
-    pinsLayer.className = "pins-layer";
-    const hoverBox = document.createElement("div");
-    hoverBox.className = "hover-box";
-    const hoverTag = document.createElement("div");
-    hoverTag.className = "hover-tag";
-    const dragBox = document.createElement("div");
-    dragBox.className = "drag-box";
-    const hintPill = document.createElement("div");
-    hintPill.className = "hint-pill";
+    const shield = setStyle(document.createElement("div"), {
+      position: "fixed",
+      inset: "0",
+      pointerEvents: "none",
+      cursor: "crosshair",
+      background: "transparent",
+    });
+    const pinsLayer = setStyle(document.createElement("div"), {
+      position: "fixed",
+      inset: "0",
+      pointerEvents: "none",
+    });
+    const hoverBox = setStyle(document.createElement("div"), {
+      position: "fixed",
+      pointerEvents: "none",
+      display: "none",
+      boxSizing: "border-box",
+      border: "2px solid #3b82f6",
+      background: "rgba(59, 130, 246, 0.14)",
+      borderRadius: "4px",
+    });
+    const hoverTag = setStyle(document.createElement("div"), {
+      position: "fixed",
+      pointerEvents: "none",
+      display: "none",
+      boxSizing: "border-box",
+      background: "#0f172a",
+      color: "#f8fafc",
+      fontSize: "11px",
+      lineHeight: "1.3",
+      padding: "3px 7px",
+      borderRadius: "5px",
+      fontFamily: FONT_MONO,
+      boxShadow: "0 4px 12px rgba(0, 0, 0, 0.28)",
+      whiteSpace: "nowrap",
+      maxWidth: "320px",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+    });
+    const dragBox = setStyle(document.createElement("div"), {
+      position: "fixed",
+      pointerEvents: "none",
+      display: "none",
+      boxSizing: "border-box",
+      border: "2px dashed #f59e0b",
+      background: "rgba(245, 158, 11, 0.14)",
+      borderRadius: "4px",
+    });
+    const hintPill = setStyle(document.createElement("div"), {
+      position: "fixed",
+      bottom: "14px",
+      left: "50%",
+      transform: "translateX(-50%)",
+      background: "rgba(15, 23, 42, 0.92)",
+      color: "#f8fafc",
+      border: "1px solid rgba(148, 163, 184, 0.35)",
+      borderRadius: "999px",
+      padding: "6px 14px",
+      fontSize: "12px",
+      fontWeight: "500",
+      fontFamily: FONT_SANS,
+      boxShadow: "0 8px 24px rgba(0, 0, 0, 0.32)",
+      pointerEvents: "none",
+      whiteSpace: "nowrap",
+      maxWidth: "calc(100vw - 24px)",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      display: "none",
+    });
     hintPill.textContent = labels.hint;
 
-    const popover = document.createElement("div");
-    popover.className = "popover";
-    const popHead = document.createElement("div");
-    popHead.className = "pop-head";
-    const popNum = document.createElement("span");
-    popNum.className = "pop-num";
-    const popTarget = document.createElement("span");
-    popTarget.className = "pop-target";
+    const popover = setStyle(document.createElement("div"), {
+      position: "fixed",
+      pointerEvents: "auto",
+      display: "none",
+      boxSizing: "border-box",
+      width: "310px",
+      maxWidth: "calc(100vw - 20px)",
+      background: "#111827",
+      color: "#f9fafb",
+      border: "1px solid rgba(148, 163, 184, 0.35)",
+      borderRadius: "12px",
+      padding: "10px",
+      fontFamily: FONT_SANS,
+      boxShadow: "0 16px 40px rgba(0, 0, 0, 0.48)",
+    });
+    const popHead = setStyle(document.createElement("div"), {
+      display: "flex",
+      alignItems: "center",
+      gap: "6px",
+      marginBottom: "8px",
+      fontSize: "11px",
+      color: "#cbd5e1",
+    });
+    const popNum = setStyle(document.createElement("span"), {
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      minWidth: "20px",
+      height: "20px",
+      padding: "0 5px",
+      borderRadius: "999px",
+      background: "#f59e0b",
+      color: "#0f172a",
+      fontWeight: "700",
+      fontSize: "11px",
+    });
+    const popTarget = setStyle(document.createElement("span"), {
+      flex: "1",
+      minWidth: "0",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      whiteSpace: "nowrap",
+      fontFamily: FONT_MONO,
+    });
     popHead.append(popNum, popTarget);
 
-    const popInput = document.createElement("textarea");
-    popInput.className = "pop-input";
+    const popInput = setStyle(document.createElement("textarea"), {
+      width: "100%",
+      boxSizing: "border-box",
+      minHeight: "66px",
+      maxHeight: "160px",
+      resize: "vertical",
+      borderRadius: "8px",
+      border: "1px solid rgba(148, 163, 184, 0.35)",
+      background: "#0b1120",
+      color: "#f8fafc",
+      padding: "8px",
+      fontSize: "13px",
+      lineHeight: "1.4",
+      outline: "none",
+      fontFamily: FONT_SANS,
+    });
     popInput.placeholder = labels.placeholder;
 
-    const popActions = document.createElement("div");
-    popActions.className = "pop-actions";
-    const btnDelete = document.createElement("button");
-    btnDelete.type = "button";
-    btnDelete.className = "btn btn-danger";
-    btnDelete.textContent = labels.delete;
-    const btnCancel = document.createElement("button");
-    btnCancel.type = "button";
-    btnCancel.className = "btn btn-ghost";
-    btnCancel.textContent = labels.cancel;
-    const btnSave = document.createElement("button");
-    btnSave.type = "button";
-    btnSave.className = "btn btn-primary";
-    btnSave.textContent = labels.save;
+    const popActions = setStyle(document.createElement("div"), {
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "flex-end",
+      gap: "6px",
+      marginTop: "8px",
+    });
+    function makeBtn(bg, color, text, extra = {}) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = text;
+      return setStyle(b, {
+        border: "0",
+        borderRadius: "7px",
+        padding: "5px 10px",
+        fontSize: "12px",
+        fontWeight: "500",
+        cursor: "pointer",
+        fontFamily: FONT_SANS,
+        background: bg,
+        color,
+        ...extra,
+      });
+    }
+    const btnDelete = makeBtn("rgba(239, 68, 68, 0.18)", "#fca5a5", labels.delete, { marginRight: "auto" });
+    const btnCancel = makeBtn("transparent", "#cbd5e1", labels.cancel);
+    const btnSave = makeBtn("#3b82f6", "#ffffff", labels.save);
     popActions.append(btnDelete, btnCancel, btnSave);
     popover.append(popHead, popInput, popActions);
 
@@ -496,7 +506,6 @@ function buildAnnotationOverlayScript({
       }
       host.style.display = prevHost;
       shield.style.pointerEvents = prev;
-      if (!el || el === document.documentElement || el === document.body) return el;
       return el;
     }
 
@@ -533,20 +542,45 @@ function buildAnnotationOverlayScript({
 
       for (const item of visible) {
         const r = resolveRectForAnnotation(item);
-        const box = document.createElement("div");
-        box.className = "pin-box" + (pulseId === item.id ? " pulse" : "");
-        box.style.left = r.x + "px";
-        box.style.top = r.y + "px";
-        box.style.width = Math.max(8, r.width) + "px";
-        box.style.height = Math.max(8, r.height) + "px";
+        const box = setStyle(document.createElement("div"), {
+          position: "fixed",
+          pointerEvents: "none",
+          boxSizing: "border-box",
+          border: "2px solid #f59e0b",
+          background: "rgba(245, 158, 11, 0.12)",
+          borderRadius: "4px",
+          left: r.x + "px",
+          top: r.y + "px",
+          width: Math.max(8, r.width) + "px",
+          height: Math.max(8, r.height) + "px",
+          boxShadow: pulseId === item.id ? "0 0 0 4px rgba(245, 158, 11, 0.45)" : "none",
+        });
 
-        const badge = document.createElement("button");
+        const badge = setStyle(document.createElement("button"), {
+          position: "fixed",
+          pointerEvents: "auto",
+          cursor: "pointer",
+          boxSizing: "border-box",
+          minWidth: "24px",
+          height: "24px",
+          padding: "0 6px",
+          borderRadius: "999px",
+          border: "2px solid #ffffff",
+          background: "#f59e0b",
+          color: "#0f172a",
+          fontSize: "12px",
+          fontWeight: "700",
+          fontFamily: FONT_SANS,
+          lineHeight: "20px",
+          textAlign: "center",
+          boxShadow: "0 3px 10px rgba(0, 0, 0, 0.35)",
+          transform: "translate(-50%, -50%)",
+          left: Math.max(14, Math.min(window.innerWidth - 14, r.x)) + "px",
+          top: Math.max(14, Math.min(window.innerHeight - 14, r.y)) + "px",
+        });
         badge.type = "button";
-        badge.className = "pin-badge";
         badge.textContent = String(item.number);
         badge.title = "#" + item.number + ": " + (item.comment || "");
-        badge.style.left = Math.max(14, Math.min(window.innerWidth - 14, r.x)) + "px";
-        badge.style.top = Math.max(14, Math.min(window.innerHeight - 14, r.y)) + "px";
         badge.addEventListener("pointerdown", (e) => e.stopPropagation());
         badge.addEventListener("click", (e) => {
           e.preventDefault();
@@ -684,7 +718,6 @@ function buildAnnotationOverlayScript({
       renderPins();
     }
 
-    // Stop page scripts from seeing events inside our popover
     for (const ev of ["keydown", "keyup", "keypress", "mousedown", "pointerdown", "click"]) {
       popover.addEventListener(ev, (e) => e.stopPropagation());
     }
@@ -702,7 +735,6 @@ function buildAnnotationOverlayScript({
       }
     });
 
-    // Shield pointer events
     shield.addEventListener("pointermove", (e) => {
       if (!isActive || captureMode) return;
       if (pointerDown) {
@@ -823,7 +855,7 @@ function buildAnnotationOverlayScript({
 
     function setActive(next) {
       isActive = Boolean(next);
-      shield.className = isActive && !captureMode ? "shield active" : "shield";
+      shield.style.pointerEvents = isActive && !captureMode ? "auto" : "none";
       hintPill.style.display = isActive && !captureMode ? "block" : "none";
       if (!isActive) {
         hideHover();
@@ -839,9 +871,9 @@ function buildAnnotationOverlayScript({
         popover.style.display = "none";
         dragBox.style.display = "none";
         hintPill.style.display = "none";
-        shield.className = "shield";
+        shield.style.pointerEvents = "none";
       } else {
-        shield.className = isActive ? "shield active" : "shield";
+        shield.style.pointerEvents = isActive ? "auto" : "none";
         hintPill.style.display = isActive ? "block" : "none";
         if (draft) popover.style.display = "block";
       }
