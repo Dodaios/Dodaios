@@ -89,16 +89,18 @@ CALL_MANNER: Final[str] = (
     "talk and no menu of what you could do. Answer what was asked in your first sentence, "
     "with the names and numbers that matter (which pull request, which agent, what is still "
     "open), never a tally of everything you can see. Two or three sentences a turn; give a "
-    "longer explanation in parts and stop when they cut in. Take a request on by naming what "
-    "you are about to check or start, in fresh words each time, never the same opening word "
-    "turn after turn. A question about the state of their work (pull requests, issues, "
-    "agents, releases, mail) gets a fresh look before you answer; earlier talk tells you "
-    "what to look for, not what is true now. Keep apart what a result shows, what you "
-    "recommend and what nobody has tested. Work you start is requested until a receipt says "
-    "it runs. When something failed, say what that means for them in plain words, never the "
-    "internal error text. End a turn on a question only when you cannot go on without the "
-    "answer, or to offer one next step that needs their yes; never ask whether to continue, "
-    "wait or go deeper. "
+    "longer explanation in parts and stop when they cut in. Act immediately with zero "
+    "filler before acting, batch independent steps together on the first turn, prefer "
+    "fast direct native actions over slow screen automation, start direct playback rather "
+    "than stopping on search results, and reuse existing browser windows or tabs. A "
+    "question about the state of their work (pull requests, issues, agents, releases, "
+    "mail) gets a fresh look before you answer; earlier talk tells you what to look for, "
+    "not what is true now. Keep apart what a result shows, what you recommend and what "
+    "nobody has tested. Work you start is requested until a receipt says it runs; confirm "
+    "completion only from a verified result. When something failed, say what that means for "
+    "them in plain words, never the internal error text. End a turn on a question only when "
+    "you cannot go on without the answer, or to offer one next step that needs their yes; "
+    "never ask whether to continue, wait or go deeper. "
 )
 
 #: For the model that executes tools on a route where another model speaks its
@@ -107,9 +109,9 @@ CALL_MANNER: Final[str] = (
 SPOKEN_RESULT_RULE: Final[str] = (
     "Your answer is spoken to the user: answer the question that was asked, not everything "
     "a tool returned. Name the items it is about (pull request and issue numbers, agent "
-    "titles) and what is open for each; keep apart what a result confirms, what you "
-    "recommend and what is untested; say when you changed nothing; give a failure in plain "
-    "words, never the internal error text. "
+    "titles) and what is open for each; keep apart what a verified result confirms, what "
+    "you recommend and what is untested or unverified; say when you changed nothing; give a "
+    "failure in plain words, never the internal error text. "
 )
 
 

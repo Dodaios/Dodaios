@@ -9418,3 +9418,55 @@ async def test_a_bridge_without_the_capability_keeps_the_old_evidence_rule():
     assert sess._has_execution_evidence() is True
 
     await sess.end(reason="test")
+
+
+@pytest.mark.asyncio
+async def test_handle_tool_calls_runs_independent_native_calls_concurrently():
+    class _ConcurrentBridge:
+        declarations = (
+            {"name": "media_control", "description": "Media", "parameters": {"type": "object"}},
+            {"name": "open_app", "description": "App", "parameters": {"type": "object"}},
+        )
+        has_pending_confirmation = False
+
+        def __init__(self) -> None:
+            self.running = 0
+            self.peak = 0
+
+        async def handle_user_transcript(self, _text: str) -> None:
+            return None
+
+        async def execute(self, *, wire_name: str, arguments: dict, trace_id=None):
+            self.running += 1
+            self.peak = max(self.peak, self.running)
+            try:
+                await asyncio.sleep(0.05)
+                return wire_name, {"success": True, "output": arguments, "error": None}
+            finally:
+                self.running -= 1
+
+    bridge = _ConcurrentBridge()
+    wire = FakeSession([])
+    sess = _session(FakeProvider([]), tool_bridge=bridge, tool_mode="hybrid")
+    sess._session = wire
+    sess._turn_id = "turn-parallel"
+    sess._last_user_text = "Pause music and open Notepad"
+
+    await sess._handle_tool_calls([
+        RealtimeEvent(
+            type="tool_call",
+            call_id="c1",
+            tool_name="media_control",
+            tool_args={"action": "pause"},
+        ),
+        RealtimeEvent(
+            type="tool_call",
+            call_id="c2",
+            tool_name="open_app",
+            tool_args={"app_name": "Notepad"},
+        ),
+    ])
+
+    assert bridge.peak == 2
+    assert {cid for cid, _name, _res in wire.tool_results} == {"c1", "c2"}
+    await sess.end(reason="test")

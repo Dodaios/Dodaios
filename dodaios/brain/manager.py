@@ -2149,13 +2149,17 @@ _DEPTH_CONFIRM: dict[str, dict[str, str]] = i18n_catalog.nested_table("brain.dep
 # function definition, so the prompt carries no tool-name list. Static, so the
 # cached system prefix stays byte-stable.
 _CORE_CONTRACT = (
-    "Never claim an action or result unless a tool call in this turn returned it; "
-    "otherwise say it has not happened. A denied or failed call returned nothing: "
-    "never supply its answer yourself; say what was blocked and why.\n"
-    "Research and fresh facts (news, prices, weather): search_web, never cli_*; cli_* "
-    "and plugin tools act on the user's own accounts; evergreen knowledge needs no tool. "
-    "Work for one of your agents: delegate_to_agent; spawn_worker only for heavy "
-    "background work the user asked for.\n"
+    "Never claim an action or result unless a verified tool call in this turn returned it; "
+    "otherwise say it has not happened (an unverified attempt is not completion). "
+    "A denied or failed call returned nothing: never supply its answer yourself; "
+    "say what was blocked and why.\nFast execution: emit all independent tool calls together "
+    "in one parallel batch on turn 1 with zero pre-action filler. Prefer direct native tools "
+    "(`open_app`, `open_path`, `media_control`, `youtube_music`, `spotify`) before slow "
+    "screen/Computer-Use screenshots; start direct playback instead of stopping on a search "
+    "page, and reuse existing browser windows or tabs.\nResearch and fresh facts "
+    "(news, prices, weather): search_web, never cli_*; cli_* and plugin tools act on the "
+    "user's own accounts; evergreen knowledge needs no tool. Work for one of your agents: "
+    "delegate_to_agent; spawn_worker only for heavy background work the user asked for.\n"
     "Dodaios's own settings (wake phrase, voice, providers, language, restart) are yours "
     "to change: its command tools such as `brain-switch` or `wake-word-set`, "
     "`set_config_value` for a plain key, `cli_jarvisctl` as the fallback."
@@ -6763,10 +6767,7 @@ def _format_provider_chain_error(
     # Priority: Sidebar → API Keys is the easiest setup path for non-coders.
     # Specific ENV/CLI hints for power users come after.
     if missing_keys:
-        hints = [
-            _PROVIDER_SETUP_HINTS.get(p, f"{p}: Setup pruefen")
-            for p in missing_keys[:2]
-        ]
+        hints = [_PROVIDER_SETUP_HINTS.get(p, f"{p}: Setup pruefen") for p in missing_keys[:2]]
         parts.append(
             "Kein Brain-Key gefunden. Sidebar -> API-Keys oeffnen und "
             f"einen Key setzen ({' oder '.join(hints)})."
@@ -6825,8 +6826,5 @@ def _format_provider_chain_error(
     if (not missing_keys and not invalid_models and not context_overflow
             and not local_context
             and not rate_limited and not empty_responses and other_fails):
-        parts.append(
-            f"Provider {', '.join(other_fails)} unerreichbar. "
-            "Netzwerk pruefen."
-        )
+        parts.append(f"Provider {', '.join(other_fails)} unerreichbar. Netzwerk pruefen.")
     return " ".join(parts)

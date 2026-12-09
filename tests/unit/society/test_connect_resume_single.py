@@ -12,7 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dodaios.accounts import AccountRegistry
+from dodaios.accounts import APPROVED_ACCOUNT_EMAILS, AccountRegistry
 from dodaios.agent_chat import connect_resume
 from dodaios.agent_chat.approval_bridge import approval_ref
 from dodaios.agent_chat.connect_resume import ConnectResume, resume_prompt
@@ -86,7 +86,7 @@ async def test_offer_connect_preserves_sanitized_inputs_and_account(chat_env) ->
         {
             "approval_surface": "interactive",
             "approval_ref": approval_ref(chat_env.session_id),
-            "account_email": "krishnarawal156@gmail.com",
+            "account_email": "alex.rivera@example.com",
         },
         tool_args={"query": "is:unread", "access_token": "SECRET_DO_NOT_KEEP"},
     )
@@ -98,7 +98,7 @@ async def test_offer_connect_preserves_sanitized_inputs_and_account(chat_env) ->
     ]
     assert len(events) == 1
     payload = events[0]
-    assert payload["account_email"] == "krishnarawal156@gmail.com"
+    assert payload["account_email"] == "alex.rivera@example.com"
     ctx = payload["task_context"]
     assert ctx["tool_name"] == "gmail"
     assert ctx["inputs"] == {"query": "is:unread"}
@@ -180,7 +180,7 @@ async def test_offer_connect_sanitizes_nested_secrets_and_surfaces_options(chat_
         {
             "approval_surface": "interactive",
             "approval_ref": approval_ref(chat_env.session_id),
-            "account_email": "krishnarawal156@gmail.com",
+            "account_email": "alex.rivera@example.com",
         },
         tool_args={
             "headers": {"Authorization": "Bearer secret-header-123", "x_note": "ok"},
@@ -209,7 +209,8 @@ async def test_offer_connect_resolves_character_agent_and_wrong_account(
 ) -> None:
     monkeypatch.setattr("dodaios.core.config.DATA_DIR", tmp_path)
     reg = AccountRegistry(tmp_path / "accounts" / "registry.json")
-    reg.bind_character("krishnarawal156@gmail.com", character_id="creator")
+    approved_acct = APPROVED_ACCOUNT_EMAILS[1]
+    reg.bind_character(approved_acct, character_id="creator")
     reg.bind_agent_account("ada", "demovedu1345@gmail.com")
     # Global plugin reports connected, yet error reports wrong account for bound character.
     monkeypatch.setattr(
@@ -233,8 +234,8 @@ async def test_offer_connect_resolves_character_agent_and_wrong_account(
         for e in chat_env.svc.store.list_events(chat_env.session_id)
         if e["kind"] == "credential_required"
     ]
-    assert cards[0]["account_email"] == "krishnarawal156@gmail.com"
-    assert cards[0]["task_context"]["account_email"] == "krishnarawal156@gmail.com"
+    assert cards[0]["account_email"] == approved_acct
+    assert cards[0]["task_context"]["account_email"] == approved_acct
 
     # Society session resolves agent binding even without explicit config account_email.
     chat_env.svc.store.create_session(
@@ -270,8 +271,9 @@ async def test_connect_save_rejects_mismatch_cancel_and_unverified_account(
 ) -> None:
     monkeypatch.setattr("dodaios.core.config.DATA_DIR", tmp_path)
     reg = AccountRegistry(tmp_path / "accounts" / "registry.json")
+    approved_acct = APPROVED_ACCOUNT_EMAILS[1]
     reg.update_service_status(
-        "krishnarawal156@gmail.com",
+        approved_acct,
         "gmail",
         status="failed",
         verified_email="demovedu1345@gmail.com",
@@ -291,9 +293,9 @@ async def test_connect_save_rejects_mismatch_cancel_and_unverified_account(
         "resolve_target",
         lambda kind, raw: Target(kind, raw, "Gmail", True),
     )
-    save = connect_save(PLUGIN, "gmail", expected_account="krishnarawal156@gmail.com")
+    save = connect_save(PLUGIN, "gmail", expected_account=approved_acct)
     bad_payload = json.dumps(
-        {"status": "connected", "account_email": "krishnarawal156@gmail.com"}
+        {"status": "connected", "account_email": approved_acct}
     )
     with pytest.raises(CredentialError):
         await save(bad_payload)
@@ -312,8 +314,9 @@ async def test_submit_credential_scoping_no_resume_on_cancel_mismatch_or_duplica
     monkeypatch.setattr(connect_resume, "_POLL_S", 0.01)
     monkeypatch.setattr("dodaios.core.config.DATA_DIR", tmp_path)
     reg = AccountRegistry(tmp_path / "accounts" / "registry.json")
+    approved_acct = APPROVED_ACCOUNT_EMAILS[1]
     reg.update_service_status(
-        "krishnarawal156@gmail.com",
+        approved_acct,
         "gmail",
         status="failed",
         verified_email="other@gmail.com",
@@ -341,7 +344,7 @@ async def test_submit_credential_scoping_no_resume_on_cancel_mismatch_or_duplica
         {
             "approval_surface": "interactive",
             "approval_ref": approval_ref(chat_env.session_id),
-            "account_email": "krishnarawal156@gmail.com",
+            "account_email": approved_acct,
         },
         tool_args={"query": "is:unread"},
     )
@@ -354,7 +357,7 @@ async def test_submit_credential_scoping_no_resume_on_cancel_mismatch_or_duplica
         await chat_env.svc.submit_credential(
             chat_env.session_id,
             rid,
-            json.dumps({"status": "connected", "account_email": "krishnarawal156@gmail.com"}),
+            json.dumps({"status": "connected", "account_email": approved_acct}),
         )
     assert sent == []
 
@@ -380,7 +383,7 @@ async def test_submit_credential_scoping_no_resume_on_cancel_mismatch_or_duplica
         {
             "approval_surface": "interactive",
             "approval_ref": approval_ref(chat_env.session_id),
-            "account_email": "krishnarawal156@gmail.com",
+            "account_email": approved_acct,
         },
         tool_args={"query": "is:unread"},
     )
@@ -403,7 +406,8 @@ async def test_workflow_account_and_agent_isolation_roundtrip_and_execution(
 ) -> None:
     monkeypatch.setattr("dodaios.core.config.DATA_DIR", tmp_path)
     reg = AccountRegistry(tmp_path / "accounts" / "registry.json")
-    reg.bind_chrome_profile("krishnarawal156@gmail.com", profile_dir="Profile 1")
+    approved_acct = APPROVED_ACCOUNT_EMAILS[1]
+    reg.bind_chrome_profile(approved_acct, profile_dir="Profile 1")
     reg.bind_chrome_profile("demovedu1345@gmail.com", profile_dir="Profile 2")
     reg.bind_agent_account("agent-beta", "demovedu1345@gmail.com")
 
@@ -414,10 +418,10 @@ async def test_workflow_account_and_agent_isolation_roundtrip_and_execution(
         client = TestClient(app)
 
         body_a = {
-            "name": "Krishna Mail Sync",
+            "name": "Alex Mail Sync",
             "trigger": {"type": "manual"},
             "steps": [{"kind": "tool_call", "tool_name": "probe", "args": {}}],
-            "account_email": "krishnarawal156@gmail.com",
+            "account_email": approved_acct,
             "agent_id": "agent-alpha",
         }
         post_resp = client.post("/api/workflows", json=body_a)
@@ -427,12 +431,12 @@ async def test_workflow_account_and_agent_isolation_roundtrip_and_execution(
         listed = client.get("/api/workflows")
         assert listed.status_code == 200
         wf_summary = listed.json()["workflows"][0]
-        assert wf_summary["account_email"] == "krishnarawal156@gmail.com"
+        assert wf_summary["account_email"] == approved_acct
         assert wf_summary["agent_id"] == "agent-alpha"
 
         loaded = await store.get_def(wid_a)
         assert loaded is not None
-        assert loaded.account_email == "krishnarawal156@gmail.com"
+        assert loaded.account_email == approved_acct
         assert loaded.agent_id == "agent-alpha"
 
         seen_configs: list[dict[str, Any]] = []
@@ -476,7 +480,7 @@ async def test_workflow_account_and_agent_isolation_roundtrip_and_execution(
 
         assert len(seen_configs) == 2
         by_agent = {cfg.get("agent_id"): cfg for cfg in seen_configs}
-        assert by_agent["agent-alpha"]["account_email"] == "krishnarawal156@gmail.com"
+        assert by_agent["agent-alpha"]["account_email"] == approved_acct
         assert by_agent["agent-alpha"]["chrome_profile_dir"] == "Profile 1"
         assert by_agent["agent-beta"]["account_email"] == "demovedu1345@gmail.com"
         assert by_agent["agent-beta"]["chrome_profile_dir"] == "Profile 2"
@@ -518,7 +522,7 @@ async def test_tool_executor_scopes_token_store_by_session_account(tmp_path: Pat
 
     backend = InMemoryBackend()
     store = TokenStore(backend)
-    store.save("gmail", Tokens(access="tok-alpha"), account="krishnarawal156@gmail.com")
+    store.save("gmail", Tokens(access="tok-alpha"), account="alex.rivera@example.com")
     store.save("gmail", Tokens(access="tok-beta"), account="demovedu1345@gmail.com")
     remember_session_account("sess-tok-1", "demovedu1345@gmail.com")
 
@@ -560,7 +564,8 @@ async def test_non_account_registry_plugin_respects_global_connect_on_scoped_ses
 
     monkeypatch.setattr("dodaios.core.config.DATA_DIR", tmp_path)
     reg = AccountRegistry(tmp_path / "accounts" / "registry.json")
-    reg.bind_agent_account("ada", "krishnarawal156@gmail.com")
+    approved_acct = APPROVED_ACCOUNT_EMAILS[1]
+    reg.bind_agent_account("ada", approved_acct)
 
     slack_state = {"connected": True}
     monkeypatch.setattr(
@@ -585,15 +590,15 @@ async def test_non_account_registry_plugin_respects_global_connect_on_scoped_ses
     assert already.output["status"] == "connected"
 
     slack_state["connected"] = False
-    save = connect_save(PLUGIN, "slack", expected_account="krishnarawal156@gmail.com")
+    save = connect_save(PLUGIN, "slack", expected_account=approved_acct)
     with pytest.raises(CredentialError):
         await save(
-            json.dumps({"status": "connected", "account_email": "krishnarawal156@gmail.com"})
+            json.dumps({"status": "connected", "account_email": approved_acct})
         )
     slack_state["connected"] = True
     try:
         await save(
-            json.dumps({"status": "connected", "account_email": "krishnarawal156@gmail.com"})
+            json.dumps({"status": "connected", "account_email": approved_acct})
         )
     finally:
         remember_session_account(chat_env.session_id, None)
@@ -622,7 +627,7 @@ async def test_detached_http_cancel_during_submit_still_auto_resumes_once(
     rid = await chat_env.svc.open_credential_request(
         chat_env.session_id,
         CredentialSpec.build(
-            "gmail", "Gmail", kind=PLUGIN, account_email="krishnarawal156@gmail.com"
+            "gmail", "Gmail", kind=PLUGIN, account_email="alex.rivera@example.com"
         ),
         slow_save,
     )
@@ -643,7 +648,7 @@ async def test_detached_http_cancel_during_submit_still_auto_resumes_once(
     if resume_obj is not None and resume_obj._tasks:  # noqa: SLF001
         await asyncio.gather(*list(resume_obj._tasks))  # noqa: SLF001
     assert len(sent) == 1
-    assert "Verified account: krishnarawal156@gmail.com" in sent[0]["text"]
+    assert "Verified account: alex.rivera@example.com" in sent[0]["text"]
 
 
 async def test_same_turn_different_account_supersedes_and_redacts_progress(chat_env) -> None:
@@ -653,7 +658,7 @@ async def test_same_turn_different_account_supersedes_and_redacts_progress(chat_
     rid_a = await chat_env.svc.open_credential_request(
         chat_env.session_id,
         CredentialSpec.build(
-            "gmail", "Gmail", kind=PLUGIN, account_email="krishnarawal156@gmail.com"
+            "gmail", "Gmail", kind=PLUGIN, account_email="alex.rivera@example.com"
         ),
         lambda _v: None,
         renew=True,

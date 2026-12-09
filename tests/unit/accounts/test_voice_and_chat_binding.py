@@ -238,7 +238,7 @@ async def test_voice_verify_and_subscription_fail_closed_on_mismatch(
     acct_expected = APPROVED_ACCOUNT_EMAILS[1]
     acct_wrong = APPROVED_ACCOUNT_EMAILS[0]
     reg = AccountRegistry(tmp_path / "accounts" / "registry.json")
-    reg.bind_chrome_profile(acct_expected, profile_dir="Profile 7", profile_name="Krishna")
+    reg.bind_chrome_profile(acct_expected, profile_dir="Profile 7", profile_name="Alex")
     google_access.bind_voice_account(acct_expected, registry=reg)
 
     # 1. Google CLI signed into the WRONG approved account -> mismatch & fail closed.

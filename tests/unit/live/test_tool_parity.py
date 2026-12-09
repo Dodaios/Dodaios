@@ -945,6 +945,18 @@ async def test_live_tools_reroutes_youtube_to_open_app_with_chrome_profile_20(
     )
     monkeypatch.setattr(op, "configured_chrome_profile", lambda: "Profile 20")
     monkeypatch.setattr(oa, "configured_chrome_profile", lambda: "Profile 20")
+    monkeypatch.setattr(op, "detect_capabilities", lambda: SimpleNamespace(display_present=True))
+    monkeypatch.setattr(
+        op,
+        "_windows_browser_candidates",
+        lambda: [r"C:\Program Files\Google\Chrome\Application\chrome.exe"],
+    )
+    monkeypatch.setattr(op, "_windows_default_browser_profile", lambda: None)
+    monkeypatch.setattr(
+        op.subprocess,
+        "Popen",
+        lambda argv, **_kw: spawned.append(list(argv)),
+    )
     monkeypatch.setattr(
         oa.OpenAppTool,
         "_spawn_detached",
@@ -983,3 +995,19 @@ async def test_live_tools_reroutes_youtube_to_open_app_with_chrome_profile_20(
         remember_session_account("voice:yt-p20", None)
         await live_tools.close()
         ledger.close()
+
+
+def test_live_session_enables_parallel_tool_calls_and_fast_prompt_rules():
+    wire = build_session_config(
+        LiveConfig(configured=True, backend_model="chosen-model"),
+        language="en",
+        tools=[],
+    )
+    backend = wire["delegation"]["responses"]
+    assert backend["parallel_tool_calls"] is True
+    instructions = backend["instructions"]
+    assert "one parallel batch on turn 1" in instructions
+    assert "zero pre-action filler" in instructions
+    assert "youtube_music" in instructions and "spotify" in instructions
+    assert "direct playback" in instructions
+    assert "reuse existing browser windows or tabs" in instructions

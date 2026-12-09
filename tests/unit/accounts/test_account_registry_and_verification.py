@@ -56,9 +56,9 @@ def test_chrome_profile_discovery_metadata_only_and_matching(tmp_path: Path) -> 
                     "last_used": "Profile 7",
                     "info_cache": {
                         "Profile 7": {
-                            "name": "Krishna",
-                            "gaia_name": "Krishna Rawal",
-                            "user_name": "krishnarawal156@gmail.com",
+                            "name": "Alex",
+                            "gaia_name": "Alex Rivera",
+                            "user_name": APPROVED_ACCOUNT_EMAILS[1],
                             "active_time": 1234.5,
                         },
                         "Guest Profile": {
@@ -75,14 +75,14 @@ def test_chrome_profile_discovery_metadata_only_and_matching(tmp_path: Path) -> 
     assert discovery["metadata_only"] is True
     assert discovery["available"] is True
     assert len(discovery["profiles"]) == 1
-    assert discovery["profiles"][0]["email"] == "krishnarawal156@gmail.com"
+    assert discovery["profiles"][0]["email"] == APPROVED_ACCOUNT_EMAILS[1]
     assert "SECRET_COOKIE_DATA" not in json.dumps(discovery)
     assert "SECRET_PASSWORD_DATA" not in json.dumps(discovery)
 
     reg = AccountRegistry(tmp_path / "registry.json")
     matched = reg.match_chrome_profiles(user_data=user_data, auto_bind_exact_email=True)
-    assert matched["profiles"][0]["matched_account_email"] == "krishnarawal156@gmail.com"
-    acct = reg.get_account("krishnarawal156@gmail.com")
+    assert matched["profiles"][0]["matched_account_email"] == APPROVED_ACCOUNT_EMAILS[1]
+    acct = reg.get_account(APPROVED_ACCOUNT_EMAILS[1])
     assert acct["chrome_profile_dir"] == "Profile 7"
 
 
@@ -91,26 +91,26 @@ def test_per_account_token_store_isolation() -> None:
     t1 = Tokens(access="tok-account-1")
     t2 = Tokens(access="tok-account-2")
     store.save("gmail", t1, account="demovedu1345@gmail.com")
-    store.save("gmail", t2, account="krishnarawal156@gmail.com")
+    store.save("gmail", t2, account="alex.rivera@example.com")
 
     assert store.load("gmail", account="demovedu1345@gmail.com") == t1
-    assert store.load("gmail", account="krishnarawal156@gmail.com") == t2
+    assert store.load("gmail", account="alex.rivera@example.com") == t2
     assert store.load("gmail") is None
 
     store.delete("gmail", account="demovedu1345@gmail.com")
     assert store.load("gmail", account="demovedu1345@gmail.com") is None
-    assert store.load("gmail", account="krishnarawal156@gmail.com") == t2
+    assert store.load("gmail", account="alex.rivera@example.com") == t2
 
 
 async def test_identity_verification_and_mismatch_detection() -> None:
     store = TokenStore(InMemoryBackend())
-    store.save("gmail", Tokens(access="tok-1"), account="krishnarawal156@gmail.com")
+    store.save("gmail", Tokens(access="tok-1"), account="alex.rivera@example.com")
 
     mismatch_transport = httpx.MockTransport(
         lambda _req: httpx.Response(200, json={"emailAddress": "demovedu1345@gmail.com"})
     )
     res_bad = await verify_account_service(
-        "krishnarawal156@gmail.com",
+        "alex.rivera@example.com",
         "gmail",
         token_store=store,
         transport=mismatch_transport,
@@ -120,23 +120,23 @@ async def test_identity_verification_and_mismatch_detection() -> None:
     assert res_bad.verified_email == "demovedu1345@gmail.com"
 
     ok_transport = httpx.MockTransport(
-        lambda _req: httpx.Response(200, json={"emailAddress": "krishnarawal156@gmail.com"})
+        lambda _req: httpx.Response(200, json={"emailAddress": "alex.rivera@example.com"})
     )
     res_ok = await verify_account_service(
-        "krishnarawal156@gmail.com",
+        "alex.rivera@example.com",
         "gmail",
         token_store=store,
         transport=ok_transport,
     )
     assert res_ok.status == "verified"
     assert res_ok.identity_mismatch is False
-    assert res_ok.verified_email == "krishnarawal156@gmail.com"
+    assert res_ok.verified_email == "alex.rivera@example.com"
 
     expired_transport = httpx.MockTransport(
         lambda _req: httpx.Response(401, json={"error": "invalid"})
     )
     res_exp = await verify_account_service(
-        "krishnarawal156@gmail.com",
+        "alex.rivera@example.com",
         "gmail",
         token_store=store,
         transport=expired_transport,
@@ -216,7 +216,7 @@ def test_accounts_routes_scopes_registry_to_app_config_data_dir(tmp_path: Path) 
 
 def test_scoped_plugin_id_and_chunked_token_store_isolation() -> None:
     acct_a = "Demovedu1345@gmail.com"
-    acct_b = "krishnarawal156@gmail.com"
+    acct_b = "alex.rivera@example.com"
     assert scoped_plugin_id("gmail", acct_a) == scoped_plugin_id("gmail", f"  {acct_a.lower()} ")
     assert scoped_plugin_id("gmail", acct_a) != scoped_plugin_id("gmail", acct_b)
     assert scoped_plugin_id("gmail", None) == "gmail"
@@ -318,6 +318,7 @@ def test_chrome_profile_discovery_bom_and_empty_env_isolation(tmp_path: Path) ->
     user_data = tmp_path / "User Data"
     user_data.mkdir(parents=True)
     (user_data / "Profile 1").mkdir()
+    (user_data / "Profile 7").mkdir()
     (user_data / "Local State").write_text(
         json.dumps(
             {
@@ -325,7 +326,7 @@ def test_chrome_profile_discovery_bom_and_empty_env_isolation(tmp_path: Path) ->
                     "last_used": "Default",
                     "info_cache": {
                         "Default": {"name": "Personal", "user_name": "demovedu1345@gmail.com"},
-                        "Profile 1": {"name": "Work", "user_name": "krishnarawal156@gmail.com"},
+                        "Profile 1": {"name": "Work", "user_name": "alex.rivera@example.com"},
                     },
                 }
             }
@@ -335,10 +336,12 @@ def test_chrome_profile_discovery_bom_and_empty_env_isolation(tmp_path: Path) ->
     discovered = cp.discover_chrome_profiles(user_data=user_data)
     assert discovered["available"] is True
     assert len(discovered["profiles"]) == 2
-    # Explicit profile directory must NOT fall back to last_used when absent from Local State.
+    # On-disk profile directory must NOT fall back to last_used when absent from Local State.
     assert cp.resolve_chrome_profile_directory("Profile 7", user_data=user_data, env={}) == (
         "Profile 7"
     )
+    # Truly nonexistent profile directory must return None, never fall back to last_used.
+    assert cp.resolve_chrome_profile_directory("Profile 999", user_data=user_data, env={}) is None
     # Unknown email must not silently resolve to another account's last_used profile.
     assert cp.resolve_chrome_profile_directory(
         "unknown@example.com", user_data=user_data, env={}
@@ -361,7 +364,7 @@ def test_open_url_windows_prioritizes_chrome_and_passes_profile_when_running(
                         "Default": {"name": "Account A", "user_name": "demovedu1345@gmail.com"},
                         "Profile 7": {
                             "name": "Account B",
-                            "user_name": "krishnarawal156@gmail.com",
+                            "user_name": "alex.rivera@example.com",
                         },
                     },
                 }
@@ -383,7 +386,7 @@ def test_open_url_windows_prioritizes_chrome_and_passes_profile_when_running(
 
     url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=1&login_hint=k"
     assert op.open_url(url, chrome_profile="Profile 7") is True
-    assert op.open_url(url, chrome_profile="krishnarawal156@gmail.com") is True
+    assert op.open_url(url, chrome_profile="alex.rivera@example.com") is True
     assert popen_calls == [
         [chrome, "--profile-directory=Profile 7", url],
         [chrome, "--profile-directory=Profile 7", url],

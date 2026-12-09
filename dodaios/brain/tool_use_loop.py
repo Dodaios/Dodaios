@@ -1431,10 +1431,13 @@ class ToolUseLoop(_GuardsMixin):
             )
         st.why = agg.text or ""
 
-        for call_index, tc in enumerate(st.round_calls):
-            if await self._run_tool_call(st, call_index, tc) is _Step.RETURN:
-                return _Step.RETURN
-        return _Step.PROCEED
+        try:
+            for call_index, tc in enumerate(st.round_calls):
+                if await self._run_tool_call(st, call_index, tc) is _Step.RETURN:
+                    return _Step.RETURN
+            return _Step.PROCEED
+        finally:
+            self._cancel_unconsumed_prefetches(st)
 
     def _exec_tool(
         self, st: _RunState, tool_obj: Any, args_in: Any, lang: str, why: str
@@ -1492,7 +1495,7 @@ class ToolUseLoop(_GuardsMixin):
             )
 
     def _start_read_run(self, st: _RunState, start: int) -> None:
-        """Start the reads that follow ``start`` together, when there are two or more."""
+        """Start the reads that follow ``start`` concurrently via ``asyncio.gather``."""
         calls = st.round_calls
         lang = st.round_lang
         why = st.why
@@ -1508,16 +1511,43 @@ class ToolUseLoop(_GuardsMixin):
             run.append((j, *picked))
         if len(run) < 2:
             return
-        for j, tool_obj, name_obj, args_obj in run:
-            task = asyncio.ensure_future(
-                self._timed_read(st, tool_obj, args_obj, lang, why)
+        batch_task: asyncio.Task[list[Any]] = asyncio.ensure_future(
+            asyncio.gather(
+                *(
+                    self._timed_read(st, tool_obj, args_obj, lang, why)
+                    for _j, tool_obj, _name_obj, args_obj in run
+                ),
+                return_exceptions=True,
             )
-            # Never leave an unretrieved exception behind if the round
-            # ends before this result is consumed.
-            task.add_done_callback(
-                lambda t: t.cancelled() or t.exception()
-            )
-            early[j] = (name_obj, task)
+        )
+        # Never leave an unretrieved exception behind if the round
+        # ends before this batch is consumed.
+        batch_task.add_done_callback(lambda t: t.cancelled() or t.exception())
+
+        async def _slot_result(pos: int) -> Any:
+            try:
+                outcomes = await batch_task
+            except asyncio.CancelledError:
+                if not batch_task.done():
+                    batch_task.cancel()
+                raise
+            outcome = outcomes[pos]
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        for pos, (j, _tool_obj, name_obj, _args_obj) in enumerate(run):
+            slot_task = asyncio.ensure_future(_slot_result(pos))
+            slot_task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            early[j] = (name_obj, slot_task)
+
+    @staticmethod
+    def _cancel_unconsumed_prefetches(st: _RunState) -> None:
+        """Cancel any remaining prefetched tasks if a round exits early."""
+        for _name_obj, task in st.prefetched.values():
+            if not task.done():
+                task.cancel()
+        st.prefetched.clear()
 
     async def _run_tool_call(
         self, st: _RunState, call_index: int, tc: dict[str, Any]

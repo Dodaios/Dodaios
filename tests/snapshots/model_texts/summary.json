@@ -24,20 +24,20 @@
     "chars": 7749
   },
   "lead_doctrine": {
-    "approx_tokens": 690,
-    "chars": 2759
+    "approx_tokens": 672,
+    "chars": 2688
   },
   "lead_message_lines": {
     "approx_tokens": 764,
     "chars": 3055
   },
   "lead_persona": {
-    "approx_tokens": 1126,
-    "chars": 4506
+    "approx_tokens": 1142,
+    "chars": 4569
   },
   "lead_system_prompt": {
-    "approx_tokens": 3059,
-    "chars": 12236
+    "approx_tokens": 3134,
+    "chars": 12538
   },
   "lead_tool_descriptions": {
     "approx_tokens": 12918,

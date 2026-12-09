@@ -867,6 +867,11 @@ async def test_realtime_session_exposes_and_executes_full_voice_catalog(
         '{"profile": {"info_cache": {"Profile 20": {"name": "Visuals"}}}}',
         encoding="utf-8",
     )
+    from types import SimpleNamespace
+
+    from dodaios.platform.media_session import MediaSessionCapability, NowPlaying
+
+    chrome_exe = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
     spawned: list[list[str]] = []
     monkeypatch.setattr(oa, "detect_platform", lambda: "win32")
     monkeypatch.setattr(cp, "detect_platform", lambda: "win32")
@@ -876,9 +881,16 @@ async def test_realtime_session_exposes_and_executes_full_voice_catalog(
     monkeypatch.setattr(
         oa,
         "resolve_app_launch_target",
-        lambda _n: LaunchTarget(
-            "executable", r"C:\Program Files\Google\Chrome\Application\chrome.exe"
-        ),
+        lambda _n: LaunchTarget("executable", chrome_exe),
+    )
+    monkeypatch.setattr(op, "detect_capabilities", lambda: SimpleNamespace(display_present=True))
+    monkeypatch.setattr(op, "detect_platform", lambda: "win32")
+    monkeypatch.setattr(op, "_windows_browser_candidates", lambda: [chrome_exe])
+    monkeypatch.setattr(op, "_windows_default_browser_profile", lambda: None)
+    monkeypatch.setattr(
+        op.subprocess,
+        "Popen",
+        lambda argv, **_kw: spawned.append(list(argv)),
     )
     monkeypatch.setattr(op, "configured_chrome_profile", lambda: None)
     monkeypatch.setattr(oa, "configured_chrome_profile", lambda: None)
@@ -891,6 +903,30 @@ async def test_realtime_session_exposes_and_executes_full_voice_catalog(
         oa,
         "_resolve_youtube_watch_url_sync",
         lambda _url: "https://www.youtube.com/watch?v=jfKfPfyJRdk",
+    )
+
+    class _FakeMediaController:
+        async def capability(self) -> MediaSessionCapability:
+            return MediaSessionCapability(can_read=True, can_control=True, backend="winrt-fake")
+
+        async def now_playing(self, query: str | None = None) -> NowPlaying:
+            return NowPlaying(
+                title="Lo-fi Beats",
+                artist="Radio",
+                album="Mix",
+                app="Google Chrome",
+                status="playing",
+                is_browser=True,
+                can_play=True,
+                can_pause=True,
+            )
+
+        async def play(self, query: str | None = None) -> bool:
+            return True
+
+    monkeypatch.setattr(
+        "dodaios.platform.media_session.make_media_session_controller",
+        lambda: _FakeMediaController(),
     )
 
     class _BrowserTool:

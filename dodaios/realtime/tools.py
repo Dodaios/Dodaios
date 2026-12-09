@@ -655,6 +655,7 @@ class RealtimeToolBridge:
         self._wire_to_name: dict[str, str] = {}
         self._declarations: tuple[dict[str, Any], ...] = self._build_declarations()
         self._pending: _PendingConfirmation | None = None
+        self._state_lock = asyncio.Lock()
         self._execution_lock = asyncio.Lock()
         self._confirmed_receipt: tuple[str, dict[str, Any]] | None = None
         self._confirmed_user_text = ""
@@ -895,9 +896,15 @@ class RealtimeToolBridge:
         """Use the host prompt for intent guards. Approval belongs to the Dodaios UI."""
         if not self._interactive_approval_ref:
             raise RuntimeError("Client tool execution requires an interactive approval surface.")
+<<<<<<< HEAD
         async with self._execution_lock:
             self._record_user_utterance(client_prompt)
             return await self._execute_once(wire_name=wire, arguments=arguments, trace_id=None)
+=======
+        async with self._state_lock:
+            self._last_user_text = client_prompt
+        return await self._execute_once(wire_name=wire, arguments=arguments, trace_id=None)
+>>>>>>> ed556dbc8 (feat(perf): enable parallel voice tool execution and speed-first core/voice prompts)
 
     @property
     def instruction_only_tool_names(self) -> frozenset[str]:
@@ -1027,9 +1034,11 @@ class RealtimeToolBridge:
     async def execute(
         self, *, wire_name: str, arguments: dict[str, Any], trace_id: UUID | None = None,
     ) -> tuple[str, dict[str, Any]]:
-        # Provider retries can overlap a slow execute_confirmed. Serialize the
-        # check and execution so a second call cannot create another approval.
-        async with self._execution_lock:
+        # Independent safe/monitor calls run concurrently. Only pending
+        # confirmation resolution and ask-tier confirmation creation are
+        # serialized so provider retries or multi-call turns never race on
+        # ``_pending`` or double-execute ``execute_confirmed``.
+        async with self._state_lock:
             name = self._declared_name_for_wire(wire_name)
             receipt = self._confirmed_receipt
             if receipt is not None and receipt[0] == name:
@@ -1039,9 +1048,49 @@ class RealtimeToolBridge:
                 ):
                     return name, dict(receipt[1])
                 self._confirmed_receipt = None
-            return await self._execute_once(
-                wire_name=wire_name, arguments=arguments, trace_id=trace_id
+            pending_match = self._pending is not None and self._pending.tool_name == name
+            descriptor = self._descriptors.get(name)
+            needs_confirm_lock = pending_match or (
+                descriptor is not None
+                and _effective_call_tier(descriptor, arguments) in {"ask", "block"}
+                and not _call_only_reads(descriptor, arguments)
             )
+        if needs_confirm_lock:
+            async with self._execution_lock:
+                async with self._state_lock:
+                    receipt = self._confirmed_receipt
+                    if receipt is not None and receipt[0] == name:
+                        if (
+                            self._last_user_text == self._confirmed_user_text
+                            or arguments == self._confirmed_arguments
+                        ):
+                            return name, dict(receipt[1])
+                        self._confirmed_receipt = None
+                return await self._execute_once(
+                    wire_name=wire_name, arguments=arguments, trace_id=trace_id
+                )
+        return await self._execute_once(
+            wire_name=wire_name, arguments=arguments, trace_id=trace_id
+        )
+
+    async def execute_batch(
+        self,
+        calls: list[tuple[str, dict[str, Any], UUID | None]],
+    ) -> list[tuple[str, dict[str, Any]]]:
+        """Execute a batch of native calls concurrently while preserving order."""
+        if not calls:
+            return []
+        if len(calls) == 1:
+            wire_name, arguments, trace_id = calls[0]
+            return [await self.execute(wire_name=wire_name, arguments=arguments, trace_id=trace_id)]
+        return list(
+            await asyncio.gather(
+                *(
+                    self.execute(wire_name=wire_name, arguments=arguments, trace_id=trace_id)
+                    for wire_name, arguments, trace_id in calls
+                )
+            )
+        )
 
     async def _execute_once(
         self,
@@ -1096,7 +1145,8 @@ class RealtimeToolBridge:
             # ``RealtimeVoiceSession._direct_tool_fallback_text``.
             return name, {"success": False, "blocked": True, "error": guard_error}
 
-        pending = self._pending
+        async with self._state_lock:
+            pending = self._pending
         if pending is not None and pending.tool_name == name:
             if not pending.confirmed:
                 return name, {
@@ -1107,16 +1157,23 @@ class RealtimeToolBridge:
                     ),
                 }
             result = await self._execute_confirmed(pending.trace_id)
-            self._pending = None
             response = _bounded_result(
                 bool(getattr(result, "success", False)),
                 getattr(result, "output", None),
                 getattr(result, "error", None),
             )
+<<<<<<< HEAD
             self._confirmed_receipt = (name, response)
             self._confirmed_user_text = self._last_user_text
             self._confirmed_arguments = dict(arguments)
             self._mark_consequential_fulfilled(descriptor, arguments, response)
+=======
+            async with self._state_lock:
+                self._pending = None
+                self._confirmed_receipt = (name, response)
+                self._confirmed_user_text = self._last_user_text
+                self._confirmed_arguments = dict(arguments)
+>>>>>>> ed556dbc8 (feat(perf): enable parallel voice tool execution and speed-first core/voice prompts)
             return name, response
 
         trace_id = trace_id or uuid4()
@@ -1125,7 +1182,8 @@ class RealtimeToolBridge:
             getattr(result, "error", None) == VOICE_CONFIRM_SENTINEL
             and isinstance(getattr(result, "output", None), dict)
         ):
-            self._pending = _PendingConfirmation(trace_id=trace_id, tool_name=name)
+            async with self._state_lock:
+                self._pending = _PendingConfirmation(trace_id=trace_id, tool_name=name)
             impact = result.output.get("impact")
             if not isinstance(impact, dict):
                 impact = {}

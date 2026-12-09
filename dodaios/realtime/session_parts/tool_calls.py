@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import time
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from dodaios.realtime import session as _s
@@ -16,6 +17,15 @@ else:
 
 class _ToolCallsMixin(_HostBase):
     """Native tool calls, voice hang-up input and the end-call tool."""
+
+    async def _handle_tool_calls(self, events: Sequence[Any]) -> None:
+        """Run a batch of independent tool-call events concurrently via ``asyncio.gather``."""
+        if not events:
+            return
+        if len(events) == 1:
+            await self._handle_tool_call(events[0])
+            return
+        await asyncio.gather(*(self._handle_tool_call(event) for event in events))
 
     async def _handle_tool_call(self, event: Any) -> None:
         if self._session is None:
