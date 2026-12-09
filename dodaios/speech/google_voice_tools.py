@@ -61,7 +61,9 @@ _OPENING_WISHES_CHARS = 600
 _DIRECT = (
     "Answer small talk, everyday questions and whatever you know yourself directly and at "
     "once, without announcing a look-up. Pass a request on only when it needs the person's "
-    "own data, accounts, devices or one of the tools. "
+    "own data, accounts, devices or one of the tools. Whenever a written answer, graphic, "
+    "email or message draft, or plugin Connect card was sent to the chat during the call, "
+    "tell the person aloud in one short sentence that you sent it to the chat. "
 )
 #: The client reads this much of a rule file and drops the rest without a word
 #: to the model (its own log: "truncated ..., limit 24000 bytes"). With every
@@ -167,6 +169,13 @@ _RULES = (
     "actual refusal. For screenshots the person sent, use get_call_context for this call's "
     "image IDs in capture order. Pass the selected ID in image_refs. A gallery ID cannot be "
     "handed off. "
+    "Use show_on_screen (server \"dodaios\") during the call to send written answers, "
+    "links, code, graphics (fenced mermaid, svg, html using theme CSS variables, or chart "
+    "JSON), plugin/CLI Connect cards (connect), or inline editable email/message Draft "
+    "cards (draft) to the user's chat — even unprompted when seeing or clicking helps. "
+    "Whenever you or a tool sends a message, graphic, draft card, or Connect card to the "
+    "chat, explicitly tell the user aloud in one short sentence that you sent it to the "
+    "chat and what they can see or do there. "
     "When the person asks to hang up or end the call in any language, call end_call through "
     "call_mcp_tool with server name \"dodaios\". Dodaios asks for confirmation first: wait "
     "for a separate explicit yes to that question and then call end_call again. Never claim "

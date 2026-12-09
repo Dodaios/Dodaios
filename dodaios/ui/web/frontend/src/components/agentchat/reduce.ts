@@ -1057,7 +1057,7 @@ const SUBAGENT_STATUSES: readonly SubagentStatus[] = ["running", "done", "failed
  */
 const TURN_CONTENT_KINDS: ReadonlySet<string> = new Set([
   "assistant_text", "reasoning", "tool_call", "tool_result", "subagent_started",
-  "approval_required", "question_required", "credential_required", "plan_ready",
+  "approval_required", "question_required", "credential_required", "draft_required", "plan_ready",
 ]);
 
 function withOrphanTurn(tl: Timeline, ev: AgentChatEvent, seq: number, turnId: string): Timeline {

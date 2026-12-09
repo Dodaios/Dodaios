@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Final
 
+from dodaios.core.voice_tool_context import ON_SCREEN_RULE
 from dodaios.i18n.locales import language_name
 
 #: For the model that executes tools: progress, sync and branch questions.
@@ -25,13 +26,6 @@ WORKSPACE_INSPECTION_RULE: Final[str] = (
     "the returned terminal_id. If the target is unclear, ask which existing agent. "
     "Use create only when the user requests a new agent. A correction to inspect "
     "an existing agent supersedes any request to create one. "
-)
-
-
-#: For the model that executes tools: what goes on screen instead of into speech.
-ON_SCREEN_RULE: Final[str] = (
-    "Use show_on_screen to send useful links, code or steps to the chat during the call, even "
-    "unprompted. Say the takeaway. navigate opens a section, chat or workspace. "
 )
 
 
@@ -128,6 +122,9 @@ def conversation_rules(executor: str) -> str:
         "keep talking. Treat update and style wishes as preferences for the whole task. Pass "
         f"corrections of running work to {executor} at once; never say it cannot be changed. "
         "Say the takeaway. Never read out tables, lists, diffs, code or logs. "
+        "Whenever a message, graphic, email or message draft, or Connect card was sent to the "
+        "chat during the call, tell the user aloud in one short sentence that you sent it to "
+        "the chat. "
         + CALL_MANNER
     )
 

@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { isChartFenceLine } from "@/lib/chartSpec";
+import { visualFenceLanguage } from "@/lib/visualFence";
 import { cn } from "@/lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { linkBareThreadCodes } from "./chatLinks";
@@ -37,7 +38,7 @@ export const REPLY_PROSE = cn(
 /** The person's own message in the conversation look, wherever it is drawn. */
 export const OWN_BUBBLE = "jarvis-chat-out jarvis-chat-tinted lead-bubble-own max-w-[80%] px-4 py-2";
 
-export type ReplyBlockKind = "para" | "list" | "code" | "chart" | "quote" | "heading" | "table" | "rule" | "reference";
+export type ReplyBlockKind = "para" | "list" | "code" | "chart" | "visual" | "quote" | "heading" | "table" | "rule" | "reference";
 export interface ReplyBlock { kind: ReplyBlockKind; text: string }
 export interface ReplyPart {
   text: string;
@@ -53,6 +54,11 @@ const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 function kindOf(lines: string[]): ReplyBlockKind {
   const first = lines[0];
   if (isChartFenceLine(first)) return "chart";
+  const fenceOpen = /^ {0,3}(?:`{3,}|~{3,})[ \t]*([^\s`~]*)/.exec(first);
+  if (fenceOpen) {
+    const end = lines.length > 1 && FENCE.test(lines[lines.length - 1]) ? -1 : undefined;
+    if (visualFenceLanguage(fenceOpen[1] ?? "", lines.slice(1, end).join("\n"))) return "visual";
+  }
   if (lines.some((line) => FENCE.test(line))) return "code";
   if (/^ {0,3}#{1,6}\s/.test(first)) return "heading";
   if (lines.length > 1 && lines[0].includes("|") && TABLE_RULE.test(lines[1])) return "table";
@@ -107,7 +113,7 @@ export function splitReply(markdown: string): ReplyPart[] {
   const written = charts ? blocks.reduce((sum, block) => sum + (block.kind === "chart" ? 0 : block.text.length + 2), 0) : text.length;
   const paragraphs = blocks.filter((block) => block.kind === "para").length;
   const note = written > MAX_MESSAGE_CHARS || paragraphs > MAX_MESSAGES
-    || blocks.some((block) => block.kind === "heading" || block.kind === "table" || block.kind === "reference");
+    || blocks.some((block) => block.kind === "heading" || block.kind === "table" || block.kind === "reference" || block.kind === "visual");
   // A document stays whole, its chart inside it. In a message the chart stands between the bubbles.
   if (note || !charts) return [{ text, note }];
   const parts: ReplyPart[] = [];

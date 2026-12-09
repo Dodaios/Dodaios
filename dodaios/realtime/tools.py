@@ -932,7 +932,7 @@ class RealtimeToolBridge:
         kept, dropped = _apply_declaration_budget(
             rendered,
             self._declaration_budget_chars,
-            keep_last=_connected_music_connectors(),
+            keep_last=(*_connected_music_connectors(), "show_on_screen"),
         )
         self._dropped_names = tuple(dropped)
         if dropped:
@@ -1260,7 +1260,16 @@ class RealtimeToolBridge:
             impact = result.output.get("impact")
             if not isinstance(impact, dict):
                 impact = {}
-            return name, {
+            spoken_hint = str(result.output.get("spoken_hint") or "").strip()
+            instruction = (
+                f"{spoken_hint} Call the same function again only after a clear affirmative answer."
+                if spoken_hint
+                else (
+                    "Ask the user this question. Call the same function again only "
+                    "after a clear affirmative answer."
+                )
+            )
+            confirm_payload: dict[str, Any] = {
                 "success": False,
                 "confirmation_required": True,
                 "message": format_tool_confirmation(
@@ -1269,11 +1278,13 @@ class RealtimeToolBridge:
                     impact_level=impact.get("level"),
                     impact_commands=impact.get("commands"),
                 ),
-                "instruction": (
-                    "Ask the user this question. Call the same function again only "
-                    "after a clear affirmative answer."
-                ),
+                "instruction": instruction,
             }
+            if result.output.get("draft_in_chat"):
+                confirm_payload["draft_in_chat"] = True
+                if result.output.get("draft_id"):
+                    confirm_payload["draft_id"] = str(result.output["draft_id"])
+            return name, confirm_payload
         response = _bounded_result(
             bool(getattr(result, "success", False)),
             getattr(result, "output", None),

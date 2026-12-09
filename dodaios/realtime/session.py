@@ -67,6 +67,7 @@ from dodaios.core.turn_language import (
     resolve_output_language,  # noqa: F401
     validate_output_language,  # noqa: F401
 )
+from dodaios.core.voice_tool_context import ON_SCREEN_RULE as _CHAT_SHOW_DIRECTIVE
 from dodaios.i18n import catalog as i18n_catalog
 from dodaios.i18n.locales import LANGUAGE_NAMES as _LANGUAGE_NAMES
 from dodaios.realtime.audio import StreamingPcm16Resampler
@@ -760,14 +761,13 @@ _DELEGATE_DECLARATION_HYBRID: dict[str, Any] = {
     },
 }
 _HYBRID_ROLE_DIRECTIVE = (
-    "Your functions reach the user's own world (memory and past, calendar, mail, music, "
-    "files, settings, skills, missions, coding panes, services): call them in the same "
-    "response, chained if needed; never guess or claim you lack access. jarvis_action is "
-    "only for the screen and for capabilities you have no function for; say its spoken_reply "
-    "in your own words. Answer general knowledge and chat yourself unless the user asks for "
-    "a live check. Use a service's plugin only when the request means that service. Start a "
-    "Dodaios-Agent only on request. After a confirmation question, call again only on a "
-    "clear yes."
+    "Your functions reach the user's own world (memory and past, calendar, mail, music, files, "
+    "settings, skills, missions, coding panes, services): call them in the same response, chained "
+    "if needed; never guess or claim you lack access. jarvis_action is only for the screen and "
+    "for capabilities you have no function for; say its spoken_reply in your own words. Answer "
+    "general knowledge and chat yourself unless the user asks for a live check. Use a service's "
+    "plugin only when the request means that service. Start a Dodaios-Agent only on request. "
+    f"After a confirmation question, call again only on a clear yes. {_CHAT_SHOW_DIRECTIVE}"
 )
 _HYBRID_TOOLS_EXPECTED_DIRECTIVE = (
     "Needs the user's world: call the matching function now; jarvis_action only if none fits."

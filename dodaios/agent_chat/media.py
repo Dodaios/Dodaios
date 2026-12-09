@@ -568,6 +568,17 @@ class MediaNormalizer:
         return value
 
 
+def _effective_media_kind(event: dict[str, Any]) -> str | None:
+    """Return ``assistant_text`` / ``tool_result`` / ``user_message``, or ``None``."""
+    kind = event.get("kind")
+    payload = event.get("payload") or {}
+    if payload.get("is_error"):
+        return None
+    if kind == "notice" and payload.get("kind") == "call_message":
+        return "assistant_text"
+    return str(kind) if kind in {"assistant_text", "tool_result", "user_message"} else None
+
+
 def normalize_media_event(
     event: dict[str, Any],
     *,
@@ -578,9 +589,9 @@ def normalize_media_event(
     extra_roots: Sequence[Path] = (),
     prose_images: bool = True,
 ) -> list[dict[str, Any]]:
-    kind = event.get("kind")
+    kind = _effective_media_kind(event)
     payload = event.get("payload") or {}
-    if kind not in {"assistant_text", "tool_result", "user_message"} or payload.get("is_error"):
+    if kind is None:
         return [event]
     tool_name = tool_name or str(payload.get("name") or "")
     # A tool that only looked at something shows nothing, except the picture a

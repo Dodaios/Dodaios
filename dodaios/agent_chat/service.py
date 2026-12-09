@@ -43,6 +43,7 @@ from dodaios.agent_chat import (
     token_efficiency,
     turn_errors,
     turn_prompts,
+    voice_chat_cards,
 )
 from dodaios.agent_chat.approval_bridge import ChatApprovalBridge
 from dodaios.agent_chat.approval_defer import DEFER_NOTICE, Deferred, DeferredApprovals
@@ -729,6 +730,7 @@ class AgentChatService(
         self._questions: dict[str, _OpenQuestion] = {}
         self._question_tasks: set[asyncio.Task[None]] = set()
         # Credential cards (credential_requests.py): the value never enters a chat event.
+        voice_chat_cards.register_handlers()
         self._credentials = CredentialRequests(
             self._emit,
             self._running_turn_id,

@@ -767,7 +767,8 @@ function WorkTraceBody({ blocks: rawBlocks, status, startedMs, durationMs, error
     // in a bubble say it, and a reply being written says it by growing. The
     // line is then only read out by assistive technology.
     // A failed turn whose reason stands above needs no "Failed" under it.
-    const resting = messenger && (working || (outcome === "done" && answered) || (failed && Boolean(visibleError)));
+    const hasCard = blocks.some((block) => block.kind === "tool" && hasPersonCard(block));
+    const resting = messenger && (working || (outcome === "done" && (answered || hasCard)) || (failed && Boolean(visibleError)));
     // Read from the turn's own blocks: a thought is not drawn here, but the
     // model thinking after a message is the assistant typing again. A turn
     // that only waits for an agent it sent out is not typing, and neither is

@@ -61,6 +61,17 @@ def retain_work(jobs: tuple[asyncio.Task, ...], ledger: Any) -> None:
     task.add_done_callback(_detached.discard)
 
 
+def _is_active(session: Any) -> bool:
+    return session.session_id in _active and _active[session.session_id] is session
+
+
+def _pop_pending_for_owner(owner_key: str) -> _BrowserStart | None:
+    previous_id = _browser_call_requests.get(owner_key)
+    if previous_id is None:
+        return None
+    return _pending_browser_starts.pop(previous_id, None)
+
+
 def _notify() -> None:
     for loop, event in tuple(_watchers):
         if not loop.is_closed():
@@ -126,6 +137,39 @@ async def on_session_loop(session: Any, operation: Any, **kwargs: Any) -> Any:
     return await asyncio.wrap_future(future)
 
 
+async def record_and_publish_shown_content(
+    session_id: str,
+    *,
+    ledger: Any,
+    bus: Any,
+    title: str,
+    markdown: str,
+    source_layer: str,
+) -> None:
+    """Keep shown content in the call's ledger and broadcast ``VoiceContentShown``."""
+    from dodaios.core.events import VoiceContentShown
+    from dodaios.live.state import TranscriptFragment
+
+    if ledger is not None:
+        # Every live engine keeps its own clock; the record is the common one.
+        said = await asyncio.to_thread(ledger.transcript, session_id)
+        at = max((int(row["end_ms"]) for row in said), default=-1) + 1
+        body = f"**{title}**\n\n{markdown}" if title else markdown
+        fragment = TranscriptFragment(
+            session_id, f"shown-{uuid4().hex}", "assistant", f"\n\n{body}\n\n", at, at
+        )
+        await asyncio.to_thread(ledger.transcript_snapshot, fragment)
+    if bus is not None:
+        await bus.publish(
+            VoiceContentShown(
+                source_layer=source_layer,
+                session_id=session_id,
+                title=title,
+                markdown=markdown,
+            )
+        )
+
+
 async def show_content(session_id: str, *, title: str, markdown: str) -> bool:
     """Show content in the live call ``session_id``; False when it is not running."""
     session = _active.get(session_id)
@@ -186,8 +230,7 @@ async def run_browser_call(
     owner_key = session_id or request_id
     pending = _BrowserStart(watcher[0], changed, session_id, owner_key)
     with _request_lock:
-        previous_id = _browser_call_requests.get(owner_key)
-        previous = _pending_browser_starts.pop(previous_id, None)
+        previous = _pop_pending_for_owner(owner_key)
         _browser_call_requests[owner_key] = request_id
         _pending_browser_starts[request_id] = pending
         if previous is not None:
@@ -258,6 +301,6 @@ async def run_browser_call(
             await asyncio.gather(*(
                 on_session_loop(session, session.end, reason="hotkey")
                 for session in sessions_to_close
-                if _active.get(session.session_id) is session
+                if _is_active(session)
             ))
     return "hotkey" if hangup.is_set() else "client_stop"

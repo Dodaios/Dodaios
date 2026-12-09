@@ -54,6 +54,7 @@ export const MessengerTurn = memo(function MessengerTurn({ turn, avatar, color, 
   const t = useT();
   const textLength = useMemo(() => turn.blocks.reduce((n, block) => n + (block.kind === "text" ? block.text.length : 0), 0), [turn.blocks]);
   const hasText = textLength > 0 && turn.blocks.some((block) => block.kind === "text" && block.text.trim());
+  const hasCard = turn.blocks.some((block) => block.kind === "tool" && Boolean(block.credential || block.question || block.approval || block.draft));
   const flourish = useDoneFlourish(turn.status === "running", turn.status === "done");
   const running = turn.status === "running";
   // A turn the runtime ended with an error, or that ended silent with an
@@ -104,7 +105,7 @@ export const MessengerTurn = memo(function MessengerTurn({ turn, avatar, color, 
     {!running && <ActionLinkCards turn={turn} className="mt-1" />}
     {failed && <TurnFailure view={turnErrorView(turn.error, turn.errorDetails, t)} onRetry={onRetry} />}
     {turn.status === "cancelled" && <SystemLine>{t("thread_turn.stopped")}</SystemLine>}
-    {turn.status === "done" && !failed && !hasText && !flourish && <SystemLine>{t("thread_turn.no_answer")}</SystemLine>}
+    {turn.status === "done" && !failed && !hasText && !hasCard && !flourish && <SystemLine>{t("thread_turn.no_answer")}</SystemLine>}
     {!running ? work : null}
   </div>;
 });

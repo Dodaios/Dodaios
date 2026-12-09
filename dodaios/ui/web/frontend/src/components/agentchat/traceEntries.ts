@@ -216,7 +216,7 @@ export function isPlumbing(block: ToolBlock): boolean {
 
 /** Asks the person for something: drawn by the caller as its card. */
 function needsPerson(block: ToolBlock): boolean {
-  return Boolean(block.question || block.credential) || Boolean(block.approval && block.approval.decision === null);
+  return Boolean(block.question || block.credential || block.draft) || Boolean(block.approval && block.approval.decision === null);
 }
 
 function stripCapMarker(text: string): string {
