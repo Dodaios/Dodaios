@@ -17,9 +17,9 @@ import { IDE_SECTIONS } from "@/lib/ideSections";
 import { TEAM_DRAFT, useIdeThreadsStore } from "@/store/ideThreads";
 import { useTeamThreads, type TeamThreadRow } from "@/lib/teamThreadsApi";
 import { openSubagentOf, useThreadSubagentsStore } from "@/store/threadSubagents";
+import { IdeProjectTree } from "../IdeProjectTree";
 import { ProjectMenu, type ProjectMenuActions } from "./ProjectMenu";
 import { ThreadRowMenu } from "./ThreadRowMenu";
-import { TerminalsGroup } from "../TerminalsGroup";
 import { SubagentFoldToggle, ThreadTreeSubagents } from "./ThreadTreeSubagents";
 import { ThreadPullRequests } from "./ThreadPullRequests";
 import { ThreadFlagMark } from "./ThreadFlags";
@@ -27,7 +27,6 @@ import { useThreadFlagsStore } from "@/store/threadFlags";
 import { ThreadSearch } from "./ThreadSearch";
 import { CloudMark, StartedByBadge } from "./StartedByBadge";
 import { useThreadSearchStore } from "@/store/threadSearch";
-import { IdeLayoutSwitch } from "./IdeLayoutSwitch";
 import { showCodingGrid, showCodingThreads } from "./openCodingThread";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
 import { DayLine, FOCUS_RING, HOVER_ACTION, PROJECT_ACTIONS_SHOWN, ROW, ROW_HOVER_HIDDEN, ROW_HOVER_SHOWN, SectionLabel, StatusMark, TITLE_INSET, dropAbove } from "./threadTreeParts";
@@ -114,11 +113,14 @@ export function ThreadTree() {
   const locale = useRunLocale();
   const projects = useIdeProjectsStore((state) => state.projects);
   const projectsLoaded = useIdeProjectsStore((state) => state.loaded);
+  const activeWorkspaceId = useIdeProjectsStore((state) => state.activeWorkspaceId);
   // The coding view reads the projects only while it is on screen; until then the list reads them.
   useIdeProjectsFeed();
   // A thread row is "the one on screen" only while the main area shows threads.
   const onCoding = useEventStore((state) => IDE_SECTIONS.includes(state.activeSection));
-  const onStage = useIdeThreadsStore((state) => state.layout) === "threads" && onCoding;
+  const layout = useIdeThreadsStore((state) => state.layout);
+  const isGrid = layout === "grid";
+  const onStage = !isGrid && onCoding;
   // Its button stands in the sidebar's head.
   const searchOpen = useThreadSearchStore((state) => state.open);
   const setSearchOpen = useThreadSearchStore((state) => state.setOpen);
@@ -779,6 +781,9 @@ export function ThreadTree() {
   return <div data-testid="ide-thread-tree" className="flex-1 select-none pb-3 pl-2">
     <ThreadSearch open={searchOpen} onClose={() => setSearchOpen(false)} projects={visible}
       onOpened={(projectId) => setProjectOpen(projectId, true)} />
+    {/* Both Chat threads and Grid workspaces stay mounted so switching between
+        Chat and Grid is instantaneous with zero layout jump or lazy flash. */}
+    <div data-testid="sidebar-chat-list" hidden={isGrid} className={cn(isGrid && "hidden")}>
     {/* Pinned stands first, and only while something is pinned; a thread row dropped on it joins it. */}
     {pinnedRows.length > 0 && <div data-testid="thread-tree-pinned" data-drop-active={pinDrop || undefined}
       onDragOver={(event) => {
@@ -808,7 +813,6 @@ export function ThreadTree() {
     </div>}
     <div>
       <SectionLabel label={t("ide_threads.projects")}>
-        <IdeLayoutSwitch />
         <button type="button" aria-label={t("ide_projects.connect_title")} title={t("ide_projects.connect_folder_title")} onClick={connectProject}
           className={cn("flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", FOCUS_RING)}>
           <FolderPlus aria-hidden className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -822,9 +826,23 @@ export function ThreadTree() {
         </p>}
       </div>
     </div>
+    </div>
 
-    {/* The terminal grid's workspaces, folded away until asked for. */}
-    <TerminalsGroup />
+    <div data-testid="sidebar-grid-list" hidden={!isGrid} className={cn(!isGrid && "hidden")}>
+      <SectionLabel label={t("ide_threads.projects")}>
+        {activeWorkspaceId && <button type="button" data-testid="sidebar-grid-options"
+          aria-label={t("sidebar.workspace_options")} title={t("sidebar.workspace_options")}
+          onClick={() => { showCodingGrid(); useIdeProjectsStore.getState().openWorkspaceOptions(activeWorkspaceId); }}
+          className={cn("flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", FOCUS_RING)}>
+          <MoreHorizontal aria-hidden className="h-3.5 w-3.5" />
+        </button>}
+        <button type="button" aria-label={t("ide_projects.connect_title")} title={t("ide_projects.connect_folder_title")} onClick={connectProject}
+          className={cn("flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", FOCUS_RING)}>
+          <FolderPlus aria-hidden className="h-3.5 w-3.5" strokeWidth={1.75} />
+        </button>
+      </SectionLabel>
+      <IdeProjectTree onStage={onCoding && isGrid} />
+    </div>
 
     <ProjectMenu anchor={projectMenuAnchor} point={projectMenu?.point ?? null}
       project={projectMenu ? visible.find((project) => project.id === projectMenu.projectId) ?? null : null}

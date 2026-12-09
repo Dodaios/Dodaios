@@ -14,15 +14,16 @@ const CHOICES: { choice: IdeLayout; labelKey: string; titleKey: string; Icon: ty
 ];
 
 const SEGMENT =
-  "flex h-5 min-w-0 items-center justify-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium leading-none transition-colors " +
+  "flex h-[26px] min-w-0 items-center justify-center gap-1.5 rounded-md px-3.5 text-[13px] font-medium leading-none " +
+  "transition-[background-color,color,box-shadow] duration-150 " +
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-const SEGMENT_ON = "bg-background text-foreground shadow-sm";
+const SEGMENT_ON = "bg-background text-foreground-strong shadow-sm";
 const SEGMENT_OFF = "text-muted-foreground hover:text-foreground";
 
 /**
- * Chat or Grid — the two faces of the Agentic IDE, seated in the sidebar's
- * Projects header row so switching stays one click away while keeping the
- * shared project and thread list intact.
+ * Chat or Grid — the two faces of the Agentic IDE, centred under the assistant
+ * row in the sidebar head so switching stays one click away and never scrolls
+ * out of view.
  */
 export function IdeLayoutSwitch({ className }: { className?: string }) {
   const t = useT();
@@ -39,7 +40,7 @@ export function IdeLayoutSwitch({ className }: { className?: string }) {
       aria-label={t("ide_threads.layout_aria")}
       data-testid="ide-layout-switch"
       className={cn(
-        "inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-border/80 bg-secondary/70 p-[2px]",
+        "inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg border border-border/80 bg-secondary/70 p-[2px]",
         className,
       )}
     >
@@ -58,7 +59,7 @@ export function IdeLayoutSwitch({ className }: { className?: string }) {
             onClick={() => select(choice)}
             className={cn(SEGMENT, on ? SEGMENT_ON : SEGMENT_OFF)}
           >
-            <Icon aria-hidden strokeWidth={1.75} className="h-3 w-3 shrink-0" />
+            <Icon aria-hidden strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">{t(labelKey)}</span>
           </button>
         );

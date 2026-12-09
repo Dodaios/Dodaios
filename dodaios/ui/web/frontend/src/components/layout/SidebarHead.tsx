@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { AssistantRow } from "@/components/layout/AssistantRow";
+import { IdeLayoutSwitch } from "@/components/agentic/threads/IdeLayoutSwitch";
 import { startCodingChat } from "@/components/agentic/threads/startCodingChat";
 import { NewThreadIcon, SearchThreadsIcon } from "@/components/agentic/threads/ThreadStartIcons";
 import { useT } from "@/i18n";
@@ -46,6 +47,9 @@ export function SidebarHead() {
         <span className="min-w-0 flex-1 truncate">{t("sidebar.new_chat")}</span>
       </button>
       <AssistantRow />
+    </div>
+    <div className="flex justify-center pb-1 pt-2.5">
+      <IdeLayoutSwitch />
     </div>
     {menuOpen && <Suspense fallback={null}><SidebarMenu anchor={title} onClose={() => setMenuOpen(false)} /></Suspense>}
   </div>;

@@ -73,8 +73,9 @@ test("one sidebar on every page: beside the conversation and beside a coding thr
     expect(shape()).toBe(before);
     expect(screen.getByTestId("sidebar-assistant").getAttribute("aria-current")).toBe("page");
 
-    // No switch of any kind: neither the two places nor the coding view's two faces.
-    for (const id of ["surface-switch", "ide-layout-switch", "home-surface-switch", "sidebar-mode-switch"]) {
+    // The Chat/Grid switch sits centred in the sidebar head; no legacy surface switches remain.
+    expect(screen.getByTestId("ide-layout-switch")).not.toBeNull();
+    for (const id of ["surface-switch", "home-surface-switch", "sidebar-mode-switch"]) {
       expect(screen.queryByTestId(id), id).toBeNull();
     }
   } finally {
