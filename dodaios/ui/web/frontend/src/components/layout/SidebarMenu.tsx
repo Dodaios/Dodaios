@@ -26,8 +26,8 @@ export default function SidebarMenu({ anchor, onClose }: { anchor: RefObject<HTM
     else showCodingThreads();
   };
 
-  return <ThreadPopover anchor={anchor} open onClose={onClose} label={t("ide_threads.layout_aria")} width={264}>
-    <div role="menu" data-testid="sidebar-menu" className="flex flex-col gap-1 p-1">
+  return <ThreadPopover anchor={anchor} open onClose={onClose} label={t("ide_threads.layout_aria")} width={236}>
+    <div role="menu" data-testid="sidebar-menu" className="flex flex-col gap-0.5">
       {CHOICES.map(({ choice, titleKey, descKey, Icon }) => {
         const active = layout === choice;
         return (
@@ -39,22 +39,22 @@ export default function SidebarMenu({ anchor, onClose }: { anchor: RefObject<HTM
             data-testid={`sidebar-mode-${choice}`}
             onClick={() => select(choice)}
             className={cn(
-              "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors",
+              "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors",
               "hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             )}
           >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-secondary/70 text-foreground">
-              <Icon aria-hidden strokeWidth={1.75} className="h-4 w-4" />
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-secondary/70 text-foreground">
+              <Icon aria-hidden strokeWidth={1.75} className="h-3.5 w-3.5" />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block text-[14px] font-semibold leading-snug text-foreground-strong">
+              <span className="block text-[13px] font-semibold leading-tight text-foreground-strong">
                 {t(titleKey)}
               </span>
-              <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
+              <span className="mt-0.5 block text-[11.5px] leading-tight text-muted-foreground">
                 {t(descKey)}
               </span>
             </span>
-            {active && <Check aria-hidden strokeWidth={1.75} className="h-4 w-4 shrink-0 text-foreground" />}
+            {active && <Check aria-hidden strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-foreground" />}
           </button>
         );
       })}
