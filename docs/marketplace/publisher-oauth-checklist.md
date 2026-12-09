@@ -23,9 +23,10 @@ account) so every consent screen looks consistent and survives team changes:
 - [ ] **Public trust pages on `dodaios.ai`:** Homepage, Privacy Policy (explicitly disclosing local OS keyring storage and stateless token-broker forwarding), Terms of Service, and Support email — required by Google, Microsoft, Meta, Slack, Figma, Zoom, HubSpot, and LinkedIn app reviews.
 - [ ] **Consistent app branding:** square PNG/SVG icon, app display name `Dodaios`, identical description across every portal.
 - [x] **Token Broker domain (`workers/token-broker`):**
-  - `https://token.dodaios.ai/oauth/*` is **live** as a Cloudflare custom domain alongside `https://token.personaljarvis.ai/oauth/*` (kept as a compatibility alias for existing stored grants).
-  - Remaining hardening: add a secret-free `/health` endpoint and synthetic daily uptime alerts.
-  - Enforce strict grant validation on every broker route: accept only `authorization_code` (with PKCE `code_verifier` and allowed loopback or broker callback `redirect_uri`) and `refresh_token`. Never store or log tokens.
+  - `https://token.dodaios.ai/oauth/*` is **live** as a Cloudflare custom domain alongside `https://token.personaljarvis.ai/oauth/*` (kept as a compatibility alias for existing stored grants and Slack's registered callback).
+  - Secret-free `/health` (and `/oauth/health`) liveness endpoint is live on both custom domains and verified by `scripts/ci/check_dcr_discovery_canary.py --check-broker`.
+  - `_BROKER_BASE` in `dodaios/marketplace/publisher_clients.py` now points to `https://token.dodaios.ai/oauth` for loopback-redirect families (`google`, `figma`, `x`); `slack` stays on `token.personaljarvis.ai` until `https://token.dodaios.ai/oauth/slack/callback` is added in the Slack app portal.
+  - Enforces strict grant validation on every broker route: accepts only `authorization_code` (with PKCE `code_verifier` and allowed loopback or broker callback `redirect_uri`) and `refresh_token`. Never stores or logs tokens.
 
 ---
 
@@ -147,7 +148,7 @@ Operational tasks for this group:
 - [ ] Run a clean 7-stage E2E journey for the remaining 16 `BLOCKED` DCR plugins (recording real read-only actions in `docs/marketplace/plugin-e2e-audit.json` and promoting `acceptance` from `"preview"` to `"verified"`).
 - [ ] Re-test `vercel` after the DCR `offline_access` fix in `dodaios/marketplace/auth/oauth_dcr.py` to confirm Vercel now returns a `refresh_token` instead of expiring with `refresh_missing`.
 - [ ] Monitor long-term refresh stability on `notion`, `cloudflare`, and `higgsfield`. If a hosted MCP server aggressively expires ephemeral DCR clients, evaluate switching that plugin to a publisher-registered OAuth app (for example, Notion's standard OAuth integration issues non-expiring tokens).
-- [ ] Add a scheduled daily canary job that fetches every DCR `discovery_url` and asserts HTTP 200 + valid RFC 9728 / RFC 8414 JSON so provider metadata changes surface before users hit them.
+- [x] Added DCR discovery & broker health canary script (`python scripts/ci/check_dcr_discovery_canary.py --include-drafts --check-broker`) that verifies HTTP 200 + valid RFC 9728 / RFC 8414 HTTPS endpoints across all catalog & draft DCR plugins. Remaining: wire it into a scheduled daily workflow once GitHub Actions resumes.
 
 ---
 

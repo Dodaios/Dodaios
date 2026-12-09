@@ -352,12 +352,12 @@
     {
       "plugin_id": "cloudflare",
       "result": "BLOCKED",
-      "config_fingerprint": "a4a53bf9e203bbb2698ded52413376c0621af7eca3f305a4d413e7938fe2d842",
+      "config_fingerprint": "aba313f3662e487cc848bf243019d3ba97f0c1f6c5d641bb93d9d8a4fc38bfca",
       "initial_state": "existing_connection_retained",
       "evidence": {
         "ui": {
           "status": "PASS",
-          "detail": "Existing connection retained; Reconnect reached official workers-observability approval page for Personal Jarvis; private cloud resource access requires approval.",
+          "detail": "Existing connection retained; Reconnect reached official workers-observability approval page for Personal Jarvis; private cloud resource access requires approval. On 2026-12-09 discovery_url was updated to /.well-known/oauth-protected-resource/mcp after Cloudflare retired /sse and verified HTTP 200 via DCR discovery canary.",
           "reference": "docs/marketplace/plugin-auth-audit.md#audit-matrix"
         },
         "browser": {

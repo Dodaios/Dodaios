@@ -428,6 +428,10 @@ def test_cloudflare_is_dcr_one_click_with_http_mcp() -> None:
     assert spec is not None
     assert spec.display_name == "Cloudflare"
     assert spec.auth.mode == "hosted_mcp_oauth_dcr"
+    assert (
+        spec.auth.discovery_url
+        == "https://observability.mcp.cloudflare.com/.well-known/oauth-protected-resource/mcp"
+    )
     assert spec.auth.mcp_url == "https://observability.mcp.cloudflare.com/mcp"
     assert spec.mcp_server["url"] == "https://observability.mcp.cloudflare.com/mcp"
 

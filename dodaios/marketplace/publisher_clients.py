@@ -105,7 +105,13 @@ class TokenBroker:
     redirect_uri: str | None = None
 
 
-_BROKER_BASE = "https://token.personaljarvis.ai/oauth"
+_BROKER_BASE = "https://token.dodaios.ai/oauth"
+# Slack's distributed app currently registers its HTTPS callback on the legacy
+# alias domain (`token.personaljarvis.ai`). Both `token_url` and `redirect_uri`
+# must share the same origin so the Worker's strict callback check passes;
+# switch Slack to `_BROKER_BASE` once `https://token.dodaios.ai/oauth/slack/callback`
+# is added in the Slack app portal.
+_SLACK_BROKER_BASE = "https://token.personaljarvis.ai/oauth"
 
 # Token brokers for shipped clients whose provider requires a client secret.
 # The broker is a small project-run Cloudflare Worker (source: the website
@@ -125,8 +131,8 @@ SHIPPED_TOKEN_BROKERS: dict[str, TokenBroker] = {
     "figma": TokenBroker(token_url=f"{_BROKER_BASE}/figma/token"),
     "google": TokenBroker(token_url=f"{_BROKER_BASE}/google/token"),
     "slack": TokenBroker(
-        token_url=f"{_BROKER_BASE}/slack/token",
-        redirect_uri=f"{_BROKER_BASE}/slack/callback",
+        token_url=f"{_SLACK_BROKER_BASE}/slack/token",
+        redirect_uri=f"{_SLACK_BROKER_BASE}/slack/callback",
     ),
     "x": TokenBroker(token_url=f"{_BROKER_BASE}/x/token"),
 }
