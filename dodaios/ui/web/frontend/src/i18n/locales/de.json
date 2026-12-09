@@ -11723,7 +11723,11 @@
         "reference": "Verwendungszweck",
         "item": "Artikel",
         "iban": "IBAN",
-        "account": "Konto"
+        "account": "Konto",
+        "from": "Von",
+        "file": "Datei",
+        "role": "Zugriff",
+        "message": "Nachricht"
       }
     },
     "needs_approval": "Braucht deine Freigabe",
@@ -12683,5 +12687,46 @@
     "err_different_apps": "Die zwei Schlüssel gehören zu zwei verschiedenen Slack-Apps. Nimm beide aus derselben App.",
     "err_slack_unreachable": "Slack ist gerade nicht erreichbar. Prüfe die Internetverbindung und versuch es noch einmal.",
     "err_store_failed": "Die Schlüssel ließen sich auf diesem Computer nicht speichern."
+  },
+  "draft_card": {
+    "kind": {
+      "mail": "E-Mail",
+      "message": "Nachricht",
+      "social": "Beitrag",
+      "calendar": "Einladung",
+      "share": "Freigabe",
+      "call": "Anruf"
+    },
+    "field": {
+      "from": "Von",
+      "file": "Datei",
+      "role": "Zugriff"
+    },
+    "placeholder": {
+      "subject": "Betreff",
+      "title": "Titel",
+      "recipient": "Empfänger oder Kanal",
+      "body": "Nachricht schreiben…"
+    },
+    "reply_to": "Als Antwort auf",
+    "action": {
+      "send": "Senden",
+      "publish": "Veröffentlichen",
+      "invite": "Einladung senden",
+      "share": "Freigeben",
+      "call": "Anrufen",
+      "discard": "Verwerfen",
+      "more_options": "Weitere Sende-Optionen",
+      "save_draft": "Als Entwurf speichern",
+      "save_draft_desc": "Im Entwürfe-Ordner deines Mail-Kontos ablegen",
+      "saving_draft": "Wird gespeichert…"
+    },
+    "outcome": {
+      "sent": "Gesendet",
+      "saved_draft": "Als Entwurf gespeichert",
+      "discarded": "Verworfen",
+      "superseded": "Ersetzt",
+      "open": "Öffnen"
+    }
   }
 }

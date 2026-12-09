@@ -468,10 +468,12 @@ async def _run_cli_once(
                 # A thread that plans may go on in "Bypass permissions".
                 allow_bypass_after_plan(plan.argv, runner, session)
                 if runner in _CLAUDE_CODE_RUNNERS:
+                    from dodaios.agent_chat.draft_cards import tell_claude_code as tell_drafts
                     from dodaios.agent_chat.thread_visuals import tell_claude_code
 
-                    # A coding thread draws pictures; its agent is told so.
+                    # A coding thread draws pictures and outbound draft cards; its agent is told so.
                     tell_claude_code(plan.argv, session)
+                    tell_drafts(plan.argv)
                     from dodaios.briefs import standing
 
                     # A thread an agent opened takes work orders: the rules for them.

@@ -71,6 +71,17 @@ OPERATIONS: dict[str, tuple[Operation, ...]] = {
             body="json",
         ),
         op(
+            "create_draft",
+            "POST",
+            "/me/messages",
+            (
+                "Save an Outlook draft without sending. Body: "
+                '{"subject":"...","body":{"contentType":"Text","content":"..."},'
+                '"toRecipients":[{"emailAddress":{"address":"..."}}]}.'
+            ),
+            body="json",
+        ),
+        op(
             "list_events",
             "GET",
             "/me/calendarView",

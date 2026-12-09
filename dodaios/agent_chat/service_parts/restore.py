@@ -611,14 +611,26 @@ class RestoreMixin(_HostBase):
                 for key in [k for k in self._unanswered if k[:2] == (session_id, turn_id)]:
                     self._unanswered.pop(key, None)
                 self._cancel_questions(session_id)
-                if finished and kit.turn_prompts:
-                    try:
-                        await self._open_turn_prompts(session_id, turn_id, runner)
-                    except Exception:  # noqa: BLE001 — a missing card leaves the reply readable
-                        _s.log.exception("agent chat: end-of-turn card failed for %s", turn_id)
+                await self._finish_resumed_prompts(session_id, turn_id, runner, kit, finished)
 
         run.task = asyncio.create_task(_carry_on(), name=task_name)
         run.ready.set()
+
+    async def _finish_resumed_prompts(
+        self, session_id: str, turn_id: str, runner: str, kit: Any, finished: bool
+    ) -> None:
+        """Emit end-of-turn question/plan/draft cards once a resumed turn finishes."""
+        if not finished:
+            return
+        if kit.turn_prompts:
+            try:
+                await self._open_turn_prompts(session_id, turn_id, runner)
+            except Exception:  # broad-except: a missing card leaves the reply readable
+                _s.log.exception("agent chat: end-of-turn card failed for %s", turn_id)
+        try:
+            await self._open_turn_drafts(session_id, turn_id)
+        except Exception:  # broad-except: a missing draft card leaves the reply readable
+            _s.log.exception("agent chat: draft card failed for %s", turn_id)
 
     async def _reattach_remote_turns(
         self, items: list[tuple[str, str, int, int, dict[str, Any]]]

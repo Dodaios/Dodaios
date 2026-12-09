@@ -11723,7 +11723,11 @@
         "reference": "参考",
         "item": "项目",
         "iban": "IBAN",
-        "account": "账户"
+        "account": "账户",
+        "from": "发件人",
+        "file": "文件",
+        "role": "权限",
+        "message": "消息"
       }
     },
     "needs_approval": "需要你的批准",
@@ -12683,5 +12687,46 @@
     "err_different_apps": "这两个密钥属于两个不同的 Slack 应用。请从同一个应用中获取。",
     "err_slack_unreachable": "现在无法连接 Slack。请检查网络连接后重试。",
     "err_store_failed": "无法在这台电脑上保存密钥。"
+  },
+  "draft_card": {
+    "kind": {
+      "mail": "邮件",
+      "message": "消息",
+      "social": "动态",
+      "calendar": "日程邀请",
+      "share": "共享",
+      "call": "电话"
+    },
+    "field": {
+      "from": "发件人",
+      "file": "文件",
+      "role": "权限"
+    },
+    "placeholder": {
+      "subject": "主题",
+      "title": "标题",
+      "recipient": "收件人或频道",
+      "body": "输入内容…"
+    },
+    "reply_to": "回复内容",
+    "action": {
+      "send": "发送",
+      "publish": "发布",
+      "invite": "发送邀请",
+      "share": "共享",
+      "call": "拨打",
+      "discard": "放弃",
+      "more_options": "更多发送选项",
+      "save_draft": "存为草稿",
+      "save_draft_desc": "保存到邮箱草稿箱，暂不发送",
+      "saving_draft": "正在保存…"
+    },
+    "outcome": {
+      "sent": "已发送",
+      "saved_draft": "已存为草稿",
+      "discarded": "已放弃",
+      "superseded": "已更新",
+      "open": "打开"
+    }
   }
 }

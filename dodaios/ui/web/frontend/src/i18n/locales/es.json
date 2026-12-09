@@ -11723,7 +11723,11 @@
         "reference": "Referencia",
         "item": "Artículo",
         "iban": "IBAN",
-        "account": "Cuenta"
+        "account": "Cuenta",
+        "from": "De",
+        "file": "Archivo",
+        "role": "Acceso",
+        "message": "Mensaje"
       }
     },
     "needs_approval": "Necesita tu aprobación",
@@ -12683,5 +12687,46 @@
     "err_different_apps": "Las dos claves son de dos apps de Slack distintas. Toma las dos de la misma app.",
     "err_slack_unreachable": "Ahora no se puede llegar a Slack. Revisa la conexión a internet e inténtalo de nuevo.",
     "err_store_failed": "No se pudieron guardar las claves en este ordenador."
+  },
+  "draft_card": {
+    "kind": {
+      "mail": "Correo",
+      "message": "Mensaje",
+      "social": "Publicación",
+      "calendar": "Invitación",
+      "share": "Compartir",
+      "call": "Llamada"
+    },
+    "field": {
+      "from": "De",
+      "file": "Archivo",
+      "role": "Acceso"
+    },
+    "placeholder": {
+      "subject": "Asunto",
+      "title": "Título",
+      "recipient": "Destinatario o canal",
+      "body": "Escribe tu mensaje…"
+    },
+    "reply_to": "En respuesta a",
+    "action": {
+      "send": "Enviar",
+      "publish": "Publicar",
+      "invite": "Enviar invitación",
+      "share": "Compartir",
+      "call": "Llamar",
+      "discard": "Descartar",
+      "more_options": "Más opciones de envío",
+      "save_draft": "Guardar como borrador",
+      "save_draft_desc": "Guardar en Borradores sin enviar",
+      "saving_draft": "Guardando…"
+    },
+    "outcome": {
+      "sent": "Enviado",
+      "saved_draft": "Guardado como borrador",
+      "discarded": "Descartado",
+      "superseded": "Reemplazado",
+      "open": "Abrir"
+    }
   }
 }

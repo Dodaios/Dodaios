@@ -223,6 +223,13 @@ class PlanBody(BaseModel):
     review: PlanReviewBody | None = None
 
 
+class DraftResolveBody(BaseModel):
+    #: ``send``, ``save_draft`` (save to mail Drafts without sending), or ``discard``.
+    action: str
+    #: Inline edits of the draft fields (preview field key -> new text).
+    edits: dict[str, str] = Field(default_factory=dict)
+
+
 class PickFolderBody(BaseModel):
     start: str | None = None
 

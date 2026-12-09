@@ -11723,7 +11723,11 @@
         "reference": "Referência",
         "item": "Artigo",
         "iban": "IBAN",
-        "account": "Conta"
+        "account": "Conta",
+        "from": "De",
+        "file": "Ficheiro",
+        "role": "Acesso",
+        "message": "Mensagem"
       }
     },
     "needs_approval": "Precisa da sua aprovação",
@@ -12683,5 +12687,46 @@
     "err_different_apps": "As duas chaves são de dois apps do Slack diferentes. Use as duas do mesmo app.",
     "err_slack_unreachable": "O Slack não está acessível agora. Verifique a conexão com a internet e tente de novo.",
     "err_store_failed": "Não foi possível guardar as chaves neste computador."
+  },
+  "draft_card": {
+    "kind": {
+      "mail": "E-mail",
+      "message": "Mensagem",
+      "social": "Publicação",
+      "calendar": "Convite",
+      "share": "Partilha",
+      "call": "Chamada"
+    },
+    "field": {
+      "from": "De",
+      "file": "Ficheiro",
+      "role": "Acesso"
+    },
+    "placeholder": {
+      "subject": "Assunto",
+      "title": "Título",
+      "recipient": "Destinatário ou canal",
+      "body": "Escreve a tua mensagem…"
+    },
+    "reply_to": "Em resposta a",
+    "action": {
+      "send": "Enviar",
+      "publish": "Publicar",
+      "invite": "Enviar convite",
+      "share": "Partilhar",
+      "call": "Ligar",
+      "discard": "Descartar",
+      "more_options": "Mais opções de envio",
+      "save_draft": "Guardar como rascunho",
+      "save_draft_desc": "Guardar nos Rascunhos sem enviar",
+      "saving_draft": "A guardar…"
+    },
+    "outcome": {
+      "sent": "Enviado",
+      "saved_draft": "Guardado como rascunho",
+      "discarded": "Descartado",
+      "superseded": "Substituído",
+      "open": "Abrir"
+    }
   }
 }

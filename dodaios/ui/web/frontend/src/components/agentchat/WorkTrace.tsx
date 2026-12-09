@@ -9,6 +9,7 @@ import { PetMark } from "@/components/pets/PetMark";
 import type { PetState } from "@/lib/petStates";
 import { cn } from "@/lib/utils";
 import { ApprovalActionCard, type ApprovalDecide } from "./actionCard/ApprovalActionCard";
+import { OutboundDraftCard } from "./actionCard/OutboundDraftCard";
 import { billedPerToken, hasPersonCard, isCredentialTool, isQuestionTool, waitsInBackground, waitsOnCard, type ReasoningBlock, type TextBlock, type ToolBlock, type ToolReceipt, type TurnBlock, type TurnItem, type TurnStatus } from "./reduce";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CredentialCard } from "./CredentialCard";
@@ -424,6 +425,7 @@ function Detail({ label, text }: { label: string; text: string }) {
 export const TraceTool = memo(function TraceTool({ block, status, onDecide }: { block: ToolBlock; status: TurnStatus; onDecide?: Decide }) {
   if (block.question) return <QuestionCard question={block.question} />;
   if (block.credential) return <CredentialCard credential={block.credential} />;
+  if (block.draft) return <OutboundDraftCard standalone={block.draft} />;
   // An open approval is the full card: the app's logo, the action in plain
   // words, exactly what will be sent or run, and the three answers.
   if (block.approval && block.approval.decision === null) {

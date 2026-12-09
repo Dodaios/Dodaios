@@ -819,7 +819,7 @@ export async function cancelAgentChatTurn(sessionId: string, via = ""): Promise<
   );
 }
 
-export type ApprovalDecision = "allow" | "allow_always" | "deny";
+export type ApprovalDecision = "allow" | "allow_always" | "save_draft" | "deny";
 
 /** Where an "Always allow" from the card lives (the card's rule chooser). */
 export interface ApprovalRuleChoice {

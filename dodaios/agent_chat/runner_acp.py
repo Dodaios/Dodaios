@@ -380,10 +380,16 @@ def _plan(
     resume: str | None,
     client_version: str,
 ) -> Any:
+    from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
     from dodaios.agent_chat.runner_cli import _PLAN_PREAMBLE, CliPlan, _with_identity
     from dodaios.agent_runtimes import native_gate
 
-    text = _PLAN_PREAMBLE + prompt if plan_mode else prompt
+    guided = (
+        prompt
+        if DRAFT_PROTOCOL in prompt or prompt.lstrip().startswith("/")
+        else f"{DRAFT_PROTOCOL}\n\n{prompt}"
+    )
+    text = _PLAN_PREAMBLE + guided if plan_mode else guided
     acp = AcpTurn(
         turn_id=handle.turn_id,
         cwd=str(launch.cwd),

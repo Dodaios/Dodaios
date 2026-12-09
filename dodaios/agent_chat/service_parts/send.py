@@ -1368,6 +1368,11 @@ class SendMixin(_HostBase):
                 await self._open_turn_prompts(session_id, turn_id, st.runner)
             except Exception:  # noqa: BLE001 — a missing card leaves the reply readable
                 _s.log.exception("agent chat: end-of-turn card failed for %s", turn_id)
+        if not st.run.detached:
+            try:
+                await self._open_turn_drafts(session_id, turn_id)
+            except Exception:  # broad-except: a missing draft card leaves the reply readable
+                _s.log.exception("agent chat: end-of-turn draft card failed for %s", turn_id)
         if hasattr(self, "_controls"):
             await self._controls.turn_completed(
                 session_id, turn_id, origin.user_text, origin.direct_user, st.read_only

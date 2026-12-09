@@ -543,10 +543,19 @@ def _frame_coding_prompt(
     ):
         # No mid-turn channel to ask on: the agent asks at the end of its turn
         # and the chat shows the block as a question card (turn_prompts). The
-        # thread also draws pictures, which a terminal CLI cannot know.
+        # thread also draws pictures and outbound draft cards.
+        from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
         from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
 
-        framed = PROGRESS_GUIDE + ASK_PROTOCOL + VISUALS_GUIDE + "\n\n" + framed
+        framed = (
+            PROGRESS_GUIDE
+            + ASK_PROTOCOL
+            + VISUALS_GUIDE
+            + "\n\n"
+            + DRAFT_PROTOCOL
+            + "\n\n"
+            + framed
+        )
     return _apply_standing(runner, framed, handle, new_conversation=new_conversation)
 
 

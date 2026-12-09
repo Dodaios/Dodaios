@@ -11723,7 +11723,11 @@
         "reference": "Reference",
         "item": "Item",
         "iban": "IBAN",
-        "account": "Account"
+        "account": "Account",
+        "from": "From",
+        "file": "File",
+        "role": "Access",
+        "message": "Message"
       }
     },
     "needs_approval": "Needs approval",
@@ -12683,5 +12687,46 @@
     "err_different_apps": "The two keys belong to two different Slack apps. Take both from the same app.",
     "err_slack_unreachable": "Slack is not reachable right now. Check the internet connection and try again.",
     "err_store_failed": "The keys could not be stored on this computer."
+  },
+  "draft_card": {
+    "kind": {
+      "mail": "Email",
+      "message": "Message",
+      "social": "Post",
+      "calendar": "Calendar invite",
+      "share": "Share",
+      "call": "Phone call"
+    },
+    "field": {
+      "from": "From",
+      "file": "File",
+      "role": "Access"
+    },
+    "placeholder": {
+      "subject": "Subject",
+      "title": "Title",
+      "recipient": "Recipient or channel",
+      "body": "Write your message…"
+    },
+    "reply_to": "In reply to",
+    "action": {
+      "send": "Send",
+      "publish": "Publish",
+      "invite": "Send invite",
+      "share": "Share",
+      "call": "Call",
+      "discard": "Discard",
+      "more_options": "More send options",
+      "save_draft": "Save as draft",
+      "save_draft_desc": "Store in your mail Drafts without sending",
+      "saving_draft": "Saving…"
+    },
+    "outcome": {
+      "sent": "Sent",
+      "saved_draft": "Saved as draft",
+      "discarded": "Discarded",
+      "superseded": "Replaced",
+      "open": "Open"
+    }
   }
 }

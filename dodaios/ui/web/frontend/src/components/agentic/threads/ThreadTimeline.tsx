@@ -10,6 +10,7 @@ import { ChatFileIcon, ChatPathOpener } from "@/components/agentchat/chatPaths";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
+import { OutboundDraftCard } from "@/components/agentchat/actionCard/OutboundDraftCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
 import { ClearedLine, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
@@ -853,12 +854,10 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const inline = prompts === "inline";
   const pictures = useMemo(() => callPictures(turn.blocks), [turn.blocks]);
   const plans = useMemo(() => shared ?? planViews(planOps([turn]), planSpans([turn])), [shared, turn]);
-  // Keep credential fields mounted while the surrounding work folds at turn end.
-  // The pasted value lives only in the field, so a remount would discard it.
   const credentials = turn.blocks.filter((block): block is ToolBlock => block.kind === "tool" && Boolean(block.credential));
+  const drafts = turn.blocks.filter((block): block is ToolBlock => block.kind === "tool" && Boolean(block.draft));
   const rows = useMemo(
-    () => buildThreadRows(turn.blocks, { t, lang, status: turn.status, plans }).filter((row) =>
-      !(row.kind === "text" && pictures.moved.has(row.block.id)) && !(row.kind === "pending" && row.block.credential)),
+    () => buildThreadRows(turn.blocks, { t, lang, status: turn.status, plans }).filter((row) => !(row.kind === "text" && pictures.moved.has(row.block.id)) && !(row.kind === "pending" && (row.block.credential || row.block.draft))),
     [turn.blocks, t, lang, turn.status, pictures, plans],
   );
   // Finished: every step and thought folds behind one "Worked for …" line; the answer stays.
@@ -942,7 +941,6 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     if (row.kind === "agent") return <SubagentRun key={row.id} blocks={[row.block]} turn={turn} />;
     if (row.kind === "plan") return <PlanCard key={row.id} plan={row.plan} running={running} />;
     if (row.kind === "compaction") return <CompactionLine key={row.id} block={row.block} running={running} />;
-    // A secret is pasted where it is asked for, never into a composer.
     if (row.block.credential) return <CredentialCard key={row.id} credential={row.block.credential} />;
     if (inline) {
       if (row.block.question) return <QuestionCard key={row.id} question={row.block.question} />;
@@ -961,6 +959,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     return <PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
       <ChatThought turn={turn} answering={textRows.length > 0} />
       {textRows.map(renderRow)}
+      {drafts.map((block) => <OutboundDraftCard key={block.draft!.draftId} standalone={block.draft!} />)}
       {!running && <>
         <ActionLinkCards turn={turn} />
         {turn.status === "error" && turn.error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{turnErrorText(turn.error, t)}</p>}
@@ -999,6 +998,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {renderRows(shown.slice(0, extraAt))}
     {!folded && extraNodes}
     {renderRows(shown.slice(extraAt))}
+    {drafts.map((block) => <OutboundDraftCard key={block.draft!.draftId} standalone={block.draft!} />)}
     {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
     {running
       ? waitingOn.length > 0

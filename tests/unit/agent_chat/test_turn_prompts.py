@@ -307,12 +307,18 @@ def _prompt_seen(
 def test_every_cli_without_a_question_channel_learns_the_protocol(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, runner: str, provider: str
 ) -> None:
+    from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
     from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
 
     prompt = _prompt_seen(monkeypatch, tmp_path, runner, provider, "agent")
-    # Progress arrives during work; decisions and pictures keep their existing protocol.
+    # Progress arrives during work; decisions, pictures, and outbound drafts keep their protocol.
     assert prompt == (
-        turn_prompts.PROGRESS_GUIDE + turn_prompts.ASK_PROTOCOL + VISUALS_GUIDE + "\n\nbuild the thing"
+        turn_prompts.PROGRESS_GUIDE
+        + turn_prompts.ASK_PROTOCOL
+        + VISUALS_GUIDE
+        + "\n\n"
+        + DRAFT_PROTOCOL
+        + "\n\nbuild the thing"
     )
 
 

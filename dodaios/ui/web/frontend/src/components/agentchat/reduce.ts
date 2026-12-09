@@ -2,9 +2,12 @@ import { appendChatNotice } from "./chatNotice";
 import type { AgentChatEvent, InternalMessage } from "@/lib/agentChatApi";
 import type { ChatControlState } from "@/lib/chatControlApi";
 import { hideAskBlocks } from "./askFence";
+import { hideDraftBlocks } from "./draftFence";
 import { hideMeetingPass } from "./meetingPass";
 import { readToolChoices, type ToolChoice } from "./toolChoices";
 import { parseApprovalCard, parseSavedRule, type ApprovalCardInfo, type ApprovalEdits, type RuleScope, type SavedApprovalRule } from "./actionCard/approvalInfo";
+import { draftBlockFrom, parseEdited, settleTimelineDraft, type DraftState } from "./reduceDraft";
+export type { DraftState };
 import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
 import { backgroundTasksFrom, type BackgroundTask } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
@@ -195,10 +198,8 @@ function credentialKind(raw: unknown): CredentialKind {
   return raw === "login" || raw === "plugin" || raw === "cli" ? raw : "token";
 }
 
-/** The call shows a card the person answers: a question or a credential field. */
 export function hasPersonCard(block: ToolBlock): boolean {
-  // An open approval is a card of its own too, so it stands off the rail.
-  return Boolean(block.question || block.credential || (block.approval && block.approval.decision === null));
+  return Boolean(block.question || block.credential || block.draft || (block.approval && block.approval.decision === null));
 }
 
 /** The call's card still waits for the person. */
@@ -229,6 +230,7 @@ export interface ToolBlock {
   question?: QuestionState;
   /** The secure credential field this call shows, when the agent asked for a secret. */
   credential?: CredentialState;
+  draft?: DraftState;
   /** When the call was made; a result without its own duration is timed from here. */
   startedMs: number;
   /** The sub-agent this call spawned, when the runner reported one (`subagent_*` events). */
@@ -677,7 +679,7 @@ function updateQuestion(
 /** Attach a question to its tool row: the open ask call, else a row of its own. */
 /** A text block whose question block, if any, is hidden behind its card. */
 function textBlock(id: string, raw: string, tsMs?: number, phase?: "commentary"): TextBlock {
-  const text = hideMeetingPass(hideAskBlocks(raw));
+  const text = hideMeetingPass(hideDraftBlocks(hideAskBlocks(raw)));
   const at = tsMs ? { tsMs } : {};
   const tag = phase ? { phase } : {};
   return text === raw ? { kind: "text", id, text, ...at, ...tag } : { kind: "text", id, text, raw, ...at, ...tag };
@@ -862,16 +864,6 @@ function mapToolDeep(
     }
   }
   return null;
-}
-
-function parseEdited(raw: unknown): ApprovalEdits | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const out: ApprovalEdits = {};
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    const row = value && typeof value === "object" ? (value as Record<string, unknown>) : null;
-    if (row) out[key] = { before: str(row.before), after: str(row.after) };
-  }
-  return Object.keys(out).length ? out : null;
 }
 
 /** A row whose approval was never answered, closed as `expired` — its sub-agent's rows too. */
@@ -1708,6 +1700,15 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       return updateTurn(base, turnId, (turn) =>
         turn.plan ? { ...turn, plan: { ...turn.plan, decision: str(p.decision) || "keep" } } : turn,
       );
+
+    case "draft_required": {
+      const block = draftBlockFrom(p as Record<string, unknown>, ev.ts_ms);
+      return block ? updateTurn(base, turnId, (turn) => upsertBlock<ToolBlock>(turn, (b) => b.kind === "tool" && b.callId === block.callId, () => block)) : base;
+    }
+    case "draft_resolved": {
+      const items = settleTimelineDraft(base, p as Record<string, unknown>);
+      return items ? { ...base, items } : base;
+    }
 
     case "session_updated":
       return { ...base, ...(typeof p.provider === "string" || p.vendor_session === "" ? { context: undefined } : {}), sessionPatch: { ...p } };

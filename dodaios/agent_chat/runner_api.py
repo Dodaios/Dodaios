@@ -539,6 +539,7 @@ def _api_system_prompt(
         from dodaios.agent_chat.surface_kits import kit_for
 
         if kit_for(session.surface).turn_prompts:
+            from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
             from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
             from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
             from dodaios.briefs import standing
@@ -550,9 +551,15 @@ def _api_system_prompt(
                 + ASK_PROTOCOL.strip()
                 + "\n\n"
                 + VISUALS_GUIDE
+                + "\n\n"
+                + DRAFT_PROTOCOL
             )
             if standing.opened_by_agent(handle) and not standing.has_rules(system):
                 system += "\n\n" + standing.WORK_ORDER_RULES
+        else:
+            from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
+
+            system += "\n\n" + DRAFT_PROTOCOL
     if handle.output_language:
         system += reply_language_line(session.surface, handle.output_language)
     note = effort_note(provider, effort)

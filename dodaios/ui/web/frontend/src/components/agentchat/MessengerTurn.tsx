@@ -5,6 +5,8 @@ import { ChatMarkdown } from "./ChatMarkdown";
 import { CredentialCard } from "./CredentialCard";
 import { QuestionCard } from "./QuestionCard";
 import { ApprovalActionCard, type ApprovalDecide } from "./actionCard/ApprovalActionCard";
+import { isOutboundDraftPreview } from "./actionCard/approvalInfo";
+import { OutboundDraftCard } from "./actionCard/OutboundDraftCard";
 import type { ToolBlock, TurnBlock, TurnItem } from "./reduce";
 import { actionNoticeOf, type ActionNotice } from "./messengerPresence";
 import { BotStage, useDoneFlourish } from "./botStage/BotStage";
@@ -66,12 +68,16 @@ export const MessengerTurn = memo(function MessengerTurn({ turn, avatar, color, 
       }
       if (block.kind !== "tool") return null;
       if (block.credential) return <CredentialCard key={block.callId} credential={block.credential} />;
+      if (block.draft) return <OutboundDraftCard key={block.callId} standalone={block.draft} />;
       // A conversation, not a log: once answered, the card leaves no trace here.
       if (block.question) return <QuestionCard key={block.callId} question={block.question} settled="hidden" />;
       // Open, the card asks. Allowed once, the step reads like any other (no
-      // "Allowed once" row per call). An "Always allowed" line stays (it holds
+      // "Allowed once" row per call), except outbound drafts which keep a
+      // compact sent/saved receipt. An "Always allowed" line stays (it holds
       // the saved rule and its undo); refused or expired, one line says so.
-      if (block.approval && !wasAllowed(block)) return <ApprovalActionCard key={block.callId} block={block} onDecide={onDecide} />;
+      if (block.approval && (!wasAllowed(block) || isOutboundDraftPreview(block.approval.card?.preview))) {
+        return <ApprovalActionCard key={block.callId} block={block} onDecide={onDecide} />;
+      }
       if (isSubagentCall(block)) {
         // A helper's own tools ask through the same cards. They sit inside the
         // folded helper card, so its open ones are lifted out here: without
