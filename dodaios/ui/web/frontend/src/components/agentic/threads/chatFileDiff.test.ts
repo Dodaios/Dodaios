@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { TimelineItem, ToolBlock, TurnBlock, TurnItem } from "@/components/agentchat/reduce";
-import { collectThreadChanges, collectTurnChanges, matchEditedFile, matchesTouchedPath } from "./chatFileDiff";
+import { collectThreadChanges, collectTurnChanges, matchEditedFile, matchesTouchedPath, matchFileStat } from "./chatFileDiff";
 
 const toolBlock = (id: string, name: string, input: unknown, over: Partial<ToolBlock> = {}): ToolBlock => ({
   kind: "tool",
@@ -134,5 +134,25 @@ describe("chatFileDiff", () => {
     expect(matchesTouchedPath("unrelated.py", "C:/Repo", [], changes.touched)).toBe(false);
     expect(changes.commits).toEqual(["1517ad4449", "abc1234567"]);
     expect(changes.sinceMs).toBe(1_700_000_090_000);
+  });
+
+  it("matches +added/-removed stats across bare names, worktree edits, and git entries", () => {
+    const stats = [
+      { path: "C:/wt/feat/dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx", added: 12, removed: 4 },
+      { path: "src/a/index.ts", added: 3, removed: 1 },
+      { path: "src/b/index.ts", added: 5, removed: 0 },
+      { path: "src/empty.ts", added: 0, removed: 0 },
+    ];
+
+    expect(matchFileStat("ThreadTimeline.tsx", "C:/Repo", [], stats)).toEqual({ added: 12, removed: 4 });
+    expect(matchFileStat("threads/ThreadTimeline.tsx", "C:/Repo", [], stats)).toEqual({ added: 12, removed: 4 });
+    // Ambiguous bare names never guess, while a folder suffix or answer folder resolves them.
+    expect(matchFileStat("index.ts", "C:/Repo", [], stats)).toBeNull();
+    expect(matchFileStat("a/index.ts", "C:/Repo", [], stats)).toEqual({ added: 3, removed: 1 });
+    expect(matchFileStat("index.ts", "C:/Repo", ["C:/Repo/src/b"], stats)).toEqual({ added: 5, removed: 0 });
+    // Folders, zero-diff files, and unrelated files yield null.
+    expect(matchFileStat("src/", "C:/Repo", [], stats)).toBeNull();
+    expect(matchFileStat("empty.ts", "C:/Repo", [], stats)).toBeNull();
+    expect(matchFileStat("README.md", "C:/Repo", [], stats)).toBeNull();
   });
 });

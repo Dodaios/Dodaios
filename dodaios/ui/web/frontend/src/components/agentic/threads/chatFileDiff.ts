@@ -15,6 +15,7 @@
  * commit/turn context so the side File tab can fall back to git diff for
  * uncommitted or already-landed changes.
  */
+import type { FileChangeStat } from "@/components/agentchat/chatPaths";
 import type { TimelineItem, TurnBlock } from "@/components/agentchat/reduce";
 import { isDiffTool, toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { absoluteFilePath } from "@/store/sideFile";
@@ -324,6 +325,34 @@ export function matchEditedFile(
   if (!hits.length) return null;
   const files = hits.flatMap((hit) => hit.files);
   return files.length ? files : null;
+}
+
+/** Minimal path + line counts shape shared by inline `EditedFile`s and git file stats. */
+export interface FileStatEntry {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+/**
+ * Resolve `+added −removed` line counts for a file reference from inline edits
+ * or git file stats, returning null when unchanged or ambiguous.
+ */
+export function matchFileStat(
+  clickedPath: string,
+  folder: string,
+  answerFolders: readonly string[],
+  candidates: readonly FileStatEntry[],
+): FileChangeStat | null {
+  const hits = matchPathCandidates(clickedPath, folder, answerFolders, candidates, (item) => item.path);
+  if (!hits.length) return null;
+  let added = 0;
+  let removed = 0;
+  for (const hit of hits) {
+    added += hit.added;
+    removed += hit.removed;
+  }
+  return added > 0 || removed > 0 ? { added, removed } : null;
 }
 
 /** Whether an editing tool without inline diff lines touched the clicked path. */

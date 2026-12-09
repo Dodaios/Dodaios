@@ -58,6 +58,17 @@ export interface FileDiff {
   truncated: boolean;
 }
 
+export interface FolderFileStat {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+export interface FolderFileStats {
+  available: boolean;
+  files: FolderFileStat[];
+}
+
 async function read<T>(url: string): Promise<T> {
   const res = await fetch(url);
   if (!res.ok) {
@@ -99,6 +110,10 @@ export function fetchFileDiff(workspaceId: string, path: string, options?: FileD
 
 export function fetchFolderFileDiff(folder: string, path: string, options?: FileDiffOptions): Promise<FileDiff> {
   return read<FileDiff>(`/api/agentic-ide/git/diff?${diffParams({ folder, path }, options).toString()}`);
+}
+
+export function fetchFolderFileStats(folder: string, options?: FileDiffOptions): Promise<FolderFileStats> {
+  return read<FolderFileStats>(`/api/agentic-ide/git/file-stats?${diffParams({ folder }, options).toString()}`);
 }
 
 /** The absolute path a terminal drop needs, from the workspace root and a relative path. */

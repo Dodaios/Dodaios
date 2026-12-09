@@ -5,6 +5,7 @@ Endpoints (all under ``/api/agentic-ide/git``)::
     GET  /inspect             Branch, changes, ahead/behind, branches, worktrees
     GET  /changes             Changed files under a folder, with line counts
     GET  /diff                One file's change against the last commit
+    GET  /file-stats          Added/removed line counts across working tree and named commits
     GET  /overview            A workspace's branches with merged-into, PR and CI state
     GET  /session-status      GitHub branch, pull request and CI status per pane
     GET  /done-gate           The agent done gate's last verdict per pane (local files only)
@@ -211,6 +212,17 @@ def folder_file_diff(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.get("/file-stats", summary="Added and removed line counts for changed files under a folder")
+def folder_file_stats(
+    folder: str = Query(..., min_length=1),
+    commits: str = Query(""),
+    since_ms: int = Query(0, ge=0),
+) -> dict:
+    return asdict(
+        git_changes.folder_file_stats(_thread_folder(folder), commits=commits, since_ms=since_ms)
+    )
 
 
 @router.get("/overview", summary="Branches of a workspace's repository with PR and CI state")

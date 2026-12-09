@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NoticeItem, ToolBlock, TurnBlock, TurnItem, TurnStatus } from "@/components/agentchat/reduce";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useSideFileStore } from "@/store/sideFile";
 import { pictureUrls, ThreadTimeline } from "./ThreadTimeline";
+import { clearChatFileStatsCache } from "./useChatFileStats";
 
 const tool = (id: string, command: string, over: Partial<ToolBlock> = {}): ToolBlock => ({
   kind: "tool", callId: id, name: "Bash", input: { command }, output: "ok", isError: false,
@@ -279,8 +280,14 @@ describe("a file beside the thread", () => {
     tool(id, "", { name: "Write", input: { file_path: path, content: "print(1)\nprint(2)" } });
 
   beforeEach(() => {
+    clearChatFileStatsCache();
     useSideFileStore.setState({ file: null, nonce: 0 });
     useIdeSidePanelStore.setState({ open: false, tabs: [], layout: null, focusedPane: null });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearChatFileStatsCache();
   });
 
   it("opens a changed file in the side panel's File tab", () => {
@@ -356,6 +363,105 @@ describe("a file beside the thread", () => {
     expect(file?.diff).toBeNull();
     expect(file?.commits).toEqual(["1517ad4449"]);
     expect(file?.sinceMs).toBeGreaterThan(0);
+  });
+
+  it("shows green +N and red −M counts beside changed file links from inline edits without fetching", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const edited: ToolBlock = tool("e1", "", {
+      name: "Edit",
+      input: {
+        file_path: "C:/wt/fix/dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx",
+        old_string: "const a = 1;",
+        new_string: "const a = 2;\nconst b = 3;",
+      },
+    });
+    render(
+      <ThreadTimeline
+        items={[turn([edited, { kind: "text", id: "n1", text: "Updated `ThreadTimeline.tsx`." }])]}
+        sessionId="s1"
+        bottomInset={0}
+        folder="C:/Repo"
+      />,
+    );
+    const link = screen.getByTestId("chat-path-link");
+    const stat = link.querySelector("[data-testid=chat-path-stat]");
+    expect(stat?.querySelector(".text-success")?.textContent).toBe("+2");
+    expect(stat?.querySelector(".text-destructive")?.textContent).toBe("−1");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("fetches git file stats once for path-only edits and landed commits, hiding stats on unchanged files", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        available: true,
+        files: [{ path: "dodaios/agent_runtimes/acp.py", added: 9, removed: 2 }],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const agyEdit: ToolBlock = tool("e1", "", {
+      name: "edit_file",
+      input: { TargetFile: "C:/wt/fix/dodaios/agent_runtimes/acp.py" },
+      startedMs: 1_700_000_200_000,
+    });
+    render(
+      <ThreadTimeline
+        items={[
+          turn([
+            agyEdit,
+            { kind: "text", id: "n1", text: "Landed Commit `1517ad4449` in `acp.py` (checked `README.md`)." },
+          ]),
+        ]}
+        sessionId="s1"
+        bottomInset={0}
+        folder="C:/Repo"
+      />,
+    );
+
+    const [changedLink, unchangedLink] = screen.getAllByTestId("chat-path-link");
+    await waitFor(() => {
+      const stat = changedLink.querySelector("[data-testid=chat-path-stat]");
+      expect(stat?.querySelector(".text-success")?.textContent).toBe("+9");
+      expect(stat?.querySelector(".text-destructive")?.textContent).toBe("−2");
+    });
+    expect(unchangedLink.querySelector("[data-testid=chat-path-stat]")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("/api/agentic-ide/git/file-stats?");
+    expect(url).toContain("commits=1517ad4449");
+    expect(url).toContain("since_ms=");
+  });
+
+  it("refreshes cached git file stats when a live turn finishes", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ available: true, files: [{ path: "src/app.py", added: 1, removed: 0 }] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ available: true, files: [{ path: "src/app.py", added: 5, removed: 2 }] }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const first = { ...turn([{ kind: "text", id: "a1", text: "Checked `src/app.py`." }]), id: "t1" };
+    const secondRunning = { ...turn([{ kind: "text", id: "a2", text: "Updating `src/app.py`..." }], "running"), id: "t2" };
+    const { rerender } = render(<ThreadTimeline items={[first, secondRunning]} sessionId="s1" bottomInset={0} folder="C:/Repo" />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+
+    const secondDone = { ...turn([{ kind: "text", id: "a2", text: "Updated `src/app.py`." }], "done"), id: "t2" };
+    rerender(<ThreadTimeline items={[first, secondDone]} sessionId="s1" bottomInset={0} folder="C:/Repo" />);
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const links = screen.getAllByTestId("chat-path-link");
+    await waitFor(() => {
+      const stat = links[1].querySelector("[data-testid=chat-path-stat]");
+      expect(stat?.querySelector(".text-success")?.textContent).toBe("+5");
+      expect(stat?.querySelector(".text-destructive")?.textContent).toBe("−2");
+    });
   });
 });
 

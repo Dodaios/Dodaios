@@ -97,6 +97,21 @@ class FileDiff:
     truncated: bool = False
 
 
+@dataclass(slots=True)
+class FileStat:
+    """Added and removed line counts for one changed path relative to the folder."""
+
+    path: str
+    added: int
+    removed: int
+
+
+@dataclass(slots=True)
+class FolderFileStats:
+    available: bool
+    files: list[FileStat] = field(default_factory=list)
+
+
 def _git(
     args: list[str], cwd: Path, stdin: str | None = None
 ) -> subprocess.CompletedProcess[str] | None:
@@ -554,6 +569,105 @@ def file_diff(
     return FileDiff(path=rel, status=word)
 
 
+def _parse_numstat_relative(stdout: str) -> dict[str, tuple[int, int]]:
+    """``{folder-relative path: (added, removed)}`` from ``git diff --numstat -z --relative``."""
+    out: dict[str, tuple[int, int]] = {}
+    for record in stdout.split("\0"):
+        parts = record.split("\t")
+        if len(parts) != 3:
+            continue
+        added_s, removed_s, rel = parts
+        if not rel or not added_s.isdigit() or not removed_s.isdigit():
+            continue
+        added, removed = int(added_s), int(removed_s)
+        if added > 0 or removed > 0:
+            out[rel] = (added, removed)
+    return out
+
+
+def _tree_numstat(root: Path, left: str, right: str) -> dict[str, tuple[int, int]]:
+    result = _git(
+        [*NO_INDEX_REFRESH, "diff", "--numstat", "-z", "--no-renames", "--relative", left, right]
+        + ["--", "."],
+        root,
+    )
+    if result is None or result.returncode != 0 or not result.stdout:
+        return {}
+    return _parse_numstat_relative(result.stdout)
+
+
+def _commit_numstat(root: Path, sha: str) -> dict[str, tuple[int, int]]:
+    if not _COMMIT_ID.match(sha):
+        return {}
+    parent = _git(["rev-parse", "--verify", "--quiet", f"{sha}^"], root)
+    if parent is not None and parent.returncode == 0 and parent.stdout.strip():
+        return _tree_numstat(root, parent.stdout.strip(), sha)
+    commit = _git(["rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}"], root)
+    if commit is None or commit.returncode != 0:
+        return {}
+    empty = _empty_tree(root)
+    return _tree_numstat(root, empty, sha) if empty else {}
+
+
+def _since_numstat(root: Path, since_ms: int) -> dict[str, tuple[int, int]]:
+    if since_ms <= 0 or not _has_head(root):
+        return {}
+    found = _git(
+        ["rev-list", "-1", "--first-parent", f"--before=@{since_ms // 1000}", "HEAD"],
+        root,
+    )
+    if found is None or found.returncode != 0:
+        return {}
+    base = found.stdout.strip() or _empty_tree(root)
+    return _tree_numstat(root, base, "HEAD") if base else {}
+
+
+def folder_file_stats(
+    folder: str | Path,
+    *,
+    commits: str | Sequence[str] = (),
+    since_ms: int = 0,
+) -> FolderFileStats:
+    """Line counts for changed files under ``folder`` (working tree, commits, or ``since_ms``).
+
+    Follows the same priority order as :func:`file_diff`: uncommitted working-tree
+    edits first, then named commits in order, then commits landed since ``since_ms``.
+    """
+    root = Path(folder).expanduser()
+    if not root.is_dir():
+        return FolderFileStats(available=False)
+    is_repo, _prefix, _reason = _repo_prefix(root)
+    if not is_repo:
+        return FolderFileStats(available=False)
+
+    by_path: dict[str, tuple[int, int]] = {}
+    working = workspace_changes(root)
+    if working.available:
+        for entry in working.files:
+            if entry.is_directory:
+                continue
+            added, removed = entry.added or 0, entry.removed or 0
+            if added > 0 or removed > 0:
+                by_path[entry.path] = (added, removed)
+
+    refs = parse_commit_refs(commits) if isinstance(commits, str) else parse_commit_refs(
+        ",".join(commits)
+    )
+    for sha in refs:
+        for rel, counts in _commit_numstat(root, sha).items():
+            by_path.setdefault(rel, counts)
+
+    if since_ms > 0:
+        for rel, counts in _since_numstat(root, max(0, since_ms)).items():
+            by_path.setdefault(rel, counts)
+
+    files = [
+        FileStat(path=rel, added=added, removed=removed)
+        for rel, (added, removed) in sorted(by_path.items(), key=lambda item: item[0].lower())
+    ][:MAX_CHANGED_FILES]
+    return FolderFileStats(available=True, files=files)
+
+
 __all__ = [
     "MAX_CHANGED_FILES",
     "MAX_DIFF_LINES",
@@ -562,8 +676,11 @@ __all__ = [
     "DiffHunk",
     "DiffLine",
     "FileDiff",
+    "FileStat",
+    "FolderFileStats",
     "WorkspaceChanges",
     "file_diff",
+    "folder_file_stats",
     "normalize_workspace_path",
     "parse_commit_refs",
     "untracked_diff",

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatMarkdown } from "./ChatMarkdown";
-import { ChatFileIcon, ChatPathOpener, fileRefInCode, pathInCode } from "./chatPaths";
+import { ChatFileIcon, ChatFileStat, ChatPathOpener, fileRefInCode, pathInCode } from "./chatPaths";
 
 afterEach(cleanup);
 
@@ -140,5 +140,42 @@ describe("a name written without its folder", () => {
     </ChatPathOpener.Provider>);
     fireEvent.click(screen.getByText("logo.png"));
     expect(open).toHaveBeenCalledWith("logo.png", undefined, ["C:/Users/me/Downloads/logo"]);
+  });
+
+  it("shows green +N and red −M counts behind changed files, omitting unchanged files and folders", () => {
+    const stats = vi.fn((path: string) => {
+      if (path === "src/app.ts") return { added: 14, removed: 3 };
+      if (path === "src/new.ts") return { added: 8, removed: 0 };
+      if (path === "src/old.ts") return { added: 0, removed: 5 };
+      if (path === "src/same.ts") return { added: 0, removed: 0 };
+      return null;
+    });
+    render(
+      <ChatPathOpener.Provider value={vi.fn()}>
+        <ChatFileStat.Provider value={stats}>
+          <ChatMarkdown
+            text={"Edited `src/app.ts`, added [new.ts](src/new.ts), trimmed `src/old.ts`, checked `src/same.ts` in `src/`."}
+          />
+        </ChatFileStat.Provider>
+      </ChatPathOpener.Provider>,
+    );
+    const links = screen.getAllByTestId("chat-path-link");
+    expect(links).toHaveLength(5);
+
+    const appStat = links[0].querySelector("[data-testid=chat-path-stat]");
+    expect(appStat?.textContent).toBe("+14−3");
+    expect(appStat?.querySelector(".text-success")?.textContent).toBe("+14");
+    expect(appStat?.querySelector(".text-destructive")?.textContent).toBe("−3");
+
+    const newStat = links[1].querySelector("[data-testid=chat-path-stat]");
+    expect(newStat?.textContent).toBe("+8");
+    expect(newStat?.querySelector(".text-destructive")).toBeNull();
+
+    const oldStat = links[2].querySelector("[data-testid=chat-path-stat]");
+    expect(oldStat?.textContent).toBe("−5");
+    expect(oldStat?.querySelector(".text-success")).toBeNull();
+
+    expect(links[3].querySelector("[data-testid=chat-path-stat]")).toBeNull();
+    expect(links[4].querySelector("[data-testid=chat-path-stat]")).toBeNull();
   });
 });

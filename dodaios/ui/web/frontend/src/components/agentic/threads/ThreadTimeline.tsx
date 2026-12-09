@@ -7,7 +7,7 @@ import { isRemoteMedia, MediaViewerContent, PictureLayoutContext, type GalleryIm
 import { MediaImageStrip } from "@/components/agentchat/MediaImageStrip";
 import { standaloneImageOf } from "@/components/agentchat/mediaStrips";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ChatFileIcon, ChatPathOpener } from "@/components/agentchat/chatPaths";
+import { ChatFileIcon, ChatFileStat, ChatPathOpener } from "@/components/agentchat/chatPaths";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
@@ -32,6 +32,7 @@ import { listSubagents } from "./subagents";
 import { turnErrorText } from "@/components/agentchat/turnError";
 import { useSideFileStore } from "@/store/sideFile";
 import { collectThreadChanges, collectTurnChanges, matchEditedFile, matchesTouchedPath, mergeCommits } from "./chatFileDiff";
+import { useTurnFileStat } from "./useChatFileStats";
 import { DiffStat, DiffView } from "./ThreadDiff";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { MagicWordText } from "./MagicWordText";
@@ -899,6 +900,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders, { diff, commits, sinceMs }));
   }, [folder, getThreadItems]);
   const turnOpener = parentOpener ? openTurnPath : null;
+  const turnFileStat = useTurnFileStat(turn, folder, getThreadItems, Boolean(parentOpener));
   const running = turn.status === "running";
   const inline = prompts === "inline";
   const pictures = useMemo(() => callPictures(turn.blocks), [turn.blocks]);
@@ -1006,7 +1008,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     const ending = turn.status === "cancelled" ? timed("stopped")
       : turn.status === "error" ? timed("failed")
         : !answer ? timed("no_answer") : "";
-    return <ChatPathOpener.Provider value={turnOpener}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
+    return <ChatPathOpener.Provider value={turnOpener}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
       <ChatThought turn={turn} answering={textRows.length > 0} />
       {textRows.map(renderRow)}
       {drafts.map((block) => <OutboundDraftCard key={block.draft!.draftId} standalone={block.draft!} />)}
@@ -1020,7 +1022,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           {onFork && <ForkButton onFork={() => onFork(turn.id)} disabled={forkDisabled} />}
         </div>
       </>}
-    </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatPathOpener.Provider>;
+    </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathOpener.Provider>;
   }
   const extraNodes = extraRows.map((extra) => <div key={`extra:${extra.key}`} className="min-w-0">{extra.node}</div>);
   // A running turn's streaming answer is its tail; extra steps go above it.
@@ -1029,7 +1031,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   if (!folded) while (extraAt > 0 && shown[extraAt - 1].kind === "text") extraAt--;
   // One 20 px gap between every block of the turn: a paragraph, a line of
   // work, a card. Lines of work give some of it back (WorkRow).
-  return <ChatPathOpener.Provider value={turnOpener}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
+  return <ChatPathOpener.Provider value={turnOpener}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
     {folded && <div>
       <button type="button" aria-expanded={workOpen} onClick={() => setWorkOpen((value) => !value)} data-testid="thread-worked-for"
         className="-my-1.5 flex items-center gap-1 rounded-lg py-[3.5px] text-[15px] leading-[21px] text-muted-foreground transition-colors duration-100 hover:text-foreground-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -1072,7 +1074,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           {onFork && <ForkButton onFork={() => onFork(turn.id)} disabled={forkDisabled} />}
         </div>
       </>}
-  </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatPathOpener.Provider>;
+  </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathOpener.Provider>;
 });
 
 function ErrorLine({ text }: { text: string }) {

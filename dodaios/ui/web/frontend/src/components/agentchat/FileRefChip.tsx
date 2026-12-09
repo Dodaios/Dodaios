@@ -2,7 +2,7 @@ import { useContext } from "react";
 import { File, Folder } from "lucide-react";
 
 import { QuickTooltip } from "@/components/ui/tooltip";
-import { ChatFileIcon, type FileRef } from "./chatPaths";
+import { ChatFileIcon, type FileChangeStat, type FileRef } from "./chatPaths";
 import { fileRefLabel } from "./fileRefs";
 
 /** Past this many characters a label may wrap, so a very long name cannot push the column sideways. */
@@ -22,18 +22,21 @@ const NOWRAP_MAX = 48;
  * and an inline box instead of an inline-flex chip, so punctuation after it
  * never wraps onto its own line.
  */
-export function FileRefChip({ fileRef, written, suffix, onOpen }: {
+export function FileRefChip({ fileRef, written, suffix, stat, onOpen }: {
   fileRef: FileRef;
   /** The reference as the answer wrote it (`core/config.py:3134`). */
   written: string;
   /** A parent folder that tells this file from a same-named one in the answer. */
   suffix?: string;
+  /** Added/removed line counts when this file changed; omitted when unchanged. */
+  stat?: FileChangeStat | null;
   onOpen: () => void;
 }) {
   const Icon = useContext(ChatFileIcon);
   const folder = /[\\/]$/.test(fileRef.path);
   const label = fileRefLabel(fileRef, suffix);
   const glyph = "mr-[0.25em] inline-block h-[1em] w-[1em] shrink-0 align-[-0.15em]";
+  const showStat = !folder && Boolean(stat && (stat.added > 0 || stat.removed > 0));
   return <QuickTooltip side="top" className="inline" content={<span className="font-mono text-xs [overflow-wrap:anywhere]">{written}</span>}>
     <a href={`#jarvis-local=${encodeURIComponent(fileRef.path)}`} data-testid="chat-path-link" data-file-ref={folder ? "folder" : "file"}
       className={`not-prose group cursor-pointer rounded-sm font-medium text-accent no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${label.length <= NOWRAP_MAX ? "whitespace-nowrap" : ""}`}
@@ -42,6 +45,11 @@ export function FileRefChip({ fileRef, written, suffix, onOpen }: {
         ? <Folder aria-hidden className={`${glyph} text-muted-foreground`} />
         : Icon ? <Icon path={fileRef.path} className={glyph} /> : <File aria-hidden className={`${glyph} text-muted-foreground`} />}
       <span className="underline decoration-transparent decoration-1 underline-offset-[0.2em] transition-colors group-hover:decoration-current motion-reduce:transition-none">{label}</span>
+      {showStat && stat && <span data-testid="chat-path-stat"
+        className="ml-1 inline-flex items-baseline gap-1 font-mono text-[0.82em] font-medium tabular-nums no-underline">
+        {stat.added > 0 && <span className="text-success">+{stat.added}</span>}
+        {stat.removed > 0 && <span className="text-destructive">−{stat.removed}</span>}
+      </span>}
     </a>
   </QuickTooltip>;
 }

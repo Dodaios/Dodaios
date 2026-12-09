@@ -19,6 +19,18 @@ export const ChatPathOpener = createContext<((path: string, line?: number, folde
  */
 export const ChatFileIcon = createContext<ComponentType<{ path: string; className?: string }> | null>(null);
 
+/** Line counts (`+added −removed`) for a changed file an answer names. */
+export interface FileChangeStat {
+  added: number;
+  removed: number;
+}
+
+/**
+ * Resolves added/removed line counts for a file reference inside a thread's
+ * answer when that file changed, or null when unchanged.
+ */
+export const ChatFileStat = createContext<((path: string, folders?: string[]) => FileChangeStat | null) | null>(null);
+
 /** Where in a file a reference points: a line, a column, the last line of a range. */
 export interface FileLocation {
   line?: number;
