@@ -85,3 +85,112 @@ def test_land_local_main_fast_forwards_checked_out_main_worktree(tmp_path):
         "--quiet",
         "a" * 40,
     ]
+
+
+def test_open_or_update_pr_defaults_to_awaiting_approval_without_auto_merge():
+    commands: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        commands.append(cmd)
+        if cmd[:3] == ["gh", "pr", "view"]:
+            return subprocess.CompletedProcess(cmd, 1, "", "no pull request")
+        return subprocess.CompletedProcess(cmd, 0, "https://github.com/acme/repo/pull/12\n", "")
+
+    assert agent_land.open_or_update_pr("agent/feature", approve=False, runner=fake_run) == 0
+    assert any(
+        cmd[:3] == ["gh", "pr", "create"] and "awaiting-approval" in cmd for cmd in commands
+    )
+    assert all("auto-merge" not in cmd for cmd in commands)
+    assert all(cmd[:3] != ["gh", "pr", "merge"] for cmd in commands)
+
+
+def test_open_or_update_pr_on_existing_open_pr_never_auto_merges():
+    commands: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        commands.append(cmd)
+        if cmd[:3] == ["gh", "pr", "view"]:
+            payload = {"number": 12, "state": "OPEN", "isDraft": False, "labels": []}
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    assert agent_land.open_or_update_pr("agent/feature", approve=False, runner=fake_run) == 0
+    assert all(cmd[:3] != ["gh", "pr", "create"] for cmd in commands)
+    assert all(cmd[:3] != ["gh", "pr", "merge"] for cmd in commands)
+
+
+def test_approve_pull_request_switches_labels_and_requests_queue():
+    commands: list[list[str]] = []
+    pr_payload = {
+        "number": 12,
+        "state": "OPEN",
+        "isDraft": False,
+        "labels": [{"name": "awaiting-approval"}],
+    }
+
+    def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        commands.append(cmd)
+        if cmd[:3] == ["gh", "pr", "view"]:
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(pr_payload), "")
+        if cmd[:3] == ["gh", "repo", "view"]:
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    assert agent_land.approve_pull_request("agent/feature", runner=fake_run) is True
+    assert ["gh", "pr", "edit", "agent/feature", "--remove-label", "awaiting-approval"] in commands
+    assert ["gh", "pr", "edit", "agent/feature", "--add-label", "auto-merge"] in commands
+    assert ["gh", "pr", "merge", "agent/feature", "--auto", "--squash"] in commands
+
+
+def test_update_branch_for_push_skips_rebase_once_already_pushed():
+    updater_calls: list[tuple[str, str]] = []
+
+    def fake_updater(onto: str, mode: str, *_args: object) -> dict[str, object]:
+        updater_calls.append((onto, mode))
+        return {"status": "updated"}
+
+    # Already pushed and conflict-free -> keep commits intact, never rebase.
+    def already_pushed_clean(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        if cmd[:3] == ["git", "rev-parse", "--verify"]:
+            return subprocess.CompletedProcess(cmd, 0, "a" * 40 + "\n", "")
+        if cmd[:3] == ["git", "merge-base", "--is-ancestor"]:
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[:3] == ["git", "merge-tree", "--write-tree"]:
+            return subprocess.CompletedProcess(cmd, 0, "tree\n", "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    rc = agent_land.update_branch_for_push(
+        "origin", "agent/chat", "origin/main", "", runner=already_pushed_clean, updater=fake_updater
+    )
+    assert rc == 0
+    assert updater_calls == []
+
+    # Already pushed and conflicting with origin/main -> merge instead of rebase.
+    def already_pushed_conflict(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        if cmd[:3] == ["git", "merge-tree", "--write-tree"]:
+            return subprocess.CompletedProcess(cmd, 1, "CONFLICT\n", "")
+        return already_pushed_clean(cmd)
+
+    rc = agent_land.update_branch_for_push(
+        "origin",
+        "agent/chat",
+        "origin/main",
+        "",
+        runner=already_pushed_conflict,
+        updater=fake_updater,
+    )
+    assert rc == 0
+    assert updater_calls == [("origin/main", "merge")]
+
+    # First push (no remote branch yet) -> rebase cleanly onto origin/main.
+    def first_push(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        if cmd[:2] == ["git", "fetch"]:
+            return subprocess.CompletedProcess(cmd, 1, "", "not found")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    updater_calls.clear()
+    rc = agent_land.update_branch_for_push(
+        "origin", "agent/new", "origin/main", "", runner=first_push, updater=fake_updater
+    )
+    assert rc == 0
+    assert updater_calls == [("origin/main", "rebase")]

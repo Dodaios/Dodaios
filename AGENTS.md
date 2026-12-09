@@ -28,7 +28,8 @@ Every coding agent must work and land **locally** until GitHub is restored:
 python scripts/ci/select_tests.py --changed-from <paths-file> --out sel.txt   # tests a diff can reach
 python scripts/ci/run_tests_parallel.py --files-from sel.txt                  # run them in parallel
 python scripts/ci/run_gates.py [--pr] [--only a,b]                            # static gates, same set as CI
-python scripts/agent_land.py                                                  # rebase, gates, tests, PR with auto-merge
+python scripts/agent_land.py                                                  # check, push PR (no auto-merge), merge into local main
+python scripts/agent_land.py --approve                                        # approve PR -> auto-merge + merge queue
 python scripts/dev_preview.py <PR number>                                     # try a PR in the Dodaios Dev app
 python scripts/agent_done_gate.py                                             # verdict: DONE or what is left
 cd dodaios/ui/web/frontend && npm ci && npm run build                         # frontend bundle into dist
@@ -41,8 +42,9 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
 
 - **The shared checkout stays on `main`.** Other sessions and the desktop app use it.
   Never edit, checkout, stash or commit there. Start every task in your own worktree:
-  `git worktree add -b <agent>/<topic> <path> origin/main`. Local `main` only
-  fast-forwards to `origin/main`; hooks refuse a commit on it.
+  `git worktree add -b <agent>/<topic> <path> origin/main`. Hooks refuse direct commits
+  on `main`; only `scripts/agent_land.py` integrates active preview branches into local
+  `main` and resyncs it back to `origin/main` after merges.
 - **Never `pip install -e` from a worktree.** That pin is the person's desktop app and
   its next restart would boot your branch with an empty `data/`.
 - **The person's own Dodaios app always runs `main`.** Never run a branch in it. Try a
@@ -93,9 +95,15 @@ own build (docs/ci-pipeline.md, "Frontend bundle").
 ## Landing
 
 Run `python scripts/agent_land.py` from your worktree. It never stashes or
-force-pushes. If the gate `shell-bash32` cannot run on a Windows box, run
-`python scripts/ci/run_gates.py` yourself and use `--skip-gates` only when everything
-else passes. Once the PR has auto-merge, stop; do not poll CI.
+force-pushes: it updates against `origin/main` (rebase before first push; on
+follow-up prompts in the same chat it keeps commits intact and pushes
+fast-forward to the same PR), runs gates and relevant tests, opens/updates the
+PR **without** auto-merge (`awaiting-approval`) so CI runs in parallel, and
+merges the branch into local `main` for live testing. Run
+`python scripts/agent_land.py --approve` only after the user approves (or let
+them add `auto-merge` on GitHub), and `--discard` to drop a preview branch.
+If `shell-bash32` cannot run on Windows, run `python scripts/ci/run_gates.py`
+yourself and use `--skip-gates` only when everything else passes.
 
 Check open PRs (`gh pr list --state open`) before you touch shared infrastructure.
 
