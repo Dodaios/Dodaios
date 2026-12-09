@@ -3026,9 +3026,9 @@ class RealtimeVoiceSession(
             self._active_requires_public_fact_grounding = bool(
                 getattr(provider, "requires_public_fact_grounding", False)
             )
-            # Prefer the model the provider accepted, including a resolved alias. An empty string here
-            # made every Live turn unpriceable and the deck's API card list the
-            # provider name in the model column (2026-08-18).
+            # Prefer the model the provider accepted (including a resolved alias); an empty
+            # string made every Live turn unpriceable and left the deck's API card
+            # showing only the provider name in the model column (2026-08-18).
             self._active_model = (
                 str(getattr(session, "model", "") or "")
                 or model

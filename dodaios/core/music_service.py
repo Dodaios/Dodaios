@@ -52,7 +52,9 @@ _YOUTUBE_MUSIC_BRAND_RE = re.compile(
 )
 _YOUTUBE_BROWSER_PLAY_RE = re.compile(
     r"\b(?:"
-    r"(?:open|go\s+to|launch|start|oeffne|öffne|starte|mach\w*)\b[^.!?]*?\b(?:youtube|yt)\b"
+    r"(?:open|go\s+to|launch|start|"
+    r"oeffne|öffne|starte|mach\w*)\b"  # i18n-allow: bilingual voice intent pattern
+    r"[^.!?]*?\b(?:youtube|yt)\b"
     r"|\b(?:watch|schau\w*)\b"
     r")",
     re.IGNORECASE,

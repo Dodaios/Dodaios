@@ -241,6 +241,74 @@ class NativeLiveVoiceSession(LiveVoiceSession):
         self._native_config: RealtimeSessionConfig | None = None
         self._sent_memory = ""
 
+    def _build_native_session_config(
+        self, identity_text: str, wishes_text: str, model: str, voice: str,
+    ) -> tuple[RealtimeSessionConfig, list[Any]]:
+        assert self._tools is not None
+        language_rule = spoken_language_rule(self._conversation_language)
+        tools = self._tool_declarations()
+        has_run_skill = any(
+            d.name in {"run-skill", "run_skill"} for d in self._tools.catalog()
+        )
+        skills_roster = (
+            skills_directive(compact=self._declaration_budget_tokens() > 0)
+            if has_run_skill
+            else ""
+        )
+        cfg = RealtimeSessionConfig(
+            model=model,
+            language=self._language,
+            voice=voice,
+            instructions=(
+                (identity_text or name_directive(""))
+                + "\n\n"
+                + PRODUCT_BRIEF
+                + " "
+                + language_rule
+                + conversation_rules("your tools")
+                + "Use your tools directly "
+                "for actions, private information and current facts. Use discover_tools and "
+                "call_tool for any tool not declared directly. "
+                + (
+                    # Only when Computer Use is on: the tool is then in the catalog.
+                    COMPUTER_CONTROL_RULES
+                    if any(d.name == "computer" for d in self._tools.catalog())
+                    else ""
+                )
+                + " When the user asks for an appshot, call take_appshot. "
+                "Request confirmation for pending approvals. Use confirm_action only after "
+                "explicit approval. A started job is not complete. Never invent tool results. "
+                "Several orders can run at once: a function answered as pending with a "
+                "task_id keeps running in the background and its result is handed to you "
+                "later. Say that it is running, take the next request, never call it again; "
+                "use task_status when the user asks how far a task is or wants one stopped. "
+                "Use workspace-orchestrate for coding agents. To assign work to an "
+                "existing agent, resolve, then send to the returned stable IDs. "
+                "For a NEW coding agent call workspace-orchestrate create (cli, count, "
+                "prompt) in the named or visible workspace or project; never spawn_worker. "
+                "It opens as a chat thread; pass mode grid only when the user asked for a "
+                "terminal, a pane or the grid. "
+                "'Agent' alone means a coding agent unless the user clearly means a team "
+                "agent. "
+                "Explicit references override the visible workspace; ask on ambiguity. "
+                "Do not switch the UI to address another workspace. Reuse request_id on "
+                "retries and never replay uncertain delivery. "
+                + WORKSPACE_INSPECTION_RULE
+                + WORK_STATUS_RULE
+                + ON_SCREEN_RULE
+                + TEAM_TALK_RULE
+                + AGENT_BRIEF_RULE
+                + wishes_text
+                + ("\n\n" + skills_roster if skills_roster else "")
+                + ("\n\n" + self._call_brief if self._call_brief else "")
+            ),
+            history=tuple(
+                {"role": item["role"], "text": item["delta"]} for item in self._initial_seed
+            ),
+            tools=tools,
+        )
+        return cfg, tools
+
     async def _start(self, message: dict) -> None:
         self._adopt_desktop_session()
         from dodaios.core.runtime_refs import get_speech_pipeline
@@ -276,67 +344,8 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             reconcile = getattr(self._tools, "reconcile_catalog", None)
             if callable(reconcile):
                 await reconcile()
-            language_rule = spoken_language_rule(self._conversation_language)
-            tools = self._tool_declarations()
-            has_run_skill = any(
-                d.name in {"run-skill", "run_skill"} for d in self._tools.catalog()
-            )
-            skills_roster = (
-                skills_directive(compact=self._declaration_budget_tokens() > 0)
-                if has_run_skill
-                else ""
-            )
-            cfg = RealtimeSessionConfig(
-                model=model,
-                language=self._language,
-                voice=getattr(settings, "voice", "") or "",
-                instructions=(
-                    (identity_text or name_directive(""))
-                    + "\n\n"
-                    + PRODUCT_BRIEF
-                    + " "
-                    + language_rule
-                    + conversation_rules("your tools")
-                    + "Use your tools directly "
-                    "for actions, private information and current facts. Use discover_tools and "
-                    "call_tool for any tool not declared directly. "
-                    + (
-                        # Only when Computer Use is on: the tool is then in the catalog.
-                        COMPUTER_CONTROL_RULES
-                        if any(d.name == "computer" for d in self._tools.catalog())
-                        else ""
-                    )
-                    + " When the user asks for an appshot, call take_appshot. "
-                    "Request confirmation for pending approvals. Use confirm_action only after "
-                    "explicit approval. A started job is not complete. Never invent tool results. "
-                    "Several orders can run at once: a function answered as pending with a "
-                    "task_id keeps running in the background and its result is handed to you "
-                    "later. Say that it is running, take the next request, never call it again; "
-                    "use task_status when the user asks how far a task is or wants one stopped. "
-                    "Use workspace-orchestrate for coding agents. To assign work to an "
-                    "existing agent, resolve, then send to the returned stable IDs. "
-                    "For a NEW coding agent call workspace-orchestrate create (cli, count, "
-                    "prompt) in the named or visible workspace or project; never spawn_worker. "
-                    "It opens as a chat thread; pass mode grid only when the user asked for a "
-                    "terminal, a pane or the grid. "
-                    "'Agent' alone means a coding agent unless the user clearly means a team "
-                    "agent. "
-                    "Explicit references override the visible workspace; ask on ambiguity. "
-                    "Do not switch the UI to address another workspace. Reuse request_id on "
-                    "retries and never replay uncertain delivery. "
-                    + WORKSPACE_INSPECTION_RULE
-                    + WORK_STATUS_RULE
-                    + ON_SCREEN_RULE
-                    + TEAM_TALK_RULE
-                    + AGENT_BRIEF_RULE
-                    + wishes_text
-                    + ("\n\n" + skills_roster if skills_roster else "")
-                    + ("\n\n" + self._call_brief if self._call_brief else "")
-                ),
-                history=tuple(
-                    {"role": item["role"], "text": item["delta"]} for item in self._initial_seed
-                ),
-                tools=tools,
+            cfg, tools = self._build_native_session_config(
+                identity_text, wishes_text, model, getattr(settings, "voice", "") or "",
             )
             self._native_config = cfg
             self._declared_tool_signature = json.dumps(tools, sort_keys=True)

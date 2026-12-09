@@ -856,39 +856,6 @@ class LiveTools:
             )
         return result
 
-    async def _execute_end_call(self, revision: int) -> dict:
-        decision = self._hangup_confirmation.observe(self.user_text, revision)
-        if decision in {"request", "waiting"}:
-            question = hangup_confirmation_question(self.language)
-            if decision == "request" and callable(self.ask_hangup):
-                await self.ask_hangup(question)
-                self._hangup_confirmation.arm(revision)
-            return {
-                "success": False,
-                "executed": False,
-                "confirmation_required": True,
-                "question": question,
-                "next_step": "Dodaios asks this question. Wait for a separate explicit yes "
-                "and then call end_call again. Never confirm another action with this yes.",
-            }
-        if decision != "confirmed":
-            # Live 2026-10-01: after "Ja" to a pending approval the model
-            # called end_call instead of confirm_action and the call dropped.
-            refusal: dict = {
-                "success": False,
-                "executed": False,
-                "error": "The user did not ask to hang up. Stay on the call.",
-            }
-            if self._pending:
-                refusal["approval_ids"] = list(self._pending)
-                refusal["next_step"] = (
-                    "If the user approved, call confirm_action with the approval_id."
-                )
-            log.info("Live end_call refused: the user's turn holds no hang-up request")
-            return refusal
-        self.end_requested = True
-        return {"success": True, "status": "closing_voice"}
-
     async def _execute_confirm_action(self, args: dict) -> dict:
         approval_id = str(args.get("approval_id", ""))
         if approval_id not in self._pending and len(self._pending) == 1:

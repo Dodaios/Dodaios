@@ -19,7 +19,7 @@ from dodaios.core.runtime_refs import get_supervisor_tool_gateway
 from dodaios.core.turn_language import resolve_conversation_language
 from dodaios.i18n.locales import language_name, phrase_locale
 from dodaios.live import session_composer
-from dodaios.live.announcements import report_for_call, settle_call_playback
+from dodaios.live.announcements import settle_call_playback
 from dodaios.live.hangup_control import (
     deliver_live_hangup_prompt,
     emit_audio_closed_once,
@@ -36,7 +36,7 @@ from dodaios.live.media import (
     receive_media_levels,
 )
 from dodaios.live.playback_marker import PlaybackMarker
-from dodaios.live.state import LiveLedger, TranscriptFragment
+from dodaios.live.state import LiveLedger
 from dodaios.live.tasks import BackgroundTask, report_prompt
 from dodaios.live.timing import StartupTimings
 from dodaios.live.tools import LiveTools, take_images
@@ -1311,7 +1311,11 @@ class LiveVoiceSession:
             await handle_live_transcript_event(
                 self, kind, event, caption_epoch=caption_epoch, says_something=_says_something,
             )
-            if kind in {"session.input_transcript.delta", "session.input_transcript.done"} and not self._closing and not self._recovering:
+            if (
+                kind in {"session.input_transcript.delta", "session.input_transcript.done"}
+                and not self._closing
+                and not self._recovering
+            ):
                 await self._refresh_tool_declarations()
         elif kind == "session.output_audio.delta":
             if self._hangup_suppress_output:

@@ -896,15 +896,9 @@ class RealtimeToolBridge:
         """Use the host prompt for intent guards. Approval belongs to the Dodaios UI."""
         if not self._interactive_approval_ref:
             raise RuntimeError("Client tool execution requires an interactive approval surface.")
-<<<<<<< HEAD
-        async with self._execution_lock:
-            self._record_user_utterance(client_prompt)
-            return await self._execute_once(wire_name=wire, arguments=arguments, trace_id=None)
-=======
         async with self._state_lock:
-            self._last_user_text = client_prompt
+            self._record_user_utterance(client_prompt)
         return await self._execute_once(wire_name=wire, arguments=arguments, trace_id=None)
->>>>>>> ed556dbc8 (feat(perf): enable parallel voice tool execution and speed-first core/voice prompts)
 
     @property
     def instruction_only_tool_names(self) -> frozenset[str]:
@@ -1162,18 +1156,12 @@ class RealtimeToolBridge:
                 getattr(result, "output", None),
                 getattr(result, "error", None),
             )
-<<<<<<< HEAD
-            self._confirmed_receipt = (name, response)
-            self._confirmed_user_text = self._last_user_text
-            self._confirmed_arguments = dict(arguments)
-            self._mark_consequential_fulfilled(descriptor, arguments, response)
-=======
             async with self._state_lock:
                 self._pending = None
                 self._confirmed_receipt = (name, response)
                 self._confirmed_user_text = self._last_user_text
                 self._confirmed_arguments = dict(arguments)
->>>>>>> ed556dbc8 (feat(perf): enable parallel voice tool execution and speed-first core/voice prompts)
+                self._mark_consequential_fulfilled(descriptor, arguments, response)
             return name, response
 
         trace_id = trace_id or uuid4()
@@ -1206,7 +1194,8 @@ class RealtimeToolBridge:
             getattr(result, "output", None),
             getattr(result, "error", None),
         )
-        self._mark_consequential_fulfilled(descriptor, arguments, response)
+        async with self._state_lock:
+            self._mark_consequential_fulfilled(descriptor, arguments, response)
         return name, response
 
     def _voice_account_snapshot(self) -> dict[str, str]:
