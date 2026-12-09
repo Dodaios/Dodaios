@@ -223,3 +223,115 @@ test("BrowserSurfaceManager.hideAllSurfaces detaches views while keeping tabs an
     delete require.cache[managerPath];
   }
 });
+
+test("app_identity applies Windows AUMID and per-window setAppDetails before show", () => {
+  const {
+    readDesktopIdentity,
+    applyProcessIdentity,
+    buildWindowsAppDetails,
+    applyWindowIdentity,
+  } = require("../app_identity.js");
+
+  const identity = readDesktopIdentity({
+    DODAIOS_WINDOW_TITLE: "Dodaios",
+    DODAIOS_APP_NAME: "Dodaios",
+    DODAIOS_APP_USER_MODEL_ID: "PersonalJarvis.PersonalJarvis",
+    DODAIOS_RELAUNCH_COMMAND: '"C:\\Python311\\pythonw.exe" -m dodaios.ui.web.launcher',
+    DODAIOS_RELAUNCH_DISPLAY_NAME: "Dodaios",
+    DODAIOS_ICON_PATH: "C:\\icons\\dodaios.ico",
+  });
+
+  const calls = [];
+  const fakeApp = {
+    setName: (name) => calls.push(["setName", name]),
+    setAppUserModelId: (id) => calls.push(["setAppUserModelId", id]),
+  };
+  applyProcessIdentity(fakeApp, identity, "win32");
+  assert.deepEqual(calls, [
+    ["setName", "Dodaios"],
+    ["setAppUserModelId", "PersonalJarvis.PersonalJarvis"],
+  ]);
+
+  const details = buildWindowsAppDetails(identity, { existsSync: () => true });
+  assert.deepEqual(details, {
+    appId: "PersonalJarvis.PersonalJarvis",
+    appIconPath: "C:\\icons\\dodaios.ico",
+    appIconIndex: 0,
+    relaunchCommand: '"C:\\Python311\\pythonw.exe" -m dodaios.ui.web.launcher',
+    relaunchDisplayName: "Dodaios",
+  });
+
+  const detailsMissingIcon = buildWindowsAppDetails(identity, { existsSync: () => false });
+  assert.deepEqual(detailsMissingIcon, {
+    appId: "PersonalJarvis.PersonalJarvis",
+    relaunchCommand: '"C:\\Python311\\pythonw.exe" -m dodaios.ui.web.launcher',
+    relaunchDisplayName: "Dodaios",
+  });
+
+  let stamped = null;
+  const fakeWin = { setAppDetails: (d) => { stamped = d; } };
+  assert.equal(
+    applyWindowIdentity(fakeWin, identity, { platform: "win32", existsSync: () => true }),
+    true,
+  );
+  assert.deepEqual(stamped, details);
+  assert.equal(
+    applyWindowIdentity(fakeWin, identity, { platform: "darwin", existsSync: () => true }),
+    false,
+  );
+});
+
+test("app_identity applies Linux WM_CLASS/desktop name and macOS Dock icon", () => {
+  const {
+    readDesktopIdentity,
+    applyProcessIdentity,
+    applyMacDockIcon,
+  } = require("../app_identity.js");
+
+  const linuxIdentity = readDesktopIdentity({
+    DODAIOS_APP_NAME: "Dodaios Dev",
+    DODAIOS_LINUX_WM_CLASS: "dodaios-dev",
+    DODAIOS_LINUX_DESKTOP_NAME: "dodaios-dev.desktop",
+  });
+  const linuxCalls = [];
+  const linuxApp = {
+    setName: (name) => linuxCalls.push(["setName", name]),
+    setDesktopName: (name) => linuxCalls.push(["setDesktopName", name]),
+    commandLine: {
+      hasSwitch: () => false,
+      appendSwitch: (k, v) => linuxCalls.push(["appendSwitch", k, v]),
+    },
+  };
+  applyProcessIdentity(linuxApp, linuxIdentity, "linux");
+  assert.deepEqual(linuxCalls, [
+    ["setName", "Dodaios Dev"],
+    ["appendSwitch", "class", "dodaios-dev"],
+    ["setDesktopName", "dodaios-dev.desktop"],
+  ]);
+
+  const macIdentity = readDesktopIdentity({
+    DODAIOS_APP_NAME: "Dodaios",
+    DODAIOS_ICON_PATH: "/app/dodaios.png",
+  });
+  const dockIcons = [];
+  const macApp = { dock: { setIcon: (img) => dockIcons.push(img) } };
+  const fakeNativeImage = {
+    createFromPath: (p) => ({ path: p, isEmpty: () => false }),
+  };
+  assert.equal(
+    applyMacDockIcon(macApp, fakeNativeImage, macIdentity, {
+      platform: "darwin",
+      existsSync: () => true,
+    }),
+    true,
+  );
+  assert.equal(dockIcons.length, 1);
+  assert.equal(dockIcons[0].path, "/app/dodaios.png");
+  assert.equal(
+    applyMacDockIcon(macApp, fakeNativeImage, macIdentity, {
+      platform: "win32",
+      existsSync: () => true,
+    }),
+    false,
+  );
+});

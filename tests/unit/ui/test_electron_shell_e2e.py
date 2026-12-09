@@ -418,3 +418,97 @@ async def test_live_electron_shell_selection_controls_and_cdp_isolation(
         host.shutdown()
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or not _has_display_and_electron(),
+    reason="Windows-only live Win32 AppUserModelID verification against Electron",
+)
+def test_live_electron_shell_stamps_windows_app_user_model_id(tmp_path: Path) -> None:
+    """Prove main + detached Electron windows carry the configured AUMID & relaunch info."""
+    import ctypes
+    from ctypes import wintypes
+
+    pywintypes = pytest.importorskip("pywintypes")
+    propsys_mod = pytest.importorskip("win32com.propsys.propsys")
+
+    from dodaios.ui.icon_utils import project_icon_path
+
+    ico = project_icon_path()
+    assert ico.is_file()
+    test_aumid = "PersonalJarvis.PersonalJarvis.E2EProbe"
+    test_cmd = f'"{sys.executable}" -m dodaios.ui.web.launcher'
+    test_name = "Dodaios E2E"
+
+    server = _ThreadingServer(("127.0.0.1", 0), _TestHandler)
+    port = int(server.server_address[1])
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    host = ElectronDesktopHost(
+        ElectronLaunchConfig(
+            app_url=f"http://127.0.0.1:{port}/host",
+            window_title=test_name,
+            theme_background="#111111",
+            session_token=secrets.token_hex(12),
+            broker_token=secrets.token_hex(12),
+            user_data_dir=tmp_path / "electron-profile-aumid",
+            icon_path=ico,
+            frameless=False,
+            allow_cdp=False,
+            app_name=test_name,
+            app_user_model_id=test_aumid,
+            relaunch_command=test_cmd,
+            relaunch_display_name=test_name,
+        )
+    )
+    try:
+        host.start(timeout_s=25.0)
+        assert host._proc is not None
+        electron_pid = host._proc.pid
+
+        det = host.open_detached_window(
+            "appshot-editor", title="Dodaios E2E — Detached", url_path="/host"
+        )
+        assert det["ok"] is True
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def _visible_hwnds_for_pid(target_pid: int) -> list[int]:
+            found: list[int] = []
+
+            def _cb(hwnd: int, _lparam: int) -> bool:
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                wp = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(wp))
+                if wp.value == target_pid:
+                    found.append(int(hwnd))
+                return True
+
+            user32.EnumWindows(enum_proc(_cb), 0)
+            return found
+
+        hwnds: list[int] = []
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            hwnds = _visible_hwnds_for_pid(electron_pid)
+            if len(hwnds) >= 2:
+                break
+            time.sleep(0.1)
+        assert len(hwnds) >= 2, f"Expected main + detached Electron HWNDs, found {hwnds}"
+
+        fmtid = pywintypes.IID("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}")
+        for hwnd in hwnds:
+            store = propsys_mod.SHGetPropertyStoreForWindow(
+                hwnd, propsys_mod.IID_IPropertyStore
+            )
+            assert store.GetValue((fmtid, 5)).GetValue() == test_aumid
+            assert store.GetValue((fmtid, 2)).GetValue() == test_cmd
+            assert store.GetValue((fmtid, 4)).GetValue() == test_name
+            assert store.GetValue((fmtid, 3)).GetValue() == f"{ico},0"
+    finally:
+        host.shutdown()
+        server.shutdown()
+        server.server_close()

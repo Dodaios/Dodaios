@@ -13,6 +13,12 @@ const {
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
+const {
+  applyMacDockIcon,
+  applyProcessIdentity,
+  applyWindowIdentity,
+  readDesktopIdentity,
+} = require("./app_identity");
 const { appMenuTemplate } = require("./app_menu");
 const { BrowserSurfaceManager, clampZoom } = require("./browser_manager");
 const { createControlServer } = require("./control_server");
@@ -39,6 +45,9 @@ const ALLOWED_DRAG_ROOTS = envStr("DODAIOS_ALLOWED_DRAG_DIRS", "")
   .split(path.delimiter)
   .filter(Boolean)
   .map((dir) => path.resolve(dir));
+
+const APP_IDENTITY = readDesktopIdentity(process.env);
+applyProcessIdentity(app, APP_IDENTITY);
 
 if (USER_DATA_DIR) {
   app.setPath("userData", USER_DATA_DIR);
@@ -175,7 +184,7 @@ function createMainWindow() {
     backgroundColor: THEME_BG,
     frame: isMac ? true : !FRAMELESS,
     autoHideMenuBar: true,
-    show: true,
+    show: false,
   };
   if (isMac && FRAMELESS) {
     winOpts.titleBarStyle = "hiddenInset";
@@ -185,6 +194,7 @@ function createMainWindow() {
   }
 
   mainWindow = new BaseWindow(winOpts);
+  applyWindowIdentity(mainWindow, APP_IDENTITY);
   mainView = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -195,6 +205,7 @@ function createMainWindow() {
     },
   });
   mainWindow.contentView.addChildView(mainView);
+  mainWindow.show();
   layoutMainView();
 
   const wc = mainView.webContents;
@@ -352,22 +363,29 @@ function openDetachedWindow(view, title, urlPath) {
     existing.focus();
     return { ok: true, already_open: true, view };
   }
-  const child = new BrowserWindow({
+  const childOpts = {
     width: 1120,
     height: 760,
     title: title || `${WINDOW_TITLE} — ${view}`,
     backgroundColor: THEME_BG,
     autoHideMenuBar: true,
+    show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
-  });
+  };
+  if (ICON_PATH && fs.existsSync(ICON_PATH)) {
+    childOpts.icon = ICON_PATH;
+  }
+  const child = new BrowserWindow(childOpts);
+  applyWindowIdentity(child, APP_IDENTITY);
   detachedWindows.set(view, child);
   child.webContents.on("did-finish-load", () => injectHostTokens(child.webContents, false));
   child.on("closed", () => detachedWindows.delete(view));
+  child.show();
   child.loadURL(fullUrl).catch(() => {});
   return { ok: true, view };
 }
@@ -582,6 +600,7 @@ async function startControlServer() {
 }
 
 app.whenReady().then(async () => {
+  applyMacDockIcon(app, nativeImage, APP_IDENTITY);
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform)));
   registerIpc();
   createMainWindow();

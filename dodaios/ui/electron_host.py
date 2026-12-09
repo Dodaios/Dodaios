@@ -57,6 +57,114 @@ class ElectronLaunchConfig:
     allow_cdp: bool = True
     allowed_drag_dirs: tuple[Path, ...] = ()
     data_dir: Path | None = None
+    app_name: str = ""
+    app_user_model_id: str = ""
+    relaunch_command: str = ""
+    relaunch_display_name: str = ""
+    linux_wm_class: str = ""
+    linux_desktop_name: str = ""
+
+
+def _resolve_shell_icon_path(*, platform_name: str | None = None) -> Path | None:
+    """Resolve the best window/dock icon format for the Electron shell on this OS.
+
+    Windows uses the multi-resolution ``.ico`` (matching Start-Menu and taskbar
+    shortcuts); macOS and Linux prefer the bundled ``.png`` because Electron's
+    ``dock.setIcon`` and X11/Wayland window icons decode PNG rather than ICO.
+    """
+    plat = platform_name or sys.platform
+    if plat != "win32":
+        try:
+            from dodaios.assets import bundled_app_icon_png  # noqa: PLC0415
+
+            png = bundled_app_icon_png()
+            if png is not None and png.is_file():
+                return Path(png)
+        except (ImportError, OSError) as exc:
+            log.debug("PNG icon path unavailable for Electron shell: %s", exc)
+    try:
+        from dodaios.ui.icon_utils import project_icon_path  # noqa: PLC0415
+
+        candidate = project_icon_path()
+        if candidate is not None:
+            return Path(candidate)
+    except (ImportError, OSError) as exc:
+        log.debug("Window icon path unavailable for Electron shell: %s", exc)
+    return None
+
+
+def _resolve_windows_relaunch_target() -> Path | None:
+    """Resolve the Windows relaunch executable matching the Start-Menu shortcut."""
+    try:
+        from dodaios.ui.icon_utils import ensure_branded_launcher_exe  # noqa: PLC0415
+
+        branded = ensure_branded_launcher_exe()
+        if branded is not None and (branded.parent.parent / "pyvenv.cfg").is_file():
+            return branded
+    except (ImportError, OSError) as exc:
+        log.debug("Branded launcher lookup unavailable for Electron shell: %s", exc)
+
+    exe = Path(sys.executable)
+    pythonw = exe.with_name("pythonw.exe")
+    if pythonw.exists():
+        return pythonw
+    return exe if exe.exists() else None
+
+
+def _resolve_windows_relaunch_command(
+    identity: Any, *, platform_name: str | None = None
+) -> str:
+    """Return the Windows taskbar RelaunchCommand for ``identity``."""
+    plat = platform_name or sys.platform
+    if plat != "win32":
+        return ""
+    extra_args = tuple(getattr(identity, "launcher_args", ()) or ())
+    try:
+        from dodaios.core.frozen import is_frozen  # noqa: PLC0415
+
+        if is_frozen():
+            exe = Path(sys.executable)
+            if not exe.exists():
+                return ""
+            return " ".join((f'"{exe}"', *extra_args))
+    except (ImportError, OSError) as exc:
+        log.debug("Frozen-state probe unavailable for Electron relaunch command: %s", exc)
+
+    target = _resolve_windows_relaunch_target()
+    if target is None:
+        return ""
+    args = " ".join(("-m", "dodaios.ui.web.launcher", *extra_args))
+    return f'"{target}" {args}'
+
+
+def _resolve_desktop_identity_fields(*, platform_name: str | None = None) -> dict[str, str]:
+    """Resolve per-instance OS desktop identity forwarded to Electron."""
+    plat = platform_name or sys.platform
+    try:
+        from dodaios.core.instance import current_instance  # noqa: PLC0415
+
+        identity = current_instance()
+    except (ImportError, OSError, ValueError) as exc:
+        log.debug("Instance identity unavailable for Electron shell: %s", exc)
+        return {}
+    fields: dict[str, str] = {
+        "app_name": identity.display_name,
+        "app_user_model_id": "",
+        "relaunch_command": "",
+        "relaunch_display_name": "",
+        "linux_wm_class": "",
+        "linux_desktop_name": "",
+    }
+    if plat == "win32":
+        fields["app_user_model_id"] = identity.windows_aumid
+        fields["relaunch_command"] = _resolve_windows_relaunch_command(
+            identity, platform_name=plat
+        )
+        fields["relaunch_display_name"] = identity.windows_launcher_entry_name
+    elif plat == "linux":
+        fields["linux_wm_class"] = identity.linux_wm_class
+        fields["linux_desktop_name"] = identity.linux_desktop_entry_file_name
+    return fields
 
 
 class ElectronDesktopHost:
@@ -114,6 +222,18 @@ class ElectronDesktopHost:
             env["DODAIOS_ALLOWED_DRAG_DIRS"] = os.pathsep.join(
                 str(p) for p in self.config.allowed_drag_dirs
             )
+        if self.config.app_name:
+            env["DODAIOS_APP_NAME"] = self.config.app_name
+        if self.config.app_user_model_id:
+            env["DODAIOS_APP_USER_MODEL_ID"] = self.config.app_user_model_id
+        if self.config.relaunch_command:
+            env["DODAIOS_RELAUNCH_COMMAND"] = self.config.relaunch_command
+        if self.config.relaunch_display_name:
+            env["DODAIOS_RELAUNCH_DISPLAY_NAME"] = self.config.relaunch_display_name
+        if self.config.linux_wm_class:
+            env["DODAIOS_LINUX_WM_CLASS"] = self.config.linux_wm_class
+        if self.config.linux_desktop_name:
+            env["DODAIOS_LINUX_DESKTOP_NAME"] = self.config.linux_desktop_name
         return env
 
     def start(self, *, timeout_s: float = _READY_TIMEOUT_S) -> None:
@@ -136,6 +256,8 @@ class ElectronDesktopHost:
         no_sandbox = (
             env.get("DODAIOS_ELECTRON_NO_SANDBOX") or env.get("JARVIS_ELECTRON_NO_SANDBOX") or ""
         ).strip() == "1"
+        if sys.platform == "linux" and self.config.linux_wm_class:
+            cmd.insert(1, f"--class={self.config.linux_wm_class}")
         if sys.platform == "linux" and no_sandbox:
             env["DODAIOS_ELECTRON_NO_SANDBOX"] = "1"
             cmd.insert(1, "--no-sandbox")
@@ -553,15 +675,8 @@ def try_run_electron_shell(desktop_app: Any) -> int | None:
     except (ImportError, OSError) as exc:
         log.debug("Native drag folders unavailable for Electron shell: %s", exc)
 
-    icon_path: Path | None = None
-    try:
-        from dodaios.ui.icon_utils import project_icon_path  # noqa: PLC0415
-
-        candidate = project_icon_path()
-        if candidate is not None:
-            icon_path = Path(candidate)
-    except (ImportError, OSError) as exc:
-        log.debug("Window icon path unavailable for Electron shell: %s", exc)
+    icon_path = _resolve_shell_icon_path()
+    identity_fields = _resolve_desktop_identity_fields()
 
     user_data_dir: Path | None = (Path(DATA_DIR) / "desktop" / "electron-profile").resolve()
     try:
@@ -585,6 +700,12 @@ def try_run_electron_shell(desktop_app: Any) -> int | None:
         allow_cdp=not browser_login_required(),
         allowed_drag_dirs=tuple(drag_dirs),
         data_dir=Path(DATA_DIR),
+        app_name=identity_fields.get("app_name", WINDOW_TITLE),
+        app_user_model_id=identity_fields.get("app_user_model_id", ""),
+        relaunch_command=identity_fields.get("relaunch_command", ""),
+        relaunch_display_name=identity_fields.get("relaunch_display_name", ""),
+        linux_wm_class=identity_fields.get("linux_wm_class", ""),
+        linux_desktop_name=identity_fields.get("linux_desktop_name", ""),
     )
     host = ElectronDesktopHost(config)
     forced = (
