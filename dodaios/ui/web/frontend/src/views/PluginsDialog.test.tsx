@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { requestPluginFocus, takePluginFocus } from "@/lib/customConnector";
 import { PluginsDialog } from "./PluginsDialog";
 
 const catalog = {
@@ -23,7 +24,7 @@ function setup() {
 /** The page beside the sidebar; the sidebar lists installed plugins by the same names. */
 const pane = () => within(screen.getByTestId("plugin-catalog-dialog").querySelector<HTMLElement>("[data-plugin-pane]")!);
 const installedList = () => within(screen.getByRole("list", { name: "Installed" }));
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { takePluginFocus(); cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("opens on the directory with its sections, descriptions and an always visible search", async () => {
   setup();
@@ -115,5 +116,14 @@ it("opens a plugin picked in the sidebar even while the community page is open",
   // The plugin page replaces the community page instead of the click doing nothing.
   await pane().findByRole("heading", { name: "Gmail" });
   expect(pane().queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+});
+
+it("opens a focused plugin on mount and when requested while already open", async () => {
+  requestPluginFocus("gmail");
+  setup();
+  await pane().findByRole("heading", { name: "Gmail" });
+
+  act(() => { requestPluginFocus("github"); });
+  await pane().findByRole("heading", { name: "GitHub" });
 });
 

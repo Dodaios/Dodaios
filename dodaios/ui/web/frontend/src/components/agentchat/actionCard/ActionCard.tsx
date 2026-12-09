@@ -85,6 +85,8 @@ export interface ActionCardProps {
   caution?: string | null;
   settled?: SettledSpec | null;
   testId?: string;
+  /** Stable attention reference (`data-card-ref`) so rail/inbox clicks scroll to this card. */
+  cardRef?: string;
   state?: string;
   rootRef?: Ref<HTMLDivElement>;
   className?: string;
@@ -100,12 +102,12 @@ export function ActionCard(props: ActionCardProps) {
 
 function OpenCard({
   source, title, ariaLabel, lines, disclosure, children, failure, note, actions = [], pending = null, trailing, caution,
-  testId, state = "open", rootRef, className,
+  testId, cardRef, state = "open", rootRef, className,
 }: ActionCardProps) {
   const titleId = useId();
   const lead = actions.filter((a) => a.tone !== "tertiary");
   const tail = actions.filter((a) => a.tone === "tertiary");
-  return <div className={cn("action-card-wrap", className)} data-testid={testId} data-state={state}>
+  return <div className={cn("action-card-wrap", className)} data-testid={testId} data-card-ref={cardRef} data-state={state}>
     <div ref={rootRef} role="group" aria-label={ariaLabel} aria-busy={pending !== null || undefined}
       className="action-card" data-action-card="open">
       <div className="flex items-center gap-2">
@@ -135,7 +137,7 @@ function OpenCard({
   </div>;
 }
 
-function SettledCard({ id, source, ariaLabel, lines, disclosure, children, settled, testId, state, rootRef, className }:
+function SettledCard({ id, source, ariaLabel, lines, disclosure, children, settled, testId, cardRef, state, rootRef, className }:
   ActionCardProps & { settled: SettledSpec }) {
   const t = useT();
   const bodyId = useId();
@@ -156,7 +158,7 @@ function SettledCard({ id, source, ariaLabel, lines, disclosure, children, settl
       {settled.actions?.map((a) => <ActionButton key={a.id} action={a} pending={null} compact />)}
     </div>
     : null;
-  return <div className={cn("action-card-wrap", className)} data-testid={testId} data-state={state} aria-label={ariaLabel}
+  return <div className={cn("action-card-wrap", className)} data-testid={testId} data-card-ref={cardRef} data-state={state} aria-label={ariaLabel}
     role={expandable ? "group" : "status"}>
     <div ref={rootRef} className="action-card-settled" data-action-card="settled" data-tone={settled.tone}>
       <div className="flex min-w-0 items-center gap-2">

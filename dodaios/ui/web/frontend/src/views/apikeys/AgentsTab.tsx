@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, FlaskConical, Loader2, LogOut } from "lucide-react";
+import { AlertTriangle, Check, FlaskConical, Loader2, LogOut } from "lucide-react";
+import { useStatusLightStore } from "@/components/layout/statusLightStore";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { BaseUrlField, ProviderTestControl } from "@/components/providers/ProviderTierSection";
 import { SubscriptionConnectButton, useSubscriptionWaiting } from "@/components/providers/SubscriptionConnectButton";
@@ -18,6 +19,7 @@ import {
 } from "@/hooks/useProviders";
 import { useT } from "@/i18n";
 import { fetchAgentChatCatalog, fetchProviderModels, type CuratedModel } from "@/lib/agentChatApi";
+import { APIKEYS_TAB_EVENT, requestedApiKeysProvider, takeRequestedApiKeysProvider } from "@/lib/apiKeysTab";
 import {
   AGENT_PROVIDER_PREFS_KEY,
   EMPTY_AGENT_PROVIDER_PREFS,
@@ -35,6 +37,7 @@ import { KeyField } from "./KeyField";
 import { MissionBilling, type ProviderNamer } from "./MissionBilling";
 import { SubscriptionAccounts } from "./SubscriptionAccounts";
 import { accessPatch, familyAccess, nextDefault, onPatch, withPatch, type Access, type FamilyAccess } from "./agentAccess";
+import { resolveProviderTrouble, type ProviderTrouble } from "./providerTrouble";
 import { familyState, type FamilyState } from "./providers/familyState";
 import {
   DetailHeader,
@@ -57,6 +60,16 @@ export function shortVersion(raw: string | null | undefined): string | null {
 }
 
 const SOCIETY_CATALOG_KEY = ["agent-chat", "catalog", "society"] as const;
+
+function familyMatchesProvider(family: ProviderFamily, providerId: string): boolean {
+  if (!providerId) return false;
+  return (
+    family.id === providerId
+    || family.agent_ids.includes(providerId)
+    || family.provider_ids.includes(providerId)
+    || family.hidden_ids.includes(providerId)
+  );
+}
 
 /**
  * The agents' provider choices and the one action that changes them: save a
@@ -163,13 +176,34 @@ export function AgentsTab({
   const entriesFor = (prefs: AgentProviderPrefs) => listed.map((f) => familyAccess(f, mapping, prefs, states[f.id]));
   const control = useAgentProviders(entriesFor, agents?.brain_primary ?? "", refresh);
   const entries = entriesFor(control.prefs);
+  const light = useStatusLightStore((s) => s.light);
+  const troubles = useMemo<Record<string, ProviderTrouble | null>>(
+    () => Object.fromEntries(listed.map((f) => [f.id, resolveProviderTrouble(light, (id) => familyMatchesProvider(f, id), t)])),
+    [listed, light, t],
+  );
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
   useEffect(() => {
-    if (selectedId || !entries.length) return;
+    const onRequest = () => setFocusTick((count) => count + 1);
+    window.addEventListener(APIKEYS_TAB_EVENT, onRequest);
+    return () => window.removeEventListener(APIKEYS_TAB_EVENT, onRequest);
+  }, []);
+  useEffect(() => {
+    if (!entries.length) return;
+    const asked = requestedApiKeysProvider();
+    if (asked) {
+      const match = entries.find((fa) => familyMatchesProvider(fa.family, asked));
+      if (match) {
+        takeRequestedApiKeysProvider();
+        setSelectedId(match.family.id);
+        return;
+      }
+    }
+    if (selectedId) return;
     const primary = entries.find((fa) => fa.rows.some((row) => row.is_active_brain));
     setSelectedId((primary ?? entries.find((fa) => fa.on) ?? entries[0]).family.id);
-  }, [entries, selectedId]);
+  }, [entries, selectedId, focusTick]);
   const selected = entries.find((fa) => fa.family.id === selectedId) ?? null;
   const providerName = useCallback<ProviderNamer>(
     (provider) => {
@@ -191,6 +225,7 @@ export function AgentsTab({
               key={fa.family.id}
               entry={fa}
               state={states[fa.family.id]}
+              trouble={troubles[fa.family.id] ?? null}
               selected={fa.family.id === selectedId}
               onSelect={() => setSelectedId(fa.family.id)}
               control={control}
@@ -202,6 +237,7 @@ export function AgentsTab({
                 key={selected.family.id}
                 entry={selected}
                 state={states[selected.family.id]}
+                trouble={troubles[selected.family.id] ?? null}
                 control={control}
                 onChanged={refresh}
               />
@@ -244,12 +280,14 @@ function entryStatus(entry: FamilyAccess, state: FamilyState | undefined, t: (ke
 function ProviderListRow({
   entry,
   state,
+  trouble,
   selected,
   onSelect,
   control,
 }: {
   entry: FamilyAccess;
   state: FamilyState | undefined;
+  trouble: ProviderTrouble | null;
   selected: boolean;
   onSelect: () => void;
   control: AgentProviders;
@@ -265,7 +303,7 @@ function ProviderListRow({
       name={name}
       version={entry.access === "subscription" ? shortVersion(state?.subscription?.version) : null}
       status={entryStatus(entry, state, t)}
-      dot={state?.failing ? "error" : null}
+      dot={state?.failing || trouble ? "error" : null}
       selected={selected}
       dimmed={!entry.on}
       onSelect={onSelect}
@@ -285,11 +323,13 @@ function ProviderListRow({
 function ProviderDetail({
   entry,
   state,
+  trouble,
   control,
   onChanged,
 }: {
   entry: FamilyAccess;
   state: FamilyState;
+  trouble: ProviderTrouble | null;
   control: AgentProviders;
   onChanged: () => Promise<void>;
 }) {
@@ -322,6 +362,23 @@ function ProviderDetail({
           name={name}
           version={subscription ? shortVersion(state.subscription?.version) : null}
         />
+        {(trouble || state.failing) && (
+          <div
+            role="alert"
+            data-testid="provider-trouble-banner"
+            className="flex items-start gap-2.5 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-sm text-foreground"
+          >
+            <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <div className="min-w-0 space-y-0.5">
+              <p className="m-0 font-medium text-foreground-strong">
+                {trouble ? trouble.headline : state.failing}
+              </p>
+              {trouble?.detail && trouble.detail !== trouble.headline && (
+                <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{trouble.detail}</p>
+              )}
+            </div>
+          </div>
+        )}
         <SettingsSectionCard>
           {entry.choices.length > 1 && (
             <SettingsRow

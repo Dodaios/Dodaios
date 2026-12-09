@@ -1,8 +1,9 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useT } from "@/i18n";
 import { isComboboxPanelEvent } from "@/components/ui/combobox";
+import { PLUGIN_FOCUS_EVENT, takePluginFocus } from "@/lib/customConnector";
 import { PluginsView } from "@/views/PluginsView";
 import { SkillsView } from "@/views/SkillsView";
 import { McpsView } from "@/views/McpsView";
@@ -24,7 +25,7 @@ export function PluginsDialog({ onClose, area = "plugins", onAreaChange, standal
   const current = onAreaChange ? area : ownArea;
   // The open plugin page lives here, not in the plugin view: the sidebar's
   // installed list opens it from any area.
-  const [pluginId, setPluginId] = useState<string | null>(null);
+  const [pluginId, setPluginId] = useState<string | null>(() => takePluginFocus());
   // Bumped when "Plugins" is chosen in the sidebar, so the directory returns
   // to its home page instead of staying wherever it was left.
   const [directoryVisit, setDirectoryVisit] = useState(0);
@@ -32,6 +33,19 @@ export function PluginsDialog({ onClose, area = "plugins", onAreaChange, standal
     setOwnArea(next);
     onAreaChange?.(next);
   };
+  // A focus request arriving while the dialog is already open (e.g. from a
+  // rail notice or connect fallback) opens that plugin immediately.
+  useEffect(() => {
+    const onFocus = () => {
+      const focus = takePluginFocus();
+      if (!focus) return;
+      setPluginId(focus);
+      setOwnArea("plugins");
+      onAreaChange?.("plugins");
+    };
+    window.addEventListener(PLUGIN_FOCUS_EVENT, onFocus);
+    return () => window.removeEventListener(PLUGIN_FOCUS_EVENT, onFocus);
+  }, [onAreaChange]);
   const frame = (
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <ExtensionsSidebar

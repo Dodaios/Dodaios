@@ -6,7 +6,7 @@ import { Breadcrumbs, type Crumb, PluginBrowse } from "@/views/plugins/PluginBro
 import type { PluginScope } from "@/views/plugins/sections";
 import { PluginUploadDialog } from "@/views/PluginUploadDialog";
 import { AddConnectorDialog, AddPluginTabs, type AddPluginMode } from "@/views/AddConnectorDialog";
-import { takePluginFocus } from "@/lib/customConnector";
+import { PLUGIN_FOCUS_EVENT, takePluginFocus } from "@/lib/customConnector";
 import { fill, translate, useLocaleChunk } from "@/i18n";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { BackLink } from "@/components/extensions/primitives";
@@ -83,11 +83,17 @@ export function PluginsView({
   const [removingPlugin, setRemovingPlugin] = useState<Plugin | null>(null);
   const pushToast = useEventStore((s) => s.pushToast);
   useLocaleChunk("marketplace");
-  // Another surface (the composer's Add menu) asked for one plugin's page.
+  // Another surface (the composer's Add menu, a rail notice) asked for one plugin's page.
   useEffect(() => {
-    const focus = takePluginFocus();
-    if (focus) setSelectedId(focus);
-    // Runs once on mount: the focus request is consumed by reading it.
+    const applyFocus = () => {
+      const focus = takePluginFocus();
+      if (!focus) return;
+      setView("list");
+      setSelectedId(focus);
+    };
+    applyFocus();
+    window.addEventListener(PLUGIN_FOCUS_EVENT, applyFocus);
+    return () => window.removeEventListener(PLUGIN_FOCUS_EVENT, applyFocus);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [query, setQuery] = useState("");

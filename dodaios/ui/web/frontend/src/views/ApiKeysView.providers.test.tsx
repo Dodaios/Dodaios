@@ -5,7 +5,7 @@
  * subscription or its key — beside the selected company's settings.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@/hooks/useVoiceMode", () => ({
@@ -26,7 +26,9 @@ vi.mock("@/components/providers/LiveProfile", async (importOriginal) => ({
   LiveProfile: ({ keyField }: { keyField?: React.ReactNode }) => <div data-testid="live-profile">{keyField}</div>,
 }));
 
+import { useStatusLightStore } from "@/components/layout/statusLightStore";
 import { _resetProvidersCacheForTests } from "@/hooks/useProviders";
+import { clearApiKeysTabRequest, requestApiKeysTab } from "@/lib/apiKeysTab";
 import { ApiKeysView } from "@/views/ApiKeysView";
 
 const PROVIDERS = [
@@ -107,6 +109,8 @@ beforeEach(() => {
   calls = [];
   prefs = { disabled: [], api_only: [], hidden_models: {} };
   routeOverrides = {};
+  clearApiKeysTabRequest();
+  useStatusLightStore.setState({ light: null, error: false });
   _resetProvidersCacheForTests();
   const routes: Record<string, unknown | (() => unknown)> = {
     "/api/providers/families": () => routeOverrides.families ?? { families: FAMILIES },
@@ -491,5 +495,53 @@ describe("ApiKeysView — Agents", () => {
     await waitFor(() => expect(detail.textContent).toContain("me@example.com"));
     expect(within(detail).getByTestId("subscription-disconnect")).toBeTruthy();
     expect((within(detail).getByLabelText("Binary path") as HTMLInputElement).value).toBe("/usr/bin/claude");
+  });
+
+  it("opens the failing agent provider and shows its trouble banner when linked from a notice", async () => {
+    routeOverrides.families = {
+      families: [
+        ...FAMILIES,
+        {
+          id: "openai", label: "OpenAI", logo_id: "openai", local: false,
+          key_slot: "openai_api_key", key_present: true, separate_keys: [],
+          dashboard_url: null, signup_url: null, subscription: null,
+          provider_ids: ["openai", "codex"], hidden_ids: ["openai-live-subscription"],
+          agent_ids: ["openai", "openai-codex"],
+        },
+      ],
+    };
+    useStatusLightStore.setState({
+      light: {
+        counts: { running: 0, needs_you: 0 }, running: [], needs_you: [], findings: [], tone: "warn",
+        trouble: [{ provider: "openai-codex", account: "", class: "quota", reason: "usage limit reached; usable again around Thu 09:18", blocked: false }],
+      },
+      error: false,
+    });
+    requestApiKeysTab("agents", null, "openai-codex");
+    renderPage();
+    const detail = await screen.findByTestId("agent-provider-detail-openai");
+    const banner = within(detail).getByTestId("provider-trouble-banner");
+    expect(banner.textContent).toContain("usage limit reached; usable again around Thu 09:18");
+
+    // Switching target while already mounted moves selection immediately.
+    act(() => requestApiKeysTab("agents", null, "claude-cli"));
+    await screen.findByTestId("agent-provider-detail-claude-api");
+  });
+
+  it("opens the failing realtime provider and shows its trouble banner on the Live calls tab", async () => {
+    localStorage.setItem("jarvis.apikeys.tab", "agents");
+    useStatusLightStore.setState({
+      light: {
+        counts: { running: 0, needs_you: 0 }, running: [], needs_you: [], findings: [], tone: "warn",
+        trouble: [{ provider: "openai-live-subscription", account: "work", class: "model_unavailable", reason: "model not available", blocked: true }],
+      },
+      error: false,
+    });
+    requestApiKeysTab("voice", null, "openai-live-subscription");
+    renderPage();
+    const voice = await screen.findByTestId("apikeys-voice");
+    expect(await within(voice).findByTestId("live-profile")).toBeTruthy();
+    const banner = within(voice).getByTestId("voice-provider-trouble-banner");
+    expect(banner.textContent).toContain("model not available");
   });
 });

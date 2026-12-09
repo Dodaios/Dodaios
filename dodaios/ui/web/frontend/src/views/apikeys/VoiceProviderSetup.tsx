@@ -5,12 +5,22 @@ import { ProviderCard } from "@/components/providers/tier/ProviderCard";
 import { BrandedSelect } from "@/components/ui/select";
 import { SettingsGroup, SettingsRow } from "@/views/apikeys/settingsUi";
 import { GeminiLiveAccess } from "@/views/apikeys/GeminiLiveAccess";
-import { useState } from "react";
-import { Loader2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertTriangle, Loader2 } from "lucide-react";
+import { useStatusLightStore } from "@/components/layout/statusLightStore";
 import { Button } from "@/components/ui/button";
 import { PROVIDER_BACKEND_UNREACHABLE, sectionHealthForSubject, useProviders } from "@/hooks/useProviders";
+import { APIKEYS_TAB_EVENT, requestedApiKeysProvider, takeRequestedApiKeysProvider } from "@/lib/apiKeysTab";
 import { subscriptionConnected, useProviderFamilies } from "@/lib/providerFamilies";
 import { useLocaleChunk, useT } from "@/i18n";
+import { resolveProviderTrouble } from "./providerTrouble";
+
+function voiceMatchesProvider(modelId: string, providerId: string): boolean {
+  if (!providerId) return false;
+  if (modelId === providerId) return true;
+  if (modelId === "openai-live" && providerId === "openai-live-subscription") return true;
+  return false;
+}
 
 export default function OnboardingVoiceProviders() {
   const data = useProviderFamilies();
@@ -29,14 +39,34 @@ export function VoiceProviderSetup({
   const { providers, loading, error, refetch, setActiveOptimistic } = useProviders();
   const health = useTierHealth(providers);
   const [picked, setPicked] = useState("");
+  const [focusTick, setFocusTick] = useState(0);
+  const light = useStatusLightStore((s) => s.light);
   const models = providers.filter((p) =>
     p.tier === "realtime" && p.brain_switchable !== false && !p.voice_engine &&
     p.id !== "local-voice" && p.id !== "openai-live-subscription"
   );
+  useEffect(() => {
+    const onRequest = () => setFocusTick((count) => count + 1);
+    window.addEventListener(APIKEYS_TAB_EVENT, onRequest);
+    return () => window.removeEventListener(APIKEYS_TAB_EVENT, onRequest);
+  }, []);
+  useEffect(() => {
+    if (!models.length) return;
+    const asked = requestedApiKeysProvider();
+    if (!asked) return;
+    const match = models.find((p) => voiceMatchesProvider(p.id, asked));
+    if (match) {
+      takeRequestedApiKeysProvider();
+      setPicked(match.id);
+    }
+  }, [models, focusTick]);
   const active = models.find((p) => p.active);
   const selected = models.find((p) => p.id === picked) ?? active ?? models[0];
   const userPicked = Boolean(picked && selected && picked === selected.id);
   const VoiceProviderCard = selected?.id === "gemini-live" ? GeminiLiveAccess : ProviderCard;
+  const voiceTrouble = selected
+    ? resolveProviderTrouble(light, (id) => voiceMatchesProvider(selected.id, id), t)
+    : null;
   if (!stringsReady) return <Loader2 aria-label={t("apikeys_view.loading_providers")} className="h-4 w-4 animate-spin" />;
   return (
     <div data-testid="apikeys-voice" className="mx-auto flex w-full max-w-3xl flex-col gap-group">
@@ -59,6 +89,21 @@ export function VoiceProviderSetup({
               />
             } />
           </SettingsGroup>
+          {voiceTrouble && (
+            <div
+              role="alert"
+              data-testid="voice-provider-trouble-banner"
+              className="flex items-start gap-2.5 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-sm text-foreground"
+            >
+              <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="m-0 font-medium text-foreground-strong">{voiceTrouble.headline}</p>
+                {voiceTrouble.detail && voiceTrouble.detail !== voiceTrouble.headline && (
+                  <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{voiceTrouble.detail}</p>
+                )}
+              </div>
+            </div>
+          )}
           {selected.configuration_surface === "live" ? (
             <SettingsGroup divided={false} className="p-4">
               <LiveProfile

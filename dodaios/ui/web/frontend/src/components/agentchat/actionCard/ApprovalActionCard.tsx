@@ -205,6 +205,7 @@ function OpenApproval({ block, approval, info, onDecide }: {
   const disclosure = disclosureText(info, t);
   return <ActionCard
     id={approval.approvalId}
+    cardRef={approval.approvalId}
     testId="thread-approval"
     rootRef={rootRef}
     source={{ icon: <SourceIcon info={info} />, label: sourceLabel(info, t) }}
