@@ -199,6 +199,101 @@ describe("the side panel's File tab", () => {
     render(<FileTab />);
     await waitFor(() => expect(screen.getByText(/This file is not text/)).toBeTruthy());
   });
+
+  it("opens a clicked chat file on Change when git reports modifications, and lets you flip to File", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ workspace_id: "w1", path: "src/app.py", kind: "file" });
+      if (url.includes("/text-file?")) return answer(textFile("one\nTWO\nthree\n", { path: "src/app.py" }));
+      if (url.includes("/diff?")) {
+        return answer({
+          workspace_id: "w1",
+          path: "src/app.py",
+          status: "modified",
+          binary: false,
+          added: 1,
+          removed: 1,
+          truncated: false,
+          hunks: [{
+            header: "@@ -1,3 +1,3 @@",
+            lines: [
+              { kind: "ctx", text: "one", old_no: 1, new_no: 1 },
+              { kind: "del", text: "two", old_no: 2, new_no: null },
+              { kind: "add", text: "TWO", old_no: null, new_no: 2 },
+              { kind: "ctx", text: "three", old_no: 3, new_no: 3 },
+            ],
+          }],
+        });
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("src/app.py", "C:/Repo", undefined, undefined, { commits: ["1517ad4449"], sinceMs: 1_700_000_000_000 }));
+    render(<FileTab />);
+    await screen.findByTestId("side-file-change");
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("change");
+    expect(screen.getByText("two").closest("[data-kind]")?.getAttribute("data-kind")).toBe("del");
+    expect(screen.getByText("TWO").closest("[data-kind]")?.getAttribute("data-kind")).toBe("add");
+    expect(screen.getByText("+1")).toBeTruthy();
+    expect(screen.getByText("−1")).toBeTruthy();
+    // Commit and turn-start hints travel to the backend diff route for landed changes.
+    const diffUrl = fetchMock.mock.calls.map(([u]) => String(u)).find((u) => u.includes("/diff?"));
+    expect(diffUrl).toContain("commits=1517ad4449");
+    expect(diffUrl).toContain("since_ms=1700000000000");
+    // Flipping to File shows the editable file.
+    fireEvent.click(screen.getByRole("tab", { name: "File" }));
+    await screen.findByTestId("side-file-editor");
+  });
+
+  it("stays on File with no Change tab when a clicked chat file is unchanged in git", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ workspace_id: "w1", path: "README.md", kind: "file" });
+      if (url.includes("/text-file?")) return answer(textFile("# Docs\n", { path: "README.md" }));
+      if (url.includes("/diff?")) {
+        return answer({
+          workspace_id: "w1", path: "README.md", status: "unchanged", binary: false,
+          added: 0, removed: 0, truncated: false, hunks: [],
+        });
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("README.md", "C:/Repo"));
+    render(<FileTab />);
+    await screen.findByTestId("side-file-editor");
+    expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("file");
+    expect(screen.queryByRole("tab")).toBeNull();
+  });
+
+  it("still shows a deleted chat file's red diff when disk read fails", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ detail: "That file is unavailable." }, 404);
+      if (url.includes("/api/agentic-ide/git/diff?")) {
+        return answer({
+          workspace_id: "", path: "src/old.py", status: "deleted", binary: false,
+          added: 0, removed: 1, truncated: false,
+          hunks: [{ header: "@@ -1,1 +0,0 @@", lines: [{ kind: "del", text: "bye", old_no: 1, new_no: null }] }],
+        });
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("src/old.py", "C:/Repo"));
+    render(<FileTab />);
+    await screen.findByTestId("side-file-change");
+    expect(screen.getByText("bye").closest("[data-kind]")?.getAttribute("data-kind")).toBe("del");
+  });
+
+  it("numbers multiple tool edits to the same file without repeating its path header", async () => {
+    const multi: DiffFile[] = [
+      { path: "C:/demo/app.py", added: 1, removed: 0, created: false, truncated: 0, lines: [{ kind: "add", text: "first_new" }] },
+      { path: "C:/demo/app.py", added: 1, removed: 0, created: false, truncated: 0, lines: [{ kind: "add", text: "second_new" }] },
+    ];
+    fetchMock
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/app.py", kind: "file" }))
+      .mockResolvedValueOnce(answer(textFile("top\nfirst_new\nmid\nsecond_new\n")));
+    act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "", diff: multi }));
+    render(<FileTab />);
+    await waitFor(() => expect(screen.getByText("@@ -2,0 +2,1 @@")).toBeTruthy());
+    expect(screen.getByText("@@ -4,0 +4,1 @@")).toBeTruthy();
+    expect(screen.queryByText("C:/demo/app.py")).toBeNull();
+  });
 });
 
 describe("files the File tab shows as themselves", () => {

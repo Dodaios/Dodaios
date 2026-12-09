@@ -190,6 +190,39 @@ def _content_text(content: Any, *, include_reasoning: bool = False) -> str:
     return str(content.get("text") or "") if "text" in content else ""
 
 
+_ACP_DIFF_TEXT_CAP: Final[int] = 6_000
+_ACP_DIFF_MAX_ITEMS: Final[int] = 8
+
+
+def _acp_diff_blocks(content: Any) -> list[dict[str, str]]:
+    """Extract structured ACP ``diff`` content blocks that carry text changes."""
+    if isinstance(content, list):
+        out: list[dict[str, str]] = []
+        for item in content:
+            out.extend(_acp_diff_blocks(item))
+            if len(out) >= _ACP_DIFF_MAX_ITEMS:
+                return out[:_ACP_DIFF_MAX_ITEMS]
+        return out
+    if not isinstance(content, dict):
+        return []
+    btype = str(content.get("type") or "").strip().lower()
+    if btype == "content":
+        return _acp_diff_blocks(content.get("content"))
+    if btype != "diff":
+        return []
+    old_text = content.get("oldText")
+    new_text = content.get("newText")
+    if not isinstance(old_text, str) and not isinstance(new_text, str):
+        return []
+    return [
+        {
+            "path": str(content.get("path") or ""),
+            "oldText": (old_text if isinstance(old_text, str) else "")[:_ACP_DIFF_TEXT_CAP],
+            "newText": (new_text if isinstance(new_text, str) else "")[:_ACP_DIFF_TEXT_CAP],
+        }
+    ]
+
+
 def _reasoning_text_only(content: Any) -> str:
     """Extract only reasoning-typed blocks carried inside an ACP message chunk."""
     if isinstance(content, list):
@@ -940,7 +973,15 @@ class AcpTurn:
         if status not in {"completed", "failed"} or call_id in self._finished_tools:
             return
         self._finished_tools.add(call_id)
-        output = _content_text(update.get("content"))
+        diffs = _acp_diff_blocks(update.get("content"))
+        if diffs:
+            encoded = json.dumps({"diffs": diffs}, ensure_ascii=False)
+            while len(encoded) > 20_000 and len(diffs) > 1:
+                diffs = diffs[:-1]
+                encoded = json.dumps({"diffs": diffs}, ensure_ascii=False)
+            output = encoded if len(encoded) <= 20_000 else _content_text(update.get("content"))
+        else:
+            output = _content_text(update.get("content"))
         raw = update.get("rawOutput")
         if not output and raw is not None:
             output = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)

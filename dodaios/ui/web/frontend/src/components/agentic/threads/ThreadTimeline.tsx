@@ -31,6 +31,7 @@ import { SubagentRun } from "./ThreadSubagents";
 import { listSubagents } from "./subagents";
 import { turnErrorText } from "@/components/agentchat/turnError";
 import { useSideFileStore } from "@/store/sideFile";
+import { collectThreadChanges, collectTurnChanges, matchEditedFile, matchesTouchedPath, mergeCommits } from "./chatFileDiff";
 import { DiffStat, DiffView } from "./ThreadDiff";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { MagicWordText } from "./MagicWordText";
@@ -178,6 +179,8 @@ interface CallPictures {
 }
 
 const CallMedia = createContext<ReadonlyMap<string, string[]>>(new Map());
+/** Lazy reader of the full thread's items, read only on a click so streaming never re-renders turns. */
+const ThreadItemsGetter = createContext<(() => readonly TimelineItem[]) | null>(null);
 
 /**
  * The server posts each picture a tool returned (an image the agent viewed)
@@ -350,9 +353,17 @@ export function callFilePath(call: Call): string {
   const input = call.block.input;
   if (!input || typeof input !== "object" || Array.isArray(input)) return "";
   const record = input as Record<string, unknown>;
-  for (const key of ["file_path", "path", "notebook_path", "filename"]) {
+  for (const key of ["file_path", "path", "notebook_path", "filename", "filePath", "TargetFile", "Path", "target_file"]) {
     const value = record[key];
     if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  if (Array.isArray(record.changes)) {
+    for (const entry of record.changes) {
+      if (entry && typeof entry === "object" && typeof (entry as Record<string, unknown>).path === "string") {
+        const value = String((entry as Record<string, unknown>).path).trim();
+        if (value) return value;
+      }
+    }
   }
   return "";
 }
@@ -374,6 +385,7 @@ function StepView({ item, running, lone = false }: { item: StretchItem; running:
   const t = useT();
   const media = useContext(CallMedia);
   const folder = useContext(ThreadFolder);
+  const getThreadItems = useContext(ThreadItemsGetter);
   if (item.kind === "said") {
     const gist = thoughtGist(item.text);
     return <StepRow icon={stepIcon(item)} words={gist} live={item.live && running} testId="thread-thought" startOpen={lone}>
@@ -399,6 +411,19 @@ function StepView({ item, running, lone = false }: { item: StretchItem; running:
   const openFile = filePath ? () => {
     const block = call.block;
     const diff = block.isError ? null : toolDiff(block.name, block.input, block.output);
+    const isEdit = (call.kind === "edit" || call.kind === "write") && !block.isError;
+    if (!diff?.length && isEdit) {
+      const commits = getThreadItems ? collectThreadChanges(getThreadItems()).commits : [];
+      useSideFileStore.getState().show({
+        path: filePath,
+        folder,
+        diff: null,
+        lookupGitDiff: true,
+        ...(commits.length ? { commits } : {}),
+        ...(block.startedMs > 0 ? { sinceMs: block.startedMs } : {}),
+      });
+      return;
+    }
     useSideFileStore.getState().show({ path: filePath, folder, diff: diff?.length ? diff : null });
   } : undefined;
   return <StepRow
@@ -855,6 +880,25 @@ export interface ThreadTurnProps {
 export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer", onDecide, extras, receipt, tone = "work", plans: shared, onFork, forkDisabled }: ThreadTurnProps) {
   const t = useT();
   const lang = t("trace_report.locale");
+  const parentOpener = useContext(ChatPathOpener);
+  const folder = useContext(ThreadFolder);
+  const getThreadItems = useContext(ThreadItemsGetter);
+  const turnRef = useRef(turn);
+  turnRef.current = turn;
+  const openTurnPath = useCallback((path: string, line?: number, folders?: string[]) => {
+    const current = turnRef.current;
+    const turnChanges = collectTurnChanges(current.blocks, current.startedMs);
+    const threadChanges = getThreadItems ? collectThreadChanges(getThreadItems()) : null;
+    const diff = matchEditedFile(path, folder, folders ?? [], turnChanges.edits)
+      ?? (threadChanges ? matchEditedFile(path, folder, folders ?? [], threadChanges.edits) : null);
+    const commits = mergeCommits(turnChanges.commits, threadChanges?.commits ?? []);
+    const sinceMs = diff ? undefined
+      : matchesTouchedPath(path, folder, folders ?? [], turnChanges.touched) ? turnChanges.sinceMs
+        : threadChanges && matchesTouchedPath(path, folder, folders ?? [], threadChanges.touched) ? threadChanges.sinceMs
+          : undefined;
+    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders, { diff, commits, sinceMs }));
+  }, [folder, getThreadItems]);
+  const turnOpener = parentOpener ? openTurnPath : null;
   const running = turn.status === "running";
   const inline = prompts === "inline";
   const pictures = useMemo(() => callPictures(turn.blocks), [turn.blocks]);
@@ -962,7 +1006,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     const ending = turn.status === "cancelled" ? timed("stopped")
       : turn.status === "error" ? timed("failed")
         : !answer ? timed("no_answer") : "";
-    return <PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
+    return <ChatPathOpener.Provider value={turnOpener}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
       <ChatThought turn={turn} answering={textRows.length > 0} />
       {textRows.map(renderRow)}
       {drafts.map((block) => <OutboundDraftCard key={block.draft!.draftId} standalone={block.draft!} />)}
@@ -976,7 +1020,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           {onFork && <ForkButton onFork={() => onFork(turn.id)} disabled={forkDisabled} />}
         </div>
       </>}
-    </div></CallMedia.Provider></PictureLayoutContext.Provider>;
+    </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatPathOpener.Provider>;
   }
   const extraNodes = extraRows.map((extra) => <div key={`extra:${extra.key}`} className="min-w-0">{extra.node}</div>);
   // A running turn's streaming answer is its tail; extra steps go above it.
@@ -985,7 +1029,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   if (!folded) while (extraAt > 0 && shown[extraAt - 1].kind === "text") extraAt--;
   // One 20 px gap between every block of the turn: a paragraph, a line of
   // work, a card. Lines of work give some of it back (WorkRow).
-  return <PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
+  return <ChatPathOpener.Provider value={turnOpener}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
     {folded && <div>
       <button type="button" aria-expanded={workOpen} onClick={() => setWorkOpen((value) => !value)} data-testid="thread-worked-for"
         className="-my-1.5 flex items-center gap-1 rounded-lg py-[3.5px] text-[15px] leading-[21px] text-muted-foreground transition-colors duration-100 hover:text-foreground-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -1028,7 +1072,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           {onFork && <ForkButton onFork={() => onFork(turn.id)} disabled={forkDisabled} />}
         </div>
       </>}
-  </div></CallMedia.Provider></PictureLayoutContext.Provider>;
+  </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatPathOpener.Provider>;
 });
 
 function ErrorLine({ text }: { text: string }) {
@@ -1151,12 +1195,19 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
     onResetAway: resetAway,
   });
 
-  // A file or folder the answers name opens beside the conversation, at the line they name.
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const getThreadItems = useCallback(() => itemsRef.current, []);
+
+  // A file or folder the answers name opens beside the conversation, showing its changes when edited.
   const openPath = useCallback((path: string, line?: number, folders?: string[]) => {
-    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders));
+    const threadChanges = collectThreadChanges(itemsRef.current);
+    const diff = matchEditedFile(path, folder, folders ?? [], threadChanges.edits);
+    const sinceMs = !diff && matchesTouchedPath(path, folder, folders ?? [], threadChanges.touched) ? threadChanges.sinceMs : undefined;
+    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders, { diff, commits: threadChanges.commits, sinceMs }));
   }, [folder]);
 
-  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ChatPathOpener.Provider value={openPath}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1">
+  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1">
     <div ref={scroller} data-testid="thread-timeline"
       onScroll={(event) => {
         const box = event.currentTarget;
@@ -1194,5 +1245,5 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
       className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground shadow-float hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <ArrowDown className="h-4 w-4" />
     </button>}
-  </div></ChatFileIcon.Provider></ChatPathOpener.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
+  </div></ChatFileIcon.Provider></ChatPathOpener.Provider></ThreadItemsGetter.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
 });

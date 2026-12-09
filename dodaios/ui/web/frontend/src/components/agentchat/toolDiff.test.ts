@@ -197,6 +197,33 @@ describe("every runner's editing tools", () => {
     }
   });
 
+  it("paints Antigravity edits and writes when before/after or content fields are present", () => {
+    const edited = toolDiff("edit_file", { Path: "src/a.py", Target: "x = 1", Replacement: "x = 2" });
+    expect(edited?.[0]).toMatchObject({ path: "src/a.py", added: 1, removed: 1 });
+    const multi = toolDiff("edit_file", {
+      Path: "src/a.py",
+      Edits: [{ Target: "a", Replacement: "A" }, { Target: "b", Replacement: "B" }],
+    });
+    expect(multi).toHaveLength(2);
+    const written = toolDiff("write_file", { Path: "src/new.py", Content: "line1\nline2\n" });
+    expect(written?.[0]).toMatchObject({ path: "src/new.py", added: 2, created: true });
+    const replaced = toolDiff("replace_file_content", {
+      TargetFile: "src/b.py", TargetContent: "old", ReplacementContent: "new",
+    });
+    expect(replaced?.[0]).toMatchObject({ path: "src/b.py", added: 1, removed: 1 });
+  });
+
+  it("paints Kimi StrReplaceFile and ACP structured diff results", () => {
+    const kimi = toolDiff("StrReplaceFile", { path: "src/k.py", edit: { old: "foo", new: "bar" } });
+    expect(kimi?.[0]).toMatchObject({ path: "src/k.py", added: 1, removed: 1 });
+    const acp = toolDiff(
+      "fs_custom_edit",
+      { path: "src/acp.py" },
+      JSON.stringify({ diffs: [{ path: "src/acp.py", oldText: "a = 1", newText: "a = 2" }] }),
+    );
+    expect(acp?.[0]).toMatchObject({ path: "src/acp.py", added: 1, removed: 1 });
+  });
+
   it("leaves those runners' reading tools alone", () => {
     for (const name of ["read_file", "view_file", "grep_search", "run_command", "list_dir"]) expect(isDiffTool(name)).toBe(false);
   });

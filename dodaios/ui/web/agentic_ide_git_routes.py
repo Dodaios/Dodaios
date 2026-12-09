@@ -200,10 +200,15 @@ def _thread_folder(folder: str) -> Path:
 
 @router.get("/diff", summary="How one file under a folder differs from the last commit")
 def folder_file_diff(
-    folder: str = Query(..., min_length=1), path: str = Query(..., min_length=1)
+    folder: str = Query(..., min_length=1),
+    path: str = Query(..., min_length=1),
+    commits: str = Query(""),
+    since_ms: int = Query(0, ge=0),
 ) -> dict:
     try:
-        return asdict(git_changes.file_diff(_thread_folder(folder), path))
+        return asdict(
+            git_changes.file_diff(_thread_folder(folder), path, commits=commits, since_ms=since_ms)
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { NoticeItem, ToolBlock, TurnBlock, TurnItem, TurnStatus } from "@/components/agentchat/reduce";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
@@ -308,6 +308,54 @@ describe("a file beside the thread", () => {
     fireEvent.click(step!);
     fireEvent.click(screen.getByTestId("thread-diff-open"));
     expect(useSideFileStore.getState().nonce).toBe(2);
+  });
+
+  it("opens a highlighted file reference in an answer with the turn's matched diff", async () => {
+    const edited: ToolBlock = tool("e1", "", {
+      name: "Edit",
+      input: {
+        file_path: "C:/wt/fix/dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx",
+        old_string: "const a = 1;",
+        new_string: "const a = 2;",
+      },
+    });
+    render(
+      <ThreadTimeline
+        items={[turn([edited, { kind: "text", id: "n1", text: "Updated `ThreadTimeline.tsx` (Commit `1517ad4449`)." }])]}
+        sessionId="s1"
+        bottomInset={0}
+        folder="C:/Repo"
+      />,
+    );
+    fireEvent.click(screen.getByTestId("chat-path-link"));
+    await waitFor(() => expect(useSideFileStore.getState().file?.path).toBe("ThreadTimeline.tsx"));
+    const file = useSideFileStore.getState().file;
+    expect(file?.fromChat).toBe(true);
+    expect(file?.diff?.[0]).toMatchObject({ added: 1, removed: 1 });
+    expect(file?.commits).toEqual(["1517ad4449"]);
+    expect(useIdeSidePanelStore.getState().active).toBe("file");
+  });
+
+  it("passes commit and turn-start context for a path-only runner edit (Antigravity/Codex)", async () => {
+    const agyEdit: ToolBlock = tool("e1", "", {
+      name: "edit_file",
+      input: { TargetFile: "C:/wt/fix/dodaios/agent_runtimes/acp.py" },
+      startedMs: 1_700_000_200_000,
+    });
+    render(
+      <ThreadTimeline
+        items={[turn([agyEdit, { kind: "text", id: "n1", text: "Landed Commit `1517ad4449` in `acp.py`." }])]}
+        sessionId="s1"
+        bottomInset={0}
+        folder="C:/Repo"
+      />,
+    );
+    fireEvent.click(screen.getByTestId("chat-path-link"));
+    await waitFor(() => expect(useSideFileStore.getState().file?.path).toBe("acp.py"));
+    const file = useSideFileStore.getState().file;
+    expect(file?.diff).toBeNull();
+    expect(file?.commits).toEqual(["1517ad4449"]);
+    expect(file?.sinceMs).toBeGreaterThan(0);
   });
 });
 

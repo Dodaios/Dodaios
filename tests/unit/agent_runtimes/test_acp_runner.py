@@ -790,3 +790,62 @@ def test_acp_session_info_update_persists_and_emits_cli_title(
         e["kind"] == "session_updated" and e["payload"].get("cli_title") == "Fix Login Button"
         for e in events
     )
+
+
+def test_acp_tool_update_preserves_structured_diff_blocks_for_tool_diff() -> None:
+    import asyncio
+    import json
+
+    from dodaios.agent_runtimes.acp import AcpTurn
+
+    turn = AcpTurn(turn_id="t-diff", cwd=".", prompt_text="edit")
+    emitted: list[dict[str, Any]] = []
+
+    class _StubIO:
+        async def emit(self, event: dict[str, Any]) -> None:
+            emitted.append(event)
+
+        async def ask(
+            self, _cid: str, _name: str, _args: dict[str, Any], _summary: str
+        ) -> str:
+            return "allow"
+
+    io = _StubIO()
+
+    async def _run() -> None:
+        await turn._on_update(
+            {
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "tc-1",
+                    "title": "Edit app.py",
+                    "kind": "edit",
+                    "rawInput": {"path": "src/app.py"},
+                }
+            },
+            io,
+        )
+        await turn._on_update(
+            {
+                "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "tc-1",
+                    "status": "completed",
+                    "content": [
+                        {
+                            "type": "diff",
+                            "path": "src/app.py",
+                            "oldText": "x = 1\n",
+                            "newText": "x = 2\n",
+                        }
+                    ],
+                }
+            },
+            io,
+        )
+
+    asyncio.run(_run())
+    results = [e["payload"] for e in emitted if e["kind"] == "tool_result"]
+    assert len(results) == 1
+    parsed = json.loads(results[0]["output"])
+    assert parsed == {"diffs": [{"path": "src/app.py", "oldText": "x = 1\n", "newText": "x = 2\n"}]}

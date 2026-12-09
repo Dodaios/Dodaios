@@ -1,3 +1,4 @@
+import type { DiffFile } from "@/components/agentchat/toolDiff";
 import { openOutsideFile, type OpenedPath } from "@/components/agentic/editor/editorApi";
 import { fetchTypeahead } from "@/lib/agentChatApi";
 import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
@@ -76,6 +77,27 @@ export async function resolveChatPath(
   return open(`~/${path.trim().replace(/^\.[\\/]/, "").replace(/\\/g, "/")}`);
 }
 
-export function openPathBeside(path: string, folder: string, line?: number, folders?: string[]): void {
-  useSideFileStore.getState().show({ path, folder, diff: null, fromChat: true, line, folders });
+export interface BesideDiffContext {
+  diff?: DiffFile[] | null;
+  commits?: string[];
+  sinceMs?: number;
+}
+
+export function openPathBeside(
+  path: string,
+  folder: string,
+  line?: number,
+  folders?: string[],
+  context?: BesideDiffContext,
+): void {
+  useSideFileStore.getState().show({
+    path,
+    folder,
+    diff: context?.diff?.length ? context.diff : null,
+    fromChat: true,
+    line,
+    folders,
+    ...(context?.commits?.length ? { commits: context.commits } : {}),
+    ...(context?.sinceMs ? { sinceMs: context.sinceMs } : {}),
+  });
 }

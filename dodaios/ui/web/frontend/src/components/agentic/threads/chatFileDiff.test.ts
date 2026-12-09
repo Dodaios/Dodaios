@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+
+import type { TimelineItem, ToolBlock, TurnBlock, TurnItem } from "@/components/agentchat/reduce";
+import { collectThreadChanges, collectTurnChanges, matchEditedFile, matchesTouchedPath } from "./chatFileDiff";
+
+const toolBlock = (id: string, name: string, input: unknown, over: Partial<ToolBlock> = {}): ToolBlock => ({
+  kind: "tool",
+  callId: id,
+  name,
+  input,
+  output: "ok",
+  isError: false,
+  startedMs: 1_700_000_000_000,
+  durationMs: 100,
+  approval: null,
+  ...over,
+});
+
+const turnItem = (id: string, blocks: TurnBlock[], startedMs = 1_700_000_000_000): TurnItem => ({
+  type: "turn",
+  id,
+  provider: "claude-api",
+  model: "",
+  effort: "",
+  runner: "",
+  status: "done",
+  blocks,
+  startedMs,
+  durationMs: 500,
+  usage: null,
+  liveUsage: null,
+  costUsd: null,
+  error: null,
+});
+
+describe("chatFileDiff", () => {
+  it("matches bare names, partial paths, and worktree edits back to the edited file", () => {
+    const blocks: TurnBlock[] = [
+      toolBlock("e1", "Edit", {
+        file_path: "C:/wt/read-aloud/dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx",
+        old_string: "const old = 1;",
+        new_string: "const fresh = 2;",
+      }),
+      toolBlock("e2", "Edit", {
+        file_path: "dodaios/agent_chat/runner_cli/kimi.py",
+        old_string: "return raw",
+        new_string: "return clean",
+      }),
+    ];
+    const changes = collectTurnChanges(blocks);
+
+    // Bare file name in the answer matches a worktree edit uniquely.
+    const timeline = matchEditedFile("ThreadTimeline.tsx", "C:/Repo", [], changes.edits);
+    expect(timeline?.[0]).toMatchObject({ added: 1, removed: 1 });
+
+    // Absolute main-checkout path also matches a worktree edit by repo-relative suffix.
+    const fromAbs = matchEditedFile(
+      "C:/Repo/dodaios/ui/web/frontend/src/components/agentic/threads/ThreadTimeline.tsx",
+      "C:/Repo",
+      [],
+      changes.edits,
+    );
+    expect(fromAbs?.[0]).toMatchObject({ added: 1, removed: 1 });
+
+    // Partial path and bare filename match relative repo edits.
+    expect(matchEditedFile("runner_cli/kimi.py", "C:/Repo", [], changes.edits)?.[0].added).toBe(1);
+    expect(matchEditedFile("kimi.py", "C:/Repo", [], changes.edits)?.[0].added).toBe(1);
+
+    // Folders and unrelated files never match.
+    expect(matchEditedFile("threads/", "C:/Repo", [], changes.edits)).toBeNull();
+    expect(matchEditedFile("README.md", "C:/Repo", [], changes.edits)).toBeNull();
+  });
+
+  it("refuses to guess when two distinct edited files share a bare name", () => {
+    const blocks: TurnBlock[] = [
+      toolBlock("e1", "Edit", { file_path: "src/a/index.ts", old_string: "1", new_string: "2" }),
+      toolBlock("e2", "Edit", { file_path: "src/b/index.ts", old_string: "3", new_string: "4" }),
+    ];
+    const { edits } = collectTurnChanges(blocks);
+    expect(matchEditedFile("index.ts", "C:/Repo", [], edits)).toBeNull();
+    expect(matchEditedFile("a/index.ts", "C:/Repo", [], edits)?.[0].path).toBe("src/a/index.ts");
+    expect(matchEditedFile("index.ts", "C:/Repo", ["C:/Repo/src/b"], edits)?.[0].path).toBe("src/b/index.ts");
+  });
+
+  it("collects edits from sub-agents and earlier turns in the thread", () => {
+    const items: TimelineItem[] = [
+      turnItem("t1", [
+        toolBlock("spawn", "Agent", {}, {
+          subagent: {
+            agentType: "worker",
+            description: "fix",
+            model: "",
+            prompt: "",
+            background: false,
+            threadId: "",
+            status: "done",
+            summary: "",
+            activity: "",
+            lastTool: "",
+            tokens: null,
+            toolUses: null,
+            durationMs: 100,
+            startedMs: 1_700_000_000_000,
+            finishedMs: 1_700_000_000_100,
+            blocks: [
+              toolBlock("sub-e1", "Edit", { file_path: "src/readAloud.ts", old_string: "old", new_string: "new" }),
+            ],
+          },
+        }),
+      ]),
+      turnItem("t2", [{ kind: "text", id: "txt", text: "See `readAloud.ts`." }], 1_700_000_010_000),
+    ];
+    const thread = collectThreadChanges(items);
+    expect(matchEditedFile("readAloud.ts", "C:/Repo", [], thread.edits)?.[0]).toMatchObject({ added: 1, removed: 1 });
+  });
+
+  it("tracks touched paths from path-only Antigravity and Codex edits and extracts landed commit SHAs", () => {
+    const blocks: TurnBlock[] = [
+      toolBlock("agy-1", "edit_file", { TargetFile: "C:/wt/x/dodaios/agent_runtimes/acp.py" }, { startedMs: 1_700_000_100_000 }),
+      toolBlock("codex-1", "Edit", { changes: [{ path: "dodaios/ui/web/frontend/src/lib/readAloud.ts", kind: "update" }] }, { startedMs: 1_700_000_110_000 }),
+      toolBlock("sh-1", "run_command", { CommandLine: "python scripts/agent_land.py" }, {
+        output: "[agy/fix abc1234567] fix\nLanded agy/fix locally onto main (1517ad4449).",
+      }),
+      {
+        kind: "text",
+        id: "ans",
+        text: "Fixed and landed on `main` (Commit `1517ad4449`). See `acp.py` and `readAloud.ts`.",
+      },
+    ];
+    const changes = collectTurnChanges(blocks, 1_700_000_090_000);
+    expect(changes.edits).toHaveLength(0);
+    expect(matchesTouchedPath("acp.py", "C:/Repo", [], changes.touched)).toBe(true);
+    expect(matchesTouchedPath("readAloud.ts", "C:/Repo", [], changes.touched)).toBe(true);
+    expect(matchesTouchedPath("unrelated.py", "C:/Repo", [], changes.touched)).toBe(false);
+    expect(changes.commits).toEqual(["1517ad4449", "abc1234567"]);
+    expect(changes.sinceMs).toBe(1_700_000_090_000);
+  });
+});
