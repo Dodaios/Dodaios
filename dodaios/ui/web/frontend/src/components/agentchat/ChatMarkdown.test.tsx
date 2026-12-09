@@ -138,10 +138,38 @@ describe("shared chat media", () => {
     expect(screen.getByRole("link", {name:"Download"})).toBeTruthy();
   });
 
-  it("opens images in an accessible viewer", () => {
-    render(<ChatMarkdown text="![Photo](/api/media/photo.png)" />);
-    fireEvent.click(screen.getByRole("button", {name:"Enlarge Photo"}));
-    expect(within(screen.getByRole("dialog")).getByRole("img").getAttribute("src")).toBe("/api/media/photo.png");
+  it("opens images in an accessible viewer with hover and lightbox download icons instead of a bottom text link", () => {
+    const url = "/api/outputs/chat-media-1/files/tasks/chat/artifacts/files/shot.png/download?disposition=inline";
+    render(<ChatMarkdown text={`![Compact Chat/Grid dropdown card](<${url}>)`} />);
+    const media = screen.getByTestId("chat-media");
+    expect(media.textContent).not.toContain("Download ·");
+    const hoverDownload = screen.getByTestId("chat-media-download");
+    expect(hoverDownload.getAttribute("href")).toBe(url);
+    expect(hoverDownload.getAttribute("download")).toBe("");
+    expect(hoverDownload.getAttribute("aria-label")).toBe("Download · Compact Chat/Grid dropdown card");
+    expect(hoverDownload.className).toContain("not-prose");
+    expect(hoverDownload.textContent).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Enlarge Compact Chat/Grid dropdown card" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("img").getAttribute("src")).toBe(url);
+    const viewerDownload = within(dialog).getByTestId("chat-media-viewer-download");
+    expect(viewerDownload.getAttribute("href")).toBe(url);
+    expect(viewerDownload.getAttribute("download")).toBe("");
+    expect(viewerDownload.getAttribute("aria-label")).toBe("Download · Compact Chat/Grid dropdown card");
+  });
+
+  it("restores the fallback link when a rendered image fails to load and gives data-URL images a clean filename", () => {
+    const pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const { rerender } = render(<ChatMarkdown text={`![Chart preview](${pixel})`} />);
+    expect(screen.getByTestId("chat-media-download").getAttribute("download")).toBe("media.png");
+    rerender(<ChatMarkdown text="![Photo](/api/media/photo.png)" />);
+    fireEvent.click(screen.getByRole("button", { name: "Enlarge Photo" }));
+    expect(within(screen.getByRole("dialog")).getByTestId("chat-media-viewer-download").getAttribute("href")).toBe("/api/media/photo.png");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+    fireEvent.error(screen.getByRole("img"));
+    expect(screen.queryByTestId("chat-media-actions")).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("cannot be loaded or played");
+    expect(screen.getByRole("link", { name: /Open file/ }).getAttribute("href")).toBe("/api/media/photo.png");
   });
 
   it("lists a picture as its download link where the transcript lists files, and still plays a video", () => {

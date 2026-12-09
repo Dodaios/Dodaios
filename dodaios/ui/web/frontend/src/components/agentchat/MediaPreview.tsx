@@ -96,6 +96,34 @@ export function mediaKind(raw: string): MediaKind | null {
   return EXTENSIONS[extension] ?? null;
 }
 
+/**
+ * Value for `<a download>`: let `/api/outputs/` provide its real filename via
+ * `Content-Disposition`, derive an extension for `data:` URLs, and reuse clean
+ * filenames (like `shot.png`) without turning prose alt text into a filename.
+ */
+function downloadAttr(href: string, label: string): true | string {
+  if (href.startsWith("/api/outputs/")) return true;
+  const dataMatch = /^data:(?:image|video)\/([a-z0-9+.-]+);/i.exec(href);
+  if (dataMatch) {
+    const subtype = dataMatch[1].toLowerCase().replace(/[^a-z0-9]/g, "");
+    const ext = subtype === "jpeg" ? "jpg" : subtype;
+    return `media.${ext || "bin"}`;
+  }
+  const clean = label.trim();
+  if (clean && !/[\\/:*?"<>|]/.test(clean) && /\.[a-z0-9]{1,5}$/i.test(clean)) return clean;
+  return true;
+}
+
+/** Whether `src` is a same-origin, `data:`, or local `blob:` URL safe for direct download. */
+function isDownloadableUrl(src: string): boolean {
+  if (/^blob:/i.test(src)) {
+    const inner = src.slice(5);
+    return !/^[a-z][a-z0-9+.-]*:/i.test(inner) || !isRemoteMedia(inner);
+  }
+  const safe = safeMediaUrl(src);
+  return safe !== null && !isRemoteMedia(safe);
+}
+
 /** True when a caption carries information beyond the generic fallback word ("image"). */
 export function isMeaningfulLabel(label: string, fallback: string): boolean {
   const trimmed = label.trim();
@@ -148,7 +176,7 @@ function ViewerBody({
   }, [gallery]);
 
   const active = gallery ? (gallery[index] ?? { src, label }) : { src, label };
-  const canDownload = kind === "image" && active.src.startsWith("/api/outputs/");
+  const canDownload = isDownloadableUrl(active.src);
 
   return (
     <>
@@ -168,10 +196,11 @@ function ViewerBody({
           {canDownload ? (
             <a
               href={active.src}
-              download
+              download={downloadAttr(active.src, active.label)}
               aria-label={`${t("chat_media.download")} · ${active.label}`}
               title={t("chat_media.download")}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              data-testid="chat-media-viewer-download"
+              className="not-prose inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground no-underline transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Download aria-hidden className="h-4 w-4" />
             </a>
@@ -280,27 +309,44 @@ export function MediaViewerContent({
   );
 }
 
-/** Compact icon-only download button overlaid on a thumbnail corner on hover. */
+/** Compact icon-only download button overlaid on a picture corner on hover. */
 export function MediaOverlayDownload({ href, label }: { href: string; label: string }) {
   const t = useT();
-  const action = t(href.startsWith("/api/outputs/") ? "chat_media.download" : "chat_media.open_file");
+  const downloadable = isDownloadableUrl(href);
+  const action = t(downloadable ? "chat_media.download" : "chat_media.open_file");
   return (
     <a
       href={href}
-      download={href.startsWith("/api/outputs/") ? true : undefined}
+      download={downloadable ? downloadAttr(href, label) : undefined}
       aria-label={`${action} · ${label}`}
       title={action}
+      data-testid="chat-media-download"
       onClick={(event) => {
         event.stopPropagation();
-        if (!href.startsWith("/api/outputs/")) {
+        if (!downloadable) {
           event.preventDefault();
           void openExternalUrl(absoluteAddress(href));
         }
       }}
-      className="pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-md border border-border/70 bg-background/90 text-foreground shadow-sm transition-colors hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="not-prose pointer-events-auto inline-flex h-6 w-6 items-center justify-center rounded-md border border-border/70 bg-background/90 text-foreground no-underline shadow-sm transition-colors hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <Download aria-hidden className="h-3.5 w-3.5" />
     </a>
+  );
+}
+
+/** Top-right hover/focus overlay carrying the download icon and expand cue. */
+function ImageHoverOverlay({ href, label, bare }: { href: string; label: string; bare: boolean }) {
+  return (
+    <span
+      data-testid="chat-media-actions"
+      className="not-prose pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+    >
+      {!bare ? <MediaOverlayDownload href={href} label={label} /> : null}
+      <span className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border/70 bg-background/90 text-foreground shadow-sm">
+        <Maximize2 aria-hidden className="h-3 w-3" />
+      </span>
+    </span>
   );
 }
 
@@ -434,12 +480,7 @@ export function MediaPreview({
                 />
               </button>
             </Dialog.Trigger>
-            <span className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-              {!bare ? <MediaOverlayDownload href={safe} label={label} /> : null}
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border/70 bg-background/90 text-foreground shadow-sm">
-                <Maximize2 aria-hidden className="h-3 w-3" />
-              </span>
-            </span>
+            <ImageHoverOverlay href={safe} label={label} bare={bare} />
             {showCaption ? (
               <span className="pointer-events-none absolute bottom-1.5 left-1.5 max-w-[calc(100%-0.75rem)] truncate rounded-md bg-background/85 px-1.5 py-0.5 text-[11px] font-medium text-foreground backdrop-blur-sm opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                 {label}
@@ -472,17 +513,14 @@ export function MediaPreview({
             <AlertCircle aria-hidden className="h-4 w-4 shrink-0" />{unavailable}
             {safe ? <button type="button" onClick={() => { setFailedSource(null); setRevision(value => value + 1); }} className="shrink-0 rounded px-2 py-1 text-foreground underline focus-visible:ring-2 focus-visible:ring-ring">{t("chat_media.retry")}</button> : null}
           </span>
-        ) : kind === "image" ? (
+        ) : kind === "image" ? thumb ? (
           <Dialog.Trigger asChild>
             <button
               type="button"
               aria-label={fill(t("chat_media.expand"), { file: label })}
-              className={cn(
-                "group relative block max-w-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                // A thumbnail is a fixed tile, so the row never moves while the
-                // picture loads, however wide or tall the picture is.
-                thumb && "h-32 w-44 overflow-hidden border border-border/60 bg-muted/30",
-              )}
+              // A thumbnail is a fixed tile, so the row never moves while the
+              // picture loads, however wide or tall the picture is.
+              className="group relative block h-32 w-44 max-w-full overflow-hidden rounded-lg border border-border/60 bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <img
                 key={revision}
@@ -491,11 +529,32 @@ export function MediaPreview({
                 loading="lazy"
                 decoding="async"
                 onError={() => { setFailedSource(src); setExpanded(false); }}
-                className={cn("m-0 max-w-full", thumb ? "h-full w-full object-cover" : cn("rounded-lg object-contain", bare ? "max-h-[440px] border border-border/70" : "max-h-[520px]"))}
+                className="m-0 h-full w-full max-w-full object-cover"
               />
-              <Maximize2 aria-hidden className={cn("absolute rounded bg-background/90 p-1 text-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100", thumb ? "bottom-1.5 right-1.5 h-5 w-5" : "bottom-2 right-2 h-6 w-6")} />
+              <Maximize2 aria-hidden className="absolute bottom-1.5 right-1.5 h-5 w-5 rounded bg-background/90 p-1 text-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />
             </button>
           </Dialog.Trigger>
+        ) : (
+          <span className="group relative inline-block max-w-full align-top">
+            <Dialog.Trigger asChild>
+              <button
+                type="button"
+                aria-label={fill(t("chat_media.expand"), { file: label })}
+                className="block max-w-full cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <img
+                  key={revision}
+                  src={safe!}
+                  alt={label}
+                  loading="lazy"
+                  decoding="async"
+                  onError={() => { setFailedSource(src); setExpanded(false); }}
+                  className={cn("m-0 block max-w-full rounded-lg object-contain", bare ? "max-h-[440px] border border-border/70" : "max-h-[520px]")}
+                />
+              </button>
+            </Dialog.Trigger>
+            <ImageHoverOverlay href={safe!} label={label} bare={bare} />
+          </span>
         ) : kind === "video" ? (
           <video
             ref={node => { playerRef.current = node; }}
@@ -520,7 +579,7 @@ export function MediaPreview({
             className="w-full"
           />
         )}
-        {bare ? null : safe ? <MediaDownloadLink href={safe} label={label} /> : <span className="text-xs text-muted-foreground">{label}</span>}
+        {bare || (kind === "image" && !failed && safe) ? null : safe ? <MediaDownloadLink href={safe} label={label} /> : <span className="text-xs text-muted-foreground">{label}</span>}
         {kind === "image" && safe ? <MediaViewerContent src={safe} label={label} items={activeGallery.length > 1 ? activeGallery : undefined} /> : null}
       </span>
     </Dialog.Root>
