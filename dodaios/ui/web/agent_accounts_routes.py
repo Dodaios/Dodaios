@@ -23,7 +23,7 @@ import time
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from dodaios import agent_accounts, agent_login_flow
@@ -232,7 +232,7 @@ async def create_account(req: AccountCreateRequest) -> dict[str, Any]:
 
 
 @router.put("/active", summary="Switch which subscription new terminals use")
-async def set_active(req: ActiveRequest) -> dict[str, Any]:
+async def set_active(req: ActiveRequest, request: Request) -> dict[str, Any]:
     """Point new terminals of one CLI at another subscription.
 
     Running panes are untouched on purpose: each carries the account it was
@@ -244,6 +244,9 @@ async def set_active(req: ActiveRequest) -> dict[str, Any]:
         account = await asyncio.to_thread(agent_accounts.set_active, platform, req.account_id)
     except AccountError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    from dodaios.ui.web.provider_routes import _invalidate_section_health_state
+
+    _invalidate_section_health_state(request)
     return {
         "ok": True,
         "active_account": account.id,
@@ -334,10 +337,15 @@ async def start_login_flow(account_id: str) -> dict[str, Any]:
     "/login-flow/{flow_id}",
     summary="State of a running in-app sign-in",
 )
-async def get_login_flow(flow_id: str) -> dict[str, Any]:
+async def get_login_flow(flow_id: str, request: Request) -> dict[str, Any]:
     """Polled by the sign-in dialog: status, the sign-in URL, and what the CLI
     is currently showing. Never carries a credential."""
-    return _flow_or_404(await asyncio.to_thread(agent_login_flow.flow_state, flow_id))
+    state = await asyncio.to_thread(agent_login_flow.flow_state, flow_id)
+    if state is not None and state.get("status") == "success":
+        from dodaios.ui.web.provider_routes import _invalidate_section_health_state
+
+        _invalidate_section_health_state(request)
+    return _flow_or_404(state)
 
 
 @router.post(
@@ -376,7 +384,7 @@ async def rename(account_id: str, req: AccountRenameRequest) -> dict[str, Any]:
     summary="Remove a subscription",
     openapi_extra={"x-jarvis-dangerous": True},
 )
-async def delete(account_id: str, remove_files: bool = False) -> dict[str, Any]:
+async def delete(account_id: str, request: Request, remove_files: bool = False) -> dict[str, Any]:
     """Forget an added subscription; optionally erase its stored login too.
 
     ``remove_files`` defaults to false because forgetting is reversible and
@@ -389,6 +397,9 @@ async def delete(account_id: str, remove_files: bool = False) -> dict[str, Any]:
         )
     except AccountError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    from dodaios.ui.web.provider_routes import _invalidate_section_health_state
+
+    _invalidate_section_health_state(request)
     return {
         "ok": True,
         "message": f"{account.label} was removed.",

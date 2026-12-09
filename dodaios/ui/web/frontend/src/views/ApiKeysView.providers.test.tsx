@@ -290,6 +290,46 @@ describe("ApiKeysView — Live calls", () => {
     renderPage();
     expect(await screen.findByTestId("apikeys-agents")).toBeTruthy();
   });
+
+  it("does not falsely treat Gemini Live subscription readiness as an API key", async () => {
+    routeOverrides.geminiAccess = () => ({ ok: true, status: 200, body: { mode: "subscription", installed: true } });
+    routeOverrides.providers = {
+      providers: PROVIDERS.map((p) => (
+        p.id === "gemini-live"
+          ? { ...p, configured: true, active: true, secrets_set: { realtime_gemini_api_key: false }, secrets_effective: { realtime_gemini_api_key: false } }
+          : p
+      )),
+    };
+    renderPage();
+    const voice = await screen.findByTestId("apikeys-voice");
+    const chooser = await within(voice).findByTestId("gemini-live-access");
+    expect(within(chooser).getByRole("radio", { name: "Subscription" }).getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(within(chooser).getByRole("radio", { name: "API key" }));
+    expect(calls.some((c) => c.url === "/api/realtime/switch")).toBe(false);
+    const saveBtn = await within(voice).findByRole("button", { name: "Save and use Gemini Live" });
+    expect((saveBtn as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows a disabled save action when picking Gemini Live without an API key", async () => {
+    routeOverrides.providers = {
+      providers: PROVIDERS.map((p) => {
+        if (p.id === "gemini-live") {
+          return { ...p, configured: false, active: false, secrets_set: { realtime_gemini_api_key: false }, secrets_effective: { realtime_gemini_api_key: false } };
+        }
+        if (p.id === "openai-live") return { ...p, active: true };
+        return p;
+      }),
+    };
+    renderPage();
+    const voice = await screen.findByTestId("apikeys-voice");
+    fireEvent.click(await within(voice).findByTestId("live-model-picker"));
+    fireEvent.click(await screen.findByRole("option", { name: "Gemini Live" }));
+    await within(voice).findByTestId("gemini-live-access");
+    const saveBtn = await within(voice).findByRole("button", { name: "Save and use Gemini Live" });
+    expect((saveBtn as HTMLButtonElement).disabled).toBe(true);
+    expect(calls.some((c) => c.url === "/api/realtime/switch")).toBe(false);
+  });
 });
 
 describe("ApiKeysView — Agents", () => {

@@ -33,7 +33,7 @@ from .env_prefix import accepted_names
 from .google_auth_config import GoogleAuthConfig
 from .identity_boot import resolve_config_file
 from .instance import current_instance, data_dir_source, resolve_data_dir
-from .live_config import LiveConfig
+from .live_config import LIVE_PERSISTED_ENV_KEYS, LiveConfig
 from .marketplace_config import MarketplaceConfig
 from .pet_defaults import DEFAULT_PET_ID
 from .protocols import RiskTier
@@ -3053,13 +3053,8 @@ _PERSISTED_PROVIDER_ENV_KEYS: tuple[str, ...] = (
     "JARVIS__GOOGLE__VERTEX_PROJECT",
     "JARVIS__GOOGLE__VERTEX_LOCATION",
     "JARVIS__GOOGLE__SERVICE_ACCOUNT_PATH",
-    # GPT-Live profile.
-    "JARVIS__LIVE__MODEL",
-    "JARVIS__LIVE__VOICE",
-    "JARVIS__LIVE__BACKEND_MODEL",
-    "JARVIS__LIVE__REASONING_EFFORT",
-    "JARVIS__LIVE__WEB_SEARCH",
-    "JARVIS__LIVE__CONFIGURED",
+    # GPT-Live profile (every scalar key mirrored by the drift guard).
+    *LIVE_PERSISTED_ENV_KEYS,
 )
 
 

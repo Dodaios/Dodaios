@@ -301,3 +301,65 @@ it("auto-activates GPT-Live when selected via the realtime model picker", async 
   expect(writes[0]).toMatchObject({ backend_model: "chosen-model", configured: true });
   client.clear();
 });
+
+it("refreshes subscription accounts and profile when jarvis:subscription-changed fires", async () => {
+  let connected = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/agent-accounts") {
+        return {
+          ok: true,
+          json: async () => ({
+            platforms: [{
+              platform: "codex",
+              active_account: "codex:default",
+              accounts: [{ id: "codex:default", label: "ChatGPT", connected, mode: connected ? "subscription" : "unknown" }],
+            }],
+          }),
+        };
+      }
+      if (path.includes("auth_mode=chatgpt_subscription")) {
+        return {
+          ok: true,
+          json: async () => ({ models: [{ id: "sub-model", label: "Sub Model" }], voices: ["cove"], efforts: ["medium"] }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          key_ready: false,
+          active: false,
+          agent_configured: true,
+          subscription: { account_id: "codex:default", account_connected: connected, voice_status: "unverified" },
+          profile: {
+            auth_mode: "chatgpt_subscription",
+            model: "gpt-live-1",
+            voice: "gleam",
+            backend_model: "",
+            reasoning_effort: "medium",
+            subscription_account_id: "codex:default",
+            subscription_voice: "cove",
+            subscription_backend_model: "sub-model",
+            subscription_reasoning_effort: "medium",
+            web_search: true,
+            instructions: "",
+            backend_instructions: "",
+            configured: true,
+          },
+        }),
+      };
+    }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><LiveProfile /></QueryClientProvider>);
+  await waitFor(() =>
+    expect(screen.getByTestId("live-profile-status").textContent).toContain("live.subscription_sign_in"),
+  );
+  connected = true;
+  fireEvent(window, new CustomEvent("jarvis:subscription-changed", { detail: { kind: "codex" } }));
+  await waitFor(() =>
+    expect((screen.getByRole("button", { name: "live.save" }) as HTMLButtonElement).disabled).toBe(false),
+  );
+  client.clear();
+});

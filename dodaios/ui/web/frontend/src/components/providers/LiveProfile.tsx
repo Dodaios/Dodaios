@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Segmented, SettingsGroup, SettingsRow, SettingsSection } from "@/views/apikeys/settingsUi";
 import { ProviderLogo } from "./ProviderLogo";
 import { fetchAgentAccounts } from "@/lib/agentAccountsApi";
+import { SUBSCRIPTION_CHANGED } from "@/lib/providerFamilies";
 import { LiveSubscriptionAccount } from "./LiveSubscriptionAccount";
 import { useRestartApp } from "@/hooks/useRestartApp";
 
@@ -159,8 +160,17 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
     const credentialsChanged = () => {
       void queryClient.invalidateQueries({ queryKey: ["live-profile"] });
     };
+    const subscriptionChanged = () => {
+      void queryClient.invalidateQueries({ queryKey: ["live-profile"] });
+      void queryClient.invalidateQueries({ queryKey: ["live-subscription-accounts"] });
+      void queryClient.invalidateQueries({ queryKey: ["live-options", "chatgpt_subscription"] });
+    };
     window.addEventListener("jarvis:secret-configured", credentialsChanged);
-    return () => window.removeEventListener("jarvis:secret-configured", credentialsChanged);
+    window.addEventListener(SUBSCRIPTION_CHANGED, subscriptionChanged);
+    return () => {
+      window.removeEventListener("jarvis:secret-configured", credentialsChanged);
+      window.removeEventListener(SUBSCRIPTION_CHANGED, subscriptionChanged);
+    };
   }, [queryClient]);
   const saved = profile.data?.profile;
   const dirty = Boolean(value && saved && JSON.stringify(value) !== JSON.stringify(saved));
@@ -363,6 +373,8 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
                   void queryClient.invalidateQueries({ queryKey: ["live-subscription-accounts"] });
                   void queryClient.invalidateQueries({ queryKey: ["live-profile"] });
                   void queryClient.invalidateQueries({ queryKey: ["live-options", "chatgpt_subscription"] });
+                  window.dispatchEvent(new CustomEvent(SUBSCRIPTION_CHANGED, { detail: { kind: "codex" } }));
+                  window.dispatchEvent(new CustomEvent("jarvis:realtime-switched"));
                 }} />
               {accounts.isError ? <p role="alert" className="mt-2 text-xs text-destructive">{t("live.subscription_accounts_failed")}</p> : null}
             </div>

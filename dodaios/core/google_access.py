@@ -144,8 +144,10 @@ def set_google_live_access(access: str, *, path: Path | None = None) -> None:
             doc["brain"]["realtime"] = tomlkit.table()
         doc["google"]["live_access"] = access
         doc["brain"]["realtime"]["provider"] = PROVIDER
+        if "model" in doc["brain"]["realtime"] and doc["brain"]["realtime"]["model"]:
+            doc["brain"]["realtime"]["model"] = ""
         cw._write_doc(target, doc, bom)
     cw.clear_config_cache()
     # A saved GPT-Live profile pins brain.realtime in the drift-guard
     # reference; move the pin too, or the guard reverts this choice.
-    follow_realtime_choice({"provider": PROVIDER})
+    follow_realtime_choice({"provider": PROVIDER, "model": ""})

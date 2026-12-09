@@ -38,7 +38,12 @@ from .config import (
     OllamaModelOptions,
     clear_config_cache,
 )
-from .realtime_drift_pin import follow_realtime_choice
+from .realtime_drift_pin import (
+    follow_realtime_choice,
+    patch_realtime_table_key,
+    set_realtime_table_fields,
+    sync_live_profile_layers,
+)
 
 log = logging.getLogger(__name__)
 
@@ -1409,6 +1414,8 @@ def migrate_removed_codex_realtime_provider(*, path: Path = DEFAULT_CONFIG_FILE)
             _select_chatgpt_live(doc)
         _write_doc(path, doc, bom)
     clear_config_cache()
+    if "provider" in pinned:
+        follow_realtime_choice({"provider": _CHATGPT_LIVE_PROVIDER, "model": _CHATGPT_LIVE_MODEL})
     return True
 
 
@@ -1445,27 +1452,28 @@ def migrate_retired_voice_pipeline(*, path: Path = DEFAULT_CONFIG_FILE) -> bool:
         if voice is None or ("mode" not in voice and "profile" not in voice):
             return False
         profile = str(voice.get("profile") or "").strip().lower()
+        selected_chatgpt = False
         if profile == _RETIRED_SUBSCRIPTION_VOICE_PROFILE:
             live = doc.get("live")
             if live is None or not bool(live.get("configured")):
                 _select_chatgpt_live(doc)
+                selected_chatgpt = True
         for key in ("mode", "profile"):
             if key in voice:
                 del voice[key]
         _write_doc(path, doc, bom)
     clear_config_cache()
     _drop_config_soll_keys("voice", ("mode", "profile"))  # i18n-allow
+    if selected_chatgpt:
+        follow_realtime_choice({"provider": _CHATGPT_LIVE_PROVIDER, "model": _CHATGPT_LIVE_MODEL})
     return True
 
 
 def set_realtime_provider(provider: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist the active realtime-voice provider to ``[brain.realtime] provider``.
-
-    ``provider`` is a realtime-tier id (e.g. ``"gemini-live"``). A drift-guard
-    pin on the key follows (:mod:`dodaios.core.realtime_drift_pin`).
-    """
-    _patch_realtime_provider_toml(path, provider)
-    follow_realtime_choice({"provider": provider})
+    """Persist ``[brain.realtime] provider``, clearing a stale model on switch."""
+    changed = _patch_realtime_provider_toml(path, provider)
+    clear_config_cache()
+    follow_realtime_choice({"provider": provider, **({"model": ""} if changed else {})})
 
 
 def set_realtime_fallback_provider(provider: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
@@ -1478,6 +1486,7 @@ def set_realtime_fallback_provider(provider: str, *, path: Path = DEFAULT_CONFIG
     :func:`set_realtime_provider`.
     """
     _patch_realtime_provider_toml(path, provider, key="fallback_provider")
+    clear_config_cache()
     follow_realtime_choice({"fallback_provider": provider})
 
 
@@ -2555,22 +2564,18 @@ def set_live_profile(values: dict, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
     effective = profile.for_session()
     if not profile.configured or not effective.backend_model.strip():
         raise ValueError("Select a thinking model before enabling GPT-Live.")
+    dumped = profile.model_dump()
     path = _ensure_writable_config_path(path)
     with _WRITE_LOCK:
         doc, bom = _read_doc(path)
         backup = path.with_name(path.name + ".pre-live.bak")
         if not backup.exists():
             _atomic_write(backup, path.read_text(encoding="utf-8"))
-        doc["live"] = profile.model_dump()
-        if "brain" not in doc:
-            doc["brain"] = tomlkit.table()
-        doc["brain"]["realtime"] = {"provider": profile.provider_id, "model": effective.model}
+        doc["live"] = dumped
+        set_realtime_table_fields(doc, profile.provider_id, effective.model)
         _write_doc(path, doc, bom)
     clear_config_cache()
-    _update_config_soll_section("live", profile.model_dump())  # i18n-allow
-    _update_config_soll_section(  # i18n-allow
-        "brain.realtime", {"provider": profile.provider_id, "model": effective.model}
-    )
+    sync_live_profile_layers(dumped, profile.provider_id, effective.model)
 
 
 def _write_doc(path: Path, doc: TOMLDocument, had_bom: bool) -> None:
@@ -3023,7 +3028,7 @@ def _patch_worker_provider_toml(
         return model
 
 
-def _patch_realtime_provider_toml(path: Path, name: str, *, key: str = "provider") -> None:
+def _patch_realtime_provider_toml(path: Path, name: str, *, key: str = "provider") -> bool:
     """Set ``[brain.realtime] <key> = name`` in the TOML.
 
     Unlike :func:`_patch_table`, this walks the NESTED ``brain`` -> ``realtime``
@@ -3032,30 +3037,17 @@ def _patch_realtime_provider_toml(path: Path, name: str, *, key: str = "provider
     ``[brain.realtime]`` section) — mirrors :func:`_patch_worker_provider_toml`.
     Creates either level if missing. Preserves comments, sibling keys, and the
     optional BOM.
+
+    Returns ``True`` when ``key == "provider"`` actually changed the provider
+    (and clears an existing stale ``model`` pin on that switch).
     """
     path = _ensure_writable_config_path(path)
 
     with _WRITE_LOCK:
-        raw = path.read_text(encoding="utf-8")
-        had_bom = raw.startswith(_BOM)
-        if had_bom:
-            raw = raw[len(_BOM) :]
-        doc: TOMLDocument = tomlkit.parse(raw)
-
-        brain = doc.get("brain")
-        if brain is None:
-            brain = tomlkit.table()
-            doc["brain"] = brain
-        realtime = brain.get("realtime")
-        if realtime is None:
-            realtime = tomlkit.table()
-            brain["realtime"] = realtime
-        realtime[key] = name
-
-        out = tomlkit.dumps(doc)
-        if had_bom:
-            out = _BOM + out
-        _atomic_write(path, out)
+        doc, had_bom = _read_doc(path)
+        changed = patch_realtime_table_key(doc, name, key=key)
+        _write_doc(path, doc, had_bom)
+        return changed
 
 
 def _patch_computer_use_provider_toml(path: Path, name: str) -> None:

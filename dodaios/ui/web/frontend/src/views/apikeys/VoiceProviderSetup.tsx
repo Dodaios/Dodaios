@@ -5,11 +5,11 @@ import { ProviderCard } from "@/components/providers/tier/ProviderCard";
 import { BrandedSelect } from "@/components/ui/select";
 import { SettingsGroup, SettingsRow } from "@/views/apikeys/settingsUi";
 import { GeminiLiveAccess } from "@/views/apikeys/GeminiLiveAccess";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { useStatusLightStore } from "@/components/layout/statusLightStore";
 import { Button } from "@/components/ui/button";
-import { PROVIDER_BACKEND_UNREACHABLE, sectionHealthForSubject, useProviders } from "@/hooks/useProviders";
+import { PROVIDER_BACKEND_UNREACHABLE, sectionHealthForSubject, useProviders, type ProviderTier } from "@/hooks/useProviders";
 import { APIKEYS_TAB_EVENT, requestedApiKeysProvider, takeRequestedApiKeysProvider } from "@/lib/apiKeysTab";
 import { subscriptionConnected, useProviderFamilies } from "@/lib/providerFamilies";
 import { useLocaleChunk, useT } from "@/i18n";
@@ -61,6 +61,30 @@ export function VoiceProviderSetup({
     }
   }, [models, focusTick]);
   const active = models.find((p) => p.active);
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
+  const serverActiveIdRef = useRef<string | undefined>(active?.id);
+  const optimisticIdRef = useRef<string | null>(null);
+  const handleActivateOptimistic = useCallback(
+    (tier: ProviderTier, id: string) => {
+      if (tier === "realtime") optimisticIdRef.current = id;
+      setActiveOptimistic(tier, id);
+    },
+    [setActiveOptimistic],
+  );
+  useEffect(() => {
+    if (optimisticIdRef.current !== null && active?.id === optimisticIdRef.current) {
+      return;
+    }
+    optimisticIdRef.current = null;
+    const prevServerActiveId = serverActiveIdRef.current;
+    serverActiveIdRef.current = active?.id;
+    // If an external change moved the confirmed active provider away from our
+    // local draft pick, release the stale override so the picker tracks live state.
+    if (pickedRef.current && active?.id && active.id !== prevServerActiveId && active.id !== pickedRef.current) {
+      setPicked("");
+    }
+  }, [active?.id]);
   const selected = models.find((p) => p.id === picked) ?? active ?? models[0];
   const userPicked = Boolean(picked && selected && picked === selected.id);
   const VoiceProviderCard = selected?.id === "gemini-live" ? GeminiLiveAccess : ProviderCard;
@@ -131,7 +155,7 @@ export function VoiceProviderSetup({
                 descriptor={selected}
                 autoActivate={userPicked}
                 onChanged={refetch}
-                onActivateOptimistic={setActiveOptimistic}
+                onActivateOptimistic={handleActivateOptimistic}
                 autoActivateOnSave={userPicked || !providers.some((p) => p.tier === "realtime" && p.active)}
                 health={selected.active ? sectionHealthForSubject(health.realtime, selected.id) : undefined}
               />

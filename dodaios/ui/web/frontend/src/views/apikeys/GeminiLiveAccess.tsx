@@ -21,6 +21,7 @@ const refusals = new Set(["missing_cli", "update_cli", "sign_in", "plan_required
 export function GeminiLiveAccess({
   descriptor,
   onChanged,
+  onActivateOptimistic,
   preferConnectedSubscription,
   autoActivate = false,
 }: ComponentProps<typeof ProviderCard> & {
@@ -51,8 +52,10 @@ export function GeminiLiveAccess({
     retry: false,
   });
   const supportsSubscription = profile.data?.supportsSubscription !== false;
-  const keyReady = descriptor.secret_keys.some((k) =>
-    descriptor.secrets_effective?.[k] || descriptor.secrets_set?.[k]) || descriptor.configured;
+  const hasEffectiveMap = descriptor.secrets_effective !== undefined;
+  const keyReady = hasEffectiveMap
+    ? descriptor.secret_keys.some((k) => Boolean(descriptor.secrets_effective?.[k] || descriptor.secrets_set?.[k]))
+    : descriptor.secret_keys.some((k) => Boolean(descriptor.secrets_set?.[k])) || descriptor.configured;
   const suggestSubscription = preferConnectedSubscription && supportsSubscription && !keyReady && !descriptor.active;
   const mode = draft ?? (suggestSubscription ? "subscription" : profile.data?.mode ?? "api_key");
   const pending = mode !== profile.data?.mode;
@@ -72,6 +75,7 @@ export function GeminiLiveAccess({
       setDraft(null);
       setMessage(result.access_status && refusals.has(result.access_status)
         ? t(`antigravity_voice.${result.access_status}`) : t("live.saved"));
+      onActivateOptimistic?.(descriptor.tier, descriptor.id);
       onChanged();
       window.dispatchEvent(new CustomEvent("jarvis:realtime-switched"));
     } catch (error) {
@@ -98,7 +102,7 @@ export function GeminiLiveAccess({
         </h2>
         {saved ? <span className="text-xs text-muted-foreground">{t("google_live.selected")}</span> : saving ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label={t("live.loading")} />
-        ) : (saveFailed || !autoActivate) ? (
+        ) : (saveFailed || !autoActivate || !canSave) ? (
           <Button size="sm" variant="outline" disabled={!canSave}
             onClick={() => void save()}>{t("google_live.save")}</Button>
         ) : null}
@@ -111,9 +115,13 @@ export function GeminiLiveAccess({
               setDraft(v);
               setMessage("");
               setSaveFailed(false);
-              attemptedRef.current = `${descriptor.id}:${v}`;
               const targetReady = v === "subscription" ? supportsSubscription : keyReady;
-              if (profile.data && targetReady) void save(v);
+              if (profile.data && targetReady) {
+                attemptedRef.current = `${descriptor.id}:${v}`;
+                void save(v);
+              } else {
+                attemptedRef.current = null;
+              }
             }}
             options={[
               { value: "subscription", label: t("providers_page.access_subscription") },

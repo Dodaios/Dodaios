@@ -155,7 +155,16 @@ const queryClient = new QueryClient({
 
 // A subscription signed in or out changes which models every picker offers.
 window.addEventListener(SUBSCRIPTION_CHANGED, () => {
-  for (const queryKey of [AGENT_PROVIDER_PREFS_KEY, ["agent-chat"], ["society", "providers"], ["society", "model-menu"]]) {
+  for (const queryKey of [
+    AGENT_PROVIDER_PREFS_KEY,
+    ["agent-chat"],
+    ["society", "providers"],
+    ["society", "model-menu"],
+    ["live-profile"],
+    ["live-subscription-accounts"],
+    ["live-options"],
+    ["gemini-live-access"],
+  ]) {
     void queryClient.invalidateQueries({ queryKey });
   }
 });
