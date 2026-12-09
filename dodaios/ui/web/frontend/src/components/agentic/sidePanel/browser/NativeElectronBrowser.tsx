@@ -117,13 +117,15 @@ export function NativeElectronBrowser() {
   const [activeDraft, setActiveDraft] = useState<BrowserAnnotationDraft | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [attachingAnnotations, setAttachingAnnotations] = useState(false);
-  const [justAttached, setJustAttached] = useState(false);
   const [snapshotUrl, setSnapshotUrl] = useState("");
   const prevOccludedRef = useRef(false);
   const annotateModeRef = useRef(false);
   annotateModeRef.current = annotateMode;
   const attachRef = useRef<() => void>(() => {});
   const toggleAnnotateRef = useRef<() => void>(() => {});
+  const sentNonce = useBrowserAnnotationsStore((state) => state.sentNonce);
+  const lastSentNonceRef = useRef(sentNonce);
+  const liveBundleId = `live:${SURFACE_ID}:${surface?.activeTabId ?? "default"}`;
 
   const pending = useIdeBrowserLinkStore((store) => store.pending);
   const sidePanelLayout = useIdeSidePanelStore((store) => store.layout);
@@ -214,6 +216,22 @@ export function NativeElectronBrowser() {
       useNativeBrowserArea.getState().setArea(SURFACE_ID, null);
     };
   }, [bridge, initialUrl]);
+
+  // When the user sends their prompt in ThreadComposer, clear the sent pins on the browser tab.
+  useEffect(() => {
+    if (sentNonce === lastSentNonceRef.current) return;
+    lastSentNonceRef.current = sentNonce;
+    setAnnotations([]);
+    setActiveDraft(null);
+    setAnnotateMode(false);
+    setSnapshotAnnotateMode(false);
+    if (bridge?.syncAnnotations) {
+      void bridge.syncAnnotations(SURFACE_ID, []).catch(() => {});
+    }
+    if (bridge?.setAnnotateMode) {
+      void bridge.setAnnotateMode(SURFACE_ID, false).catch(() => {});
+    }
+  }, [sentNonce, bridge]);
 
   // Open links queued from the IDE or chat directly in the native Chromium surface.
   useEffect(() => {
@@ -310,7 +328,6 @@ export function NativeElectronBrowser() {
     annotateMode,
     annotations.length,
     Boolean(activeDraft),
-    justAttached,
     surface?.tabs.length,
     surface?.errorText,
     sidePanelLayout,
@@ -362,7 +379,6 @@ export function NativeElectronBrowser() {
   const toggleAnnotate = useCallback(() => {
     if (!bridge || showStartPage) return;
     const next = !annotateMode;
-    setJustAttached(false);
     if (!next) {
       setAnnotateMode(false);
       setSnapshotAnnotateMode(false);
@@ -408,6 +424,81 @@ export function NativeElectronBrowser() {
   }, [bridge, annotateMode, showStartPage, t]);
   toggleAnnotateRef.current = toggleAnnotate;
 
+  /**
+   * Automatically attach & keep the current browser comments synced live in the
+   * active Dodaios prompt composer (including an up-to-date annotated PNG).
+   */
+  const syncLiveToComposer = useCallback(
+    async (nextList: BrowserAnnotation[], { closeAfter = false } = {}) => {
+      const target = resolveActiveComposerTarget();
+      if (!target) return;
+      if (nextList.length === 0) {
+        useBrowserAnnotationsStore.getState().removeBundle(target, liveBundleId);
+        return;
+      }
+      // Immediately reflect text/comments in the composer with zero lag.
+      useBrowserAnnotationsStore.getState().upsertLiveBundle(target, {
+        id: liveBundleId,
+        url: currentUrl,
+        pageTitle: surface?.title || "",
+        annotations: nextList,
+      });
+      if (!bridge) return;
+      setAttachingAnnotations(true);
+      try {
+        let screenshotDataUrl = "";
+        let capturedUrl = currentUrl;
+        let capturedTitle = surface?.title || "";
+        if (snapshotAnnotateMode) {
+          const stageRect = stageRef.current?.getBoundingClientRect();
+          screenshotDataUrl = await burnAnnotationsOntoImageDataUrl(
+            snapshotUrl,
+            nextList,
+            stageRect?.width ?? 0,
+            stageRect?.height ?? 0,
+          );
+        } else if (bridge.captureAnnotatedSnapshot) {
+          try {
+            const res = await bridge.captureAnnotatedSnapshot(SURFACE_ID);
+            if (res.ok) {
+              screenshotDataUrl = res.dataUrl || "";
+              if (res.url) capturedUrl = res.url;
+              if (res.title) capturedTitle = res.title;
+            }
+          } catch {
+            const fallbackSnap = await bridge.captureSnapshot(SURFACE_ID).catch(() => ({ ok: false, dataUrl: "" }));
+            if (fallbackSnap.ok && fallbackSnap.dataUrl) {
+              const stageRect = stageRef.current?.getBoundingClientRect();
+              screenshotDataUrl = await burnAnnotationsOntoImageDataUrl(
+                fallbackSnap.dataUrl,
+                nextList,
+                stageRect?.width ?? 0,
+                stageRect?.height ?? 0,
+              );
+            }
+          }
+        }
+        useBrowserAnnotationsStore.getState().upsertLiveBundle(target, {
+          id: liveBundleId,
+          url: capturedUrl,
+          pageTitle: capturedTitle,
+          annotations: nextList,
+          screenshotDataUrl: screenshotDataUrl || undefined,
+        });
+        if (closeAfter) {
+          setAnnotateMode(false);
+          setSnapshotAnnotateMode(false);
+          if (!snapshotAnnotateMode && bridge.setAnnotateMode) {
+            void bridge.setAnnotateMode(SURFACE_ID, false).catch(() => {});
+          }
+        }
+      } finally {
+        setAttachingAnnotations(false);
+      }
+    },
+    [bridge, currentUrl, liveBundleId, snapshotAnnotateMode, snapshotUrl, surface?.title],
+  );
+
   const saveDraftComment = useCallback(
     (comment: string) => {
       if (!activeDraft) return;
@@ -439,10 +530,17 @@ export function NativeElectronBrowser() {
       setAnnotations(next);
       setActiveDraft(null);
       if (!snapshotAnnotateMode && bridge?.syncAnnotations) {
-        void bridge.syncAnnotations(SURFACE_ID, next).catch(() => {});
+        void bridge
+          .syncAnnotations(SURFACE_ID, next)
+          .catch(() => {})
+          .finally(() => {
+            void syncLiveToComposer(next);
+          });
+      } else {
+        void syncLiveToComposer(next);
       }
     },
-    [activeDraft, annotations, bridge, currentUrl, snapshotAnnotateMode, surface?.title],
+    [activeDraft, annotations, bridge, currentUrl, snapshotAnnotateMode, surface?.title, syncLiveToComposer],
   );
 
   const cancelDraftComment = useCallback(() => {
@@ -460,10 +558,17 @@ export function NativeElectronBrowser() {
       setAnnotations(next);
       if (activeDraft?.annotationId === id) setActiveDraft(null);
       if (!snapshotAnnotateMode && bridge?.syncAnnotations) {
-        void bridge.syncAnnotations(SURFACE_ID, next).catch(() => {});
+        void bridge
+          .syncAnnotations(SURFACE_ID, next)
+          .catch(() => {})
+          .finally(() => {
+            void syncLiveToComposer(next);
+          });
+      } else {
+        void syncLiveToComposer(next);
       }
     },
-    [annotations, activeDraft?.annotationId, bridge, snapshotAnnotateMode],
+    [annotations, activeDraft?.annotationId, bridge, snapshotAnnotateMode, syncLiveToComposer],
   );
 
   const clearAnnotations = useCallback(() => {
@@ -472,7 +577,8 @@ export function NativeElectronBrowser() {
     if (!snapshotAnnotateMode && bridge?.syncAnnotations) {
       void bridge.syncAnnotations(SURFACE_ID, []).catch(() => {});
     }
-  }, [bridge, snapshotAnnotateMode]);
+    void syncLiveToComposer([]);
+  }, [bridge, snapshotAnnotateMode, syncLiveToComposer]);
 
   const focusAnnotation = useCallback(
     (id: string) => {
@@ -489,68 +595,9 @@ export function NativeElectronBrowser() {
   );
 
   const attachAnnotationsToPrompt = useCallback(async () => {
-    if (!bridge || annotations.length === 0 || attachingAnnotations) return;
-    const target = resolveActiveComposerTarget();
-    if (!target) return;
-    setAttachingAnnotations(true);
-    try {
-      let screenshotDataUrl = "";
-      let capturedAnnotations = annotations;
-      let capturedUrl = currentUrl;
-      let capturedTitle = surface?.title || "";
-      if (snapshotAnnotateMode) {
-        const stageRect = stageRef.current?.getBoundingClientRect();
-        screenshotDataUrl = await burnAnnotationsOntoImageDataUrl(
-          snapshotUrl,
-          annotations,
-          stageRect?.width ?? 0,
-          stageRect?.height ?? 0,
-        );
-      } else if (bridge.captureAnnotatedSnapshot) {
-        try {
-          const res = await bridge.captureAnnotatedSnapshot(SURFACE_ID);
-          if (res.ok) {
-            screenshotDataUrl = res.dataUrl || "";
-            if (Array.isArray(res.annotations) && res.annotations.length > 0) {
-              capturedAnnotations = res.annotations;
-            }
-            if (res.url) capturedUrl = res.url;
-            if (res.title) capturedTitle = res.title;
-          }
-        } catch {
-          const fallbackSnap = await bridge.captureSnapshot(SURFACE_ID).catch(() => ({ ok: false, dataUrl: "" }));
-          if (fallbackSnap.ok && fallbackSnap.dataUrl) {
-            const stageRect = stageRef.current?.getBoundingClientRect();
-            screenshotDataUrl = await burnAnnotationsOntoImageDataUrl(
-              fallbackSnap.dataUrl,
-              annotations,
-              stageRect?.width ?? 0,
-              stageRect?.height ?? 0,
-            );
-          }
-        }
-      }
-      useBrowserAnnotationsStore.getState().attachBundle(target, {
-        url: capturedUrl,
-        pageTitle: capturedTitle,
-        annotations: capturedAnnotations,
-        screenshotDataUrl: screenshotDataUrl || undefined,
-      });
-      setAnnotations([]);
-      setAnnotateMode(false);
-      setSnapshotAnnotateMode(false);
-      setJustAttached(true);
-      if (!snapshotAnnotateMode && bridge.syncAnnotations) {
-        void bridge.syncAnnotations(SURFACE_ID, []).catch(() => {});
-      }
-      if (!snapshotAnnotateMode && bridge.setAnnotateMode) {
-        void bridge.setAnnotateMode(SURFACE_ID, false).catch(() => {});
-      }
-      window.setTimeout(() => setJustAttached(false), 2600);
-    } finally {
-      setAttachingAnnotations(false);
-    }
-  }, [bridge, annotations, attachingAnnotations, currentUrl, surface?.title, snapshotAnnotateMode, snapshotUrl]);
+    if (annotations.length === 0 || attachingAnnotations) return;
+    await syncLiveToComposer(annotations, { closeAfter: true });
+  }, [annotations, attachingAnnotations, syncLiveToComposer]);
   attachRef.current = () => void attachAnnotationsToPrompt();
 
   const tabs = surface?.tabs ?? [];
@@ -724,7 +771,7 @@ export function NativeElectronBrowser() {
           data-testid="electron-browser-annotate-toggle"
           className={`${iconBtn} relative ${
             annotateMode || annotations.length > 0
-              ? "bg-amber-500/15 text-amber-600 hover:bg-amber-500/25 dark:text-amber-400"
+              ? "bg-secondary text-foreground"
               : ""
           }`}
           disabled={showStartPage}
@@ -737,7 +784,7 @@ export function NativeElectronBrowser() {
           {annotations.length > 0 && (
             <span
               data-testid="electron-browser-annotate-count"
-              className="absolute -right-0.5 -top-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-slate-950"
+              className="absolute -right-0.5 -top-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-foreground px-1 text-[9px] font-semibold tabular-nums text-background"
             >
               {annotations.length}
             </span>
@@ -790,7 +837,6 @@ export function NativeElectronBrowser() {
           annotateMode={annotateMode}
           annotations={annotations}
           attaching={attachingAnnotations}
-          justAttached={justAttached}
           onFocus={focusAnnotation}
           onRemove={removeAnnotation}
           onClear={clearAnnotations}

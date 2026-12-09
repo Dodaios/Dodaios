@@ -1,7 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
-  BrowserAnnotation,
   ElectronBrowserAnnotationsEvent,
   ElectronBrowserBridge,
   ElectronBrowserShortcut,
@@ -212,42 +211,17 @@ describe("NativeElectronBrowser via BrowserTab", () => {
     expect(bridge.newTab).toHaveBeenCalledWith("ide-browser", "https://docs.python.org/");
   });
 
-  it("toggles annotation mode, displays multiple numbered comments, and attaches them to the active composer", async () => {
+  it("toggles annotation mode, saves comments via the native composer, and auto-attaches them live to the active composer", async () => {
     const initial = makeState({ url: "http://localhost:5173/", title: "Local App" });
     const { bridge, emitAnnotations } = installFakeBridge(initial);
     useIdeThreadsStore.setState({
       selection: { projectId: "proj-1", sessionId: "sess-42" },
     });
 
-    const sampleAnnotations: BrowserAnnotation[] = [
-      {
-        id: "a1",
-        number: 1,
-        kind: "element",
-        url: "http://localhost:5173/",
-        comment: "Make header sticky",
-        rect: { x: 0, y: 0, width: 1200, height: 64 },
-        pageRect: { x: 0, y: 0, width: 1200, height: 64 },
-        viewport: { width: 1200, height: 800, scrollX: 0, scrollY: 0, dpr: 1 },
-        element: { tagName: "header", selector: "header.main" },
-        createdAt: 1,
-      },
-      {
-        id: "a2",
-        number: 2,
-        kind: "region",
-        url: "http://localhost:5173/",
-        comment: "Add search input here",
-        rect: { x: 200, y: 120, width: 300, height: 80 },
-        pageRect: { x: 200, y: 120, width: 300, height: 80 },
-        viewport: { width: 1200, height: 800, scrollX: 0, scrollY: 0, dpr: 1 },
-        createdAt: 2,
-      },
-    ];
     (bridge.captureAnnotatedSnapshot as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: true,
       dataUrl: "data:image/png;base64,iVBORw0KGgo=",
-      annotations: sampleAnnotations,
+      annotations: [],
       url: "http://localhost:5173/",
       title: "Local App",
     });
@@ -264,27 +238,45 @@ describe("NativeElectronBrowser via BrowserTab", () => {
       expect.objectContaining({ save: "Save" }),
     );
 
+    // Selecting an element in the page opens the Dodaios-native composer with dictation mic
     act(() => {
       emitAnnotations({
         surfaceId: "ide-browser",
         tabId: "tab_1",
         annotateMode: true,
-        annotations: sampleAnnotations,
+        annotations: [],
+        draft: {
+          mode: "new",
+          kind: "element",
+          url: "http://localhost:5173/",
+          pageTitle: "Local App",
+          rect: { x: 0, y: 0, width: 1200, height: 64 },
+          pageRect: { x: 0, y: 0, width: 1200, height: 64 },
+          viewport: { width: 1200, height: 800, scrollX: 0, scrollY: 0, dpr: 1 },
+          element: { tagName: "header", selector: "header.main" },
+        },
       });
     });
 
-    expect(screen.getAllByTestId("browser-annotation-pill")).toHaveLength(2);
-    expect(screen.getByTestId("electron-browser-annotate-count").textContent).toBe("2");
+    expect(screen.getByTestId("browser-annotation-composer")).toBeTruthy();
+    expect(screen.getByTestId("dictation-button")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("browser-annotation-input"), {
+      target: { value: "Make header sticky" },
+    });
 
     await act(async () => {
-      fireEvent.click(screen.getByTestId("browser-annotations-attach"));
+      fireEvent.click(screen.getByTestId("browser-annotation-save"));
+      await Promise.resolve();
       await Promise.resolve();
     });
 
+    expect(screen.getAllByTestId("browser-annotation-pill")).toHaveLength(1);
+    expect(screen.getByTestId("electron-browser-annotate-count").textContent).toBe("1");
     expect(bridge.captureAnnotatedSnapshot).toHaveBeenCalledWith("ide-browser");
     const staged = useBrowserAnnotationsStore.getState().byTarget["sess-42"];
     expect(staged).toHaveLength(1);
-    expect(staged[0].annotations).toHaveLength(2);
+    expect(staged[0].annotations[0].comment).toBe("Make header sticky");
     expect(staged[0].screenshotDataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
     expect(useBrowserAnnotationsStore.getState().pendingScreenshots["sess-42"]).toHaveLength(1);
   });

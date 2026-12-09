@@ -447,6 +447,7 @@ export function ThreadComposer({
   const lastQuoteFocus = useRef(quoteFocusNonce);
   const browserAnnotations = useBrowserAnnotationsStore((state) => state.byTarget[threadKey] ?? NO_BROWSER_ANNOTATIONS);
   const pendingBrowserShots = useBrowserAnnotationsStore((state) => state.pendingScreenshots[threadKey] ?? NO_PENDING_SCREENSHOTS);
+  const removedBrowserShots = useBrowserAnnotationsStore((state) => state.removedScreenshots[threadKey]);
   const browserAnnotFocusNonce = useBrowserAnnotationsStore((state) => state.focusNonce[threadKey] ?? 0);
   const lastBrowserAnnotFocus = useRef(browserAnnotFocusNonce);
   // Where a thread dragged over the box would land, drawn as a caret in the text.
@@ -588,13 +589,24 @@ export function ThreadComposer({
   useEffect(() => {
     if (pendingBrowserShots.length === 0) return;
     const shots = useBrowserAnnotationsStore.getState().consumePendingScreenshots(threadKey);
-    const pngFiles = shots
-      .map((shot) => dataUrlToPngFile(shot.dataUrl, shot.filename))
-      .filter((file): file is File => file !== null);
+    const pngFiles: File[] = [];
+    for (const shot of shots) {
+      if (shot.replace) files.remove(shot.filename);
+      const file = dataUrlToPngFile(shot.dataUrl, shot.filename);
+      if (file) pngFiles.push(file);
+    }
     if (pngFiles.length > 0) {
       files.attachFiles(pngFiles);
     }
-  }, [pendingBrowserShots, threadKey, files.attachFiles]);
+  }, [pendingBrowserShots, threadKey, files.attachFiles, files.remove]);
+
+  useEffect(() => {
+    if (!removedBrowserShots || removedBrowserShots.length === 0) return;
+    const names = useBrowserAnnotationsStore.getState().consumeRemovedScreenshots(threadKey);
+    for (const name of names) {
+      files.remove(name);
+    }
+  }, [removedBrowserShots, threadKey, files.remove]);
   const triggers = useMemo(() => provider?.typeahead ?? [], [provider]);
   const typeahead = useComposerTypeahead(textareaRef, value, setValue, {
     surface: "agent",

@@ -29,6 +29,8 @@ export interface PendingBrowserScreenshot {
   id: string;
   dataUrl: string;
   filename: string;
+  /** When true, replaces any existing attachment with the same filename instead of duplicating. */
+  replace?: boolean;
 }
 
 export const NO_BROWSER_ANNOTATIONS: readonly BrowserAnnotationBundle[] = [];
@@ -310,23 +312,36 @@ export async function burnAnnotationsOntoImageDataUrl(
 interface BrowserAnnotationsState {
   byTarget: Record<string, BrowserAnnotationBundle[]>;
   pendingScreenshots: Record<string, PendingBrowserScreenshot[]>;
+  removedScreenshots: Record<string, string[]>;
   focusNonce: Record<string, number>;
+  /** Incremented whenever a composer sends & consumes annotations so browser tabs clear their pins. */
+  sentNonce: number;
   attachBundle: (
     target: string,
     bundle: Omit<BrowserAnnotationBundle, "id" | "createdAt"> & { id?: string; createdAt?: number },
   ) => string | null;
+  /** Create or update a live auto-attached bundle in place; removes it if `annotations` is empty. */
+  upsertLiveBundle: (
+    target: string,
+    bundle: Omit<BrowserAnnotationBundle, "createdAt"> & { createdAt?: number },
+  ) => void;
   removeBundle: (target: string, bundleId: string) => void;
   removeAnnotation: (target: string, bundleId: string, annotationId: string) => void;
   takeBundles: (target: string) => BrowserAnnotationBundle[];
   restoreBundles: (target: string, bundles: readonly BrowserAnnotationBundle[]) => void;
   consumePendingScreenshots: (target: string) => PendingBrowserScreenshot[];
+  consumeRemovedScreenshots: (target: string) => string[];
   clearTarget: (target: string) => void;
 }
+
+export const LIVE_ANNOTATION_SCREENSHOT_NAME = "browser-annotations.png";
 
 export const useBrowserAnnotationsStore = create<BrowserAnnotationsState>((set, get) => ({
   byTarget: {},
   pendingScreenshots: {},
+  removedScreenshots: {},
   focusNonce: {},
+  sentNonce: 0,
 
   attachBundle: (target, raw) => {
     if (!target || !raw.annotations || raw.annotations.length === 0) return null;
@@ -367,6 +382,53 @@ export const useBrowserAnnotationsStore = create<BrowserAnnotationsState>((set, 
     return id;
   },
 
+  upsertLiveBundle: (target, raw) => {
+    if (!target || !raw.id) return;
+    if (!raw.annotations || raw.annotations.length === 0) {
+      get().removeBundle(target, raw.id);
+      return;
+    }
+    const normalizedAnnotations = raw.annotations.map((ann, idx) => ({
+      ...ann,
+      number: idx + 1,
+    }));
+    const bundle: BrowserAnnotationBundle = {
+      id: raw.id,
+      url: raw.url,
+      pageTitle: raw.pageTitle,
+      annotations: normalizedAnnotations,
+      screenshotDataUrl: raw.screenshotDataUrl,
+      createdAt: raw.createdAt ?? Date.now(),
+    };
+    set((state) => {
+      const existing = state.byTarget[target] ?? [];
+      const idx = existing.findIndex((b) => b.id === raw.id);
+      const nextList =
+        idx >= 0
+          ? existing.map((b, i) => (i === idx ? bundle : b))
+          : [...existing, bundle];
+      const nextPending = { ...state.pendingScreenshots };
+      if (bundle.screenshotDataUrl) {
+        const shots = (nextPending[target] ?? []).filter(
+          (s) => s.filename !== LIVE_ANNOTATION_SCREENSHOT_NAME,
+        );
+        nextPending[target] = [
+          ...shots,
+          {
+            id: raw.id,
+            dataUrl: bundle.screenshotDataUrl,
+            filename: LIVE_ANNOTATION_SCREENSHOT_NAME,
+            replace: true,
+          },
+        ];
+      }
+      return {
+        byTarget: { ...state.byTarget, [target]: nextList },
+        pendingScreenshots: nextPending,
+      };
+    });
+  },
+
   removeBundle: (target, bundleId) => {
     set((state) => {
       const existing = state.byTarget[target];
@@ -376,7 +438,11 @@ export const useBrowserAnnotationsStore = create<BrowserAnnotationsState>((set, 
       const next = { ...state.byTarget };
       if (filtered.length > 0) next[target] = filtered;
       else delete next[target];
-      return { byTarget: next };
+      const nextRemoved = { ...state.removedScreenshots };
+      if (filtered.length === 0) {
+        nextRemoved[target] = [...(nextRemoved[target] ?? []), LIVE_ANNOTATION_SCREENSHOT_NAME];
+      }
+      return { byTarget: next, removedScreenshots: nextRemoved };
     });
   },
 
@@ -398,9 +464,13 @@ export const useBrowserAnnotationsStore = create<BrowserAnnotationsState>((set, 
         }
       }
       const next = { ...state.byTarget };
+      const nextRemoved = { ...state.removedScreenshots };
       if (nextBundles.length > 0) next[target] = nextBundles;
-      else delete next[target];
-      return { byTarget: next };
+      else {
+        delete next[target];
+        nextRemoved[target] = [...(nextRemoved[target] ?? []), LIVE_ANNOTATION_SCREENSHOT_NAME];
+      }
+      return { byTarget: next, removedScreenshots: nextRemoved };
     });
   },
 
@@ -410,7 +480,7 @@ export const useBrowserAnnotationsStore = create<BrowserAnnotationsState>((set, 
     set((state) => {
       const next = { ...state.byTarget };
       delete next[target];
-      return { byTarget: next };
+      return { byTarget: next, sentNonce: state.sentNonce + 1 };
     });
     return held;
   },
@@ -436,13 +506,26 @@ export const useBrowserAnnotationsStore = create<BrowserAnnotationsState>((set, 
     return list;
   },
 
+  consumeRemovedScreenshots: (target) => {
+    const list = get().removedScreenshots[target] ?? [];
+    if (list.length === 0) return [];
+    set((state) => {
+      const next = { ...state.removedScreenshots };
+      delete next[target];
+      return { removedScreenshots: next };
+    });
+    return list;
+  },
+
   clearTarget: (target) => {
     set((state) => {
       const next = { ...state.byTarget };
       const nextShots = { ...state.pendingScreenshots };
+      const nextRemoved = { ...state.removedScreenshots };
       delete next[target];
       delete nextShots[target];
-      return { byTarget: next, pendingScreenshots: nextShots };
+      delete nextRemoved[target];
+      return { byTarget: next, pendingScreenshots: nextShots, removedScreenshots: nextRemoved };
     });
   },
 }));

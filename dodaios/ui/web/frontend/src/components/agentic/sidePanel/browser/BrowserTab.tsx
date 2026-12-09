@@ -59,7 +59,9 @@ function FallbackBrowserTab() {
   const [annotations, setAnnotations] = useState<BrowserAnnotation[]>([]);
   const [activeDraft, setActiveDraft] = useState<BrowserAnnotationDraft | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
-  const [justAttached, setJustAttached] = useState(false);
+  const sentNonce = useBrowserAnnotationsStore((store) => store.sentNonce);
+  const lastSentNonceRef = useRef(sentNonce);
+  const liveBundleId = "live:fallback-browser";
   const input = useRef<HTMLInputElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const localPage = localPreviewUrl(url);
@@ -78,6 +80,14 @@ function FallbackBrowserTab() {
     setRequested(isLocalBrowserAddress(next) ? null : next);
     setReloadId((id) => id + 1);
   }
+
+  useEffect(() => {
+    if (sentNonce === lastSentNonceRef.current) return;
+    lastSentNonceRef.current = sentNonce;
+    setAnnotations([]);
+    setActiveDraft(null);
+    setAnnotateMode(false);
+  }, [sentNonce]);
 
   useEffect(() => {
     if (!pending) return;
@@ -131,30 +141,30 @@ function FallbackBrowserTab() {
     }
   }
 
-  function attachFallbackAnnotations() {
-    if (annotations.length === 0) return;
+  function syncFallbackToComposer(nextList: BrowserAnnotation[]) {
     const target = resolveActiveComposerTarget();
     if (!target) return;
+    if (nextList.length === 0) {
+      useBrowserAnnotationsStore.getState().removeBundle(target, liveBundleId);
+      return;
+    }
     const stageRect = stage.current?.getBoundingClientRect();
     const screenshotDataUrl = !local
-      ? burnAnnotationsOntoCanvas(canvas.current, annotations, stageRect?.width ?? 0, stageRect?.height ?? 0)
+      ? burnAnnotationsOntoCanvas(canvas.current, nextList, stageRect?.width ?? 0, stageRect?.height ?? 0)
       : "";
-    useBrowserAnnotationsStore.getState().attachBundle(target, {
+    useBrowserAnnotationsStore.getState().upsertLiveBundle(target, {
+      id: liveBundleId,
       url: local ? url : state.url || url,
-      annotations,
+      annotations: nextList,
       screenshotDataUrl: screenshotDataUrl || undefined,
     });
-    setAnnotations([]);
-    setActiveDraft(null);
-    setAnnotateMode(false);
-    setJustAttached(true);
-    window.setTimeout(() => setJustAttached(false), 2600);
   }
 
   function saveFallbackDraft(comment: string) {
     if (!activeDraft) return;
+    let next: BrowserAnnotation[];
     if (activeDraft.mode === "edit" && activeDraft.annotationId) {
-      setAnnotations((prev) => prev.map((a) => (a.id === activeDraft.annotationId ? { ...a, comment } : a)));
+      next = annotations.map((a) => (a.id === activeDraft.annotationId ? { ...a, comment } : a));
     } else {
       const id = `ann_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
       const item: BrowserAnnotation = {
@@ -168,9 +178,11 @@ function FallbackBrowserTab() {
         viewport: activeDraft.viewport,
         createdAt: Date.now(),
       };
-      setAnnotations((prev) => [...prev, item]);
+      next = [...annotations, item];
     }
+    setAnnotations(next);
     setActiveDraft(null);
+    syncFallbackToComposer(next);
   }
 
   return <section data-testid="ide-browser-tab" className="flex h-full min-h-0 flex-col">
@@ -184,12 +196,12 @@ function FallbackBrowserTab() {
         </button>)}
       <div className="flex h-7 min-w-0 flex-1 rounded-md border bg-background focus-within:ring-1 focus-within:ring-ring">{addressField}</div>
       <button type="button" data-testid="fallback-browser-annotate-toggle"
-        className={`${button} relative ${annotateMode || annotations.length > 0 ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : ""}`}
+        className={`${button} relative ${annotateMode || annotations.length > 0 ? "bg-secondary text-foreground" : ""}`}
         aria-pressed={annotateMode} aria-label={t("ide_side_panel.browser.annotate")} title={t("ide_side_panel.browser.annotate_title")}
-        onClick={() => { setAnnotateMode((v) => !v); setJustAttached(false); }}>
+        onClick={() => setAnnotateMode((v) => !v)}>
         <MessageSquarePlus size={15} />
         {annotations.length > 0 && (
-          <span className="absolute -right-0.5 -top-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-slate-950">
+          <span className="absolute -right-0.5 -top-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-foreground px-1 text-[9px] font-semibold tabular-nums text-background">
             {annotations.length}
           </span>
         )}
@@ -201,14 +213,14 @@ function FallbackBrowserTab() {
       annotateMode={annotateMode}
       annotations={annotations}
       attaching={false}
-      justAttached={justAttached}
       onFocus={(id) => { setHighlightedId(id); window.setTimeout(() => setHighlightedId(null), 900); }}
       onRemove={(id) => {
-        setAnnotations((prev) => prev.filter((a) => a.id !== id).map((a, idx) => ({ ...a, number: idx + 1 })));
+        const next = annotations.filter((a) => a.id !== id).map((a, idx) => ({ ...a, number: idx + 1 }));
+        setAnnotations(next);
         if (activeDraft?.annotationId === id) setActiveDraft(null);
+        syncFallbackToComposer(next);
       }}
-      onClear={() => { setAnnotations([]); setActiveDraft(null); }}
-      onAttach={attachFallbackAnnotations}
+      onClear={() => { setAnnotations([]); setActiveDraft(null); syncFallbackToComposer([]); }}
       onToggleMode={() => { setAnnotateMode((v) => !v); setActiveDraft(null); }}
     />}
     {url && activeDraft && <BrowserAnnotationComposer
@@ -217,8 +229,10 @@ function FallbackBrowserTab() {
       onSave={saveFallbackDraft}
       onDelete={activeDraft.mode === "edit" && activeDraft.annotationId ? () => {
         const id = activeDraft.annotationId!;
-        setAnnotations((prev) => prev.filter((a) => a.id !== id).map((a, idx) => ({ ...a, number: idx + 1 })));
+        const next = annotations.filter((a) => a.id !== id).map((a, idx) => ({ ...a, number: idx + 1 }));
+        setAnnotations(next);
         setActiveDraft(null);
+        syncFallbackToComposer(next);
       } : undefined}
       onCancel={() => setActiveDraft(null)}
     />}
@@ -265,8 +279,7 @@ function FallbackBrowserTab() {
         activeDraft={activeDraft}
         highlightedId={highlightedId}
         onSelectDraft={setActiveDraft}
-        onAttach={attachFallbackAnnotations}
-        onClear={() => { setAnnotations([]); setActiveDraft(null); }}
+        onClear={() => { setAnnotations([]); setActiveDraft(null); syncFallbackToComposer([]); }}
         onExit={() => { setAnnotateMode(false); setActiveDraft(null); }}
       />}
     </div>
