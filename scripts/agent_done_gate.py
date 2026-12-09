@@ -170,6 +170,12 @@ DEFAULT_CONFIG: dict[str, object] = {
 STATE_DIR = "agent-done-gate"
 LAND_HINT = "python scripts/agent_land.py"
 GATE_HINT = "python scripts/agent_done_gate.py"
+LOCAL_ONLY_KEY = "dodaios.localOnly"
+
+
+def is_local_only(ctx: Ctx) -> bool:
+    """True when the repository is in local-only mode (GitHub paused)."""
+    return (ctx.git_out("config", "--bool", LOCAL_ONLY_KEY) or "").lower() == "true"
 
 _FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"}
 _PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
@@ -683,7 +689,9 @@ def _list_branch_prs(ctx: Ctx, branch: str) -> object:
         raise
 
 
-def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
+def evaluate_branch(
+    ctx: Ctx, branch: str, worktree: Path | None, *, local_only: bool = False
+) -> Verdict:
     base = ctx.base
     held = read_hold(ctx, branch)
     if held:
@@ -711,6 +719,46 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
         dirty = "\n".join(tracked)
     where = f" in {worktree}" if worktree else ""
     place = str(worktree) if worktree else "its worktree"
+    loose = ""
+    if untracked:
+        more = " ..." if len(untracked) > 5 else ""
+        loose = f"untracked files{where} are in no commit: {', '.join(untracked[:5])}{more}"
+    if local_only:
+        checks = {"D1": not dirty}
+        if dirty:
+            return Verdict(
+                "FIX",
+                f"uncommitted changes{where} (local-only mode)",
+                next=(
+                    f"Commit your own paths and land locally onto {base}: "
+                    f"run `{LAND_HINT}` in {place}."
+                ),
+                branch=branch,
+                checks=checks,
+            )
+        ahead_local = int(
+            ctx.git_out("rev-list", "--count", f"refs/heads/{base}..refs/heads/{branch}") or 0
+        )
+        if ahead_local > 0:
+            return Verdict(
+                "FIX",
+                f"branch {branch}{where} has {ahead_local} commit(s) not landed on local {base}",
+                next=f"Land locally onto {base}: run `{LAND_HINT}` in {place}.",
+                branch=branch,
+                checks=checks,
+            )
+        checks["D5"] = True
+        done = Verdict(
+            "DONE",
+            f"branch {branch} landed locally on {base} (local-only mode)",
+            branch=branch,
+            sha=local,
+            checks=checks,
+            forget=True,
+        )
+        if loose:
+            done.notes.append(loose)
+        return done
     ahead = int(ctx.git_out("rev-list", "--count", f"origin/{base}..refs/heads/{branch}") or 0)
     listed = _list_branch_prs(ctx, branch)
     # A fork's PR can share the branch name; only this repository's own count.
@@ -719,10 +767,6 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
     prs = sorted(own, key=lambda p: -int(p.get("number", 0)))
     pr = prs[0] if prs else None
     checks = {"D1": not dirty}
-    loose = ""
-    if untracked:
-        more = " ..." if len(untracked) > 5 else ""
-        loose = f"untracked files{where} are in no commit: {', '.join(untracked[:5])}{more}"
 
     if pr is None:
         if ahead == 0 and not dirty:
@@ -961,11 +1005,15 @@ def evaluate(ctx: Ctx, transcript: Path | None = None, state: dict | None = None
     branches = session_branches(ctx, transcript, state)
     if not branches:
         return Verdict("NONE", "no branch work in this session")
-    if not ctx.repo:
-        return Verdict("NONE", "origin is not a GitHub repository; nothing to check")
-    ctx.git("fetch", "--quiet", "origin", ctx.base)
+    local_only = is_local_only(ctx)
+    if not local_only:
+        if not ctx.repo:
+            return Verdict("NONE", "origin is not a GitHub repository; nothing to check")
+        ctx.git("fetch", "--quiet", "origin", ctx.base)
     trees = worktrees(ctx)
-    results = [evaluate_branch(ctx, name, trees.get(name)) for name in branches]
+    results = [
+        evaluate_branch(ctx, name, trees.get(name), local_only=local_only) for name in branches
+    ]
     # Landed, deleted or closed branches are forgotten; an empty new branch is
     # kept, since its commits may arrive by a push the transcript never shows.
     state["branches"] = [r.branch for r in results if not r.forget]

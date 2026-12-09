@@ -24,6 +24,7 @@
 
 [ "$1" = "prepared" ] || exit 0
 [ "$GITHUB_ACTIONS" = "true" ] && exit 0
+[ "$(git config --bool dodaios.localOnly 2>/dev/null)" = "true" ] && exit 0
 
 while read -r old new ref; do
     [ "$ref" = "refs/heads/main" ] || continue

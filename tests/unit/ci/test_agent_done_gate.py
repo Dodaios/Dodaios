@@ -41,6 +41,7 @@ class FakeWorld:
         self.issues: dict[int, dict] = {}
         self.ff_works = True
         self.is_repo = True
+        self.local_only = False
         self.reject_closing_issues_field = False
         self.commands: list[list[str]] = []
         self.timeouts: list[tuple[list[str], float | None]] = []
@@ -101,6 +102,10 @@ class FakeWorld:
             return self.fail(cmd)
         if args[:2] == ["cat-file", "-e"]:
             return self.ok(cmd)
+        if args[:2] == ["config", "--bool"]:
+            if args[2] == gate.LOCAL_ONLY_KEY and self.local_only:
+                return self.ok(cmd, "true")
+            return self.fail(cmd)
         if args[0] == "fetch":
             return self.ok(cmd)
         raise AssertionError(f"unexpected git {args}")
@@ -901,3 +906,23 @@ def test_older_gh_fallback_still_flags_open_fixed_issue_from_body(world: FakeWor
     verdict = run_gate(world, ["claude/x"])
     assert verdict.verdict == "FIX"
     assert verdict.checks["D6"] is False
+
+
+def test_local_only_mode_marks_branch_done_without_github_calls(world: FakeWorld) -> None:
+    world.local_only = True
+    world.branch("claude/local-fix", ahead=0)
+    verdict = run_gate(world, ["claude/local-fix"])
+    assert verdict.verdict == "DONE"
+    assert verdict.checks["D1"] is True
+    assert verdict.checks["D5"] is True
+    assert all(cmd[0] != "gh" for cmd in world.commands)
+    assert all(cmd[:2] != ["git", "fetch"] for cmd in world.commands)
+
+
+def test_local_only_mode_requires_unlanded_commits_to_land_on_local_main(world: FakeWorld) -> None:
+    world.local_only = True
+    world.branch("claude/local-fix", ahead=2)
+    verdict = run_gate(world, ["claude/local-fix"])
+    assert verdict.verdict == "FIX"
+    assert "local main" in verdict.reason
+    assert all(cmd[0] != "gh" for cmd in world.commands)

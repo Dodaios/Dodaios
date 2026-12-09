@@ -44,6 +44,7 @@ from scripts.ci import agent_integrate, merge_freeze  # noqa: E402
 from scripts.ci.select_tests import SMOKE  # noqa: E402
 
 PY = sys.executable
+LOCAL_ONLY_KEY = "dodaios.localOnly"
 
 
 def run(cmd: list[str], *, check: bool = False) -> subprocess.CompletedProcess[str]:
@@ -56,6 +57,64 @@ def run(cmd: list[str], *, check: bool = False) -> subprocess.CompletedProcess[s
         errors="replace",
         check=check,
     )
+
+
+def is_local_only(runner=run) -> bool:
+    """True when the repo is in local-only mode (GitHub paused)."""
+    out = runner(["git", "config", "--bool", LOCAL_ONLY_KEY])
+    return out.returncode == 0 and out.stdout.strip().lower() == "true"
+
+
+def _find_branch_worktree(branch: str, runner=run) -> Path | None:
+    """Return the worktree path where ``branch`` is checked out, if any."""
+    listed = runner(["git", "worktree", "list", "--porcelain"])
+    if listed.returncode != 0:
+        return None
+    current_path: Path | None = None
+    target_ref = f"refs/heads/{branch}"
+    for line in listed.stdout.splitlines():
+        if line.startswith("worktree "):
+            current_path = Path(line[len("worktree ") :].strip())
+        elif line.startswith("branch ") and line[len("branch ") :].strip() == target_ref:
+            return current_path
+        elif not line.strip():
+            current_path = None
+    return None
+
+
+def land_local_main(branch: str, runner=run) -> bool:
+    """Fast-forward local ``main`` to HEAD without touching GitHub."""
+    head = runner(["git", "rev-parse", "HEAD"])
+    if head.returncode != 0 or not head.stdout.strip():
+        print("Could not resolve HEAD.")
+        return False
+    head_sha = head.stdout.strip()
+    old_main_proc = runner(["git", "rev-parse", "refs/heads/main"])
+    old_main = old_main_proc.stdout.strip() if old_main_proc.returncode == 0 else ""
+    if old_main == head_sha:
+        print(f"Local main already contains {branch} ({head_sha[:10]}).")
+        return True
+    main_wt = _find_branch_worktree("main", runner)
+    if main_wt is not None:
+        if (main_wt / ".git" / "index.lock").exists():
+            print(f"Local main at {main_wt} is locked by another git command; retry shortly.")
+            return False
+        ff = runner(["git", "-C", str(main_wt), "merge", "--ff-only", "--quiet", head_sha])
+        if ff.returncode != 0:
+            print((ff.stdout + ff.stderr).strip())
+            print(
+                "Could not fast-forward local main (moved or conflicting edits); "
+                "re-run this script."
+            )
+            return False
+    else:
+        upd = runner(["git", "update-ref", "refs/heads/main", head_sha, old_main])
+        if upd.returncode != 0:
+            print((upd.stdout + upd.stderr).strip())
+            print("Could not update refs/heads/main; re-run this script.")
+            return False
+    print(f"Landed {branch} locally onto main ({head_sha[:10]}).")
+    return True
 
 
 def step(title: str) -> None:
@@ -175,6 +234,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-gates", action="store_true")
     parser.add_argument("--no-push", action="store_true", help="Check only.")
     parser.add_argument(
+        "--local",
+        action="store_true",
+        help="Land onto local main without GitHub (automatic when dodaios.localOnly=true).",
+    )
+    parser.add_argument(
         "--resolver-cmd",
         default=os.environ.get("CONFLICT_RESOLVER_CMD", ""),
         help="Command that edits conflicted files in place (prompt on stdin).",
@@ -196,10 +260,11 @@ def main(argv: list[str] | None = None) -> int:
         print("Refusing to land: the worktree has uncommitted changes to tracked files.")
         print("Commit your own paths first (git commit -- <paths>); never stash here.")
         return 2
-    upstream = f"{args.remote}/main"
+    local_only = args.local or is_local_only()
+    upstream = "main" if local_only else f"{args.remote}/main"
 
     step(f"1/4 rebase {branch} onto {upstream}")
-    if run(["git", "fetch", "--quiet", args.remote, "main"]).returncode != 0:
+    if not local_only and run(["git", "fetch", "--quiet", args.remote, "main"]).returncode != 0:
         print(f"Could not fetch {upstream}.")
         return 2
     if run(["git", "merge-base", "HEAD", upstream]).returncode != 0:
@@ -282,6 +347,12 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.no_push:
         print("\nChecks passed; --no-push given, nothing pushed.")
+        return 0
+    if local_only:
+        step("4/4 land locally onto main (GitHub paused)")
+        if not land_local_main(branch):
+            return 6
+        report_gate()
         return 0
     step("4/4 push")
     if not push_lfs_objects(args.remote, branch, upstream):
