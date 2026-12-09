@@ -106,3 +106,18 @@ test("the application menu keeps every default entry except Electron's own zoom"
     assert.equal(roles.includes("appmenu"), platform === "darwin", platform);
   }
 });
+
+test("buildAnnotationOverlayScript builds valid injectable JS with nonce and labels", () => {
+  const { buildAnnotationOverlayScript } = require("../annotation_overlay.js");
+  assert.throws(() => buildAnnotationOverlayScript({}), /channelPrefix/);
+  const script = buildAnnotationOverlayScript({
+    channelPrefix: "__DODAIOS_ANNOT_deadbeef__",
+    initialAnnotations: [{ id: "a1", number: 1, kind: "element", url: "http://localhost:5173/", comment: "Fix padding" }],
+    active: true,
+    labels: { save: "Speichern" },
+  });
+  assert.ok(script.includes("__DODAIOS_ANNOT_deadbeef__"));
+  assert.ok(script.includes("Speichern"));
+  // Verify syntax is valid JS without executing DOM code.
+  assert.doesNotThrow(() => new Function(script));
+});

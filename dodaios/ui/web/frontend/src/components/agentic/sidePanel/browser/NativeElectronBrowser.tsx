@@ -23,6 +23,7 @@ import {
   Globe,
   Loader2,
   Lock,
+  MessageSquarePlus,
   Plus,
   RotateCw,
   Search,
@@ -33,11 +34,14 @@ import { openExternalUrl } from "@/lib/openExternal";
 import {
   getElectronBrowserBridge,
   useBrowserOcclusion,
+  type BrowserAnnotation,
   type ElectronBrowserState,
   type ElectronBrowserTab,
 } from "@/lib/electronBrowser";
 import { SidePanelOnScreen } from "../sidePanelOnScreen";
 import { browserShortcuts, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
+import { resolveActiveComposerTarget, useBrowserAnnotationsStore } from "./browserAnnotations";
+import { BrowserAnnotationsBar } from "./BrowserAnnotationsBar";
 import { useOnScreen } from "./browserViewport";
 import { useIdeBrowserLinkStore } from "./ideBrowserLinks";
 import { useNativeBrowserArea } from "./nativeBrowserArea";
@@ -97,8 +101,14 @@ export function NativeElectronBrowser() {
   });
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
+  const [annotateMode, setAnnotateMode] = useState(false);
+  const [annotations, setAnnotations] = useState<BrowserAnnotation[]>([]);
+  const [attachingAnnotations, setAttachingAnnotations] = useState(false);
+  const [justAttached, setJustAttached] = useState(false);
   const [snapshotUrl, setSnapshotUrl] = useState("");
   const prevOccludedRef = useRef(false);
+  const annotateModeRef = useRef(false);
+  annotateModeRef.current = annotateMode;
 
   const pending = useIdeBrowserLinkStore((store) => store.pending);
 
@@ -135,14 +145,36 @@ export function NativeElectronBrowser() {
           findInputRef.current?.focus();
           findInputRef.current?.select();
         });
+      } else if (payload.action === "toggle-annotate" && bridge.setAnnotateMode) {
+        const next = !annotateModeRef.current;
+        setAnnotateMode(next);
+        void bridge.setAnnotateMode(SURFACE_ID, next, {
+          placeholder: t("ide_side_panel.browser.annotate_placeholder"),
+          save: t("ide_side_panel.browser.annotate_save"),
+          cancel: t("ide_side_panel.browser.annotate_cancel"),
+          delete: t("ide_side_panel.browser.annotate_delete"),
+          regionLabel: t("ide_side_panel.browser.annotate_region"),
+          hint: t("ide_side_panel.browser.annotate_hint"),
+        });
       }
     });
+
+    const unsubAnnotations = bridge.onAnnotations
+      ? bridge.onAnnotations((payload) => {
+          if (!mounted || payload.surfaceId !== SURFACE_ID) return;
+          setAnnotateMode(Boolean(payload.annotateMode));
+          setAnnotations(Array.isArray(payload.annotations) ? payload.annotations : []);
+        })
+      : () => {};
 
     void bridge
       .ensureSurface(SURFACE_ID, { url: initialUrl || undefined })
       .then((snap) => {
         if (!mounted || !snap) return;
         setSurface(snap);
+        if (typeof snap.annotateMode === "boolean") {
+          setAnnotateMode(snap.annotateMode);
+        }
         if (snap.url && snap.url !== "about:blank" && document.activeElement !== addressRef.current) {
           setAddress(snap.url);
         }
@@ -152,10 +184,11 @@ export function NativeElectronBrowser() {
       mounted = false;
       unsubState();
       unsubShortcut();
+      unsubAnnotations();
       void bridge.setVisible(SURFACE_ID, false);
       useNativeBrowserArea.getState().setArea(SURFACE_ID, null);
     };
-  }, [bridge, initialUrl]);
+  }, [bridge, initialUrl, t]);
 
   // Open links queued from the IDE or chat directly in the native Chromium surface.
   useEffect(() => {
@@ -230,7 +263,7 @@ export function NativeElectronBrowser() {
       window.removeEventListener("resize", syncBounds);
       window.removeEventListener("scroll", syncBounds, true);
     };
-  }, [syncBounds, findOpen, surface?.tabs.length, surface?.errorText]);
+  }, [syncBounds, findOpen, annotateMode, annotations.length, justAttached, surface?.tabs.length, surface?.errorText]);
 
   const openUrl = useCallback(
     (nextUrl: string) => {
@@ -270,6 +303,92 @@ export function NativeElectronBrowser() {
     setFindQuery("");
     if (bridge) void bridge.action(SURFACE_ID, "stop-find");
   };
+
+  const toggleAnnotate = useCallback(() => {
+    if (!bridge || !bridge.setAnnotateMode || showStartPage) return;
+    const next = !annotateMode;
+    setAnnotateMode(next);
+    setJustAttached(false);
+    void bridge.setAnnotateMode(SURFACE_ID, next, {
+      placeholder: t("ide_side_panel.browser.annotate_placeholder"),
+      save: t("ide_side_panel.browser.annotate_save"),
+      cancel: t("ide_side_panel.browser.annotate_cancel"),
+      delete: t("ide_side_panel.browser.annotate_delete"),
+      regionLabel: t("ide_side_panel.browser.annotate_region"),
+      hint: t("ide_side_panel.browser.annotate_hint"),
+    });
+  }, [bridge, annotateMode, showStartPage, t]);
+
+  const removeAnnotation = useCallback(
+    (id: string) => {
+      const next = annotations
+        .filter((a) => a.id !== id)
+        .map((a, idx) => ({ ...a, number: idx + 1 }));
+      setAnnotations(next);
+      if (bridge?.syncAnnotations) {
+        void bridge.syncAnnotations(SURFACE_ID, next);
+      }
+    },
+    [annotations, bridge],
+  );
+
+  const clearAnnotations = useCallback(() => {
+    setAnnotations([]);
+    if (bridge?.syncAnnotations) {
+      void bridge.syncAnnotations(SURFACE_ID, []);
+    }
+  }, [bridge]);
+
+  const focusAnnotation = useCallback(
+    (id: string) => {
+      if (bridge?.focusAnnotation) {
+        void bridge.focusAnnotation(SURFACE_ID, id);
+      }
+    },
+    [bridge],
+  );
+
+  const attachAnnotationsToPrompt = useCallback(async () => {
+    if (!bridge || annotations.length === 0 || attachingAnnotations) return;
+    const target = resolveActiveComposerTarget();
+    if (!target) return;
+    setAttachingAnnotations(true);
+    try {
+      let screenshotDataUrl = "";
+      let capturedAnnotations = annotations;
+      let capturedUrl = currentUrl;
+      let capturedTitle = surface?.title || "";
+      if (bridge.captureAnnotatedSnapshot) {
+        const res = await bridge.captureAnnotatedSnapshot(SURFACE_ID);
+        if (res.ok) {
+          screenshotDataUrl = res.dataUrl || "";
+          if (Array.isArray(res.annotations) && res.annotations.length > 0) {
+            capturedAnnotations = res.annotations;
+          }
+          if (res.url) capturedUrl = res.url;
+          if (res.title) capturedTitle = res.title;
+        }
+      }
+      useBrowserAnnotationsStore.getState().attachBundle(target, {
+        url: capturedUrl,
+        pageTitle: capturedTitle,
+        annotations: capturedAnnotations,
+        screenshotDataUrl: screenshotDataUrl || undefined,
+      });
+      setAnnotations([]);
+      setAnnotateMode(false);
+      setJustAttached(true);
+      if (bridge.syncAnnotations) {
+        void bridge.syncAnnotations(SURFACE_ID, []);
+      }
+      if (bridge.setAnnotateMode) {
+        void bridge.setAnnotateMode(SURFACE_ID, false);
+      }
+      window.setTimeout(() => setJustAttached(false), 2600);
+    } finally {
+      setAttachingAnnotations(false);
+    }
+  }, [bridge, annotations, attachingAnnotations, currentUrl, surface?.title]);
 
   const tabs = surface?.tabs ?? [];
   const zoomPercent = Math.round((surface?.zoomFactor ?? 1) * 100);
@@ -439,6 +558,30 @@ export function NativeElectronBrowser() {
 
         <button
           type="button"
+          data-testid="electron-browser-annotate-toggle"
+          className={`${iconBtn} relative ${
+            annotateMode || annotations.length > 0
+              ? "bg-amber-500/15 text-amber-600 hover:bg-amber-500/25 dark:text-amber-400"
+              : ""
+          }`}
+          disabled={showStartPage}
+          aria-pressed={annotateMode}
+          aria-label={t("ide_side_panel.browser.annotate")}
+          title={t("ide_side_panel.browser.annotate_title")}
+          onClick={toggleAnnotate}
+        >
+          <MessageSquarePlus size={14} />
+          {annotations.length > 0 && (
+            <span
+              data-testid="electron-browser-annotate-count"
+              className="absolute -right-0.5 -top-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-slate-950"
+            >
+              {annotations.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
           data-testid="electron-browser-find-toggle"
           className={`${iconBtn} ${findOpen ? "bg-secondary text-foreground" : ""}`}
           disabled={showStartPage}
@@ -477,6 +620,21 @@ export function NativeElectronBrowser() {
           <ExternalLink size={14} />
         </button>
       </form>
+
+      {/* Inline Visual Annotations bar */}
+      {!showStartPage && (
+        <BrowserAnnotationsBar
+          annotateMode={annotateMode}
+          annotations={annotations}
+          attaching={attachingAnnotations}
+          justAttached={justAttached}
+          onFocus={focusAnnotation}
+          onRemove={removeAnnotation}
+          onClear={clearAnnotations}
+          onAttach={() => void attachAnnotationsToPrompt()}
+          onToggleMode={toggleAnnotate}
+        />
+      )}
 
       {/* Inline Find-in-Page bar */}
       {findOpen && !showStartPage && (

@@ -86,6 +86,14 @@ contextBridge.exposeInMainWorld("dodaiosBrowser", {
     ipcRenderer.invoke("dodaios:browser:action", { surfaceId, op, args }),
   captureSnapshot: (surfaceId) =>
     ipcRenderer.invoke("dodaios:browser:capture-snapshot", { surfaceId }),
+  setAnnotateMode: (surfaceId, enabled, labels = {}) =>
+    ipcRenderer.invoke("dodaios:browser:set-annotate-mode", { surfaceId, enabled, labels }),
+  syncAnnotations: (surfaceId, annotations) =>
+    ipcRenderer.invoke("dodaios:browser:sync-annotations", { surfaceId, annotations }),
+  focusAnnotation: (surfaceId, annotationId) =>
+    ipcRenderer.invoke("dodaios:browser:focus-annotation", { surfaceId, annotationId }),
+  captureAnnotatedSnapshot: (surfaceId) =>
+    ipcRenderer.invoke("dodaios:browser:capture-annotated", { surfaceId }),
   getState: (surfaceId) =>
     ipcRenderer.invoke("dodaios:browser:get-state", { surfaceId }),
   getCdpTarget: (surfaceId) =>
@@ -103,5 +111,11 @@ contextBridge.exposeInMainWorld("dodaiosBrowser", {
     const wrapped = (_event, payload) => listener(payload);
     ipcRenderer.on("dodaios:browser:shortcut", wrapped);
     return () => ipcRenderer.removeListener("dodaios:browser:shortcut", wrapped);
+  },
+  onAnnotations: (listener) => {
+    if (typeof listener !== "function") return () => {};
+    const wrapped = (_event, payload) => listener(payload);
+    ipcRenderer.on("dodaios:browser:annotations", wrapped);
+    return () => ipcRenderer.removeListener("dodaios:browser:annotations", wrapped);
   },
 });

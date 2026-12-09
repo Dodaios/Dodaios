@@ -29,7 +29,17 @@ import {
   type ThreadMention,
 } from "./threadMentions";
 import { ComposerQuoteStrip } from "./ComposerQuoteStrip";
+import { ComposerBrowserAnnotationsStrip } from "./ComposerBrowserAnnotationsStrip";
 import { formatQuotedMessage, NO_QUOTES, useComposerQuotesStore, type ComposerQuote } from "./threadQuotes";
+import {
+  dataUrlToPngFile,
+  formatBrowserAnnotationsForPrompt,
+  NO_BROWSER_ANNOTATIONS,
+  NO_PENDING_SCREENSHOTS,
+  rememberFocusedThreadComposer,
+  useBrowserAnnotationsStore,
+  type BrowserAnnotationBundle,
+} from "../sidePanel/browser/browserAnnotations";
 
 /**
  * Runners that take a message while their turn is open, at work or waiting
@@ -57,6 +67,7 @@ function providerOfThread(sessionId: string): string {
 interface SentMessage {
   text: string;
   quotes: ComposerQuote[];
+  browserAnnotations: BrowserAnnotationBundle[];
   files: HeldFiles;
   sentMs: number;
   /** The thread it went to; null when the send creates the thread. */
@@ -434,6 +445,10 @@ export function ThreadComposer({
   const quotes = useComposerQuotesStore((state) => state.byTarget[threadKey] ?? NO_QUOTES);
   const quoteFocusNonce = useComposerQuotesStore((state) => state.focusNonce[threadKey] ?? 0);
   const lastQuoteFocus = useRef(quoteFocusNonce);
+  const browserAnnotations = useBrowserAnnotationsStore((state) => state.byTarget[threadKey] ?? NO_BROWSER_ANNOTATIONS);
+  const pendingBrowserShots = useBrowserAnnotationsStore((state) => state.pendingScreenshots[threadKey] ?? NO_PENDING_SCREENSHOTS);
+  const browserAnnotFocusNonce = useBrowserAnnotationsStore((state) => state.focusNonce[threadKey] ?? 0);
+  const lastBrowserAnnotFocus = useRef(browserAnnotFocusNonce);
   // Where a thread dragged over the box would land, drawn as a caret in the text.
   const [dropCaret, setDropCaret] = useState<{ offset: number; left: number; top: number; height: number } | null>(null);
   const [mentionDrag, setMentionDrag] = useState(false);
@@ -536,7 +551,9 @@ export function ThreadComposer({
 
   useEffect(() => {
     lastQuoteFocus.current = useComposerQuotesStore.getState().focusNonce[threadKey] ?? 0;
-  }, [threadKey]);
+    lastBrowserAnnotFocus.current = useBrowserAnnotationsStore.getState().focusNonce[threadKey] ?? 0;
+    if (onScreen) rememberFocusedThreadComposer(threadKey);
+  }, [threadKey, onScreen]);
 
   useEffect(() => {
     if (quoteFocusNonce === lastQuoteFocus.current) return;
@@ -544,6 +561,13 @@ export function ThreadComposer({
     dictationOwner = threadKey;
     textareaRef.current?.focus();
   }, [quoteFocusNonce, threadKey]);
+
+  useEffect(() => {
+    if (browserAnnotFocusNonce === lastBrowserAnnotFocus.current) return;
+    lastBrowserAnnotFocus.current = browserAnnotFocusNonce;
+    dictationOwner = threadKey;
+    textareaRef.current?.focus();
+  }, [browserAnnotFocusNonce, threadKey]);
 
   // Grow with the text, up to a third of the window.
   useEffect(() => {
@@ -558,6 +582,19 @@ export function ThreadComposer({
     (message) => setProblem(message),
     { owner: chat, key: threadKey },
   );
+
+  // Feed annotated browser screenshots into the standard file-attachment pipeline
+  // so every coding-agent runner receives the visual marker image automatically.
+  useEffect(() => {
+    if (pendingBrowserShots.length === 0) return;
+    const shots = useBrowserAnnotationsStore.getState().consumePendingScreenshots(threadKey);
+    const pngFiles = shots
+      .map((shot) => dataUrlToPngFile(shot.dataUrl, shot.filename))
+      .filter((file): file is File => file !== null);
+    if (pngFiles.length > 0) {
+      files.attachFiles(pngFiles);
+    }
+  }, [pendingBrowserShots, threadKey, files.attachFiles]);
   const triggers = useMemo(() => provider?.typeahead ?? [], [provider]);
   const typeahead = useComposerTypeahead(textareaRef, value, setValue, {
     surface: "agent",
@@ -615,8 +652,14 @@ export function ThreadComposer({
   }, [chat, prepareDraft, onSessionCreated]);
 
   /** A message that did not go comes back into its thread's box, ahead of anything typed since. */
-  const giveBack = useCallback((key: string, sentText: string, sentQuotes: readonly ComposerQuote[] = []) => {
+  const giveBack = useCallback((
+    key: string,
+    sentText: string,
+    sentQuotes: readonly ComposerQuote[] = [],
+    sentAnnotations: readonly BrowserAnnotationBundle[] = [],
+  ) => {
     if (sentQuotes.length > 0) useComposerQuotesStore.getState().restoreQuotes(key, sentQuotes);
+    if (sentAnnotations.length > 0) useBrowserAnnotationsStore.getState().restoreBundles(key, sentAnnotations);
     if (!sentText) return;
     // The thread links it was sent with stand as named threads again.
     const back = linksToMentions(sentText, providerOfThread);
@@ -648,11 +691,12 @@ export function ThreadComposer({
     // that thread's link, and the agent is told which thread it is.
     const typedText = mentionsToLinks((drafts.get(threadKey) ?? value).trim(), draftMentions.get(threadKey) ?? []);
     const pendingQuotes = useComposerQuotesStore.getState().byTarget[threadKey] ?? NO_QUOTES;
-    if (!typedText && pendingQuotes.length === 0 && files.attachments.length === 0) return;
+    const pendingAnnotations = useBrowserAnnotationsStore.getState().byTarget[threadKey] ?? NO_BROWSER_ANNOTATIONS;
+    if (!typedText && pendingQuotes.length === 0 && pendingAnnotations.length === 0 && files.attachments.length === 0) return;
     if (files.analyzing > 0 || starting) return;
     // "/clear" starts the thread's conversation over (the store and the
     // backend do it); a thread that does not exist yet has nothing to clear.
-    const clears = files.attachments.length === 0 && pendingQuotes.length === 0 && isClearCommand(typedText);
+    const clears = files.attachments.length === 0 && pendingQuotes.length === 0 && pendingAnnotations.length === 0 && isClearCommand(typedText);
     if (clears && !activeSessionId && !busy) {
       setValue("");
       setProblem("");
@@ -665,7 +709,8 @@ export function ThreadComposer({
     const key = threadKey;
     const held = files.take();
     const takenQuotes = useComposerQuotesStore.getState().takeQuotes(key);
-    const text = formatQuotedMessage(takenQuotes, typedText);
+    const takenAnnotations = useBrowserAnnotationsStore.getState().takeBundles(key);
+    const text = formatBrowserAnnotationsForPrompt(takenAnnotations, formatQuotedMessage(takenQuotes, typedText));
     const attachments = held.attachments;
     setValue("");
     setMentions([]);
@@ -676,23 +721,23 @@ export function ThreadComposer({
       // While it only waits on background tasks, the message reaches it now.
       releaseHeldFiles(held);
       const sent = await dispatch(text, attachments, undefined, free ? undefined : steers ? "after" : undefined);
-      if (!sent) giveBack(key, typedText, takenQuotes);
+      if (!sent) giveBack(key, typedText, takenQuotes, takenAnnotations);
       return;
     }
     if (clears) {
       // No message is written for it, so there is none to take back with Escape.
-      if (!(await dispatch(text, attachments))) giveBack(key, typedText, takenQuotes);
+      if (!(await dispatch(text, attachments))) giveBack(key, typedText, takenQuotes, takenAnnotations);
       return;
     }
     const before = chat.getState();
-    const message: SentMessage = { text: typedText, quotes: takenQuotes, files: held, sentMs: Date.now(), sessionId: before.activeSessionId, afterSeq: before.timeline.lastSeq };
+    const message: SentMessage = { text: typedText, quotes: takenQuotes, browserAnnotations: takenAnnotations, files: held, sentMs: Date.now(), sessionId: before.activeSessionId, afterSeq: before.timeline.lastSeq };
     keepSent(message);
     const sent = await dispatch(text, attachments, message);
     if (!sent) {
-      // It never reached the agent: the words, quotes, and files come back, in
+      // It never reached the agent: the words, quotes, annotations, and files come back, in
       // a new thread's draft and in an open thread alike.
       if (lastSent === message) lastSent = null;
-      giveBack(key, typedText, takenQuotes);
+      giveBack(key, typedText, takenQuotes, takenAnnotations);
       if (key === keyRef.current) files.restore(held);
       else releaseHeldFiles(held);
     }
@@ -706,12 +751,12 @@ export function ThreadComposer({
   recall.current = () => {
     const asked = lastSent && recallableItem(timeline, lastSent, activeSessionId, Date.now());
     if (!lastSent || !asked) return false;
-    const { text, quotes: recalledQuotes, files: held } = lastSent;
+    const { text, quotes: recalledQuotes, browserAnnotations: recalledAnnotations, files: held } = lastSent;
     lastSent = null;
     setPaused(true);
     if (activeSessionId) useRecalledMessages.getState().hide(activeSessionId, asked.id);
     void chat.getState().cancel("thread-recall");
-    giveBack(threadKey, text, recalledQuotes);
+    giveBack(threadKey, text, recalledQuotes, recalledAnnotations);
     files.restore(held);
     textareaRef.current?.focus();
     return true;
@@ -836,7 +881,7 @@ export function ThreadComposer({
     },
   };
 
-  const canSend = (value.trim().length > 0 || quotes.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
+  const canSend = (value.trim().length > 0 || quotes.length > 0 || browserAnnotations.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
   const error = problem || lastError || "";
 
   return <div className="selection-text-only mx-auto w-full max-w-3xl">
@@ -862,6 +907,11 @@ export function ThreadComposer({
       {/* Keyed by thread: a half-typed answer or an old error never carries over to another thread's card. */}
       <QuestionPanel key={`q:${threadKey}`} timeline={timeline} />
       {!running && <PlanPanel key={`p:${threadKey}`} timeline={timeline} provider={provider} draft={draft} />}
+      {browserAnnotations.length > 0 && <ComposerBrowserAnnotationsStrip
+        bundles={browserAnnotations}
+        onRemoveBundle={(bundleId) => useBrowserAnnotationsStore.getState().removeBundle(threadKey, bundleId)}
+        onRemoveAnnotation={(bundleId, annotationId) => useBrowserAnnotationsStore.getState().removeAnnotation(threadKey, bundleId, annotationId)}
+        className="px-3 pt-3 sm:px-4" />}
       {quotes.length > 0 && <ComposerQuoteStrip quotes={quotes} onRemove={(id) => useComposerQuotesStore.getState().removeQuote(threadKey, id)} className="px-3 pt-3 sm:px-4" />}
       {(files.attachments.length > 0 || files.analyzing > 0) && <div className="px-3 pt-3 sm:px-4">
         <ChatAttachmentStrip attachments={files.attachments} analyzing={files.analyzing}
@@ -886,7 +936,7 @@ export function ThreadComposer({
         placeholder={carrying ? "" : working ? t("ide_threads.queue_placeholder") : placeholder ?? composerPlaceholder(triggers, t)}
         onChange={(event) => { setValue(event.target.value); typeahead.refresh(); }}
         onKeyDown={onKeyDown}
-        onFocus={() => { dictationOwner = threadKey; }}
+        onFocus={() => { dictationOwner = threadKey; rememberFocusedThreadComposer(threadKey); }}
         onKeyUp={() => typeahead.refresh()}
         onClick={() => typeahead.refresh()}
         onBlur={() => typeahead.blur()}

@@ -1,13 +1,16 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw, Search, ArrowUpRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, ExternalLink, Globe, MessageSquarePlus, RotateCw, Search, ArrowUpRight } from "lucide-react";
 import { useLocaleChunk, useT } from "@/i18n";
-import { hasElectronBrowserBridge } from "@/lib/electronBrowser";
+import { hasElectronBrowserBridge, type BrowserAnnotation } from "@/lib/electronBrowser";
 import { openExternalUrl } from "@/lib/openExternal";
 import { BrandedSelect } from "@/components/ui/select";
 import { BrowserCanvas } from "@/components/society/card/BrowserCanvas";
 import { useBrowserView } from "@/components/society/card/useBrowserView";
 import { SidePanelOnScreen } from "../sidePanelOnScreen";
 import { browserFrameSandbox, browserShortcuts, isLocalBrowserAddress, localPreviewUrl, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
+import { burnAnnotationsOntoCanvas, resolveActiveComposerTarget, useBrowserAnnotationsStore } from "./browserAnnotations";
+import { BrowserAnnotationsBar } from "./BrowserAnnotationsBar";
+import { FallbackAnnotationOverlay } from "./FallbackAnnotationOverlay";
 import { pageSizeFor, useOnScreen, useSettledSize } from "./browserViewport";
 import { useIdeBrowserLinkStore } from "./ideBrowserLinks";
 import { NativeBrowserUpgradeBanner } from "./NativeBrowserUpgradeBanner";
@@ -51,6 +54,10 @@ function FallbackBrowserTab() {
   const restored = useRef(false);
   const claimed = useRef(false);
   const [reloadId, setReloadId] = useState(0);
+  const [annotateMode, setAnnotateMode] = useState(false);
+  const [annotations, setAnnotations] = useState<BrowserAnnotation[]>([]);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [justAttached, setJustAttached] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const localPage = localPreviewUrl(url);
@@ -122,6 +129,25 @@ function FallbackBrowserTab() {
     }
   }
 
+  function attachFallbackAnnotations() {
+    if (annotations.length === 0) return;
+    const target = resolveActiveComposerTarget();
+    if (!target) return;
+    const stageRect = stage.current?.getBoundingClientRect();
+    const screenshotDataUrl = !local
+      ? burnAnnotationsOntoCanvas(canvas.current, annotations, stageRect?.width ?? 0, stageRect?.height ?? 0)
+      : "";
+    useBrowserAnnotationsStore.getState().attachBundle(target, {
+      url: local ? url : state.url || url,
+      annotations,
+      screenshotDataUrl: screenshotDataUrl || undefined,
+    });
+    setAnnotations([]);
+    setAnnotateMode(false);
+    setJustAttached(true);
+    window.setTimeout(() => setJustAttached(false), 2600);
+  }
+
   return <section data-testid="ide-browser-tab" className="flex h-full min-h-0 flex-col">
     <NativeBrowserUpgradeBanner />
     {url && <form className="flex h-10 shrink-0 items-center gap-1 border-b border-border/60 px-2" onSubmit={navigate}>
@@ -132,9 +158,31 @@ function FallbackBrowserTab() {
           <Icon size={15} />
         </button>)}
       <div className="flex h-7 min-w-0 flex-1 rounded-md border bg-background focus-within:ring-1 focus-within:ring-ring">{addressField}</div>
+      <button type="button" data-testid="fallback-browser-annotate-toggle"
+        className={`${button} relative ${annotateMode || annotations.length > 0 ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : ""}`}
+        aria-pressed={annotateMode} aria-label={t("ide_side_panel.browser.annotate")} title={t("ide_side_panel.browser.annotate_title")}
+        onClick={() => { setAnnotateMode((v) => !v); setJustAttached(false); }}>
+        <MessageSquarePlus size={15} />
+        {annotations.length > 0 && (
+          <span className="absolute -right-0.5 -top-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-slate-950">
+            {annotations.length}
+          </span>
+        )}
+      </button>
       <button type="button" className={button} disabled={!url} aria-label={t("ide_side_panel.browser.open_external")}
         onClick={() => void openExternalUrl(local ? url : state.url || url)}><ExternalLink size={15} /></button>
     </form>}
+    {url && <BrowserAnnotationsBar
+      annotateMode={annotateMode}
+      annotations={annotations}
+      attaching={false}
+      justAttached={justAttached}
+      onFocus={(id) => { setHighlightedId(id); window.setTimeout(() => setHighlightedId(null), 900); }}
+      onRemove={(id) => setAnnotations((prev) => prev.filter((a) => a.id !== id).map((a, idx) => ({ ...a, number: idx + 1 })))}
+      onClear={() => setAnnotations([])}
+      onAttach={attachFallbackAnnotations}
+      onToggleMode={() => setAnnotateMode((v) => !v)}
+    />}
     {!local && state.tabs.length > 1 && <BrandedSelect value={state.target}
       ariaLabel={t("society.browser_live.tabs")} disabled={!state.manual}
       options={state.tabs.map((tab) => ({ value: tab.id, label: tab.url || "about:blank" }))}
@@ -171,6 +219,14 @@ function FallbackBrowserTab() {
             </div>
           </div>
         </div>}
+      {url && <FallbackAnnotationOverlay
+        active={annotateMode}
+        url={local ? url : state.url || url}
+        annotations={annotations}
+        highlightedId={highlightedId}
+        onChange={setAnnotations}
+        onExit={() => setAnnotateMode(false)}
+      />}
     </div>
   </section>;
 }

@@ -3,6 +3,48 @@
 const { BrowserWindow, Menu, WebContentsView, clipboard, session, shell } = require("electron");
 const crypto = require("node:crypto");
 const { isAllowedWebUrl, sanitizeChromeUserAgent, shouldOpenAsAuthPopup } = require("./user_agent");
+const { buildAnnotationOverlayScript } = require("./annotation_overlay");
+
+const MAX_ANNOTATIONS_PER_TAB = 50;
+
+function sanitizeAnnotationList(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const raw of list.slice(0, MAX_ANNOTATIONS_PER_TAB)) {
+    if (!raw || typeof raw !== "object") continue;
+    const comment = typeof raw.comment === "string" ? raw.comment.trim().slice(0, 4000) : "";
+    if (!comment) continue;
+    const rect = raw.rect && typeof raw.rect === "object"
+      ? {
+          x: Number(raw.rect.x) || 0,
+          y: Number(raw.rect.y) || 0,
+          width: Math.max(1, Number(raw.rect.width) || 1),
+          height: Math.max(1, Number(raw.rect.height) || 1),
+        }
+      : { x: 0, y: 0, width: 1, height: 1 };
+    const pageRect = raw.pageRect && typeof raw.pageRect === "object"
+      ? {
+          x: Number(raw.pageRect.x) || 0,
+          y: Number(raw.pageRect.y) || 0,
+          width: Math.max(1, Number(raw.pageRect.width) || 1),
+          height: Math.max(1, Number(raw.pageRect.height) || 1),
+        }
+      : { ...rect };
+    out.push({
+      ...raw,
+      id: typeof raw.id === "string" && raw.id ? raw.id.slice(0, 80) : `ann_${out.length + 1}`,
+      number: out.length + 1,
+      kind: raw.kind === "region" ? "region" : "element",
+      url: typeof raw.url === "string" ? raw.url.slice(0, 4096) : "",
+      pageTitle: typeof raw.pageTitle === "string" ? raw.pageTitle.slice(0, 512) : "",
+      comment,
+      rect,
+      pageRect,
+      createdAt: Number(raw.createdAt) || Date.now(),
+    });
+  }
+  return out;
+}
 
 const DEFAULT_ZOOM_MIN = 0.25;
 const DEFAULT_ZOOM_MAX = 3.0;
@@ -57,11 +99,12 @@ function goForward(wc) {
  * menu, DevTools, Find-in-Page, per-tab zoom, and DPI-accurate bounds.
  */
 class BrowserSurfaceManager {
-  constructor(hostWindow, mainView, { onStateChange, onShortcut, cdpPort = 0 } = {}) {
+  constructor(hostWindow, mainView, { onStateChange, onShortcut, onAnnotations, cdpPort = 0 } = {}) {
     this.hostWindow = hostWindow;
     this.mainView = mainView;
     this.onStateChange = onStateChange || (() => {});
     this.onShortcut = onShortcut || (() => {});
+    this.onAnnotations = onAnnotations || (() => {});
     this.cdpPort = Number(cdpPort) || 0;
     this.surfaces = new Map();
     this.authPopups = new Set();
@@ -186,6 +229,10 @@ class BrowserSurfaceManager {
       devToolsOpen: false,
       attached: false,
       errorText: "",
+      annotateMode: false,
+      annotPrefix: "",
+      annotLabels: {},
+      annotations: [],
     };
     this._wireTabEvents(surface, tab);
     surface.tabs.push(tab);
@@ -218,6 +265,36 @@ class BrowserSurfaceManager {
     wc.on("did-stop-loading", () => {
       tab.isLoading = false;
       syncNav();
+    });
+    wc.on("did-finish-load", () => {
+      if (tab.annotateMode || tab.annotations.length > 0) {
+        void this._injectAnnotationOverlay(surface, tab);
+      }
+    });
+    wc.on("console-message", (eventOrDetails, _level, messageArg) => {
+      if (!tab.annotPrefix) return;
+      const msg =
+        typeof messageArg === "string"
+          ? messageArg
+          : eventOrDetails && typeof eventOrDetails.message === "string"
+            ? eventOrDetails.message
+            : "";
+      if (!msg || !msg.startsWith(tab.annotPrefix)) return;
+      try {
+        const payload = JSON.parse(msg.slice(tab.annotPrefix.length));
+        if (!payload || typeof payload !== "object") return;
+        if (payload.type === "update") {
+          tab.annotations = sanitizeAnnotationList(payload.annotations);
+          this._emitAnnotations(surface, tab);
+          this._emitState(surface);
+        } else if (payload.type === "exit") {
+          tab.annotateMode = false;
+          this._emitAnnotations(surface, tab);
+          this._emitState(surface);
+        }
+      } catch {
+        // Ignore malformed annotation messages.
+      }
     });
     wc.on("did-navigate", (_event, url) => {
       tab.url = url;
@@ -362,6 +439,9 @@ class BrowserSurfaceManager {
       } else if (key === "f12" || (mod && input.shift && key === "i")) {
         event.preventDefault();
         this.toggleDevTools(surface.id);
+      } else if (mod && input.shift && key === "a") {
+        event.preventDefault();
+        this.onShortcut({ surfaceId: surface.id, action: "toggle-annotate" });
       } else if (input.alt && key === "arrowleft") {
         event.preventDefault();
         goBack(wc);
@@ -439,6 +519,12 @@ class BrowserSurfaceManager {
       { label: "Forward", enabled: canGoForward(wc), click: () => goForward(wc) },
       { label: "Reload", click: () => wc.reload() },
       { type: "separator" },
+      {
+        label: "Annotate Element",
+        click: () => {
+          void this.annotateAtPoint(surface.id, params.x, params.y);
+        },
+      },
       {
         label: "Inspect Element",
         click: () => {
@@ -566,6 +652,7 @@ class BrowserSurfaceManager {
     surface.activeTabId = target.id;
     surface.findResult = null;
     this._syncVisibility(surface);
+    this._emitAnnotations(surface, target);
     this._emitState(surface);
     return { ok: true, state: this.getSurfaceSnapshot(surfaceId) };
   }
@@ -698,6 +785,164 @@ class BrowserSurfaceManager {
     }
   }
 
+  _ensureAnnotPrefix(tab) {
+    if (!tab.annotPrefix) {
+      tab.annotPrefix = `__DODAIOS_ANNOT_${crypto.randomBytes(8).toString("hex")}__`;
+    }
+    return tab.annotPrefix;
+  }
+
+  async _injectAnnotationOverlay(surface, tab) {
+    if (!tab || tab.view.webContents.isDestroyed()) return false;
+    const prefix = this._ensureAnnotPrefix(tab);
+    const script = buildAnnotationOverlayScript({
+      channelPrefix: prefix,
+      initialAnnotations: tab.annotations,
+      active: tab.annotateMode,
+      labels: tab.annotLabels,
+    });
+    try {
+      await tab.view.webContents.executeJavaScript(script, true);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  _emitAnnotations(surface, tab) {
+    if (!surface || !tab) return;
+    this.onAnnotations({
+      surfaceId: surface.id,
+      tabId: tab.id,
+      annotateMode: Boolean(tab.annotateMode),
+      annotations: tab.annotations.slice(),
+    });
+  }
+
+  async setAnnotateMode(surfaceId, enabled, labels = {}) {
+    const surface = this.surfaces.get(String(surfaceId));
+    const active = this._activeTab(surface);
+    if (!surface || !active || active.view.webContents.isDestroyed()) {
+      return { ok: false, reason: "no_active_tab" };
+    }
+    active.annotateMode = Boolean(enabled);
+    if (labels && typeof labels === "object") {
+      active.annotLabels = { ...active.annotLabels, ...labels };
+    }
+    if (active.annotateMode) {
+      await this._injectAnnotationOverlay(surface, active);
+    } else if (active.annotPrefix) {
+      const key = JSON.stringify(active.annotPrefix);
+      await active.view.webContents
+        .executeJavaScript(`window[${key}] && window[${key}].setActive(false);`, true)
+        .catch(() => {});
+    }
+    this._emitAnnotations(surface, active);
+    this._emitState(surface);
+    return {
+      ok: true,
+      annotateMode: active.annotateMode,
+      annotations: active.annotations.slice(),
+    };
+  }
+
+  async annotateAtPoint(surfaceId, x, y) {
+    const surface = this.surfaces.get(String(surfaceId));
+    const active = this._activeTab(surface);
+    if (!surface || !active || active.view.webContents.isDestroyed()) {
+      return { ok: false, reason: "no_active_tab" };
+    }
+    active.annotateMode = true;
+    await this._injectAnnotationOverlay(surface, active);
+    const key = JSON.stringify(active.annotPrefix);
+    const px = Number(x) || 0;
+    const py = Number(y) || 0;
+    await active.view.webContents
+      .executeJavaScript(`window[${key}] && window[${key}].annotateAtPoint(${px}, ${py});`, true)
+      .catch(() => {});
+    this._emitAnnotations(surface, active);
+    this._emitState(surface);
+    return { ok: true };
+  }
+
+  async syncAnnotations(surfaceId, annotations) {
+    const surface = this.surfaces.get(String(surfaceId));
+    const active = this._activeTab(surface);
+    if (!surface || !active || active.view.webContents.isDestroyed()) {
+      return { ok: false, reason: "no_active_tab" };
+    }
+    active.annotations = sanitizeAnnotationList(annotations);
+    if (active.annotPrefix) {
+      const key = JSON.stringify(active.annotPrefix);
+      const serialized = JSON.stringify(active.annotations);
+      await active.view.webContents
+        .executeJavaScript(`window[${key}] && window[${key}].syncAnnotations(${serialized});`, true)
+        .catch(() => {});
+    }
+    this._emitAnnotations(surface, active);
+    this._emitState(surface);
+    return { ok: true, annotations: active.annotations.slice() };
+  }
+
+  async focusAnnotation(surfaceId, annotationId) {
+    const surface = this.surfaces.get(String(surfaceId));
+    const active = this._activeTab(surface);
+    if (!surface || !active || active.view.webContents.isDestroyed()) {
+      return { ok: false, reason: "no_active_tab" };
+    }
+    await this._injectAnnotationOverlay(surface, active);
+    const key = JSON.stringify(active.annotPrefix);
+    const idJson = JSON.stringify(String(annotationId || ""));
+    await active.view.webContents
+      .executeJavaScript(`window[${key}] && window[${key}].focusAnnotation(${idJson});`, true)
+      .catch(() => {});
+    return { ok: true };
+  }
+
+  async captureAnnotatedSnapshot(surfaceId) {
+    const surface = this.surfaces.get(String(surfaceId));
+    const active = this._activeTab(surface);
+    if (!surface || !active || active.view.webContents.isDestroyed()) {
+      return { ok: false, dataUrl: "", annotations: [], url: "", title: "" };
+    }
+    const wc = active.view.webContents;
+    await this._injectAnnotationOverlay(surface, active);
+    const key = JSON.stringify(active.annotPrefix);
+    try {
+      await wc
+        .executeJavaScript(
+          `new Promise((resolve) => {
+            if (window[${key}]) window[${key}].setCaptureMode(true);
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+          })`,
+          true,
+        )
+        .catch(() => {});
+      const image = await wc.capturePage();
+      return {
+        ok: true,
+        dataUrl: image.toDataURL(),
+        annotations: active.annotations.slice(),
+        url: active.url || "",
+        title: active.title || "",
+      };
+    } catch {
+      return {
+        ok: false,
+        dataUrl: "",
+        annotations: active.annotations.slice(),
+        url: active.url || "",
+        title: active.title || "",
+      };
+    } finally {
+      if (!wc.isDestroyed()) {
+        await wc
+          .executeJavaScript(`window[${key}] && window[${key}].setCaptureMode(false);`, true)
+          .catch(() => {});
+      }
+    }
+  }
+
   async getCdpTargetInfo(surfaceId) {
     const surface = this.surfaces.get(String(surfaceId));
     const active = this._activeTab(surface);
@@ -745,6 +990,8 @@ class BrowserSurfaceManager {
       canGoForward: active ? active.canGoForward : false,
       zoomFactor: active ? active.zoomFactor : 1.0,
       devToolsOpen: active ? active.devToolsOpen : false,
+      annotateMode: active ? Boolean(active.annotateMode) : false,
+      annotationCount: active ? active.annotations.length : 0,
       errorText: active ? active.errorText : "",
       findResult: surface.findResult,
       cdpUrl: this.cdpPort > 0 ? `http://127.0.0.1:${this.cdpPort}` : "",

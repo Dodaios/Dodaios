@@ -235,6 +235,11 @@ function createMainWindow() {
         mainView.webContents.send("dodaios:browser:shortcut", payload);
       }
     },
+    onAnnotations: (payload) => {
+      if (mainView && !mainView.webContents.isDestroyed()) {
+        mainView.webContents.send("dodaios:browser:annotations", payload);
+      }
+    },
   });
 
   mainWindow.on("resize", layoutMainView);
@@ -405,6 +410,26 @@ function registerIpc() {
   );
   ipcMain.handle("dodaios:browser:capture-snapshot", (_e, { surfaceId }) =>
     surfaceManager ? surfaceManager.captureSnapshot(surfaceId) : { ok: false, dataUrl: "" },
+  );
+  ipcMain.handle("dodaios:browser:set-annotate-mode", (_e, { surfaceId, enabled, labels }) =>
+    surfaceManager
+      ? surfaceManager.setAnnotateMode(surfaceId, enabled, labels)
+      : { ok: false, reason: "no_window" },
+  );
+  ipcMain.handle("dodaios:browser:sync-annotations", (_e, { surfaceId, annotations }) =>
+    surfaceManager
+      ? surfaceManager.syncAnnotations(surfaceId, annotations)
+      : { ok: false, reason: "no_window" },
+  );
+  ipcMain.handle("dodaios:browser:focus-annotation", (_e, { surfaceId, annotationId }) =>
+    surfaceManager
+      ? surfaceManager.focusAnnotation(surfaceId, annotationId)
+      : { ok: false, reason: "no_window" },
+  );
+  ipcMain.handle("dodaios:browser:capture-annotated", (_e, { surfaceId }) =>
+    surfaceManager
+      ? surfaceManager.captureAnnotatedSnapshot(surfaceId)
+      : { ok: false, dataUrl: "", annotations: [], url: "", title: "" },
   );
   ipcMain.handle("dodaios:browser:get-state", (_e, { surfaceId }) =>
     surfaceManager ? surfaceManager.getSurfaceSnapshot(surfaceId) : null,

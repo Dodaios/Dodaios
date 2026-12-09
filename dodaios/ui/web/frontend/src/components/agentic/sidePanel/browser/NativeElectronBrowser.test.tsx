@@ -1,11 +1,15 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  BrowserAnnotation,
+  ElectronBrowserAnnotationsEvent,
   ElectronBrowserBridge,
   ElectronBrowserShortcut,
   ElectronBrowserState,
 } from "@/lib/electronBrowser";
+import { useIdeThreadsStore } from "@/store/ideThreads";
 import { BrowserTab } from "./BrowserTab";
+import { useBrowserAnnotationsStore } from "./browserAnnotations";
 import { openLinkInIdeBrowser, useIdeBrowserLinkStore } from "./ideBrowserLinks";
 
 function makeState(overrides: Partial<ElectronBrowserState> = {}): ElectronBrowserState {
@@ -42,6 +46,7 @@ function makeState(overrides: Partial<ElectronBrowserState> = {}): ElectronBrows
 function installFakeBridge(initialState: ElectronBrowserState) {
   let stateListener: ((s: ElectronBrowserState) => void) | null = null;
   let shortcutListener: ((p: ElectronBrowserShortcut) => void) | null = null;
+  let annotationsListener: ((p: ElectronBrowserAnnotationsEvent) => void) | null = null;
 
   const bridge: ElectronBrowserBridge = {
     ensureSurface: vi.fn().mockResolvedValue(initialState),
@@ -56,6 +61,16 @@ function installFakeBridge(initialState: ElectronBrowserState) {
     captureSnapshot: vi.fn().mockResolvedValue({
       ok: true,
       dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+    }),
+    setAnnotateMode: vi.fn().mockResolvedValue({ ok: true, annotateMode: true, annotations: [] }),
+    syncAnnotations: vi.fn().mockResolvedValue({ ok: true, annotations: [] }),
+    focusAnnotation: vi.fn().mockResolvedValue({ ok: true }),
+    captureAnnotatedSnapshot: vi.fn().mockResolvedValue({
+      ok: true,
+      dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      annotations: [],
+      url: initialState.url,
+      title: initialState.title,
     }),
     getState: vi.fn().mockResolvedValue(initialState),
     getCdpTarget: vi.fn().mockResolvedValue({ ok: true, cdpTargetId: "T1" }),
@@ -72,6 +87,12 @@ function installFakeBridge(initialState: ElectronBrowserState) {
         shortcutListener = null;
       };
     }),
+    onAnnotations: vi.fn((cb) => {
+      annotationsListener = cb;
+      return () => {
+        annotationsListener = null;
+      };
+    }),
   };
 
   vi.stubGlobal("__JARVIS_EMBEDDED_DESKTOP", true);
@@ -81,12 +102,14 @@ function installFakeBridge(initialState: ElectronBrowserState) {
     bridge,
     emitState: (s: ElectronBrowserState) => stateListener?.(s),
     emitShortcut: (p: ElectronBrowserShortcut) => shortcutListener?.(p),
+    emitAnnotations: (p: ElectronBrowserAnnotationsEvent) => annotationsListener?.(p),
   };
 }
 
 beforeEach(() => {
   localStorage.clear();
   useIdeBrowserLinkStore.setState({ pending: null });
+  useBrowserAnnotationsStore.setState({ byTarget: {}, pendingScreenshots: {}, focusNonce: {} });
 });
 
 afterEach(() => {
@@ -186,5 +209,82 @@ describe("NativeElectronBrowser via BrowserTab", () => {
       await openLinkInIdeBrowser("https://docs.python.org/");
     });
     expect(bridge.newTab).toHaveBeenCalledWith("ide-browser", "https://docs.python.org/");
+  });
+
+  it("toggles annotation mode, displays multiple numbered comments, and attaches them to the active composer", async () => {
+    const initial = makeState({ url: "http://localhost:5173/", title: "Local App" });
+    const { bridge, emitAnnotations } = installFakeBridge(initial);
+    useIdeThreadsStore.setState({
+      selection: { projectId: "proj-1", sessionId: "sess-42" },
+    });
+
+    const sampleAnnotations: BrowserAnnotation[] = [
+      {
+        id: "a1",
+        number: 1,
+        kind: "element",
+        url: "http://localhost:5173/",
+        comment: "Make header sticky",
+        rect: { x: 0, y: 0, width: 1200, height: 64 },
+        pageRect: { x: 0, y: 0, width: 1200, height: 64 },
+        viewport: { width: 1200, height: 800, scrollX: 0, scrollY: 0, dpr: 1 },
+        element: { tagName: "header", selector: "header.main" },
+        createdAt: 1,
+      },
+      {
+        id: "a2",
+        number: 2,
+        kind: "region",
+        url: "http://localhost:5173/",
+        comment: "Add search input here",
+        rect: { x: 200, y: 120, width: 300, height: 80 },
+        pageRect: { x: 200, y: 120, width: 300, height: 80 },
+        viewport: { width: 1200, height: 800, scrollX: 0, scrollY: 0, dpr: 1 },
+        createdAt: 2,
+      },
+    ];
+    (bridge.captureAnnotatedSnapshot as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      annotations: sampleAnnotations,
+      url: "http://localhost:5173/",
+      title: "Local App",
+    });
+
+    render(<BrowserTab />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    fireEvent.click(screen.getByTestId("electron-browser-annotate-toggle"));
+    expect(bridge.setAnnotateMode).toHaveBeenCalledWith(
+      "ide-browser",
+      true,
+      expect.objectContaining({ save: "Save" }),
+    );
+
+    act(() => {
+      emitAnnotations({
+        surfaceId: "ide-browser",
+        tabId: "tab_1",
+        annotateMode: true,
+        annotations: sampleAnnotations,
+      });
+    });
+
+    expect(screen.getAllByTestId("browser-annotation-pill")).toHaveLength(2);
+    expect(screen.getByTestId("electron-browser-annotate-count").textContent).toBe("2");
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("browser-annotations-attach"));
+      await Promise.resolve();
+    });
+
+    expect(bridge.captureAnnotatedSnapshot).toHaveBeenCalledWith("ide-browser");
+    const staged = useBrowserAnnotationsStore.getState().byTarget["sess-42"];
+    expect(staged).toHaveLength(1);
+    expect(staged[0].annotations).toHaveLength(2);
+    expect(staged[0].screenshotDataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(useBrowserAnnotationsStore.getState().pendingScreenshots["sess-42"]).toHaveLength(1);
   });
 });

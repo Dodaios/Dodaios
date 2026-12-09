@@ -38,6 +38,8 @@ export interface ElectronBrowserState {
   canGoForward: boolean;
   zoomFactor: number;
   devToolsOpen: boolean;
+  annotateMode?: boolean;
+  annotationCount?: number;
   errorText: string;
   findResult: ElectronFindResult | null;
   cdpUrl: string;
@@ -53,7 +55,68 @@ export interface ElectronBrowserBounds {
 
 export interface ElectronBrowserShortcut {
   surfaceId: string;
-  action: "focus-address" | "find";
+  action: "focus-address" | "find" | "toggle-annotate";
+}
+
+export interface BrowserAnnotationRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface BrowserAnnotationViewport {
+  width: number;
+  height: number;
+  scrollX: number;
+  scrollY: number;
+  dpr: number;
+}
+
+export interface BrowserAnnotationElementInfo {
+  tagName: string;
+  id?: string;
+  className?: string;
+  selector: string;
+  dataTestId?: string;
+  ariaLabel?: string;
+  role?: string;
+  text?: string;
+  reactComponent?: string;
+  sourceHint?: string;
+  outerHtmlSnippet?: string;
+  styles?: Record<string, string>;
+}
+
+export interface BrowserAnnotation {
+  id: string;
+  number: number;
+  kind: "element" | "region";
+  url: string;
+  pageTitle?: string;
+  comment: string;
+  rect: BrowserAnnotationRect;
+  pageRect: BrowserAnnotationRect;
+  viewport: BrowserAnnotationViewport;
+  element?: BrowserAnnotationElementInfo;
+  regionElements?: BrowserAnnotationElementInfo[];
+  createdAt: number;
+}
+
+export interface ElectronBrowserAnnotationsEvent {
+  surfaceId: string;
+  tabId: string;
+  annotateMode: boolean;
+  annotations: BrowserAnnotation[];
+}
+
+export interface ElectronAnnotationLabels {
+  placeholder?: string;
+  save?: string;
+  cancel?: string;
+  delete?: string;
+  regionLabel?: string;
+  hint?: string;
 }
 
 export interface ElectronBrowserCdpTarget {
@@ -110,11 +173,32 @@ export interface ElectronBrowserBridge {
     args?: Record<string, unknown>,
   ) => Promise<{ ok: boolean; zoomFactor?: number; devToolsOpen?: boolean }>;
   captureSnapshot: (surfaceId: string) => Promise<{ ok: boolean; dataUrl: string }>;
+  setAnnotateMode?: (
+    surfaceId: string,
+    enabled: boolean,
+    labels?: ElectronAnnotationLabels,
+  ) => Promise<{ ok: boolean; annotateMode?: boolean; annotations?: BrowserAnnotation[] }>;
+  syncAnnotations?: (
+    surfaceId: string,
+    annotations: BrowserAnnotation[],
+  ) => Promise<{ ok: boolean; annotations?: BrowserAnnotation[] }>;
+  focusAnnotation?: (
+    surfaceId: string,
+    annotationId: string,
+  ) => Promise<{ ok: boolean }>;
+  captureAnnotatedSnapshot?: (surfaceId: string) => Promise<{
+    ok: boolean;
+    dataUrl: string;
+    annotations: BrowserAnnotation[];
+    url: string;
+    title: string;
+  }>;
   getState: (surfaceId: string) => Promise<ElectronBrowserState | null>;
   getCdpTarget: (surfaceId: string) => Promise<ElectronBrowserCdpTarget>;
   destroySurface: (surfaceId: string) => Promise<{ ok: boolean }>;
   onState: (listener: (state: ElectronBrowserState) => void) => () => void;
   onShortcut: (listener: (payload: ElectronBrowserShortcut) => void) => () => void;
+  onAnnotations?: (listener: (payload: ElectronBrowserAnnotationsEvent) => void) => () => void;
 }
 
 export interface ElectronDesktopBridge {
