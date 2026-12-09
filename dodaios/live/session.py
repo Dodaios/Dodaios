@@ -264,7 +264,9 @@ class LiveVoiceSession:
     def _tools(self, tools: LiveTools | None) -> None:
         self._live_tools = tools
         if isinstance(tools, LiveTools):
-            tools.spoken_language = self._conversation_language or self._language
+            spoken = getattr(self, "_conversation_language", "") or getattr(self, "_language", "")
+            if spoken:
+                tools.spoken_language = spoken
             tools.on_task_released = self._on_task_released
             tools.on_task_finished = self._on_task_finished
             tools.wire_epoch = lambda: self._wire_epoch

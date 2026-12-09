@@ -865,12 +865,6 @@ class NativeLiveVoiceSession(LiveVoiceSession):
             self._tools.accept_new_input()
             self._reconnect_attempts = 0
         self._update_user_language(text)
-        if not getattr(self._connection, "creates_responses_automatically", True):
-            task = asyncio.create_task(self._request_native_response(
-                self._conversation_language or self._language, text, self._tools.revision,
-            ))
-            self._control_tasks.add(task)
-            task.add_done_callback(self._control_tasks.discard)
 
     async def _native_transcript(self, event: Any) -> None:
         """Project captions, then persist each accepted transcript fragment."""
