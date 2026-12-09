@@ -1791,6 +1791,10 @@
     "copy_link_hint_code": "Or copy this link, open it in your browser, and enter the code above.",
     "waiting_authorization": "Waiting for authorization…",
     "err_save_settings": "Could not save the connection settings. Please try again.",
+    "read_only_label": "Read-only access",
+    "read_only_description": "Request read-only OAuth scopes and block write or delete actions in this app.",
+    "read_only_reconnect_tighten": "Write actions are blocked now. Reconnect to replace your Google grant with read-only OAuth scopes.",
+    "read_only_reconnect_widen": "Your current Google sign-in is read-only. Reconnect to grant write access.",
     "pkce_browser_unavailable": "Browser sign-in is not available yet.",
     "pkce_signin_with": "You'll sign in with your {family} account in the browser.",
     "provider_fallback": "provider",
@@ -3727,6 +3731,9 @@
       "save_error": "Could not save the permission settings: {detail}",
       "unavailable": "Permission settings are unavailable right now.",
       "always_on": "Admin operations, marketplace installs and adding or enabling an MCP server always ask, in every mode.",
+      "reversibles_title": "Confirm reversible changes too",
+      "reversibles_description": "Also ask before archiving or trashing mail, creating, updating or deleting calendar events, and creating Drive files. Applies in Ask and Always ask modes.",
+      "reversibles_bypass_hint": "Both App actions and New agents are currently on Bypass. Switch a mode to Ask to enforce confirmation.",
       "modes": {
         "bypass": "Bypass",
         "ask": "Ask",
@@ -4176,6 +4183,10 @@
       "pt": {
         "label": "Português (Portugal)",
         "description": "Use European Portuguese for every label and button."
+      },
+      "ru": {
+        "label": "Русский (Russian)",
+        "description": "Russian wake-word recognition."
       }
     },
     "reply_options": {

@@ -1603,7 +1603,7 @@ def vosk_model_supports_phrase(model_path: str, phrase: str) -> bool:
     old = None
     try:
         SetLogLevel(0)  # surface the OOV warning the app normally hides
-        tmp = tempfile.TemporaryFile(mode="w+")
+        tmp = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
         old = os.dup(2)
         os.dup2(tmp.fileno(), 2)
         native_call(

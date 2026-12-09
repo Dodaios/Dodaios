@@ -1791,6 +1791,10 @@
     "copy_link_hint_code": "Ou copia esta ligação, abre-a no teu browser e introduz o código acima.",
     "waiting_authorization": "À espera da autorização…",
     "err_save_settings": "Não foi possível guardar as definições de ligação. Tenta novamente.",
+    "read_only_label": "Acesso só de leitura",
+    "read_only_description": "Pede permissões OAuth só de leitura e bloqueia ações de escrita ou eliminação nesta aplicação.",
+    "read_only_reconnect_tighten": "As ações de escrita já estão bloqueadas. Volta a ligar para substituir a autorização Google por permissões OAuth só de leitura.",
+    "read_only_reconnect_widen": "A tua sessão Google atual é só de leitura. Volta a ligar para conceder acesso de escrita.",
     "pkce_browser_unavailable": "O início de sessão no browser ainda não está disponível.",
     "pkce_signin_with": "Vais iniciar sessão com a tua conta {family} no browser.",
     "provider_fallback": "fornecedor",
@@ -3727,6 +3731,9 @@
       "save_error": "Não foi possível guardar as permissões: {detail}",
       "unavailable": "As permissões não estão disponíveis neste momento.",
       "always_on": "Operações de administrador, instalações do marketplace e adicionar ou ativar um servidor MCP perguntam sempre, em qualquer modo.",
+      "reversibles_title": "Confirmar também alterações reversíveis",
+      "reversibles_description": "Também pergunta antes de arquivar ou mover e-mails para o lixo, criar, atualizar ou eliminar eventos de calendário e criar ficheiros no Drive. Aplica-se nos modos Perguntar e Perguntar sempre.",
+      "reversibles_bypass_hint": "Tanto as ações da aplicação como os novos agentes estão em Ignorar. Muda um modo para Perguntar para exigir confirmação.",
       "modes": {
         "bypass": "Bypass",
         "ask": "Perguntar",
@@ -4176,6 +4183,10 @@
       "pt": {
         "label": "Português (Portugal)",
         "description": "Português europeu em todas as etiquetas e botões."
+      },
+      "ru": {
+        "label": "Русский (Russo)",
+        "description": "Reconhecimento da palavra de ativação em russo."
       }
     },
     "reply_options": {

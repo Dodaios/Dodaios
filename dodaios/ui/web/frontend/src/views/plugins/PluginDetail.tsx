@@ -20,6 +20,7 @@ import {
   SoftButton,
 } from "@/components/extensions/primitives";
 import { FileCard, type CardFile } from "@/components/extensions/FileCard";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { MarketplaceBadge } from "@/components/MarketplaceBadge";
 import { openExternalUrl } from "@/lib/openExternal";
@@ -87,11 +88,15 @@ export function PluginDetail({
   onDisconnect,
   onRemove,
   onOwnClient,
+  onToggleReadOnly,
+  readOnlyBusy = false,
 }: {
   plugin: Plugin;
   onBack: () => void;
   onRemove?: (plugin: Plugin) => void;
   onOwnClient?: (plugin: Plugin) => void;
+  onToggleReadOnly?: (plugin: Plugin, readOnly: boolean) => void | Promise<void>;
+  readOnlyBusy?: boolean;
 } & ConnectHandlers) {
   const { busy, run } = useConnectLock(() => onConnect(plugin));
   // Sign-in mode, OAuth client and the plugin's files stay folded away: they
@@ -280,6 +285,43 @@ export function PluginDetail({
               )}
             </div>
           </div>
+          {plugin.readOnlySupported && onToggleReadOnly && (
+            <div className="border-t border-border px-5 py-4" data-testid="plugin-read-only-row">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground">
+                    {translate("plugins_view.read_only_label")}
+                  </p>
+                  <p className="mt-0.5 text-sm text-muted-foreground">
+                    {translate("plugins_view.read_only_description")}
+                  </p>
+                </div>
+                <Switch
+                  checked={Boolean(plugin.readOnly)}
+                  disabled={readOnlyBusy}
+                  aria-label={translate("plugins_view.read_only_label")}
+                  data-testid="plugin-read-only-switch"
+                  onCheckedChange={(checked) => void onToggleReadOnly(plugin, checked)}
+                />
+              </div>
+              {connected && plugin.readOnly && plugin.grantReadOnly === false && (
+                <p
+                  data-testid="plugin-read-only-reconnect-hint"
+                  className="mt-2 text-xs text-muted-foreground"
+                >
+                  {translate("plugins_view.read_only_reconnect_tighten")}
+                </p>
+              )}
+              {connected && !plugin.readOnly && plugin.grantReadOnly === true && (
+                <p
+                  data-testid="plugin-read-only-reconnect-hint"
+                  className="mt-2 text-xs text-muted-foreground"
+                >
+                  {translate("plugins_view.read_only_reconnect_widen")}
+                </p>
+              )}
+            </div>
+          )}
         </Panel>
       </section>
 

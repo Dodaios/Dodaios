@@ -1203,17 +1203,7 @@ def set_wake_word(
 
 
 def set_wake_language(language: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist the wake-word language pin to ``[trigger.wake_word] language``.
-
-    One of ``auto`` | ``de`` | ``en`` | ``es`` (validated by the caller). This is
-    the user's INDEPENDENT wake-word language: a concrete code pins which
-    acoustic model hears the wake word, decoupled from both the app display
-    language (``[ui] language``) and the general recognition language
-    (``[stt] language``); ``auto`` keeps the legacy cascade (stt -> ui ->
-    default). TOML-only by design, same rationale as :func:`set_wake_word`:
-    ``trigger.wake_word`` is deliberately NOT tracked in ``config-soll.json``,  # i18n-allow
-    so a plain atomic write is never reverted and no ENV layer applies.
-    """
+    """Persist ``[trigger.wake_word] language`` (``auto|de|en|es|pt|ru``)."""
     _patch_wake_word_toml(path, {"language": language})
 
 
@@ -1673,20 +1663,26 @@ def set_approval_modes(
     *,
     app_mode: str | None = None,
     agent_mode: str | None = None,
+    confirm_reversibles: bool | None = None,
     path: Path = DEFAULT_CONFIG_FILE,
 ) -> None:
-    """Persist ``[safety] approval_mode`` / ``agent_approval_mode`` (Settings ->
-    Permissions). Only the person writes these: ``safety.*`` is off limits to
-    self-modification, so no model turn can loosen them.
-    """
-    if app_mode is not None:
-        if app_mode not in ("bypass", "ask"):
-            raise ValueError(f"unknown app approval mode {app_mode!r}")
-        _patch_table(path, "safety", "approval_mode", app_mode)
-    if agent_mode is not None:
-        if agent_mode not in ("bypass", "ask", "always_ask"):
-            raise ValueError(f"unknown agent approval mode {agent_mode!r}")
-        _patch_table(path, "safety", "agent_approval_mode", agent_mode)
+    """Persist ``[safety]`` permission modes (Settings -> Permissions)."""
+    from .safety_config_writer import write_approval_modes
+
+    write_approval_modes(
+        _patch_table,
+        app_mode=app_mode,
+        agent_mode=agent_mode,
+        confirm_reversibles=confirm_reversibles,
+        path=path,
+    )
+
+
+def set_read_only_plugins(plugins: list[str], *, path: Path = DEFAULT_CONFIG_FILE) -> list[str]:
+    """Persist ``[marketplace] read_only_plugins``."""
+    from .safety_config_writer import write_read_only_plugins
+
+    return write_read_only_plugins(_patch_table, plugins, path=path)
 
 
 def set_require_browser_login(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:

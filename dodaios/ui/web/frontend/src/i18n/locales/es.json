@@ -1791,6 +1791,10 @@
     "copy_link_hint_code": "O copia este enlace, ábrelo en tu navegador e introduce el código de arriba.",
     "waiting_authorization": "Esperando la autorización…",
     "err_save_settings": "No se pudieron guardar los ajustes de conexión. Inténtalo de nuevo.",
+    "read_only_label": "Acceso de solo lectura",
+    "read_only_description": "Solicita permisos OAuth de solo lectura y bloquea las acciones de escritura o eliminación en esta aplicación.",
+    "read_only_reconnect_tighten": "Las acciones de escritura ya están bloqueadas. Reconecta para sustituir tu permiso de Google por ámbitos OAuth de solo lectura.",
+    "read_only_reconnect_widen": "Tu inicio de sesión actual de Google es de solo lectura. Reconecta para conceder acceso de escritura.",
     "pkce_browser_unavailable": "El inicio de sesión en el navegador aún no está disponible.",
     "pkce_signin_with": "Iniciarás sesión con tu cuenta de {family} en el navegador.",
     "provider_fallback": "proveedor",
@@ -3727,6 +3731,9 @@
       "save_error": "No se pudieron guardar los permisos: {detail}",
       "unavailable": "Los permisos no están disponibles ahora mismo.",
       "always_on": "Las operaciones de administrador, las instalaciones del marketplace y añadir o activar un servidor MCP siempre preguntan, en cualquier modo.",
+      "reversibles_title": "Confirmar también cambios reversibles",
+      "reversibles_description": "También pregunta antes de archivar o mover correos a la papelera, crear, modificar o eliminar eventos del calendario y crear archivos en Drive. Se aplica en los modos Preguntar y Preguntar siempre.",
+      "reversibles_bypass_hint": "Tanto las acciones de la aplicación como los nuevos agentes están ahora en Omitir. Cambia un modo a Preguntar para exigir confirmación.",
       "modes": {
         "bypass": "Bypass",
         "ask": "Preguntar",
@@ -4176,6 +4183,10 @@
       "pt": {
         "label": "Português (Portugal)",
         "description": "Portugués europeo para cada etiqueta y botón."
+      },
+      "ru": {
+        "label": "Русский (Ruso)",
+        "description": "Reconocimiento de palabra de activación en ruso."
       }
     },
     "reply_options": {

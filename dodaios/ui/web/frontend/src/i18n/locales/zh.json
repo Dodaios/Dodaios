@@ -1791,6 +1791,10 @@
     "copy_link_hint_code": "或复制此链接，在浏览器中打开并输入上面的代码。",
     "waiting_authorization": "正在等待授权…",
     "err_save_settings": "无法保存连接设置。请重试。",
+    "read_only_label": "只读访问",
+    "read_only_description": "仅请求只读 OAuth 权限范围，并在本应用中阻止写入或删除操作。",
+    "read_only_reconnect_tighten": "写入操作现已阻止。请重新连接，将 Google 授权替换为只读 OAuth 权限范围。",
+    "read_only_reconnect_widen": "当前的 Google 登录为只读权限。请重新连接以授予写入权限。",
     "pkce_browser_unavailable": "浏览器登录暂不可用。",
     "pkce_signin_with": "你将在浏览器中使用你的 {family} 账号登录。",
     "provider_fallback": "提供方",
@@ -3727,6 +3731,9 @@
       "save_error": "无法保存权限设置：{detail}",
       "unavailable": "权限设置暂时不可用。",
       "always_on": "管理员操作、市场安装以及添加或启用 MCP 服务器在任何模式下都会询问。",
+      "reversibles_title": "同时确认可撤销的修改",
+      "reversibles_description": "在归档或将邮件移入回收站、创建、修改或删除日历日程以及创建 Drive 文件前同样询问确认。适用于“询问”和“始终询问”模式。",
+      "reversibles_bypass_hint": "“应用操作”和“新智能体”当前均为“跳过”。请将其中一项切换为“询问”以强制确认。",
       "modes": {
         "bypass": "Bypass",
         "ask": "询问",
@@ -4176,6 +4183,10 @@
       "pt": {
         "label": "Português（葡萄牙语）",
         "description": "所有标签和按钮都使用欧洲葡萄牙语。"
+      },
+      "ru": {
+        "label": "Русский（俄语）",
+        "description": "俄语唤醒词识别。"
       }
     },
     "reply_options": {

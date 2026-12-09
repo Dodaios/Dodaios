@@ -32,14 +32,14 @@ import { fill, useT } from "@/i18n";
 // wake word spoken in German must be possible, with neither following the
 // other). Mirrors dodaios/ui/web/settings_routes.py::_WAKE_LANGUAGES minus
 // "auto".
-type WakeLanguage = "en" | "de" | "es" | "pt";
+type WakeLanguage = "en" | "de" | "es" | "pt" | "ru";
 
 // Concrete spoken languages only — "auto" is deliberately NOT offered here: the
 // wake word must be pinned to the language the user actually speaks (an
 // ambiguous "auto" silently derives a default from other settings, the exact
 // trap that left German speakers deaf). A user on "auto" sees a "choose your
 // language" placeholder until they pick.
-const WAKE_LANGUAGES: WakeLanguage[] = ["en", "de", "es", "pt"];
+const WAKE_LANGUAGES: WakeLanguage[] = ["en", "de", "es", "pt", "ru"];
 
 interface WakeSelfTestResult {
   ok: boolean;

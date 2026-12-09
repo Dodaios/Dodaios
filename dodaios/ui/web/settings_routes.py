@@ -31,7 +31,6 @@ import logging
 import sys
 import threading
 from collections.abc import Callable
-from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, model_validator
@@ -43,6 +42,11 @@ from dodaios.ui.overlay_styles import OVERLAY_STYLES, normalize_overlay_style
 
 from .error_text import LOG_HINT
 from .lifecycle_guard import require_interactive_desktop_action
+from .settings_approval_helpers import (
+    ApprovalModesBody,
+    apply_approval_modes_in_memory,
+    permission_modes_payload,
+)
 
 log = logging.getLogger(__name__)
 
@@ -897,7 +901,7 @@ def _live_apply_wake_plan(request: Request, *, log_tag: str) -> bool:
 # [trigger.wake_word] language and resolved by resolve_wake_language.
 # ----------------------------------------------------------------------
 
-_WAKE_LANGUAGES: tuple[str, ...] = ("auto", "de", "en", "es", "pt")
+_WAKE_LANGUAGES: tuple[str, ...] = ("auto", "de", "en", "es", "pt", "ru")
 
 
 class WakeLanguageBody(BaseModel):
@@ -3257,22 +3261,9 @@ async def put_mute_music(body: BoolToggleBody, request: Request) -> dict[str, ob
 # ---------------------------------------------------------------------------
 
 
-class ApprovalModesBody(BaseModel):
-    app_mode: Literal["bypass", "ask"] | None = None
-    agent_mode: Literal["bypass", "ask", "always_ask"] | None = None
-
-
-def _permission_modes(cfg: object) -> dict[str, str]:
-    safety = getattr(cfg, "safety", None)
-    return {
-        "app_mode": str(getattr(safety, "approval_mode", "bypass") or "bypass"),
-        "agent_mode": str(getattr(safety, "agent_approval_mode", "bypass") or "bypass"),
-    }
-
-
 @router.get("/approval-modes")
 def get_approval_modes(request: Request) -> dict[str, object]:
-    return _permission_modes(_config(request))
+    return permission_modes_payload(_config(request))
 
 
 @router.put("/approval-modes")
@@ -3286,15 +3277,16 @@ def put_approval_modes(body: ApprovalModesBody, request: Request) -> dict[str, o
     from dodaios.core import config_writer
 
     try:
-        config_writer.set_approval_modes(app_mode=body.app_mode, agent_mode=body.agent_mode)
+        config_writer.set_approval_modes(
+            app_mode=body.app_mode,
+            agent_mode=body.agent_mode,
+            confirm_reversibles=body.confirm_reversibles,
+        )
     except Exception as exc:  # noqa: BLE001 — an unsaved safety choice must not look saved
         log.warning("permissions persist failed: %s", exc)
         raise HTTPException(500, "could not save the permission settings") from exc
-    if body.app_mode is not None:
-        safety.approval_mode = body.app_mode
-    if body.agent_mode is not None:
-        safety.agent_approval_mode = body.agent_mode
-    return {"ok": True, **_permission_modes(cfg)}
+    apply_approval_modes_in_memory(safety, body)
+    return {"ok": True, **permission_modes_payload(cfg)}
 
 
 @router.get("/sound-effects")

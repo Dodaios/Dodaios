@@ -90,6 +90,8 @@ from dodaios.marketplace.telegram_connect import (
     on_telegram_disconnected,
 )
 from dodaios.marketplace.token_store import Tokens, TokenStore
+from dodaios.ui.web.marketplace_read_only import read_only_fields
+from dodaios.ui.web.marketplace_read_only import router as _read_only_router
 from dodaios.ui.web.upload_intake import (
     read_upload_entries,
     upload_http_error,
@@ -346,6 +348,9 @@ def _mcp_live(
     return False, None
 
 
+router.include_router(_read_only_router)
+
+
 @router.get("/plugins")
 async def list_plugins(
     response: Response,
@@ -367,6 +372,7 @@ async def list_plugins(
     from dodaios.clis.capability_provider import connected_overlap_clis
 
     cli_registry = getattr(request.app.state, "cli_registry", None) if request is not None else None
+    cfg = getattr(request.app.state, "config", None) if request is not None else None
     covering_clis = connected_overlap_clis(cli_registry)
     for spec in catalog.plugins:
         item = spec.model_dump(mode="json")
@@ -434,6 +440,7 @@ async def list_plugins(
         covering = covering_clis.get(spec.id) if status == "connected" else None
         item["covered_by_cli"] = covering["name"] if covering else None
         item["covered_by_cli_label"] = covering["label"] if covering else None
+        item.update(read_only_fields(spec.id, status, store, cfg))
         if status == "connected":
             connected += 1
         enriched.append(item)

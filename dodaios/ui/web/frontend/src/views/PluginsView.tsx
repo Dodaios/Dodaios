@@ -158,6 +158,39 @@ export function PluginsView({
     },
   });
 
+  const readOnlyMutation = useMutation({
+    mutationFn: async ({ pluginId, readOnly }: { pluginId: string; readOnly: boolean }) => {
+      const res = await fetch(`/api/marketplace/plugins/${encodeURIComponent(pluginId)}/read-only`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ read_only: readOnly }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+        throw new Error(err.detail || `HTTP ${res.status}`);
+      }
+      return res.json() as Promise<{ ok: boolean; plugin_id: string; read_only: boolean }>;
+    },
+    onSuccess: (_result, { pluginId, readOnly }) => {
+      qc.setQueryData<CatalogResponse>(["marketplace-plugins"], (catalog) => {
+        if (!catalog) return catalog;
+        return {
+          ...catalog,
+          plugins: catalog.plugins.map((item) =>
+            item.id === pluginId ? { ...item, read_only: readOnly } : item,
+          ),
+        };
+      });
+      void qc.invalidateQueries({ queryKey: ["marketplace-plugins"] });
+    },
+    onError: (err) => {
+      pushToast(
+        "error",
+        err instanceof Error ? err.message : translate("plugins_view.err_save_settings"),
+      );
+    },
+  });
+
   // OAuth-redirect flow (DCR): kick off /connect/start, open URL in browser,
   // long-poll /connect/poll until done.
   const oauthStart = useMutation({
@@ -607,6 +640,10 @@ export function PluginsView({
           onDisconnect={handleDisconnect}
           onRemove={setRemovingPlugin}
           onOwnClient={handleOwnClient}
+          onToggleReadOnly={(plugin, readOnly) =>
+            readOnlyMutation.mutate({ pluginId: plugin.id, readOnly })
+          }
+          readOnlyBusy={readOnlyMutation.isPending}
         />
       ) : (
         <>

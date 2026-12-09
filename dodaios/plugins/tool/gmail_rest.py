@@ -418,50 +418,62 @@ class GmailRestTool:
             return "monitor"
         return "ask"  # send_message / delete_message / unknown
 
+    async def _dispatch_action(
+        self, action: str, args: dict[str, Any]
+    ) -> dict[str, Any] | ToolResult:
+        if action == "list_messages":
+            return await self.list_messages(
+                query=args.get("query", ""),
+                max_results=int(args.get("max_results", 50)),
+            )
+        if action == "get_message":
+            mid = args.get("message_id")
+            if not mid:
+                return ToolResult(success=False, output=None, error="message_id missing")
+            return await self.get_message(message_id=mid)
+        if action == "send_message":
+            to = args.get("to")
+            if not to:
+                return ToolResult(success=False, output=None, error="recipient 'to' missing")
+            return await self.send_message(
+                to=to, subject=args.get("subject", ""), body=args.get("body", "")
+            )
+        if action == "modify_message":
+            mid = args.get("message_id")
+            if not mid:
+                return ToolResult(success=False, output=None, error="message_id missing")
+            return await self.modify_message(
+                message_id=mid,
+                add_labels=args.get("add_labels") or [],
+                remove_labels=args.get("remove_labels") or [],
+            )
+        if action == "trash_message":
+            mid = args.get("message_id")
+            if not mid:
+                return ToolResult(success=False, output=None, error="message_id missing")
+            return await self.trash_message(message_id=mid)
+        if action == "delete_message":
+            mid = args.get("message_id")
+            if not mid:
+                return ToolResult(success=False, output=None, error="message_id missing")
+            return await self.delete_message(message_id=mid)
+        return ToolResult(success=False, output=None, error=f"unknown action {action!r}")
+
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
         action = (args.get("action") or "list_messages").strip()
+        if action not in ("list_messages", "get_message"):
+            from dodaios.marketplace.read_only import is_plugin_read_only, read_only_error
+
+            if is_plugin_read_only("gmail"):
+                return ToolResult(success=False, output=None, error=read_only_error("Gmail"))
         try:
-            if action == "list_messages":
-                out = await self.list_messages(
-                    query=args.get("query", ""),
-                    max_results=int(args.get("max_results", 50)),
-                )
-            elif action == "get_message":
-                mid = args.get("message_id")
-                if not mid:
-                    return ToolResult(success=False, output=None, error="message_id missing")
-                out = await self.get_message(message_id=mid)
-            elif action == "send_message":
-                to = args.get("to")
-                if not to:
-                    return ToolResult(success=False, output=None, error="recipient 'to' missing")
-                out = await self.send_message(
-                    to=to, subject=args.get("subject", ""), body=args.get("body", "")
-                )
-            elif action == "modify_message":
-                mid = args.get("message_id")
-                if not mid:
-                    return ToolResult(success=False, output=None, error="message_id missing")
-                out = await self.modify_message(
-                    message_id=mid,
-                    add_labels=args.get("add_labels") or [],
-                    remove_labels=args.get("remove_labels") or [],
-                )
-            elif action == "trash_message":
-                mid = args.get("message_id")
-                if not mid:
-                    return ToolResult(success=False, output=None, error="message_id missing")
-                out = await self.trash_message(message_id=mid)
-            elif action == "delete_message":
-                mid = args.get("message_id")
-                if not mid:
-                    return ToolResult(success=False, output=None, error="message_id missing")
-                out = await self.delete_message(message_id=mid)
-            else:
-                return ToolResult(success=False, output=None, error=f"unknown action {action!r}")
+            out = await self._dispatch_action(action, args)
         except Exception as exc:  # broad-except: failed; carrying on with the fallback
             log.warning("execute: failed; carrying on with the fallback", exc_info=True)
             return ToolResult(success=False, output=None, error=str(exc))
+
+        if isinstance(out, ToolResult):
+            return out
 
         if isinstance(out, dict) and out.get("error"):
             return ToolResult(success=False, output=None, error=out["error"])

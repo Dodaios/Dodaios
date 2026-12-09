@@ -1791,6 +1791,10 @@
     "copy_link_hint_code": "Oder kopiere diesen Link, öffne ihn im Browser und gib den Code oben ein.",
     "waiting_authorization": "Warte auf Autorisierung…",
     "err_save_settings": "Die Verbindungseinstellungen konnten nicht gespeichert werden. Bitte versuche es erneut.",
+    "read_only_label": "Nur-Lesezugriff",
+    "read_only_description": "Fordert reine Lese-OAuth-Scopes an und blockiert Schreib- oder Löschaktionen in dieser App.",
+    "read_only_reconnect_tighten": "Schreibaktionen sind ab sofort blockiert. Verbinde erneut, um deine Google-Freigabe durch reine Lese-Scopes zu ersetzen.",
+    "read_only_reconnect_widen": "Deine aktuelle Google-Anmeldung hat nur Lesezugriff. Verbinde erneut, um Schreibzugriff freizugeben.",
     "pkce_browser_unavailable": "Die Browser-Anmeldung ist noch nicht verfügbar.",
     "pkce_signin_with": "Du meldest dich im Browser mit deinem {family}-Konto an.",
     "provider_fallback": "Anbieter",
@@ -3727,6 +3731,9 @@
       "save_error": "Die Berechtigungen konnten nicht gespeichert werden: {detail}",
       "unavailable": "Die Berechtigungen sind gerade nicht verfügbar.",
       "always_on": "Admin-Aktionen, Marketplace-Installationen und das Hinzufügen oder Aktivieren eines MCP-Servers fragen in jedem Modus nach.",
+      "reversibles_title": "Auch rückgängig machbare Änderungen bestätigen",
+      "reversibles_description": "Fragt auch vor dem Archivieren oder Verschieben von E-Mails in den Papierkorb, dem Erstellen, Ändern oder Löschen von Kalenderterminen sowie dem Erstellen von Drive-Dateien. Gilt im Modus „Nachfragen“ und „Immer fragen“.",
+      "reversibles_bypass_hint": "Sowohl App-Aktionen als auch neue Agenten stehen aktuell auf „Ohne Nachfrage“. Stelle einen Modus auf „Nachfragen“, um Bestätigungen zu erzwingen.",
       "modes": {
         "bypass": "Bypass",
         "ask": "Fragen",
@@ -4176,6 +4183,10 @@
       "pt": {
         "label": "Português (Portugal)",
         "description": "Europäisches Portugiesisch für jede Beschriftung und Schaltfläche."
+      },
+      "ru": {
+        "label": "Русский (Russisch)",
+        "description": "Russische Aktivierungswort-Erkennung."
       }
     },
     "reply_options": {

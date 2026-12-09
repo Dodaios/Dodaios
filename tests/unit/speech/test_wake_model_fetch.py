@@ -26,6 +26,8 @@ def test_lang_normalization():
     assert wmf.vosk_lang_for("es") == "es"
     assert wmf.vosk_lang_for("pt") == "pt"
     assert wmf.vosk_lang_for("pt-PT") == "pt"
+    assert wmf.vosk_lang_for("ru") == "ru"
+    assert wmf.vosk_lang_for("ru-RU") == "ru"
     assert wmf.vosk_lang_for("auto") == "en"   # DEFAULT_LOCALE fallback
     assert wmf.vosk_lang_for(None) == "en"
     assert wmf.vosk_lang_for("fr") == "en"     # unsupported -> default

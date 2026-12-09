@@ -34,6 +34,7 @@ from .google_auth_config import GoogleAuthConfig
 from .identity_boot import resolve_config_file
 from .instance import current_instance, data_dir_source, resolve_data_dir
 from .live_config import LiveConfig
+from .marketplace_config import MarketplaceConfig
 from .pet_defaults import DEFAULT_PET_ID
 from .protocols import RiskTier
 
@@ -2529,21 +2530,6 @@ class DictationConfig(BaseModel):
     @classmethod
     def _clamp_prompt_mode_timeout_ms(cls, value: object) -> int:
         return _clamped_polish_int(value, default=12_000, low=4_000, high=20_000)
-
-
-class MarketplaceConfig(BaseModel):
-    """Marketplace OAuth: a hosted callback base (headless VPS); empty = loopback."""
-
-    public_callback_base_url: str = ""
-    # Community index (public registry by default); empty disables the community section.
-    community_index_url: str = "https://dodaios.github.io/marketplace/index.json"
-    # Publish endpoint; empty hides Publish (the hosted endpoint was retired).
-    publish_endpoint: str = ""
-    # Registry repo for Publish without an endpoint: an issue opened as the signed-in user
-    # (docs/marketplace/agent-templates.md).
-    publish_registry_repo: str = "Dodaios/marketplace"
-    publish_github_client_id: str = "Iv23li1YcX62KJO67whO"
-    model_config = ConfigDict(extra="allow")
 
 
 class PointerConfig(BaseModel):
