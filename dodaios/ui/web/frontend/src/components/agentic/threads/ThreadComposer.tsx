@@ -29,13 +29,11 @@ import {
   type ThreadMention,
 } from "./threadMentions";
 import { ComposerQuoteStrip } from "./ComposerQuoteStrip";
-import { ComposerBrowserAnnotationsStrip } from "./ComposerBrowserAnnotationsStrip";
+import { ComposerBrowserAnnotationsStrip, useComposerBrowserAnnotations } from "./ComposerBrowserAnnotationsStrip";
 import { formatQuotedMessage, NO_QUOTES, useComposerQuotesStore, type ComposerQuote } from "./threadQuotes";
 import {
-  dataUrlToPngFile,
   formatBrowserAnnotationsForPrompt,
   NO_BROWSER_ANNOTATIONS,
-  NO_PENDING_SCREENSHOTS,
   rememberFocusedThreadComposer,
   useBrowserAnnotationsStore,
   type BrowserAnnotationBundle,
@@ -445,11 +443,6 @@ export function ThreadComposer({
   const quotes = useComposerQuotesStore((state) => state.byTarget[threadKey] ?? NO_QUOTES);
   const quoteFocusNonce = useComposerQuotesStore((state) => state.focusNonce[threadKey] ?? 0);
   const lastQuoteFocus = useRef(quoteFocusNonce);
-  const browserAnnotations = useBrowserAnnotationsStore((state) => state.byTarget[threadKey] ?? NO_BROWSER_ANNOTATIONS);
-  const pendingBrowserShots = useBrowserAnnotationsStore((state) => state.pendingScreenshots[threadKey] ?? NO_PENDING_SCREENSHOTS);
-  const removedBrowserShots = useBrowserAnnotationsStore((state) => state.removedScreenshots[threadKey]);
-  const browserAnnotFocusNonce = useBrowserAnnotationsStore((state) => state.focusNonce[threadKey] ?? 0);
-  const lastBrowserAnnotFocus = useRef(browserAnnotFocusNonce);
   // Where a thread dragged over the box would land, drawn as a caret in the text.
   const [dropCaret, setDropCaret] = useState<{ offset: number; left: number; top: number; height: number } | null>(null);
   const [mentionDrag, setMentionDrag] = useState(false);
@@ -552,7 +545,6 @@ export function ThreadComposer({
 
   useEffect(() => {
     lastQuoteFocus.current = useComposerQuotesStore.getState().focusNonce[threadKey] ?? 0;
-    lastBrowserAnnotFocus.current = useBrowserAnnotationsStore.getState().focusNonce[threadKey] ?? 0;
     if (onScreen) rememberFocusedThreadComposer(threadKey);
   }, [threadKey, onScreen]);
 
@@ -562,13 +554,6 @@ export function ThreadComposer({
     dictationOwner = threadKey;
     textareaRef.current?.focus();
   }, [quoteFocusNonce, threadKey]);
-
-  useEffect(() => {
-    if (browserAnnotFocusNonce === lastBrowserAnnotFocus.current) return;
-    lastBrowserAnnotFocus.current = browserAnnotFocusNonce;
-    dictationOwner = threadKey;
-    textareaRef.current?.focus();
-  }, [browserAnnotFocusNonce, threadKey]);
 
   // Grow with the text, up to a third of the window.
   useEffect(() => {
@@ -584,29 +569,14 @@ export function ThreadComposer({
     { owner: chat, key: threadKey },
   );
 
-  // Feed annotated browser screenshots into the standard file-attachment pipeline
-  // so every coding-agent runner receives the visual marker image automatically.
-  useEffect(() => {
-    if (pendingBrowserShots.length === 0) return;
-    const shots = useBrowserAnnotationsStore.getState().consumePendingScreenshots(threadKey);
-    const pngFiles: File[] = [];
-    for (const shot of shots) {
-      if (shot.replace) files.remove(shot.filename);
-      const file = dataUrlToPngFile(shot.dataUrl, shot.filename);
-      if (file) pngFiles.push(file);
-    }
-    if (pngFiles.length > 0) {
-      files.attachFiles(pngFiles);
-    }
-  }, [pendingBrowserShots, threadKey, files.attachFiles, files.remove]);
-
-  useEffect(() => {
-    if (!removedBrowserShots || removedBrowserShots.length === 0) return;
-    const names = useBrowserAnnotationsStore.getState().consumeRemovedScreenshots(threadKey);
-    for (const name of names) {
-      files.remove(name);
-    }
-  }, [removedBrowserShots, threadKey, files.remove]);
+  const {
+    bundles: browserAnnotations,
+    visibleAttachments,
+    visibleAnalyzing,
+  } = useComposerBrowserAnnotations(threadKey, files, () => {
+    dictationOwner = threadKey;
+    textareaRef.current?.focus();
+  });
   const triggers = useMemo(() => provider?.typeahead ?? [], [provider]);
   const typeahead = useComposerTypeahead(textareaRef, value, setValue, {
     surface: "agent",
@@ -921,12 +891,13 @@ export function ThreadComposer({
       {!running && <PlanPanel key={`p:${threadKey}`} timeline={timeline} provider={provider} draft={draft} />}
       {browserAnnotations.length > 0 && <ComposerBrowserAnnotationsStrip
         bundles={browserAnnotations}
+        screenshotPreviews={files.previews}
         onRemoveBundle={(bundleId) => useBrowserAnnotationsStore.getState().removeBundle(threadKey, bundleId)}
         onRemoveAnnotation={(bundleId, annotationId) => useBrowserAnnotationsStore.getState().removeAnnotation(threadKey, bundleId, annotationId)}
         className="px-3 pt-3 sm:px-4" />}
       {quotes.length > 0 && <ComposerQuoteStrip quotes={quotes} onRemove={(id) => useComposerQuotesStore.getState().removeQuote(threadKey, id)} className="px-3 pt-3 sm:px-4" />}
-      {(files.attachments.length > 0 || files.analyzing > 0) && <div className="px-3 pt-3 sm:px-4">
-        <ChatAttachmentStrip attachments={files.attachments} analyzing={files.analyzing}
+      {(visibleAttachments.length > 0 || visibleAnalyzing > 0) && <div className="px-3 pt-3 sm:px-4">
+        <ChatAttachmentStrip attachments={visibleAttachments} analyzing={visibleAnalyzing}
           onRemove={files.remove} previews={files.previews} look="thumbnail" />
       </div>}
       <div ref={frameRef} className="relative">

@@ -8541,7 +8541,13 @@
       "annotate_strip_label": "Anotaciones del navegador",
       "annotate_count_one": "1 comentario del navegador",
       "annotate_count_many": "{count} comentarios del navegador",
-      "annotate_remove_bundle": "Quitar anotaciones del navegador"
+      "annotate_remove_bundle": "Quitar anotaciones del navegador",
+      "annotate_collapse": "Contraer anotaciones del navegador",
+      "annotate_expand": "Expandir anotaciones del navegador",
+      "annotate_screenshot_badge": "Captura",
+      "annotate_screenshot_preview": "Ver captura anotada",
+      "annotate_screenshot_open": "Ver captura anotada de {page}",
+      "annotate_screenshot_title": "Captura anotada · {page}"
     },
     "all_open": "Todas las pestañas ya están abiertas",
     "close_tab": "Cerrar pestaña",

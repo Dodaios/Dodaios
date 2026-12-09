@@ -8541,7 +8541,13 @@
       "annotate_strip_label": "Browser-Kommentare",
       "annotate_count_one": "1 Browser-Kommentar",
       "annotate_count_many": "{count} Browser-Kommentare",
-      "annotate_remove_bundle": "Browser-Kommentare entfernen"
+      "annotate_remove_bundle": "Browser-Kommentare entfernen",
+      "annotate_collapse": "Browser-Kommentare einklappen",
+      "annotate_expand": "Browser-Kommentare ausklappen",
+      "annotate_screenshot_badge": "Screenshot",
+      "annotate_screenshot_preview": "Annotierten Screenshot ansehen",
+      "annotate_screenshot_open": "Annotierten Screenshot für {page} ansehen",
+      "annotate_screenshot_title": "Annotierter Screenshot · {page}"
     },
     "all_open": "Alle Tabs sind bereits offen",
     "close_tab": "Tab schließen",

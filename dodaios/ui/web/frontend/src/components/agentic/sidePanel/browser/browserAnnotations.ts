@@ -22,6 +22,8 @@ export interface BrowserAnnotationBundle {
   pageTitle?: string;
   annotations: BrowserAnnotation[];
   screenshotDataUrl?: string;
+  /** Filename under which `screenshotDataUrl` is staged in `useChatAttachments`. */
+  screenshotFilename?: string;
   createdAt: number;
 }
 
@@ -336,6 +338,44 @@ interface BrowserAnnotationsState {
 
 export const LIVE_ANNOTATION_SCREENSHOT_NAME = "browser-annotations.png";
 
+/**
+ * Attachment filenames owned by staged browser annotation bundles.
+ * Those screenshots are surfaced via the compact badge inside
+ * `ComposerBrowserAnnotationsStrip` rather than as standalone thumbnails in
+ * `ChatAttachmentStrip`, while still travelling with the prompt on send.
+ */
+export function browserAnnotationScreenshotNames(
+  bundles: readonly BrowserAnnotationBundle[],
+): ReadonlySet<string> {
+  const names = new Set<string>();
+  if (bundles.length === 0) return names;
+  names.add(LIVE_ANNOTATION_SCREENSHOT_NAME);
+  for (const bundle of bundles) {
+    if (bundle.screenshotFilename) names.add(bundle.screenshotFilename);
+  }
+  return names;
+}
+
+function collectRemovedScreenshotNames(
+  removedBundles: readonly BrowserAnnotationBundle[],
+  remainingBundles: readonly BrowserAnnotationBundle[],
+): string[] {
+  const stillUsed = new Set<string>();
+  for (const bundle of remainingBundles) {
+    if (bundle.screenshotFilename) stillUsed.add(bundle.screenshotFilename);
+  }
+  const names = new Set<string>();
+  for (const bundle of removedBundles) {
+    if (bundle.screenshotFilename && !stillUsed.has(bundle.screenshotFilename)) {
+      names.add(bundle.screenshotFilename);
+    }
+  }
+  if (remainingBundles.length === 0) {
+    names.add(LIVE_ANNOTATION_SCREENSHOT_NAME);
+  }
+  return Array.from(names);
+}
+
 export const useBrowserAnnotationsStore = create<BrowserAnnotationsState>((set, get) => ({
   byTarget: {},
   pendingScreenshots: {},
@@ -346,6 +386,11 @@ export const useBrowserAnnotationsStore = create<BrowserAnnotationsState>((set, 
   attachBundle: (target, raw) => {
     if (!target || !raw.annotations || raw.annotations.length === 0) return null;
     const id = raw.id || newBundleId();
+    const createdAt = raw.createdAt ?? Date.now();
+    const stamp = new Date(createdAt).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const screenshotFilename = raw.screenshotDataUrl
+      ? raw.screenshotFilename || `browser-annotations-${stamp}.png`
+      : undefined;
     const normalizedAnnotations = raw.annotations.map((ann, idx) => ({
       ...ann,
       number: idx + 1,
@@ -356,20 +401,20 @@ export const useBrowserAnnotationsStore = create<BrowserAnnotationsState>((set, 
       pageTitle: raw.pageTitle,
       annotations: normalizedAnnotations,
       screenshotDataUrl: raw.screenshotDataUrl,
-      createdAt: raw.createdAt ?? Date.now(),
+      screenshotFilename,
+      createdAt,
     };
     set((state) => {
       const existing = state.byTarget[target] ?? [];
       const nextPending = { ...state.pendingScreenshots };
-      if (bundle.screenshotDataUrl) {
+      if (bundle.screenshotDataUrl && screenshotFilename) {
         const shots = nextPending[target] ?? [];
-        const stamp = new Date(bundle.createdAt).toISOString().replace(/[:.]/g, "-").slice(0, 19);
         nextPending[target] = [
           ...shots,
           {
             id,
             dataUrl: bundle.screenshotDataUrl,
-            filename: `browser-annotations-${stamp}.png`,
+            filename: screenshotFilename,
           },
         ];
       }
@@ -392,32 +437,39 @@ export const useBrowserAnnotationsStore = create<BrowserAnnotationsState>((set, 
       ...ann,
       number: idx + 1,
     }));
-    const bundle: BrowserAnnotationBundle = {
-      id: raw.id,
-      url: raw.url,
-      pageTitle: raw.pageTitle,
-      annotations: normalizedAnnotations,
-      screenshotDataUrl: raw.screenshotDataUrl,
-      createdAt: raw.createdAt ?? Date.now(),
-    };
+    const hasShotProp = "screenshotDataUrl" in raw;
     set((state) => {
       const existing = state.byTarget[target] ?? [];
       const idx = existing.findIndex((b) => b.id === raw.id);
+      const prev = idx >= 0 ? existing[idx] : undefined;
+      const screenshotDataUrl = hasShotProp ? raw.screenshotDataUrl : prev?.screenshotDataUrl;
+      const screenshotFilename = screenshotDataUrl
+        ? raw.screenshotFilename || prev?.screenshotFilename || LIVE_ANNOTATION_SCREENSHOT_NAME
+        : undefined;
+      const bundle: BrowserAnnotationBundle = {
+        id: raw.id,
+        url: raw.url,
+        pageTitle: raw.pageTitle,
+        annotations: normalizedAnnotations,
+        screenshotDataUrl,
+        screenshotFilename,
+        createdAt: raw.createdAt ?? prev?.createdAt ?? Date.now(),
+      };
       const nextList =
         idx >= 0
           ? existing.map((b, i) => (i === idx ? bundle : b))
           : [...existing, bundle];
       const nextPending = { ...state.pendingScreenshots };
-      if (bundle.screenshotDataUrl) {
+      if (hasShotProp && raw.screenshotDataUrl && screenshotFilename) {
         const shots = (nextPending[target] ?? []).filter(
-          (s) => s.filename !== LIVE_ANNOTATION_SCREENSHOT_NAME,
+          (s) => s.filename !== screenshotFilename,
         );
         nextPending[target] = [
           ...shots,
           {
             id: raw.id,
-            dataUrl: bundle.screenshotDataUrl,
-            filename: LIVE_ANNOTATION_SCREENSHOT_NAME,
+            dataUrl: raw.screenshotDataUrl,
+            filename: screenshotFilename,
             replace: true,
           },
         ];
@@ -433,16 +485,27 @@ export const useBrowserAnnotationsStore = create<BrowserAnnotationsState>((set, 
     set((state) => {
       const existing = state.byTarget[target];
       if (!existing) return state;
+      const removed = existing.filter((b) => b.id === bundleId);
+      if (removed.length === 0) return state;
       const filtered = existing.filter((b) => b.id !== bundleId);
-      if (filtered.length === existing.length) return state;
       const next = { ...state.byTarget };
       if (filtered.length > 0) next[target] = filtered;
       else delete next[target];
+      const removedNames = collectRemovedScreenshotNames(removed, filtered);
       const nextRemoved = { ...state.removedScreenshots };
-      if (filtered.length === 0) {
-        nextRemoved[target] = [...(nextRemoved[target] ?? []), LIVE_ANNOTATION_SCREENSHOT_NAME];
+      if (removedNames.length > 0) {
+        nextRemoved[target] = [...(nextRemoved[target] ?? []), ...removedNames];
       }
-      return { byTarget: next, removedScreenshots: nextRemoved };
+      const nextPending = { ...state.pendingScreenshots };
+      if (nextPending[target]) {
+        const dropSet = new Set(removedNames);
+        const keptShots = nextPending[target].filter(
+          (shot) => shot.id !== bundleId && !dropSet.has(shot.filename),
+        );
+        if (keptShots.length > 0) nextPending[target] = keptShots;
+        else delete nextPending[target];
+      }
+      return { byTarget: next, pendingScreenshots: nextPending, removedScreenshots: nextRemoved };
     });
   },
 
@@ -451,6 +514,7 @@ export const useBrowserAnnotationsStore = create<BrowserAnnotationsState>((set, 
       const existing = state.byTarget[target];
       if (!existing) return state;
       const nextBundles: BrowserAnnotationBundle[] = [];
+      const removedBundles: BrowserAnnotationBundle[] = [];
       for (const bundle of existing) {
         if (bundle.id !== bundleId) {
           nextBundles.push(bundle);
@@ -461,16 +525,31 @@ export const useBrowserAnnotationsStore = create<BrowserAnnotationsState>((set, 
           .map((a, idx) => ({ ...a, number: idx + 1 }));
         if (kept.length > 0) {
           nextBundles.push({ ...bundle, annotations: kept });
+        } else {
+          removedBundles.push(bundle);
         }
       }
       const next = { ...state.byTarget };
       const nextRemoved = { ...state.removedScreenshots };
+      const nextPending = { ...state.pendingScreenshots };
       if (nextBundles.length > 0) next[target] = nextBundles;
-      else {
-        delete next[target];
-        nextRemoved[target] = [...(nextRemoved[target] ?? []), LIVE_ANNOTATION_SCREENSHOT_NAME];
+      else delete next[target];
+      if (removedBundles.length > 0) {
+        const removedNames = collectRemovedScreenshotNames(removedBundles, nextBundles);
+        if (removedNames.length > 0) {
+          nextRemoved[target] = [...(nextRemoved[target] ?? []), ...removedNames];
+        }
+        if (nextPending[target]) {
+          const dropIds = new Set(removedBundles.map((b) => b.id));
+          const dropNames = new Set(removedNames);
+          const keptShots = nextPending[target].filter(
+            (shot) => !dropIds.has(shot.id) && !dropNames.has(shot.filename),
+          );
+          if (keptShots.length > 0) nextPending[target] = keptShots;
+          else delete nextPending[target];
+        }
       }
-      return { byTarget: next, removedScreenshots: nextRemoved };
+      return { byTarget: next, pendingScreenshots: nextPending, removedScreenshots: nextRemoved };
     });
   },
 

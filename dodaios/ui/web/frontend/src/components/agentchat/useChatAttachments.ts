@@ -46,12 +46,14 @@ export interface ChatAttachments {
   previews: Record<string, string>;
   /** How many files are being read right now — 0 when nothing is in flight. */
   analyzing: number;
+  /** Subset of `analyzing` started silently (e.g. background browser-annotation screenshots). */
+  silentAnalyzing?: number;
   /** True while a file drag hovers the composer; drives the drop styling. */
   dragging: boolean;
   /** Spread onto the element that should accept drops. */
   dragHandlers: ReturnType<typeof usePaneFileDrag>["handlers"];
   /** Attach files chosen by hand (the paperclip) or read off the clipboard. */
-  attachFiles: (files: File[]) => void;
+  attachFiles: (files: File[], options?: { silent?: boolean }) => void;
   /** Attach local paths granted by the desktop clipboard bridge. */
   attachPaths: (paths: string[]) => void;
   /** Put on the text box: claims a pasted IMAGE, never a pasted text. */
@@ -201,6 +203,7 @@ export function useChatAttachments(
   const held = useSyncExternalStore(subscribeHeld, () => heldFor(owner, key));
   const { attachments, previews } = held;
   const [analyzing, setAnalyzing] = useState(0);
+  const [silentAnalyzing, setSilentAnalyzing] = useState(0);
   const { sessionId, voiceSessionId, cwd, provider, surface } = target;
 
   // Object URLs hold the picture in memory until revoked. Files that are not
@@ -214,10 +217,11 @@ export function useChatAttachments(
   }, [kept, owner, key]);
 
   const attach = useCallback(
-    async (payload: PaneDropPayload) => {
+    async (payload: PaneDropPayload, silent = false) => {
       if (isEmptyPayload(payload)) return;
       const uploadTarget = attachmentTarget(owner, key);
       setAnalyzing((n) => n + 1);
+      if (silent) setSilentAnalyzing((n) => n + 1);
       try {
         const { attachments: found, cwd: folder } = await attachChatFilesIn({
           files: payload.files,
@@ -266,6 +270,7 @@ export function useChatAttachments(
         onProblem((e as Error).message, "error");
       } finally {
         setAnalyzing((n) => Math.max(0, n - 1));
+        if (silent) setSilentAnalyzing((n) => Math.max(0, n - 1));
       }
     },
     [sessionId, voiceSessionId, cwd, provider, surface, onProblem, owner, key],
@@ -284,8 +289,8 @@ export function useChatAttachments(
   );
 
   const attachFiles = useCallback(
-    (files: File[]) => {
-      if (files.length > 0) void attach({ paths: [], files });
+    (files: File[], options?: { silent?: boolean }) => {
+      if (files.length > 0) void attach({ paths: [], files }, Boolean(options?.silent));
     },
     [attach],
   );
@@ -342,6 +347,7 @@ export function useChatAttachments(
     attachments,
     previews,
     analyzing,
+    silentAnalyzing,
     dragging,
     dragHandlers,
     attachFiles,

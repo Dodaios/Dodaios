@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { BrowserAnnotation } from "@/lib/electronBrowser";
 import {
+  browserAnnotationScreenshotNames,
   dataUrlToPngFile,
   formatBrowserAnnotationsForPrompt,
+  LIVE_ANNOTATION_SCREENSHOT_NAME,
   shortAnnotationTarget,
   shortBrowserPageLabel,
   useBrowserAnnotationsStore,
@@ -45,6 +47,7 @@ beforeEach(() => {
   useBrowserAnnotationsStore.setState({
     byTarget: {},
     pendingScreenshots: {},
+    removedScreenshots: {},
     focusNonce: {},
   });
 });
@@ -172,5 +175,56 @@ describe("browserAnnotations store and formatter", () => {
       640,
     );
     expect(scaled).toEqual({ x: 80, y: 40, width: 320, height: 160 });
+  });
+
+  it("tracks screenshot filenames per bundle, preserves live screenshots during text-only updates, and cleans them on removal", () => {
+    const store = useBrowserAnnotationsStore.getState();
+    const png = "data:image/png;base64,iVBORw0KGgo=";
+
+    // Live bundle capture records LIVE_ANNOTATION_SCREENSHOT_NAME
+    store.upsertLiveBundle("session-2", {
+      id: "live:1",
+      url: "http://localhost:5173/",
+      annotations: [makeAnnotation({ id: "a1", number: 1, comment: "First" })],
+      screenshotDataUrl: png,
+    });
+    const firstState = useBrowserAnnotationsStore.getState();
+    expect(firstState.byTarget["session-2"][0].screenshotFilename).toBe(LIVE_ANNOTATION_SCREENSHOT_NAME);
+    expect(firstState.consumePendingScreenshots("session-2")).toHaveLength(1);
+
+    // Phase-1 update without screenshotDataUrl preserves the existing screenshot without duplicating uploads
+    store.upsertLiveBundle("session-2", {
+      id: "live:1",
+      url: "http://localhost:5173/",
+      annotations: [
+        makeAnnotation({ id: "a1", number: 1, comment: "First" }),
+        makeAnnotation({ id: "a2", number: 2, comment: "Second" }),
+      ],
+    });
+    const secondState = useBrowserAnnotationsStore.getState();
+    expect(secondState.byTarget["session-2"][0].screenshotDataUrl).toBe(png);
+    expect(secondState.byTarget["session-2"][0].screenshotFilename).toBe(LIVE_ANNOTATION_SCREENSHOT_NAME);
+    expect(secondState.consumePendingScreenshots("session-2")).toHaveLength(0);
+
+    // Attaching a second timestamped bundle adds its own filename to browserAnnotationScreenshotNames
+    const extraId = store.attachBundle("session-2", {
+      url: "http://localhost:5173/settings",
+      annotations: [makeAnnotation({ id: "a3", number: 1, comment: "Extra" })],
+      screenshotDataUrl: png,
+      createdAt: 1700000000000,
+    });
+    const bundles = useBrowserAnnotationsStore.getState().byTarget["session-2"];
+    const extraFilename = bundles.find((b) => b.id === extraId)?.screenshotFilename;
+    expect(extraFilename).toMatch(/^browser-annotations-.*\.png$/);
+
+    const hidden = browserAnnotationScreenshotNames(bundles);
+    expect(hidden.has(LIVE_ANNOTATION_SCREENSHOT_NAME)).toBe(true);
+    expect(hidden.has(extraFilename!)).toBe(true);
+
+    // Removing the extra bundle queues its specific screenshot filename and drops its unconsumed pending shot
+    store.removeBundle("session-2", extraId!);
+    expect(useBrowserAnnotationsStore.getState().consumePendingScreenshots("session-2")).toHaveLength(0);
+    expect(useBrowserAnnotationsStore.getState().consumeRemovedScreenshots("session-2")).toEqual([extraFilename]);
+    expect(browserAnnotationScreenshotNames([])).toEqual(new Set());
   });
 });

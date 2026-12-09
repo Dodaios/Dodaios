@@ -8541,7 +8541,13 @@
       "annotate_strip_label": "Browser annotations",
       "annotate_count_one": "1 browser comment",
       "annotate_count_many": "{count} browser comments",
-      "annotate_remove_bundle": "Remove browser annotations"
+      "annotate_remove_bundle": "Remove browser annotations",
+      "annotate_collapse": "Collapse browser annotations",
+      "annotate_expand": "Expand browser annotations",
+      "annotate_screenshot_badge": "Screenshot",
+      "annotate_screenshot_preview": "Preview annotated screenshot",
+      "annotate_screenshot_open": "Preview annotated screenshot for {page}",
+      "annotate_screenshot_title": "Annotated screenshot · {page}"
     },
     "all_open": "Every tab is already open",
     "close_tab": "Close tab",
