@@ -191,7 +191,7 @@ def test_live_tools_reroutes_ordinary_youtube_and_disconnected_control(monkeypat
     monkeypatch.setattr(ms, "connected_music_services", lambda: ())
     live = LiveTools.__new__(LiveTools)
     live._recent_user = []
-    live._hangup_confirmation = SimpleNamespace(pending_turn=None)
+    live._hangup_confirmation = SimpleNamespace(pending_turn=None, is_pending=False)
     catalog = (
         SimpleNamespace(name="youtube_music"),
         SimpleNamespace(name="spotify"),
