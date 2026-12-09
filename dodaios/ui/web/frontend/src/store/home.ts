@@ -46,6 +46,8 @@ interface HomeStore {
    * live line under the lane until the spoken line (SpeechSpoken) lands.
    */
   liveReply: string;
+  liveReplySpokenChars: number | null;
+  liveReplyLineId: string;
   liveSessionId: string | null;
   callStartedMs: number | null;
   /**
@@ -153,6 +155,8 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
   },
   transcript: [],
   liveReply: "",
+  liveReplySpokenChars: null,
+  liveReplyLineId: "",
   liveSessionId: null,
   callStartedMs: null,
   callPending: false,
@@ -210,7 +214,7 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
       // The continuous caption has a stable row of its own. Clear the legacy
       // single-line preview so it cannot appear a second time at the bottom.
       useEventStore.getState().setTranscription("", true);
-      set({ liveReply: "", liveSessionId: sessionId || null });
+      set({ liveReply: "", liveReplySpokenChars: null, liveReplyLineId: "", liveSessionId: sessionId || null });
     }
     if (name === "VoiceContentShown") {
       // A card belongs to the call it was shown in, never to another one.
@@ -244,7 +248,7 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
         // must not restore the last archive selection. The call is over, so
         // the lead's card goes back to the conversation.
         set({
-          transcript: [], liveReply: "", callStartedMs: null, jarvisCardMode: "chat",
+          transcript: [], liveReply: "", liveReplySpokenChars: null, liveReplyLineId: "", callStartedMs: null, jarvisCardMode: "chat",
           continuedVoiceId: get().voiceSwitchStopping ? get().continuedVoiceId : null,
           freshVoicePending: !get().voiceSwitchStopping,
           voiceSelectionPending: get().voiceSwitchStopping && get().voiceSelectionPending,
@@ -278,10 +282,33 @@ export const useHomeStore = create<HomeStore>((set, get) => ({
     const before = get().transcript;
     const after = reduceTranscript(before, name, payload, tsMs);
     const live = reduceLiveReply(get().liveReply, name, payload);
-    if (after !== before || live !== get().liveReply) {
-      set({ transcript: after, liveReply: live });
+    let spokenChars = get().liveReplySpokenChars;
+    let lineId = get().liveReplyLineId;
+    if (!live) {
+      spokenChars = null;
+      lineId = "";
+    } else if (name === "AssistantTextDelta") {
+      const p = (payload ?? {}) as Record<string, unknown>;
+      if (typeof p.channel !== "string" || p.channel !== "chat") {
+        if (typeof p.estimated_spoken_chars === "number" && Number.isInteger(p.estimated_spoken_chars)) {
+          spokenChars = Math.max(0, Math.min(p.estimated_spoken_chars, live.length));
+        } else if (live !== get().liveReply && spokenChars !== null) {
+          spokenChars = Math.min(spokenChars, live.length);
+        }
+        if (typeof p.line_id === "string" && p.line_id) {
+          lineId = p.line_id;
+        }
+      }
+    }
+    if (
+      after !== before ||
+      live !== get().liveReply ||
+      spokenChars !== get().liveReplySpokenChars ||
+      lineId !== get().liveReplyLineId
+    ) {
+      set({ transcript: after, liveReply: live, liveReplySpokenChars: spokenChars, liveReplyLineId: lineId });
     }
   },
-  seedTranscript: (lines) => set({ transcript: lines, liveReply: "", freshVoicePending: false }),
-  resetTranscript: () => set({ transcript: [], liveReply: "", liveSessionId: null, liveConversationId: null }),
+  seedTranscript: (lines) => set({ transcript: lines, liveReply: "", liveReplySpokenChars: null, liveReplyLineId: "", freshVoicePending: false }),
+  resetTranscript: () => set({ transcript: [], liveReply: "", liveReplySpokenChars: null, liveReplyLineId: "", liveSessionId: null, liveConversationId: null }),
 }));

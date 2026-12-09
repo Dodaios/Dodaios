@@ -116,9 +116,14 @@ export class TimedSpeechTracker {
       this.lines.set(cue.line_id, line);
     }
     line.text = cue.text;
-    if (!line.cues.some(old => old.char_start === cue.char_start && old.char_end === cue.char_end)) {
+    const existingIdx = line.cues.findIndex(
+      old => old.char_start === cue.char_start && old.char_end === cue.char_end,
+    );
+    if (existingIdx < 0) {
       line.cues.push(cue);
       line.cues.sort((a, b) => a.char_start - b.char_start);
+    } else if (cue.char_end > line.chars) {
+      line.cues[existingIdx] = cue;
     }
     while (this.lines.size > 128) this.lines.delete(this.lines.keys().next().value!);
     this.project(cue.line_id, line);
@@ -127,7 +132,7 @@ export class TimedSpeechTracker {
   played(intervals: AudioInterval[]): void {
     for (const span of intervals) {
       const last = this.heard.at(-1);
-      if (last && span.startMs <= last.endMs + 0.01 && span.startMs >= last.startMs) {
+      if (last && span.startMs <= last.endMs + 2.0 && span.startMs >= last.startMs) {
         last.endMs = Math.max(last.endMs, span.endMs);
       } else this.heard.push({ ...span });
     }
@@ -140,9 +145,9 @@ export class TimedSpeechTracker {
   private project(id: string, line: Line): void {
     for (const cue of line.cues) {
       if (cue.char_start > line.chars) break;
-      const span = this.heard.find(range => range.startMs <= cue.start_ms + 0.01 && range.endMs > cue.start_ms);
+      const span = this.heard.find(range => range.startMs <= cue.end_ms && range.endMs > cue.start_ms);
       if (!span) break;
-      const fraction = Math.min(1, (span.endMs - cue.start_ms) / (cue.end_ms - cue.start_ms));
+      const fraction = Math.min(1, Math.max(0, (span.endMs - cue.start_ms) / (cue.end_ms - cue.start_ms)));
       // Provider intervals may span more than one word. Interpolate only
       // inside that measured fragment, never at a global characters/sec rate.
       const fragment = line.text.slice(cue.char_start, cue.char_end);

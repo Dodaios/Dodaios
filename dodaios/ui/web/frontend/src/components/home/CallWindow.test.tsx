@@ -367,4 +367,22 @@ describe("CallWindow (docked voice call card)", () => {
       ["a2", true],
     ]);
   });
+
+  it("highlights live AssistantTextDelta replies word-by-word across desktop and TTS engines", () => {
+    useEventStore.setState({ voiceState: "speaking" });
+    useHomeStore.getState().ingest(
+      "AssistantTextDelta",
+      {
+        channel: "realtime",
+        text: "Every voice provider highlights cleanly.",
+        estimated_spoken_chars: 11,
+        line_id: "rt:s1:t1",
+      },
+      100,
+    );
+    const { container } = render(<CallWindow />);
+    expect(screen.getByTestId("spoken-part").textContent).toBe("Every voice");
+    expect(screen.getByTestId("unspoken-part").textContent).toBe(" provider highlights cleanly.");
+    expect(container.querySelector("[data-spoken-caret='true']")).not.toBeNull();
+  });
 });

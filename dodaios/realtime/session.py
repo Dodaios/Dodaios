@@ -2674,8 +2674,8 @@ class RealtimeVoiceSession(
                     getattr(self._provider, "output_sample_rate", 24_000) or 24_000
                 ),
             }
-            answer_sdp = str(getattr(self._session, "answer_sdp", "") or "")
-            if answer_sdp:
+            self._attach_browser_timing_ready(ready, reset=True)
+            if answer_sdp := str(getattr(self._session, "answer_sdp", "") or ""):
                 ready["webrtc_answer_sdp"] = answer_sdp
             await self._send_json(ready)
             if not self._ready_monotonic:
@@ -3583,7 +3583,7 @@ class RealtimeVoiceSession(
             # horizon by this chunk's duration (BUG-089).
             self._advance_echo_horizon((len(pcm) / 2) / rate)
         try:
-            await self._send_binary(pcm)
+            await self._deliver_audio_pcm(pcm, rate)
         except Exception as exc:  # noqa: BLE001 — speaker death is not transport death
             from dodaios.audio.player import is_local_output_error
 
@@ -3708,7 +3708,7 @@ class RealtimeVoiceSession(
         self._output_active = False
         self._reset_echo_horizon()
         try:
-            await self._send_json({"type": "tts_cancel"})
+            await self._emit_tts_cancel()
         except Exception:  # noqa: BLE001, S110
             pass
 
@@ -3752,7 +3752,7 @@ class RealtimeVoiceSession(
         try:
             # Terminal local playback boundary: every surface consumes
             # tts_cancel to flush its audio and leave SPEAKING.
-            await self._send_json({"type": "tts_cancel"})
+            await self._emit_tts_cancel()
         except Exception:  # noqa: BLE001, S110 — surface may already be gone
             pass
 

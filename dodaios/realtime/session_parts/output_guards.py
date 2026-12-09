@@ -397,7 +397,7 @@ class _OutputGuardsMixin(_HostBase):
             self._output_samples_sent = 0
             self._reset_echo_horizon()
             try:
-                await self._send_json({"type": "tts_cancel"})
+                await self._emit_tts_cancel()
             except Exception:  # noqa: BLE001, S110 - surface may be gone
                 pass
             try:
@@ -453,7 +453,7 @@ class _OutputGuardsMixin(_HostBase):
             # Unsafe output is a terminal local playback boundary even when
             # the provider never acknowledges response.cancel. Every surface
             # consumes tts_cancel to flush audio and leave SPEAKING.
-            await self._send_json({"type": "tts_cancel"})
+            await self._emit_tts_cancel()
         except Exception:  # noqa: BLE001, S110 -- surface may already be gone
             pass
         should_interrupt = bool(

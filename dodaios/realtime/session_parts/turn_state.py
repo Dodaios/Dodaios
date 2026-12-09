@@ -326,6 +326,7 @@ class _TurnStateMixin(_HostBase):
         self._clear_deferred_interruption()
         if self._turn_id:
             try:
+                await self._flush_browser_turn_cues()
                 await self._send_json({"type": "turn_complete"})
             except Exception as exc:  # noqa: BLE001 — speaker death is not transport death
                 from dodaios.audio.player import is_local_output_error

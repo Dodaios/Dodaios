@@ -72,11 +72,15 @@ export function selectFocusedTurn({
   lines,
   liveLine,
   liveAnswer,
+  liveAnswerSpokenChars,
+  liveAnswerLineId,
   active,
 }: {
   lines: readonly TranscriptLine[];
   liveLine: string;
   liveAnswer: string;
+  liveAnswerSpokenChars?: number | null;
+  liveAnswerLineId?: string;
   active: boolean;
 }): FocusedTurn {
   const trailing = (who: "user" | "assistant"): TranscriptLine[] => {
@@ -110,7 +114,16 @@ export function selectFocusedTurn({
     }));
     return {
       speaker: "assistant",
-      items: [...prior, { id: "__live-assistant__", text: liveAnswer, live: true, playbackEligible: active }],
+      items: [
+        ...prior,
+        {
+          id: liveAnswerLineId || "__live-assistant__",
+          text: liveAnswer,
+          live: true,
+          ...(typeof liveAnswerSpokenChars === "number" ? { estimatedSpokenChars: liveAnswerSpokenChars } : {}),
+          playbackEligible: active,
+        },
+      ],
     };
   }
 
@@ -211,6 +224,8 @@ export function CallWindow() {
   const transcriptionFinal = useEventStore((s) => s.transcriptionFinal);
   const transcript = useHomeStore((s) => s.transcript);
   const liveReply = useHomeStore((s) => s.liveReply);
+  const liveReplySpokenChars = useHomeStore((s) => s.liveReplySpokenChars);
+  const liveReplyLineId = useHomeStore((s) => s.liveReplyLineId);
   const callStartedMs = useHomeStore((s) => s.callStartedMs);
   const pending = useHomeStore((s) => s.callPending);
   const problem = useHomeStore((s) => s.callProblem);
@@ -288,8 +303,16 @@ export function CallWindow() {
     liveReply && !(lastLine?.who === "assistant" && lastLine.text.startsWith(liveReply)) ? liveReply : "";
 
   const focused = useMemo(
-    () => selectFocusedTurn({ lines, liveLine, liveAnswer, active }),
-    [lines, liveLine, liveAnswer, active],
+    () =>
+      selectFocusedTurn({
+        lines,
+        liveLine,
+        liveAnswer,
+        liveAnswerSpokenChars: liveReplySpokenChars,
+        liveAnswerLineId: liveReplyLineId,
+        active,
+      }),
+    [lines, liveLine, liveAnswer, liveReplySpokenChars, liveReplyLineId, active],
   );
   const hasWords = focused.items.length > 0;
 

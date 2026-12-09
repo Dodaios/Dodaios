@@ -13,186 +13,43 @@ keeps of the call is exactly what the client wrote down.
 
 from __future__ import annotations
 
-import difflib
-import re
 import time
 from typing import Any
 
 from dodaios.core.events import VoiceTranscriptUpdated
 from dodaios.core.redact import redact_secrets
+from dodaios.core.speech_sync import (
+    DEFAULT_WEIGHT_PER_S as _DEFAULT_WEIGHT_PER_S,
+)
+from dodaios.core.speech_sync import (
+    best_sentence_end as _best_sentence_end,
+)
+from dodaios.core.speech_sync import (
+    calibrate_rate as _calibrate_rate,
+)
+from dodaios.core.speech_sync import (
+    char_index_from_utf16 as _char_index_from_utf16,
+)
+from dodaios.core.speech_sync import (
+    combine_said_and_heard as _combine_said_and_heard,
+)
+from dodaios.core.speech_sync import (
+    heard_is_stale_tail as _heard_is_stale_tail,
+)
+from dodaios.core.speech_sync import (
+    merge_heard as _merge_heard,
+)
+from dodaios.core.speech_sync import (
+    spoken_utf16_for_elapsed as _spoken_utf16_for_elapsed,
+)
+from dodaios.core.speech_sync import (
+    utf16_len as _utf16_len,
+)
+from dodaios.core.speech_sync import (
+    word_spans as _word_spans,
+)
 
 _LAYER = "realtime.gemini-live.captions"
-_WORD_RE = re.compile(r"[\u3400-\u9fff\u3040-\u30ff]|[^\s\u3400-\u9fff\u3040-\u30ff]+")
-#: Empirical punctuation-weighted speech rate at speed=1.0 (measured across
-#: real Gemini Live calls, December 2026). Online calibration refines this
-#: per call after each cleanly completed utterance.
-_DEFAULT_WEIGHT_PER_S = 19.0
-_MIN_WEIGHT_PER_S = 13.0
-_MAX_WEIGHT_PER_S = 26.0
-_SENTENCE_PAUSE_WEIGHT = 6.0
-_CLAUSE_PAUSE_WEIGHT = 2.5
-
-
-def _utf16_len(text: str) -> int:
-    return len(text.encode("utf-16-le")) // 2
-
-
-def _char_index_from_utf16(text: str, utf16_offset: int) -> int:
-    if utf16_offset <= 0:
-        return 0
-    units = 0
-    for idx, ch in enumerate(text):
-        units += 2 if ord(ch) > 0xFFFF else 1
-        if units >= utf16_offset:
-            return idx + 1
-    return len(text)
-
-
-def _strip_leading_ellipsis(text: str) -> tuple[bool, str]:
-    clean = " ".join(text.split())
-    if clean.startswith("…"):
-        return True, clean[1:].lstrip()
-    if clean.startswith("..."):
-        return True, clean[3:].lstrip()
-    return False, clean
-
-
-def _merge_heard(accumulated: str, incoming: str) -> str:
-    """Stitch the client's single-line sliding status-row transcript into a full paragraph.
-
-    The CLI status bar fits ~60 characters of live speech, prefixing overflow
-    with ``…`` as the person keeps speaking. Align each new window onto the
-    tail of what was already heard so earlier words stay visible and ASR
-    self-corrections at the trailing edge are preserved.
-    """
-    ellipsized, body = _strip_leading_ellipsis(incoming)
-    if not body:
-        return accumulated
-    if not accumulated:
-        return body
-    if not ellipsized:
-        # Before the status row overflows, the client sends the whole live line
-        # from word 1. Replace short text outright when it is a direct revision
-        # or prefix growth; once accumulated text is long, fall through so a
-        # brief mid-paragraph pause never discards earlier sentences.
-        if (
-            len(accumulated) <= len(body) + 25
-            or accumulated[:12].casefold() == body[:12].casefold()
-        ):
-            return body
-
-    window_start = max(0, len(accumulated) - max(len(body) * 2, 140))
-    tail = accumulated[window_start:]
-    tail_low = tail.casefold()
-    body_low = body.casefold()
-
-    min_prefix = min(len(body_low), 6)
-    for k in range(len(body_low), min_prefix - 1, -1):
-        pos = tail_low.rfind(body_low[:k])
-        if pos != -1 and len(tail) - (pos + k) <= max(35, len(body) // 2):
-            return accumulated[: window_start + pos] + body
-
-    matcher = difflib.SequenceMatcher(None, tail_low, body_low, autojunk=False)
-    best = max(matcher.get_matching_blocks(), key=lambda block: block.size)
-    if best.size >= 8 and best.b <= len(body) // 2:
-        splice = max(0, best.a - best.b)
-        if best.b > 0 and splice > 0 and not tail[splice - 1].isspace():
-            space = tail.rfind(" ", 0, splice)
-            if space != -1 and splice - space <= 15:
-                splice = space + 1
-        prefix = accumulated[: window_start + splice].rstrip()
-        return f"{prefix} {body}".strip() if prefix else body
-
-    return f"{accumulated.rstrip()} {body}".strip()
-
-
-def _combine_said_and_heard(said: str, heard: str) -> str:
-    """Combine a committed partial user line with live status-row continuation."""
-    if not heard:
-        return said
-    if not said:
-        return heard
-    if heard.casefold().startswith(said.casefold()):
-        return heard
-    if said.casefold().startswith(heard.casefold()):
-        return said
-    # Try stitching heard onto the end of said (handles ellipsized or overlapping continuations).
-    window_start = max(0, len(said) - max(len(heard) * 2, 140))
-    tail_low = said[window_start:].casefold()
-    heard_low = heard.casefold()
-    min_prefix = min(len(heard_low), 8)
-    for k in range(len(heard_low), min_prefix - 1, -1):
-        pos = tail_low.rfind(heard_low[:k])
-        if pos != -1 and len(tail_low) - (pos + k) <= max(35, len(heard) // 2):
-            return said[: window_start + pos] + heard
-    return f"{said.rstrip()} {heard}".strip()
-
-
-def _matches_said_tail(body_low: str, said_low: str, *, ellipsized: bool) -> bool:
-    """True when ``body_low`` matches the trailing words of ``said_low``."""
-    body_words = [w for w in re.findall(r"\w+", body_low) if len(w) >= 2]
-    said_words = [w for w in re.findall(r"\w+", said_low) if len(w) >= 2]
-    if not body_words or not said_words:
-        return False
-    if len(body_words) <= len(said_words) and said_words[-len(body_words) :] == body_words:
-        return True
-    if not ellipsized or len(body_words) < 3:
-        return False
-    tail_words = set(re.findall(r"\w+", said_low[-max(len(body_low) * 2, 160) :]))
-    matched = sum(1 for w in body_words if w in tail_words)
-    return matched / len(body_words) >= 0.6
-
-
-def _heard_is_stale_tail(
-    heard: str, said: str, stale_heard: str, *, can_linger: bool = False,
-) -> bool:
-    """True when ``heard`` is merely the status row lingering from ``said``."""
-    clean_heard = " ".join(heard.split())
-    if not clean_heard or (stale_heard and clean_heard == stale_heard):
-        return True
-    ellipsized, body = _strip_leading_ellipsis(clean_heard)
-    if not body:
-        return True
-    said_low = said.casefold()
-    body_low = body.casefold()
-    if body_low == said_low or (ellipsized and body_low in said_low):
-        return True
-    if (ellipsized or can_linger) and said_low:
-        return _matches_said_tail(body_low, said_low, ellipsized=ellipsized)
-    return False
-
-
-def _word_spans(text: str) -> list[tuple[int, float, float]]:
-    """Return ``(char_end, start_weight, end_weight)`` for each word in ``text``."""
-    matches = list(_WORD_RE.finditer(text))
-    spans: list[tuple[int, float, float]] = []
-    acc = 0.0
-    last_idx = len(matches) - 1
-    for idx, match in enumerate(matches):
-        token = match.group()
-        start_w = acc
-        acc += max(2, len(token))
-        if idx < last_idx:
-            tail = token[-1]
-            if tail in ".!?":
-                acc += _SENTENCE_PAUSE_WEIGHT
-            elif tail in ",;:":
-                acc += _CLAUSE_PAUSE_WEIGHT
-        spans.append((match.end(), start_w, acc))
-    return spans
-
-
-def _best_sentence_end(text: str, expected_weight: float) -> int | None:
-    """Find the sentence-ending char index in ``text`` closest to ``expected_weight``."""
-    spans = _word_spans(text)
-    candidates: list[tuple[float, int]] = []
-    for end_idx, _start_w, end_w in spans:
-        if end_idx < len(text) and text[end_idx - 1] in ".!?":
-            candidates.append((abs(end_w - expected_weight), end_idx))
-    if not candidates:
-        return None
-    candidates.sort(key=lambda item: item[0])
-    return candidates[0][1]
 
 
 class CallCaptions:
@@ -355,18 +212,10 @@ class CallCaptions:
         if utterance_id is not None:
             self._utterance_id = utterance_id
         anchor = min(self._utterance_anchor, len(text))
-        spans = _word_spans(text[anchor:])
-        if not spans:
-            return
-        budget = seconds * self._rate
-        end = 0
-        for word_end, start_w, _end_w in spans:
-            if start_w > budget:
-                break
-            end = word_end
-        if end <= 0:
-            return
-        await self._move(_utf16_len(text[: anchor + end]))
+        next_cursor = _spoken_utf16_for_elapsed(
+            text, seconds, rate=self._rate, anchor=anchor, current_utf16=self._cursor or 0,
+        )
+        await self._move(next_cursor)
 
     async def complete(self, audio_seconds: float | None = None) -> None:
         """Finish highlighting the utterance that just drained on the speaker."""
@@ -379,16 +228,14 @@ class CallCaptions:
         spans = _word_spans(remaining)
         target = len(text)
         if audio_seconds is not None and audio_seconds > 0.25 and spans:
-            total_w = spans[-1][2]
+            total_w = spans[-1][3]
             expected_w = audio_seconds * self._rate
             if total_w > expected_w * 1.45 + 16.0:
                 sentence_end = _best_sentence_end(remaining, expected_w)
                 if sentence_end is not None:
                     target = anchor + sentence_end
             else:
-                observed = total_w / audio_seconds
-                clamped = max(_MIN_WEIGHT_PER_S, min(_MAX_WEIGHT_PER_S, observed))
-                self._rate = self._rate * 0.6 + clamped * 0.4
+                self._rate = _calibrate_rate(self._rate, total_w, audio_seconds)
         await self._move(_utf16_len(text[:target]))
         self._utterance_anchor = target
 
