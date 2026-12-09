@@ -246,12 +246,18 @@ class MediaNormalizer:
         scope: str,
         *,
         prose: bool = True,
+        prose_images: bool = True,
         binary_only: bool = False,
         extra_roots: Sequence[Path] = (),
     ) -> None:
         # ``prose`` scans free text for mentioned files. Only the agent's own
         # words get that; tool output is full of paths and URLs it merely saw.
         self.prose = prose
+        # ``prose_images`` allows free-text scans to pick up image mentions
+        # without explicit ``![alt](path)`` syntax. Coding threads turn this
+        # off so naming project assets (icons, logos, SVGs) never floods the
+        # transcript with auto-appended pictures.
+        self.prose_images = prose_images
         # ``binary_only`` keeps only pictures the tool returned inline (a
         # capture tool's screenshot), never a path or URL it mentions.
         self.binary_only = binary_only
@@ -400,9 +406,26 @@ class MediaNormalizer:
 
             def link(match: re.Match[str]) -> str:
                 raw = match[2].strip()
+                unwrapped = raw.removeprefix("<").removesuffix(">").strip()
+                is_image = match[1].startswith("!")
+                if not is_image:
+                    # Plain Markdown links to images (e.g. ``[logo.png](file:///...)``)
+                    # are inline file references, never embedded pictures. Keep
+                    # them intact so the UI renders them as inline file chips
+                    # instead of breaking sentences into block image cards.
+                    mime = media_type(unwrapped)
+                    if mime and mime.startswith("image/"):
+                        return match[0]
                 # Image syntax says "show this": there a local page counts too.
-                url = self.reference(raw, page=match[1].startswith("!"))
+                url = self.reference(raw, page=is_image)
                 return match[0] if url == raw else match[1] + "<" + url + ">" + match[3]
+
+            def scan_ref(ref: str) -> None:
+                if not self.prose_images:
+                    mime = media_type(ref)
+                    if mime and mime.startswith("image/"):
+                        return
+                self.reference(ref)
 
             part = _LINK.sub(link, part)
             # Scan other explicit URL/path receipts, without changing prose.
@@ -413,11 +436,11 @@ class MediaNormalizer:
                 if ref.startswith(("http://", "https://", "file:///")) or (
                     candidate.is_relative_to(self.cwd) and candidate.is_file()
                 ):
-                    self.reference(ref)
+                    scan_ref(ref)
             for match in _RAW.finditer(without_links):
                 ref = match[0]
                 if ref.startswith(("http://", "https://")):
-                    self.reference(ref)
+                    scan_ref(ref)
                     continue
                 path_ref = ref
                 if path_ref.startswith("file:"):
@@ -426,11 +449,11 @@ class MediaNormalizer:
                         path_ref = path_ref[1:]
                 candidate = (self.cwd / path_ref).resolve()
                 if candidate.is_relative_to(self.cwd) and candidate.is_file():
-                    self.reference(ref)
+                    scan_ref(ref)
             for match in _BARE.finditer(without_links):
                 candidate = (self.cwd / match[0]).resolve()
                 if candidate.is_relative_to(self.cwd) and candidate.is_file():
-                    self.reference(match[0])
+                    scan_ref(match[0])
             parts[i] = part
         return "".join(parts)
 
@@ -553,6 +576,7 @@ def normalize_media_event(
     scope: str,
     tool_name: str = "",
     extra_roots: Sequence[Path] = (),
+    prose_images: bool = True,
 ) -> list[dict[str, Any]]:
     kind = event.get("kind")
     payload = event.get("payload") or {}
@@ -570,6 +594,7 @@ def normalize_media_event(
         outputs_root,
         scope,
         prose=kind != "tool_result",
+        prose_images=prose_images,
         binary_only=capture,
         extra_roots=extra_roots,
     )

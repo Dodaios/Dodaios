@@ -2,7 +2,9 @@ import { createContext, memo, startTransition, useCallback, useContext, useEffec
 import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, PanelRight, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
 import { ChatMarkdown, MediaPreview } from "@/components/agentchat/ChatMarkdown";
-import { isRemoteMedia, MediaViewerContent } from "@/components/agentchat/MediaPreview";
+import { isRemoteMedia, MediaViewerContent, PictureLayoutContext, type GalleryImage } from "@/components/agentchat/MediaPreview";
+import { MediaImageStrip } from "@/components/agentchat/MediaImageStrip";
+import { standaloneImageOf } from "@/components/agentchat/mediaStrips";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChatFileIcon, ChatPathOpener } from "@/components/agentchat/chatPaths";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
@@ -203,6 +205,11 @@ function CallDetails({ call, className = "mb-1.5 mt-0.5" }: { call: Call; classN
   const folder = useContext(ThreadFolder);
   const output = readableOutput(block).trim();
   if (pictures?.length) {
+    const fallback = t("chat_media.image_fallback");
+    const strip = pictures.map((text) => standaloneImageOf(text, fallback));
+    if (strip.length >= 2 && strip.every((item): item is GalleryImage => item !== null)) {
+      return <div className={cn(className, PROSE, THREAD_MEDIA)}><MediaImageStrip items={strip} /></div>;
+    }
     return <div className={cn(className, PROSE, THREAD_MEDIA)}>
       {pictures.map((text, index) => <ChatMarkdown key={index} text={text} />)}
     </div>;
@@ -251,16 +258,16 @@ function ThoughtSentence({ text }: { text: string }) {
 
 /**
  * A picture in the agent's words — an image it viewed or made — reads as a
- * small preview in the thread; a click opens it full size.
+ * compact preview in the thread; a click opens it full size.
  */
-export const THREAD_MEDIA = "[&_[data-kind=image]_img]:max-h-48 [&_[data-kind=image]_img]:max-w-sm [&_[data-kind=image]_img]:border [&_[data-kind=image]_img]:border-border";
+export const THREAD_MEDIA = "[&_[data-kind=image]:not([data-layout=strip])_img]:max-h-48 [&_[data-kind=image]:not([data-layout=strip])_img]:max-w-[min(100%,320px)] [&_[data-kind=image]:not([data-layout=compact]):not([data-layout=strip])_img]:border [&_[data-kind=image]:not([data-layout=compact]):not([data-layout=strip])_img]:border-border";
 
 /**
- * A picture the agent set into its answer itself (`![chart](…)`) is there to
- * be read, like a figure it drew: it shows larger than one the chat only
- * picked up from a mention or a tool result.
+ * A picture the agent set into its answer itself (`![chart](…)`) stays compact
+ * and bounded so visuals complement prose without flooding the timeline; a
+ * click opens the full-size lightbox.
  */
-export const THREAD_SHOWN = "[&_[data-kind=image]_img]:max-h-[360px] [&_[data-kind=image]_img]:border [&_[data-kind=image]_img]:border-border";
+export const THREAD_SHOWN = "[&_[data-kind=image]:not([data-layout=strip])_img]:max-h-[200px] [&_[data-kind=image]:not([data-layout=strip])_img]:max-w-[min(100%,320px)] [&_[data-kind=image]:not([data-layout=compact]):not([data-layout=strip])_img]:border [&_[data-kind=image]:not([data-layout=compact]):not([data-layout=strip])_img]:border-border";
 
 /** The mark a step of an opened line wears: what kind of work it was. */
 function stepIcon(item: StretchItem): ReactNode {
@@ -514,9 +521,15 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
         {stretch.items.map((item) => <StepView key={item.id} item={item} running={running} lone={stretch.items.length === 1} />)}
       </div>
     </WorkRow>
-    {/* What the agent just saw, large, while the line itself stays one line. */}
+    {/* What the agent just saw, compact under the line, opening full size in the lightbox. */}
     {shot && !open && <div className="mt-3.5" data-testid="thread-line-picture">
-      <MediaPreview src={shot} label={t("chat_media.image_fallback")} kind="image" bare />
+      <MediaPreview
+        src={shot}
+        label={t("chat_media.image_fallback")}
+        kind="image"
+        bare
+        gallery={pictures.length > 1 ? pictures.map((url) => ({ src: url, label: t("chat_media.image_fallback") })) : undefined}
+      />
     </div>}
     {/* One short sentence of it, at reading size: the rest is in the opened list. */}
     {now && <p data-testid="thread-thought-live" title={flattenMarks(now.text)}
@@ -984,9 +997,37 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const closing = turn.status === "cancelled" ? timed("stopped")
     : turn.status === "error" ? timed("failed")
       : answer || onlyCompaction ? workedFor : timed("no_answer");
-  const renderRows = (list: readonly ThreadRow[]) => joinStretches(joinAgentRuns(list), { t, lang, running, titles: turn.toolTitles, thoughtsApart: true }).map((row) =>
-    row.kind === "stretch" ? <StretchView key={row.id} stretch={row} running={running} />
-      : row.kind === "agents" ? <SubagentRun key={row.id} blocks={row.blocks} turn={turn} /> : renderRow(row));
+  const renderRows = (list: readonly ThreadRow[]) => {
+    const joined = joinStretches(joinAgentRuns(list), { t, lang, running, titles: turn.toolTitles, thoughtsApart: true });
+    const fallback = t("chat_media.image_fallback");
+    const nodes: ReactNode[] = [];
+    for (let i = 0; i < joined.length; i++) {
+      const entry = joined[i];
+      if (entry.kind === "text" && entry.block.id.startsWith("media-")) {
+        const first = standaloneImageOf(entry.text, fallback);
+        if (first) {
+          const images: GalleryImage[] = [first];
+          let j = i + 1;
+          while (j < joined.length) {
+            const next = joined[j];
+            if (next.kind !== "text" || !next.block.id.startsWith("media-")) break;
+            const img = standaloneImageOf(next.text, fallback);
+            if (!img) break;
+            images.push(img);
+            j++;
+          }
+          if (images.length >= 2) {
+            nodes.push(<div key={`media-strip:${entry.id}`} className={cn(PROSE, THREAD_MEDIA)}><MediaImageStrip items={images} /></div>);
+            i = j - 1;
+            continue;
+          }
+        }
+      }
+      nodes.push(entry.kind === "stretch" ? <StretchView key={entry.id} stretch={entry} running={running} />
+        : entry.kind === "agents" ? <SubagentRun key={entry.id} blocks={entry.blocks} turn={turn} /> : renderRow(entry));
+    }
+    return nodes;
+  };
   const renderRow = (row: ThreadRow) => {
     // Work is drawn as stretches (renderRows); a thought reads as one sentence between them.
     if (row.kind === "work") return null;
@@ -1021,7 +1062,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     const ending = turn.status === "cancelled" ? timed("stopped")
       : turn.status === "error" ? timed("failed")
         : !answer ? timed("no_answer") : "";
-    return <CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
+    return <PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
       <ChatThought turn={turn} answering={textRows.length > 0} />
       {textRows.map(renderRow)}
       {!running && <>
@@ -1033,7 +1074,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           {answer && <ReadAloudButton id={turn.id} text={answer} />}
         </div>
       </>}
-    </div></CallMedia.Provider>;
+    </div></CallMedia.Provider></PictureLayoutContext.Provider>;
   }
   const extraNodes = extraRows.map((extra) => <div key={`extra:${extra.key}`} className="min-w-0">{extra.node}</div>);
   // A running turn's streaming answer is its tail; extra steps go above it.
@@ -1042,7 +1083,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   if (!folded) while (extraAt > 0 && shown[extraAt - 1].kind === "text") extraAt--;
   // One 20 px gap between every block of the turn: a paragraph, a line of
   // work, a card. Lines of work give some of it back (WorkRow).
-  return <CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
+  return <PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
     {folded && <div>
       <button type="button" aria-expanded={workOpen} onClick={() => setWorkOpen((value) => !value)} data-testid="thread-worked-for"
         className="-my-1.5 flex items-center gap-1 rounded-lg py-[3.5px] text-[15px] leading-[21px] text-muted-foreground transition-colors duration-100 hover:text-foreground-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -1083,7 +1124,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           {answer && <ReadAloudButton id={turn.id} text={answer} />}
         </div>
       </>}
-  </div></CallMedia.Provider>;
+  </div></CallMedia.Provider></PictureLayoutContext.Provider>;
 });
 
 function ErrorLine({ text }: { text: string }) {
@@ -1254,7 +1295,7 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
     void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders));
   }, [folder]);
 
-  return <ThreadFolder.Provider value={folder}><ChatPathOpener.Provider value={openPath}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1">
+  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ChatPathOpener.Provider value={openPath}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1">
     <div ref={scroller} data-testid="thread-timeline"
       onScroll={(event) => {
         const box = event.currentTarget;
@@ -1282,5 +1323,5 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
       className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground shadow-float hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <ArrowDown className="h-4 w-4" />
     </button>}
-  </div></ChatFileIcon.Provider></ChatPathOpener.Provider></ThreadFolder.Provider>;
+  </div></ChatFileIcon.Provider></ChatPathOpener.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
 }

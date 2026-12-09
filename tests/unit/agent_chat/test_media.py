@@ -300,9 +300,7 @@ def test_pictures_handed_to_an_agent_are_neither_shown_nor_reported(tmp_path, in
         "deliveries": [
             {
                 "status": "accepted",
-                "images": [
-                    {"image_ref": "img_abc", "path": str(copy), "availability": "verified"}
-                ],
+                "images": [{"image_ref": "img_abc", "path": str(copy), "availability": "verified"}],
             }
         ],
     }
@@ -617,3 +615,57 @@ def test_the_renderer_draws_only_the_pages_this_module_stores():
     assert 'const CHAT_MEDIA_PREFIX = "/api/outputs/chat-media-";' in preview
     page = (frontend / "outputs/PagePreview.tsx").read_text(encoding="utf-8")
     assert f"MAX_PAGE_CHARS = {media.MAX_PAGE_BYTES:_}" in page
+
+
+def test_plain_markdown_image_links_stay_inline_file_links(tmp_path):
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    logo = cwd / "dodaios-logo.png"
+    vector = cwd / "dodaios-logo.svg"
+    icon = cwd / "dodaios.ico"
+    logo.write_bytes(PNG)
+    vector.write_bytes(b"<svg/>")
+    icon.write_bytes(b"ico")
+    text = (
+        f"Copied from [dodaios-logo.png](file:///{logo.as_posix()}) and "
+        f"vector ([dodaios-logo.svg](<file:///{vector.as_posix()}>)) plus "
+        f"Windows icon ([dodaios.ico](dodaios.ico))."
+    )
+    result = normalize(tmp_path, text, "assistant_text", prose_images=False)
+    assert [item["kind"] for item in result] == ["assistant_text"]
+    assert result[0]["payload"]["text"] == text
+    assert not (tmp_path / "archive").exists()
+
+
+def test_coding_thread_ignores_prose_image_mentions_but_keeps_explicit_images_and_videos(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("JARVIS_ISOLATION_ROOT", str(tmp_path / "archive"))
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "dodaios-logo.png").write_bytes(PNG)
+    (work / "dodaios.ico").write_bytes(b"ico")
+    (work / "chart.png").write_bytes(PNG)
+    (work / "demo.mp4").write_bytes(b"video")
+
+    store = AgentChatStore(tmp_path / "chat.db")
+    session = store.create_session(
+        provider="openai-codex", model="", effort="", cwd=str(work), surface="agent"
+    )
+    service = AgentChatService(store)
+
+    # Mentioning workspace image files in backticks, links, or prose never spawns media blocks.
+    mention = "Updated `dodaios-logo.png`, [dodaios-logo.png](dodaios-logo.png), and dodaios.ico."
+    asyncio.run(service._emit(session.session_id, event(mention, "assistant_text")))
+    persisted = store.list_events(session.session_id)
+    assert len(persisted) == 1
+    assert persisted[0]["payload"]["text"] == mention
+
+    # Explicit image syntax and video links still archive and render.
+    explicit = "Here is the chart:\n\n![Chart](chart.png)\n\nAnd [Demo](demo.mp4)"
+    asyncio.run(service._emit(session.session_id, event(explicit, "assistant_text")))
+    persisted = store.list_events(session.session_id)
+    assert len(persisted) == 2
+    assert "![Chart](</api/outputs/chat-media-" in persisted[1]["payload"]["text"]
+    assert "[Demo](</api/outputs/chat-media-" in persisted[1]["payload"]["text"]
+    store.close()

@@ -184,8 +184,11 @@ class EventsMixin(_HostBase):
                         scope=session_id,
                         tool_name=tool_name,
                         # A coding agent saves what it only wants to show
-                        # outside the person's repository.
+                        # outside the person's repository, and cites workspace
+                        # image assets inline without expecting auto-embedded
+                        # blocks unless it wrote explicit ``![...](...)`` syntax.
                         extra_roots=temp_roots() if session.surface == "agent" else (),
+                        prose_images=session.surface != "agent",
                     )
                 except (OSError, ValueError):
                     _s.log.warning("agent chat: media normalization failed", exc_info=True)

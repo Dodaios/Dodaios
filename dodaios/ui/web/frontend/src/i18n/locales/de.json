@@ -8301,7 +8301,11 @@
     "open_file": "Datei öffnen",
     "download": "Herunterladen",
     "retry": "Erneut versuchen",
-    "image_fallback": "Bild"
+    "image_fallback": "Bild",
+    "previous": "Vorheriges Bild",
+    "next": "Nächstes Bild",
+    "more_images": "{count} weitere Bilder anzeigen",
+    "gallery_position": "{current} von {total}"
   },
   "slash": {
     "locale": "de",

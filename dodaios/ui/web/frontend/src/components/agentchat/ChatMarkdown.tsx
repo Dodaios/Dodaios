@@ -14,7 +14,17 @@ import { webLinkInfo } from "./webLinks";
 import { CodingAgentLink } from "@/components/agentic/threads/CodingAgentLink";
 import { parseToolResult, ToolResultCard } from "./ToolResultCard";
 import { CodeBlock } from "@/components/docs/CodeBlock";
-import { MediaPreview, mediaKind, safeMediaUrl } from "./MediaPreview";
+import {
+  InlineImageLink,
+  isRemoteMedia,
+  MediaGalleryContext,
+  MediaPreview,
+  mediaKind,
+  PictureLayoutContext,
+  safeMediaUrl,
+} from "./MediaPreview";
+import { MediaImageStrip } from "./MediaImageStrip";
+import { extractMarkdownImages, parseMediaStrip, remarkMediaStrips } from "./mediaStrips";
 import { ChatPathOpener, fileRefInCode, splitLocation } from "./chatPaths";
 import { FileRefChip } from "./FileRefChip";
 import { fileRefKey, fileRefsInMarkdown, fileRefSuffixes, namedFolders } from "./fileRefs";
@@ -151,9 +161,32 @@ function namesItsTarget(words: string, target: string): boolean {
   return Boolean(named) && (linked === named || linked.endsWith(`/${named}`));
 }
 
+const REMARK_PLUGINS = [remarkGfm, remarkMediaStrips];
+
+function MediaStripBlock({ raw }: { raw: string }) {
+  const t = useT();
+  const layout = useContext(PictureLayoutContext);
+  const fallback = t("chat_media.image_fallback");
+  const items = useMemo(() => parseMediaStrip(raw, fallback), [raw, fallback]);
+  if (items.length === 0) return null;
+  if (layout === "compact") return <MediaImageStrip items={items} />;
+  return (
+    <>
+      {items.map((item, index) => (
+        <MediaPreview key={`${index}:${item.src}`} src={item.src} label={item.label} kind="image" />
+      ))}
+    </>
+  );
+}
+
 // Stable component identities are essential: changing these on each streamed
 // token would unmount videos, reset playback and discard image error state.
 const MARKDOWN_COMPONENTS: Components = {
+  div: function ChatDiv({ node: _node, children, ...props }) {
+    const raw = (props as Record<string, unknown>)["data-media-strip"];
+    if (typeof raw === "string") return <MediaStripBlock raw={raw} />;
+    return <div {...props}>{children}</div>;
+  },
   // A page an answer shows is a figure, and a figure cannot stand inside a paragraph.
   p: function ChatParagraph({ node, children, ...props }) {
     const page = node?.children.some(child => child.type === "element" && child.tagName === "img"
@@ -172,7 +205,12 @@ const MARKDOWN_COMPONENTS: Components = {
     const openBeside = useContext(ChatPathOpener);
     const kind = mediaKind(href);
     const label = Children.toArray(children).filter(child => typeof child === "string").join("") || kind || "media";
-    if (kind && !imageKeys.has(assetKey(href))) return <MediaPreview src={href} label={label} kind={kind} />;
+    if ((kind === "video" || kind === "audio") && !imageKeys.has(assetKey(href))) {
+      return <MediaPreview src={href} label={label} kind={kind} />;
+    }
+    if (kind === "image" && !isRemoteMedia(href) && !imageKeys.has(assetKey(href))) {
+      return <InlineImageLink src={href} label={label} />;
+    }
     // A coding agent the answer points at: its title and logo, opening its thread.
     const thread = threadRefFromChatHref(href);
     if (thread) {
@@ -232,6 +270,7 @@ const MARKDOWN_COMPONENTS: Components = {
 };
 
 export function ChatMarkdown({ text, className }: { text: string; className?: string }) {
+  const t = useT();
   const body = useMemo(() => normalizeMediaMarkup(text), [text]);
   // Only a thread draws file references, so only a thread needs their labels.
   const opener = useContext(ChatPathOpener);
@@ -244,14 +283,18 @@ export function ChatMarkdown({ text, className }: { text: string; className?: st
   }, [opener, body]);
   const suffixes = useMemo(() => (referencing ? fileRefSuffixes(fileRefsInMarkdown(body)) : new Map<string, string>()), [referencing, body]);
   const imageKeys = useMemo(() => new Set(Array.from(body.matchAll(/!\[[^\]]*\]\(<?([^)>]+)>?\)/g), match => assetKey(match[1]))), [body]);
+  const fallbackLabel = t("chat_media.image_fallback");
+  const gallery = useMemo(() => extractMarkdownImages(body, fallbackLabel), [body, fallbackLabel]);
   const openFrom = useMemo(() => /```|~~~/.test(body) && endsInOpenFence(body) ? body.trimEnd().length : -1, [body]);
   return <div className={cn("min-w-0 [overflow-wrap:anywhere]", className)}>
     <ChatPathOpener.Provider value={openFromAnswer}><ImageKeysContext.Provider value={imageKeys}>
-      <OpenFenceContext.Provider value={openFrom}>
-        <FileRefSuffixContext.Provider value={suffixes}>
-          <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={url => url.startsWith("data:") ? safeMediaUrl(url) ?? "" : chatUrlTransform(url)} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown>
-        </FileRefSuffixContext.Provider>
-      </OpenFenceContext.Provider>
+      <MediaGalleryContext.Provider value={gallery}>
+        <OpenFenceContext.Provider value={openFrom}>
+          <FileRefSuffixContext.Provider value={suffixes}>
+            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} urlTransform={url => url.startsWith("data:") ? safeMediaUrl(url) ?? "" : chatUrlTransform(url)} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown>
+          </FileRefSuffixContext.Provider>
+        </OpenFenceContext.Provider>
+      </MediaGalleryContext.Provider>
     </ImageKeysContext.Provider></ChatPathOpener.Provider>
   </div>;
 }
