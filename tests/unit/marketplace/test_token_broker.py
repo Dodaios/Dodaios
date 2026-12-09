@@ -258,17 +258,11 @@ def test_shipped_gitlab_public_client_needs_no_secret_or_broker(
 
 
 def test_brokers_are_https_on_the_project_host() -> None:
-    allowed_hosts = {"token.dodaios.ai", "token.personaljarvis.ai"}
     for family, broker in SHIPPED_TOKEN_BROKERS.items():
-        token_parts = urlsplit(broker.token_url)
-        assert token_parts.scheme == "https"
-        assert token_parts.hostname in allowed_hosts
-        if broker.redirect_uri is not None:
-            redirect_parts = urlsplit(broker.redirect_uri)
-            assert redirect_parts.scheme == "https"
-            assert redirect_parts.hostname == token_parts.hostname
-        else:
-            assert token_parts.hostname == "token.dodaios.ai", family
+        for url in filter(None, (broker.token_url, broker.redirect_uri)):
+            parts = urlsplit(url)
+            assert parts.scheme == "https", family
+            assert parts.hostname == "token.dodaios.ai", family
 
 
 # ---------------------------------------------------------------------------
