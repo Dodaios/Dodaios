@@ -7966,6 +7966,8 @@
     "thinking": "Denkt nach",
     "copy_answer": "Antwort kopieren",
     "read_aloud": "Vorlesen",
+    "pause_reading": "Vorlesen pausieren",
+    "resume_reading": "Weiterlesen",
     "stop_reading": "Vorlesen stoppen",
     "read_aloud_failed": "Vorlesen fehlgeschlagen: {error}",
     "fork_chat": "Chat forken",

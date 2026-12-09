@@ -7966,6 +7966,8 @@
     "thinking": "A pensar",
     "copy_answer": "Copiar resposta",
     "read_aloud": "Ler em voz alta",
+    "pause_reading": "Pausar leitura",
+    "resume_reading": "Retomar leitura",
     "stop_reading": "Parar a leitura",
     "read_aloud_failed": "Não foi possível ler em voz alta: {error}",
     "fork_chat": "Bifurcar chat",

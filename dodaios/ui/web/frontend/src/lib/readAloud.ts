@@ -6,9 +6,11 @@ import { useSyncExternalStore } from "react";
  * One answer reads at a time, anywhere in the app: starting another stops the
  * first. A long answer is spoken in stretches: the first is short so the voice
  * starts quickly, and the next stretch is synthesised while the current one plays.
+ * Pausing holds the current audio element and remaining stretches so resuming
+ * continues from the exact spot where it stopped instead of restarting.
  */
 
-export type ReadAloudPhase = "loading" | "playing" | "error";
+export type ReadAloudPhase = "loading" | "playing" | "paused" | "error";
 export interface ReadAloudState {
   /** The answer being read (the caller's key), or null when nothing reads. */
   id: string | null;
@@ -20,8 +22,11 @@ const IDLE: ReadAloudState = { id: null, phase: null, error: "" };
 let state: ReadAloudState = IDLE;
 const listeners = new Set<() => void>();
 let session = 0;
+let activeMarkdown = "";
 let audio: HTMLAudioElement | null = null;
 let finishPlayback: (() => void) | null = null;
+let failPlayback: ((error: unknown) => void) | null = null;
+let resumeGate: (() => void) | null = null;
 let errorTimer: number | undefined;
 
 function set(next: ReadAloudState): void {
@@ -277,37 +282,96 @@ function play(url: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const element = new Audio(url);
     audio = element;
-    finishPlayback = resolve;
-    element.onended = () => resolve();
-    element.onerror = () => reject(new Error("The audio could not be played."));
-    element.play().catch(reject);
+    const cleanup = () => {
+      if (audio === element) audio = null;
+      if (finishPlayback === onFinish) finishPlayback = null;
+      if (failPlayback === onFail) failPlayback = null;
+    };
+    const onFinish = () => { cleanup(); resolve(); };
+    const onFail = (err: unknown) => { cleanup(); reject(err); };
+    finishPlayback = onFinish;
+    failPlayback = onFail;
+    element.onended = onFinish;
+    element.onerror = () => onFail(new Error("The audio could not be played."));
+    Promise.resolve(element.play()).catch((err) => {
+      // Calling pause() while play() is still settling rejects with AbortError in Chromium.
+      if (state.phase === "paused" && audio === element) return;
+      onFail(err);
+    });
   });
 }
 
-/** Whether the answer `id` is the one being read (or about to be). */
+/** Current read-aloud phase for `id`, or null when `id` is idle. */
+export function readAloudPhase(id: string): ReadAloudPhase | null {
+  return state.id === id ? state.phase : null;
+}
+
+/** Whether the answer `id` is the one being read (loading, playing, or paused). */
 export function isReadingAloud(id: string): boolean {
   return state.id === id && state.phase !== "error";
 }
 
-/** Stops whatever is being read. */
+/** Pauses active playback without discarding the position or remaining stretches. */
+export function pauseReadAloud(): void {
+  if (state.id === null || state.phase !== "playing") return;
+  audio?.pause();
+  set({ id: state.id, phase: "paused", error: "" });
+}
+
+/** Resumes paused playback from the exact position where it stopped. */
+export function resumeReadAloud(): void {
+  if (state.id === null || state.phase !== "paused") return;
+  const mine = session;
+  set({ id: state.id, phase: "playing", error: "" });
+  if (resumeGate) {
+    const wake = resumeGate;
+    resumeGate = null;
+    wake();
+    return;
+  }
+  if (audio) {
+    const current = audio;
+    Promise.resolve(current.play()).catch((err) => {
+      if (mine !== session) return;
+      if (state.phase === "paused" && audio === current) return;
+      failPlayback?.(err);
+    });
+  }
+}
+
+/** Stops whatever is being read and discards its position and buffered audio. */
 export function stopReadAloud(): void {
   session++;
+  activeMarkdown = "";
   audio?.pause();
   audio = null;
-  finishPlayback?.();
+  const finish = finishPlayback;
   finishPlayback = null;
+  failPlayback = null;
+  finish?.();
+  const wake = resumeGate;
+  resumeGate = null;
+  wake?.();
   window.clearTimeout(errorTimer);
   if (state.id !== null) set(IDLE);
 }
 
-/** Reads `markdown` aloud as the answer `id`; a second call for the same answer stops it. */
+/**
+ * Reads `markdown` aloud as the answer `id`. Calling again on the same answer
+ * pauses playback when playing and resumes from the exact spot when paused;
+ * calling while loading cancels it; calling on another answer stops the first.
+ */
 export async function toggleReadAloud(id: string, markdown: string): Promise<void> {
-  const reading = isReadingAloud(id);
+  if (state.id === id) {
+    if (state.phase === "playing") { pauseReadAloud(); return; }
+    if (state.phase === "paused" && activeMarkdown === markdown) { resumeReadAloud(); return; }
+    if (state.phase === "loading") { stopReadAloud(); return; }
+  }
   stopReadAloud();
-  if (reading) return;
   const stretches = speechStretches(speakableText(markdown));
   if (!stretches.length) return;
   const mine = session;
+  activeMarkdown = markdown;
   set({ id, phase: "loading", error: "" });
   let language = "";
   const urls: string[] = [];
@@ -323,14 +387,20 @@ export async function toggleReadAloud(id: string, markdown: string): Promise<voi
         // A stop before it is awaited must neither leak its audio nor leave an unhandled rejection.
         next.then((later) => { if (mine !== session) URL.revokeObjectURL(later.url); }, () => undefined);
       }
+      if (state.phase === "paused") {
+        await new Promise<void>((resolve) => { resumeGate = resolve; });
+        resumeGate = null;
+        if (mine !== session) return;
+      }
       set({ id, phase: "playing", error: "" });
       await play(part.url);
       if (mine !== session) return;
     }
-    if (mine === session) set(IDLE);
+    if (mine === session) { activeMarkdown = ""; set(IDLE); }
   } catch (error) {
     if (mine !== session) return;
     audio = null;
+    activeMarkdown = "";
     set({ id, phase: "error", error: error instanceof Error ? error.message : String(error) });
     errorTimer = window.setTimeout(() => { if (mine === session) set(IDLE); }, 5000);
   } finally {

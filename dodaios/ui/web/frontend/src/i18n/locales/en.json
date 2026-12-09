@@ -7966,6 +7966,8 @@
     "thinking": "Thinking",
     "copy_answer": "Copy answer",
     "read_aloud": "Read aloud",
+    "pause_reading": "Pause reading",
+    "resume_reading": "Resume reading",
     "stop_reading": "Stop reading",
     "read_aloud_failed": "Could not read aloud: {error}",
     "fork_chat": "Fork chat",

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ToolBlock, TurnBlock, TurnItem, TurnStatus } from "@/components/agentchat/reduce";
+import { stopReadAloud } from "@/lib/readAloud";
 import { ThreadTurn } from "./ThreadTimeline";
 
 const tool = (id: string, command: string, over: Partial<ToolBlock> = {}): ToolBlock => ({
@@ -16,7 +17,10 @@ function turn(blocks: TurnBlock[], status: TurnStatus = "done"): TurnItem {
   };
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  stopReadAloud();
+  cleanup();
+});
 
 /** The thread turn as an agent chat draws it: questions and approvals answered in place. */
 describe("a thread turn in an agent chat", () => {
@@ -185,7 +189,6 @@ describe("a thread turn in an agent chat", () => {
       globalThis.Audio = origAudio;
     }
   });
-
   it("offers a fork action beside copy and read aloud on a finished turn when enabled", async () => {
     const onFork = vi.fn().mockResolvedValue(undefined);
     const { rerender } = render(
@@ -206,5 +209,77 @@ describe("a thread turn in an agent chat", () => {
 
     rerender(<ThreadTurn turn={turn([{ kind: "text", id: "a", text: "All done." }])} />);
     expect(screen.queryByTestId("thread-fork-turn")).toBeNull();
+  });
+
+  it("pauses and resumes in place on repeated clicks and preserves paused position across remount", async () => {
+    const created: { playCalls: number; pauseCalls: number; onended: (() => void) | null }[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(new Blob(["audio"], { type: "audio/wav" }), { status: 200 }));
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:mock-pause-audio");
+    URL.revokeObjectURL = vi.fn();
+    const origAudio = globalThis.Audio;
+    globalThis.Audio = class ControlledAudio {
+      playCalls = 0;
+      pauseCalls = 0;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() { created.push(this); }
+      play() { this.playCalls += 1; return Promise.resolve(); }
+      pause() { this.pauseCalls += 1; }
+    } as unknown as typeof Audio;
+    const item = turn([{ kind: "text", id: "final", text: "Resumable spoken answer." }]);
+    try {
+      const { unmount } = render(<ThreadTurn turn={item} prompts="inline" />);
+      const button = () => screen.getByTestId("thread-read-aloud");
+      expect(button().getAttribute("data-phase")).toBe("idle");
+
+      // Start reading aloud.
+      await act(async () => {
+        fireEvent.click(button());
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(button().getAttribute("data-phase")).toBe("playing");
+      expect(button().getAttribute("aria-label")).toBe("Pause reading");
+      expect(created).toHaveLength(1);
+      expect(created[0].playCalls).toBe(1);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // Pause on second click.
+      await act(async () => { fireEvent.click(button()); });
+      expect(button().getAttribute("data-phase")).toBe("paused");
+      expect(button().getAttribute("aria-label")).toBe("Resume reading");
+      expect(created[0].pauseCalls).toBe(1);
+
+      // Resume on third click — same Audio instance, no second TTS fetch.
+      await act(async () => { fireEvent.click(button()); });
+      expect(button().getAttribute("data-phase")).toBe("playing");
+      expect(created).toHaveLength(1);
+      expect(created[0].playCalls).toBe(2);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // Unmounting while playing pauses playback; remounting keeps paused state to resume.
+      unmount();
+      expect(created[0].pauseCalls).toBe(2);
+      render(<ThreadTurn turn={item} prompts="inline" />);
+      expect(button().getAttribute("data-phase")).toBe("paused");
+      await act(async () => { fireEvent.click(button()); });
+      expect(button().getAttribute("data-phase")).toBe("playing");
+      expect(created[0].playCalls).toBe(3);
+
+      // Finish naturally -> returns to idle.
+      await act(async () => {
+        created[0].onended?.();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(button().getAttribute("data-phase")).toBe("idle");
+    } finally {
+      stopReadAloud();
+      fetchSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      globalThis.Audio = origAudio;
+    }
   });
 });
