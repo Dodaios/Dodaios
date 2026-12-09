@@ -1,11 +1,11 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { AssistantRow } from "@/components/layout/AssistantRow";
-import { IdeLayoutSwitch } from "@/components/agentic/threads/IdeLayoutSwitch";
 import { startCodingChat } from "@/components/agentic/threads/startCodingChat";
 import { NewThreadIcon, SearchThreadsIcon } from "@/components/agentic/threads/ThreadStartIcons";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadSearchStore } from "@/store/threadSearch";
 
 // The menu's parts are only needed once it is opened.
@@ -24,14 +24,20 @@ export function SidebarHead() {
   const t = useT();
   const title = useRef<HTMLButtonElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const layout = useIdeThreadsStore((state) => state.layout);
   const search = t("quick_switch.sidebar_search");
+  const modeLabel = t(layout === "grid" ? "ide_threads.layout_grid_short" : "ide_threads.layout_chat_short");
 
   return <div data-testid="sidebar-head" className="shrink-0 select-none px-2">
     <div className="flex h-[52px] items-center justify-between pl-1 pr-0.5 pt-1.5">
       <button ref={title} type="button" data-testid="sidebar-title" aria-haspopup="menu" aria-expanded={menuOpen}
-        aria-label={t("sidebar.menu_aria")} onClick={() => setMenuOpen((open) => !open)}
-        className={cn("group flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-1 text-foreground-strong", FOCUS_RING)}>
-        <span className="truncate text-[17px] font-semibold tracking-tight">{t("sidebar.conversation")}</span>
+        aria-label={t("ide_threads.layout_aria")} onClick={() => setMenuOpen((open) => !open)}
+        className={cn(
+          "group flex h-8 min-w-0 items-center gap-1.5 rounded-lg border px-2 text-foreground-strong transition-colors",
+          menuOpen ? "border-border bg-secondary/70" : "border-transparent hover:bg-secondary/50",
+          FOCUS_RING,
+        )}>
+        <span className="truncate text-[17px] font-semibold tracking-tight">{modeLabel}</span>
         <ChevronDown aria-hidden strokeWidth={1.75} className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
       </button>
       <button type="button" data-testid="sidebar-search" aria-haspopup="dialog" aria-label={search} title={search}
@@ -47,9 +53,6 @@ export function SidebarHead() {
         <span className="min-w-0 flex-1 truncate">{t("sidebar.new_chat")}</span>
       </button>
       <AssistantRow />
-    </div>
-    <div className="flex justify-center pb-1 pt-2.5">
-      <IdeLayoutSwitch />
     </div>
     {menuOpen && <Suspense fallback={null}><SidebarMenu anchor={title} onClose={() => setMenuOpen(false)} /></Suspense>}
   </div>;

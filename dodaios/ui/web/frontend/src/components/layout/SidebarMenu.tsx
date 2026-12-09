@@ -1,35 +1,60 @@
 import type { RefObject } from "react";
-import { ArrowRightLeft, FolderPlus } from "lucide-react";
-import { showCodingThreads } from "@/components/agentic/threads/openCodingThread";
-import { startTeamChat } from "@/components/agentic/threads/startCodingChat";
-import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "@/components/agentic/threads/ThreadPopover";
-import { LiveVoiceIcon, TeamThreadIcon } from "@/components/agentic/threads/ThreadStartIcons";
+import { Check } from "lucide-react";
+import { showCodingGrid, showCodingThreads } from "@/components/agentic/threads/openCodingThread";
+import { ThreadPopover } from "@/components/agentic/threads/ThreadPopover";
 import { useT } from "@/i18n";
-import { useIdeProjectsStore } from "@/store/ideProjects";
-import { useQuickSwitcher } from "@/store/quickSwitcher";
-import { useQuickSwitchSettings } from "@/store/quickSwitchSettings";
+import { cn } from "@/lib/utils";
+import { useIdeThreadsStore, type IdeLayout } from "@/store/ideThreads";
+
+const CHOICES: { choice: IdeLayout; titleKey: string; descKey: string }[] = [
+  { choice: "threads", titleKey: "ide_threads.layout_chat_short", descKey: "ide_threads.layout_chat_desc" },
+  { choice: "grid", titleKey: "ide_threads.layout_grid_short", descKey: "ide_threads.layout_grid_desc" },
+];
 
 /**
- * What the sidebar's title opens: the things one starts now and then, kept
- * out of the list so that only a new chat and the assistant lead it.
+ * The mode switcher behind the sidebar's top-left title (`Chat v` / `Grid v`).
+ * Lets the person pick between Chat threads and the Terminal Grid with a short
+ * description and a checkmark on the active mode.
  */
 export default function SidebarMenu({ anchor, onClose }: { anchor: RefObject<HTMLElement | null>; onClose: () => void }) {
   const t = useT();
-  const quickSwitch = useQuickSwitchSettings((state) => state.enabled);
-  const run = (action: () => void) => () => { onClose(); action(); };
-  // Both are answered by the coding view itself, so it comes on screen first.
-  const inCoding = (action: () => void) => run(() => { showCodingThreads(); action(); });
+  const layout = useIdeThreadsStore((state) => state.layout);
 
-  return <ThreadPopover anchor={anchor} open onClose={onClose} label={t("sidebar.menu_aria")} width={236}>
-    <div role="menu" data-testid="sidebar-menu">
-      <ThreadMenuItem icon={<TeamThreadIcon className="h-4 w-4" />} label={t("team_threads.new")} onSelect={run(startTeamChat)} />
-      <ThreadMenuItem icon={<LiveVoiceIcon className="h-4 w-4" />} label="Dodaios Live"
-        onSelect={inCoding(() => useIdeProjectsStore.getState().toggleVoice())} />
-      <ThreadMenuSeparator />
-      <ThreadMenuItem icon={<FolderPlus className="h-4 w-4" strokeWidth={1.5} />} label={t("ide_projects.connect_title")}
-        onSelect={inCoding(() => useIdeProjectsStore.getState().connectProject())} />
-      {quickSwitch && <ThreadMenuItem icon={<ArrowRightLeft className="h-4 w-4" strokeWidth={1.5} />}
-        label={t("settings_view.quick_switch.title")} onSelect={run(() => useQuickSwitcher.getState().show())} />}
+  const select = (choice: IdeLayout) => {
+    onClose();
+    if (choice === "grid") showCodingGrid();
+    else showCodingThreads();
+  };
+
+  return <ThreadPopover anchor={anchor} open onClose={onClose} label={t("ide_threads.layout_aria")} width={248}>
+    <div role="menu" data-testid="sidebar-menu" className="flex flex-col gap-1 p-1">
+      {CHOICES.map(({ choice, titleKey, descKey }) => {
+        const active = layout === choice;
+        return (
+          <button
+            key={choice}
+            type="button"
+            role="menuitemradio"
+            aria-checked={active}
+            data-testid={`sidebar-mode-${choice}`}
+            onClick={() => select(choice)}
+            className={cn(
+              "flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors",
+              "hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            )}
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-[14px] font-semibold leading-snug text-foreground-strong">
+                {t(titleKey)}
+              </span>
+              <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
+                {t(descKey)}
+              </span>
+            </span>
+            {active && <Check aria-hidden strokeWidth={1.75} className="h-4 w-4 shrink-0 text-foreground" />}
+          </button>
+        );
+      })}
     </div>
   </ThreadPopover>;
 }

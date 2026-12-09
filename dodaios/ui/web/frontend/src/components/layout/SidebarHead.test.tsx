@@ -80,26 +80,27 @@ it("asks for a folder first when there is no project to start in", () => {
   expect(useEventStore.getState().activeSection).toBe("agentic-ide");
 });
 
-it("keeps a team thread, Dodaios Live, a new folder and the quick switcher behind the title", async () => {
+it("switches between Chat and Grid via the top-left title dropdown", async () => {
+  useIdeThreadsStore.setState({ layout: "threads" });
   render(<SidebarHead />);
-  fireEvent.click(within(await openMenu()).getByRole("menuitem", { name: "New team thread" }));
-  expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p2", sessionId: null, team: "new" });
+  expect(screen.getByTestId("sidebar-title").textContent).toBe("Chat");
+
+  const menu = await openMenu();
+  const chatOption = within(menu).getByTestId("sidebar-mode-threads");
+  const gridOption = within(menu).getByTestId("sidebar-mode-grid");
+  expect(chatOption.getAttribute("aria-checked")).toBe("true");
+  expect(gridOption.getAttribute("aria-checked")).toBe("false");
+
+  fireEvent.click(gridOption);
+  expect(useIdeThreadsStore.getState().layout).toBe("grid");
+  expect(useEventStore.getState().activeSection).toBe("agentic-ide-classic");
   expect(screen.queryByTestId("sidebar-menu")).toBeNull();
+  expect(screen.getByTestId("sidebar-title").textContent).toBe("Grid");
 
-  act(() => useEventStore.setState({ activeSection: "chats" }));
-  fireEvent.click(within(await openMenu()).getByRole("menuitem", { name: "Dodaios Live" }));
-  expect(useIdeProjectsStore.getState().action?.kind).toBe("toggle-voice");
+  const menuAgain = await openMenu();
+  expect(within(menuAgain).getByTestId("sidebar-mode-grid").getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(within(menuAgain).getByTestId("sidebar-mode-threads"));
+  expect(useIdeThreadsStore.getState().layout).toBe("threads");
   expect(useEventStore.getState().activeSection).toBe("agentic-ide");
-
-  fireEvent.click(within(await openMenu()).getByRole("menuitem", { name: "Connect project" }));
-  expect(useIdeProjectsStore.getState().action?.kind).toBe("connect-project");
-
-  fireEvent.click(within(await openMenu()).getByRole("menuitem", { name: "Quick switcher" }));
-  expect(useQuickSwitcher.getState().open).toBe(true);
-});
-
-it("leaves the quick switcher out of the menu while it is switched off", async () => {
-  useQuickSwitchSettings.setState({ enabled: false });
-  render(<SidebarHead />);
-  expect(within(await openMenu()).queryByRole("menuitem", { name: "Quick switcher" })).toBeNull();
+  expect(screen.getByTestId("sidebar-title").textContent).toBe("Chat");
 });

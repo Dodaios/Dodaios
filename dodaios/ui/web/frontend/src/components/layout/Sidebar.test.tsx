@@ -73,9 +73,9 @@ test("one sidebar on every page: beside the conversation and beside a coding thr
     expect(shape()).toBe(before);
     expect(screen.getByTestId("sidebar-assistant").getAttribute("aria-current")).toBe("page");
 
-    // The Chat/Grid switch sits centred in the sidebar head; no legacy surface switches remain.
-    expect(screen.getByTestId("ide-layout-switch")).not.toBeNull();
-    for (const id of ["surface-switch", "home-surface-switch", "sidebar-mode-switch"]) {
+    // Chat/Grid switching lives in the top-left title dropdown; no separate pill switch sits in the sidebar.
+    expect(screen.getByTestId("sidebar-title")).not.toBeNull();
+    for (const id of ["surface-switch", "ide-layout-switch", "home-surface-switch", "sidebar-mode-switch"]) {
       expect(screen.queryByTestId(id), id).toBeNull();
     }
   } finally {
