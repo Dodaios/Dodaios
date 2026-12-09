@@ -71,7 +71,8 @@ CREATE TABLE IF NOT EXISTS agent_chat_sessions (
     cloud_repo       TEXT NOT NULL DEFAULT '',
     cloud_branch     TEXT NOT NULL DEFAULT '',
     pending_move     TEXT NOT NULL DEFAULT '',
-    conversation_on  TEXT NOT NULL DEFAULT ''
+    conversation_on  TEXT NOT NULL DEFAULT '',
+    cli_title        TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS agent_chat_events (
     session_id  TEXT NOT NULL,
@@ -297,9 +298,13 @@ class AgentChatSession:
     #: thread moved between machines: ``here`` or a connected computer's id. The
     #: next turn copies it to where it runs. Empty = it is already there.
     conversation_on: str = ""
+    #: Native title emitted by the coding CLI (e.g. ACP ``session_info_update``).
+    cli_title: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data.pop("cli_title", None)
+        return data
 
 
 def _title_from(text: str) -> str:
@@ -430,25 +435,11 @@ class AgentChatStore:
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN cleared_seq INTEGER NOT NULL DEFAULT 0"
             )
-        if "cloud_repo" not in have:
-            self._conn.execute(
-                "ALTER TABLE agent_chat_sessions ADD COLUMN cloud_repo TEXT NOT NULL DEFAULT ''"
-            )
-        if "cloud_branch" not in have:
-            self._conn.execute(
-                "ALTER TABLE agent_chat_sessions ADD COLUMN cloud_branch TEXT NOT NULL DEFAULT ''"
-            )
-        if "pending_move" not in have:
-            # No move waited for a turn before the column.
-            self._conn.execute(
-                "ALTER TABLE agent_chat_sessions ADD COLUMN pending_move TEXT NOT NULL DEFAULT ''"
-            )
-        if "conversation_on" not in have:
-            # Before the column a move always started a new conversation.
-            self._conn.execute(
-                "ALTER TABLE agent_chat_sessions ADD COLUMN conversation_on TEXT NOT NULL "
-                "DEFAULT ''"
-            )
+        for col in ("cloud_repo", "cloud_branch", "pending_move", "conversation_on", "cli_title"):
+            if col not in have:
+                self._conn.execute(
+                    f"ALTER TABLE agent_chat_sessions ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"  # noqa: S608 — fixed allow-list above
+                )
 
     def close(self) -> None:
         with self._lock:
@@ -780,10 +771,13 @@ class AgentChatStore:
             "cloud_branch",
             "pending_move",
             "conversation_on",
+            "cli_title",
         }
         updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
         if not updates:
             return self.get_session(session_id)
+        if "title" in updates or updates.get("vendor_session") == "":
+            updates.setdefault("cli_title", "")
         updates["updated_ms"] = now_ms()
         with self._lock:
             mode = updates.get("permission_mode")
@@ -803,6 +797,22 @@ class AgentChatStore:
             )
             self._conn.commit()
         return self.get_session(session_id)
+
+    def set_cli_title(self, session_id: str, title: str) -> bool:
+        """Persist a native CLI title while the session still holds its automatic title."""
+        cleaned = " ".join(str(title or "").split()).strip()[:120]
+        if not cleaned:
+            return False
+        session = self.get_session(session_id)
+        if session is None or session.cli_title == cleaned or not self.title_is_automatic(session):
+            return False
+        with self._lock:
+            self._conn.execute(
+                "UPDATE agent_chat_sessions SET cli_title = ? WHERE session_id = ?",
+                (cleaned, session_id),
+            )
+            self._conn.commit()
+        return True
 
     def permission_override(self, session_id: str) -> str:
         """The user's explicit stance, separate from a Society roster ceiling."""
@@ -1083,7 +1093,7 @@ class AgentChatStore:
                 from_message = held is not None and given is not None and held[0] in given
                 self._conn.execute(
                     "UPDATE agent_chat_sessions SET cleared_seq = ?, vendor_session = '', "
-                    "preview = '', updated_ms = ?, "
+                    "cli_title = '', preview = '', updated_ms = ?, "
                     "title = CASE WHEN ? THEN '' ELSE title END WHERE session_id = ?",
                     (seq, ts_ms, int(from_message), session_id),
                 )
@@ -1985,4 +1995,5 @@ class AgentChatStore:
             cloud_branch=s("cloud_branch"),
             pending_move=s("pending_move"),
             conversation_on=s("conversation_on"),
+            cli_title=s("cli_title"),
         )

@@ -90,27 +90,29 @@ def sessions_for_code(store: Any, raw: object) -> list[Any]:
 
 
 def cli_title_of(store: Any, session: Any) -> str:
-    """The name the coding CLI gave a thread's conversation itself, or "".
+    """The native title the coding CLI gave a thread's conversation, or "".
 
-    Claude Code, GLM, Codex, OpenCode, Grok Build and Antigravity title their
-    own sessions natively; a thread shows that name the way a terminal pane
-    does. A title the person typed wins, so the CLI's is only offered while
-    the stored one is still the first message's.
+    Checks the CLI's record on disk first (Claude Code, GLM, Codex, OpenCode,
+    Grok Build, Antigravity, Kimi Code, Cursor) so live renames always win,
+    then falls back to any native title captured from an ACP
+    ``session_info_update`` and persisted on the session row. A title the
+    person typed always wins.
     """
-    if not session.vendor_session:
+    if not store.title_is_automatic(session):
         return ""
-    from dodaios.agent_chat.catalog import provider_row
+    stored_cli = str(getattr(session, "cli_title", "") or "").strip()
+    if session.vendor_session:
+        from dodaios.agent_chat.catalog import provider_row
 
-    from . import cli_title
+        from . import cli_title
 
-    row = provider_row(session.provider)
-    agent = row.agent if row is not None else ""
-    if agent not in cli_title.THREAD_AGENTS:
-        return ""
-    title = cli_title.session_title(agent, session.vendor_session, session.account_id)
-    if not title or not store.title_is_automatic(session):
-        return ""
-    return title
+        row = provider_row(session.provider)
+        agent = row.agent if row is not None else ""
+        if agent in cli_title.THREAD_AGENTS:
+            disk = cli_title.session_title(agent, session.vendor_session, session.account_id)
+            if disk:
+                return disk
+    return stored_cli
 
 
 def shown_title(store: Any, session: Any) -> str:

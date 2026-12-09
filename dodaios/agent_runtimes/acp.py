@@ -94,6 +94,9 @@ _ENDED_BY_RUNTIME: Final[str] = "The runtime ended the run before it finished."
 #: Replies a runtime keeps out of the chat on purpose (OpenClaw's silent tokens).
 _SILENT_REPLY: Final[re.Pattern[str]] = re.compile(r"^\W*(NO_REPLY|HEARTBEAT_OK)\W*$")
 
+#: Reasoning effort levels from lightest to deepest, for snapping onto narrower ladders.
+_EFFORT_ORDER: Final[tuple[str, ...]] = ("low", "medium", "high", "xhigh", "max")
+
 
 class AcpIO(Protocol):
     """What a turn needs from its host."""
@@ -253,6 +256,8 @@ class AcpTurn:
     #: The model picked for this turn, checked against the session's own model
     #: option where it has one. A family name ("opus") matches its members.
     model: str = ""
+    #: Reasoning effort picked for this turn (``thought_level`` configOption).
+    effort: str = ""
     #: Leave out HTTP tool servers the agent did not say it can use.
     supported_mcp_only: bool = False
     #: False: a silent agent is never stopped once its session is open.
@@ -261,9 +266,13 @@ class AcpTurn:
     sign_in_hint: str = ""
     #: Optional callback receiving ``available_commands_update`` command dicts.
     on_commands: Callable[[list[dict[str, Any]]], None] | None = None
+    #: Optional callback receiving native titles from ``session_info_update``.
+    on_title: Callable[[str], None] | None = None
 
     # --- fields the CLI runner reads after the turn ---
     vendor_session: str | None = None
+    #: Latest native session title announced by ``session_info_update``.
+    cli_title: str = ""
     status: str = "done"
     error: str | None = None
     usage: dict[str, int] = field(default_factory=dict)
@@ -405,11 +414,15 @@ class AcpTurn:
     def _plan_setup(self, session: dict[str, Any]) -> str:
         """Queue what must be set before the prompt; returns why the turn cannot run.
 
-        The model comes first: changing it may reset the mode.
+        The model comes first: changing it may reset the effort or mode.
         """
         problem = self._plan_model(session) if self.model else ""
-        if problem or not self.mode:
+        if problem:
             return problem
+        if self.effort:
+            self._plan_effort(session)
+        if not self.mode:
+            return ""
         reported = session.get("modes")
         modes: dict[str, Any] = reported if isinstance(reported, dict) else {}
         offered = {
@@ -423,6 +436,40 @@ class AcpTurn:
         if self._setup or modes.get("currentModeId") != self.mode:
             self._add_setup("session/set_mode", {"modeId": self.mode}, failed)
         return ""
+
+    def _plan_effort(self, session: dict[str, Any]) -> None:
+        """Queue a reasoning-effort switch when the session exposes ``thought_level``."""
+        options = session.get("configOptions")
+        option = next(
+            (
+                item
+                for item in (options if isinstance(options, list) else [])
+                if isinstance(item, dict)
+                and (item.get("category") == "thought_level" or item.get("id") == "thought_level")
+            ),
+            None,
+        )
+        if option is None:
+            return
+        names = _option_names(option.get("options"))
+        if not names:
+            return
+        by_lower = {value.lower(): value for value in names}
+        wanted = self.effort.strip().lower()
+        chosen = by_lower.get(wanted)
+        if chosen is None and wanted in _EFFORT_ORDER:
+            idx = _EFFORT_ORDER.index(wanted)
+            lower = [by_lower[lvl] for lvl in _EFFORT_ORDER[: idx + 1] if lvl in by_lower]
+            chosen = lower[-1] if lower else None
+        if chosen is None:
+            return
+        current = str(option.get("currentValue") or "")
+        if self._setup or chosen != current:
+            self._add_setup(
+                "session/set_config_option",
+                {"configId": str(option.get("id") or "thought_level"), "value": chosen},
+                f"The agent could not switch to reasoning effort '{self.effort}'.",
+            )
 
     def _plan_model(self, session: dict[str, Any]) -> str:
         """Queue a model switch when the session runs on another one."""
@@ -475,9 +522,19 @@ class AcpTurn:
             if "id" in obj and obj.get("id") is not None:
                 await self._on_agent_request(obj, method, io)
             elif method == "session/update":
-                params = obj.get("params") if isinstance(obj.get("params"), dict) else {}
+                raw_params = obj.get("params")
+                params: dict[str, Any] = (
+                    raw_params if isinstance(raw_params, dict) else {}
+                )
                 if not self._replaying:
                     await self._on_update(params, io)
+                else:
+                    sent = params.get("update")
+                    if (
+                        isinstance(sent, dict)
+                        and sent.get("sessionUpdate") == "session_info_update"
+                    ):
+                        self._on_session_info(sent)
             return
         if "id" in obj:
             await self._on_response(obj, io)
@@ -761,7 +818,21 @@ class AcpTurn:
         if kind == "available_commands_update":
             self._on_available_commands(update)
             return
-        # session_info_update, user_message_chunk: nothing the timeline shows.
+        if kind == "session_info_update":
+            self._on_session_info(update)
+            return
+        # user_message_chunk: nothing the timeline shows.
+
+    def _on_session_info(self, update: dict[str, Any]) -> None:
+        title = " ".join(str(update.get("title") or "").split()).strip()
+        if not title or title == self.cli_title:
+            return
+        self.cli_title = title
+        if self.on_title is not None:
+            try:
+                self.on_title(title)
+            except Exception:  # broad-except: caller callback must never abort an ACP turn
+                log.debug("acp: on_title callback failed", exc_info=True)
 
     def _on_available_commands(self, update: dict[str, Any]) -> None:
         if self.on_commands is None:
@@ -824,7 +895,13 @@ class AcpTurn:
         if call_id in self.emitted_tool_ids:
             return
         name = normalize_tool_name(_tool_name(update))
-        args = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
+        raw_input = update.get("rawInput")
+        raw_args = update.get("args")
+        args = (
+            raw_input
+            if isinstance(raw_input, dict)
+            else (raw_args if isinstance(raw_args, dict) else {})
+        )
         if not args and (path := _location_path(update)):
             # Hermes sends no input for its own file tools, only where they act.
             args = {"path": path}
@@ -852,6 +929,7 @@ class AcpTurn:
                     self.turn_id,
                     call_id,
                     args,
+                    background=True if name.strip().lower() == "invoke_subagent" else None,
                     description="" if title.lower() == name.lower() else title,
                 )
             )
@@ -1044,6 +1122,9 @@ def _tool_name(update: dict[str, Any]) -> str:
         value = meta.get(key)
         if isinstance(value, str) and value:
             return value
+    direct = update.get("name")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
     title = str(update.get("title") or "").strip()
     if title and _IDENTIFIER.match(title):
         return title

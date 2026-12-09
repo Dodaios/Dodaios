@@ -180,9 +180,55 @@ def test_a_thread_falls_back_to_antigravity_summary_db_and_never_uses_preview(
     assert _settled("antigravity", "agy-headless", "") == ""
 
 
+def test_a_thread_takes_antigravity_s_annotation_pbtxt_title(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli_title, "_account_home", lambda agent, account: tmp_path)
+    sid = "80d93e99-09e9-447b-8133-9abc47f716da"
+    ann_dir = tmp_path / "antigravity-cli" / "annotations"
+    ann_dir.mkdir(parents=True)
+    (ann_dir / f"{sid}.pbtxt").write_text('title:"Fix \\"Dark\\" Mode Toggle"\n', encoding="utf-8")
+    assert _settled("antigravity", sid, 'Fix "Dark" Mode Toggle') == 'Fix "Dark" Mode Toggle'
+    assert cli_title.read_session_title_now("antigravity", sid) == 'Fix "Dark" Mode Toggle'
+
+
+def test_a_thread_takes_kimi_s_state_title_and_ignores_new_session(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli_title, "_account_home", lambda agent, account: tmp_path)
+    bucket = tmp_path / "sessions" / "wd_repo_1234"
+    (bucket / "session_blank").mkdir(parents=True)
+    (bucket / "session_blank" / "state.json").write_text(
+        json.dumps({"title": "New Session"}), encoding="utf-8"
+    )
+    (bucket / "session_named").mkdir(parents=True)
+    (bucket / "session_named" / "state.json").write_text(
+        json.dumps({"title": "Audit Kimi tool schema"}), encoding="utf-8"
+    )
+    assert _settled("kimi", "session_blank", "") == ""
+    assert _settled("kimi", "session_named", "Audit Kimi tool schema") == "Audit Kimi tool schema"
+
+
+def test_a_thread_takes_cursor_s_store_db_name_and_ignores_placeholders(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(cli_title, "_account_home", lambda agent, account: tmp_path)
+
+    def _seed(chat_id: str, name: str) -> None:
+        folder = tmp_path / "chats" / "ws_hash" / chat_id
+        folder.mkdir(parents=True)
+        con = sqlite3.connect(folder / "store.db")
+        con.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+        hex_payload = json.dumps({"name": name}).encode("utf-8").hex()
+        con.execute("INSERT INTO meta (key, value) VALUES ('0', ?)", (hex_payload,))
+        con.commit()
+        con.close()
+
+    _seed("chat_blank", "New Agent")
+    _seed("chat_named", "Refactor auth guard")
+    assert _settled("cursor", "chat_blank", "") == ""
+    assert _settled("cursor", "chat_named", "Refactor auth guard") == "Refactor auth guard"
+
+
 def test_no_title_for_other_clis_or_unsafe_ids(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cli_title, "_account_home", lambda agent, account: tmp_path)
-    assert cli_title.session_title("cursor", "abc") == ""
+    assert cli_title.session_title("unknown", "abc") == ""
     assert cli_title.session_title("claude", "../escape") == ""
     assert cli_title.session_title("claude", "") == ""
 
@@ -385,6 +431,39 @@ def test_single_session_routes_and_snapshot_keep_the_list_title_and_cli_title(
             f"/api/agent-chat/sessions/{cli_session.session_id}", json={"effort": "low"}
         ).json()
         assert patched_cli["cli_title"] == "Fix login test"
+
+    # An ACP thread (e.g. Devin) persists its live session_info_update title on the session row,
+    # serves it across all endpoints even without a disk index, and drops it on manual rename.
+    monkeypatch.setattr(cli_title, "session_title", lambda *args, **kwargs: "")
+    acp_session = service.store.create_session(
+        provider="devin",
+        model="",
+        effort="",
+        cwd=str(tmp_path),
+        permission_mode="bypass",
+        surface="agent",
+    )
+    service.store.append_event(
+        acp_session.session_id, make_event("user_message", {"text": "fix the devin sidebar title"})
+    )
+    assert service.store.set_cli_title(acp_session.session_id, "Fix Devin Sidebar Title") is True
+    with TestClient(app) as client:
+        rows = client.get("/api/agent-chat/sessions?surface=agent").json()["sessions"]
+        acp_row = next(r for r in rows if r["session_id"] == acp_session.session_id)
+        assert acp_row["cli_title"] == "Fix Devin Sidebar Title"
+        with client.websocket_connect(
+            f"/api/agent-chat/sessions/{acp_session.session_id}/ws"
+        ) as ws:
+            snap_acp = ws.receive_json()["session"]
+        assert snap_acp["cli_title"] == "Fix Devin Sidebar Title"
+
+        renamed_acp = client.patch(
+            f"/api/agent-chat/sessions/{acp_session.session_id}",
+            json={"title": "Manual Devin Name"},
+        ).json()
+        assert renamed_acp["title"] == "Manual Devin Name"
+        assert renamed_acp["cli_title"] == ""
+        assert service.store.set_cli_title(acp_session.session_id, "Late CLI Title") is False
 
 
 def test_the_titler_reads_the_person_s_words_of_a_message_with_files(

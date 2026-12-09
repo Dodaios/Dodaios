@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios import __version__
 from dodaios.agent_chat import dodaios_harness, model_lists
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.cli_catalog import catalog_key
@@ -18,6 +19,7 @@ from dodaios.agent_chat.permissions import (
 )
 from dodaios.agent_chat.runner_cli.base import (
     _PREPARED_MODELS,
+    _REMOTE_PLANNING,
     CLI_BINARIES,
     CliPlan,
     CliUnavailable,
@@ -34,6 +36,7 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_runtimes.acp import AcpTurn
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 #: agy's print mode stops itself after 5 min unless told otherwise.
@@ -240,6 +243,80 @@ def _nearest_lower(effort: str, ladder: list[str]) -> str:
     return lower[-1] if lower else ladder[0]
 
 
+def _agy_acp_model_and_effort(
+    model: str,
+    effort: str,
+    catalog: list[dict[str, Any]] | None,
+    *,
+    live: bool,
+) -> tuple[str, str]:
+    """Resolve ``(model_id, thought_level)`` for ``agy acp`` configOptions."""
+    rows = catalog or agy_model_catalog(None)
+    by_id = {r["id"]: r for r in rows}
+    if live and catalog and model and not agy_lists(catalog, model):
+        log.warning("agent chat: agy has no model %r; using its default", model)
+        model = ""
+    base, suffix = _split_effort(model)
+    if not base:
+        resolved_effort = _common_effort(effort) if effort in _AGY_EFFORT_SUFFIXES else ""
+        return "", resolved_effort
+    if suffix:
+        return base, suffix
+    entry = by_id.get(base)
+    if entry is None:
+        return base, (effort if effort in _AGY_EFFORT_SUFFIXES else "")
+    ladder = list(entry.get("efforts") or [])
+    if not ladder:
+        return base, ""
+    if not effort:
+        return base, ""
+    return base, (effort if effort in ladder else _nearest_lower(effort, ladder))
+
+
+def _plan_agy_acp(
+    *,
+    prompt: str,
+    work: Path,
+    model: str,
+    effort: str,
+    mode: str,
+    resume: str | None,
+    env: dict[str, str],
+) -> CliPlan:
+    """Drive a local Antigravity coding thread over ``agy acp``.
+
+    Unlike print mode (``--output-format stream-json``), ``agy acp`` runs
+    Antigravity's native conversation title generator (``session_info_update`` +
+    ``annotations/<id>.pbtxt`` + ``conversation_summaries.db``), streams
+    reasoning chunks and supports interactive permission requests.
+    """
+    argv = [*_rc.agy_argv_prefix(), "acp", "--add-dir", str(work)]
+    if mode == "skip-permissions":
+        argv.append("--dangerously-skip-permissions")
+        acp_mode = ""
+    else:
+        argv.append("--dangerously-skip-permissions=false")
+        acp_mode = "plan" if mode == "plan" else "accept-edits"
+    acp_model, acp_effort = _agy_acp_model_and_effort(
+        model, effort, _rc._agy_catalog_cached(), live=_agy_catalog_is_live()
+    )
+    acp = AcpTurn(
+        turn_id="",  # the driver knows it and fills it in
+        cwd=str(work),
+        prompt_text=prompt,
+        resume=resume,
+        mode=acp_mode,
+        model=acp_model,
+        effort=acp_effort,
+        auto_allow=mode == "skip-permissions",
+        auto_deny=mode == "plan",
+        supported_mcp_only=True,
+        idle_limit=False,
+        client_version=__version__,
+    )
+    return CliPlan(argv, env, None, "acp", resume, keep_stdin=True, acp=acp)
+
+
 def plan_agy(
     *,
     prompt: str,
@@ -253,10 +330,23 @@ def plan_agy(
     cloud_env: str = "",
 ) -> CliPlan:
     mode = normalize_permission("agy-cli", permission_mode)
+    work = _resolved_cwd(cwd)
+    env = dodaios_harness.apply_env(_rc._account_env("antigravity"))
+    env.setdefault("AGY_CLI_HIDE_LOGO", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    if identity is None and not cloud and not _REMOTE_PLANNING.get():
+        return _plan_agy_acp(
+            prompt=prompt,
+            work=work,
+            model=model,
+            effort=effort,
+            mode=mode,
+            resume=resume,
+            env=env,
+        )
     # agy has no system-prompt flag: the identity rides in front of the prompt
     # on stdin, on a fresh conversation (a resumed one already knows).
     prompt = _identity_message("agy-cli", prompt, identity, resume)
-    work = _resolved_cwd(cwd)
     if identity is not None and not cloud:
         # agy has no --mcp-config; a workspace plugin is how print-mode
         # actually sees Jarvis' tools (gmail, linear, the rest of the gateway).
@@ -291,9 +381,6 @@ def plan_agy(
     argv += agy_model_args(model, effort, _rc._agy_catalog_cached(), live=_agy_catalog_is_live())
     if resume:
         argv += ["--conversation", resume]
-    env = dodaios_harness.apply_env(_rc._account_env("antigravity"))
-    env.setdefault("AGY_CLI_HIDE_LOGO", "1")
-    env.setdefault("PYTHONIOENCODING", "utf-8")
     # Prompt on stdin: no argv length limit, and no ``-p`` that could swallow
     # the next flag as its value.
     return CliPlan(argv, env, prompt, "agy", resume)

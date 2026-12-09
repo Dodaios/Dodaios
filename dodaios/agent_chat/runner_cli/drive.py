@@ -806,6 +806,7 @@ async def _drive_cli(
 
     #: The conversation id the session row already holds.
     kept_conversation = [getattr(session, "vendor_session", None)]
+    kept_title = [str(getattr(session, "cli_title", "") or "")]
 
     def _keep_conversation() -> None:
         # The CLI names its conversation in its first lines. The session takes
@@ -878,6 +879,7 @@ async def _drive_cli(
                     continue
                 await plan.acp.on_message(obj, acp_io)
                 _keep_conversation()
+                await _sync_cli_title(handle, session, kept_title, getattr(state, "cli_title", ""))
                 if plan.acp.saw_result:
                     if tracker is not None:
                         # Last look at its children while the runtime still
@@ -908,6 +910,7 @@ async def _drive_cli(
             for ev in translate(obj, state):
                 await handle.emit(ev)
             _keep_conversation()
+            await _sync_cli_title(handle, session, kept_title, getattr(state, "cli_title", ""))
             if (
                 plan.keep_stdin
                 and not stdin_outlives_result
@@ -1577,30 +1580,10 @@ async def _drive_cli(
     ):
         # A CLI that never said which conversation it opened: ask its store.
         vendor_session = await asyncio.to_thread(plan.discover, cwd, started_at)
-    result_text = str(getattr(state, "result_text", "") or "")
-    plain_tail = "".join(plain)
-    if not state.emitted_text and result_text.strip():
-        await handle.emit(
-            make_event(
-                "assistant_text",
-                {
-                    "turn_id": handle.turn_id,
-                    "message_id": f"result-{handle.turn_id}",
-                    "text": result_text,
-                },
-            )
-        )
-    elif not state.emitted_text and plain_tail.strip():
-        await handle.emit(
-            make_event(
-                "assistant_text",
-                {
-                    "turn_id": handle.turn_id,
-                    "message_id": plain_id,
-                    "text": plain_tail.strip(),
-                },
-            )
-        )
+    await _finish_cli_title(
+        handle, session, kept_title, state, vendor_session, local=placement is None
+    )
+    await _emit_fallback_text(handle, state, plain, plain_id)
 
     if plan.shape == "codex" and vendor_session:
         delivered = await _deliver_codex_images(handle, plan.env, vendor_session, started_at)
@@ -1619,6 +1602,81 @@ async def _drive_cli(
         signal if isinstance(signal, LimitSignal) and signal.hit else None,
         tool_error=bool(error_text) and error_text in not_the_cli,
     )
+
+
+async def _sync_cli_title(
+    handle: TurnHandle, session: Any, kept_title: list[str], candidate: Any
+) -> None:
+    """Persist and broadcast a native CLI title once it arrives."""
+    named = " ".join(str(candidate or "").split()).strip()
+    if not named or named == kept_title[0]:
+        return
+    store = getattr(handle.control_service, "store", None)
+    if store is not None and not store.set_cli_title(session.session_id, named):
+        return
+    kept_title[0] = named
+    await handle.emit(make_event("session_updated", {"cli_title": named}))
+
+
+async def _finish_cli_title(
+    handle: TurnHandle,
+    session: Any,
+    kept_title: list[str],
+    state: Any,
+    vendor_session: str | None,
+    *,
+    local: bool,
+) -> None:
+    """Emit any final ACP title or read disk-backed native CLI titles at turn end."""
+    await _sync_cli_title(handle, session, kept_title, getattr(state, "cli_title", ""))
+    if (
+        kept_title[0]
+        or not vendor_session
+        or not local
+        or getattr(session, "surface", "") != "agent"
+    ):
+        return
+    from dodaios.agent_chat.catalog import provider_row
+    from dodaios.agentic_ide import cli_title as _cli_title
+
+    prow = provider_row(session.provider)
+    agent = prow.agent if prow is not None else ""
+    if agent not in _cli_title.THREAD_AGENTS:
+        return
+    disk_title = await asyncio.to_thread(
+        _cli_title.read_session_title_now, agent, vendor_session, session.account_id
+    )
+    if disk_title:
+        await _sync_cli_title(handle, session, kept_title, disk_title)
+
+
+async def _emit_fallback_text(
+    handle: TurnHandle, state: Any, plain: list[str], plain_id: str
+) -> None:
+    """Emit final result or captured plain text when no stream chunks arrived."""
+    if state.emitted_text:
+        return
+    result_text = str(getattr(state, "result_text", "") or "")
+    if result_text.strip():
+        await handle.emit(
+            make_event(
+                "assistant_text",
+                {
+                    "turn_id": handle.turn_id,
+                    "message_id": f"result-{handle.turn_id}",
+                    "text": result_text,
+                },
+            )
+        )
+        return
+    plain_tail = "".join(plain).strip()
+    if plain_tail:
+        await handle.emit(
+            make_event(
+                "assistant_text",
+                {"turn_id": handle.turn_id, "message_id": plain_id, "text": plain_tail},
+            )
+        )
 
 
 def _answer_settled(state: Any) -> bool:

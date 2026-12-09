@@ -721,3 +721,72 @@ def test_acp_separates_reasoning_blocks_and_flushes_text_before_thoughts():
     assert [b["text"] for b in assistant_blocks] == ["Step 1.", "Final answer."]
     assert assistant_blocks[0]["message_id"] != assistant_blocks[1]["message_id"]
     assert [b["text"] for b in reasoning_blocks] == ["Internal thought. More."]
+
+
+def test_acp_session_info_update_persists_and_emits_cli_title(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    from dodaios.agent_chat.events import make_event
+    from dodaios.agent_chat.store import AgentChatStore
+
+    store = AgentChatStore(tmp_path / "chat.sqlite")
+    session = store.create_session(
+        provider="antigravity",
+        model="gemini-4-carbon",
+        effort="low",
+        cwd=str(tmp_path),
+        permission_mode="skip-permissions",
+        surface="agent",
+    )
+    store.append_event(session.session_id, make_event("user_message", {"text": "fix button"}))
+    session = store.get_session(session.session_id)
+    assert session is not None
+
+    def fake_plan_agy(**kwargs: Any) -> rc.CliPlan:
+        env = dict(os.environ)
+        env["FAKE_ACP_STORE"] = str(tmp_path / "acp.json")
+        env["FAKE_ACP_TITLE"] = "Fix Login Button"
+        return rc.CliPlan(
+            argv=[sys.executable, str(_AGENT)],
+            env=env,
+            stdin_text=None,
+            shape="acp",
+            vendor_session=None,
+            keep_stdin=True,
+            acp=AcpTurn(
+                turn_id="",
+                cwd=str(tmp_path),
+                prompt_text=kwargs["prompt"],
+                auto_allow=True,
+                idle_limit=False,
+            ),
+        )
+
+    from dodaios.agent_chat.runner_cli import plans as rc_plans
+
+    monkeypatch.setitem(rc_plans._PLANNERS, "agy-cli", fake_plan_agy)
+    monkeypatch.setattr(rc, "read_agy_models_for_turn", lambda model: [])
+    events: list[dict[str, Any]] = []
+
+    async def emit(event: dict[str, Any]) -> None:
+        events.append(event)
+
+    async def ask(call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
+        return "allow"
+
+    handle = TurnHandle(
+        session=session,
+        turn_id="t-title",
+        emit=emit,
+        request_approval=ask,
+        cancel=asyncio.Event(),
+        control_service=SimpleNamespace(store=store),
+    )
+    asyncio.run(rc.run_cli_turn(handle, "fix button", "agy-cli"))
+    updated = store.get_session(session.session_id)
+    assert updated is not None
+    assert updated.cli_title == "Fix Login Button"
+    assert any(
+        e["kind"] == "session_updated" and e["payload"].get("cli_title") == "Fix Login Button"
+        for e in events
+    )

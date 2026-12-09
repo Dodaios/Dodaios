@@ -55,13 +55,21 @@ MAX_CHARS = 120
 MAX_ENTRIES = 512
 
 #: The coding CLIs whose own conversation title a chat thread can take.
-THREAD_AGENTS = frozenset({"claude", "glm", "codex", "grok-build", "opencode", "antigravity"})
+THREAD_AGENTS = frozenset(
+    {"claude", "glm", "codex", "grok-build", "opencode", "antigravity", "kimi", "cursor"}
+)
 
 #: OpenCode stamps a brand-new session with a timestamp until its own titler
 #: writes a topic name; treat that placeholder as unnamed.
 _OPENCODE_PLACEHOLDER_RE = re.compile(
     r"^(?:new|child)\s+session\s*-\s*\d{4}-\d{2}-\d{2}", re.IGNORECASE
 )
+
+#: Default placeholder titles written before a CLI names the conversation.
+_PLACEHOLDER_TITLES = frozenset({"new session", "new agent", "new chat"})
+
+#: Protobuf text format title line in Antigravity's ``annotations/<id>.pbtxt``.
+_AGY_PBTXT_TITLE_RE = re.compile(r'(?:^|\n)\s*title\s*:\s*"((?:[^"\\]|\\.)*)"')
 
 #: Window titles that name the program rather than the session.
 _GENERIC = frozenset({"claude", "claude code", "codex", "openai codex", "gemini", "opencode"})
@@ -194,6 +202,47 @@ def session_title(agent: str, session_id: str, account_id: str = "") -> str:
         return ""
 
 
+def read_session_title_now(agent: str, session_id: str, account_id: str = "") -> str:
+    """Read the CLI's native title synchronously (off the event loop) and update the cache."""
+    try:
+        agent = (agent or "").strip().lower()
+        session_id = (session_id or "").strip()
+        if agent not in THREAD_AGENTS or not session_id:
+            return ""
+        if "/" in session_id or "\\" in session_id:
+            return ""
+        home = _account_home(agent, account_id)
+        key = (agent, session_id)
+        entry = _thread_records.get(key)
+        if entry is None:
+            if len(_thread_records) >= MAX_THREAD_ENTRIES:
+                _thread_records.pop(next(iter(_thread_records)))
+            entry = _thread_records[key] = _Record()
+        _read_into(entry, agent, session_id, home)
+        entry.checked_at = time.monotonic()
+        return _clip(entry.title)
+    except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
+        logger.debug("Agentic IDE: sync CLI title of {} unreadable: {}", session_id, exc)
+        return ""
+
+
+def _read_into(entry: _Record, agent: str, session_id: str, home: Path | None) -> None:
+    if agent in ("claude", "glm"):
+        _read_claude(entry, session_id, home)
+    elif agent == "codex":
+        entry.ai_title = _codex_name(session_id, home)
+    elif agent == "grok-build":
+        entry.ai_title = _grok_summary(session_id, home)
+    elif agent == "opencode":
+        entry.ai_title = _opencode_title(session_id, home)
+    elif agent == "antigravity":
+        entry.ai_title = _agy_title(session_id, home)
+    elif agent == "kimi":
+        entry.ai_title = _kimi_title(session_id, home)
+    elif agent == "cursor":
+        entry.ai_title = _cursor_title(session_id, home)
+
+
 def _cached_title(
     records: dict[tuple[str, str], _Record],
     limit: int,
@@ -217,16 +266,7 @@ def _cached_title(
 
     def _read() -> None:
         try:
-            if agent in ("claude", "glm"):
-                _read_claude(entry, session_id, home)
-            elif agent == "codex":
-                entry.ai_title = _codex_name(session_id, home)
-            elif agent == "grok-build":
-                entry.ai_title = _grok_summary(session_id, home)
-            elif agent == "opencode":
-                entry.ai_title = _opencode_title(session_id, home)
-            elif agent == "antigravity":
-                entry.ai_title = _agy_title(session_id, home)
+            _read_into(entry, agent, session_id, home)
         except Exception as exc:  # noqa: BLE001 - a title must never break a state read
             logger.debug("Agentic IDE: title record of {} unreadable: {}", session_id, exc)
         finally:
@@ -343,11 +383,36 @@ def _opencode_title(session_id: str, home: Path | None) -> str:
 
 
 def _agy_title(session_id: str, home: Path | None) -> str:
-    """The native title Antigravity recorded in its metadata cache or summary DB."""
+    """The native title Antigravity recorded in annotations, metadata cache, or summary DB."""
     root = agent_sessions._agy_cli_root(home)
     if home is not None and (Path(home) / "antigravity-cli").is_dir():
         root = Path(home) / "antigravity-cli"
-    return _agy_metadata_title(root, session_id) or _agy_summary_db_title(root, session_id)
+    return (
+        _agy_annotation_title(root, session_id)
+        or _agy_metadata_title(root, session_id)
+        or _agy_summary_db_title(root, session_id)
+    )
+
+
+def _agy_annotation_title(root: Path, session_id: str) -> str:
+    ann = root / "annotations" / f"{session_id}.pbtxt"
+    if not ann.is_file():
+        return ""
+    try:
+        text = ann.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        logger.debug("Agentic IDE: antigravity annotation unreadable: {}", exc)
+        return ""
+    match = _AGY_PBTXT_TITLE_RE.search(text)
+    if not match:
+        return ""
+    raw = match.group(1)
+    try:
+        decoded = json.loads(f'"{raw}"')
+    except ValueError as exc:
+        logger.debug("Agentic IDE: antigravity annotation title unescaped fallback: {}", exc)
+        decoded = raw
+    return str(decoded or "").strip()
 
 
 def _agy_metadata_title(root: Path, session_id: str) -> str:
@@ -383,6 +448,79 @@ def _agy_summary_db_title(root: Path, session_id: str) -> str:
     finally:
         con.close()
     return str(row[0] or "").strip() if row else ""
+
+
+def _kimi_title(session_id: str, home: Path | None) -> str:
+    """The native ``title`` Kimi Code recorded in its session ``state.json``."""
+    roots: list[Path] = []
+    if home is not None:
+        roots.append(Path(home).expanduser())
+    else:
+        primary = agent_sessions._kimi_root(None)
+        if primary is not None:
+            roots.append(primary)
+        for fallback in (Path.home() / ".kimi-code", Path.home() / ".kimi"):
+            if fallback not in roots:
+                roots.append(fallback)
+    for root in roots:
+        sessions = root / "sessions"
+        if not sessions.is_dir():
+            continue
+        found = next(sessions.glob(f"*/{session_id}/state.json"), None)
+        if found is None:
+            continue
+        try:
+            row = json.loads(found.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            logger.debug("Agentic IDE: kimi session state unreadable: {}", exc)
+            return ""
+        title = str(row.get("title") or "").strip() if isinstance(row, dict) else ""
+        if not title or title.casefold() in _PLACEHOLDER_TITLES:
+            return ""
+        return title
+    return ""
+
+
+def _cursor_title(session_id: str, home: Path | None) -> str:
+    """The native ``name`` Cursor CLI stored in its chat ``store.db`` metadata."""
+    root = (Path(home).expanduser() if home is not None else Path.home() / ".cursor") / "chats"
+    if not root.is_dir():
+        return ""
+    db = next(root.glob(f"*/{session_id}/store.db"), None)
+    if db is None or not db.is_file():
+        return ""
+    uri = f"file:{quote(db.resolve().as_posix(), safe='/:')}?mode=ro"
+    try:
+        con = sqlite3.connect(uri, uri=True, timeout=1.0)
+    except sqlite3.Error as exc:
+        logger.debug("Agentic IDE: cursor chat DB unreadable: {}", exc)
+        return ""
+    try:
+        row = con.execute("SELECT value FROM meta WHERE key = '0' LIMIT 1").fetchone()
+    except sqlite3.Error as exc:
+        logger.debug("Agentic IDE: cursor chat meta query failed: {}", exc)
+        return ""
+    finally:
+        con.close()
+    if not row or not row[0]:
+        return ""
+    raw = str(row[0]).strip()
+    try:
+        meta = json.loads(bytes.fromhex(raw).decode("utf-8"))
+    except ValueError as hex_exc:
+        try:
+            meta = json.loads(raw)
+        except ValueError as json_exc:
+            logger.debug(
+                "Agentic IDE: cursor chat meta undecodable (hex={}, json={})",
+                hex_exc,
+                json_exc,
+            )
+            return ""
+    name = str(meta.get("name") or "").strip() if isinstance(meta, dict) else ""
+    if not name or name.casefold() in _PLACEHOLDER_TITLES:
+        return ""
+    return name
 
 
 def _json(line: bytes) -> dict[str, Any]:
@@ -444,6 +582,7 @@ __all__ = [
     "RECHECK_S",
     "clean_window_title",
     "forget",
+    "read_session_title_now",
     "reset_for_tests",
     "session_title",
     "title_for",
