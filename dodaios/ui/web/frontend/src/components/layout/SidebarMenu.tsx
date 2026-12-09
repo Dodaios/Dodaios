@@ -1,20 +1,20 @@
 import type { RefObject } from "react";
-import { Check } from "lucide-react";
+import { Check, LayoutGrid, MessagesSquare } from "lucide-react";
 import { showCodingGrid, showCodingThreads } from "@/components/agentic/threads/openCodingThread";
 import { ThreadPopover } from "@/components/agentic/threads/ThreadPopover";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useIdeThreadsStore, type IdeLayout } from "@/store/ideThreads";
 
-const CHOICES: { choice: IdeLayout; titleKey: string; descKey: string }[] = [
-  { choice: "threads", titleKey: "ide_threads.layout_chat_short", descKey: "ide_threads.layout_chat_desc" },
-  { choice: "grid", titleKey: "ide_threads.layout_grid_short", descKey: "ide_threads.layout_grid_desc" },
+const CHOICES: { choice: IdeLayout; titleKey: string; descKey: string; Icon: typeof LayoutGrid }[] = [
+  { choice: "threads", titleKey: "ide_threads.layout_chat_short", descKey: "ide_threads.layout_chat_desc", Icon: MessagesSquare },
+  { choice: "grid", titleKey: "ide_threads.layout_grid_short", descKey: "ide_threads.layout_grid_desc", Icon: LayoutGrid },
 ];
 
 /**
  * The mode switcher behind the sidebar's top-left title (`Chat v` / `Grid v`).
- * Lets the person pick between Chat threads and the Terminal Grid with a short
- * description and a checkmark on the active mode.
+ * Lets the person pick between Chat threads and the Terminal Grid with an icon,
+ * a short description, and a checkmark on the active mode.
  */
 export default function SidebarMenu({ anchor, onClose }: { anchor: RefObject<HTMLElement | null>; onClose: () => void }) {
   const t = useT();
@@ -26,9 +26,9 @@ export default function SidebarMenu({ anchor, onClose }: { anchor: RefObject<HTM
     else showCodingThreads();
   };
 
-  return <ThreadPopover anchor={anchor} open onClose={onClose} label={t("ide_threads.layout_aria")} width={248}>
+  return <ThreadPopover anchor={anchor} open onClose={onClose} label={t("ide_threads.layout_aria")} width={264}>
     <div role="menu" data-testid="sidebar-menu" className="flex flex-col gap-1 p-1">
-      {CHOICES.map(({ choice, titleKey, descKey }) => {
+      {CHOICES.map(({ choice, titleKey, descKey, Icon }) => {
         const active = layout === choice;
         return (
           <button
@@ -39,10 +39,13 @@ export default function SidebarMenu({ anchor, onClose }: { anchor: RefObject<HTM
             data-testid={`sidebar-mode-${choice}`}
             onClick={() => select(choice)}
             className={cn(
-              "flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors",
+              "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors",
               "hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             )}
           >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-secondary/70 text-foreground">
+              <Icon aria-hidden strokeWidth={1.75} className="h-4 w-4" />
+            </span>
             <span className="min-w-0 flex-1">
               <span className="block text-[14px] font-semibold leading-snug text-foreground-strong">
                 {t(titleKey)}
