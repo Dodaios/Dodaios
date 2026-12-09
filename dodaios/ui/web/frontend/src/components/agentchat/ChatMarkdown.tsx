@@ -1,4 +1,4 @@
-import { Children, createContext, lazy, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Children, createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useT } from "@/i18n";
@@ -269,7 +269,9 @@ const MARKDOWN_COMPONENTS: Components = {
   },
 };
 
-export function ChatMarkdown({ text, className }: { text: string; className?: string }) {
+const markdownUrlTransform = (url: string) => (url.startsWith("data:") ? safeMediaUrl(url) ?? "" : chatUrlTransform(url));
+
+export const ChatMarkdown = memo(function ChatMarkdown({ text, className }: { text: string; className?: string }) {
   const t = useT();
   const body = useMemo(() => normalizeMediaMarkup(text), [text]);
   // Only a thread draws file references, so only a thread needs their labels.
@@ -291,10 +293,10 @@ export function ChatMarkdown({ text, className }: { text: string; className?: st
       <MediaGalleryContext.Provider value={gallery}>
         <OpenFenceContext.Provider value={openFrom}>
           <FileRefSuffixContext.Provider value={suffixes}>
-            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} urlTransform={url => url.startsWith("data:") ? safeMediaUrl(url) ?? "" : chatUrlTransform(url)} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown>
+            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} urlTransform={markdownUrlTransform} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown>
           </FileRefSuffixContext.Provider>
         </OpenFenceContext.Provider>
       </MediaGalleryContext.Provider>
     </ImageKeysContext.Provider></ChatPathOpener.Provider>
   </div>;
-}
+});

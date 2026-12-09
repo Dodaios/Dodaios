@@ -105,7 +105,10 @@ export function ThreadContextRing({ sessionId, live, running, className }: {
 }) {
   const t = useT();
   const locale = useI18nStore((state) => state.ui);
-  const [recorded, setRecorded] = useState<ContextReading | null>(null);
+  // Instance-scoped SWR cache keeps the context ring painted immediately when
+  // revisiting a thread instead of disappearing until the fetch completes.
+  const recordedCache = useRef<Map<string, ContextReading | null>>(new Map());
+  const [recordedState, setRecordedState] = useState<{ sessionId: string; reading: ContextReading | null }>({ sessionId: "", reading: null });
   const [breakdown, setBreakdown] = useState<ContextBreakdown | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -118,12 +121,16 @@ export function ThreadContextRing({ sessionId, live, running, className }: {
   // A thread without a live reading: its last answer, from the CLI's record.
   const needsRecord = Boolean(sessionId) && !live?.window;
   useEffect(() => {
-    setRecorded(null);
     setBreakdown(null);
     if (!needsRecord) return;
     const controller = new AbortController();
     fetchContextWindow(sessionId, false, controller.signal)
-      .then((answer) => { if (!controller.signal.aborted) setRecorded(answer?.reading ?? null); })
+      .then((answer) => {
+        if (controller.signal.aborted) return;
+        const next = answer?.reading ?? null;
+        recordedCache.current.set(sessionId, next);
+        setRecordedState({ sessionId, reading: next });
+      })
       .catch((error) => { if (!controller.signal.aborted) console.debug("context reading unavailable", error); });
     return () => controller.abort();
   }, [sessionId, needsRecord]);
@@ -139,7 +146,10 @@ export function ThreadContextRing({ sessionId, live, running, className }: {
         if (controller.signal.aborted) return;
         setBreakdown(answer?.breakdown ?? null);
         setFailed(!answer?.breakdown);
-        if (answer?.reading && !live) setRecorded(answer.reading);
+        if (answer?.reading && !live) {
+          recordedCache.current.set(sessionId, answer.reading);
+          setRecordedState({ sessionId, reading: answer.reading });
+        }
       })
       .catch((error) => { if (!controller.signal.aborted) { setFailed(true); console.debug("context breakdown unavailable", error); } })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -148,6 +158,8 @@ export function ThreadContextRing({ sessionId, live, running, className }: {
   }, [open, sessionId, running]);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const recorded = !sessionId ? null : recordedState.sessionId === sessionId ? recordedState.reading : (recordedCache.current.get(sessionId) ?? null);
 
   const windowSize = live?.window || recorded?.window || breakdown?.window || 0;
   const used = live?.used ?? recorded?.used ?? breakdown?.used ?? 0;

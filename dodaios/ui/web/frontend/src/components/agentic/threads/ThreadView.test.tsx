@@ -888,3 +888,55 @@ describe("ThreadTree", () => {
     expect(before(lines[0], screen.getByTestId("thread-row-s2"))).toBe(true);
   });
 });
+
+describe("ThreadView switching smoothness", () => {
+  it("swaps between cached threads before paint and preserves overview layout when hidden at 0x0", async () => {
+    let width = 1600;
+    let height = 900;
+    let observerCallback: ResizeObserverCallback | null = null;
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => height);
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(cb: ResizeObserverCallback) { observerCallback = cb; }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+
+    const first = sessionRow({ session_id: "s1", title: "First chat" });
+    const second = sessionRow({ session_id: "s2", title: "Second chat" });
+    useThreadChatStore.setState({ sessions: [first, second] });
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
+    useIdeSidePanelStore.setState({ open: false });
+
+    const view = render(<ThreadView onScreen />);
+    const store = useThreadChatStore.getState();
+    act(() => {
+      store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "hello from first" } });
+    });
+    expect(screen.getByText("hello from first")).toBeTruthy();
+    expect(screen.getByTestId("thread-overview")).toBeTruthy();
+
+    // Switch to second thread, populate it, then switch back to first:
+    // `useLayoutEffect` opens the cached session synchronously before paint.
+    act(() => { useIdeThreadsStore.getState().openThread("s2", "p1"); });
+    act(() => {
+      useThreadChatStore.getState().ingest({ seq: 1, ts_ms: 2000, kind: "user_message", payload: { text: "hello from second" } });
+    });
+    expect(screen.getByText("hello from second")).toBeTruthy();
+
+    act(() => { useIdeThreadsStore.getState().openThread("s1", "p1"); });
+    expect(useThreadChatStore.getState().activeSessionId).toBe("s1");
+    expect(screen.getByText("hello from first")).toBeTruthy();
+
+    // Hiding the view via display:none emits a 0x0 resize; it must be ignored
+    // so returning to Chat does not collapse and pop the overview card back in.
+    width = 0;
+    height = 0;
+    act(() => {
+      view.rerender(<ThreadView onScreen={false} />);
+      observerCallback?.([], {} as ResizeObserver);
+    });
+    expect(screen.getByTestId("thread-overview")).toBeTruthy();
+  });
+});

@@ -336,15 +336,22 @@ export function useBrowserOcclusion(
     const check = () => {
       const stage = stageRef.current;
       if (!stage) {
-        setOccluded(false);
+        setOccluded((prev) => (prev ? false : prev));
+        return;
+      }
+      // Query occluders before measuring `stage`: on ordinary chat/grid DOM
+      // mutations with no open dialog or popover, this avoids a forced
+      // synchronous layout reflow on every mutation batch.
+      const candidates = document.querySelectorAll<HTMLElement>(OCCLUDER_SELECTOR);
+      if (candidates.length === 0) {
+        setOccluded((prev) => (prev ? false : prev));
         return;
       }
       const stageRect = stage.getBoundingClientRect();
       if (stageRect.width < 2 || stageRect.height < 2) {
-        setOccluded(false);
+        setOccluded((prev) => (prev ? false : prev));
         return;
       }
-      const candidates = document.querySelectorAll<HTMLElement>(OCCLUDER_SELECTOR);
       let hit = false;
       for (const el of candidates) {
         if (stage.contains(el)) continue;

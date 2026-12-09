@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, ChevronDown, FolderPlus } from "lucide-react";
 import { fetchLinkedRepos, prepareGit } from "@/lib/gitApi";
 import { useTeamThreads } from "@/lib/teamThreadsApi";
@@ -129,22 +129,24 @@ export function ThreadView({ onScreen, column }: {
   }, [originatingProject]);
 
   // The terminal drawer and its caption toggle open shells in this folder.
-  useEffect(() => { if (!column && !covered) useThreadTerminalsStore.getState().setFolder(folder); }, [column, covered, folder]);
+  useEffect(() => { if (!column && !covered && onScreen) useThreadTerminalsStore.getState().setFolder(folder); }, [column, covered, onScreen, folder]);
   // The side panel (Folder, Changes, Search, Git, editor) shows this thread's
   // folder, not whatever workspace the grid has in front.
   const openWorkspaces = useIdeChatStore((state) => state.workspaces);
   const projectName = project?.name ?? "";
   useEffect(() => {
-    if (column || covered) return;
+    if (column || covered || !onScreen) return;
     useIdeChatStore.getState().setThreadWorkspace(threadPanelWorkspace(folder, projectName, openWorkspaces));
-  }, [column, covered, folder, projectName, openWorkspaces]);
+  }, [column, covered, onScreen, folder, projectName, openWorkspaces]);
   useEffect(() => (column ? undefined : () => useIdeChatStore.getState().setThreadWorkspace(null)), [column]);
 
-  // Keep the store on what the sidebar picked. A draft's first message
-  // creates its session: that is this project's thread now — unless the
-  // person moved on while it was being created; then it only remembers where
-  // it belongs, and the thread they picked is what shows.
-  useEffect(() => {
+  // Keep the store on what the sidebar picked. A layout effect runs before
+  // paint so a cached or preloaded thread swaps in one frame without flashing
+  // an empty timeline first. A draft's first message creates its session: that
+  // is this project's thread now — unless the person moved on while it was
+  // being created; then it only remembers where it belongs, and the thread they
+  // picked is what shows.
+  useLayoutEffect(() => {
     const store = chatStore.getState();
     const threads = useIdeThreadsStore.getState();
     const pending = startingIn.current;
@@ -217,9 +219,15 @@ export function ThreadView({ onScreen, column }: {
     composerObserver.current?.disconnect();
     composerObserver.current = null;
     if (!box) return;
-    setComposerHeight(box.offsetHeight);
+    // Ignore 0px measurements while hidden behind the grid so returning keeps
+    // the exact bottom inset without a layout jump.
+    const measure = () => {
+      const height = box.offsetHeight;
+      if (height > 0) setComposerHeight((prev) => (prev === height ? prev : height));
+    };
+    measure();
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => setComposerHeight(box.offsetHeight));
+    const observer = new ResizeObserver(measure);
     observer.observe(box);
     composerObserver.current = observer;
   }, []);
@@ -230,9 +238,16 @@ export function ThreadView({ onScreen, column }: {
     viewObserver.current?.disconnect();
     viewObserver.current = null;
     if (!node) return;
-    const measure = () => setViewBox((prev) => (
-      prev.width === node.clientWidth && prev.height === node.clientHeight ? prev : { width: node.clientWidth, height: node.clientHeight }
-    ));
+    // Ignore 0x0 measurements while display:none behind the grid so the
+    // overview card and right inset never collapse and pop back in on return.
+    const measure = () => {
+      const width = node.clientWidth;
+      const height = node.clientHeight;
+      if (width === 0 && height === 0) return;
+      setViewBox((prev) => (
+        prev.width === width && prev.height === height ? prev : { width, height }
+      ));
+    };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
@@ -369,6 +384,14 @@ export function ThreadView({ onScreen, column }: {
     return () => controller.abort();
   }, [currentIsCloud, project?.id]);
 
+  const threadKey = selection.sessionId ?? `draft:${project?.id ?? ""}`;
+  const handleQuote = useCallback((selectedText: string) => {
+    useComposerQuotesStore.getState().addQuote(threadKey, selectedText);
+  }, [threadKey]);
+  const handleAskSideChat = useCallback((selectedText: string) => {
+    openSideChatWithQuote(selectedText);
+  }, []);
+
   if (!project) {
     return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center" data-testid="thread-view-empty">
       <FolderPlus className="h-8 w-8 text-muted-foreground/70" />
@@ -383,7 +406,6 @@ export function ThreadView({ onScreen, column }: {
   }
 
   const memberOf = selection.fromTeam || session?.team_id || "";
-  const threadKey = selection.sessionId ?? `draft:${project.id}`;
   const [buildBefore, buildAfter = ""] = t("ide_threads.build_in").split("{project}");
   const empty = isDraft && timeline.items.length === 0;
 
@@ -445,7 +467,7 @@ export function ThreadView({ onScreen, column }: {
     {/* No height of its own: the card hangs from the title bar's lower edge, over the column's right margin. */}
     {session && overviewShown && <div className="relative z-20 h-0 shrink-0">
       <ThreadOverview sessionId={session.session_id} updatedMs={session.updated_ms} folder={folder} workspaceId={activeWorkspaceId}
-        items={items} running={running} floating={!overviewFits.beside} maxHeight={overviewMaxHeight}
+        items={items} running={running} onScreen={onScreen} floating={!overviewFits.beside} maxHeight={overviewMaxHeight}
         onHide={toggleOverview} onNavigate={() => setOverviewPeek(false)} />
     </div>}
     {empty
@@ -473,12 +495,12 @@ export function ThreadView({ onScreen, column }: {
       : <MagicWords.Provider value={magicWords}><SlashCommands.Provider value={slashCommands}><OpenSubagent.Provider value={setOpenAgent}>
         {agent
           ? <ThreadTimeline items={agentItems} sessionId={`agent:${agent.id}`} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
-            onQuote={(selectedText) => { useComposerQuotesStore.getState().addQuote(threadKey, selectedText); }}
-            onAskSideChat={(selectedText) => { openSideChatWithQuote(selectedText); }}
+            onQuote={handleQuote}
+            onAskSideChat={handleAskSideChat}
             lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} />} />
           : <ThreadTimeline items={items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
-            onQuote={(selectedText) => { useComposerQuotesStore.getState().addQuote(threadKey, selectedText); }}
-            onAskSideChat={(selectedText) => { openSideChatWithQuote(selectedText); }} />}
+            onQuote={handleQuote}
+            onAskSideChat={handleAskSideChat} />}
         {/* The conversation fades out over the top padding only: whatever stands
             above the composer card (the follow-up pick, waiting messages, the
             sub-agent dock) has a solid ground, and no line shows through it. */}

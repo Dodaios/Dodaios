@@ -595,7 +595,7 @@ function SentWithThreads({ text, magic }: { text: string; magic: boolean }) {
     : <MagicWordText key={index} text={part.text} magic={magic} />)}</>;
 }
 
-function UserBubble({ item }: { item: UserItem }) {
+const UserBubble = memo(function UserBubble({ item }: { item: UserItem }) {
   const t = useT();
   const magic = useContext(MagicWords);
   const { quotes, body } = splitLeadingQuotes(item.text);
@@ -621,7 +621,7 @@ function UserBubble({ item }: { item: UserItem }) {
       {item.text && <CopyButton text={item.text} label={t("ide_threads.copy_message")} />}
     </div>
   </div>;
-}
+});
 
 /** Every file the turn's edits touched, with the size of the change. */
 function changedFiles(turn: TurnItem): { path: string; added: number; removed: number; files: DiffFile[] }[] {
@@ -1173,7 +1173,7 @@ function AsideCard({ item }: { item: NoticeItem }) {
 }
 
 /** One item of the conversation, drawn by its kind. */
-function ItemView({ item, tone, plans }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans">) {
+const ItemView = memo(function ItemView({ item, tone, plans }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans">) {
   if (item.type === "user") return <UserBubble item={item} />;
   if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} />;
   if (item.type === "error") return <ErrorLine text={item.text} />;
@@ -1188,7 +1188,7 @@ function ItemView({ item, tone, plans }: { item: TimelineItem } & Pick<ThreadTur
     <p className="mb-1 text-xs text-muted-foreground">Message from {item.message.sender_name}</p>
     <div className={PROSE}><ChatMarkdown text={item.message.text} /></div>
   </div>;
-}
+});
 
 /**
  * The agent's to-do list after each of its list calls, over the whole
@@ -1217,7 +1217,7 @@ const OPENING = Symbol("opening");
  * the bottom and stays put once they scroll up to read; a button brings them
  * back down.
  */
-export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat }: {
+export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat }: {
   items: TimelineItem[]; sessionId: string | null; bottomInset: number;
   /** Room kept free on the right for the thread's overview card; the conversation moves over by it. */
   rightInset?: number;
@@ -1245,40 +1245,44 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
   const [settled, setSettled] = useState<string | null | typeof OPENING>(OPENING);
   const fresh = settled !== sessionId;
   const hasItems = items.length > 0;
-  const shown = fresh && items.length > OPENING_TAIL ? items.slice(-OPENING_TAIL) : items;
-  useEffect(() => {
-    // An empty column is the thread still loading: the rest waits for its messages.
-    if (!fresh || !hasItems) return;
-    const frame = requestAnimationFrame(() => startTransition(() => setSettled(sessionId)));
-    return () => cancelAnimationFrame(frame);
-  }, [fresh, sessionId, hasItems]);
+  const trimmed = fresh && items.length > OPENING_TAIL;
+  const shown = trimmed ? items.slice(-OPENING_TAIL) : items;
 
   // A newly opened thread starts at its newest message.
   useLayoutEffect(() => {
     pinned.current = true;
     setAway(false);
-    const box = scroller.current;
-    if (box) box.scrollTop = box.scrollHeight;
+    if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
   }, [sessionId]);
 
   // Its messages come in with a short fade instead of a hard cut.
   const revealed = useRef<string | null | typeof OPENING>(OPENING);
+  const revealAnim = useRef<Animation | null>(null);
   useLayoutEffect(() => {
     if (!hasItems || revealed.current === sessionId) return;
     revealed.current = sessionId;
+    revealAnim.current?.cancel();
+    revealAnim.current = null;
     const content = scroller.current?.firstElementChild;
-    if (!content || typeof content.animate !== "function") return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    content.animate(
-      [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
-      { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" },
-    );
+    if (!content || typeof content.animate !== "function" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    revealAnim.current = content.animate([{ opacity: 0, transform: "translate3d(0, 4px, 0)" }, { opacity: 1, transform: "none" }], { duration: 130, easing: "cubic-bezier(0.2, 0, 0, 1)" });
   }, [sessionId, hasItems]);
 
+  useEffect(() => {
+    if (!fresh || !hasItems) return;
+    let cancelled = false;
+    let frame: number | undefined;
+    const schedule = () => { if (!cancelled) frame = requestAnimationFrame(() => startTransition(() => setSettled(sessionId))); };
+    // Wait for the short fade to finish before mounting older turns so it does not drop frames mid-animation.
+    const anim = trimmed ? revealAnim.current : null;
+    if (anim && anim.playState === "running") void anim.finished.then(schedule, () => undefined);
+    else schedule();
+    return () => { cancelled = true; if (frame !== undefined) cancelAnimationFrame(frame); };
+  }, [fresh, trimmed, sessionId, hasItems]);
+
   useLayoutEffect(() => {
-    const box = scroller.current;
-    if (box && pinned.current) box.scrollTop = box.scrollHeight;
-  });
+    if (scroller.current && pinned.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+  }, [shown, bottomInset, lead]);
 
   useEffect(() => {
     const box = scroller.current;
@@ -1324,4 +1328,4 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
       <ArrowDown className="h-4 w-4" />
     </button>}
   </div></ChatFileIcon.Provider></ChatPathOpener.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
-}
+});

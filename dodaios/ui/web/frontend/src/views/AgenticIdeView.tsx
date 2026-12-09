@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderPlus, Loader2, Plus, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { CustomCliDialog } from "@/components/agentic/CustomCliDialog";
@@ -39,12 +39,13 @@ import { openProject } from "@/lib/chatLibraryApi";
 import {
   activateWorkspace, addTerminal, closeTerminal, closeWorkspace, fetchIdeAgents, fetchIdeProjects, fetchIdeState, renameWorkspace,
   reorderIdeTerminals, restoreIdeWorkspace, startIdeSession, syncAgenticIdeSurface,
-  type AgentStatus, type IdeProject, type IdeState, type TerminalState,
+  type AgentStatus, type IdeProject, type IdeState, type SessionState, type TerminalState,
 } from "@/lib/agenticIdeApi";
 import { reportIdeView } from "@/lib/ideViewApi";
 
 const APPEARANCE_KEY = "jarvis.agenticIde.terminalAppearance";
 const SPLIT_DIRECTION_KEY = "jarvis.agenticIde.splitDirection";
+const EMPTY_WORKSPACES: NonNullable<IdeState["workspaces"]> = [];
 
 /** Each direction's words are locale keys (`ide_view.split_<key>…`), translated where rendered. */
 const SPLIT_DIRECTIONS: { id: PaneSplitDirection; key: string; Icon: typeof SplitRightIcon }[] = [
@@ -90,6 +91,13 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   // Grid of terminals, or one thread at a time (see store/ideThreads).
   const layout = useIdeThreadsStore((state) => state.layout);
   const threads = layout === "threads";
+  // Mount the thread surface on first visit and keep it warm behind the grid so
+  // switching between Chat and Grid never tears down timelines, scroll state,
+  // or side-column sockets.
+  const [threadsMounted, setThreadsMounted] = useState(threads);
+  useEffect(() => {
+    if (threads) setThreadsMounted(true);
+  }, [threads]);
   // The code editor lies over the grid or the thread; both stay mounted underneath.
   // The editor opens files from the side panel, so it follows the panel's workspace.
   const ideWorkspace = usePanelWorkspace();
@@ -283,7 +291,7 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     if (activationRunning.current) return;
     activationRunning.current = true;
     ++refreshEpoch.current;
-    setBusy(true);
+    let lockedBusy = false;
     let lastAttempt = workspaceId;
     try {
       while (pendingActivation.current) {
@@ -291,13 +299,26 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
         lastAttempt = targetId;
         pendingActivation.current = null;
         const target = useIdeProjectsStore.getState().projects.flatMap((project) => project.workspaces).find((workspace) => workspace.id === targetId);
+        const restoring = target?.status === "closed";
+        if (restoring && !lockedBusy) {
+          lockedBusy = true;
+          setBusy(true);
+        }
         try {
-          const next = target?.status === "closed" ? await restoreIdeWorkspace(targetId) : await activateWorkspace(targetId);
+          const next = restoring ? await restoreIdeWorkspace(targetId) : await activateWorkspace(targetId);
           // A newer click is waiting: finish the switch in order, but never
           // paint the superseded workspace or publish it as current context.
           if (pendingActivation.current) continue;
+          const epoch = ++refreshEpoch.current;
           setState(next);
-          await refresh(true);
+          publishProjects(useIdeProjectsStore.getState().projects, next.active_id);
+          // `next` already carries the active IdeState; only sync the project
+          // tree instead of re-fetching IdeState and re-rendering the grid twice.
+          const listing = await fetchIdeProjects();
+          if (epoch === refreshEpoch.current && !pendingActivation.current && listing.active_workspace_id === next.active_id) {
+            setProjects(listing.projects);
+            publishProjects(listing.projects, listing.active_workspace_id);
+          }
         } catch (error) {
           pushToast("error", (error as Error).message);
           // A superseded activation may already have changed the backend.
@@ -311,10 +332,10 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       }
     } finally {
       activationRunning.current = false;
-      setBusy(false);
+      if (lockedBusy) setBusy(false);
       if (useIdeProjectsStore.getState().pendingWorkspaceId === lastAttempt) useIdeProjectsStore.getState().setPendingWorkspaceId(null);
     }
-  }, [pushToast, refresh]);
+  }, [publishProjects, pushToast, refresh]);
 
   useEffect(() => {
     // An action asked for before this view had read its projects waits for them
@@ -440,9 +461,17 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
 
   // Closing asks first in an in-app dialog, never window.confirm (the shell
   // shows that as an unstyled host-named box in the OS language).
-  const closeAgent = (terminal: TerminalState) => {
-    if (session) setCloseRequest({ kind: "terminal", terminal, workspaceId: session.id });
-  };
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  const closeAgent = useCallback((terminal: TerminalState) => {
+    const currentId = sessionIdRef.current;
+    if (currentId) setCloseRequest({ kind: "terminal", terminal, workspaceId: currentId });
+  }, []);
+  const handleGridChanged = useCallback((next: SessionState) => {
+    setState((current) => current?.session?.id === next.id ? { ...current, session: next } : current);
+  }, []);
+  const workspaceList = state?.workspaces ?? EMPTY_WORKSPACES;
+  const workspaceIds = useMemo(() => state?.workspaces?.map((workspace) => workspace.id), [state?.workspaces]);
   const confirmClose = () => void run(async () => {
     const request = closeRequest;
     if (!request) return;
@@ -598,18 +627,19 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     <main className="min-h-0 flex-1">
       <IdeSidePanelFrame markInUse={paneStyle === "minimal"} appearance={appearance ?? undefined} onScreen={onScreen}>
       <div className="relative h-full min-h-0">
-      {/* The thread over its terminal drawer. The drawer stays mounted in the
-          grid too, so its shells keep running while the layout switches. */}
+      {/* The thread over its terminal drawer. Both stay mounted in the grid
+          too, so switching back to Chat restores scroll, timelines, and shells
+          without remounting. */}
       <div className={cn("h-full min-h-0 flex-col", threads ? "flex" : "hidden")}>
-        {threads && <div className="min-h-0 flex-1"><ThreadColumns onScreen={onScreen && !editorShown} covered={panelCoversGrid} appearance={appearance ?? undefined} /></div>}
+        {threadsMounted && <div className="min-h-0 flex-1"><ThreadColumns onScreen={onScreen && threads && !editorShown} covered={panelCoversGrid} appearance={appearance ?? undefined} /></div>}
         <ThreadTerminalDrawer onScreen={onScreen && threads && !editorShown && !panelCoversGrid} />
       </div>
       {/* The grid stays mounted behind the threads: its terminals keep running
           and come back exactly as they were when the layout switches back. */}
       <div hidden={threads} className="h-full min-h-0">
-      {session ? <RetainedWorkspaceGrid session={session} onScreen={onScreen && !threads && !editorShown && !panelCoversGrid} workspaceIds={state.workspaces?.map((workspace) => workspace.id)} onChanged={(next) => setState((current) => current?.session?.id === next.id ? { ...current, session: next } : current)}
+      {session ? <RetainedWorkspaceGrid session={session} onScreen={onScreen && !threads && !editorShown && !panelCoversGrid} workspaceIds={workspaceIds} onChanged={handleGridChanged}
         onAdd={openAgentPicker} onClose={closeAgent} onSelect={setSelected} selected={selected} fontSize={fontSize} appearance={appearance} disabled={busy}
-        onMutationStart={beginGridMutation} onMutationEnd={endGridMutation} paneStyle={paneStyle} workspaces={state.workspaces ?? []} />
+        onMutationStart={beginGridMutation} onMutationEnd={endGridMutation} paneStyle={paneStyle} workspaces={workspaceList} />
       : <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
         <FolderPlus className="h-8 w-8 text-muted-foreground/70" />
         <h1 className="text-lg font-medium">{projects.some((project) => !project.scratch && !project.archived) ? t("ide_view.choose_workspace") : t("ide_threads.connect_a_project")}</h1>

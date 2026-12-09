@@ -21,20 +21,32 @@ const BUTTON = "flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs 
 
 /** The repository state behind a folder, refreshed when the folder changes and on demand. */
 export function useGitInfo(folder: string): { info: GitRepoInfo | null; loading: boolean; refresh: () => void } {
-  const [info, setInfo] = useState<GitRepoInfo | null>(null);
+  // Instance-scoped SWR cache keeps the branch chip painted on frame 1 when
+  // switching between threads across folders/worktrees without leaking state across mounts.
+  const cacheRef = useRef<Map<string, GitRepoInfo>>(new Map());
+  const [reading, setReading] = useState<{ folder: string; info: GitRepoInfo | null }>({ folder: "", info: null });
   const [loading, setLoading] = useState(false);
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
-    if (!folder) { setInfo(null); return; }
+    if (!folder) { setReading({ folder: "", info: null }); return; }
     const controller = new AbortController();
     setLoading(true);
     inspectGit(folder, controller.signal)
-      .then((next) => { if (!controller.signal.aborted) setInfo(next); })
-      .catch(() => { if (!controller.signal.aborted) setInfo(null); })
+      .then((next) => {
+        if (controller.signal.aborted) return;
+        cacheRef.current.set(folder, next);
+        setReading({ folder, info: next });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        cacheRef.current.delete(folder);
+        setReading({ folder, info: null });
+      })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [folder, nonce]);
   const refresh = useCallback(() => setNonce((value) => value + 1), []);
+  const info = !folder ? null : reading.folder === folder ? reading.info : (cacheRef.current.get(folder) ?? null);
   return { info, loading, refresh };
 }
 

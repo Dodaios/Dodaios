@@ -169,6 +169,23 @@ describe("useBrowserOcclusion", () => {
     });
     expect(stage.dataset.occluded).toBe("true");
   });
+
+  it("skips stage layout measurement on ordinary mutations when no occluder exists", async () => {
+    const { getByTestId } = render(<OcclusionProbe enabled />);
+    const stage = getByTestId("stage");
+    const measure = vi.spyOn(stage, "getBoundingClientRect");
+
+    const ordinary = document.createElement("div");
+    ordinary.className = "thread-row";
+    await act(async () => {
+      document.body.appendChild(ordinary);
+      ordinary.className = "thread-row bg-muted";
+      await Promise.resolve();
+    });
+
+    expect(measure).not.toHaveBeenCalled();
+    expect(stage.dataset.occluded).toBe("false");
+  });
 });
 
 describe("hideAllNativeBrowserSurfaces", () => {

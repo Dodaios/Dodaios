@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import type { ShikiTransformer } from "shiki";
 
@@ -40,6 +40,8 @@ type ShikiHighlighterApi = {
 const CODE_THEMES = { light: "github-light", dark: "github-dark-default" } as const;
 
 const highlighterPromises = new Map<string, Promise<ShikiHighlighterApi>>();
+const HIGHLIGHT_CACHE_LIMIT = 300;
+const highlightCache = new Map<string, string>();
 
 const SUPPORTED_LANGS = [
   "bash", "shell", "sh", "powershell", "ps1",
@@ -62,6 +64,36 @@ const LANGUAGE_ALIASES: Record<string, string> = {
 
 function canonicalLanguage(language: string): string {
   return LANGUAGE_ALIASES[language] ?? language;
+}
+
+function resolveLang(language: string): string {
+  return SUPPORTED_LANGS.includes(language) ? canonicalLanguage(language) : "txt";
+}
+
+function highlightCacheKey(lang: string, code: string, markLine?: number): string {
+  return `${lang}\0${markLine ?? 0}\0${code}`;
+}
+
+function readCachedHighlight(language: string, code: string, markLine?: number): string | null {
+  const lang = resolveLang(language);
+  if (lang === "txt") return null;
+  const key = highlightCacheKey(lang, code, markLine);
+  const hit = highlightCache.get(key);
+  if (hit === undefined) return null;
+  // Refresh LRU order so revisited threads stay warm.
+  highlightCache.delete(key);
+  highlightCache.set(key, hit);
+  return hit;
+}
+
+function writeCachedHighlight(key: string, html: string): void {
+  highlightCache.delete(key);
+  highlightCache.set(key, html);
+  while (highlightCache.size > HIGHLIGHT_CACHE_LIMIT) {
+    const oldest = highlightCache.keys().next().value;
+    if (oldest === undefined) break;
+    highlightCache.delete(oldest);
+  }
 }
 
 async function loadHighlighter(language: string): Promise<ShikiHighlighterApi> {
@@ -95,9 +127,9 @@ interface CodeBlockProps {
 /** The class the marked line wears; styled in index.css, since Shiki writes it at runtime. */
 const MARKED_LINE = "code-line-marked";
 
-export function CodeBlock({ language, code, chrome = true, dense = false, markLine }: CodeBlockProps) {
+export const CodeBlock = memo(function CodeBlock({ language, code, chrome = true, dense = false, markLine }: CodeBlockProps) {
   const t = useT();
-  const [html, setHtml] = useState<string | null>(null);
+  const [html, setHtml] = useState<string | null>(() => readCachedHighlight(language, code, markLine));
   const [copied, setCopied] = useState(false);
   const mountedRef = useRef(true);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -111,11 +143,15 @@ export function CodeBlock({ language, code, chrome = true, dense = false, markLi
 
   useEffect(() => {
     let cancelled = false;
-    const lang = SUPPORTED_LANGS.includes(language)
-      ? canonicalLanguage(language)
-      : "txt";
+    const lang = resolveLang(language);
     if (lang === "txt") {
       setHtml(null);
+      return;
+    }
+    const key = highlightCacheKey(lang, code, markLine);
+    const cached = readCachedHighlight(language, code, markLine);
+    if (cached !== null) {
+      setHtml(cached);
       return;
     }
     void loadHighlighter(lang)
@@ -132,6 +168,7 @@ export function CodeBlock({ language, code, chrome = true, dense = false, markLi
               },
             }] : [],
           });
+          writeCachedHighlight(key, out);
           setHtml(out);
         } catch {
           setHtml(null);
@@ -225,4 +262,4 @@ export function CodeBlock({ language, code, chrome = true, dense = false, markLi
       )}
     </div>
   );
-}
+});

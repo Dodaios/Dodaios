@@ -47,11 +47,11 @@ const ROW = cn(
  * Read when the card shows, after every step of the thread, on a beat while
  * the agent works, and when the window comes back to the front.
  */
-function useFolderChanges(target: PaneChangesTarget, stamp: number, running: boolean): PaneChanges | null {
+function useFolderChanges(target: PaneChangesTarget, stamp: number, running: boolean, onScreen: boolean): PaneChanges | null {
   const folder = target.folder ?? "";
   const [reading, setReading] = useState<{ folder: string; changes: PaneChanges } | null>(null);
   useEffect(() => {
-    if (!folder) return;
+    if (!folder || !onScreen) return;
     let stopped = false;
     const read = () => {
       loadPaneChanges(target, "pane")
@@ -70,7 +70,7 @@ function useFolderChanges(target: PaneChangesTarget, stamp: number, running: boo
       document.removeEventListener("visibilitychange", onShown);
       window.removeEventListener("focus", onShown);
     };
-  }, [target, folder, stamp, running]);
+  }, [target, folder, stamp, running, onScreen]);
   if (!folder) return null;
   // Another thread's reading is never shown as this one's; the last one of this folder is.
   return reading?.folder === folder ? reading.changes : cachedPaneChanges(target, "pane");
@@ -209,7 +209,7 @@ function LinkRow({ link, onOpen }: { link: ThreadLink; onOpen: () => void }) {
  *
  * Every number and state is the thread's own: nothing is shown before it is known.
  */
-export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, items, running, floating, maxHeight, onHide, onNavigate }: {
+export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, items, running, onScreen = true, floating, maxHeight, onHide, onNavigate }: {
   sessionId: string;
   /** When the thread last moved; its folder's changes are read again then. */
   updatedMs: number;
@@ -219,6 +219,8 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
   workspaceId: string | null;
   items: readonly TimelineItem[];
   running: boolean;
+  /** Pause background folder polling while the thread view is kept warm off screen. */
+  onScreen?: boolean;
   /** The column is too narrow for it: it lies over the conversation instead of beside it. */
   floating: boolean;
   maxHeight: number;
@@ -230,7 +232,7 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
   const t = useT();
   const lang = t("trace_report.locale");
   const target = useMemo<PaneChangesTarget>(() => ({ workspaceId: workspaceId ?? "", pane: "", folder }), [workspaceId, folder]);
-  const changes = useFolderChanges(target, updatedMs, running);
+  const changes = useFolderChanges(target, updatedMs, running, onScreen);
   const { status } = useThreadGitHub(sessionId);
   const shellCount = useThreadTerminalsStore((state) => shellsIn(state.shells, folder).length);
   const requests = useMemo(() => pullRequestsOf(status), [status]);

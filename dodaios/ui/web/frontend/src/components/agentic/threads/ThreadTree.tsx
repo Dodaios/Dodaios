@@ -776,7 +776,10 @@ export function ThreadTree() {
   const menuSession = menu ? sessions.find((session) => session.session_id === menu.sessionId) ?? null : null;
   const menuThreads = menu ? (grouped.get(menu.projectId) ?? []).filter((thread) => !(thread.session_id in archived) && !(thread.session_id in pinned)) : [];
   // Pinned projects lead the folders.
-  const folders = [...visible.filter((project) => project.pinned), ...visible.filter((project) => !project.pinned)];
+  const folders = useMemo(
+    () => [...visible.filter((project) => project.pinned), ...visible.filter((project) => !project.pinned)],
+    [visible],
+  );
 
   return <div data-testid="ide-thread-tree" className="flex-1 select-none pb-3 pl-2">
     <ThreadSearch open={searchOpen} onClose={() => setSearchOpen(false)} projects={visible}

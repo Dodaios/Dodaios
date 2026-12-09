@@ -1,0 +1,172 @@
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useIdeProjectsStore } from "@/store/ideProjects";
+import { useIdeThreadsStore } from "@/store/ideThreads";
+import { AgenticIdeView } from "./AgenticIdeView";
+
+const api = vi.hoisted(() => ({
+  fetchIdeState: vi.fn(),
+  fetchIdeProjects: vi.fn(),
+  fetchIdeAgents: vi.fn(),
+  activateWorkspace: vi.fn(),
+  restoreIdeWorkspace: vi.fn(),
+  syncAgenticIdeSurface: vi.fn(() => Promise.resolve()),
+  pushToast: vi.fn(),
+}));
+const threadLifecycle = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }));
+
+vi.mock("@/lib/agenticIdeApi", () => api);
+vi.mock("@/lib/ideViewApi", () => ({ reportIdeView: vi.fn(() => Promise.resolve()) }));
+vi.mock("@/lib/chatLibraryApi", () => ({ openProject: vi.fn() }));
+vi.mock("@/store/events", () => ({
+  useEventStore: Object.assign(
+    (select: (value: unknown) => unknown) => select({ pushToast: api.pushToast }),
+    { getState: () => ({ pushToast: api.pushToast }) },
+  ),
+}));
+vi.mock("@/components/agentic/FolderPicker", () => ({ FolderPicker: () => null }));
+vi.mock("@/components/agentic/VoiceBubble", () => ({
+  VoiceBubble: () => null,
+  storedVoiceBubbleOpen: () => false,
+  storeVoiceBubbleOpen: vi.fn(),
+}));
+vi.mock("@/components/agentic/threads/ThreadTerminalDrawer", () => ({
+  ThreadTerminalDrawer: () => null,
+}));
+vi.mock("@/components/agentic/threads/ThreadColumns", async () => {
+  const { useEffect } = await import("react");
+  return {
+    ThreadColumns: ({ onScreen }: { onScreen: boolean }) => {
+      useEffect(() => {
+        threadLifecycle.mounts += 1;
+        return () => {
+          threadLifecycle.unmounts += 1;
+        };
+      }, []);
+      return <div data-testid="mock-thread-columns" data-on-screen={String(onScreen)} />;
+    },
+  };
+});
+vi.mock("@/components/agentic/WorkspaceTerminalGrid", () => ({
+  WorkspaceTerminalGrid: ({ session, disabled }: { session: { id: string }; disabled?: boolean }) => (
+    <div data-testid={`live-grid-${session.id}`} data-disabled={String(Boolean(disabled))}>
+      {session.id}
+    </div>
+  ),
+}));
+
+function stateFor(id: string) {
+  return {
+    active: true,
+    active_id: id,
+    max_terminals: 8,
+    workspaces: [
+      { id: "A", name: "A", folder: "/code/app", active: id === "A" },
+      { id: "B", name: "B", folder: "/code/app", active: id === "B" },
+    ],
+    session: {
+      id,
+      project_id: "p1",
+      folder: "/code/app",
+      name: id,
+      created_at: 0,
+      focus_mode: false,
+      project: { name: "App" },
+      terminals: [],
+    },
+  };
+}
+
+const project = {
+  id: "p1",
+  path: "/code/app",
+  name: "App",
+  archived: false,
+  scratch: false,
+  workspaces: ["A", "B"].map((id) => ({
+    id,
+    name: id,
+    project_id: "p1",
+    folder: "/code/app",
+    status: "open",
+  })),
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  threadLifecycle.mounts = 0;
+  threadLifecycle.unmounts = 0;
+  useIdeThreadsStore.setState({ layout: "threads" });
+  useIdeProjectsStore.setState({
+    projects: [],
+    activeWorkspaceId: null,
+    pendingWorkspaceId: null,
+    refreshRequest: null,
+    action: null,
+  });
+  api.fetchIdeState.mockResolvedValue(stateFor("A"));
+  api.fetchIdeProjects.mockResolvedValue({
+    projects: [project],
+    active_project_id: "p1",
+    active_workspace_id: "A",
+    max_terminals: 8,
+  });
+  api.fetchIdeAgents.mockResolvedValue({ terminal_available: true, max_terminals: 8, agents: [] });
+});
+
+afterEach(cleanup);
+
+describe("AgenticIdeView switch smoothness", () => {
+  it("keeps ThreadColumns mounted across Chat <-> Grid switches and toggles onScreen", async () => {
+    render(<AgenticIdeView onScreen />);
+    const columns = await screen.findByTestId("mock-thread-columns");
+    expect(columns.dataset.onScreen).toBe("true");
+    expect(threadLifecycle).toEqual({ mounts: 1, unmounts: 0 });
+
+    act(() => useIdeThreadsStore.getState().setLayout("grid"));
+    expect(screen.getByTestId("mock-thread-columns")).toBe(columns);
+    expect(columns.dataset.onScreen).toBe("false");
+    expect(threadLifecycle).toEqual({ mounts: 1, unmounts: 0 });
+
+    act(() => useIdeThreadsStore.getState().setLayout("threads"));
+    expect(screen.getByTestId("mock-thread-columns")).toBe(columns);
+    expect(columns.dataset.onScreen).toBe("true");
+    expect(threadLifecycle).toEqual({ mounts: 1, unmounts: 0 });
+  });
+
+  it("switches open workspaces without re-fetching IdeState or disabling the live grid", async () => {
+    useIdeThreadsStore.setState({ layout: "grid" });
+    let resolveSwitch!: (value: ReturnType<typeof stateFor>) => void;
+    api.activateWorkspace.mockImplementation(
+      () => new Promise<ReturnType<typeof stateFor>>((resolve) => { resolveSwitch = resolve; }),
+    );
+
+    render(<AgenticIdeView onScreen />);
+    const gridA = await screen.findByTestId("live-grid-A");
+    expect(gridA.dataset.disabled).toBe("false");
+    const stateReadsBefore = api.fetchIdeState.mock.calls.length;
+
+    api.fetchIdeProjects.mockResolvedValue({
+      projects: [project],
+      active_project_id: "p1",
+      active_workspace_id: "B",
+      max_terminals: 8,
+    });
+
+    act(() => useIdeProjectsStore.getState().activateWorkspace("B"));
+    await waitFor(() => expect(api.activateWorkspace).toHaveBeenCalledWith("B"));
+    // Switching between open workspaces does not disable the active grid.
+    expect(screen.getByTestId("live-grid-A").dataset.disabled).toBe("false");
+
+    await act(async () => {
+      resolveSwitch(stateFor("B"));
+    });
+
+    const gridB = await screen.findByTestId("live-grid-B");
+    expect(gridB.dataset.disabled).toBe("false");
+    expect(useIdeProjectsStore.getState().activeWorkspaceId).toBe("B");
+    expect(useIdeProjectsStore.getState().pendingWorkspaceId).toBeNull();
+    // `activateWorkspace` already returned IdeState — no duplicate fetchIdeState call.
+    expect(api.fetchIdeState).toHaveBeenCalledTimes(stateReadsBefore);
+  });
+});

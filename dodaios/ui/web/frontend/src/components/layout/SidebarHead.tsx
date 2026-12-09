@@ -8,8 +8,10 @@ import { cn } from "@/lib/utils";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadSearchStore } from "@/store/threadSearch";
 
-// The menu's parts are only needed once it is opened.
-const SidebarMenu = lazy(() => import("@/components/layout/SidebarMenu"));
+// The menu's parts are only needed once it is opened; prefetch on hover/focus
+// so clicking the mode switcher never waits on a lazy chunk.
+const loadSidebarMenu = () => import("@/components/layout/SidebarMenu");
+const SidebarMenu = lazy(loadSidebarMenu);
 
 const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -33,6 +35,7 @@ export function SidebarHead() {
     <div className="flex h-[52px] items-center justify-between pr-0.5 pt-1.5">
       <button ref={title} type="button" data-testid="sidebar-title" aria-haspopup="menu" aria-expanded={menuOpen}
         aria-label={t("ide_threads.layout_aria")} onClick={() => setMenuOpen((open) => !open)}
+        onPointerEnter={() => { void loadSidebarMenu(); }} onFocus={() => { void loadSidebarMenu(); }}
         className={cn(
           "group flex h-8 min-w-0 items-center gap-2 rounded-lg px-2 text-foreground-strong transition-colors",
           menuOpen ? "bg-secondary/70 ring-1 ring-inset ring-border" : "hover:bg-secondary/50",
