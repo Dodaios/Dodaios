@@ -10,6 +10,7 @@ terminal drawer opens a shell in that folder.
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 import time
 from pathlib import Path
@@ -90,6 +91,57 @@ def test_a_thread_takes_grok_build_s_own_session_summary(tmp_path, monkeypatch) 
     assert _settled("grok-build", sid, "PR 1191 shader pets") == "PR 1191 shader pets"
 
 
+def test_a_thread_takes_glm_s_own_title_from_claude_transcript(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli_title, "_account_home", lambda agent, account: tmp_path)
+    sid = "7f1c2d1e-0000-4000-8000-000000000002"
+    transcript = tmp_path / "projects" / "C--repo" / f"{sid}.jsonl"
+    _write_jsonl(transcript, [{"type": "ai-title", "aiTitle": "Audit GLM endpoints"}])
+    assert _settled("glm", sid, "Audit GLM endpoints") == "Audit GLM endpoints"
+
+
+def test_a_thread_takes_opencode_s_own_title_and_ignores_placeholders(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(cli_title, "_account_home", lambda agent, account: tmp_path)
+    db = tmp_path / "opencode.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT)")
+    con.execute(
+        "INSERT INTO session (id, title) VALUES (?, ?)",
+        ("ses_placeholder", "New session - 2026-12-09T15:46:22.738Z"),
+    )
+    con.execute(
+        "INSERT INTO session (id, title) VALUES (?, ?)",
+        ("ses_child", "Child session - 2026-12-09T15:46:22.738Z"),
+    )
+    con.execute(
+        "INSERT INTO session (id, title) VALUES (?, ?)",
+        ("ses_real", "PR 2048: Check model switch context"),
+    )
+    con.commit()
+    con.close()
+
+    assert _settled("opencode", "ses_placeholder", "") == ""
+    assert _settled("opencode", "ses_child", "") == ""
+    assert (
+        _settled("opencode", "ses_real", "PR 2048: Check model switch context")
+        == "PR 2048: Check model switch context"
+    )
+
+    # Once OpenCode replaces the timestamp placeholder with a real title, it is picked up.
+    con = sqlite3.connect(db)
+    con.execute(
+        "UPDATE session SET title = ? WHERE id = ?",
+        ("Inspect sidebar title flicker", "ses_placeholder"),
+    )
+    con.commit()
+    con.close()
+    assert (
+        _settled("opencode", "ses_placeholder", "Inspect sidebar title flicker")
+        == "Inspect sidebar title flicker"
+    )
+
+
 def test_a_thread_takes_antigravity_s_own_title(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cli_title, "_account_home", lambda agent, account: tmp_path)
     sid = "9acf4021-ea31-42aa-bfed-4233a1f0f847"
@@ -100,9 +152,37 @@ def test_a_thread_takes_antigravity_s_own_title(tmp_path, monkeypatch) -> None:
     assert _settled("antigravity", sid, "Git Push Run") == "Git Push Run"
 
 
+def test_a_thread_falls_back_to_antigravity_summary_db_and_never_uses_preview(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(cli_title, "_account_home", lambda agent, account: tmp_path)
+    root = tmp_path / "antigravity-cli"
+    root.mkdir(parents=True)
+    db = root / "conversation_summaries.db"
+    con = sqlite3.connect(db)
+    con.execute(
+        "CREATE TABLE conversation_summaries "
+        "(conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', "
+        "preview TEXT NOT NULL DEFAULT '')"
+    )
+    con.execute(
+        "INSERT INTO conversation_summaries (conversation_id, title, preview) VALUES (?, ?, ?)",
+        ("agy-named", "Fix thread header", "raw first prompt"),
+    )
+    con.execute(
+        "INSERT INTO conversation_summaries (conversation_id, title, preview) VALUES (?, ?, ?)",
+        ("agy-headless", "", "<jarvis_turn_settings>"),
+    )
+    con.commit()
+    con.close()
+
+    assert _settled("antigravity", "agy-named", "Fix thread header") == "Fix thread header"
+    assert _settled("antigravity", "agy-headless", "") == ""
+
+
 def test_no_title_for_other_clis_or_unsafe_ids(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cli_title, "_account_home", lambda agent, account: tmp_path)
-    assert cli_title.session_title("opencode", "abc") == ""
+    assert cli_title.session_title("cursor", "abc") == ""
     assert cli_title.session_title("claude", "../escape") == ""
     assert cli_title.session_title("claude", "") == ""
 
@@ -158,17 +238,22 @@ def test_the_thread_list_offers_the_cli_title_until_the_person_renames(
         assert row["cli_title"] == ""
 
 
-def test_a_thread_the_cli_did_not_name_gets_a_topic_title(tmp_path, monkeypatch) -> None:
+def test_coding_threads_skip_the_dodaios_titler_while_jarvis_chats_keep_it(
+    tmp_path, monkeypatch
+) -> None:
     from dodaios.sessions import chat_titles
+
+    seen_ids: list[str] = []
 
     class _Titler:
         def titles_for(self, requests):
-            return {(r.kind, r.conv_id): "Thread mode titles" for r in requests}
+            seen_ids.extend(r.conv_id for r in requests)
+            return {(r.kind, r.conv_id): "Dodaios topic title" for r in requests}
 
     monkeypatch.setattr(chat_titles, "titler_for_state", lambda state: _Titler())
     monkeypatch.setattr(cli_title, "session_title", lambda *args, **kwargs: "")
     app, service = _chat_app(tmp_path)
-    session = service.store.create_session(
+    agent_session = service.store.create_session(
         provider="claude-api",
         model="",
         effort="",
@@ -177,11 +262,31 @@ def test_a_thread_the_cli_did_not_name_gets_a_topic_title(tmp_path, monkeypatch)
         surface="agent",
     )
     service.store.append_event(
-        session.session_id, make_event("user_message", {"text": "Hallo, ich möchte Titel"})
+        agent_session.session_id,
+        make_event("user_message", {"text": "Hello, keep the untouched first message"}),
     )
+    jarvis_session = service.store.create_session(
+        provider="claude-api",
+        model="",
+        effort="",
+        cwd=str(tmp_path),
+        permission_mode="",
+        surface="jarvis",
+    )
+    service.store.append_event(
+        jarvis_session.session_id,
+        make_event("user_message", {"text": "Hello, plan the release checklist"}),
+    )
+
     with TestClient(app) as client:
-        row = client.get("/api/agent-chat/sessions?surface=agent").json()["sessions"][0]
-        assert row["title"] == "Thread mode titles"
+        agent_row = client.get("/api/agent-chat/sessions?surface=agent").json()["sessions"][0]
+        assert agent_row["title"] == "Hello, keep the untouched first message"
+        assert agent_row["cli_title"] == ""
+        assert seen_ids == []
+
+        jarvis_row = client.get("/api/agent-chat/sessions?surface=jarvis").json()["sessions"][0]
+        assert jarvis_row["title"] == "Dodaios topic title"
+        assert seen_ids == [jarvis_session.session_id]
 
 
 def test_single_session_routes_and_snapshot_keep_the_list_title_and_cli_title(
@@ -192,7 +297,7 @@ def test_single_session_routes_and_snapshot_keep_the_list_title_and_cli_title(
 
     class _Titler:
         def titles_for(self, requests):
-            return {(r.kind, r.conv_id): "Sidebar thread title" for r in requests}
+            return {(r.kind, r.conv_id): "Should never touch agent threads" for r in requests}
 
     monkeypatch.setattr(chat_titles, "titler_for_state", lambda state: _Titler())
     monkeypatch.setattr(cli_title, "session_title", lambda *args, **kwargs: "")
@@ -210,29 +315,29 @@ def test_single_session_routes_and_snapshot_keep_the_list_title_and_cli_title(
 
     with TestClient(app) as client:
         listed = client.get("/api/agent-chat/sessions?surface=agent").json()["sessions"][0]
-        assert listed["title"] == "Sidebar thread title"
+        assert listed["title"] == raw
         assert listed["cli_title"] == ""
         assert listed["code"] == session.session_id[:6]
 
         with client.websocket_connect(f"/api/agent-chat/sessions/{session.session_id}/ws") as ws:
             snap = ws.receive_json()["session"]
-        assert snap["title"] == "Sidebar thread title"
+        assert snap["title"] == raw
         assert snap["cli_title"] == ""
         assert snap["code"] == session.session_id[:6]
 
         detail = client.get(f"/api/agent-chat/sessions/{session.session_id}").json()["session"]
-        assert detail["title"] == "Sidebar thread title"
+        assert detail["title"] == raw
         assert detail["cli_title"] == ""
         assert detail["code"] == session.session_id[:6]
 
         patched = client.patch(
             f"/api/agent-chat/sessions/{session.session_id}", json={"effort": "low"}
         ).json()
-        assert patched["title"] == "Sidebar thread title"
+        assert patched["title"] == raw
         assert patched["cli_title"] == ""
         assert patched["code"] == session.session_id[:6]
 
-        # A manual rename stays verbatim and is not stripped back by the titler.
+        # A manual rename stays verbatim and clears any CLI title.
         renamed = client.patch(
             f"/api/agent-chat/sessions/{session.session_id}", json={"title": "Hello custom title"}
         ).json()
@@ -244,14 +349,14 @@ def test_single_session_routes_and_snapshot_keep_the_list_title_and_cli_title(
         assert snap_after["title"] == "Hello custom title"
         assert snap_after["cli_title"] == ""
 
-    # A thread whose coding CLI named its own conversation carries `cli_title` in its snapshot too.
+    # A thread whose coding CLI named its own conversation carries `cli_title` everywhere.
     monkeypatch.setattr(
         cli_title,
         "session_title",
-        lambda agent, sid, account="": "Fix login test" if agent == "claude" else "",
+        lambda agent, sid, account="": "Fix login test" if agent == "opencode" else "",
     )
     cli_session = service.store.create_session(
-        provider="claude-api",
+        provider="opencode",
         model="",
         effort="",
         cwd=str(tmp_path),
@@ -261,16 +366,25 @@ def test_single_session_routes_and_snapshot_keep_the_list_title_and_cli_title(
     service.store.append_event(
         cli_session.session_id, make_event("user_message", {"text": "fix the login test please"})
     )
-    service.store.update_session(
-        cli_session.session_id, vendor_session="6f1c2d1e-0000-4000-8000-000000000001"
-    )
+    service.store.update_session(cli_session.session_id, vendor_session="ses_0001")
     with TestClient(app) as client:
         with client.websocket_connect(
             f"/api/agent-chat/sessions/{cli_session.session_id}/ws"
         ) as ws:
             snap_cli = ws.receive_json()["session"]
+        assert snap_cli["title"] == "fix the login test please"
         assert snap_cli["cli_title"] == "Fix login test"
         assert snap_cli["code"] == cli_session.session_id[:6]
+
+        detail_cli = client.get(
+            f"/api/agent-chat/sessions/{cli_session.session_id}"
+        ).json()["session"]
+        assert detail_cli["cli_title"] == "Fix login test"
+
+        patched_cli = client.patch(
+            f"/api/agent-chat/sessions/{cli_session.session_id}", json={"effort": "low"}
+        ).json()
+        assert patched_cli["cli_title"] == "Fix login test"
 
 
 def test_the_titler_reads_the_person_s_words_of_a_message_with_files(
@@ -280,7 +394,7 @@ def test_the_titler_reads_the_person_s_words_of_a_message_with_files(
 
     The store titles the chat from the person's sentence (or the file's name);
     the titler must compare with the same words. Fed the composed prompt, it
-    took every such title for one the person typed and never named the thread.
+    took every such title for one the person typed and never named the chat.
     """
     from dodaios.agent_chat import attachments as chat_attachments
     from dodaios.sessions import chat_titles
@@ -297,13 +411,13 @@ def test_the_titler_reads_the_person_s_words_of_a_message_with_files(
     app, service = _chat_app(tmp_path)
     files = [{"name": "shot.png", "kind": "image"}]
 
-    def thread(typed: str, title: str = "", *, before_the_fix: bool = False) -> str:
+    def chat(typed: str, title: str = "", *, before_the_fix: bool = False) -> str:
         prompt = chat_attachments.compose(typed, chat_attachments.to_analysis(files))
-        # A thread from before the fix was named after the prompt written for the model.
+        # A chat from before the fix was named after the prompt written for the model.
         from_prompt = " ".join(prompt.split())[:79].rstrip() + "…"
         session = service.store.create_session(
             provider="claude-api", model="", effort="", cwd=str(tmp_path),
-            permission_mode="default", surface="agent",
+            permission_mode="", surface="jarvis",
             title=from_prompt if before_the_fix else title,
         )
         service.store.append_event(
@@ -312,13 +426,13 @@ def test_the_titler_reads_the_person_s_words_of_a_message_with_files(
         )
         return from_prompt
 
-    thread("look at this")
-    thread("")
-    old_title = thread("", before_the_fix=True)
-    thread("look at this", title="My own name")
+    chat("look at this")
+    chat("")
+    old_title = chat("", before_the_fix=True)
+    chat("look at this", title="My own name")
 
     with TestClient(app) as client:
-        client.get("/api/agent-chat/sessions?surface=agent")
+        client.get("/api/agent-chat/sessions?surface=jarvis")
 
     def automatic(seed: str) -> bool:
         request = seen[seed]

@@ -28,12 +28,14 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from loguru import logger
 
@@ -53,7 +55,13 @@ MAX_CHARS = 120
 MAX_ENTRIES = 512
 
 #: The coding CLIs whose own conversation title a chat thread can take.
-THREAD_AGENTS = frozenset({"claude", "codex", "grok-build", "antigravity"})
+THREAD_AGENTS = frozenset({"claude", "glm", "codex", "grok-build", "opencode", "antigravity"})
+
+#: OpenCode stamps a brand-new session with a timestamp until its own titler
+#: writes a topic name; treat that placeholder as unnamed.
+_OPENCODE_PLACEHOLDER_RE = re.compile(
+    r"^(?:new|child)\s+session\s*-\s*\d{4}-\d{2}-\d{2}", re.IGNORECASE
+)
 
 #: Window titles that name the program rather than the session.
 _GENERIC = frozenset({"claude", "claude code", "codex", "openai codex", "gemini", "opencode"})
@@ -148,11 +156,11 @@ def _recorded(term: Any) -> str:
     if getattr(term, "computer_id", ""):
         return ""  # its record lives on the other computer
     agent = str(getattr(term, "agent", "") or "").strip().lower()
-    if agent not in ("claude", "codex"):
+    if agent not in THREAD_AGENTS:
         return ""
     handle = getattr(term, "resume", None)
     session_id = str(getattr(handle, "id", "") or "").strip() if handle is not None else ""
-    if not session_id:
+    if not session_id or "/" in session_id or "\\" in session_id:
         return ""
     # Lifetime id, like the recap cache: two workspaces can each hold a "t5".
     pane = str(getattr(term, "history_id", "") or getattr(term, "key", "") or "")
@@ -176,7 +184,7 @@ def session_title(agent: str, session_id: str, account_id: str = "") -> str:
         if "/" in session_id or "\\" in session_id:
             return ""
         home = _account_home(agent, account_id)
-        key = ("thread", session_id)
+        key = (agent, session_id)
         title = _cached_title(
             _thread_records, MAX_THREAD_ENTRIES, key, agent, session_id, home, background=True
         )
@@ -209,12 +217,14 @@ def _cached_title(
 
     def _read() -> None:
         try:
-            if agent == "claude":
+            if agent in ("claude", "glm"):
                 _read_claude(entry, session_id, home)
             elif agent == "codex":
                 entry.ai_title = _codex_name(session_id, home)
             elif agent == "grok-build":
                 entry.ai_title = _grok_summary(session_id, home)
+            elif agent == "opencode":
+                entry.ai_title = _opencode_title(session_id, home)
             elif agent == "antigravity":
                 entry.ai_title = _agy_title(session_id, home)
         except Exception as exc:  # noqa: BLE001 - a title must never break a state read
@@ -319,11 +329,28 @@ def _grok_summary(session_id: str, home: Path | None) -> str:
     return str(row.get("session_summary") or "").strip() if isinstance(row, dict) else ""
 
 
+def _opencode_title(session_id: str, home: Path | None) -> str:
+    """The native ``title`` OpenCode wrote to its SQLite ``session`` table."""
+    rows = agent_sessions._opencode_rows(
+        home, "SELECT title FROM session WHERE id = ? LIMIT 1", (session_id,)
+    )
+    if not rows:
+        return ""
+    title = str(rows[0][0] or "").strip()
+    if not title or _OPENCODE_PLACEHOLDER_RE.match(title):
+        return ""
+    return title
+
+
 def _agy_title(session_id: str, home: Path | None) -> str:
-    """The ``Title`` the Antigravity CLI keeps for a conversation in its metadata cache."""
+    """The native title Antigravity recorded in its metadata cache or summary DB."""
     root = agent_sessions._agy_cli_root(home)
     if home is not None and (Path(home) / "antigravity-cli").is_dir():
         root = Path(home) / "antigravity-cli"
+    return _agy_metadata_title(root, session_id) or _agy_summary_db_title(root, session_id)
+
+
+def _agy_metadata_title(root: Path, session_id: str) -> str:
     try:
         metadata = root / "cache" / "conversation_metadata.json"
         data = json.loads(metadata.read_text(encoding="utf-8"))
@@ -333,6 +360,29 @@ def _agy_title(session_id: str, home: Path | None) -> str:
     row = conversations.get(session_id) if isinstance(conversations, dict) else None
     summary = row.get("summary") if isinstance(row, dict) else None
     return str(summary.get("Title") or "").strip() if isinstance(summary, dict) else ""
+
+
+def _agy_summary_db_title(root: Path, session_id: str) -> str:
+    db = root / "conversation_summaries.db"
+    if not db.is_file():
+        return ""
+    uri = f"file:{quote(db.resolve().as_posix(), safe='/:')}?mode=ro"
+    try:
+        con = sqlite3.connect(uri, uri=True, timeout=1.0)
+    except sqlite3.Error as exc:
+        logger.debug("Agentic IDE: antigravity summary DB unreadable: {}", exc)
+        return ""
+    try:
+        row = con.execute(
+            "SELECT title FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
+            (session_id,),
+        ).fetchone()
+    except sqlite3.Error as exc:
+        logger.debug("Agentic IDE: antigravity summary query failed: {}", exc)
+        return ""
+    finally:
+        con.close()
+    return str(row[0] or "").strip() if row else ""
 
 
 def _json(line: bytes) -> dict[str, Any]:

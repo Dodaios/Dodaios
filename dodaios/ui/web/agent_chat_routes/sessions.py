@@ -10,7 +10,6 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
-    WebSocket,
 )
 
 from dodaios.agent_chat.permissions import (
@@ -100,44 +99,27 @@ def _cli_title(svc: Any, session: Any) -> str:
     return thread_finder.cli_title_of(svc.store, session)
 
 
-def _decorate_session_title(
-    conn: Request | WebSocket,
-    svc: Any,
-    session: Any,
-    row: dict[str, Any],
-    *,
-    retitle: bool = True,
-) -> None:
-    """Give a single-session response the same title and code as the session list.
+def _decorate_session_title(svc: Any, session: Any, row: dict[str, Any]) -> None:
+    """Give a single-session response the same ``cli_title`` and ``code`` as the session list.
 
-    The list endpoint (``GET /sessions``) adds ``cli_title``, ``code`` and the
-    titler's topic title on ``surface == "agent"``. Without the same fields, a
-    WebSocket snapshot or ``PATCH`` reply carries the raw opening message and
+    Coding threads (``surface == "agent"``) only take native titles written by
+    the coding CLI itself — never Dodaios's own chat titler. Without the same
+    fields here, a WebSocket snapshot or ``PATCH`` reply omits ``cli_title`` and
     overwrites the sidebar row until the next list poll.
     """
     if session.surface != "agent":
         return
     row["cli_title"] = _r._cli_title(svc, session)
     row["code"] = thread_finder.thread_code(session.session_id)
-    if (
-        retitle
-        and not row["cli_title"]
-        and session.title
-        and session.message_count > 0
-        and svc.store.title_is_automatic(session)
-    ):
-        _r._title_chats(conn, svc, [row])
 
 
-def _title_chats(request: Request | WebSocket, svc: Any, rows: list[dict[str, Any]]) -> None:
-    """Give the Jarvis chats and the IDE's threads a topic title, not their first words.
+def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None:
+    """Give front-page Jarvis chats a topic title, not their first words.
 
-    The ``jarvis`` surface — the front page's own history — and the ``agent``
-    surface — the IDE's threads — are retitled. A thread whose coding CLI named
-    the conversation itself keeps that name (``cli_title``); Claude Code in
-    print mode never writes one, so most threads are named here — right after
-    their first message, the way the CLI names a terminal pane. A title the
-    user typed is recognised by the titler and kept.
+    Only the ``jarvis`` surface — the front page's own history — is retitled by
+    Dodaios. Coding threads (``surface == "agent"``) keep either the native
+    title written by their coding CLI (``cli_title``) or their untouched opening
+    message. A title the user typed is recognised by the titler and kept.
     """
     from dodaios.agent_chat.events import shown_text
     from dodaios.agent_chat.store import _title_from
@@ -146,8 +128,7 @@ def _title_chats(request: Request | WebSocket, svc: Any, rows: list[dict[str, An
     now = int(time.time() * 1000)
     requests: list[chat_titles.TitleRequest] = []
     for row in rows:
-        surface = row.get("surface")
-        if not (surface == "jarvis" or (surface == "agent" and not row.get("cli_title"))):
+        if row.get("surface") != "jarvis":
             continue
         sid = str(row["session_id"])
         seed = str(row.get("title") or "")
@@ -194,9 +175,6 @@ def _title_chats(request: Request | WebSocket, svc: Any, rows: list[dict[str, An
                 seed=seed,
                 loader=load,
                 auto_title=auto_title,
-                # A thread is named a moment after its first message, as its CLI
-                # names a terminal pane — not only once the agent has gone quiet.
-                name_early=surface == "agent",
             )
         )
     if not requests:
@@ -209,9 +187,7 @@ def _title_chats(request: Request | WebSocket, svc: Any, rows: list[dict[str, An
         return
     for row in rows:
         key = (chat_titles.KIND_TYPED, str(row["session_id"]))
-        # A Jarvis chat with no topic shows as what it is ("Voice chat · 09:42");
-        # a thread keeps its first message rather than an empty row.
-        if key in titles and (titles[key] or row.get("surface") == "jarvis"):
+        if key in titles and row.get("surface") == "jarvis":
             row["title"] = titles[key]
 
 

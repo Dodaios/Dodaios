@@ -10,6 +10,7 @@ model summary is scheduled for a pane its CLI has already named.
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -149,6 +150,39 @@ def test_codex_s_thread_name_is_the_title(tmp_path, monkeypatch) -> None:
 
     _write_jsonl(index, [{"id": "abc", "thread_name": "Paste bug — fixed"}])
     assert cli_title.title_for(term) == "Paste bug — fixed"
+
+
+def test_opencode_pane_takes_its_native_session_title_and_ignores_placeholder(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(cli_title, "RECHECK_S", 0.0)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    data_dir = tmp_path / "opencode"
+    data_dir.mkdir(parents=True)
+    db = data_dir / "opencode.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT)")
+    con.execute(
+        "INSERT INTO session (id, title) VALUES (?, ?)",
+        ("ses_pane", "New session - 2026-12-09T15:46:22.738Z"),
+    )
+    con.commit()
+    con.close()
+
+    term = _pane(
+        agent="opencode",
+        display_name="OpenCode",
+        resume=ResumeHandle(kind="opencode_session", id="ses_pane", captured_at=0.0),
+    )
+    assert cli_title.title_for(term) == ""
+
+    con = sqlite3.connect(db)
+    con.execute(
+        "UPDATE session SET title = ? WHERE id = ?", ("Wire native CLI titles", "ses_pane")
+    )
+    con.commit()
+    con.close()
+    assert cli_title.title_for(term) == "Wire native CLI titles"
 
 
 # ------------------------------------------------------------ recap engine

@@ -256,7 +256,7 @@ async def session_stream(ws: WebSocket, session_id: str) -> None:
         d["running"] = _r._reported_running(svc, session_id)
         d["pending_approvals"] = svc.pending_approvals(session_id)
         d["pending_questions"] = svc.pending_questions(session_id)
-        await asyncio.to_thread(_r._decorate_session_title, ws, svc, session, d)
+        await asyncio.to_thread(_r._decorate_session_title, svc, session, d)
         await ws.send_json({"type": "snapshot", "session": d, "events": events})
         last_seq = events[-1]["seq"] if events else after
 

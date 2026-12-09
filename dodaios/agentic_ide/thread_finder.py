@@ -37,8 +37,8 @@ MAX_FOUND: Final[int] = 50
 DEFAULT_FOUND: Final[int] = 12
 #: A search reads at most this many words of the request.
 _MAX_WORDS: Final[int] = 6
-#: Titles a coding CLI or the titler gave are read for the newest threads only,
-#: as the IDE's sidebar does.
+#: Native CLI titles are read for the newest threads only, as the IDE's
+#: sidebar does.
 _TITLE_SCAN: Final[int] = 200
 _CODE_RE: Final[re.Pattern[str]] = re.compile(r"[0-9a-z]+")
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W_]+(?:[-'][^\W_]+)*", re.UNICODE)
@@ -89,21 +89,11 @@ def sessions_for_code(store: Any, raw: object) -> list[Any]:
     ]
 
 
-def _titler(store: Any) -> Any | None:
-    """The titler whose book names the IDE's threads, where one is kept."""
-    path = str(getattr(store, "_path", "") or "")
-    if not path or path == ":memory:":
-        return None
-    from dodaios.sessions import chat_titles
-
-    return chat_titles.titler_in(Path(path).parent)
-
-
 def cli_title_of(store: Any, session: Any) -> str:
     """The name the coding CLI gave a thread's conversation itself, or "".
 
-    Claude Code, Codex, Grok Build and Antigravity title their own sessions on
-    their own subscription; a thread shows that name the way a terminal pane
+    Claude Code, GLM, Codex, OpenCode, Grok Build and Antigravity title their
+    own sessions natively; a thread shows that name the way a terminal pane
     does. A title the person typed wins, so the CLI's is only offered while
     the stored one is still the first message's.
     """
@@ -126,22 +116,15 @@ def cli_title_of(store: Any, session: Any) -> str:
 def shown_title(store: Any, session: Any) -> str:
     """The name the IDE's sidebar shows for a thread.
 
-    A title the person typed; else the one its coding CLI gave the
-    conversation; else the topic the titler wrote; else its first message.
-    Never raises: a title is a label, and the stored one is always there.
+    A title the person typed; else the native title its coding CLI gave the
+    conversation; else its stored opening message. Never raises: a title is a
+    label, and the stored one is always there.
     """
     stored = str(session.title or session.preview or "").strip()
     try:
         if stored and not store.title_is_automatic(session):
             return stored
-        named = cli_title_of(store, session)
-        if not named:
-            titler = _titler(store)
-            if titler is not None:
-                from dodaios.sessions import chat_titles
-
-                named = titler.known(chat_titles.KIND_TYPED, session.session_id)
-        return named or stored or "New thread"
+        return cli_title_of(store, session) or stored or "New thread"
     except Exception:  # noqa: BLE001 - the stored title is a fine answer
         logger.opt(exception=True).debug("Thread finder: shown title not read")
         return stored or "New thread"
@@ -252,8 +235,8 @@ def find(
                 row["session_id"], word, snippet=row["snippet"], matches=row["matches"],
                 title_match=row["title_match"],
             )
-    # The name the person reads may be one the CLI or the titler gave: it is
-    # in no column the search above reads.
+    # The name the person reads may be the native one the coding CLI gave: it
+    # is in no column the search above reads.
     recent = store.list_sessions(limit=_TITLE_SCAN, surface=THREAD_SURFACE)
     known = {session.session_id: session for session in recent}
     for session in recent:
