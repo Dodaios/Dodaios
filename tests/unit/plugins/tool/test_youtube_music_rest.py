@@ -335,7 +335,23 @@ async def test_play_reports_when_the_browser_withholds_autoplay():
     opener = Opener(media=media)
     out = await _tool(_search_handler, media=media, opener=opener).play(query="karma police")
     assert out["ok"] is True and out["playback_confirmed"] is False
+    assert "play" in media.calls
     assert "press play" in out["note"]
+
+
+async def test_play_nudges_paused_browser_and_confirms_when_it_starts():
+    class NudgingMedia(FakeMedia):
+        async def play(self):
+            self.calls.append("play")
+            self.after_open = _playing()
+            return True
+
+    media = NudgingMedia(now=None, after_open=_paused())
+    opener = Opener(media=media)
+    out = await _tool(_search_handler, media=media, opener=opener).play(query="karma police")
+    assert out["ok"] is True and out["playback_confirmed"] is True
+    assert media.calls == ["play"]
+    assert out["now"]["track"] == "Karma Police"
 
 
 async def test_play_without_browser_returns_the_link_honestly():
@@ -919,4 +935,27 @@ async def test_local_media_controls_work_without_oauth_token() -> None:
     resumed = await tool.execute({"action": "play"}, ctx=ctx)
     assert resumed.success and resumed.output["resumed"] is True
     assert media.calls == ["pause", "next", "play"]
+
+
+def test_target_matches_background_player_rejects_accidental_substrings() -> None:
+    state = {"title": "Karma Police", "artist": "Radiohead"}
+    # Empty, explicit background player, YouTube targets, and track/artist matches succeed.
+    for valid in (
+        None,
+        "",
+        "the background player",
+        "background player",
+        "YouTube Music",
+        "yt music",
+        "ytmusic",
+        "youtube",
+        "Karma",
+        "radiohead",
+    ):
+        assert YouTubeMusicRestTool._target_matches_background_player(valid, state) is True
+
+    # Substrings of "the background player" or unrelated apps must NOT match.
+    for invalid in ("player", "back", "play", "the", "background", "spotify", "vlc"):
+        assert YouTubeMusicRestTool._target_matches_background_player(invalid, state) is False
+
 

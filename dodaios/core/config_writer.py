@@ -1158,6 +1158,11 @@ def set_preferred_opener(opener: str, *, path: Path = DEFAULT_CONFIG_FILE) -> No
     _patch_table(path, "ui", "preferred_opener", opener)
 
 
+def set_chrome_profile(profile: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Persist ``[ui] chrome_profile`` (dir, display name, email, or ``""``)."""
+    _patch_table(path, "ui", "chrome_profile", str(profile or "").strip())
+
+
 def set_wake_word(
     phrase: str,
     *,
@@ -3795,17 +3800,8 @@ def _set_user_env_var_winreg(name: str, value: str) -> None:
     try:
         import ctypes
 
-        HWND_BROADCAST = 0xFFFF
-        WM_SETTINGCHANGE = 0x001A
-        SMTO_ABORTIFHANG = 0x0002
         ctypes.windll.user32.SendMessageTimeoutW(
-            HWND_BROADCAST,
-            WM_SETTINGCHANGE,
-            0,
-            "Environment",
-            SMTO_ABORTIFHANG,
-            1000,
-            None,
+            0xFFFF, 0x001A, 0, "Environment", 0x0002, 1000, None
         )
     except Exception as exc:  # noqa: BLE001 — broadcast is a nicety, not required
         log.debug("WM_SETTINGCHANGE broadcast failed (non-fatal): %s", exc)

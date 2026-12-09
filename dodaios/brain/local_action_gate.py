@@ -524,23 +524,35 @@ _YOUTUBE_SEARCH_URL_PREFIX = "https://www.youtube.com/results?search_query="
 _YOUTUBE_MUSIC_MENTION_RE = re.compile(
     r"\b(?:youtube\s*music|yt\s*music|ytmusic)\b", re.IGNORECASE
 )
+_SPOTIFY_MENTION_RE = re.compile(r"\bspotify\b", re.IGNORECASE)
 _YOUTUBE_SITE_RE = r"(?:youtube(?:\.com)?|yt)"
 _YOUTUBE_SEARCH_VERBS = (
     r"(?:search\s+for|search|look\s+up|such(?:e|st)?(?:\s+nach)?|find(?:e)?)"
 )
+_YOUTUBE_PLAY_VERBS = (
+    r"(?:search\s+(?:and|und)\s+(?:play|watch|spiel(?:e|st)?|abspiel\w*)"
+    r"|play|watch|listen\s+to|stream|put\s+on"
+    r"|spiel(?:e|st)?|abspiel\w*|schau(?:e|st)?)"
+)
+_YOUTUBE_BROWSE_OR_PLAY_VERBS = (
+    r"(?:" + _YOUTUBE_PLAY_VERBS + r"|" + _YOUTUBE_SEARCH_VERBS + r")"
+)
 # Browser + YouTube patterns (e.g. "open chrome and go to youtube",
-# "open chrome and search youtube for cats"). Play/watch intents stay on the
-# tool path so the actual watch URL can be resolved and playback verified.
+# "open chrome and search youtube for cats", "open chrome and play cat videos
+# on youtube").
 _OPEN_BROWSER_YOUTUBE_RE = re.compile(
     r"^(?:hey\s+)?(?:jarvis[,\s]+)?(?:oeffne|starte|open|start|launch)\b[^.!?]*?"
     r"\b(?P<app>" + "|".join(_BROWSER_TOKENS) + r")\b[^.!?]*?"
     r"(?:"
-    r"\b" + _GOTO_VERBS + r"\s+" + _YOUTUBE_SITE_RE + r"(?:\s+(?:und|and)\s+"
-    + _YOUTUBE_SEARCH_VERBS + r"\s+(?P<query1>\S.*?))?"
+    r"\b" + _GOTO_VERBS + r"\s+" + _YOUTUBE_SITE_RE
+    + r"(?:\s+(?:und|and)\s+" + _YOUTUBE_BROWSE_OR_PLAY_VERBS + r"\s+(?P<query1>\S.*?))?"
     r"|\b(?:und|and)\s+" + _YOUTUBE_SEARCH_VERBS + r"\s+"
     r"(?:(?:on|in|at|auf)\s+" + _YOUTUBE_SITE_RE + r"\s+(?:for|nach)\s+(?P<query2>\S.*?)"
     r"|" + _YOUTUBE_SITE_RE + r"\s+(?:for|nach)\s+(?P<query3>\S.*?)"
     r"|(?P<query4>\S.*?)\s+(?:on|in|at|auf)\s+" + _YOUTUBE_SITE_RE + r")"
+    r"|\b(?:und|and)\s+" + _YOUTUBE_PLAY_VERBS + r"\s+"
+    r"(?:(?:on|in|at|auf)\s+" + _YOUTUBE_SITE_RE + r"\s+(?P<query5>\S.*?)"
+    r"|(?P<query6>\S.*?)\s+(?:on|in|at|auf)\s+" + _YOUTUBE_SITE_RE + r")"
     r")\s*[.!?]*$",
     re.IGNORECASE,
 )
@@ -551,29 +563,33 @@ _OPEN_YOUTUBE_IN_BROWSER_RE = re.compile(
     + r"\s+(?:in|im|on|with|mit)\s+"
     r"(?:the\s+|den\s+|dem\s+)?"
     r"(?P<app>" + "|".join(_BROWSER_TOKENS) + r")"
-    r"(?:\s+(?:und|and)\s+" + _YOUTUBE_SEARCH_VERBS + r"\s+(?P<query>\S.*?))?"
+    r"(?:\s+(?:und|and)\s+" + _YOUTUBE_BROWSE_OR_PLAY_VERBS + r"\s+(?P<query>\S.*?))?"
     r"\s*[.!?]*$",
     re.IGNORECASE,
 )
 _BARE_YT_GOTO_VERBS = r"(?:geh(?:e|st)?\s+(?:auf|zu|nach)|go\s+to|oeffne|open)"
-# Direct YouTube without naming a browser (defaults to Chrome).
-# Deliberately excludes "navigiere zu ..." and play/watch requests so navigation
-# and playback commands take their full verification loops.
+# Direct YouTube without naming a browser (uses the OS default browser).
+# Includes unambiguous open-and-play / watch commands ("open youtube and play X",
+# "watch X on youtube", "open youtube and watch X"), while bare "play X on
+# youtube" stays on the tool reroute path so connected youtube_music wins.
 _BARE_YOUTUBE_FAST_RE = re.compile(
     r"^(?:hey\s+)?(?:jarvis[,\s]+)?(?:"
     r"(?:(?:oeffne|starte|open|start|launch)\b|" + _BARE_YT_GOTO_VERBS + r")\s+"
     + _YOUTUBE_SITE_RE
-    + r"(?:\s+(?:und|and)\s+" + _YOUTUBE_SEARCH_VERBS + r"\s+(?P<query1>\S.*?))?"
+    + r"(?:\s+(?:und|and)\s+" + _YOUTUBE_BROWSE_OR_PLAY_VERBS + r"\s+(?P<query1>\S.*?))?"
     r"|(?:search|suche|such)(?:\s+(?:on|auf))?\s+" + _YOUTUBE_SITE_RE
     + r"\s+(?:for|nach)\s+(?P<query2>\S.*?)"
     r"|(?:search\s+for|suche\s+nach|such\s+nach)\s+"
     r"(?P<query3>\S.*?)\s+(?:on|auf)\s+" + _YOUTUBE_SITE_RE
+    + r"|(?:watch|schau(?:e|st)?|search\s+(?:and|und)\s+play)\s+"
+    r"(?P<query4>\S.*?)\s+(?:on|auf)\s+" + _YOUTUBE_SITE_RE
     + r")\s*[.!?]*$",
     re.IGNORECASE,
 )
 _TRAILING_YT_SITE_RE = re.compile(
     r"\s+(?:on|in|at|auf)\s+" + _YOUTUBE_SITE_RE + r"$", re.IGNORECASE
 )
+_TRAILING_DE_PARTICLE_RE = re.compile(r"\s+(?:ab|an)$", re.IGNORECASE)
 
 
 def _site_to_url(site: str) -> str:
@@ -592,31 +608,38 @@ def _youtube_to_url(query: str | None = None) -> str:
 
 
 def _match_youtube_fast_path(normalized: str) -> LocalActionPlan | None:
-    """Fast direct Chrome launch for ordinary YouTube requests (never YouTube Music)."""
-    if _YOUTUBE_MUSIC_MENTION_RE.search(normalized):
+    """Fast direct launch for ordinary YouTube requests (never YouTube Music)."""
+    if _YOUTUBE_MUSIC_MENTION_RE.search(normalized) or _SPOTIFY_MENTION_RE.search(normalized):
         return None
-    for pattern, default_app in (
-        (_OPEN_BROWSER_YOUTUBE_RE, None),
-        (_OPEN_YOUTUBE_IN_BROWSER_RE, None),
-        (_BARE_YOUTUBE_FAST_RE, "chrome"),
+    for pattern in (
+        _OPEN_BROWSER_YOUTUBE_RE,
+        _OPEN_YOUTUBE_IN_BROWSER_RE,
+        _BARE_YOUTUBE_FAST_RE,
     ):
         m = pattern.match(normalized)
         if not m:
             continue
         groups = m.groupdict()
         query = next(
-            (groups[k] for k in ("query", "query1", "query2", "query3", "query4") if groups.get(k)),
+            (
+                groups[k]
+                for k in ("query", "query1", "query2", "query3", "query4", "query5", "query6")
+                if groups.get(k)
+            ),
             "",
         )
         cleaned = _TRAILING_YT_SITE_RE.sub("", query.strip()).strip(" .!?")
+        cleaned = _TRAILING_DE_PARTICLE_RE.sub("", cleaned).strip(" .!?")
         if cleaned and _query_has_followup_action(cleaned):
             return None
-        app = (groups.get("app") or default_app or "chrome").lower()
+        url = _youtube_to_url(cleaned)
+        app = (groups.get("app") or "").strip().lower()
+        args = {"app_name": app, "arguments": url} if app else {"app_name": url}
         return LocalActionPlan(
             mode=LocalActionMode.DIRECT,
             tool_calls=(LocalToolCall(
                 name="open_app",
-                args={"app_name": app, "arguments": _youtube_to_url(cleaned)},
+                args=args,
             ),),
         )
     return None
@@ -656,6 +679,124 @@ def _query_has_followup_action(query: str) -> bool:
     ("katzen und hunde", "how to click a button") is never caught. Pure regex,
     no IO (AP-9 / AP-11)."""
     return bool(_QUERY_FOLLOWUP_ACTION_RE.search(query))
+
+
+_COMPOUND_CLAUSE_SPLIT_RE = re.compile(
+    r"\s*,\s*(?:(?:and|und|then|dann)\s+)?|\s+\b(?:and|und|then|dann)\b\s+",
+    re.IGNORECASE,
+)
+_SAFE_MEDIA_PAUSE_RE = re.compile(
+    r"^(?:hey\s+)?(?:jarvis[,\s]+)?(?:please\s+|bitte\s+)?"
+    r"(?:(?:pause|stop)\s+(?:the\s+|my\s+)?(?:music|playback|audio|song|track|video|media)"
+    r"(?:\s+(?:on|in)\s+(?P<target>[a-z0-9_-]+))?"
+    r"|musik\s+(?:pausieren|stoppen|anhalten)"
+    r"|(?:pausier(?:e|en)?|stopp(?:e|en)?)\s+(?:die\s+|meine\s+)?musik)"
+    r"\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_SAFE_MEDIA_RESUME_RE = re.compile(
+    r"^(?:hey\s+)?(?:jarvis[,\s]+)?(?:please\s+|bitte\s+)?"
+    r"(?:(?:resume|continue|unpause)\s+(?:the\s+|my\s+)?"
+    r"(?:music|playback|audio|song|track|video|media)"
+    r"(?:\s+(?:on|in)\s+(?P<target>[a-z0-9_-]+))?"
+    r"|musik\s+(?:fortsetzen|weiter(?:\s+spielen)?))"
+    r"\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_SAFE_MEDIA_NEXT_RE = re.compile(
+    r"^(?:hey\s+)?(?:jarvis[,\s]+)?(?:please\s+|bitte\s+)?"
+    r"(?:(?:skip(?:\s+to)?|next)\s+(?:the\s+)?(?:next\s+)?(?:song|track|video)"
+    r"|naechste[rs]?\s+(?:lied|song|track|video))"
+    r"\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_SAFE_MEDIA_PREV_RE = re.compile(
+    r"^(?:hey\s+)?(?:jarvis[,\s]+)?(?:please\s+|bitte\s+)?"
+    r"(?:(?:previous|prev|last)\s+(?:song|track|video)"
+    r"|vorherige[rs]?\s+(?:lied|song|track|video))"
+    r"\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_SIMPLE_OPEN_CLAUSE_RE = re.compile(
+    r"^(?:hey\s+)?(?:jarvis[,\s]+)?"
+    r"(?:(?:please|can\s+you|could\s+you|bitte|kannst\s+du)\s+)*"
+    r"(?:open|start|launch|(?:er)?oeffne(?:t|st|n)?|starte)\s+"
+    r"(?P<app>.+?)\s*[.!?]*$",
+    re.IGNORECASE,
+)
+
+
+def _match_safe_media_clause(clause: str) -> LocalToolCall | None:
+    """Match an unambiguous local OS media-session command clause."""
+    for pattern, action in (
+        (_SAFE_MEDIA_PAUSE_RE, "pause"),
+        (_SAFE_MEDIA_RESUME_RE, "play"),
+        (_SAFE_MEDIA_NEXT_RE, "next"),
+        (_SAFE_MEDIA_PREV_RE, "previous"),
+    ):
+        m = pattern.match(clause)
+        if not m:
+            continue
+        args: dict[str, Any] = {"action": action}
+        target = (m.groupdict().get("target") or "").strip().lower()
+        if target:
+            args["target"] = target
+        return LocalToolCall(name="media_control", args=args)
+    return None
+
+
+def _match_single_local_clause(clause: str) -> LocalToolCall | None:
+    """Resolve one safe standalone clause to a deterministic local tool call."""
+    text = clause.strip()
+    if not text:
+        return None
+    media_call = _match_safe_media_clause(text)
+    if media_call is not None:
+        return media_call
+    direct = _match_direct_open_app(text)
+    if direct is not None and len(direct.tool_calls) == 1:
+        return direct.tool_calls[0]
+    m = _SIMPLE_OPEN_CLAUSE_RE.match(text)
+    if m:
+        app = _canonical_app(m.group("app"))
+        if app is not None:
+            return LocalToolCall(name="open_app", args={"app_name": app})
+    browser_url = _match_browser_url_fast_path(text)
+    if (
+        browser_url is not None
+        and browser_url.mode is LocalActionMode.DIRECT
+        and len(browser_url.tool_calls) == 1
+    ):
+        return browser_url.tool_calls[0]
+    return None
+
+
+def _match_compound_local_plan(normalized: str) -> LocalActionPlan | None:
+    """Deterministic multi-call DIRECT plan for safe two-/three-action local commands."""
+    if _OPEN_NEGATION_RE.search(normalized) or _is_information_question(normalized):
+        return None
+    if _OPEN_INSTRUCTIONAL_RE.search(normalized) or _NOT_OPEN_APP_RE.search(normalized):
+        return None
+    if (
+        _has_commanding_gui_verb(normalized)
+        or _EXPLICIT_COMPUTER_USE_RE.search(normalized)
+        or _NAVIGATE_RE.search(normalized)
+        or _SCREENSHOT_RE.search(normalized)
+        or _WINDOW_OP_RE.search(normalized)
+        or _DRAG_RE.search(normalized)
+        or _app_used_as_container(normalized)
+    ):
+        return None
+    clauses = [part.strip() for part in _COMPOUND_CLAUSE_SPLIT_RE.split(normalized) if part.strip()]
+    if not 2 <= len(clauses) <= 3:
+        return None
+    calls: list[LocalToolCall] = []
+    for clause in clauses:
+        call = _match_single_local_clause(clause)
+        if call is None:
+            return None
+        calls.append(call)
+    return LocalActionPlan(mode=LocalActionMode.DIRECT, tool_calls=tuple(calls))
 
 
 def _match_browser_url_fast_path(normalized: str) -> LocalActionPlan | None:
@@ -1019,6 +1160,25 @@ def _get_capability_registry() -> _CapabilityRegistryLike | None:
         return None
 
 
+def _match_deterministic_direct_plan(normalized: str) -> LocalActionPlan | None:
+    """Try deterministic orb-reset, scripted, open-app, browser-URL, and compound fast paths."""
+    if _matches_orb_reset(normalized):
+        return LocalActionPlan(
+            mode=LocalActionMode.DIRECT,
+            tool_calls=(LocalToolCall(name="reset_orb_position", args={}),),
+        )
+    for matcher in (
+        _match_scripted_local_plan,
+        _match_direct_open_app,
+        _match_browser_url_fast_path,
+        _match_compound_local_plan,
+    ):
+        plan = matcher(normalized)
+        if plan is not None:
+            return plan
+    return None
+
+
 def match_local_action(
     text: str,
     lang: str = "de",
@@ -1097,28 +1257,10 @@ def match_local_action(
                 mode=LocalActionMode.UNSUPPORTED,
                 response_text=_unsupported_response(normalized, lang),
             )
-    # ADR-0016 L2: check the orb-recovery patterns BEFORE the scripted /
-    # direct-open-app / visual-target gates so a "wo bist du?" never
-    # accidentally falls through to a different branch.
-    if _matches_orb_reset(normalized):
-        return LocalActionPlan(
-            mode=LocalActionMode.DIRECT,
-            tool_calls=(LocalToolCall(name="reset_orb_position", args={}),),
-        )
-    scripted = _match_scripted_local_plan(normalized)
-    if scripted is not None:
-        return scripted
-
-    direct = _match_direct_open_app(normalized)
-    if direct is not None:
-        return direct
-
-    # Browser+URL goals are a single argv launch — checked BEFORE the
-    # visual-target / desktop-control branches, which would otherwise send
-    # them into the multi-minute vision loop (2026-06-10 latency collapse).
-    browser_url = _match_browser_url_fast_path(normalized)
-    if browser_url is not None:
-        return browser_url
+    # ADR-0016 L2 & Browser+URL fast paths checked BEFORE visual/CU routing.
+    direct_plan = _match_deterministic_direct_plan(normalized)
+    if direct_plan is not None:
+        return direct_plan
 
     if _matches_visual_target(normalized):
         return LocalActionPlan(

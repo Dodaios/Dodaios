@@ -1496,7 +1496,8 @@ class UIConfig(BaseModel):
     # ENV variable carrying the process-scoped UI bootstrap token (exchanged for an HttpOnly cookie
     # by AuthGate).
     auth_token_env: str = "JARVIS_UI_TOKEN"  # noqa: S105 — env var NAME, not a secret
-    # Browser lock: True requires Control Key on loopback (for port-forwarded hosts).
+    # Browser lock: True requires Control Key even on loopback (L4 tunnels look local;
+    # surface_security.open_access_granted).
     require_browser_login: bool = False
     # Overlay style: "jarvis_bar" (default), "voice_orb" or "none"; old pet styles load as the bar.
     orb_style: str = "jarvis_bar"
@@ -1513,11 +1514,9 @@ class UIConfig(BaseModel):
     # it is resolved; the validator sanitizes only the SHAPE. Old desktop-pet keys are ignored
     # extras.
     pet_id: str = DEFAULT_PET_ID
-    # In-app look where the voice orb sits (docs/looks.md): "orb" or a look id; a missing look falls
-    # back to the orb.
+    # In-app voice orb look (docs/looks.md): "orb" or a look id (fallback: orb).
     look_id: str = ORB_LOOK_ID
-    # Remembered "open with" choice for Outputs artifacts ("default", "browser" or an editor key);
-    # empty = ask.
+    # Remembered artifact opener ("default", "browser", or editor key); empty asks.
     preferred_opener: str = ""
     # Approved Chrome --profile-directory or display name; empty uses Local State.
     chrome_profile: str = ""

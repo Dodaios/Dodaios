@@ -45,7 +45,11 @@ from urllib.parse import urlsplit
 from dodaios.core.branding import HTTP_USER_AGENT
 from dodaios.core.protocols import ExecutionContext, ToolResult
 
-from ._media_call import control_os_media_session, read_os_media_now_playing
+from ._media_call import (
+    call_media_with_query,
+    control_os_media_session,
+    read_os_media_now_playing,
+)
 from ._playlist_match import is_liked_name, match_playlist
 
 
@@ -821,7 +825,11 @@ class YouTubeMusicRestTool:
         if not target or not target.strip():
             return True
         low = target.strip().lower()
-        if low in _PLAYER_APP or "youtube" in low:
+        if (
+            low in {_PLAYER_APP, "background player", "background_player"}
+            or "youtube" in low
+            or low in {"yt", "yt music", "ytmusic"}
+        ):
             return True
         title = str(state.get("title") or "").lower()
         artist = str(state.get("artist") or "").lower()
@@ -881,6 +889,9 @@ class YouTubeMusicRestTool:
                 via_player["track"] = str(state.get("title") or "")
                 via_player["artist"] = str(state.get("artist") or "")
             return via_player
+        # Blind media-key fallback lives in control_os_media_session: refuse
+        # bare play unless we paused first (Live 2026-08-26 19:50: "play some
+        # cool music" pressed the toggle blindly over a silent machine).
         out, self._blind_pause_sent = await control_os_media_session(
             self._media_controller(),
             verb,
@@ -919,6 +930,39 @@ class YouTubeMusicRestTool:
 
         return await self._with_auth_retry(_do)
 
+    @staticmethod
+    def _browser_matches_started_track(
+        now: Any, wanted: str, started: dict[str, Any] | None
+    ) -> bool:
+        return (
+            not wanted
+            or wanted[:12] in now.title.lower()
+            or (started is not None and started.get("type") != "song")
+        )
+
+    async def _poll_browser_playback(
+        self, media: Any, cap: Any, started: dict[str, Any] | None
+    ) -> tuple[bool, Any | None]:
+        wanted = (started or {}).get("title", "").lower()
+        deadline = time.monotonic() + self._confirm_timeout_s
+        nudged = False
+        while time.monotonic() < deadline:
+            await asyncio.sleep(_CONFIRM_STEP_S)
+            now = await media.now_playing()
+            if now is None or not now.is_browser:
+                continue
+            if not self._browser_matches_started_track(now, wanted, started):
+                continue
+            if now.is_playing:
+                return True, now
+            if now.status == "paused" and cap.can_control and not nudged:
+                nudged = True
+                try:
+                    await call_media_with_query(media.play, now.title or None)
+                except Exception as exc:  # broad-except: nudge is best-effort
+                    log.debug("browser media play nudge failed: %s", exc)
+        return False, None
+
     async def _open_and_confirm(
         self, url: str, started: dict[str, Any] | None
     ) -> dict[str, Any]:
@@ -930,10 +974,8 @@ class YouTubeMusicRestTool:
         paused_app: str | None = None
         if cap.can_read and cap.can_control:
             before = await media.now_playing()
-            # A second tab would play on top of the first; silence the old one.
-            if before is not None and before.is_playing:
-                if await media.pause():
-                    paused_app = before.app
+            if before is not None and before.is_playing and await media.pause():
+                paused_app = before.app
         opened = self._opener(url)
         out: dict[str, Any] = {"ok": opened, "url": url}
         if started:
@@ -943,40 +985,25 @@ class YouTubeMusicRestTool:
         if not opened:
             out["error"] = _NO_BROWSER
             return out
-        if cap.can_read:
-            wanted = (started or {}).get("title", "").lower()
-            deadline = self._confirm_timeout_s
-            elapsed = 0.0
-            confirmed = False
-            while elapsed < deadline:
-                await asyncio.sleep(_CONFIRM_STEP_S)
-                elapsed += _CONFIRM_STEP_S
-                now = await media.now_playing()
-                if now is not None and now.is_playing and now.is_browser:
-                    if not wanted or wanted[:12] in now.title.lower() or (
-                        started and started.get("type") != "song"
-                    ):
-                        out["now"] = now.as_dict()
-                        confirmed = True
-                        break
-            out["playback_confirmed"] = confirmed
-            out["verified"] = confirmed
-            if not confirmed:
-                out["note"] = (
-                    "YouTube Music opened, but the browser has not reported playback "
-                    "yet — if it stays silent, press play once (browsers block "
-                    "autoplay on a site until it has been used there)."
-                )
-        else:
-            # The page opened; whether it plays is beyond what this machine
-            # can see, so the result is an attempt (``verified: false``),
-            # never "it is playing".
+        if not cap.can_read:
             out["playback_confirmed"] = False
             out["verified"] = False
             out["note"] = (
                 "YouTube Music opened in the browser; this machine cannot confirm "
                 "that playback started. " + (cap.note or "")
             ).strip()
+            return out
+        confirmed, now = await self._poll_browser_playback(media, cap, started)
+        if confirmed and now is not None:
+            out["now"] = now.as_dict()
+        out["playback_confirmed"] = confirmed
+        out["verified"] = confirmed
+        if not confirmed:
+            out["note"] = (
+                "YouTube Music opened, but the browser has not reported playback "
+                "yet — if it stays silent, press play once (browsers block "
+                "autoplay on a site until it has been used there)."
+            )
         return out
 
     async def play(

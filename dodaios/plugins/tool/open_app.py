@@ -21,9 +21,14 @@ from dodaios.core.protocols import ExecutionContext, ToolResult
 from dodaios.platform import detect_platform, window_state
 from dodaios.platform.chromium_profile import (
     chrome_profile_launch_args,
+    extract_profile_directory_arg,
     is_chrome_exe,
 )
-from dodaios.platform.open_path import configured_chrome_profile, open_url
+from dodaios.platform.open_path import (
+    configured_chrome_profile,
+    open_url,
+    windows_default_browser_profile,
+)
 from dodaios.plugins.tool.app_resolver import (
     _resolve_via_start_menu,
     desktop_entry_exists,
@@ -183,6 +188,31 @@ def _output_language(ctx: ExecutionContext) -> str:
     return resolve_phrase_language(None, ctx.user_utterance)
 
 
+def _safe_urlsplit(value: str) -> Any:
+    """Split *value* as a URL, logging and returning ``None`` on malformed input."""
+    from urllib.parse import urlsplit  # noqa: PLC0415
+
+    try:
+        return urlsplit(value)
+    except ValueError as exc:
+        logger.debug("[open_app] malformed URL skipped (%r): %s", value[:80], exc)
+        return None
+
+
+def _is_plausible_url(app_name: str) -> tuple[bool, str, str]:
+    """Validate an explicit URL launch target before hitting OS shell APIs."""
+    if len(app_name) > 2048 or any(ch.isspace() or ord(ch) < 32 for ch in app_name):
+        return False, "implausible URL format (whitespace or excessive length)", "misheard"
+    parts = _safe_urlsplit(app_name)
+    if parts is None:
+        return False, "implausible URL format", "misheard"
+    if parts.scheme in ("http", "https") and parts.netloc:
+        return True, "", ""
+    if parts.scheme == "file" and parts.path:
+        return True, "", ""
+    return False, "implausible URL format (missing host or path)", "misheard"
+
+
 def _is_plausible_app_name(app_name: str) -> tuple[bool, str, str]:
     """Check whether ``app_name`` is plausible.
 
@@ -194,6 +224,8 @@ def _is_plausible_app_name(app_name: str) -> tuple[bool, str, str]:
     """
     if _HALLUCINATION_RE.search(app_name):
         return False, "contains ad/outro markers (looks like an STT mishearing)", "misheard"
+    if app_name.startswith(("http://", "https://", "file://")):
+        return _is_plausible_url(app_name)
     if not _APP_NAME_RE.match(app_name):
         return (
             False,
@@ -203,12 +235,11 @@ def _is_plausible_app_name(app_name: str) -> tuple[bool, str, str]:
 
     # Layer 2: whitelist OR URL OR path OR PATH resolution
     low = app_name.lower().removesuffix(".exe")
-    is_url = app_name.startswith(("http://", "https://", "file://"))
     is_path = (
         any(sep in app_name for sep in (":\\", ":/"))
         or app_name.startswith((".", "\\", "/"))
     )
-    if low in KNOWN_APPS or is_url or is_path:
+    if low in KNOWN_APPS or is_path:
         return True, "", ""
     if shutil.which(app_name):
         return True, "", ""
@@ -284,24 +315,91 @@ def _validate_launch_args(app_name: str, cli_args: str) -> str | None:
 
 
 _YOUTUBE_SEARCH_PREFIX = "https://www.youtube.com/results?search_query="
+_YOUTUBE_SEARCH_HOSTS = frozenset({"www.youtube.com", "youtube.com", "m.youtube.com"})
 _YOUTUBE_PLAY_INTENT_RE = re.compile(
-    r"\b(?:play|watch|listen|put\s+on|spiel\w*|schau\w*|hoer\w*|hör\w*|pull\s+up)\b",
+    r"\b(?:play|watch|listen|stream\w*|put\s+on|search\s+play|"
+    r"laga\w*|bajao|chala\w*|spiel\w*|abspiel\w*|schau\w*|hoer\w*|hör\w*|pull\s+up)\b",
     re.IGNORECASE,
+)
+_YOUTUBE_VIDEO_RENDERER_RE = re.compile(
+    r'"videoRenderer":\s*\{\s*"videoId":\s*"([A-Za-z0-9_-]{11})"'
 )
 _YOUTUBE_VIDEO_ID_RE = re.compile(r'"videoId":"([A-Za-z0-9_-]{11})"')
 _YOUTUBE_RESOLVE_TIMEOUT_S = 2.0
+_YOUTUBE_PLAY_CHECK_TIMEOUT_S = 1.2
+_YOUTUBE_PLAY_POLL_STEP_S = 0.3
 
 
-def _should_resolve_youtube_watch(cli_args: str, user_utterance: str) -> bool:
-    """True when a YouTube search URL comes from a play/watch intent."""
+def _is_youtube_search_url(value: str) -> bool:
+    """True when *value* is a YouTube search results URL."""
+    if not value:
+        return False
+    if value.startswith(_YOUTUBE_SEARCH_PREFIX):
+        return True
+    from urllib.parse import parse_qs  # noqa: PLC0415
+
+    parts = _safe_urlsplit(value)
+    if parts is None:
+        return False
     return (
-        cli_args.startswith(_YOUTUBE_SEARCH_PREFIX)
+        parts.scheme in {"http", "https"}
+        and (parts.hostname or "").lower() in _YOUTUBE_SEARCH_HOSTS
+        and parts.path == "/results"
+        and bool(parse_qs(parts.query).get("search_query"))
+    )
+
+
+def _is_youtube_watch_url(value: str) -> bool:
+    """True when *value* is a direct YouTube/YouTube Music watch URL."""
+    if not value:
+        return False
+    from urllib.parse import parse_qs  # noqa: PLC0415
+
+    parts = _safe_urlsplit(value)
+    if parts is None:
+        return False
+    host = (parts.hostname or "").lower()
+    if host == "youtu.be":
+        return bool(parts.path.strip("/"))
+    if host in (*_YOUTUBE_SEARCH_HOSTS, "music.youtube.com"):
+        return parts.path == "/watch" and bool(parse_qs(parts.query).get("v"))
+    return False
+
+
+def _ensure_youtube_autoplay_url(url: str) -> str:
+    """Ensure a direct YouTube watch URL carries ``autoplay=1`` when missing."""
+    if not _is_youtube_watch_url(url):
+        return url
+    from urllib.parse import parse_qs, urlsplit  # noqa: PLC0415
+
+    parts = urlsplit(url)
+    if "autoplay" in parse_qs(parts.query):
+        return url
+    sep = "&" if parts.query else "?"
+    if parts.fragment:
+        base, frag = url.split("#", 1)
+        return f"{base}{sep}autoplay=1#{frag}"
+    return f"{url}{sep}autoplay=1"
+
+
+def _has_url_cli_arg(cli_args: str) -> bool:
+    """True when *cli_args* contains an HTTP/HTTPS/file URL token."""
+    return any(
+        tok.startswith(("http://", "https://", "file://"))
+        for tok in (cli_args or "").split()
+    )
+
+
+def _should_resolve_youtube_watch(target: str, user_utterance: str) -> bool:
+    """True when a YouTube search URL comes from a play/watch/listen/stream intent."""
+    return (
+        _is_youtube_search_url(target)
         and bool(_YOUTUBE_PLAY_INTENT_RE.search(user_utterance or ""))
     )
 
 
 def _resolve_youtube_watch_url_sync(search_url: str) -> str:
-    """Resolve a YouTube search URL to its first watch URL, or return *search_url*."""
+    """Resolve a YouTube search URL to its first organic watch URL with autoplay."""
     import urllib.request  # noqa: PLC0415
 
     req = urllib.request.Request(  # noqa: S310
@@ -314,10 +412,10 @@ def _resolve_youtube_watch_url_sync(search_url: str) -> str:
     except OSError as exc:
         logger.debug("[open_app] YouTube watch resolution failed: %s", exc)
         return search_url
-    match = _YOUTUBE_VIDEO_ID_RE.search(html)
+    match = _YOUTUBE_VIDEO_RENDERER_RE.search(html) or _YOUTUBE_VIDEO_ID_RE.search(html)
     if match is None:
         return search_url
-    return f"https://www.youtube.com/watch?v={match.group(1)}"
+    return f"https://www.youtube.com/watch?v={match.group(1)}&autoplay=1"
 
 
 class OpenAppTool:
@@ -328,6 +426,14 @@ class OpenAppTool:
         "'calc', 'chrome', 'Google Chrome') or opens a file/URL. Works on "
         "Windows, macOS, and Linux."
     )
+
+    def __init__(
+        self,
+        media: Any | None = None,
+        playback_check_timeout_s: float = _YOUTUBE_PLAY_CHECK_TIMEOUT_S,
+    ) -> None:
+        self._media = media
+        self._playback_check_timeout_s = min(2.0, max(0.0, float(playback_check_timeout_s)))
     schema: dict[str, Any] = {
         "type": "object",
         "properties": {
@@ -366,13 +472,32 @@ class OpenAppTool:
 
     async def _try_focus_existing(self, app_name: str) -> ToolResult | None:
         """Focus and maximize an already-running single-instance app, or return None."""
+        # Off the event loop AND hard-bounded: the macOS raise path talks
+        # AX to the target app, and a busy target once held this for the
+        # CU dispatcher's entire 15 s action timeout (live 2026-07-21,
+        # Safari mid-load). On a timeout we simply fall through to the
+        # normal launch — `open -a` focuses a running app anyway.
         try:
             async with asyncio.timeout(4.0):
                 running = await asyncio.to_thread(window_state.is_app_running, app_name)
                 if running is None:
                     return None
+                # Raise by the known window handle through the HARDENED path — a
+                # plain focus is refused under the Windows foreground-lock, so an
+                # already-open-but-backgrounded app (the WhatsApp report) stayed
+                # behind everything. raise_window defeats that lock.
                 focused, _msg = await asyncio.to_thread(window_state.raise_window, running)
                 if focused:
+                    # ALSO maximize the already-open window (user request
+                    # 2026-07-23: an app Jarvis brings up must fill the screen,
+                    # not stay tiny — the live case was a small Chrome that was
+                    # already running, so the fresh-launch maximize never
+                    # applied). Same-monitor only; a fixed dialog / Wayland /
+                    # headless is left as-is. Best-effort — never fails the
+                    # focus. This is narrower than the CU-wide normalize_window
+                    # the maintainer disabled 2026-07-02 (which zoomed EVERY
+                    # foreground window mid-mission): here it is scoped to the
+                    # ONE app open_app was explicitly asked to bring up.
                     await asyncio.to_thread(window_state.maximize_window, running)
                     return ToolResult(
                         success=True,
@@ -383,6 +508,7 @@ class OpenAppTool:
                 "[open_app] already-running focus probe for %r exceeded "
                 "4s — falling through to a normal launch", app_name,
             )
+        # focus failed (e.g. foreground-lock) -> fall through to launch
         return None
 
     @staticmethod
@@ -393,19 +519,62 @@ class OpenAppTool:
             kwargs["creationflags"] = creationflags
         subprocess.Popen(argv, **kwargs)  # noqa: ASYNC220, S606
 
+    def _resolve_chrome_profile_args(
+        self,
+        target_value: str,
+        cli_args: str,
+        requested_profile: str | None,
+    ) -> tuple[list[str], str | None]:
+        """Resolve Chrome ``--profile-directory`` args, failing closed on missing profile."""
+        if not is_chrome_exe(target_value):
+            return [], None
+        profile_args = chrome_profile_launch_args(
+            target_value,
+            requested_profile=requested_profile,
+            cli_args=cli_args,
+            registry_profile=(
+                windows_default_browser_profile() if detect_platform() == "win32" else None
+            ),
+            config_profile=configured_chrome_profile(),
+        )
+        if (
+            requested_profile
+            and not profile_args
+            and extract_profile_directory_arg(cli_args) is None
+        ):
+            return [], f"Chrome profile '{requested_profile}' was not found."
+        return profile_args, None
+
     def _spawn_launch_target(
-        self, launch_target: Any, cli_args: str, requested_profile: str | None
+        self,
+        launch_target: Any,
+        cli_args: str,
+        requested_profile: str | None = None,
+        *,
+        profile_args: list[str] | None = None,
     ) -> None:
         """Dispatch a resolved launch target with shell=False and Chrome profile args."""
         kind, value = launch_target.kind, launch_target.value
         no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        resolved_profile_args = (
+            profile_args
+            if profile_args is not None
+            else self._resolve_chrome_profile_args(value, cli_args, requested_profile)[0]
+        )
+        # NOTE: every launch below is an intentional, plausibility-gated,
+        # shell=False process start (the whole purpose of this tool). The
+        # ASYNC220 (subprocess in async fn) / S606 (no-shell start) lints are
+        # suppressed per-line — the gate ran above and shell=False is hard.
         if kind == "open_a":
+            # macOS: `open -a <AppName> [--args <split-args>]`. shell=False.
             argv = ["open", "-a", value]
-            if cli_args:
-                argv += ["--args", *cli_args.split()]
+            extra_args = [*resolved_profile_args, *(cli_args.split() if cli_args else [])]
+            if extra_args:
+                argv += ["--args", *extra_args]
             self._spawn_detached(argv)
             return
         if kind == "xdg_open":
+            # Linux: `xdg-open <name>` (MIME/.desktop handler; takes no args).
             target = (
                 cli_args
                 if cli_args.startswith(("http://", "https://", "file://"))
@@ -414,32 +583,57 @@ class OpenAppTool:
             self._spawn_detached(["xdg-open", target])
             return
         if kind == "executable":
-            profile_args: list[str] = []
-            if detect_platform() == "win32" and is_chrome_exe(value):
-                profile_args = chrome_profile_launch_args(
-                    value,
-                    requested_profile=requested_profile,
-                    cli_args=cli_args,
-                    config_profile=configured_chrome_profile(),
-                )
+            # Direct executable on PATH/absolute. The Windows verb passes the
+            # raw cli_args string verbatim (AD-7, unchanged); the POSIX
+            # launchers split it into separate argv tokens.
             extra = (
                 ([cli_args] if detect_platform() == "win32" else cli_args.split())
                 if cli_args
                 else []
             )
-            self._spawn_detached([value, *profile_args, *extra], creationflags=no_window)
+            self._spawn_detached(
+                [value, *resolved_profile_args, *extra], creationflags=no_window
+            )
             return
+        # kind == "startfile" — Windows-only shell verb (AD-7).
         if hasattr(os, "startfile"):
             if cli_args:
-                os.startfile(value, "open", cli_args)  # noqa: S606
+                # The shell verb takes the arguments itself. They used to go
+                # through ``cmd /c start``, where the command interpreter reads
+                # ``&``, ``|`` and quotes in them as its own syntax and runs
+                # what follows.
+                os.startfile(value, "open", cli_args)  # type: ignore[attr-defined]  # noqa: S606
             else:
-                os.startfile(value)  # noqa: S606
+                os.startfile(value)  # type: ignore[attr-defined]  # noqa: S606
             return
+        # POSIX: URLs/paths resolve to "startfile" on every OS (the resolver's
+        # escape hatch runs before the platform branch), but exec'ing a URL
+        # dies with FileNotFoundError. Hand it to the OS opener instead
+        # (browser+URL fast-path).
         opener = "open" if detect_platform() == "darwin" else "xdg-open"
         self._spawn_detached([opener, value])
 
     async def _raise_launched_window(self, app_name: str) -> bool:
         """Best-effort foreground raise + maximize for a freshly launched app window."""
+        # Actively bring the freshly launched window to the foreground. A bare
+        # Popen / os.startfile is fire-and-forget: the new window is frequently
+        # left in the background (Windows foreground-lock-steal, a secondary
+        # monitor, or restored-minimized), which makes the foreground-following
+        # Computer-Use screenshot capture the WRONG screen and the mission fail.
+        # Best-effort — the launch already succeeded, so a raise miss never
+        # flips the result, it only softens the readback. Skipped for URLs/paths
+        # (the OS opener reuses an existing browser window; the app-name match
+        # would not apply).
+        #
+        # Also MAXIMIZE the freshly launched window so it fills its monitor
+        # instead of sitting tiny in the middle of a big desktop (user request
+        # 2026-07-23: Chrome/apps opened small + off-centre looked broken).
+        # Best-effort inside raise_after_launch: a fixed-size dialog, Wayland,
+        # or a headless session is left as-is, and it never changes the raise
+        # result. Skipped for URLs/paths (those reuse an existing browser window
+        # we must not resize). Hard overall cap: the poll (3s) plus a slow AX
+        # raise must never approach the CU dispatcher's 15s action budget — the
+        # launch already succeeded, the raise only softens the readback.
         try:
             async with asyncio.timeout(6.0):
                 raised, _ = await asyncio.to_thread(
@@ -464,6 +658,62 @@ class OpenAppTool:
         bound = str(cfg.get("chrome_profile_dir") or "").strip() if isinstance(cfg, dict) else ""
         return bound or None
 
+    @staticmethod
+    async def _browser_media_entries(media: Any) -> list[Any]:
+        list_fn = getattr(media, "list_sessions", None)
+        if callable(list_fn):
+            return [
+                e for e in await list_fn() if e.is_browser or e.is_youtube_music_app
+            ]
+        now = await media.now_playing()
+        return [now] if now is not None and (now.is_browser or now.is_youtube_music_app) else []
+
+    async def _poll_youtube_playback(self, media: Any) -> None:
+        from dodaios.plugins.tool._media_call import call_media_with_query  # noqa: PLC0415
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._playback_check_timeout_s
+        while True:
+            entries = await self._browser_media_entries(media)
+            if any(entry.is_playing for entry in entries):
+                return
+            paused = next((entry for entry in entries if entry.status == "paused"), None)
+            if paused is not None:
+                await call_media_with_query(media.play, paused.title or None)
+                return
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return
+            await asyncio.sleep(min(_YOUTUBE_PLAY_POLL_STEP_S, remaining))
+
+    async def _ensure_youtube_playback_started(
+        self, target_url: str, user_utterance: str
+    ) -> None:
+        """Bounded <=2.0s OS media-session check/nudge when a YouTube watch tab opens paused."""
+        if not _is_youtube_watch_url(target_url):
+            return
+        if not _YOUTUBE_PLAY_INTENT_RE.search(user_utterance or ""):
+            return
+        if self._playback_check_timeout_s <= 0:
+            return
+        try:
+            async with asyncio.timeout(2.0):
+                media = self._media
+                if media is None:
+                    from dodaios.platform.media_session import (  # noqa: PLC0415
+                        make_media_session_controller,
+                    )
+
+                    media = make_media_session_controller()
+                cap = await media.capability()
+                if not (cap.can_read and cap.can_control):
+                    return
+                await self._poll_youtube_playback(media)
+        except TimeoutError:
+            logger.debug("[open_app] YouTube OS media-session check timed out within 2.0s")
+        except Exception:  # broad-except: never fail a successful browser launch
+            logger.debug("[open_app] YouTube OS media-session nudge skipped", exc_info=True)
+
     async def _launch_and_check_raised(
         self,
         app_name: str,
@@ -472,23 +722,105 @@ class OpenAppTool:
         *,
         is_url: bool,
         is_path: bool,
+        reuse_existing: bool = True,
     ) -> tuple[Any, bool, str | None]:
-        if is_url and requested_profile and app_name.startswith(("http://", "https://")):
-            launched = await asyncio.to_thread(
-                open_url, app_name, chrome_profile=requested_profile
-            )
+        if (
+            is_url
+            and (requested_profile or configured_chrome_profile())
+            and app_name.startswith(("http://", "https://"))
+        ):
+            if reuse_existing:
+                launched = await asyncio.to_thread(
+                    open_url, app_name, chrome_profile=requested_profile
+                )
+            else:
+                launched = await asyncio.to_thread(
+                    open_url,
+                    app_name,
+                    chrome_profile=requested_profile,
+                    reuse_existing=False,
+                )
             if not launched:
-                err = f"Could not open URL {app_name} in Chrome profile {requested_profile}."
+                err = (
+                    f"Could not open URL {app_name} in Chrome profile {requested_profile}."
+                    if requested_profile
+                    else f"Could not open URL {app_name}."
+                )
                 return None, False, err
             return None, False, None
         launch_target = resolve_app_launch_target(app_name)
-        self._spawn_launch_target(launch_target, cli_args, requested_profile)
+        profile_args, profile_error = self._resolve_chrome_profile_args(
+            launch_target.value, cli_args, requested_profile
+        )
+        if profile_error is not None:
+            return None, False, profile_error
+        has_url_arg = _has_url_cli_arg(cli_args)
+        if (
+            not reuse_existing
+            and is_chrome_exe(launch_target.value)
+            and has_url_arg
+            and "--new-window" not in cli_args
+            and "--new-window" not in profile_args
+        ):
+            profile_args = [*profile_args, "--new-window"]
+        self._spawn_launch_target(
+            launch_target, cli_args, requested_profile, profile_args=profile_args
+        )
+        # Skip the 6s raise_after_launch poll for URLs, paths, and browser+URL
+        # tab opens (which reuse an existing browser window instead of spawning
+        # a fresh top-level window per tab).
         raised = (
             await self._raise_launched_window(app_name)
-            if not is_url and not is_path
+            if not is_url and not is_path and not has_url_arg
             else False
         )
         return launch_target, raised, None
+
+    @staticmethod
+    async def _resolve_youtube_launch_target(
+        target: str, user_utterance: str
+    ) -> tuple[str, str]:
+        if _should_resolve_youtube_watch(target, user_utterance):
+            resolved = await asyncio.to_thread(_resolve_youtube_watch_url_sync, target)
+            return resolved, resolved
+        if _is_youtube_watch_url(target) and _YOUTUBE_PLAY_INTENT_RE.search(user_utterance or ""):
+            autoplay_url = _ensure_youtube_autoplay_url(target)
+            return autoplay_url, autoplay_url
+        return target, ""
+
+    @staticmethod
+    async def _format_launch_result(
+        app_name: str,
+        launch_target: Any,
+        ctx: ExecutionContext,
+        *,
+        is_url: bool,
+        is_path: bool,
+        raised: bool,
+    ) -> str:
+        from dodaios.voice.action_phrases import action_phrase  # noqa: PLC0415
+
+        lang = _output_language(ctx)
+        output = action_phrase(
+            "open_app_launched_raised" if raised else "open_app_launched",
+            lang,
+            app=app_name,
+        )
+        if (
+            not is_url
+            and not is_path
+            and not raised
+            and launch_target is not None
+            and detect_platform() == "win32"
+            and is_chrome_exe(launch_target.value)
+            and await asyncio.to_thread(window_state.find_chrome_profile_picker_window) is not None
+        ):
+            logger.warning(
+                "[open_app] Chrome profile-picker window detected after launching %r",
+                app_name,
+            )
+            output += f" ({action_phrase('open_app_chrome_profile_picker', lang)})"
+        return output
 
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
         app_name = (args.get("app_name") or "").strip()
@@ -498,8 +830,15 @@ class OpenAppTool:
         if invalid is not None:
             return ToolResult(success=False, output=None, error=invalid)
 
+        # Off the event loop: the gate's layer-3 registry probes block (a
+        # subprocess `open -Ra` on macOS, .desktop globs on Linux) and would
+        # otherwise stall voice/WS dispatch for seconds.
         ok, reason, kind = await asyncio.to_thread(_is_plausible_app_name, app_name)
         if not ok:
+            # Error message with an explicit instruction to the brain,
+            # differentiated by rejection kind — a plausible but simply
+            # not-installed name must NOT be brushed off as an STT
+            # mishearing (that sent the agent in the wrong direction).
             hint = (
                 "The app is not installed/findable. If it exists, pass "
                 "the full path to its executable; otherwise ask the user "
@@ -516,6 +855,13 @@ class OpenAppTool:
                 error=f"App name '{app_name[:80]}' rejected ({reason}). {hint}",
             )
 
+        # Already-running short-circuit: if the app is open, focus its existing
+        # window instead of launching a second instance (saves a CU step — the
+        # "OBS is already in the taskbar" case). Conservative: only for plausible
+        # single-instance app names, never for URLs/paths or multi-instance apps,
+        # and only when reuse is requested. A focus failure falls through to a
+        # normal launch (never blocks). is_app_running is best-effort and never
+        # raises, so this can only help, never break, the launch path.
         reuse_existing = bool(args.get("reuse_existing", True))
         low = app_name.lower().removesuffix(".exe")
         is_url = app_name.startswith(("http://", "https://", "file://"))
@@ -536,44 +882,30 @@ class OpenAppTool:
                 return reused
 
         try:
-            if _should_resolve_youtube_watch(cli_args, ctx.user_utterance):
-                cli_args = await asyncio.to_thread(
-                    _resolve_youtube_watch_url_sync, cli_args
+            watch_url = ""
+            if is_url:
+                app_name, watch_url = await self._resolve_youtube_launch_target(
+                    app_name, ctx.user_utterance
                 )
+            cli_args, cli_watch = await self._resolve_youtube_launch_target(
+                cli_args, ctx.user_utterance
+            )
+            watch_url = cli_watch or watch_url
             launch_target, raised, launch_error = await self._launch_and_check_raised(
                 app_name,
                 cli_args,
                 requested_profile,
                 is_url=is_url,
                 is_path=is_path,
+                reuse_existing=reuse_existing,
             )
             if launch_error is not None:
                 return ToolResult(success=False, output=None, error=launch_error)
-            from dodaios.voice.action_phrases import action_phrase  # noqa: PLC0415
-
-            lang = _output_language(ctx)
-            output = action_phrase(
-                "open_app_launched_raised" if raised else "open_app_launched",
-                lang,
-                app=app_name,
+            if watch_url:
+                await self._ensure_youtube_playback_started(watch_url, ctx.user_utterance)
+            output = await self._format_launch_result(
+                app_name, launch_target, ctx, is_url=is_url, is_path=is_path, raised=raised
             )
-            if (
-                not is_url
-                and not is_path
-                and not raised
-                and launch_target is not None
-                and detect_platform() == "win32"
-                and is_chrome_exe(launch_target.value)
-                and await asyncio.to_thread(window_state.find_chrome_profile_picker_window)
-                is not None
-            ):
-                logger.warning(
-                    "[open_app] Chrome profile-picker window detected after launching %r",
-                    app_name,
-                )
-                output += (
-                    " (Chrome profile picker is open — select a profile or pass a profile name.)"
-                )
             return ToolResult(success=True, output=output)
         except FileNotFoundError:
             from dodaios.voice.action_phrases import action_phrase  # noqa: PLC0415

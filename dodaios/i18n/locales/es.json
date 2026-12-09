@@ -345,6 +345,7 @@
         "open_app_launched": "Iniciado: {app}",
         "open_app_launched_raised": "Iniciado y traído al frente: {app}",
         "open_app_not_found": "No se encontró la aplicación '{app}'.",
+        "open_app_chrome_profile_picker": "El selector de perfiles de Chrome está abierto; selecciona un perfil o indica un nombre de perfil.",
         "cu_not_wired": "El control de pantalla está desactivado en este equipo. Actívalo en la configuración con computer_use.enabled y reiníciame una vez.",
         "cu_dispatch_ack": "Voy. Lo hago directamente en la pantalla y te aviso cuando termine.",
         "cu_awaiting_elevation": "Esto requiere permisos de administrador. Confirma el aviso de seguridad una vez y continúo.",

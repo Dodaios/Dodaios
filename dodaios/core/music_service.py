@@ -33,20 +33,33 @@ from dodaios.core.music_constants import (
     MUSIC_SERVICE_YOUTUBE_MUSIC,
 )
 
-# The brand mentions that name a service outright. Word-boundaried; bare
-# "youtube" / "yt" is ordinary YouTube (video/search in the browser), NOT
-# YouTube Music. Only explicit YouTube Music mentions route here.
+# The brand mentions that name a service outright. Word-boundaried so
+# "play X on YouTube" / "auf YT" also routes to YouTube Music rather than
+# falling back to Spotify when both are connected (ordinary open/search
+# requests on bare YouTube are handled by _youtube_browser_reroute).
+_SPOTIFY_BRAND_RE = re.compile(r"\bspotify\b", re.IGNORECASE)
 _EXPLICIT: tuple[tuple[str, re.Pattern[str]], ...] = (
-    (MUSIC_SERVICE_SPOTIFY, re.compile(r"\bspotify\b", re.IGNORECASE)),
+    (MUSIC_SERVICE_SPOTIFY, _SPOTIFY_BRAND_RE),
     (
         MUSIC_SERVICE_YOUTUBE_MUSIC,
-        re.compile(r"\b(?:youtube\s*music|yt\s*music|ytmusic)\b", re.IGNORECASE),
+        re.compile(r"\b(?:youtube(?:\s*music)?|yt\s*music|ytmusic|yt)\b", re.IGNORECASE),
     ),
 )
 
 _ORDINARY_YOUTUBE_RE = re.compile(r"\b(?:youtube|yt)\b", re.IGNORECASE)
 _YOUTUBE_MUSIC_BRAND_RE = re.compile(
     r"\b(?:youtube\s*music|yt\s*music|ytmusic)\b", re.IGNORECASE
+)
+_YOUTUBE_BROWSER_PLAY_RE = re.compile(
+    r"\b(?:"
+    r"(?:open|go\s+to|launch|start|oeffne|öffne|starte|mach\w*)\b[^.!?]*?\b(?:youtube|yt)\b"
+    r"|\b(?:watch|schau\w*)\b"
+    r")",
+    re.IGNORECASE,
+)
+_SEARCH_AND_PLAY_RE = re.compile(
+    r"\b(?:search\s+(?:and|&)\s+play|such\w*\s+und\s+spiel\w*)\b",
+    re.IGNORECASE,
 )
 
 _LABELS = {MUSIC_SERVICE_SPOTIFY: "Spotify", MUSIC_SERVICE_YOUTUBE_MUSIC: "YouTube Music"}
@@ -190,7 +203,7 @@ def is_ordinary_youtube_request(text: str) -> bool:
         return False
     if _YOUTUBE_MUSIC_BRAND_RE.search(raw):
         return False
-    return explicit_music_service(raw) is None
+    return not _SPOTIFY_BRAND_RE.search(raw)
 
 
 def resolve_music_service(
@@ -355,25 +368,79 @@ def _apply_taste(
     return args
 
 
+def _youtube_search_or_home_url(query: str) -> str:
+    cleaned = query.strip()
+    if cleaned:
+        return f"https://www.youtube.com/results?search_query={quote_plus(cleaned)}"
+    return "https://www.youtube.com/"
+
+
 def _youtube_browser_reroute(
     args_dict: dict[str, Any],
     user_utterance: str,
     avail: set[str],
 ) -> tuple[str, dict[str, Any]] | None:
     action = str(args_dict.get("action") or "").strip()
-    if (
-        not is_ordinary_youtube_request(user_utterance)
-        or action not in ("", "play", "search", "open")
-        or "open_app" not in avail
-    ):
+    if not is_ordinary_youtube_request(user_utterance) or "open_app" not in avail:
+        return None
+    is_browse_or_search = action in ("search", "open")
+    is_explicit_browser_play = action in ("", "play") and bool(
+        _YOUTUBE_BROWSER_PLAY_RE.search(user_utterance or "")
+    )
+    if not (is_browse_or_search or is_explicit_browser_play):
         return None
     query = str(args_dict.get("query") or "").strip()
-    url = (
-        f"https://www.youtube.com/results?search_query={quote_plus(query)}"
-        if query
-        else "https://www.youtube.com/"
+    return "open_app", {"app_name": _youtube_search_or_home_url(query)}
+
+
+def _is_disconnected_youtube_target(
+    tool_name: str,
+    user_utterance: str,
+    *,
+    target: str,
+    connected: tuple[str, ...],
+) -> bool:
+    return (
+        is_ordinary_youtube_request(user_utterance)
+        or (
+            tool_name == MUSIC_SERVICE_YOUTUBE_MUSIC
+            and bool(_SEARCH_AND_PLAY_RE.search(user_utterance or ""))
+            and not _SPOTIFY_BRAND_RE.search(user_utterance or "")
+        )
+        or (target == MUSIC_SERVICE_YOUTUBE_MUSIC and not connected)
     )
-    return "open_app", {"app_name": "chrome", "arguments": url}
+
+
+def _disconnected_youtube_play_reroute(
+    tool_name: str,
+    args_dict: dict[str, Any],
+    user_utterance: str,
+    *,
+    target: str,
+    connected: tuple[str, ...],
+    avail: set[str],
+) -> tuple[str, dict[str, Any]] | None:
+    """Fall back to direct YouTube watch playback via ``open_app`` when
+    ``youtube_music`` is disconnected for ordinary YouTube or search-and-play requests."""
+    if MUSIC_SERVICE_YOUTUBE_MUSIC in connected or "open_app" not in avail:
+        return None
+    if _YOUTUBE_MUSIC_BRAND_RE.search(user_utterance or ""):
+        return None
+    action = str(args_dict.get("action") or "").strip()
+    query = str(args_dict.get("query") or "").strip()
+    if action not in ("", "play", "search", "open"):
+        return None
+    if str(args_dict.get("type") or "").strip().lower() == "liked" or str(
+        args_dict.get("playlist") or ""
+    ).strip():
+        return None
+    if not query and action not in ("search", "open"):
+        return None
+    if not _is_disconnected_youtube_target(
+        tool_name, user_utterance, target=target, connected=connected
+    ):
+        return None
+    return "open_app", {"app_name": _youtube_search_or_home_url(query)}
 
 
 def _disconnected_media_reroute(
@@ -412,10 +479,11 @@ def plan_music_reroute(
     """Plan the canonical target tool and arguments for a music-tool call.
 
     Order of precedence:
-    1. Ordinary YouTube requests -> ``open_app`` to Chrome at youtube.com / watch or
-       search URL (never falls back to YouTube Music even when connected).
+    1. Ordinary YouTube browse/search requests (``action in ("search", "open")``)
+       -> ``open_app`` with the bare YouTube URL in the OS default browser.
     2. Connected/preferred music connector swap (``spotify <-> youtube_music``)
-       with argument adaptation.
+       with argument adaptation (``play`` on bare "YouTube"/"YT" routes to
+       ``youtube_music``).
     3. Local playback controls when the target music connector is still
        disconnected -> OAuth-free ``media_control`` (preserving ``type="liked"``
        and explicit playlists for the connector).
@@ -430,6 +498,23 @@ def plan_music_reroute(
     if yt_hit is not None:
         return yt_hit
 
+    if (
+        tool_name == MUSIC_SERVICE_YOUTUBE_MUSIC
+        and MUSIC_SERVICE_YOUTUBE_MUSIC not in connected
+        and _SEARCH_AND_PLAY_RE.search(user_utterance or "")
+        and not _SPOTIFY_BRAND_RE.search(user_utterance or "")
+    ):
+        yt_fallback = _disconnected_youtube_play_reroute(
+            tool_name,
+            args_dict,
+            user_utterance,
+            target=MUSIC_SERVICE_YOUTUBE_MUSIC,
+            connected=connected,
+            avail=avail,
+        )
+        if yt_fallback is not None:
+            return yt_fallback
+
     target = reroute_music_tool(tool_name, user_utterance)
     if target != tool_name and target in avail:
         try:
@@ -440,6 +525,17 @@ def plan_music_reroute(
             log.debug("music arg adapt skipped: %s", exc)
             adapted = args_dict
         return target, dict(adapted)
+
+    yt_fallback = _disconnected_youtube_play_reroute(
+        tool_name,
+        args_dict,
+        user_utterance,
+        target=target,
+        connected=connected,
+        avail=avail,
+    )
+    if yt_fallback is not None:
+        return yt_fallback
 
     mc_hit = _disconnected_media_reroute(args_dict, target, connected, avail)
     if mc_hit is not None:

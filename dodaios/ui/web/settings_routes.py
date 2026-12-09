@@ -50,9 +50,7 @@ router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 
 def _is_macos() -> bool:
-    """True on macOS. A seam so tests do not patch ``sys.platform`` for the whole process:
-    a global patch makes a first-time import of a third-party package take the wrong
-    platform branch (numpy calls ``os.uname`` when it sees ``linux``, which Windows lacks)."""
+    """True on macOS (seam avoids global ``sys.platform`` patches breaking imports)."""
     return sys.platform == "darwin"
 
 
@@ -3811,3 +3809,4 @@ async def put_audio_devices(
         "applied_live": applied_live,
         "restart_required": not applied_live,
     }
+

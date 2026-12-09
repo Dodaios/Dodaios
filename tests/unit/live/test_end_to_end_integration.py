@@ -159,8 +159,8 @@ def _write_chrome_local_state(user_data: Path) -> None:
                             "active_time": 100.0,
                         },
                         "Profile 2": {
-                            "name": "Krishna",
-                            "gaia_name": "Krishna",
+                            "name": "Alex",
+                            "gaia_name": "Alex",
                             "user_name": APPROVED_ACCOUNT_EMAILS[1],
                             "active_time": 200.0,
                         },
@@ -194,6 +194,7 @@ def _wire_chrome_spawn_stubs(
     user_data: Path,
     spawned: list[list[str]],
 ) -> None:
+    chrome_exe = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
     monkeypatch.setattr(oa, "detect_platform", lambda: "win32")
     monkeypatch.setattr(cp, "detect_platform", lambda: "win32")
     monkeypatch.setattr(cp, "chrome_user_data_dir", lambda _env=None: user_data)
@@ -202,9 +203,16 @@ def _wire_chrome_spawn_stubs(
     monkeypatch.setattr(
         oa,
         "resolve_app_launch_target",
-        lambda _n: LaunchTarget(
-            "executable", r"C:\Program Files\Google\Chrome\Application\chrome.exe"
-        ),
+        lambda _n: LaunchTarget("executable", chrome_exe),
+    )
+    monkeypatch.setattr(op, "detect_capabilities", lambda: SimpleNamespace(display_present=True))
+    monkeypatch.setattr(op, "detect_platform", lambda: "win32")
+    monkeypatch.setattr(op, "_windows_browser_candidates", lambda: [chrome_exe])
+    monkeypatch.setattr(op, "_windows_default_browser_profile", lambda: None)
+    monkeypatch.setattr(
+        op.subprocess,
+        "Popen",
+        lambda argv, **_kw: spawned.append(list(argv)),
     )
     monkeypatch.setattr(op, "configured_chrome_profile", lambda: None)
     monkeypatch.setattr(oa, "configured_chrome_profile", lambda: None)
@@ -217,6 +225,10 @@ def _wire_chrome_spawn_stubs(
         oa,
         "_resolve_youtube_watch_url_sync",
         lambda _url: "https://www.youtube.com/watch?v=jfKfPfyJRdk",
+    )
+    monkeypatch.setattr(
+        "dodaios.platform.media_session.make_media_session_controller",
+        lambda: _FakeMediaController(),
     )
 
 

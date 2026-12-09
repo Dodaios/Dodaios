@@ -345,6 +345,7 @@
         "open_app_launched": "Launched: {app}",
         "open_app_launched_raised": "Launched and brought to the front: {app}",
         "open_app_not_found": "Application '{app}' was not found.",
+        "open_app_chrome_profile_picker": "Chrome profile picker is open — select a profile or pass a profile name.",
         "cu_not_wired": "Screen control is switched off on this machine. Turn it on in the config with computer_use.enabled, then restart me once.",
         "cu_dispatch_ack": "On it. I'll handle that on screen and let you know when it's done.",
         "cu_awaiting_elevation": "This needs administrator rights. Please confirm the security prompt once, then I'll keep going.",

@@ -40,7 +40,7 @@ def _loop() -> ToolUseLoop:
     return ToolUseLoop(brain=_FakeBrain(), executor=_FakeExecutor(), tools=tools)
 
 
-def test_ordinary_youtube_reroutes_disconnected_youtube_music_to_open_app_chrome(
+def test_ordinary_youtube_search_reroutes_to_default_browser(
     monkeypatch,
 ) -> None:
     monkeypatch.setattr(ms, "connected_music_services", lambda: ())
@@ -48,15 +48,31 @@ def test_ordinary_youtube_reroutes_disconnected_youtube_music_to_open_app_chrome
     tool, name, args = loop._reroute_music_tool(
         loop._tools["youtube_music"],
         "youtube_music",
-        {"action": "play", "query": "python tutorials"},
-        "pull up python tutorials on youtube",
+        {"action": "search", "query": "python tutorials"},
+        "search youtube for python tutorials",
     )
     assert name == "open_app"
     assert tool is loop._tools["open_app"]
     assert args == {
-        "app_name": "chrome",
-        "arguments": "https://www.youtube.com/results?search_query=python+tutorials",
+        "app_name": "https://www.youtube.com/results?search_query=python+tutorials",
     }
+
+
+def test_play_on_youtube_is_not_intercepted_as_browser_search(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(ms, "connected_music_services", lambda: ("spotify", "youtube_music"))
+    monkeypatch.setattr(ms, "preferred_music_service", lambda: "spotify")
+    loop = _loop()
+    tool, name, args = loop._reroute_music_tool(
+        loop._tools["spotify"],
+        "spotify",
+        {"action": "play", "query": "lofi beats", "type": "track"},
+        "play lofi beats on YouTube",
+    )
+    assert name == "youtube_music"
+    assert tool is loop._tools["youtube_music"]
+    assert args == {"action": "play", "query": "lofi beats", "type": "song"}
 
 
 def test_disconnected_local_media_control_reroutes_to_media_control(monkeypatch) -> None:
@@ -104,14 +120,13 @@ def test_ordinary_youtube_resolves_open_app_from_internal_tools(monkeypatch) -> 
     tool, name, args = loop._reroute_music_tool(
         visible_tools["youtube_music"],
         "youtube_music",
-        {"action": "play", "query": "lofi beats"},
-        "open lofi beats on youtube",
+        {"action": "search", "query": "lofi beats"},
+        "search youtube for lofi beats",
     )
     assert name == "open_app"
     assert tool is internal_tools["open_app"]
     assert args == {
-        "app_name": "chrome",
-        "arguments": "https://www.youtube.com/results?search_query=lofi+beats",
+        "app_name": "https://www.youtube.com/results?search_query=lofi+beats",
     }
 
 
@@ -184,14 +199,13 @@ def test_live_tools_reroutes_ordinary_youtube_and_disconnected_control(monkeypat
         SimpleNamespace(name="media_control"),
     )
 
-    live.user_text = "play jazz on youtube"
+    live.user_text = "search youtube for jazz"
     target, planned = live._maybe_reroute_music(
-        "youtube_music", {"action": "play", "query": "jazz"}, catalog
+        "youtube_music", {"action": "search", "query": "jazz"}, catalog
     )
     assert target == "open_app"
     assert planned == {
-        "app_name": "chrome",
-        "arguments": "https://www.youtube.com/results?search_query=jazz",
+        "app_name": "https://www.youtube.com/results?search_query=jazz",
     }
 
     live.user_text = "pause the video"
@@ -202,7 +216,7 @@ def test_live_tools_reroutes_ordinary_youtube_and_disconnected_control(monkeypat
     assert planned == {"action": "pause"}
 
 
-def test_ordinary_youtube_does_not_fall_back_to_connected_youtube_music(
+def test_ordinary_youtube_search_does_not_fall_back_to_connected_youtube_music(
     monkeypatch,
 ) -> None:
     monkeypatch.setattr(ms, "connected_music_services", lambda: ("youtube_music", "spotify"))
@@ -211,12 +225,45 @@ def test_ordinary_youtube_does_not_fall_back_to_connected_youtube_music(
     tool, name, args = loop._reroute_music_tool(
         loop._tools["youtube_music"],
         "youtube_music",
-        {"action": "play", "query": "lofi beats"},
-        "play lofi beats on youtube",
+        {"action": "search", "query": "lofi beats"},
+        "search youtube for lofi beats",
     )
     assert name == "open_app"
     assert tool is loop._tools["open_app"]
     assert args == {
-        "app_name": "chrome",
-        "arguments": "https://www.youtube.com/results?search_query=lofi+beats",
+        "app_name": "https://www.youtube.com/results?search_query=lofi+beats",
     }
+
+
+def test_play_on_youtube_when_ytmusic_disconnected_reroutes_to_open_app_not_spotify(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(ms, "connected_music_services", lambda: ("spotify",))
+    monkeypatch.setattr(ms, "preferred_music_service", lambda: "spotify")
+    loop = _loop()
+    tool, name, args = loop._reroute_music_tool(
+        loop._tools["youtube_music"],
+        "youtube_music",
+        {"action": "play", "query": "Timeless"},
+        "play Timeless on YouTube",
+    )
+    assert name == "open_app"
+    assert tool is loop._tools["open_app"]
+    assert args == {"app_name": "https://www.youtube.com/results?search_query=Timeless"}
+
+
+def test_search_and_play_when_ytmusic_disconnected_reroutes_to_open_app(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(ms, "connected_music_services", lambda: ("spotify",))
+    monkeypatch.setattr(ms, "preferred_music_service", lambda: "spotify")
+    loop = _loop()
+    tool, name, args = loop._reroute_music_tool(
+        loop._tools["youtube_music"],
+        "youtube_music",
+        {"action": "play", "query": "Timeless"},
+        "search and play Timeless",
+    )
+    assert name == "open_app"
+    assert tool is loop._tools["open_app"]
+    assert args == {"app_name": "https://www.youtube.com/results?search_query=Timeless"}

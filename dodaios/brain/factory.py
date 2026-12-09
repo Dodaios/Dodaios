@@ -630,18 +630,18 @@ def _load_local_action_tools(
     """Load hidden tools for the deterministic local-action fast path."""
     from dodaios.plugins.tool.dispatch_to_harness import DispatchToHarnessTool
     from dodaios.plugins.tool.hotkey import HotkeyTool
+    from dodaios.plugins.tool.media_control import MediaControlTool
     from dodaios.plugins.tool.open_app import OpenAppTool
     from dodaios.plugins.tool.reset_orb_position import ResetOrbPositionTool
     from dodaios.plugins.tool.type_text import TypeTextTool
 
     return {
         "open_app": OpenAppTool(),
+        "media_control": MediaControlTool(),
         "type_text": TypeTextTool(),
         "hotkey": HotkeyTool(),
         "dispatch_to_harness": DispatchToHarnessTool(
-            bus=bus,
-            manager=harness_manager,
-            max_output_chars=config.harness.max_output_chars,
+            bus=bus, manager=harness_manager, max_output_chars=config.harness.max_output_chars,
         ),
         # ADR-0016 L2: voice-driven orb recovery
         # ("Orb zurück" /  # i18n-allow
@@ -906,6 +906,18 @@ def _wire_router_vision(
         return None, None
     try:
         from dodaios.vision.engine import VisionEngine
+
+        # Computer-Use capture strategy (Problem 1, 2026-06-28). The
+        # [computer_use].monitor policy ("primary" default) drives the G8
+        # MOVE-to-primary hook (ctx.monitor), but the screenshot CAPTURE
+        # must FOLLOW the foreground/target window — pinning it to the
+        # primary made CU film an EMPTY primary and "do nothing" whenever
+        # the target app sat on a secondary monitor. Following the window
+        # (consistent with _capture_monitor_geometry, which already does)
+        # means CU works on main when the target is moved there and on the
+        # secondary when a window can't be moved, instead of freezing. The
+        # negative-X absolute-click fix makes secondary clicks land. "all"
+        # still captures the whole virtual desktop.
         from dodaios.vision.screenshot import cu_capture_strategy  # noqa: PLC0415
 
         _cu_monitor = getattr(
@@ -963,6 +975,8 @@ def _wire_computer_use_context(
             for name, tool in tools.items()
             if name in {"screenshot", "run_shell"}
         }
+        # Action-registry actions need their corresponding tools in the cu_tools
+        # dict — loaded directly from entry_points (not in ROUTER_TOOLS).
         from dodaios.core.entry_points import entry_points as _eps
 
         _cu_extra = {
@@ -974,6 +988,7 @@ def _wire_computer_use_context(
             "hotkey",
             "move-mouse",
             "open-app",
+            # Multi-step robustness primitives (Set-of-Marks ReAct loop).
             "click-element",
             "scroll",
             "wait-for-element",
@@ -987,10 +1002,13 @@ def _wire_computer_use_context(
                 if _inst.name not in cu_tools:
                     cu_tools[_inst.name] = _inst
             except Exception as _exc:  # noqa: BLE001
+                # WARNING, not debug: a silently vanished CU tool makes every
+                # plan naming it fail at execute time (2026-07-06 forensic).
                 log.warning(
                     "CU tool '%s' failed to load and is DROPPED from the "
                     "Computer-Use tool set: %s", _ep.name, _exc,
                 )
+        # Route drag through ToolExecutor for risk-tier / audit parity (audit #13).
         try:
             from dodaios.plugins.tool.drag import DragTool  # noqa: PLC0415
 
@@ -1000,6 +1018,7 @@ def _wire_computer_use_context(
                 "CU drag tool failed to load and is DROPPED from the "
                 "Computer-Use tool set: %s", _exc,
             )
+        # Wave 3: optionally build the native Gemini computer_use engine.
         native_cu = None
         try:
             from dodaios.harness.native_computer_use import GeminiNativeCU
@@ -1012,6 +1031,8 @@ def _wire_computer_use_context(
                 )
         except Exception as _exc:  # noqa: BLE001 — never block CU bootstrap
             log.debug("native CU engine not built: %s", _exc)
+        # Emergency Stop (deep-dive 2026-07-15, C-02): bind the process-wide
+        # kill switch to THIS bus so every KillRequested cancels active CU tokens.
         from dodaios.control import get_kill_switch  # noqa: PLC0415
 
         cu_kill_switch = get_kill_switch()
@@ -1045,7 +1066,12 @@ def _wire_computer_use_context(
             capture_scope=getattr(cu_cfg, "capture_scope", "window"),
             normalize_window=getattr(cu_cfg, "normalize_window", False),
         ))
+        # Hot-reload: refresh step_budget / timeout / replan knobs on
+        # ConfigReloaded without an app restart (idempotent per bus).
         subscribe_context_reload(bus)
+        # Screen indicator (yellow CU border + Esc-to-cancel): a bus
+        # subscription only — the PySide6 sidecar spawns lazily on the
+        # first CUControlStarted (AP-26).
         try:
             from dodaios.cu.indicator.controller import (  # noqa: PLC0415
                 wire_cu_indicator,

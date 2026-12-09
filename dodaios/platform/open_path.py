@@ -269,6 +269,11 @@ def _windows_default_browser_profile() -> str | None:
     return _parse_profile_from_shell_command(command) if command else None
 
 
+def windows_default_browser_profile() -> str | None:
+    """Public wrapper returning the default Windows browser ``--profile-directory``."""
+    return _windows_default_browser_profile()
+
+
 def _windows_chrome_registry_exes() -> list[str]:
     """Query Windows App Paths and ChromeHTML for ``chrome.exe`` locations."""
     try:
@@ -359,27 +364,67 @@ def _resolve_requested_chrome_profile(chrome_profile: str | None) -> str | None:
     if not raw:
         return None
     resolved = resolve_chrome_profile_directory(raw)
-    if resolved and is_profile_dir(resolved):
-        return resolved
-    return raw if is_profile_dir(raw) else None
+    return resolved if resolved and is_profile_dir(resolved) else None
 
 
-def _chrome_url_argv(exe: str, url: str, *, chrome_profile: str | None = None) -> list[str]:
+def _resolve_effective_url_profile(
+    chrome_profile: str | None,
+) -> tuple[str | None, bool]:
+    """Resolve explicit or configured Chrome profile for URL launches.
+
+    Returns ``(profile_dir, ok)``. When an explicit *chrome_profile* is given
+    and cannot be resolved, ``ok`` is ``False`` so callers never silently fall
+    back to ``[ui] chrome_profile``, registry defaults, or ``last_used``.
+    """
+    explicit = (chrome_profile or "").strip()
+    if explicit:
+        resolved = _resolve_requested_chrome_profile(explicit)
+        if not resolved:
+            log.warning(
+                "open_url: requested Chrome profile %r did not resolve — refusing fallback",
+                explicit,
+            )
+            return None, False
+        return resolved, True
+    configured = configured_chrome_profile()
+    return (_resolve_requested_chrome_profile(configured) if configured else None), True
+
+
+def _chrome_url_argv(
+    exe: str,
+    url: str,
+    *,
+    chrome_profile: str | None = None,
+    reuse_existing: bool = True,
+) -> list[str]:
     """Build Windows browser argv, injecting the approved Chrome profile if known."""
     if is_chrome_exe(exe):
-        req = _resolve_requested_chrome_profile(chrome_profile) if chrome_profile else None
+        explicit = (chrome_profile or "").strip()
+        if explicit:
+            req = _resolve_requested_chrome_profile(explicit)
+            if req is None:
+                return [exe, url] if reuse_existing else [exe, "--new-window", url]
+        else:
+            req = None
         extra = chrome_profile_launch_args(
             exe,
             requested_profile=req,
             registry_profile=_windows_default_browser_profile(),
             config_profile=configured_chrome_profile(),
         )
+        if not reuse_existing and "--new-window" not in extra:
+            extra = [*extra, "--new-window"]
         if extra:
             return [exe, *extra, url]
     return [exe, url]
 
 
-def _open_url_windows(url: str, *, chrome_profile: str | None = None) -> bool:
+def _open_url_windows(
+    url: str,
+    *,
+    chrome_profile: str | None = None,
+    reuse_existing: bool = True,
+) -> bool:
     """Open *url* in a visible browser on Windows. See :func:`open_url`.
 
     Launches a real browser exe DIRECTLY (CreateProcess, URL as one argv — ``&``
@@ -390,10 +435,11 @@ def _open_url_windows(url: str, *, chrome_profile: str | None = None) -> bool:
     finally to ShellExecute. Returns True once a launcher is dispatched.
     """
     host = urlparse(url).hostname
-    requested_profile = _resolve_requested_chrome_profile(chrome_profile)
-    effective_profile = requested_profile or _resolve_requested_chrome_profile(
-        configured_chrome_profile()
-    )
+    explicit_profile = (chrome_profile or "").strip()
+    effective_profile, ok = _resolve_effective_url_profile(chrome_profile)
+    if not ok:
+        return False
+    requested_profile = effective_profile if explicit_profile else None
     candidates = _windows_browser_candidates()
     if effective_profile:
         # Prefer Chrome first when a specific or configured Chrome profile is active.
@@ -401,7 +447,12 @@ def _open_url_windows(url: str, *, chrome_profile: str | None = None) -> bool:
     for exe in candidates:
         try:
             subprocess.Popen(  # noqa: S603
-                _chrome_url_argv(exe, url, chrome_profile=requested_profile),
+                _chrome_url_argv(
+                    exe,
+                    url,
+                    chrome_profile=requested_profile,
+                    reuse_existing=reuse_existing,
+                ),
                 creationflags=NO_WINDOW_CREATIONFLAGS,
                 close_fds=True,
             )
@@ -474,21 +525,31 @@ def _run_opener_checked(argv: list[str]) -> bool:
     return proc.returncode == 0
 
 
-def _open_url_macos(url: str, *, chrome_profile: str | None = None) -> bool:
+def _open_url_macos(
+    url: str,
+    *,
+    chrome_profile: str | None = None,
+    reuse_existing: bool = True,
+) -> bool:
     """Open *url* on macOS: the default handler via ``open``, then explicit
     ``open -a <App>`` fallbacks if the default association is broken. See
     :func:`open_url`. Honest: returns False if nothing opened.
     """
     host = urlparse(url).hostname
-    resolved_profile = _resolve_requested_chrome_profile(chrome_profile)
+    resolved_profile, ok = _resolve_effective_url_profile(chrome_profile)
+    if not ok:
+        return False
     if resolved_profile:
+        chrome_args = [f"--profile-directory={resolved_profile}"]
+        if not reuse_existing:
+            chrome_args.append("--new-window")
         if _run_opener_checked(
             [
                 "open",
                 "-na",
                 "Google Chrome",
                 "--args",
-                f"--profile-directory={resolved_profile}",
+                *chrome_args,
                 url,
             ]
         ):
@@ -510,7 +571,12 @@ def _open_url_macos(url: str, *, chrome_profile: str | None = None) -> bool:
     return False
 
 
-def _open_url_linux(url: str, *, chrome_profile: str | None = None) -> bool:
+def _open_url_linux(
+    url: str,
+    *,
+    chrome_profile: str | None = None,
+    reuse_existing: bool = True,
+) -> bool:
     """Open *url* on Linux: the default handler via ``xdg-open``, then a real
     browser binary probed on PATH if that fails (broken/absent xdg associations on
     a minimal desktop). See :func:`open_url`. Honest: returns False if nothing
@@ -518,15 +584,21 @@ def _open_url_linux(url: str, *, chrome_profile: str | None = None) -> bool:
     so it mirrors the Windows direct launch — success means the process started.
     """
     host = urlparse(url).hostname
-    resolved_profile = _resolve_requested_chrome_profile(chrome_profile)
+    resolved_profile, ok = _resolve_effective_url_profile(chrome_profile)
+    if not ok:
+        return False
     if resolved_profile:
         for binname in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
             exe = shutil.which(binname)
             if not exe:
                 continue
             try:
+                argv = [exe, f"--profile-directory={resolved_profile}"]
+                if not reuse_existing:
+                    argv.append("--new-window")
+                argv.append(url)
                 subprocess.Popen(  # noqa: S603
-                    [exe, f"--profile-directory={resolved_profile}", url],
+                    argv,
                     creationflags=NO_WINDOW_CREATIONFLAGS,
                     close_fds=True,
                 )
@@ -560,7 +632,12 @@ def _open_url_linux(url: str, *, chrome_profile: str | None = None) -> bool:
     return False
 
 
-def open_url(url: str, *, chrome_profile: str | None = None) -> bool:
+def open_url(
+    url: str,
+    *,
+    chrome_profile: str | None = None,
+    reuse_existing: bool = True,
+) -> bool:
     """Open *url* in the user's web browser. ``http``/``https`` only.
 
     The embedded desktop WebView2 cannot open external browser tabs (a
@@ -590,10 +667,16 @@ def open_url(url: str, *, chrome_profile: str | None = None) -> bool:
         return False
     plat = detect_platform()
     if plat == "win32":
-        return _open_url_windows(url, chrome_profile=chrome_profile)
+        return _open_url_windows(
+            url, chrome_profile=chrome_profile, reuse_existing=reuse_existing
+        )
     if plat == "darwin":
-        return _open_url_macos(url, chrome_profile=chrome_profile)
-    return _open_url_linux(url, chrome_profile=chrome_profile)
+        return _open_url_macos(
+            url, chrome_profile=chrome_profile, reuse_existing=reuse_existing
+        )
+    return _open_url_linux(
+        url, chrome_profile=chrome_profile, reuse_existing=reuse_existing
+    )
 
 
 # A chat link must never launch a program. Media, documents and folders open
@@ -938,4 +1021,5 @@ __all__ = [
     "open_url",
     "prepare_chat_open",
     "reveal_in_folder",
+    "windows_default_browser_profile",
 ]

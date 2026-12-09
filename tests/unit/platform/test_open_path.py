@@ -460,3 +460,106 @@ def test_is_program_like_refuses_an_executable_bit_on_posix(tmp_path: Path) -> N
     doc.chmod(0o755)
     assert op.is_program_like(prog) is True
     assert op.is_program_like(doc) is False
+
+
+def test_open_url_respects_configured_chrome_profile_cross_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from dodaios.platform import chromium_profile as cp
+
+    user_data = tmp_path / "User Data"
+    user_data.mkdir(parents=True)
+    (user_data / "Local State").write_text(
+        json.dumps(
+            {
+                "profile": {
+                    "last_used": "Default",
+                    "info_cache": {
+                        "Default": {"name": "Personal"},
+                        "Profile 4": {"name": "Visuals"},
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    run_calls: list[list[str]] = []
+    popen_calls: list[list[str]] = []
+    monkeypatch.setattr(cp, "chrome_user_data_dir", lambda _env=None: user_data)
+    monkeypatch.setattr(op, "detect_capabilities", lambda: _caps())
+    monkeypatch.setattr(op, "configured_chrome_profile", lambda: "Visuals")
+
+    with patch.object(op, "detect_platform", return_value="darwin"), patch.object(
+        cp, "detect_platform", return_value="darwin"
+    ), patch.object(
+        op.subprocess, "run", side_effect=lambda argv, **_k: (run_calls.append(argv), _ok())[1]
+    ):
+        assert op.open_url("https://example.com") is True
+    assert run_calls == [
+        ["open", "-na", "Google Chrome", "--args", "--profile-directory=Profile 4", "https://example.com"]
+    ]
+
+    with patch.object(op, "detect_platform", return_value="linux"), patch.object(
+        cp, "detect_platform", return_value="linux"
+    ), patch.object(
+        op.shutil,
+        "which",
+        side_effect=lambda n: "/usr/bin/google-chrome" if n == "google-chrome" else None,
+    ), patch.object(
+        op.subprocess, "Popen", side_effect=lambda argv, **_k: popen_calls.append(argv)
+    ):
+        assert op.open_url("https://example.com") is True
+    assert popen_calls == [
+        ["/usr/bin/google-chrome", "--profile-directory=Profile 4", "https://example.com"]
+    ]
+
+
+@pytest.mark.parametrize("plat", ["win32", "darwin", "linux"])
+def test_open_url_refuses_fallback_when_explicit_profile_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plat: str
+) -> None:
+    import json
+
+    from dodaios.platform import chromium_profile as cp
+
+    user_data = tmp_path / "User Data"
+    user_data.mkdir(parents=True)
+    (user_data / "Local State").write_text(
+        json.dumps(
+            {"profile": {"last_used": "Default", "info_cache": {"Default": {"name": "Work"}}}}
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cp, "chrome_user_data_dir", lambda _env=None: user_data)
+    monkeypatch.setattr(cp, "detect_platform", lambda: plat)
+    monkeypatch.setattr(op, "detect_capabilities", lambda: _caps())
+    monkeypatch.setattr(op, "detect_platform", lambda: plat)
+    monkeypatch.setattr(op, "configured_chrome_profile", lambda: "Default")
+
+    with patch.object(op.subprocess, "Popen") as popen, patch.object(
+        op.subprocess, "run"
+    ) as run:
+        assert op.open_url("https://example.com", chrome_profile="Nonexistent Profile") is False
+        popen.assert_not_called()
+        run.assert_not_called()
+
+
+def test_open_url_windows_reuses_existing_window_by_default_and_opens_new_when_requested():
+    chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+    with patch.object(op, "detect_capabilities", return_value=_caps()), \
+         patch.object(op, "detect_platform", return_value="win32"), \
+         patch.object(op, "_windows_browser_candidates", return_value=[chrome]), \
+         patch.object(
+             op, "chrome_profile_launch_args", return_value=["--profile-directory=Profile 20"]
+         ), \
+         patch.object(op.subprocess, "Popen") as popen:
+        assert op.open_url("https://example.com/tab1", reuse_existing=True) is True
+        assert popen.call_args.args[0] == [
+            chrome, "--profile-directory=Profile 20", "https://example.com/tab1"
+        ]
+        assert op.open_url("https://example.com/tab2", reuse_existing=False) is True
+        assert popen.call_args.args[0] == [
+            chrome, "--profile-directory=Profile 20", "--new-window", "https://example.com/tab2"
+        ]

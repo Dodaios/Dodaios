@@ -345,6 +345,7 @@
         "open_app_launched": "Gestartet: {app}",
         "open_app_launched_raised": "Gestartet und nach vorn geholt: {app}",
         "open_app_not_found": "Anwendung '{app}' nicht gefunden.",
+        "open_app_chrome_profile_picker": "Die Chrome-Profilauswahl ist geöffnet — wähle ein Profil aus oder gib einen Profilnamen an.",
         "cu_not_wired": "Die Bildschirmsteuerung ist auf diesem Rechner aus. Schalte sie in der Konfiguration mit computer_use.enabled ein und starte mich einmal neu.",
         "cu_dispatch_ack": "Mach ich. Ich erledige das direkt am Bildschirm und sage Bescheid, sobald es fertig ist.",
         "cu_awaiting_elevation": "Das verlangt gerade Administrator-Rechte. Bitte bestätige die Sicherheitsabfrage einmal, dann mache ich weiter.",

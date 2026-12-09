@@ -22,7 +22,7 @@ from dodaios.platform import detect_platform
 
 log = logging.getLogger(__name__)
 
-CHROME_USER_DATA_REL = r"Google\Chrome\User Data"
+CHROME_USER_DATA_REL = Path("Google", "Chrome", "User Data")
 CHROME_USER_DATA_REL_DARWIN = "Library/Application Support/Google/Chrome"
 CHROME_USER_DATA_REL_LINUX = "google-chrome"
 
@@ -93,12 +93,18 @@ class ChromeProfileInfo:
 
 
 def is_chrome_exe(exe_or_name: str | None) -> bool:
-    """True when *exe_or_name* names Google Chrome's executable."""
+    """True when *exe_or_name* names Google Chrome's executable or app."""
     raw = (exe_or_name or "").strip().strip('"')
     if not raw:
         return False
     base = re.split(r"[\\/]", raw)[-1].lower()
-    return base in ("chrome", "chrome.exe")
+    return base in (
+        "chrome",
+        "chrome.exe",
+        "google chrome",
+        "google-chrome",
+        "google-chrome-stable",
+    )
 
 
 def is_profile_dir(value: str | None) -> bool:
@@ -303,6 +309,22 @@ def _pick_default_from_state(
     return best.directory
 
 
+def _resolve_profile_candidate(
+    raw: str,
+    profiles: list[ChromeProfileInfo],
+    folder: Path | None,
+) -> str | None:
+    """Resolve one non-empty profile selector against discovered profiles."""
+    if profiles:
+        hit = _match_profile(raw, profiles)
+        if hit is not None:
+            return hit.directory
+        if is_profile_dir(raw) and folder is not None and (folder / raw).is_dir():
+            return raw
+        return None
+    return raw if is_profile_dir(raw) else None
+
+
 def resolve_chrome_profile_directory(
     requested: str | None = None,
     *,
@@ -311,10 +333,11 @@ def resolve_chrome_profile_directory(
     registry_profile: str | None = None,
     config_profile: str | None = None,
 ) -> str | None:
-    """Resolve the approved Chrome ``--profile-directory`` on Windows.
+    """Resolve the approved Chrome ``--profile-directory`` across platforms.
 
     Resolution order:
     1. Explicit *requested* (directory or display name/email in Local State).
+       Never falls back to env, config, registry, or ``last_used``.
     2. ``DODAIOS_CHROME_PROFILE`` / ``JARVIS_CHROME_PROFILE`` env or *config_profile*.
     3. Non-hijacked *registry_profile* from Windows ``shell\\open\\command``.
     4. Chrome ``Local State`` (``last_used``, ``last_active_profiles``,
@@ -326,31 +349,19 @@ def resolve_chrome_profile_directory(
 
     req_raw = (requested or "").strip()
     if req_raw:
-        if profiles:
-            hit = _match_profile(req_raw, profiles)
-            if hit is not None:
-                return hit.directory
-        return req_raw if is_profile_dir(req_raw) else None
+        return _resolve_profile_candidate(req_raw, profiles, folder)
 
     env_override = (
         active_env.get("DODAIOS_CHROME_PROFILE")
         or active_env.get("JARVIS_CHROME_PROFILE")
         or ""
     ).strip()
-
     for candidate in (env_override, config_profile, registry_profile):
         raw = (candidate or "").strip()
-        if not raw:
-            continue
-        if profiles:
-            hit = _match_profile(raw, profiles)
-            if hit is not None:
-                return hit.directory
-            if is_profile_dir(raw) and folder is not None and (folder / raw).is_dir():
-                return raw
-            continue
-        if is_profile_dir(raw):
-            return raw
+        if raw:
+            resolved = _resolve_profile_candidate(raw, profiles, folder)
+            if resolved is not None:
+                return resolved
 
     return _pick_default_from_state(profiles, section)
 
@@ -365,9 +376,7 @@ def chrome_profile_launch_args(
     registry_profile: str | None = None,
     config_profile: str | None = None,
 ) -> list[str]:
-    """Return ``['--profile-directory=<dir>']`` for Chrome launches on Windows."""
-    if detect_platform() != "win32":
-        return []
+    """Return ``['--profile-directory=<dir>']`` for Chrome launches."""
     if not is_chrome_exe(exe_or_name):
         return []
     if extract_profile_directory_arg(cli_args) is not None:
@@ -408,12 +417,39 @@ def find_chrome_profile_picker_in(windows: list[Any]) -> Any | None:
     return None
 
 
+def chrome_profile_settings_payload(cfg: Any) -> dict[str, object]:
+    """Build the settings response payload for ``[ui] chrome_profile``."""
+    current = str(getattr(getattr(cfg, "ui", None), "chrome_profile", "") or "").strip()
+    discovery = discover_chrome_profiles()
+    return {
+        "profile": current,
+        "available": discovery["available"],
+        "last_used": discovery["last_used"],
+        "profiles": discovery["profiles"],
+    }
+
+
+def resolve_valid_chrome_profile(raw_profile: str) -> tuple[str | None, str | None]:
+    """Validate *raw_profile* against installed profiles, returning ``(dir, error)``."""
+    raw = (raw_profile or "").strip()
+    if not raw:
+        return "", None
+    discovery = discover_chrome_profiles()
+    if discovery["available"] and discovery["profiles"]:
+        matched = resolve_chrome_profile_directory(raw)
+        return (matched, None) if matched else (None, f"Unknown Chrome profile {raw!r}")
+    if is_profile_dir(raw):
+        return raw, None
+    return None, f"Invalid Chrome profile {raw!r}"
+
+
 __all__ = [
     "CHROME_USER_DATA_REL",
     "CHROME_USER_DATA_REL_DARWIN",
     "CHROME_USER_DATA_REL_LINUX",
     "ChromeProfileInfo",
     "chrome_profile_launch_args",
+    "chrome_profile_settings_payload",
     "chrome_user_data_dir",
     "discover_chrome_profiles",
     "extract_profile_directory_arg",
@@ -424,4 +460,5 @@ __all__ = [
     "list_chrome_profiles",
     "read_chrome_local_state",
     "resolve_chrome_profile_directory",
+    "resolve_valid_chrome_profile",
 ]

@@ -21,10 +21,13 @@ def test_named_service_wins_over_everything():
     assert ms.explicit_music_service("play it on youtube music") == "youtube_music"
     assert ms.explicit_music_service("spiel das auf yt music") == "youtube_music"  # i18n-allow
     assert ms.explicit_music_service("play it on ytmusic") == "youtube_music"
-    # Bare youtube/yt is ordinary YouTube (video/browser), NOT YouTube Music.
-    assert ms.explicit_music_service("spiel das auf youtube") is None  # i18n-allow
-    assert ms.explicit_music_service("open youtube and search for python") is None
-    assert ms.explicit_music_service("watch tutorials on yt") is None
+    # Bare youtube/yt also resolves to youtube_music for explicit service routing
+    # (so "play song on YouTube" does not fall back to Spotify), while
+    # is_ordinary_youtube_request still treats bare YouTube/YT as ordinary
+    # YouTube for search/open browser rerouting.
+    assert ms.explicit_music_service("spiel das auf youtube") == "youtube_music"  # i18n-allow
+    assert ms.explicit_music_service("play song on YouTube") == "youtube_music"
+    assert ms.explicit_music_service("watch tutorials on yt") == "youtube_music"
     assert ms.is_ordinary_youtube_request("open youtube and search for python") is True
     assert ms.is_ordinary_youtube_request("play it on youtube music") is False
     assert ms.is_ordinary_youtube_request("play it on yt music") is False
@@ -35,6 +38,9 @@ def test_named_service_wins_over_everything():
     both = ("spotify", "youtube_music")
     assert ms.resolve_music_service(
         "spiel radiohead auf youtube music", preferred="spotify", connected=both, matched="spotify"
+    ) == "youtube_music"
+    assert ms.resolve_music_service(
+        "play song on YouTube", preferred="spotify", connected=both, matched="spotify"
     ) == "youtube_music"
 
 
@@ -171,21 +177,51 @@ def test_description_hint_reads_the_cached_preference(monkeypatch):
     ms.forget_connected_music_services()
 
 
-def test_plan_music_reroute_keeps_ordinary_youtube_out_of_youtube_music(monkeypatch):
-    monkeypatch.setattr(ms, "connected_music_services", lambda: ("youtube_music",))
-    monkeypatch.setattr(ms, "preferred_music_service", lambda: "youtube_music")
+def test_plan_music_reroute_youtube_search_and_play(monkeypatch):
+    monkeypatch.setattr(ms, "connected_music_services", lambda: ("youtube_music", "spotify"))
+    monkeypatch.setattr(ms, "preferred_music_service", lambda: "spotify")
     avail = ("youtube_music", "spotify", "open_app", "media_control")
 
+    # Ordinary YouTube search/open opens the bare URL in the OS default browser.
     target, planned = ms.plan_music_reroute(
         "youtube_music",
-        {"action": "play", "query": "lofi"},
-        "play lofi on youtube",
+        {"action": "search", "query": "lofi"},
+        "search youtube for lofi",
         available=avail,
     )
     assert target == "open_app"
-    assert planned == {
-        "app_name": "chrome",
-        "arguments": "https://www.youtube.com/results?search_query=lofi",
+    assert planned == {"app_name": "https://www.youtube.com/results?search_query=lofi"}
+
+    open_target, open_planned = ms.plan_music_reroute(
+        "youtube_music",
+        {"action": "open"},
+        "open youtube",
+        available=avail,
+    )
+    assert open_target == "open_app"
+    assert open_planned == {"app_name": "https://www.youtube.com/"}
+
+    # "play song on YouTube" is NOT intercepted as a browser search; it routes
+    # to youtube_music even when Spotify is connected and preferred.
+    play_target, play_args = ms.plan_music_reroute(
+        "spotify",
+        {"action": "play", "query": "lofi", "type": "track"},
+        "play lofi on YouTube",
+        available=avail,
+    )
+    assert play_target == "youtube_music"
+    assert play_args == {"action": "play", "query": "lofi", "type": "song"}
+
+    # Explicit "open youtube and play ..." always goes to open_app, even when connected.
+    open_play_target, open_play_args = ms.plan_music_reroute(
+        "youtube_music",
+        {"action": "play", "query": "lo-fi beats"},
+        "open youtube and play lo-fi beats",
+        available=avail,
+    )
+    assert open_play_target == "open_app"
+    assert open_play_args == {
+        "app_name": "https://www.youtube.com/results?search_query=lo-fi+beats"
     }
 
     ytm_target, _ = ms.plan_music_reroute(
@@ -195,3 +231,27 @@ def test_plan_music_reroute_keeps_ordinary_youtube_out_of_youtube_music(monkeypa
         available=avail,
     )
     assert ytm_target == "youtube_music"
+
+
+def test_plan_music_reroute_disconnected_youtube_does_not_hijack_to_spotify(monkeypatch):
+    monkeypatch.setattr(ms, "connected_music_services", lambda: ("spotify",))
+    monkeypatch.setattr(ms, "preferred_music_service", lambda: "spotify")
+    avail = ("youtube_music", "spotify", "open_app", "media_control")
+
+    target, planned = ms.plan_music_reroute(
+        "youtube_music",
+        {"action": "play", "query": "Timeless"},
+        "play Timeless on YouTube",
+        available=avail,
+    )
+    assert target == "open_app"
+    assert planned == {"app_name": "https://www.youtube.com/results?search_query=Timeless"}
+
+    sp_target, sp_planned = ms.plan_music_reroute(
+        "youtube_music",
+        {"action": "play", "query": "Timeless"},
+        "search and play Timeless",
+        available=avail,
+    )
+    assert sp_target == "open_app"
+    assert sp_planned == {"app_name": "https://www.youtube.com/results?search_query=Timeless"}

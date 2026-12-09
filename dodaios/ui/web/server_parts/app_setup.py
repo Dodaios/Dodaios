@@ -47,6 +47,14 @@ def _include_own_work_routes(app: FastAPI) -> None:
     app.include_router(accounts_router)
 
 
+def _mount_settings_routers(app: FastAPI) -> None:
+    from ..settings_chrome_profile_routes import router as chrome_profile_router
+    from ..settings_routes import router as settings_router
+
+    app.include_router(settings_router)
+    app.include_router(chrome_profile_router)
+
+
 class AppSetupMixin(_HostBase):
     """App assembly: the route graph hand-off and the registries mounted on the app."""
 
@@ -166,7 +174,6 @@ class AppSetupMixin(_HostBase):
         from ..self_mod_routes import router as self_mod_router
         from ..server_pairing_routes import router as server_pairing_router
         from ..sessions_routes import router as sessions_router
-        from ..settings_routes import router as settings_router
         from ..setup_report_routes import router as setup_report_router
         from ..skills_routes import router as skills_router
         from ..slack_channel_routes import router as slack_channel_router
@@ -247,7 +254,7 @@ class AppSetupMixin(_HostBase):
         app.include_router(wallpaper_router)
         app.include_router(ide_browser_router)
         app.include_router(profile_router)
-        app.include_router(settings_router)
+        _mount_settings_routers(app)
         app.include_router(soul_router)
         app.include_router(permissions_router)
         # In-app updater (GET status / POST apply). Managed-install only — see
