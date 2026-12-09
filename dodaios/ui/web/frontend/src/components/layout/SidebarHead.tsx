@@ -30,12 +30,12 @@ export function SidebarHead() {
   const ModeIcon = layout === "grid" ? LayoutGrid : MessagesSquare;
 
   return <div data-testid="sidebar-head" className="shrink-0 select-none px-2">
-    <div className="flex h-[52px] items-center justify-between pl-1 pr-0.5 pt-1.5">
+    <div className="flex h-[52px] items-center justify-between pr-0.5 pt-1.5">
       <button ref={title} type="button" data-testid="sidebar-title" aria-haspopup="menu" aria-expanded={menuOpen}
         aria-label={t("ide_threads.layout_aria")} onClick={() => setMenuOpen((open) => !open)}
         className={cn(
-          "group flex h-8 min-w-0 items-center gap-2 rounded-lg border px-2 text-foreground-strong transition-colors",
-          menuOpen ? "border-border bg-secondary/70" : "border-transparent hover:bg-secondary/50",
+          "group flex h-8 min-w-0 items-center gap-2 rounded-lg px-2 text-foreground-strong transition-colors",
+          menuOpen ? "bg-secondary/70 ring-1 ring-inset ring-border" : "hover:bg-secondary/50",
           FOCUS_RING,
         )}>
         <ModeIcon aria-hidden strokeWidth={1.75} className="h-4 w-4 shrink-0 text-foreground" />
