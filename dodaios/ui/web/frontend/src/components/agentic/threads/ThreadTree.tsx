@@ -25,7 +25,7 @@ import { ThreadPullRequests } from "./ThreadPullRequests";
 import { ThreadFlagMark } from "./ThreadFlags";
 import { useThreadFlagsStore } from "@/store/threadFlags";
 import { ThreadSearch } from "./ThreadSearch";
-import { CloudMark, StartedByBadge } from "./StartedByBadge";
+import { CloudMark, ForkedBadge, StartedByBadge } from "./StartedByBadge";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import { showCodingGrid, showCodingThreads } from "./openCodingThread";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
@@ -216,6 +216,11 @@ export function ThreadTree() {
     }
     return map;
   }, [catalog]);
+  const titleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of sessions) map.set(row.session_id, threadTitle(row));
+    return map;
+  }, [sessions]);
   // With a terminal agent in front of it, no thread is the one on screen.
   const paneOpen = useIdeThreadsStore((state) => state.pane !== null);
   const openSessionId = onStage && !paneOpen ? selection.sessionId ?? activeSessionId : null;
@@ -527,6 +532,7 @@ export function ThreadTree() {
             ? <AgentMark agent={mark.agent} label={mark.label} variant="plain" size="sm" />
             : <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60" />}
           {session.started_by && <StartedByBadge startedBy={session.started_by} testId={`thread-${tag}started-by-${session.session_id}`} />}
+          {session.forked_from && <ForkedBadge sourceTitle={titleById.get(session.forked_from)} secondary={Boolean(session.started_by)} testId={`thread-${tag}forked-${session.session_id}`} />}
         </span>
         {/* The full name shows over the name only: on the whole row it came
             up over the pull request card as well. */}

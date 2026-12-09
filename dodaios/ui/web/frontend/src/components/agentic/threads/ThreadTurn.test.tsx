@@ -185,4 +185,26 @@ describe("a thread turn in an agent chat", () => {
       globalThis.Audio = origAudio;
     }
   });
+
+  it("offers a fork action beside copy and read aloud on a finished turn when enabled", async () => {
+    const onFork = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(
+      <ThreadTurn turn={turn([{ kind: "text", id: "a", text: "All done." }])} onFork={onFork} />,
+    );
+    const button = screen.getByTestId("thread-fork-turn") as HTMLButtonElement;
+    expect(button.getAttribute("aria-label")).toBe("Fork chat");
+    expect(button.disabled).toBe(false);
+    await act(async () => { fireEvent.click(button); });
+    expect(onFork).toHaveBeenCalledWith("t1");
+
+    // Disabled while busy, absent while running or when no fork handler is passed.
+    rerender(<ThreadTurn turn={turn([{ kind: "text", id: "a", text: "All done." }])} onFork={onFork} forkDisabled />);
+    expect((screen.getByTestId("thread-fork-turn") as HTMLButtonElement).disabled).toBe(true);
+
+    rerender(<ThreadTurn turn={turn([{ kind: "text", id: "a", text: "Working..." }], "running")} onFork={onFork} />);
+    expect(screen.queryByTestId("thread-fork-turn")).toBeNull();
+
+    rerender(<ThreadTurn turn={turn([{ kind: "text", id: "a", text: "All done." }])} />);
+    expect(screen.queryByTestId("thread-fork-turn")).toBeNull();
+  });
 });

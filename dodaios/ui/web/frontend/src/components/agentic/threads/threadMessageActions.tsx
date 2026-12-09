@@ -3,7 +3,7 @@
  * on it (see lib/contextActions.ts).
  */
 import { useEffect, useState } from "react";
-import { Check, Copy, Loader2, Square, Volume2, VolumeX } from "lucide-react";
+import { Check, Copy, GitFork, Loader2, Square, Volume2, VolumeX } from "lucide-react";
 
 import { fill, useT } from "@/i18n";
 import { robustCopy } from "@/lib/clipboard";
@@ -47,6 +47,32 @@ export function ReadAloudButton({ id, text }: { id: string; text: string }) {
   </button>;
 }
 
+/**
+ * Forks the conversation at this finished turn into a new coding thread in
+ * the sidebar. Shows a spinner while the fork is created and stays disabled
+ * while a turn or another fork is in flight.
+ */
+export function ForkButton({ onFork, disabled }: { onFork: () => Promise<void> | void; disabled?: boolean }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const label = busy ? t("thread_turn.forking_chat") : t("thread_turn.fork_chat");
+  const run = async () => {
+    if (busy || disabled) return;
+    setBusy(true);
+    try {
+      await onFork();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <button type="button" aria-label={label} title={label} aria-busy={busy || undefined}
+    disabled={disabled || busy} data-testid="thread-fork-turn"
+    onClick={() => { void run(); }}
+    className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent">
+    {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitFork className="h-3.5 w-3.5" />}
+  </button>;
+}
+
 /** Right-click on a sent message: Copy message. */
 export function useMessageMenu(text: string) {
   const t = useT();
@@ -55,11 +81,14 @@ export function useMessageMenu(text: string) {
   ] : null);
 }
 
-/** Right-click on a finished answer: Copy answer, Read aloud. */
-export function useAnswerMenu(turnId: string, answer: string, running: boolean) {
+/** Right-click on a finished answer: Copy answer, Read aloud, Fork chat. */
+export function useAnswerMenu(turnId: string, answer: string, running: boolean, onFork?: () => Promise<void> | void) {
   const t = useT();
-  return useContextActions(answer && !running ? () => [
-    { id: "copy-answer", label: t("thread_turn.copy_answer"), icon: Copy, run: () => copyOrThrow(answer) },
-    { id: "read-aloud", label: t("thread_turn.read_aloud"), icon: Volume2, run: () => toggleReadAloud(turnId, answer) },
+  return useContextActions(!running && (answer || onFork) ? () => [
+    ...(answer ? [
+      { id: "copy-answer", label: t("thread_turn.copy_answer"), icon: Copy, run: () => copyOrThrow(answer) },
+      { id: "read-aloud", label: t("thread_turn.read_aloud"), icon: Volume2, run: () => toggleReadAloud(turnId, answer) },
+    ] : []),
+    ...(onFork ? [{ id: "fork-chat", label: t("thread_turn.fork_chat"), icon: GitFork, run: onFork }] : []),
   ] : null);
 }

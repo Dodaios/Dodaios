@@ -166,9 +166,11 @@ def _catalog_rows(
         d["subagent_discovery"] = supports_subagent_discovery(runner)
         from dodaios.agent_chat.context_handover import capability_for_runner
         from dodaios.agent_chat.runner_cli.cloud import cloud_capability_dict
+        from dodaios.agent_chat.thread_sessions import fork_capability_for_runner
 
         d["cloud"] = cloud_capability_dict(runner) if surface == "agent" else None
         d["context_handover"] = capability_for_runner(runner)
+        d["thread_fork"] = fork_capability_for_runner(runner) if surface == "agent" else None
         if agents:
             d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))

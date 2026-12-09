@@ -41,7 +41,7 @@ import { sentCommandSpan } from "@/components/agentchat/typeahead";
 import { PlanCard, PlanList, planParts, planText } from "./ThreadPlan";
 import { compactionInfo, isCompaction } from "@/components/agentchat/compaction";
 import "./threadCompaction.css";
-import { CopyButton, ReadAloudButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
+import { CopyButton, ForkButton, ReadAloudButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
 import { SentQuoteBlocks } from "./ComposerQuoteStrip";
 import { SelectionActionBar } from "./SelectionActionBar";
 import { splitLeadingQuotes } from "./threadQuotes";
@@ -840,6 +840,10 @@ export interface ThreadTurnProps {
    * list from its own calls.
    */
   plans?: ReadonlyMap<string, PlanView>;
+  /** Fork the conversation at this finished turn into a new thread. */
+  onFork?: (turnId: string) => Promise<void> | void;
+  /** Disable the fork action while the thread is busy or a fork is already running. */
+  forkDisabled?: boolean;
 }
 
 /**
@@ -847,7 +851,7 @@ export interface ThreadTurnProps {
  * threads and every agent chat draw their turns with it, so a turn looks and
  * behaves the same wherever it is read — streaming, finished or reloaded.
  */
-export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer", onDecide, extras, receipt, tone = "work", plans: shared }: ThreadTurnProps) {
+export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer", onDecide, extras, receipt, tone = "work", plans: shared, onFork, forkDisabled }: ThreadTurnProps) {
   const t = useT();
   const lang = t("trace_report.locale");
   const running = turn.status === "running";
@@ -863,7 +867,8 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   // Finished: every step and thought folds behind one "Worked for …" line; the answer stays.
   const { work, answer: tail } = useMemo(() => (running ? { work: rows, answer: [] } : foldFinished(rows)), [rows, running]);
   const answer = useMemo(() => answerText(tone === "chat" ? rows : tail), [tone, rows, tail]);
-  const menuRef = useAnswerMenu(turn.id, answer, running);
+  const forkThisTurn = onFork && !forkDisabled ? () => onFork(turn.id) : undefined;
+  const menuRef = useAnswerMenu(turn.id, answer, running, forkThisTurn);
   const [workOpen, setWorkOpen] = useState(false);
   // The sub-agents it spawned stay in view under the fold: each opens its own conversation.
   const agents = useMemo(() => work.filter((row) => row.kind === "agent"), [work]);
@@ -967,6 +972,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           {ending && <span>{ending}</span>}
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
           {answer && <ReadAloudButton id={turn.id} text={answer} />}
+          {onFork && <ForkButton onFork={() => onFork(turn.id)} disabled={forkDisabled} />}
         </div>
       </>}
     </div></CallMedia.Provider></PictureLayoutContext.Provider>;
@@ -1018,6 +1024,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           </span>}
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
           {answer && <ReadAloudButton id={turn.id} text={answer} />}
+          {onFork && <ForkButton onFork={() => onFork(turn.id)} disabled={forkDisabled} />}
         </div>
       </>}
   </div></CallMedia.Provider></PictureLayoutContext.Provider>;
@@ -1069,9 +1076,9 @@ function AsideCard({ item }: { item: NoticeItem }) {
 }
 
 /** One item of the conversation, drawn by its kind. */
-const ItemView = memo(function ItemView({ item, tone, plans }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans">) {
+const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisabled }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans" | "onFork" | "forkDisabled">) {
   if (item.type === "user") return <UserBubble item={item} />;
-  if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} />;
+  if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />;
   if (item.type === "error") return <ErrorLine text={item.text} />;
   if (item.type === "notice") {
     const quiet = quietNoticeLine(item);
@@ -1113,7 +1120,7 @@ const OPENING = Symbol("opening");
  * the bottom and stays put once they scroll up to read; a button brings them
  * back down.
  */
-export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat }: {
+export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat, onFork, forkDisabled }: {
   items: TimelineItem[]; sessionId: string | null; bottomInset: number;
   /** Room kept free on the right for the thread's overview card; the conversation moves over by it. */
   rightInset?: number;
@@ -1127,6 +1134,10 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
   onQuote?: (text: string) => void;
   /** Open the IDE Side Chat tab with a selected passage from this timeline. */
   onAskSideChat?: (text: string) => void;
+  /** Fork the conversation at a completed turn into a new thread. */
+  onFork?: (turnId: string) => Promise<void> | void;
+  /** Disable forking while the thread is busy or a fork is already running. */
+  forkDisabled?: boolean;
 }) {
   const t = useT();
   const scroller = useRef<HTMLDivElement | null>(null);
@@ -1211,7 +1222,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
       <div data-select-all className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-5 pt-6" style={{ paddingBottom: bottomInset + 24 }}>
         {lead}
         <ThreadSessionId.Provider value={sessionId}>
-          {shown.map((item) => <ItemView key={item.id} item={item} tone={tone} plans={plans} />)}
+          {shown.map((item) => <ItemView key={item.id} item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />)}
         </ThreadSessionId.Provider>
       </div>
     </div>

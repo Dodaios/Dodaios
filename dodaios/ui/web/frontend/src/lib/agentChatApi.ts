@@ -4,18 +4,8 @@
 import type { ProviderHealth } from "./providerHealth";
 import { createHistoryRequests } from "@/lib/historyRequests";
 import type { CuratedModel, ModelSpeed } from "@/lib/curatedModel";
-import type {
-  AgentChatProvider,
-  ContextHandoverCapability,
-  PermissionModeOption,
-} from "./agentChatCatalogTypes";
-export type {
-  AgentChatProvider,
-  ContextHandoverCapability,
-  CuratedModel,
-  ModelSpeed,
-  PermissionModeOption,
-};
+import type { AgentChatProvider, ContextHandoverCapability, PermissionModeOption, ThreadForkCapability } from "./agentChatCatalogTypes";
+export type { AgentChatProvider, ContextHandoverCapability, CuratedModel, ModelSpeed, PermissionModeOption, ThreadForkCapability };
 
 export interface AgentChatCatalog {
   providers: AgentChatProvider[];
@@ -142,8 +132,8 @@ export interface AgentChatSession {
   code?: string;
   /** The team thread this session is a member of ("" or absent: an ordinary thread). */
   team_id?: string;
-  /** Opening agent ("jarvis" or society agent id; empty = person); `cleared_seq` = last `/clear` seq. */
-  started_by?: string; cleared_seq?: number;
+  /** Opening agent ("jarvis" or society agent id; empty = person); `forked_from` = source session id; `cleared_seq` = last `/clear` seq. */
+  started_by?: string; forked_from?: string; cleared_seq?: number;
 }
 
 export const INTERNAL_DELIVERY_STATUSES = ["queued", "delivered", "failed"] as const;

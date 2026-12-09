@@ -17,6 +17,7 @@ import { PaneChangesDialog } from "../PaneChangesDialog";
 import { prefetchPaneChanges } from "../paneChangesApi";
 import { ThreadMenuItem, ThreadMenuSeparator, ThreadPopover } from "./ThreadPopover";
 import { copyThreadCode, shownThreadCode } from "./threadCode";
+import { forkCodingThread } from "./forkThread";
 import { threadTitle, useThreadChatStore } from "./threadModel";
 
 const ContextHandoverDialog = lazy(() => import("./ContextHandoverDialog").then((m) => ({ default: m.ContextHandoverDialog })));
@@ -101,10 +102,7 @@ export function ThreadHeader({ session, projectId, folder, workspaceId, overview
   };
   const fork = async (worktree: boolean) => {
     try {
-      const { forkAgentChatSession } = await import("@/lib/threadSessionsApi");
-      const copy = await forkAgentChatSession(session.session_id, { worktree, title: fill(t("ide_threads.fork_title"), { thread: title }) });
-      await useThreadChatStore.getState().loadSessions();
-      useIdeThreadsStore.getState().openThread(copy.session_id, projectId);
+      await forkCodingThread({ sessionId: session.session_id, projectId, title, worktree });
     } catch (error) {
       pushToast("error", error instanceof Error ? error.message : String(error));
     }

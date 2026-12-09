@@ -87,6 +87,7 @@ async def thread_from_terminal(body: FromTerminalBody, request: Request) -> dict
 async def fork_session(session_id: str, body: ForkSessionBody, request: Request) -> dict[str, Any]:
     """Copy a thread into a new one, optionally in a fresh git worktree."""
     from dodaios.agent_chat.thread_sessions import fork_session as make_fork
+    from dodaios.agent_chat.thread_sessions import select_fork_events
     from dodaios.agentic_ide import fork as worktree_fork
 
     svc = await _r._async_service(request)
@@ -97,6 +98,14 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
         raise HTTPException(400, "Only coding threads can be forked.")
     if svc.is_running(session_id):
         raise HTTPException(409, "Wait for the thread to finish its turn before forking it.")
+    up_to_turn = body.up_to_turn_id.strip()
+    if up_to_turn:
+        try:
+            await asyncio.to_thread(
+                select_fork_events, svc.store.list_events(session_id), up_to_turn_id=up_to_turn
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
     runner = _r.resolve_runner(
         source.provider, surface=source.surface, account_id=source.account_id
     )
@@ -110,16 +119,21 @@ async def fork_session(session_id: str, body: ForkSessionBody, request: Request)
         except worktree_fork.ForkError as exc:
             raise HTTPException(409, str(exc)) from exc
         cwd = str(created.folder)
-    copy = await asyncio.to_thread(
-        make_fork,
-        svc,
-        source,
-        runner=runner,
-        cwd=cwd,
-        title=body.title.strip() or source.title,
-    )
+    try:
+        copy = await asyncio.to_thread(
+            make_fork,
+            svc,
+            source,
+            runner=runner,
+            cwd=cwd,
+            title=body.title.strip() or source.title,
+            up_to_turn_id=up_to_turn,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     d = copy.to_dict()
     d["running"] = False
+    await asyncio.to_thread(_r._decorate_session_title, svc, copy, d)
     return d
 
 

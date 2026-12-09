@@ -73,6 +73,8 @@ class ForkSessionBody(BaseModel):
     name: str = Field(default="", max_length=120)
     #: The copy's title (the client words it in the person's language).
     title: str = Field(default="", max_length=120)
+    #: Copy up to and including this completed turn; empty = whole thread.
+    up_to_turn_id: str = Field(default="", max_length=120)
 
 
 class HandoverSessionBody(BaseModel):

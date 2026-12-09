@@ -939,4 +939,38 @@ describe("ThreadView switching smoothness", () => {
     });
     expect(screen.getByTestId("thread-overview")).toBeTruthy();
   });
+
+  it("forks the chat at a finished answer from the bottom action bar and opens the forked thread in the sidebar", async () => {
+    const src = sessionRow({ session_id: "s1", title: "Login work" });
+    const forked = sessionRow({ session_id: "s-fork", title: "Login work", forked_from: "s1" });
+    api.fetchAgentChatSessions.mockResolvedValue([forked, src]);
+    const origFetch = globalThis.fetch;
+    const forkCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/agent-chat/sessions/s1/fork" && init?.method === "POST") {
+        forkCalls.push({ url, body: JSON.parse(String(init.body ?? "{}")) as Record<string, unknown> });
+        return Promise.resolve(new Response(JSON.stringify(forked), { status: 201, headers: { "Content-Type": "application/json" } }));
+      }
+      return origFetch(input, init);
+    }));
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" }, projectOf: {} });
+    useThreadChatStore.setState({ activeSessionId: "s1", activeSession: src, sessions: [src] });
+    render(<ThreadView onScreen />);
+    const store = useThreadChatStore.getState();
+    act(() => {
+      store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "Check login" } });
+      store.ingest({ seq: 2, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t1", provider: "claude-api", model: "", effort: "high", runner: "claude-cli" } });
+      store.ingest({ seq: 3, ts_ms: 1500, kind: "assistant_text", payload: { turn_id: "t1", message_id: "m1", text: "Looks good." } });
+      store.ingest({ seq: 4, ts_ms: 2000, kind: "turn_finished", payload: { turn_id: "t1", status: "done", duration_ms: 1000, usage: null, error: null } });
+    });
+
+    const forkBtn = await screen.findByTestId("thread-fork-turn");
+    fireEvent.click(forkBtn);
+
+    await waitFor(() => expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: "s-fork" }));
+    expect(forkCalls).toEqual([{ url: "/api/agent-chat/sessions/s1/fork", body: { title: "Login work", up_to_turn_id: "t1" } }]);
+    expect(useIdeThreadsStore.getState().projectOf["s-fork"]).toBe("p1");
+    expect(useThreadChatStore.getState().sessions.find((row) => row.session_id === "s-fork")?.forked_from).toBe("s1");
+  });
 });

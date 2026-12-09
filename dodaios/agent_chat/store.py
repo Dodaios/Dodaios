@@ -72,7 +72,8 @@ CREATE TABLE IF NOT EXISTS agent_chat_sessions (
     cloud_branch     TEXT NOT NULL DEFAULT '',
     pending_move     TEXT NOT NULL DEFAULT '',
     conversation_on  TEXT NOT NULL DEFAULT '',
-    cli_title        TEXT NOT NULL DEFAULT ''
+    cli_title        TEXT NOT NULL DEFAULT '',
+    forked_from      TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS agent_chat_events (
     session_id  TEXT NOT NULL,
@@ -300,6 +301,8 @@ class AgentChatSession:
     conversation_on: str = ""
     #: Native title emitted by the coding CLI (e.g. ACP ``session_info_update``).
     cli_title: str = ""
+    #: Source session id when this thread was forked from another; empty = original.
+    forked_from: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -435,7 +438,10 @@ class AgentChatStore:
             self._conn.execute(
                 "ALTER TABLE agent_chat_sessions ADD COLUMN cleared_seq INTEGER NOT NULL DEFAULT 0"
             )
-        for col in ("cloud_repo", "cloud_branch", "pending_move", "conversation_on", "cli_title"):
+        for col in (
+            "cloud_repo", "cloud_branch", "pending_move", "conversation_on",
+            "cli_title", "forked_from",
+        ):
             if col not in have:
                 self._conn.execute(
                     f"ALTER TABLE agent_chat_sessions ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"  # noqa: S608 — fixed allow-list above
@@ -522,6 +528,7 @@ class AgentChatStore:
         build_mode: str = "",
         cloud_repo: str = "",
         cloud_branch: str = "",
+        forked_from: str = "",
     ) -> AgentChatSession:
         if surface not in SURFACES:
             raise ValueError(f"surface must be one of {SURFACES}, not {surface!r}")
@@ -535,28 +542,13 @@ class AgentChatStore:
                 "INSERT INTO agent_chat_sessions (session_id, title, provider, model, effort, "
                 "cwd, permission_mode, vendor_session, created_ms, updated_ms, message_count, "
                 "preview, surface, account_id, runtime, computer_id, last_message_ms, speed, "
-                "build_mode, cloud_repo, cloud_branch) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "build_mode, cloud_repo, cloud_branch, forked_from) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    sid,
-                    title,
-                    provider,
-                    model,
-                    effort,
-                    cwd,
-                    mode,
-                    now,
-                    now,
-                    surface,
-                    account_id,
-                    runtime,
-                    computer_id,
-                    now,
-                    speed,
-                    # Only a session that starts in Plan has a mode to return to.
-                    build_mode if mode in _PLAN_MODES else "",
-                    cloud_repo,
-                    cloud_branch,
+                    sid, title, provider, model, effort, cwd, mode, now, now, surface,
+                    account_id, runtime, computer_id, now, speed,
+                    build_mode if mode in _PLAN_MODES else "", cloud_repo, cloud_branch,
+                    forked_from,
                 ),
             )
             self._conn.commit()
@@ -772,6 +764,8 @@ class AgentChatStore:
             "pending_move",
             "conversation_on",
             "cli_title",
+            "started_by",
+            "last_message_ms",
         }
         updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
         if not updates:
@@ -1996,4 +1990,5 @@ class AgentChatStore:
             pending_move=s("pending_move"),
             conversation_on=s("conversation_on"),
             cli_title=s("cli_title"),
+            forked_from=s("forked_from"),
         )

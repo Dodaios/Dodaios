@@ -28,7 +28,8 @@ import { MAGIC_WORD_RUNNERS } from "@/lib/magicWords";
 import { OpenSubagent, SubagentDock, SubagentHeader } from "./ThreadSubagents";
 import { useRecalledMessages, withoutRecalled } from "./recalledMessages";
 import { fetchDiscoveredAgents, listSubagents, mergeDiscovered, subagentPath, subagentTurn, type DiscoveredAgent } from "./subagents";
-import { projectIdFor, rememberedSeat, useThreadChat, useThreadChatStore } from "./threadModel";
+import { projectIdFor, rememberedSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
+import { forkCodingThread } from "./forkThread";
 import { openSideChatWithQuote, useComposerQuotesStore } from "./threadQuotes";
 import { TeamThreadView } from "./team/TeamThreadView";
 
@@ -107,8 +108,11 @@ export function ThreadView({ onScreen, column }: {
   const startingIn = useRef<string | null>(null);
 
   const visible = useMemo(() => projects.filter((project) => !project.archived && !project.scratch), [projects]);
+  const listedSession = selection.sessionId
+    ? sessions.find((row) => row.session_id === selection.sessionId) ?? null
+    : null;
   const session = selection.sessionId
-    ? (activeSession?.session_id === selection.sessionId ? activeSession : sessions.find((row) => row.session_id === selection.sessionId) ?? null)
+    ? (activeSession?.session_id === selection.sessionId ? activeSession : listedSession)
     : null;
   // Claude Code acts on "ultrathink" / "ultracode": its sent messages show them in the rainbow.
   const sessionRow = catalog?.providers.find((row) => row.id === session?.provider);
@@ -391,6 +395,25 @@ export function ThreadView({ onScreen, column }: {
   const handleAskSideChat = useCallback((selectedText: string) => {
     openSideChatWithQuote(selectedText);
   }, []);
+  const [forking, setForking] = useState(false);
+  const canForkThread = Boolean(session && (sessionRow?.thread_fork?.supported ?? true));
+  const forkBusy = running || forking || Boolean((listedSession ?? session)?.pending_approvals?.length);
+  const handleForkTurn = useCallback(async (turnId: string) => {
+    if (!session || !project || forking) return;
+    setForking(true);
+    try {
+      await forkCodingThread({
+        sessionId: session.session_id,
+        projectId: project.id,
+        title: threadTitle(listedSession ?? session),
+        upToTurnId: turnId,
+      });
+    } catch (error) {
+      pushToast("error", error instanceof Error ? error.message : String(error));
+    } finally {
+      setForking(false);
+    }
+  }, [session, listedSession, project, forking, pushToast]);
 
   if (!project) {
     return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center" data-testid="thread-view-empty">
@@ -500,7 +523,9 @@ export function ThreadView({ onScreen, column }: {
             lead={<SubagentHeader entry={agent} path={agentPath} onOpen={setOpenAgent} />} />
           : <ThreadTimeline items={items} sessionId={selection.sessionId} bottomInset={composerHeight} rightInset={overviewInset} folder={folder}
             onQuote={handleQuote}
-            onAskSideChat={handleAskSideChat} />}
+            onAskSideChat={handleAskSideChat}
+            onFork={canForkThread ? handleForkTurn : undefined}
+            forkDisabled={forkBusy} />}
         {/* The conversation fades out over the top padding only: whatever stands
             above the composer card (the follow-up pick, waiting messages, the
             sub-agent dock) has a solid ground, and no line shows through it. */}
