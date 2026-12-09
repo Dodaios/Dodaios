@@ -7,6 +7,7 @@ import {
   shortBrowserPageLabel,
   useBrowserAnnotationsStore,
 } from "./browserAnnotations";
+import { computeFloatingPosition } from "./BrowserAnnotationComposer";
 
 function makeAnnotation(overrides: Partial<BrowserAnnotation> = {}): BrowserAnnotation {
   return {
@@ -146,5 +147,21 @@ describe("browserAnnotations store and formatter", () => {
 
     expect(shortBrowserPageLabel("http://localhost:5173/settings")).toBe("localhost:5173/settings");
     expect(shortAnnotationTarget(makeAnnotation())).toBe("UpgradeButton <button>");
+  });
+
+  it("positions the floating composer on the right side, flips left near right edge, and clamps corners", () => {
+    // Left-side selection -> places on the right side
+    const rightPos = computeFloatingPosition({ x: 40, y: 100, width: 120, height: 60 }, 800, 600);
+    expect(rightPos).toEqual({ left: 170, top: 100 });
+
+    // Right-edge selection -> flips to the left side
+    const leftPos = computeFloatingPosition({ x: 640, y: 100, width: 120, height: 60 }, 800, 600);
+    expect(leftPos).toEqual({ left: 350, top: 100 });
+
+    // Bottom-right corner -> flips left and clamps vertically inside the stage
+    const cornerPos = computeFloatingPosition({ x: 660, y: 540, width: 120, height: 50 }, 800, 600);
+    expect(cornerPos.left).toBe(370);
+    expect(cornerPos.top).toBeLessThanOrEqual(600 - 128 - 10);
+    expect(cornerPos.top).toBeGreaterThanOrEqual(10);
   });
 });

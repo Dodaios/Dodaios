@@ -987,17 +987,6 @@ export function NativeElectronBrowser() {
                 className="pointer-events-auto absolute inset-0 z-25"
                 onPointerDown={() => cancelDraftComment()}
               >
-                {!snapshotAnnotateMode && (
-                  <div
-                    className="pointer-events-none absolute rounded border-2 border-dashed border-foreground/70 bg-foreground/[0.06]"
-                    style={{
-                      left: activeDraft.rect.x,
-                      top: activeDraft.rect.y,
-                      width: Math.max(12, activeDraft.rect.width),
-                      height: Math.max(12, activeDraft.rect.height),
-                    }}
-                  />
-                )}
                 <BrowserAnnotationComposer
                   draft={activeDraft}
                   nextNumber={annotations.length + 1}

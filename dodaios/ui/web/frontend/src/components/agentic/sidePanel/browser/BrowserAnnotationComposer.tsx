@@ -8,21 +8,53 @@ import { shortAnnotationTarget } from "./browserAnnotations";
 
 const POPOVER_W = 280;
 const POPOVER_H = 128;
-const MARGIN = 8;
-const GAP = 8;
+const MARGIN = 10;
+const GAP = 10;
 
-function computeFloatingPosition(
+/**
+ * Place the floating composer beside the marked region (right side first,
+ * flipping to the left side when near the right edge, and falling back to
+ * below/above only when a very wide selection leaves no room on either side).
+ * Always clamped strictly inside `[MARGIN, container - size - MARGIN]` so it
+ * never disappears off any corner or edge.
+ */
+export function computeFloatingPosition(
   anchor: BrowserAnnotationRect,
   containerWidth: number,
   containerHeight: number,
 ): { left: number; top: number } {
   const w = Math.max(containerWidth, POPOVER_W + MARGIN * 2);
   const h = Math.max(containerHeight, POPOVER_H + MARGIN * 2);
-  let top = anchor.y + anchor.height + GAP;
-  if (top + POPOVER_H > h - MARGIN) {
-    top = Math.max(MARGIN, anchor.y - POPOVER_H - GAP);
+  const maxLeft = Math.max(MARGIN, w - POPOVER_W - MARGIN);
+  const maxTop = Math.max(MARGIN, h - POPOVER_H - MARGIN);
+
+  const rightX = anchor.x + anchor.width + GAP;
+  const leftX = anchor.x - POPOVER_W - GAP;
+
+  // Prefer right side, then flip to left side.
+  if (rightX + POPOVER_W <= w - MARGIN) {
+    return {
+      left: Math.max(MARGIN, rightX),
+      top: Math.max(MARGIN, Math.min(anchor.y, maxTop)),
+    };
   }
-  const left = Math.max(MARGIN, Math.min(anchor.x, w - POPOVER_W - MARGIN));
+  if (leftX >= MARGIN) {
+    return {
+      left: Math.min(leftX, maxLeft),
+      top: Math.max(MARGIN, Math.min(anchor.y, maxTop)),
+    };
+  }
+
+  // Wide selection where neither side fits: place below or flip above.
+  const belowY = anchor.y + anchor.height + GAP;
+  const aboveY = anchor.y - POPOVER_H - GAP;
+  const top =
+    belowY + POPOVER_H <= h - MARGIN
+      ? Math.max(MARGIN, belowY)
+      : aboveY >= MARGIN
+        ? Math.min(aboveY, maxTop)
+        : Math.max(MARGIN, Math.min(anchor.y, maxTop));
+  const left = Math.max(MARGIN, Math.min(anchor.x, maxLeft));
   return { left, top };
 }
 
@@ -118,7 +150,7 @@ export function BrowserAnnotationComposer({
       style={{ left: pos.left, top: pos.top }}
       className="pointer-events-auto absolute z-30 w-[280px] max-w-[calc(100%-16px)]"
     >
-      <div className="overflow-hidden rounded-xl border border-border/80 bg-card/98 shadow-[0_12px_32px_-8px_rgb(var(--scrim-rgb)/0.45)] backdrop-blur-md transition-colors focus-within:border-foreground/25">
+      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-[0_14px_34px_-8px_rgb(var(--scrim-rgb)/0.55)] transition-colors focus-within:border-foreground/30">
         {/* Compact target header */}
         <div className="flex items-center gap-1.5 px-2.5 pt-2 pb-0.5 text-[11px]">
           <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-foreground px-1 text-[10px] font-semibold tabular-nums text-background">
