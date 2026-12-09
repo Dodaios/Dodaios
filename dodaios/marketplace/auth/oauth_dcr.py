@@ -36,6 +36,7 @@ from urllib.parse import quote_plus, urlencode, urlsplit, urlunsplit
 import httpx
 
 from dodaios.core.branding import OFFICIAL_REPO_URL, PRODUCT_NAME
+from dodaios.marketplace.auth import base as auth_base
 from dodaios.marketplace.auth.base import (
     ERROR_DENIED,
     ERROR_TIMEOUT,
@@ -462,9 +463,29 @@ class HostedMcpDcrHandler:
     def _scopes_from_meta(self, meta: Mapping[str, object]) -> str:
         # An issuer can serve many applications. Its scopes include unrelated
         # billing/admin rights; the MCP resource advertises its own scope set.
-        scopes = getattr(self, "_resource_scopes", None)
-        if scopes is None:
-            scopes = meta.get("scopes_supported")
+        resource_scopes = getattr(self, "_resource_scopes", None)
+        if resource_scopes is not None:
+            selected = [str(s) for s in resource_scopes]
+            # OIDC/OAuth 2.1 issuers (e.g. Vercel) often list only resource
+            # scopes in RFC 9728 metadata while requiring the issuer's
+            # `offline_access` scope to mint a refresh token. Request it when
+            # the issuer advertises both `offline_access` and `refresh_token`,
+            # without pulling in unrelated issuer admin/billing scopes.
+            issuer_scopes = meta.get("scopes_supported")
+            grant_types = meta.get("grant_types_supported")
+            supports_refresh = grant_types is None or (
+                isinstance(grant_types, list) and "refresh_token" in grant_types
+            )
+            if (
+                selected
+                and supports_refresh
+                and isinstance(issuer_scopes, list)
+                and "offline_access" in issuer_scopes
+                and "offline_access" not in selected
+            ):
+                selected.append("offline_access")
+            return " ".join(selected)
+        scopes = meta.get("scopes_supported")
         if isinstance(scopes, list) and scopes:
             return " ".join(str(s) for s in scopes)
         return ""
@@ -570,6 +591,9 @@ class HostedMcpDcrHandler:
         token_type = payload.get("token_type")
         if token_type:
             extra["token_type"] = token_type
+        auth_base.record_refresh_expiry(
+            extra, payload, plugin_id=pending.config.plugin_id, warn=True
+        )
         # Persist the client this grant was issued to + the token endpoint.
         # A refresh_token is bound to its issuing client_id (OAuth 2.0 §6), so
         # the refresh path MUST present the SAME client_id — re-registering a
@@ -658,11 +682,16 @@ class HostedMcpDcrHandler:
             if expires_in is not None
             else None
         )
+        extra = dict(current.extra)
+        scope = payload.get("scope")
+        if scope:
+            extra["scope"] = str(scope)
+        auth_base.record_refresh_expiry(extra, payload)
         return Tokens(
             access=new_access,
             refresh=new_refresh,
             expires_at=expires_at,
-            extra=current.extra,
+            extra=extra,
         )
 
     @staticmethod
