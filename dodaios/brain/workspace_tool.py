@@ -67,10 +67,10 @@ class WorkspaceOrchestrationTool:
         "of a cli (model, effort and speed as the user said them; "
         "mixed CLIs go in agents: [{cli, count, model, effort, speed}]) and gives each the prompt. "
         "It is the ONLY way to start a coding agent: never use run-app-action or "
-        "spawn_worker for that, and never reuse an existing agent. Agents open as chat threads "
-        "(mode chat, default) in the folder of the named or visible workspace, a named project "
-        "or the given folder; pass mode grid only when the user asked for a terminal, pane or "
-        "grid. "
+        "spawn_worker for that, and never reuse an existing agent. Omit mode so new agents "
+        "open in whichever Agentic-IDE view (chat threads in Chat mode or terminal panes in "
+        "Grid mode) the user is currently using or used last; pass mode chat or mode grid "
+        "only when the user explicitly asked for that view. "
         "open_workspace does the same for a folder (absolute path) or known project that has no "
         "workspace yet; restore reopens a closed workspace; show brings one on screen. "
         "status: one call for what runs, what finished, who needs the user (one row per agent "
@@ -255,9 +255,10 @@ class WorkspaceOrchestrationTool:
                 "type": "string",
                 "enum": [VIEW_CHAT, VIEW_GRID],
                 "description": (
-                    "create/open_workspace: how the new agents open. chat (default): chat "
-                    "threads in the Agentic IDE's Chat mode. grid: terminal panes; ONLY when "
-                    "the user explicitly asked for a terminal, a pane or the grid."
+                    "create/open_workspace: how the new agents open. Omit (default) to follow "
+                    "whichever Agentic-IDE view (Chat or Grid) the user is currently in or used "
+                    "last. Pass chat or grid only when the user explicitly asked for a chat "
+                    "thread or a terminal/pane/grid."
                 ),
             },
             "model": {

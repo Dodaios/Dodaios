@@ -27,6 +27,7 @@ import { useThreadFlagsStore } from "@/store/threadFlags";
 import { ThreadSearch } from "./ThreadSearch";
 import { CloudMark, StartedByBadge } from "./StartedByBadge";
 import { useThreadSearchStore } from "@/store/threadSearch";
+import { IdeLayoutSwitch } from "./IdeLayoutSwitch";
 import { showCodingGrid, showCodingThreads } from "./openCodingThread";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
 import { DayLine, FOCUS_RING, HOVER_ACTION, PROJECT_ACTIONS_SHOWN, ROW, ROW_HOVER_HIDDEN, ROW_HOVER_SHOWN, SectionLabel, StatusMark, TITLE_INSET, dropAbove } from "./threadTreeParts";
@@ -135,8 +136,12 @@ export function ThreadTree() {
   const newThread = (projectId: string) => { act().newThread(projectId); showCodingThreads(); };
   const openTeam = (teamId: string, projectId: string) => { act().openTeam(teamId, projectId); showCodingThreads(); };
   const newTeam = (projectId: string) => { act().newTeam(projectId); showCodingThreads(); };
-  // Answered by the coding view itself, so it comes on screen first.
-  const connectProject = () => { showCodingThreads(); useIdeProjectsStore.getState().connectProject(); };
+  // Answered by the coding view itself, so it comes on screen first while keeping the active layout.
+  const connectProject = () => {
+    if (act().layout === "grid") showCodingGrid();
+    else showCodingThreads();
+    useIdeProjectsStore.getState().connectProject();
+  };
   const teams = useTeamThreads().data;
   const forgetThread = useIdeThreadsStore((state) => state.forgetThread);
   const archived = useIdeThreadsStore((state) => state.archived);
@@ -803,6 +808,7 @@ export function ThreadTree() {
     </div>}
     <div>
       <SectionLabel label={t("ide_threads.projects")}>
+        <IdeLayoutSwitch />
         <button type="button" aria-label={t("ide_projects.connect_title")} title={t("ide_projects.connect_folder_title")} onClick={connectProject}
           className={cn("flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", FOCUS_RING)}>
           <FolderPlus aria-hidden className="h-3.5 w-3.5" strokeWidth={1.75} />

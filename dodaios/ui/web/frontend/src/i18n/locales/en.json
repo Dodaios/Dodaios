@@ -10829,6 +10829,10 @@
       "hint": "This agent's code: {code}. Click to copy it, then give it to Dodaios.",
       "copy_failed": "The code could not be copied: {code}"
     },
+    "layout_aria": "Workspace view",
+    "layout_chat_short": "Chat",
+    "layout_grid_short": "Grid",
+    "layout_grid": "Terminal grid",
     "layout_threads": "Threads",
     "terminal_needs_folder": "Terminal needs a project folder",
     "hide_terminal": "Hide terminal",

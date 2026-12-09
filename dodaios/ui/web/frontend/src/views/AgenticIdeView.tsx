@@ -41,6 +41,7 @@ import {
   reorderIdeTerminals, restoreIdeWorkspace, startIdeSession, syncAgenticIdeSurface,
   type AgentStatus, type IdeProject, type IdeState, type TerminalState,
 } from "@/lib/agenticIdeApi";
+import { reportIdeView } from "@/lib/ideViewApi";
 
 const APPEARANCE_KEY = "jarvis.agenticIde.terminalAppearance";
 const SPLIT_DIRECTION_KEY = "jarvis.agenticIde.splitDirection";
@@ -259,10 +260,14 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   }, [sessionId, selected]);
   useEffect(() => () => useIdeSkillsStore.getState().setTarget(null), []);
   useEffect(() => {
+    void reportIdeView(threads ? "chat" : "grid", onScreen)
+      .catch((error) => console.warn("Agentic IDE view report failed:", error));
+  }, [onScreen, threads]);
+  useEffect(() => {
     if (!sessionId || !selected) return;
-    void syncAgenticIdeSurface({ workspaceId: sessionId, view: "grid", onScreen, terminal: null, promptTarget: selected })
+    void syncAgenticIdeSurface({ workspaceId: sessionId, view: threads ? "chat" : "grid", onScreen, terminal: null, promptTarget: selected })
       .catch((error) => console.warn("Agentic IDE focus report failed:", error));
-  }, [sessionId, selected, onScreen]);
+  }, [sessionId, selected, onScreen, threads]);
 
   const run = useCallback(async (work: () => Promise<void>) => {
     ++refreshEpoch.current; // invalidate reads started before this mutation

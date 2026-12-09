@@ -10829,6 +10829,10 @@
       "hint": "此智能体的代码：{code}。点击复制，然后交给 Dodaios。",
       "copy_failed": "无法复制代码：{code}"
     },
+    "layout_aria": "工作区视图",
+    "layout_chat_short": "对话",
+    "layout_grid_short": "网格",
+    "layout_grid": "终端网格",
     "layout_threads": "线程",
     "terminal_needs_folder": "终端需要一个项目文件夹",
     "hide_terminal": "隐藏终端",

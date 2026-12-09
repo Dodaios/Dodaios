@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { TimelineItem } from "@/components/agentchat/reduce";
 import { IDE_SECTIONS } from "@/lib/ideSections";
+import { reportIdeView } from "@/lib/ideViewApi";
 import { useEventStore } from "@/store/events";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 
@@ -17,6 +18,7 @@ export function showCodingThreads(): void {
   const events = useEventStore.getState();
   // Also off the grid's own id, so a reload comes back to the thread.
   if (!IDE_SECTIONS.includes(events.activeSection) || events.activeSection === GRID_SECTION) events.setActiveSection("agentic-ide");
+  void reportIdeView("chat", true).catch((error) => console.warn("Agentic IDE view report failed:", error));
 }
 
 /**
@@ -29,6 +31,7 @@ export function showCodingGrid(): void {
   useIdeThreadsStore.getState().setLayout("grid");
   const events = useEventStore.getState();
   if (events.activeSection !== GRID_SECTION) events.setActiveSection(GRID_SECTION);
+  void reportIdeView("grid", true).catch((error) => console.warn("Agentic IDE view report failed:", error));
 }
 
 /**

@@ -22,6 +22,7 @@ vi.mock("@/lib/computersApi", async (importOriginal) => {
 const git = vi.hoisted(() => ({ inspectGit: vi.fn(), prepareGit: vi.fn() }));
 vi.mock("@/lib/gitApi", async (importOriginal) => ({ ...(await importOriginal<object>()), ...git }));
 vi.mock("@/lib/agenticIdeApi", () => api);
+vi.mock("@/lib/ideViewApi", () => ({ reportIdeView: vi.fn(() => Promise.resolve()) }));
 vi.mock("@/lib/chatLibraryApi", () => ({ openProject }));
 vi.mock("@/store/events", () => ({
   // The code editor's shortcuts read the store imperatively via getState().

@@ -79,6 +79,7 @@ class AppSetupMixin(_HostBase):
         from ..agentic_ide_resources_routes import router as agentic_ide_resources_router
         from ..agentic_ide_routes import router as agentic_ide_router
         from ..agentic_ide_scm_routes import router as agentic_ide_scm_router
+        from ..agentic_ide_view_routes import router as agentic_ide_view_router
         from ..antigravity_routes import router as antigravity_router
         from ..app_actions_routes import router as app_actions_router
         from ..appshot_routes import router as appshot_router
@@ -323,6 +324,7 @@ class AppSetupMixin(_HostBase):
         _include_own_work_routes(app)
         # The Skills tab's library of saved Markdown prompts (/api/agentic-ide/skills/*).
         app.include_router(ide_skills_router)
+        app.include_router(agentic_ide_view_router)
         app.include_router(agentic_ide_router)
         # The pane-activity sweep has no bus of its own (the registry is a plain
         # holder by design); this is the one place that holds one, so the sweep
