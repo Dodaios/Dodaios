@@ -444,6 +444,19 @@ def _codex_collab_events(item: dict[str, Any], phase: str, st: _CodexState) -> l
     return out
 
 
+def _codex_agent_message_events(
+    item: dict[str, Any], item_id: str, phase: str, st: _CodexState
+) -> list[dict[str, Any]]:
+    text = str(item.get("text") or "")
+    if phase != "completed" or not text.strip():
+        return []
+    st.emitted_text = True
+    payload: dict[str, Any] = {"turn_id": st.turn_id, "message_id": item_id, "text": text}
+    if str(item.get("phase") or "").strip().lower() == "commentary":
+        payload["phase"] = "commentary"
+    return [make_event("assistant_text", payload)]
+
+
 def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     kind = str(obj.get("type") or "")
@@ -495,16 +508,7 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
     phase = kind.split(".", 1)[1]  # started | updated | completed
 
     if itype == "agent_message":
-        text = str(item.get("text") or "")
-        if phase == "completed" and text.strip():
-            st.emitted_text = True
-            out.append(
-                make_event(
-                    "assistant_text",
-                    {"turn_id": st.turn_id, "message_id": item_id, "text": text},
-                )
-            )
-        return out
+        return _codex_agent_message_events(item, item_id, phase, st)
     if itype == "reasoning":
         text = str(item.get("text") or "")
         if phase == "started":

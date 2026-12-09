@@ -206,39 +206,61 @@ def _claude_request_summary(tool_name: str, tool_input: dict[str, Any]) -> str:
     return tool_name
 
 
+_REASONING_BLOCK_TYPES: Final[frozenset[str]] = frozenset(
+    {"think", "thinking", "thought", "reasoning", "redacted_thinking"}
+)
+_MEDIA_BLOCK_TYPES: Final[frozenset[str]] = frozenset(
+    {"image", "image_url", "input_image", "video", "audio", "resource", "resource_link"}
+)
+
+
+def _content_list_text(content: list[Any]) -> str:
+    if any(
+        isinstance(block, dict) and block.get("type") in _MEDIA_BLOCK_TYPES for block in content
+    ):
+        # Preserve structured media for the common chat delivery layer.
+        return json.dumps(content, ensure_ascii=False)
+    parts: list[str] = []
+    saw_reasoning = False
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+            continue
+        if not isinstance(block, dict):
+            continue
+        btype = str(block.get("type") or "").strip().lower()
+        if btype in _REASONING_BLOCK_TYPES:
+            saw_reasoning = True
+        elif btype == "text":
+            parts.append(str(block.get("text") or ""))
+        elif btype == "content":
+            nested = _content_text(block.get("content"))
+            if nested:
+                parts.append(nested)
+        elif "text" in block:
+            parts.append(str(block.get("text") or ""))
+    joined = "\n".join(p for p in parts if p)
+    if joined:
+        return joined
+    if saw_reasoning:
+        return ""
+    # Grok wraps a cancelled tool as ``[{type: content, content: {type: text}}]``
+    # — keep the payload readable so recovery can see "User cancelled".
+    return json.dumps(content, ensure_ascii=False)
+
+
 def _content_text(content: Any) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        if any(
-            isinstance(block, dict)
-            and block.get("type")
-            in {"image", "image_url", "input_image", "video", "audio", "resource", "resource_link"}
-            for block in content
-        ):
-            # Preserve structured media for the common chat delivery layer.
-            return json.dumps(content, ensure_ascii=False)
-        parts: list[str] = []
-        for block in content:
-            if isinstance(block, dict):
-                if block.get("type") == "text":
-                    parts.append(str(block.get("text") or ""))
-                elif block.get("type") == "content":
-                    nested = _content_text(block.get("content"))
-                    if nested:
-                        parts.append(nested)
-                elif "text" in block:
-                    parts.append(str(block.get("text") or ""))
-            elif isinstance(block, str):
-                parts.append(block)
-        joined = "\n".join(p for p in parts if p)
-        # Grok wraps a cancelled tool as ``[{type: content, content: {type: text}}]``
-        # — keep the payload readable so recovery can see "User cancelled".
-        return joined if joined else json.dumps(content, ensure_ascii=False)
+        return _content_list_text(content)
     if isinstance(content, dict):
-        if content.get("type") == "text":
+        btype = str(content.get("type") or "").strip().lower()
+        if btype in _REASONING_BLOCK_TYPES:
+            return ""
+        if btype == "text":
             return str(content.get("text") or "")
-        if content.get("type") == "content":
+        if btype == "content":
             return _content_text(content.get("content"))
         if "text" in content and not any(
             key in content for key in ("type", "image", "image_url", "input_image")

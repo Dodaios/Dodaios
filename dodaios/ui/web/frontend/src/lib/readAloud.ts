@@ -40,20 +40,166 @@ export function useReadAloud(id: string): { phase: ReadAloudPhase | null; error:
   return current.id === id ? { phase: current.phase, error: current.error } : { phase: null, error: "" };
 }
 
-/** The words of text that may hold inline HTML: parsed inert, never run or shown. */
-function textOfHtml(text: string): string {
-  if (!/[<&]/.test(text)) return text;
-  return new DOMParser().parseFromString(text, "text/html").body.textContent ?? "";
+const REASONING_TAGS = ["think", "thinking", "thought", "reasoning", "antthinking"] as const;
+
+function matchReasoningTag(lower: string, pos: number): { tag: string; isClose: boolean; end: number } | null {
+  if (pos >= lower.length || lower[pos] !== "<") return null;
+  let i = pos + 1;
+  const isClose = i < lower.length && lower[i] === "/";
+  if (isClose) i += 1;
+  for (const tag of REASONING_TAGS) {
+    if (!lower.startsWith(tag, i)) continue;
+    let after = i + tag.length;
+    if (after >= lower.length) continue;
+    if (isClose) {
+      while (after < lower.length && " \t\r\n".includes(lower[after])) after += 1;
+      if (after < lower.length && lower[after] === ">") return { tag, isClose: true, end: after + 1 };
+    } else if ("> \t\r\n/".includes(lower[after])) {
+      const closeGt = lower.indexOf(">", after);
+      if (closeGt !== -1) return { tag, isClose: false, end: closeGt + 1 };
+    }
+  }
+  return null;
+}
+
+function fenceOpener(text: string, pos: number): { marker: string; end: number } | null {
+  const n = text.length;
+  let i = pos;
+  let spaces = 0;
+  while (i < n && text[i] === " " && spaces < 3) { i += 1; spaces += 1; }
+  if (i >= n || (text[i] !== "`" && text[i] !== "~")) return null;
+  const ch = text[i];
+  let j = i;
+  while (j < n && text[j] === ch) j += 1;
+  if (j - i < 3) return null;
+  const nl = text.indexOf("\n", j);
+  const end = nl === -1 ? n : nl + 1;
+  if (ch === "`" && text.slice(j, end).includes("`")) return null;
+  return { marker: text.slice(i, j), end };
+}
+
+function isFenceClose(line: string, fence: string): boolean {
+  const stripped = line.replace(/^ +/, "");
+  if (line.length - stripped.length > 3) return false;
+  if (!stripped.startsWith(fence)) return false;
+  const rest = stripped.trim();
+  for (let k = 0; k < rest.length; k += 1) if (rest[k] !== fence[0]) return false;
+  return true;
+}
+
+function skipInlineCode(text: string, pos: number): number {
+  const n = text.length;
+  let j = pos;
+  while (j < n && text[j] === "`") j += 1;
+  const delim = text.slice(pos, j);
+  const close = text.indexOf(delim, j);
+  return close !== -1 ? close + delim.length : j;
 }
 
 /**
- * Markdown as it should sound: code blocks, tables and links' addresses are
- * left out, markup signs dropped, a link read by its words.
+ * Strip inline reasoning blocks (`<think>`, `<thinking>`, `<thought>`,
+ * `<reasoning>`, `<antThinking>`) in linear time without tag regexes, leaving
+ * fenced code blocks and inline backtick spans untouched.
+ */
+function stripInlineReasoning(text: string): string {
+  if (!text.includes("<")) return text;
+  const lower = text.toLowerCase();
+  const n = text.length;
+  const out: string[] = [];
+  let i = 0;
+  let inTag: string | null = null;
+  let fence: string | null = null;
+  let sawClosed = false;
+  let atLineStart = true;
+
+  while (i < n) {
+    if (inTag !== null) {
+      const hit = lower.indexOf(`</${inTag}`, i);
+      if (hit === -1) break;
+      const matched = matchReasoningTag(lower, hit);
+      if (matched && matched.tag === inTag && matched.isClose) {
+        i = matched.end;
+        inTag = null;
+        sawClosed = true;
+        atLineStart = i === 0 || text[i - 1] === "\n";
+      } else {
+        i = hit + 1;
+      }
+      continue;
+    }
+
+    if (fence !== null) {
+      const nl = text.indexOf("\n", i);
+      const end = nl === -1 ? n : nl + 1;
+      const line = text.slice(i, end);
+      out.push(line);
+      if (isFenceClose(line, fence)) fence = null;
+      i = end;
+      atLineStart = true;
+      continue;
+    }
+
+    if (atLineStart) {
+      const opened = fenceOpener(text, i);
+      if (opened) {
+        fence = opened.marker;
+        out.push(text.slice(i, opened.end));
+        i = opened.end;
+        atLineStart = true;
+        continue;
+      }
+    }
+
+    const ch = text[i];
+    if (ch === "`") {
+      const end = skipInlineCode(text, i);
+      out.push(text.slice(i, end));
+      atLineStart = text[end - 1] === "\n";
+      i = end;
+      continue;
+    }
+
+    if (ch === "<") {
+      const matched = matchReasoningTag(lower, i);
+      if (matched) {
+        if (!matched.isClose) {
+          inTag = matched.tag;
+        } else if (!sawClosed) {
+          // A stray closer with no opener means the reply opened mid-thought.
+          out.length = 0;
+          sawClosed = true;
+        }
+        i = matched.end;
+        atLineStart = i === 0 || text[i - 1] === "\n";
+        continue;
+      }
+    }
+
+    out.push(ch);
+    atLineStart = ch === "\n";
+    i += 1;
+  }
+
+  return out.join("");
+}
+
+/** The words of text that may hold inline HTML: parsed inert, never run or shown. */
+function textOfHtml(text: string): string {
+  if (!/[<&]/.test(text)) return text;
+  const doc = new DOMParser().parseFromString(text, "text/html");
+  doc.querySelectorAll("think, thinking, thought, reasoning, antthinking").forEach((node) => node.remove());
+  return doc.body.textContent ?? "";
+}
+
+/**
+ * Markdown as it should sound: code blocks, tables, inline reasoning tags and
+ * links' addresses are left out, markup signs dropped, a link read by its words.
  */
 export function speakableText(markdown: string): string {
   const lines: string[] = [];
   let fence: string | null = null;
-  for (const raw of markdown.replace(/\r\n?/g, "\n").split("\n")) {
+  const cleaned = stripInlineReasoning(markdown.replace(/\r\n?/g, "\n"));
+  for (const raw of cleaned.split("\n")) {
     const mark = /^ {0,3}(`{3,}|~{3,})/.exec(raw)?.[1];
     if (fence) {
       if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = null;
@@ -74,7 +220,8 @@ export function speakableText(markdown: string): string {
       // A web address is not read; an autolink leaves its empty brackets behind.
       .replace(/https?:\/\/[^\s>]+/g, "")
       .replace(/<>/g, "")
-      .replace(/`([^`]*)`/g, "$1")
+      // Inline code text must stay literal when textOfHtml parses the line (e.g. `<think>`).
+      .replace(/`([^`]*)`/g, (_match, inner: string) => inner.replace(/&/g, "&amp;").replace(/</g, "&lt;"))
       .replace(/(\*\*|__)(.+?)\1/g, "$2")
       .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?=[^\w*]|$)/g, "$1$2")
       .replace(/~~(.+?)~~/g, "$1")

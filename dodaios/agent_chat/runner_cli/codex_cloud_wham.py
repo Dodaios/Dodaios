@@ -183,6 +183,23 @@ def _extract_reasoning_item(item: dict[str, Any]) -> list[str]:
     return out
 
 
+_WORKLOG_REASONING_TYPES = frozenset({"thoughts", "thought", "reasoning", "reasoning_recap"})
+
+
+def _worklog_assistant_parts(msg: dict[str, Any]) -> list[str]:
+    """Return non-reasoning assistant text parts from one WHAM worklog message."""
+    author = msg.get("author")
+    role = str(author.get("role") if isinstance(author, dict) else "").lower()
+    if role != "assistant":
+        return []
+    content = msg.get("content")
+    if not isinstance(content, dict):
+        return []
+    if str(content.get("content_type") or "").lower() in _WORKLOG_REASONING_TYPES:
+        return []
+    return _extract_content_texts(content.get("parts"))
+
+
 def _extract_turn_texts(turns: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
     """Return ``(assistant_messages, worklog_steps)`` deduplicated in order."""
     assistant_msgs: list[str] = []
@@ -219,14 +236,9 @@ def _extract_turn_texts(turns: list[dict[str, Any]]) -> tuple[list[str], list[st
             for msg in msgs:
                 if not isinstance(msg, dict):
                     continue
-                author = msg.get("author")
-                role = str(author.get("role") if isinstance(author, dict) else "").lower()
-                content = msg.get("content")
-                parts = content.get("parts") if isinstance(content, dict) else None
-                if role == "assistant":
-                    for text in _extract_content_texts(parts):
-                        _add_asst(text)
-                for text in _extract_worklog_content(content):
+                for text in _worklog_assistant_parts(msg):
+                    _add_asst(text)
+                for text in _extract_worklog_content(msg.get("content")):
                     _add_step(text)
     return assistant_msgs, worklog_steps
 

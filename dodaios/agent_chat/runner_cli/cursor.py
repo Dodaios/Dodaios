@@ -120,6 +120,9 @@ class _CursorState:
     started_at: dict[str, float] = field(default_factory=dict)
 
 
+_CURSOR_REASONING_TYPES = frozenset({"think", "thinking", "thought", "reasoning"})
+
+
 def _cursor_message_text(message: Any) -> str:
     if not isinstance(message, dict):
         return ""
@@ -135,6 +138,26 @@ def _cursor_message_text(message: Any) -> str:
             if text:
                 parts.append(text)
     return "".join(parts)
+
+
+def _cursor_message_reasoning(message: Any) -> str:
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content")
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        btype = str(block.get("type") or "").strip().lower()
+        if btype in _CURSOR_REASONING_TYPES:
+            thought = str(
+                block.get("thinking") or block.get("text") or block.get("reasoning") or ""
+            )
+            if thought.strip():
+                parts.append(thought)
+    return "\n\n".join(parts)
 
 
 def _cursor_tool_payload(tool_call: Any) -> tuple[str, dict[str, Any], Any]:
@@ -247,6 +270,67 @@ def _cursor_tool_events(obj: dict[str, Any], st: _CursorState) -> list[dict[str,
     return out
 
 
+def _cursor_thinking_events(
+    obj: dict[str, Any], sid: Any, st: _CursorState
+) -> list[dict[str, Any]]:
+    text = str(obj.get("text") or obj.get("thinking") or "")
+    subtype = str(obj.get("subtype") or "").strip().lower()
+    if subtype == "delta" and text:
+        return [make_event("reasoning_delta", {"turn_id": st.turn_id, "text": text})]
+    if text.strip():
+        return [
+            make_event(
+                "reasoning",
+                {
+                    "turn_id": st.turn_id,
+                    "message_id": str(obj.get("id") or sid or uuid.uuid4().hex),
+                    "text": text,
+                    "duration_ms": None,
+                },
+            )
+        ]
+    return []
+
+
+def _cursor_assistant_events(
+    obj: dict[str, Any], sid: Any, st: _CursorState
+) -> list[dict[str, Any]]:
+    # Partial-output duplicates: a pre-tool flush carries ``model_call_id``
+    # and a final flush has no ``timestamp_ms``. Complete messages (the
+    # default without ``--stream-partial-output``) have neither extra
+    # field and are the ones we keep.
+    if "model_call_id" in obj or "timestamp_ms" in obj:
+        return []
+    out: list[dict[str, Any]] = []
+    mid = str(sid or uuid.uuid4().hex)
+    reasoning = _cursor_message_reasoning(obj.get("message"))
+    if reasoning.strip():
+        out.append(
+            make_event(
+                "reasoning",
+                {
+                    "turn_id": st.turn_id,
+                    "message_id": mid,
+                    "text": reasoning,
+                    "duration_ms": None,
+                },
+            )
+        )
+    text = _cursor_message_text(obj.get("message"))
+    if not text.strip():
+        return out
+    st.emitted_text = True
+    st.result_text = text
+    st.status, st.error = "done", None
+    out.append(
+        make_event(
+            "assistant_text",
+            {"turn_id": st.turn_id, "message_id": mid, "text": text},
+        )
+    )
+    return out
+
+
 def translate_cursor_line(obj: dict[str, Any], st: _CursorState) -> list[dict[str, Any]]:
     """One Cursor print-mode stream-json object -> agent-chat events.
 
@@ -263,29 +347,11 @@ def translate_cursor_line(obj: dict[str, Any], st: _CursorState) -> list[dict[st
     if kind in {"system", "user"}:
         return out
 
+    if kind == "thinking":
+        return _cursor_thinking_events(obj, sid, st)
+
     if kind == "assistant":
-        # Partial-output duplicates: a pre-tool flush carries ``model_call_id``
-        # and a final flush has no ``timestamp_ms``. Complete messages (the
-        # default without ``--stream-partial-output``) have neither extra
-        # field and are the ones we keep.
-        if "model_call_id" in obj:
-            return out
-        if "timestamp_ms" in obj:
-            return out
-        text = _cursor_message_text(obj.get("message"))
-        if not text.strip():
-            return out
-        st.emitted_text = True
-        st.result_text = text
-        st.status, st.error = "done", None
-        mid = str(sid or uuid.uuid4().hex)
-        out.append(
-            make_event(
-                "assistant_text",
-                {"turn_id": st.turn_id, "message_id": mid, "text": text},
-            )
-        )
-        return out
+        return _cursor_assistant_events(obj, sid, st)
 
     if kind == "tool_call":
         return _cursor_tool_events(obj, st)

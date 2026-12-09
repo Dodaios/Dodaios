@@ -148,23 +148,56 @@ def normalize_tool_name(name: str) -> str:
     return name
 
 
-def _content_text(content: Any) -> str:
+_ACP_REASONING_TYPES: Final[frozenset[str]] = frozenset(
+    {"think", "thinking", "thought", "reasoning", "redacted_thinking"}
+)
+
+
+def _reasoning_block_text(block: dict[str, Any]) -> str:
+    if str(block.get("type") or "").strip().lower() == "redacted_thinking":
+        return ""
+    return str(
+        block.get("thinking")
+        or block.get("thought")
+        or block.get("reasoning")
+        or block.get("text")
+        or ""
+    )
+
+
+def _content_text(content: Any, *, include_reasoning: bool = False) -> str:
     """Text of an ACP content block, a list of them, or a tool-call content list."""
     if content is None:
         return ""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(_content_text(item) for item in content)
-    if isinstance(content, dict):
-        if content.get("type") == "text":
-            return str(content.get("text") or "")
-        if content.get("type") == "content":
-            return _content_text(content.get("content"))
-        if content.get("type") == "diff":
-            return f"edited {content.get('path') or 'a file'}"
-        if "text" in content:
-            return str(content.get("text") or "")
+        return "".join(_content_text(item, include_reasoning=include_reasoning) for item in content)
+    if not isinstance(content, dict):
+        return ""
+    btype = str(content.get("type") or "").strip().lower()
+    if btype in _ACP_REASONING_TYPES:
+        return _reasoning_block_text(content) if include_reasoning else ""
+    if btype == "text":
+        return str(content.get("text") or "")
+    if btype == "content":
+        return _content_text(content.get("content"), include_reasoning=include_reasoning)
+    if btype == "diff":
+        return f"edited {content.get('path') or 'a file'}"
+    return str(content.get("text") or "") if "text" in content else ""
+
+
+def _reasoning_text_only(content: Any) -> str:
+    """Extract only reasoning-typed blocks carried inside an ACP message chunk."""
+    if isinstance(content, list):
+        return "".join(_reasoning_text_only(item) for item in content)
+    if not isinstance(content, dict):
+        return ""
+    btype = str(content.get("type") or "").strip().lower()
+    if btype in _ACP_REASONING_TYPES:
+        return _reasoning_block_text(content)
+    if btype == "content":
+        return _reasoning_text_only(content.get("content"))
     return ""
 
 
@@ -658,48 +691,46 @@ class AcpTurn:
 
     # ----------------------------------------------------------------- updates
 
+    async def _on_message_chunk(self, raw_content: Any, io: AcpIO) -> None:
+        thought = _reasoning_text_only(raw_content)
+        if thought:
+            await self._flush_text(io)
+            await self._emit_thought_delta(thought, io)
+        text = _content_text(raw_content)
+        if not text:
+            return
+        await self._flush_thought(io)
+        if self._failure_reply:
+            # The rest of a failure notice that arrived in several chunks.
+            self._failure_reply += text
+            return
+        reason = _failure_reason(text, self.failure_replies)
+        if reason:
+            # The runtime's own failure notice, not the model's answer.
+            self._failure_reply = reason
+            return
+        if not self._text_id:
+            self._text_id = f"acp-{self.turn_id}-{uuid.uuid4().hex[:8]}"
+        self._text_parts.append(text)
+        await io.emit(
+            make_event(
+                "text_delta",
+                {"turn_id": self.turn_id, "message_id": self._text_id, "text": text},
+            )
+        )
+
     async def _on_update(self, params: dict[str, Any], io: AcpIO) -> None:
         sent = params.get("update")
         update: dict[str, Any] = sent if isinstance(sent, dict) else {}
         kind = str(update.get("sessionUpdate") or "")
         if kind == "agent_message_chunk":
-            await self._flush_thought(io)
-            text = _content_text(update.get("content"))
-            if self._failure_reply:
-                # The rest of a failure notice that arrived in several chunks.
-                self._failure_reply += text
-                return
-            reason = _failure_reason(text, self.failure_replies)
-            if reason:
-                # The runtime's own failure notice, not the model's answer.
-                self._failure_reply = reason
-                return
-            if text:
-                if not self._text_id:
-                    self._text_id = f"acp-{self.turn_id}-{uuid.uuid4().hex[:8]}"
-                self._text_parts.append(text)
-                await io.emit(
-                    make_event(
-                        "text_delta",
-                        {"turn_id": self.turn_id, "message_id": self._text_id, "text": text},
-                    )
-                )
+            await self._on_message_chunk(update.get("content"), io)
             return
         if kind == "agent_thought_chunk":
-            text = _content_text(update.get("content"))
+            text = _content_text(update.get("content"), include_reasoning=True)
             if text:
-                if self._thought_started is None:
-                    self._thought_started = time.perf_counter()
-                    await io.emit(
-                        make_event(
-                            "reasoning_started",
-                            {"turn_id": self.turn_id, "message_id": f"think-{self.turn_id}"},
-                        )
-                    )
-                self._thought_parts.append(text)
-                await io.emit(
-                    make_event("reasoning_delta", {"turn_id": self.turn_id, "text": text})
-                )
+                await self._flush_text(io)
+                await self._emit_thought_delta(text, io)
             return
         if kind == "tool_call":
             await self._flush_thought(io)
@@ -943,6 +974,18 @@ class AcpTurn:
                 {"turn_id": self.turn_id, "message_id": message_id, "text": final},
             )
         )
+
+    async def _emit_thought_delta(self, text: str, io: AcpIO) -> None:
+        if self._thought_started is None:
+            self._thought_started = time.perf_counter()
+            await io.emit(
+                make_event(
+                    "reasoning_started",
+                    {"turn_id": self.turn_id, "message_id": f"think-{self.turn_id}"},
+                )
+            )
+        self._thought_parts.append(text)
+        await io.emit(make_event("reasoning_delta", {"turn_id": self.turn_id, "text": text}))
 
     async def _flush_thought(self, io: AcpIO) -> None:
         if self._thought_started is None:

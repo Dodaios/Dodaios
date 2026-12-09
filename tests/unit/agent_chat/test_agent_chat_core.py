@@ -789,3 +789,38 @@ def test_claude_live_usage_follows_the_stream_and_the_message_end():
         },
     }
     assert [ev for ev in translate_claude_line(tiny, quiet) if ev["kind"] == "usage_delta"] == []
+
+
+def test_codex_marks_commentary_phase_and_content_text_skips_reasoning_blocks():
+    from dodaios.agent_chat.runner_cli.claude_stream import _content_text
+
+    st = _CodexState(turn_id="t-phase")
+    commentary = translate_codex_line(
+        {
+            "type": "item.completed",
+            "item": {
+                "id": "m1",
+                "type": "agent_message",
+                "phase": "commentary",
+                "text": "Inspecting the tests first.",
+            },
+        },
+        st,
+    )
+    final = translate_codex_line(
+        {
+            "type": "item.completed",
+            "item": {
+                "id": "m2",
+                "type": "agent_message",
+                "phase": "final_answer",
+                "text": "All tests pass.",
+            },
+        },
+        st,
+    )
+    assert commentary[0]["payload"]["phase"] == "commentary"
+    assert "phase" not in final[0]["payload"]
+    assert _content_text([{"type": "think", "think": "Private reasoning"}]) == ""
+    mixed = [{"type": "thinking", "text": "Private"}, {"type": "text", "text": "Ok"}]
+    assert _content_text(mixed) == "Ok"

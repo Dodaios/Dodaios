@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import en from "@/i18n/locales/en.json";
 import type { ToolBlock, TurnBlock, TurnStatus } from "@/components/agentchat/reduce";
-import { buildThreadRows, GIST_MAX, thoughtGist, type ThreadRow, type WorkGroup } from "./threadWork";
+import { buildThreadRows, foldFinished, GIST_MAX, thoughtGist, type ThreadRow, type WorkGroup } from "./threadWork";
 
 type Dict = Record<string, unknown>;
 const t = (key: string): string => {
@@ -102,5 +102,54 @@ describe("thought gist", () => {
     const gist = thoughtGist(`${"word ".repeat(60)}end.`);
     expect(gist.length).toBeLessThanOrEqual(GIST_MAX + 1);
     expect(gist.endsWith("word…")).toBe(true);
+  });
+});
+
+describe("foldFinished", () => {
+  const spawn = (id: string): ToolBlock => ({
+    kind: "tool", callId: id, name: "Agent", input: { description: "Explore" }, output: "done",
+    isError: false, durationMs: 200, approval: null, startedMs: 0,
+    subagent: {
+      description: "Explore", agentType: "Explore", model: "", prompt: "Check", background: false,
+      threadId: "", status: "done", summary: "ok", activity: "", lastTool: "",
+      tokens: null, toolUses: null, durationMs: 200, startedMs: 0, finishedMs: 200, blocks: [],
+    },
+  });
+
+  it("folds interim narration before a sub-agent spawn away from the final answer", () => {
+    const list = rows([
+      text("pre", "Launching a helper to scan the codebase."),
+      spawn("a1"),
+      text("final", "The root cause is in readAloud.ts."),
+    ]);
+    const { work, answer } = foldFinished(list);
+    expect(work.map((row) => row.kind)).toEqual(["text", "agent"]);
+    expect(answer).toHaveLength(1);
+    expect(answer[0].kind === "text" && answer[0].text).toBe("The root cause is in readAloud.ts.");
+  });
+
+  it("folds explicit commentary blocks even when only a thought separates them from the final answer", () => {
+    const commentary: TurnBlock = { kind: "text", id: "c1", text: "Let me double-check that.", phase: "commentary" };
+    const list = rows([
+      commentary,
+      thought("r1", "Yes, the condition is inverted."),
+      text("final", "Fixed the condition in ThreadTimeline.tsx."),
+    ]);
+    const { work, answer } = foldFinished(list);
+    expect(work.map((row) => row.kind)).toEqual(["text", "thought"]);
+    expect(answer).toHaveLength(1);
+    expect(answer[0].kind === "text" && answer[0].text).toBe("Fixed the condition in ThreadTimeline.tsx.");
+  });
+
+  it("folds pre-steer prose when a mid-turn steer separates it from the final answer", () => {
+    const list = rows([
+      text("pre", "Starting on approach A."),
+      text("steer-1", "Actually use approach B."),
+      text("final", "Implemented approach B."),
+    ]);
+    const { work, answer } = foldFinished(list);
+    expect(work.map((row) => row.kind)).toEqual(["text", "text"]);
+    expect(answer).toHaveLength(1);
+    expect(answer[0].kind === "text" && answer[0].text).toBe("Implemented approach B.");
   });
 });

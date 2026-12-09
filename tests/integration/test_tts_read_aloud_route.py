@@ -84,3 +84,62 @@ def test_read_aloud_maps_a_provider_error_to_502(
         resp = client.post("/api/tts/read-aloud", json={"text": "Hello there, how are you?"})
     assert resp.status_code == 502
     assert "API key" in resp.json()["detail"]
+
+
+def test_read_aloud_strips_inline_reasoning_before_language_detection_and_synthesis(
+    server: WebServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, object] = {}
+    _use(monkeypatch, _FakeTTS(captured))
+    # English reasoning precedes a German final answer: language detection must
+    # follow the final answer, and no reasoning text may reach TTS.
+    # i18n-allow: German final answer under test
+    body = (
+        "<think>Let me think in English about the architecture and check every detail."
+        "</think>\n\n"
+        "Die Tests sind jetzt grün und der Fix ist fertig."  # i18n-allow
+    )
+    with TestClient(server.app) as client:
+        resp = client.post("/api/tts/read-aloud", json={"text": body})
+    assert resp.status_code == 200
+    assert resp.headers["x-read-language"] == "de"
+    assert captured["language_code"] == "de-DE"
+    assert captured["text"] == "Die Tests sind jetzt grün und der Fix ist fertig."  # i18n-allow
+
+
+def test_read_aloud_strips_prompt_prefilled_reasoning_and_rejects_reasoning_only(
+    server: WebServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, object] = {}
+    _use(monkeypatch, _FakeTTS(captured))
+    with TestClient(server.app) as client:
+        resp = client.post(
+            "/api/tts/read-aloud",
+            json={"text": "Hidden prefilled reasoning.\n</think>\n\nOnly the answer."},
+        )
+        only_thought = client.post(
+            "/api/tts/read-aloud",
+            json={"text": "<thinking>Internal scratchpad without answer</thinking>"},
+        )
+        unclosed = client.post(
+            "/api/tts/read-aloud",
+            json={"text": "<think>Cut off mid-thought"},
+        )
+    assert resp.status_code == 200
+    assert captured["text"] == "Only the answer."
+    assert only_thought.status_code == 400
+    assert unclosed.status_code == 400
+
+
+def test_read_aloud_preserves_literal_reasoning_tag_mentions_in_inline_code(
+    server: WebServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: dict[str, object] = {}
+    _use(monkeypatch, _FakeTTS(captured))
+    with TestClient(server.app) as client:
+        resp = client.post(
+            "/api/tts/read-aloud",
+            json={"text": "We now strip `<think>` and `</think>` tags cleanly."},
+        )
+    assert resp.status_code == 200
+    assert captured["text"] == "We now strip `<think>` and `</think>` tags cleanly."

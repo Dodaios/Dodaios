@@ -469,6 +469,8 @@ class _AgyState:
     agents: dict[str, str] = field(default_factory=dict)
     #: text per agent_response step (a DONE step repeats its last delta)
     text_acc: dict[int, str] = field(default_factory=dict)
+    #: reasoning text per thinking step (kept strictly separate from answer text)
+    thinking_acc: dict[int, str] = field(default_factory=dict)
 
 
 _AGY_TOOL_SUMMARY_KEYS: Final[tuple[str, ...]] = (
@@ -583,6 +585,77 @@ def _agy_tool_events(
     return out
 
 
+def _agy_thinking_events(
+    su: dict[str, Any], idx: int, state: str, st: _AgyState, *, fallback_text_delta: bool
+) -> list[dict[str, Any]]:
+    """Translate reasoning deltas on an agy step update without touching answer text."""
+    out: list[dict[str, Any]] = []
+    raw_delta = su.get("thinking_delta") or su.get("thought_delta")
+    if not raw_delta and fallback_text_delta:
+        raw_delta = su.get("text_delta")
+    thought_delta = str(raw_delta or "")
+    if thought_delta and state == "DONE" and st.thinking_acc.get(idx, "").endswith(thought_delta):
+        thought_delta = ""
+    if thought_delta:
+        st.thinking_acc[idx] = st.thinking_acc.get(idx, "") + thought_delta
+        out.append(
+            make_event(
+                "reasoning_delta",
+                {
+                    "turn_id": st.turn_id,
+                    "message_id": f"agy-think-{idx}",
+                    "text": thought_delta,
+                },
+            )
+        )
+    if state in {"DONE", "ERROR"} and st.thinking_acc.get(idx, "").strip():
+        dur = su.get("duration_seconds") if fallback_text_delta else None
+        duration_ms = int(float(dur) * 1000) if isinstance(dur, int | float) else None
+        out.append(
+            make_event(
+                "reasoning",
+                {
+                    "turn_id": st.turn_id,
+                    "message_id": f"agy-think-{idx}",
+                    "text": st.thinking_acc[idx],
+                    "duration_ms": duration_ms,
+                },
+            )
+        )
+    return out
+
+
+def _agy_response_events(
+    su: dict[str, Any], idx: int, state: str, st: _AgyState
+) -> list[dict[str, Any]]:
+    out = _agy_thinking_events(su, idx, state, st, fallback_text_delta=False)
+    delta = str(su.get("text_delta") or "")
+    if delta and state == "DONE" and st.text_acc.get(idx, "").endswith(delta):
+        # The DONE step repeats the last delta — do not double it.
+        delta = ""
+    if delta:
+        st.text_acc[idx] = st.text_acc.get(idx, "") + delta
+        st.emitted_text = True
+        out.append(
+            make_event(
+                "text_delta",
+                {"turn_id": st.turn_id, "message_id": f"agy-{idx}", "text": delta},
+            )
+        )
+    if state in {"DONE", "ERROR"} and st.text_acc.get(idx, "").strip():
+        out.append(
+            make_event(
+                "assistant_text",
+                {
+                    "turn_id": st.turn_id,
+                    "message_id": f"agy-{idx}",
+                    "text": st.text_acc[idx],
+                },
+            )
+        )
+    return out
+
+
 def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any]]:
     """One ``agy --output-format stream-json`` object -> agent-chat events.
 
@@ -616,35 +689,10 @@ def translate_agy_line(obj: dict[str, Any], st: _AgyState) -> list[dict[str, Any
         state = str(su.get("state") or "")
         stype = str(su.get("step_type") or "")
 
+        if stype in {"thought", "thinking", "reasoning"}:
+            return _agy_thinking_events(su, idx, state, st, fallback_text_delta=True)
         if stype == "agent_response":
-            delta = str(su.get("text_delta") or "")
-            if delta:
-                acc = st.text_acc.get(idx, "")
-                # The DONE step repeats the last delta — do not double it.
-                if state == "DONE" and acc.endswith(delta):
-                    delta = ""
-            if delta:
-                st.text_acc[idx] = st.text_acc.get(idx, "") + delta
-                st.emitted_text = True
-                out.append(
-                    make_event(
-                        "text_delta",
-                        {"turn_id": st.turn_id, "message_id": f"agy-{idx}", "text": delta},
-                    )
-                )
-            if state in {"DONE", "ERROR"} and st.text_acc.get(idx, "").strip():
-                out.append(
-                    make_event(
-                        "assistant_text",
-                        {
-                            "turn_id": st.turn_id,
-                            "message_id": f"agy-{idx}",
-                            "text": st.text_acc[idx],
-                        },
-                    )
-                )
-            return out
-
+            return _agy_response_events(su, idx, state, st)
         if stype in {"tool", "subagent", "invoke_subagent"}:
             return _agy_tool_events(su, idx, state, st)
         return out

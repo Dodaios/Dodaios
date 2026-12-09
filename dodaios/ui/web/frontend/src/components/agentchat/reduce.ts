@@ -45,6 +45,8 @@ export interface TextBlock {
    * message (`chronology.ts`). Absent on a block from before the field existed.
    */
   tsMs?: number;
+  /** Optional runner-declared phase (`"commentary"` = interim narration, not final output). */
+  phase?: "commentary";
 }
 
 export interface ReasoningBlock {
@@ -674,10 +676,11 @@ function updateQuestion(
 
 /** Attach a question to its tool row: the open ask call, else a row of its own. */
 /** A text block whose question block, if any, is hidden behind its card. */
-function textBlock(id: string, raw: string, tsMs?: number): TextBlock {
+function textBlock(id: string, raw: string, tsMs?: number, phase?: "commentary"): TextBlock {
   const text = hideMeetingPass(hideAskBlocks(raw));
   const at = tsMs ? { tsMs } : {};
-  return text === raw ? { kind: "text", id, text, ...at } : { kind: "text", id, text, raw, ...at };
+  const tag = phase ? { phase } : {};
+  return text === raw ? { kind: "text", id, text, ...at, ...tag } : { kind: "text", id, text, raw, ...at, ...tag };
 }
 
 /**
@@ -1191,24 +1194,20 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       const id = str(p.message_id, "live");
       const delta = str(p.text);
       if (!delta) return base;
+      const phase = p.phase === "commentary" ? "commentary" : undefined;
       return updateHost(base, turnId, agentId, ev.ts_ms, (turn) =>
-        upsertBlock<TextBlock>(
-          closeLiveReasoning(turn, ev.ts_ms),
-          (b) => b.kind === "text" && b.id === id,
-          (ex) => textBlock(id, (ex?.raw ?? ex?.text ?? "") + delta, ex?.tsMs ?? ev.ts_ms),
-        ),
+        upsertBlock<TextBlock>(closeLiveReasoning(turn, ev.ts_ms), (b) => b.kind === "text" && b.id === id,
+          (ex) => textBlock(id, (ex?.raw ?? ex?.text ?? "") + delta, ex?.tsMs ?? ev.ts_ms, phase ?? ex?.phase)),
       );
     }
 
     case "assistant_text": {
       const id = str(p.message_id, "live");
       const text = str(p.text);
+      const phase = p.phase === "commentary" ? "commentary" : undefined;
       return updateHost(base, turnId, agentId, ev.ts_ms, (turn) =>
-        upsertBlock<TextBlock>(
-          closeLiveReasoning(turn, ev.ts_ms),
-          (b) => b.kind === "text" && b.id === id,
-          (ex) => (ex && (ex.raw ?? ex.text) === text ? ex : textBlock(id, text, ex?.tsMs ?? ev.ts_ms)),
-        ),
+        upsertBlock<TextBlock>(closeLiveReasoning(turn, ev.ts_ms), (b) => b.kind === "text" && b.id === id,
+          (ex) => (ex && (ex.raw ?? ex.text) === text && ex.phase === (phase ?? ex.phase) ? ex : textBlock(id, text, ex?.tsMs ?? ev.ts_ms, phase ?? ex?.phase))),
       );
     }
 

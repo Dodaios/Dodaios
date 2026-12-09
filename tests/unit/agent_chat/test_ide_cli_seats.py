@@ -318,6 +318,45 @@ def test_kimi_arguments_that_are_not_json_are_kept_rather_than_dropped() -> None
     assert rc._kimi_arguments(None) == {}
 
 
+def test_kimi_separates_structured_thinking_from_assistant_text() -> None:
+    st = rc._KimiState(turn_id="t")
+    # Thinking-only step before a tool call must emit reasoning + tool_call, never raw JSON text.
+    step_events = rc.translate_kimi_line(
+        {
+            "role": "assistant",
+            "content": [{"type": "think", "think": "Inspecting note.txt first."}],
+            "tool_calls": [
+                {
+                    "type": "function",
+                    "id": "call_b",
+                    "function": {"name": "ReadFile", "arguments": '{"path": "note.txt"}'},
+                }
+            ],
+        },
+        st,
+    )
+    assert _kinds(step_events) == ["reasoning", "tool_call"]
+    assert step_events[0]["payload"]["text"] == "Inspecting note.txt first."
+    assert not st.emitted_text
+
+    # Mixed thinking + answer blocks (plus reasoning_content) emit reasoning separately from text.
+    final_events = rc.translate_kimi_line(
+        {
+            "role": "assistant",
+            "reasoning_content": "Synthesizing the answer.",
+            "content": [
+                {"type": "thinking", "text": "Double-checking the result."},
+                {"type": "text", "text": "The file says hello."},
+            ],
+        },
+        st,
+    )
+    assert _kinds(final_events) == ["reasoning", "assistant_text"]
+    assert "Synthesizing the answer." in final_events[0]["payload"]["text"]
+    assert "Double-checking the result." in final_events[0]["payload"]["text"]
+    assert final_events[1]["payload"]["text"] == "The file says hello."
+
+
 # ---------------------------------------------------------------- planners
 
 
@@ -679,6 +718,35 @@ def test_cursor_lines_become_text_and_tool_rows() -> None:
     # earlier message already is the answer.
     assert rc.translate_cursor_line(_CURSOR_RESULT, st) == []
     assert st.status == "done" and st.emitted_text
+
+
+def test_cursor_separates_thinking_events_and_blocks_from_assistant_text() -> None:
+    st = rc._CursorState(turn_id="t")
+    delta = rc.translate_cursor_line(
+        {"type": "thinking", "subtype": "delta", "text": "Checking files."}, st
+    )
+    assert _kinds(delta) == ["reasoning_delta"]
+    done = rc.translate_cursor_line(
+        {"type": "thinking", "subtype": "completed", "text": "Checking files."}, st
+    )
+    assert _kinds(done) == ["reasoning"]
+    mixed = rc.translate_cursor_line(
+        {
+            "type": "assistant",
+            "session_id": "s-cur",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "thinking", "thinking": "Internal plan."},
+                    {"type": "text", "text": "All done."},
+                ],
+            },
+        },
+        st,
+    )
+    assert _kinds(mixed) == ["reasoning", "assistant_text"]
+    assert mixed[0]["payload"]["text"] == "Internal plan."
+    assert mixed[1]["payload"]["text"] == "All done."
 
 
 def test_a_cursor_turn_runs_through_the_shared_pump(

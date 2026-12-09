@@ -694,6 +694,58 @@ def test_translate_agy_line_reads_failure_from_result_status():
     assert st2.status == "error"
 
 
+def test_translate_agy_line_keeps_thinking_steps_out_of_assistant_text():
+    st = _AgyState(turn_id="t4")
+    events: list[dict] = []
+    for line in (
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 1,
+                "state": "ACTIVE",
+                "step_type": "thinking",
+                "thinking_delta": "Weighing options.",
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 1,
+                "state": "DONE",
+                "step_type": "thinking",
+                "thinking_delta": "Weighing options.",
+                "duration_seconds": 1.2,
+            },
+        },
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 2,
+                "state": "DONE",
+                "step_type": "agent_response",
+                "thinking_delta": "Final check.",
+                "text_delta": "Here is the answer.",
+            },
+        },
+    ):
+        events.extend(translate_agy_line(line, st))
+    assert [ev["kind"] for ev in events] == [
+        "reasoning_delta",
+        "reasoning",
+        "reasoning_delta",
+        "reasoning",
+        "text_delta",
+        "assistant_text",
+    ]
+    assert [ev["payload"]["text"] for ev in events if ev["kind"] == "assistant_text"] == [
+        "Here is the answer."
+    ]
+    assert [ev["payload"]["text"] for ev in events if ev["kind"] == "reasoning"] == [
+        "Weighing options.",
+        "Final check.",
+    ]
+
+
 # ------------------------------------------------------------ codex catalog
 
 

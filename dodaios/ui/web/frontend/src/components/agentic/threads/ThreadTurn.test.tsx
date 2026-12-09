@@ -90,4 +90,99 @@ describe("a thread turn in an agent chat", () => {
     expect(screen.getByTestId("thread-subagent-row").tagName).toBe("DIV");
     expect(screen.queryByRole("button", { name: /Open sub-agent/ })).toBeNull();
   });
+
+  it("reads aloud only the final visible answer, never reasoning, folded narration, or tool media", async () => {
+    const sent: string[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { text?: string };
+      if (body.text) sent.push(body.text);
+      return new Response(new Blob(["audio"], { type: "audio/mpeg" }), { status: 200 });
+    });
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:mock-audio");
+    URL.revokeObjectURL = vi.fn();
+    const origAudio = globalThis.Audio;
+    globalThis.Audio = class MockAudio {
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      play() {
+        queueMicrotask(() => this.onended?.());
+        return Promise.resolve();
+      }
+      pause() { /* noop */ }
+    } as unknown as typeof Audio;
+    try {
+      const subagent: ToolBlock = {
+        ...tool("sub1", ""),
+        name: "Agent",
+        input: { description: "Inspect parser" },
+        subagent: {
+          description: "Inspect parser", agentType: "Explore", model: "", prompt: "Check",
+          background: false, threadId: "", status: "done", summary: "Found it.",
+          activity: "", lastTool: "", tokens: null, toolUses: null,
+          durationMs: 200, startedMs: 1, finishedMs: 201, blocks: [],
+        },
+      };
+      render(<ThreadTurn turn={turn([
+        thought("r1", "Internal reasoning step one."),
+        { kind: "text", id: "pre1", text: "Checking CodeQL alerts now." },
+        tool("c1", "gh api alerts"),
+        { kind: "text", id: "media-1", text: "![image](/api/media/shot.png)" },
+        thought("r2", "Internal reasoning step two."),
+        { kind: "text", id: "pre2", text: "Spawning a sub-agent to inspect the parser." },
+        subagent,
+        { kind: "text", id: "c3", text: "Wrapping up the verification.", phase: "commentary" },
+        thought("r3", "Everything looks consistent."),
+        { kind: "text", id: "final", text: "<think>Private scratchpad.</think>\nAll checks are green and ready." },
+      ])} prompts="inline" />);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("thread-read-aloud"));
+      });
+      expect(sent).toEqual(["All checks are green and ready."]);
+    } finally {
+      fetchSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      globalThis.Audio = origAudio;
+    }
+  });
+
+  it("reads aloud only the answer in chat tone, never reasoning blocks", async () => {
+    const sent: string[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { text?: string };
+      if (body.text) sent.push(body.text);
+      return new Response(new Blob(["audio"], { type: "audio/mpeg" }), { status: 200 });
+    });
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:mock-audio");
+    URL.revokeObjectURL = vi.fn();
+    const origAudio = globalThis.Audio;
+    globalThis.Audio = class MockAudio {
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      play() {
+        queueMicrotask(() => this.onended?.());
+        return Promise.resolve();
+      }
+      pause() { /* noop */ }
+    } as unknown as typeof Audio;
+    try {
+      render(<ThreadTurn tone="chat" turn={turn([
+        thought("r1", "Weighing three alternatives carefully."),
+        { kind: "text", id: "final", text: "Use the first option." },
+      ])} prompts="inline" />);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("thread-read-aloud"));
+      });
+      expect(sent).toEqual(["Use the first option."]);
+    } finally {
+      fetchSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      globalThis.Audio = origAudio;
+    }
+  });
 });

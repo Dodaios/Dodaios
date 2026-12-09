@@ -655,3 +655,69 @@ def test_an_answer_after_a_retried_failure_stays_done(monkeypatch, tmp_path):
     gateway._LAST_FAILURES[signal] = "ChatGPT rejected this request (HTTP 400)."
     events = _turn(monkeypatch, tmp_path, "hello", provider_failure=signal)[1]
     assert _finished(events)["status"] == "done"
+
+
+def test_acp_separates_reasoning_blocks_and_flushes_text_before_thoughts():
+    turn = AcpTurn(turn_id="t-acp", cwd=".", prompt_text="hi")
+    emitted: list[dict[str, Any]] = []
+
+    class _StubIO:
+        async def write(self, _frame: dict[str, Any]) -> None:
+            return None
+
+        async def emit(self, ev: dict[str, Any]) -> None:
+            emitted.append(ev)
+
+        async def ask(
+            self, _cid: str, _name: str, _args: dict[str, Any], _summary: str
+        ) -> str:
+            return "allow"
+
+    io = _StubIO()
+
+    async def _run() -> None:
+        await turn._on_update(
+            {
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "Step 1."},
+                }
+            },
+            io,
+        )
+        await turn._on_update(
+            {
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "thinking", "text": "Internal thought."},
+                }
+            },
+            io,
+        )
+        await turn._on_update(
+            {
+                "update": {
+                    "sessionUpdate": "agent_thought_chunk",
+                    "content": {"type": "text", "text": " More."},
+                }
+            },
+            io,
+        )
+        await turn._on_update(
+            {
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "Final answer."},
+                }
+            },
+            io,
+        )
+        await turn._flush_thought(io)
+        await turn._flush_text(io)
+
+    asyncio.run(_run())
+    assistant_blocks = [e["payload"] for e in emitted if e["kind"] == "assistant_text"]
+    reasoning_blocks = [e["payload"] for e in emitted if e["kind"] == "reasoning"]
+    assert [b["text"] for b in assistant_blocks] == ["Step 1.", "Final answer."]
+    assert assistant_blocks[0]["message_id"] != assistant_blocks[1]["message_id"]
+    assert [b["text"] for b in reasoning_blocks] == ["Internal thought. More."]

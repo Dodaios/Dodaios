@@ -35,6 +35,15 @@ describe("speakableText", () => {
   it("keeps snake_case words and plain sentences as they are", () => {
     expect(speakableText("Rename file_name_here now.")).toBe("Rename file_name_here now.");
   });
+
+  it("drops inline reasoning blocks without swallowing literal code mentions", () => {
+    expect(speakableText("<think>Let me check the files first.</think>Only the final answer.")).toBe("Only the final answer.");
+    expect(speakableText("<thinking>\nStep 1: inspect.\n```ts\nconst x = 1;\n```\nStep 2: verify.\n</thinking>\n\nFinal result.")).toBe("Final result.");
+    expect(speakableText("<thought>Plan A</thought><reasoning>Check B</reasoning><antThinking>Check C</antThinking>Visible output.")).toBe("Visible output.");
+    expect(speakableText("<think>Truncated mid-thought without a closing tag")).toBe("");
+    expect(speakableText("Prompt-prefilled reasoning before closer.\n</think>\n\nOnly the answer.")).toBe("Only the answer.");
+    expect(speakableText("We now strip `<think>` and `</think>` tags before speech.")).toBe("We now strip <think> and </think> tags before speech.");
+  });
 });
 
 describe("speechStretches", () => {

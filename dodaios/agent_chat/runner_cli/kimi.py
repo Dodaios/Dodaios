@@ -140,14 +140,56 @@ def _kimi_arguments(raw: Any) -> dict[str, Any]:
     return {}
 
 
+_KIMI_REASONING_TYPES = frozenset(
+    {"think", "thinking", "thought", "reasoning", "redacted_thinking"}
+)
+
+
+def _kimi_split_content(obj: dict[str, Any]) -> tuple[str, str]:
+    """Separate reasoning traces from assistant answer text in a Kimi message."""
+    reasoning_parts: list[str] = []
+    for key in ("reasoning_content", "reasoning"):
+        raw = obj.get(key)
+        if isinstance(raw, str) and raw.strip():
+            reasoning_parts.append(raw)
+
+    raw_content = obj.get("content")
+    if isinstance(raw_content, str):
+        return "\n\n".join(reasoning_parts), raw_content
+    if not isinstance(raw_content, list):
+        return "\n\n".join(reasoning_parts), ""
+
+    text_blocks: list[Any] = []
+    for block in raw_content:
+        if isinstance(block, dict):
+            btype = str(block.get("type") or "").strip().lower()
+            if btype in _KIMI_REASONING_TYPES:
+                if btype != "redacted_thinking":
+                    thought = str(
+                        block.get("think")
+                        or block.get("thinking")
+                        or block.get("reasoning")
+                        or block.get("text")
+                        or ""
+                    )
+                    if thought.strip():
+                        reasoning_parts.append(thought)
+                continue
+        text_blocks.append(block)
+
+    text = _content_text(text_blocks) if text_blocks else ""
+    return "\n\n".join(reasoning_parts), text
+
+
 def translate_kimi_line(obj: dict[str, Any], st: _KimiState) -> list[dict[str, Any]]:
     """One ``kimi --output-format stream-json`` object -> agent-chat events.
 
     Shape (kimi-code 0.29.2, ``PromptJsonWriter``): chat messages by
-    ``role``. ``assistant`` carries ``content`` (the step's whole text) and
-    ``tool_calls`` — OpenAI's function-call shape, ``function.arguments`` a
-    JSON string; ``tool`` carries ``tool_call_id`` and ``content``; ``meta``
-    lines (``turn.step.retrying``) and a goal's ``goal.summary`` are noise.
+    ``role``. ``assistant`` carries ``content`` (the step's whole text, or a
+    list of typed blocks including ``think`` and ``text``) and ``tool_calls``
+    — OpenAI's function-call shape, ``function.arguments`` a JSON string;
+    ``tool`` carries ``tool_call_id`` and ``content``; ``meta`` lines
+    (``turn.step.retrying``) and a goal's ``goal.summary`` are noise.
     """
     out: list[dict[str, Any]] = []
     role = str(obj.get("role") or "")
@@ -155,8 +197,19 @@ def translate_kimi_line(obj: dict[str, Any], st: _KimiState) -> list[dict[str, A
     if role == "assistant":
         st.messages += 1
         mid = f"kimi-{st.messages}"
-        raw_content = obj.get("content")
-        content = _content_text(raw_content) if isinstance(raw_content, list) else raw_content
+        reasoning, content = _kimi_split_content(obj)
+        if reasoning.strip():
+            out.append(
+                make_event(
+                    "reasoning",
+                    {
+                        "turn_id": st.turn_id,
+                        "message_id": mid,
+                        "text": reasoning,
+                        "duration_ms": None,
+                    },
+                )
+            )
         if isinstance(content, str) and content.strip():
             st.emitted_text = True
             st.result_text = content

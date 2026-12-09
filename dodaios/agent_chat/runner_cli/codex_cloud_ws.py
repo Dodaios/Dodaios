@@ -654,6 +654,30 @@ class _CodexCloudWsClient:
             )
         )
 
+    @staticmethod
+    def _extract_reasoning_text(raw_item: dict[str, Any]) -> str:
+        parts: list[str] = []
+        for field in ("summary", "content"):
+            val = raw_item.get(field)
+            if isinstance(val, list):
+                for entry in val:
+                    text = (
+                        entry.strip()
+                        if isinstance(entry, str)
+                        else str(entry.get("text") or "").strip()
+                        if isinstance(entry, dict)
+                        else ""
+                    )
+                    if text:
+                        parts.append(text)
+            elif isinstance(val, str) and val.strip():
+                parts.append(val.strip())
+        if not parts:
+            fallback = str(raw_item.get("text") or "").strip()
+            if fallback:
+                parts.append(fallback)
+        return "\n\n".join(parts)
+
     async def _handle_item_completed(self, raw_item: Any) -> None:
         if not isinstance(raw_item, dict):
             return
@@ -663,10 +687,27 @@ class _CodexCloudWsClient:
             text = str(raw_item.get("text") or "").strip()
             if text:
                 self._emitted_answer = True
+                payload: dict[str, Any] = {
+                    "turn_id": self.handle.turn_id,
+                    "message_id": item_id,
+                    "text": text,
+                }
+                if str(raw_item.get("phase") or "").strip().lower() == "commentary":
+                    payload["phase"] = "commentary"
+                await self.handle.emit(make_event("assistant_text", payload))
+            return
+        if itype == "reasoning":
+            reasoning_text = self._extract_reasoning_text(raw_item)
+            if reasoning_text:
                 await self.handle.emit(
                     make_event(
-                        "assistant_text",
-                        {"turn_id": self.handle.turn_id, "message_id": item_id, "text": text},
+                        "reasoning",
+                        {
+                            "turn_id": self.handle.turn_id,
+                            "message_id": item_id,
+                            "text": reasoning_text,
+                            "duration_ms": None,
+                        },
                     )
                 )
             return

@@ -4889,7 +4889,9 @@ async def tts_read_aloud(body: ReadAloudBody, request: Request) -> Response:
     detected language comes back in ``X-Read-Language`` so the next stretch of
     the same answer keeps the same voice.
     """
-    text = body.text.strip()
+    from dodaios.plugins.tts.reasoning_strip import strip_reasoning_markup
+
+    text = strip_reasoning_markup(body.text)
     if not text:
         raise HTTPException(status_code=400, detail="There is no text to read aloud.")
     cfg = _resolve_cfg(request)
