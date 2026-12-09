@@ -526,13 +526,15 @@ against 6 of 9" archives a lesson; "3 of 8 against 5 of 8" does not. The
 chance part keeps a good lesson from being archived by an unlucky start: in
 the simulated world (`docs/folio-verification.md`, `planted_lessons`, seeds 1
 to 20) archiving on any lower share lost the note that helps in 6 worlds; with
-it, in none, and the note that misleads was archived in 18. An archived lesson
-is never deleted and never offered again, to a coding agent or to the idea
-step. Folio judges its lessons on every pass (`Folio.learn()`); only a lesson
-that was in at least 8 prompts can have 8 runs with it and is counted. What a
-lesson is measured with (`lesson_worth.py`: `MIN_RUNS`, `CHANCE`, the counts
-and the review) is a kernel path (`EVIDENCE_PATHS` in
-`dodaios/self_change/surfaces.py`): a self-change that edits it is refused.
+it, in none, and the note that misleads was archived in 18. (#2350 asked for
+any worse record at the stated count; this change to it is recorded on the
+issue.) An archived lesson is never deleted and never offered again, to a
+coding agent or to the idea step. Folio judges its lessons on every pass
+(`Folio.learn()`); only a lesson that was in at least 8 prompts can have 8
+runs with it and is counted. What a lesson is measured with (`lesson_worth.py`:
+`MIN_RUNS`, `CHANCE`, the counts and the review) is a kernel path
+(`EVIDENCE_PATHS` in `dodaios/self_change/surfaces.py`): a self-change that
+edits it is refused.
 
 **Never written.** A missed goal whose cause was judged `chance` or
 `surroundings` leaves no lesson: nothing about the work explains it. Not
