@@ -75,6 +75,9 @@ ClientSource = Literal["publisher", "own", "catalog", "missing"]
 # Figma is the "Personal Jarvis" Figma OAuth app: loopback PKCE on
 # http://127.0.0.1:3127/oauth/callback. Its token and refresh endpoints take
 # the client secret in a Basic header, so the family uses a token broker.
+# X is the shared confidential OAuth 2.0 app: loopback PKCE on
+# http://127.0.0.1:43891/oauth/callback. Its token and refresh endpoints take
+# the client secret in a Basic header, so the family uses a token broker.
 SHIPPED_PUBLIC_CLIENT_IDS: dict[str, str] = {
     "figma": "QnSTQR5QK5hAOjxBmp6sIY",
     "github": "Ov23liaA2KfHbfVOelcx",
@@ -82,6 +85,7 @@ SHIPPED_PUBLIC_CLIENT_IDS: dict[str, str] = {
     "google": "940985062784-4t8h10q3ggt6b1317ajjb9u0eriop2m7.apps.googleusercontent.com",
     "microsoft": "1986efcb-f871-4ffa-8df7-64c04dd3ab56",
     "slack": "11871821947191.12101850377302",
+    "x": "VzZDdXczS1FXLXdQMDlzUE5wSkg6MTpjaQ",
 }
 
 
@@ -124,6 +128,7 @@ SHIPPED_TOKEN_BROKERS: dict[str, TokenBroker] = {
         token_url=f"{_BROKER_BASE}/slack/token",
         redirect_uri=f"{_BROKER_BASE}/slack/callback",
     ),
+    "x": TokenBroker(token_url=f"{_BROKER_BASE}/x/token"),
 }
 
 

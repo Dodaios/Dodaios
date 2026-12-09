@@ -29,9 +29,9 @@ account) so every consent screen looks consistent and survives team changes:
 
 ---
 
-## 1. Wave 1 — Already-shipped families (6 families, 17 plugins)
+## 1. Wave 1 — Already-shipped families (7 families, 18 plugins)
 
-These six families already ship a public `client_id` in
+These seven families already ship a public `client_id` in
 `dodaios/marketplace/publisher_clients.py`. No end-user developer setup is
 needed, but production verification, rebranding, or clean E2E evidence is still
 pending.
@@ -44,10 +44,11 @@ pending.
 | `gitlab` | `gitlab` | Public PKCE (`http://127.0.0.1:3126/oauth/callback`, `api` scope, no secret, no broker) | None | 1. Confirm app name/logo on gitlab.com (`Dodaios`). 2. Run clean 7-stage E2E pass (`connect -> smoke -> reconnect -> restart`). | Access token 2h; rotating refresh token stays alive indefinitely while refreshed. |
 | `slack` | `slack` | PKCE + HTTPS broker callback | `/oauth/slack/token`, `/oauth/slack/callback` | 1. Confirm `SLACK_CLIENT_SECRET` is set in production Cloudflare Worker (verified live). 2. Confirm `https://token.personaljarvis.ai/oauth/slack/callback` (and future `dodaios.ai` alias) is registered in the Slack app. 3. Enable **Public Distribution** / submit to Slack Marketplace. 4. Run clean 7-stage E2E pass. | Access token 12h; rotating refresh token stays alive while refreshed regularly (unrotated PKCE refresh tokens cap at 30 days). |
 | `figma` | `figma` | PKCE + broker (`client_secret_basic`) | `/oauth/figma/token` | 1. Submit the Figma OAuth app for **Public Review** (currently draft-only for its own team). 2. Run clean 7-stage E2E pass with a non-team account. | 90-day access token + refreshable via broker (`https://api.figma.com/v1/oauth/refresh`). |
+| `x` | `x` | PKCE + broker (`client_secret_basic` + `client_id` in body) | `/oauth/x/token` | 1. Confirm app name/logo (`Dodaios`) and `http://127.0.0.1:43891/oauth/callback` in developer.x.com. 2. Run clean 7-stage E2E pass (`connect -> smoke -> reconnect -> restart`). | Access token 2h; rotating single-use refresh token lasts up to 6 months per rotation. |
 
 ---
 
-## 2. Wave 2 — Missing publisher OAuth families (9 families + Shopify draft)
+## 2. Wave 2 — Missing publisher OAuth families (8 families + Shopify draft)
 
 Register these apps in priority order, add any confidential secret to the
 Cloudflare Worker (`workers/token-broker`), add the public `client_id` to
@@ -56,16 +57,7 @@ secret or HTTPS callback is required), then run the 7-stage E2E audit.
 
 ### 2a. Fast registrations (no lengthy marketplace gate)
 
-#### 1. `x` (`x`)
-- **Portal:** `https://developer.x.com/en/portal/projects-and-apps`
-- **App type:** OAuth 2.0 App (`Native App` for public PKCE without secret, or `Web App / Confidential` with Basic Auth via broker `/oauth/x/token`).
-  - Recommendation: test **Native App (Public PKCE)** first so no broker secret is needed; if X requires confidential auth for the chosen tier, route through `/oauth/x/token` (`client_secret_basic`).
-- **Redirect URI:** `http://127.0.0.1:43891/oauth/callback` (or `https://token.dodaios.ai/oauth/x/callback` if X rejects loopback for confidential web apps)
-- **Scopes:** `tweet.read tweet.write users.read offline.access`
-- **Token endpoint:** `https://api.x.com/2/oauth2/token` (`client_secret_basic` when secret is present)
-- **Refresh longevity:** Access token 2h; rotating refresh token lasts up to 6 months per rotation (single-use — never share across two machines).
-
-#### 3. `discord` (`discord`)
+#### 1. `discord` (`discord`)
 - **Portal:** `https://discord.com/developers/applications`
 - **App type:** Discord Application with OAuth2 enabled (requires `client_secret` on token exchange -> add broker route `/oauth/discord/token`).
 - **Redirect URI:** `http://127.0.0.1:3129/oauth/callback`
@@ -180,15 +172,15 @@ Summary of routes on `https://token.dodaios.ai/oauth` (aliased from
 | `google` | `/google/token` | *(loopback allowed by Desktop client)* | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Live (verify Production audience) |
 | `slack` | `/slack/token` | `/slack/callback` -> `127.0.0.1:3118` | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` | Live (verify public distribution) |
 | `figma` | `/figma/token` (token + `/v1/oauth/refresh`) | *(loopback allowed)* | `FIGMA_CLIENT_ID`, `FIGMA_CLIENT_SECRET` | Live (pending Figma public review) |
-| `discord` | `/discord/token` | *(loopback allowed)* | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Planned |
-| `asana` | `/asana/token` | `/asana/callback` -> `127.0.0.1:3119` *(if loopback rejected)* | `ASANA_CLIENT_ID`, `ASANA_CLIENT_SECRET` | Planned |
-| `hubspot` | `/hubspot/token` | `/hubspot/callback` -> `127.0.0.1:3128` | `HUBSPOT_CLIENT_ID`, `HUBSPOT_CLIENT_SECRET` | Planned |
-| `zoom` | `/zoom/token` | `/zoom/callback` -> `127.0.0.1:43891` | `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET` | Planned |
-| `linkedin` | `/linkedin/token` | `/linkedin/callback` -> `127.0.0.1:43891` | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | Planned |
-| `meta` | `/meta/token` | `/meta/callback` -> `127.0.0.1:43891` | `META_CLIENT_ID`, `META_CLIENT_SECRET` | Planned |
-| `x` | `/x/token` *(only if confidential)* | *(loopback or `/x/callback`)* | `X_CLIENT_ID`, `X_CLIENT_SECRET` *(if confidential)* | Planned (test Public PKCE first) |
-| `salesforce` | `/salesforce/token` *(only if confidential)* | *(loopback or `/salesforce/callback`)* | `SALESFORCE_CLIENT_ID`, `SALESFORCE_CLIENT_SECRET` *(if confidential)* | Planned (test Public PKCE first) |
-| `shopify` | `/shopify/token` *(if confidential)* | `/shopify/callback` -> `127.0.0.1:3130` *(if loopback rejected)* | `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` | Planned (draft) |
+| `x` | `/x/token` | *(loopback allowed)* | `X_CLIENT_ID`, `X_CLIENT_SECRET` | Live |
+| `discord` | `/discord/token` | *(loopback allowed)* | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Deployed (503 standby; awaiting ID + secret) |
+| `asana` | `/asana/token` | `/asana/callback` -> `127.0.0.1:3119` | `ASANA_CLIENT_ID`, `ASANA_CLIENT_SECRET` | Deployed (503 standby; callback live) |
+| `hubspot` | `/hubspot/token` | `/hubspot/callback` -> `127.0.0.1:3128` | `HUBSPOT_CLIENT_ID`, `HUBSPOT_CLIENT_SECRET` | Deployed (503 standby; callback live) |
+| `zoom` | `/zoom/token` | `/zoom/callback` -> `127.0.0.1:43891` | `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET` | Deployed (503 standby; callback live) |
+| `salesforce` | `/salesforce/token` | *(loopback allowed)* | `SALESFORCE_CLIENT_ID`, `SALESFORCE_CLIENT_SECRET` | Deployed (503 standby; awaiting ID + secret) |
+| `linkedin` | `/linkedin/token` | `/linkedin/callback` -> `127.0.0.1:43891` | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | Deployed (503 standby; callback live) |
+| `meta` | `/meta/token` | `/meta/callback` -> `127.0.0.1:43891` | `META_CLIENT_ID`, `META_CLIENT_SECRET` | Deployed (503 standby; callback live) |
+| `shopify` | `/shopify/token` | `/shopify/callback` -> `127.0.0.1:3130` | `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` | Deployed (503 standby; callback live, draft) |
 
 ---
 
