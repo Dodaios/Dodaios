@@ -35,6 +35,7 @@ export function VoiceProviderSetup({
   );
   const active = models.find((p) => p.active);
   const selected = models.find((p) => p.id === picked) ?? active ?? models[0];
+  const userPicked = Boolean(picked && selected && picked === selected.id);
   const VoiceProviderCard = selected?.id === "gemini-live" ? GeminiLiveAccess : ProviderCard;
   if (!stringsReady) return <Loader2 aria-label={t("apikeys_view.loading_providers")} className="h-4 w-4 animate-spin" />;
   return (
@@ -61,6 +62,8 @@ export function VoiceProviderSetup({
           {selected.configuration_surface === "live" ? (
             <SettingsGroup divided={false} className="p-4">
               <LiveProfile
+                key={selected.id}
+                autoActivate={userPicked}
                 preferConnectedSubscription={onboarding && subscriptionConnected(data.subscriptions.codex)}
                 onSaved={refetch}
                 keyField={
@@ -77,9 +80,14 @@ export function VoiceProviderSetup({
             </SettingsGroup>
           ) : (
             <SettingsGroup divided={false}>
-              <VoiceProviderCard preferConnectedSubscription={onboarding && subscriptionConnected(data.subscriptions.antigravity)} key={selected.id} descriptor={selected}
-                onChanged={refetch} onActivateOptimistic={setActiveOptimistic}
-                autoActivateOnSave={!providers.some((p) => p.tier === "realtime" && p.active)}
+              <VoiceProviderCard
+                preferConnectedSubscription={onboarding && subscriptionConnected(data.subscriptions.antigravity)}
+                key={selected.id}
+                descriptor={selected}
+                autoActivate={userPicked}
+                onChanged={refetch}
+                onActivateOptimistic={setActiveOptimistic}
+                autoActivateOnSave={userPicked || !providers.some((p) => p.tier === "realtime" && p.active)}
                 health={selected.active ? sectionHealthForSubject(health.realtime, selected.id) : undefined}
               />
             </SettingsGroup>

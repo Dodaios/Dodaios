@@ -1,5 +1,6 @@
-import { useState, type ComponentProps } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Loader2 } from "lucide-react";
 import { RealtimeOptionsControl } from "@/components/RealtimeOptionsControl";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import type { ProviderCard } from "@/components/providers/tier/ProviderCard";
@@ -17,13 +18,22 @@ const queryKey = ["gemini-live-access"] as const;
 const refusals = new Set(["missing_cli", "update_cli", "sign_in", "plan_required",
   "quota_exhausted", "unavailable", "local_only", "audio_unavailable", "busy"]);
 
-export function GeminiLiveAccess({ descriptor, onChanged, preferConnectedSubscription }: ComponentProps<typeof ProviderCard> & { preferConnectedSubscription?: boolean }) {
+export function GeminiLiveAccess({
+  descriptor,
+  onChanged,
+  preferConnectedSubscription,
+  autoActivate = false,
+}: ComponentProps<typeof ProviderCard> & {
+  preferConnectedSubscription?: boolean;
+}) {
   const t = useT();
   const cache = useQueryClient();
   const restart = useRestartApp();
   const [draft, setDraft] = useState<Access | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [message, setMessage] = useState("");
+  const attemptedRef = useRef<string | null>(null);
   const profile = useQuery<Profile>({
     queryKey,
     queryFn: async ({ signal }) => {
@@ -48,24 +58,36 @@ export function GeminiLiveAccess({ descriptor, onChanged, preferConnectedSubscri
   const pending = mode !== profile.data?.mode;
   const saved = Boolean(profile.data && !pending && descriptor.active);
   const subscription = mode === "subscription";
+  const canSave = Boolean(profile.data && (subscription ? supportsSubscription : keyReady));
 
-  async function save() {
-    if (saving || !profile.data || (subscription && !supportsSubscription)) return;
+  async function save(targetMode: Access = mode, assumeKeyReady = false) {
+    const isSub = targetMode === "subscription";
+    if (saving || !profile.data || (isSub && !supportsSubscription) || (!isSub && !assumeKeyReady && !keyReady)) return;
     setSaving(true);
+    setSaveFailed(false);
     setMessage("");
     try {
-      const result = await switchRealtimeProvider(descriptor.id, false, supportsSubscription ? mode : undefined);
-      cache.setQueryData<Profile>(queryKey, { ...profile.data, mode });
+      const result = await switchRealtimeProvider(descriptor.id, false, supportsSubscription ? targetMode : undefined);
+      cache.setQueryData<Profile>(queryKey, { ...profile.data, mode: targetMode });
       setDraft(null);
       setMessage(result.access_status && refusals.has(result.access_status)
         ? t(`antigravity_voice.${result.access_status}`) : t("live.saved"));
       onChanged();
       window.dispatchEvent(new CustomEvent("jarvis:realtime-switched"));
     } catch (error) {
+      setSaveFailed(true);
       const detail = error instanceof Error ? error.message : "";
       setMessage(refusals.has(detail) ? t(`antigravity_voice.${detail}`) : detail || t("google_live.save_error"));
     } finally { setSaving(false); }
   }
+
+  useEffect(() => {
+    if (!autoActivate || saved || saving || !canSave) return;
+    const attemptKey = `${descriptor.id}:${mode}`;
+    if (attemptedRef.current === attemptKey) return;
+    attemptedRef.current = attemptKey;
+    void save(mode);
+  }, [autoActivate, saved, saving, canSave, descriptor.id, mode]);
 
   return (
     <section aria-label={descriptor.label} className="space-y-5 p-4" data-testid="provider-card-gemini-live">
@@ -74,16 +96,25 @@ export function GeminiLiveAccess({ descriptor, onChanged, preferConnectedSubscri
           <ProviderLogo providerId={descriptor.id} label={descriptor.label} size="sm" />
           {descriptor.label}
         </h2>
-        {saved ? <span className="text-xs text-muted-foreground">{t("google_live.selected")}</span> : (
-          <Button size="sm" variant="outline" disabled={!profile.data || saving || (subscription ? !supportsSubscription : !keyReady)}
+        {saved ? <span className="text-xs text-muted-foreground">{t("google_live.selected")}</span> : saving ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label={t("live.loading")} />
+        ) : (saveFailed || !autoActivate) ? (
+          <Button size="sm" variant="outline" disabled={!canSave}
             onClick={() => void save()}>{t("google_live.save")}</Button>
-        )}
+        ) : null}
       </div>
       <SettingsGroup>
         <SettingsRow title={t("providers_page.access_title")} control={
           <Segmented<Access> size="xs" testId="gemini-live-access" label={t("providers_page.access_title")}
             value={mode} disabled={!profile.data || saving}
-            onChange={(v) => { setDraft(v); setMessage(""); }}
+            onChange={(v) => {
+              setDraft(v);
+              setMessage("");
+              setSaveFailed(false);
+              attemptedRef.current = `${descriptor.id}:${v}`;
+              const targetReady = v === "subscription" ? supportsSubscription : keyReady;
+              if (profile.data && targetReady) void save(v);
+            }}
             options={[
               { value: "subscription", label: t("providers_page.access_subscription") },
               { value: "api_key", label: t("providers_page.access_api_key") },
@@ -101,7 +132,7 @@ export function GeminiLiveAccess({ descriptor, onChanged, preferConnectedSubscri
           )
         ) : (
           <div className="px-4 py-3">
-            <AuthWidget descriptor={descriptor} onChanged={onChanged} />
+            <AuthWidget descriptor={descriptor} onChanged={onChanged} onSavedActivate={() => void save("api_key", true)} />
           </div>
         )}
       </SettingsGroup>
@@ -112,7 +143,7 @@ export function GeminiLiveAccess({ descriptor, onChanged, preferConnectedSubscri
             onClick={() => void profile.refetch()}>{t("apikeys_view.retry")}</Button>
         </div>
       )}
-      {(message || (pending && (!subscription || supportsSubscription))) && (
+      {(message || (!saving && pending && (!subscription || supportsSubscription))) && (
         <p role="status" className="text-xs text-muted-foreground">{message || t("live.billing_pending")}</p>
       )}
       {subscription && supportsSubscription && <GeminiSubscriptionOptions />}

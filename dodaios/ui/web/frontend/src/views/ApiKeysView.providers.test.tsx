@@ -174,7 +174,7 @@ beforeEach(() => {
 });
 
 describe("ApiKeysView — Live calls", () => {
-  it("keeps the Google subscription and API key inside Gemini's Access row", async () => {
+  it("keeps the Google subscription and API key inside Gemini's Access row and auto-saves access changes", async () => {
     renderPage();
     const voice = await screen.findByTestId("apikeys-voice");
     const chooser = await within(voice).findByTestId("gemini-live-access");
@@ -183,13 +183,11 @@ describe("ApiKeysView — Live calls", () => {
     expect(within(voice).queryByText("Talk with Antigravity")).toBeNull();
     expect(within(voice).queryByRole("button", { name: /^Test$/i })).toBeNull();
     expect(within(voice).queryByRole("button", { name: /^Set active$/i })).toBeNull();
-    expect(calls.filter((c) => c.url === "/api/realtime/switch")).toHaveLength(0);
-    fireEvent.click(await within(voice).findByRole("button", { name: "Save and use Gemini Live" }));
     await waitFor(() => expect(calls.find((c) => c.url === "/api/realtime/switch")?.body)
       .toMatchObject({ provider: "gemini-live", gemini_access: "subscription", persist: true }));
+    expect(within(voice).queryByRole("button", { name: "Save and use Gemini Live" })).toBeNull();
     expect(within(voice).queryByRole("button", { name: "Open Gemini Live" })).toBeNull();
     fireEvent.click(within(chooser).getByRole("radio", { name: "API key" }));
-    fireEvent.click(await within(voice).findByRole("button", { name: "Save and use Gemini Live" }));
     await waitFor(() => expect(calls.filter((c) => c.url === "/api/realtime/switch").at(-1)?.body)
       .toMatchObject({ provider: "gemini-live", gemini_access: "api_key" }));
     fireEvent.click(within(voice).getByTestId("live-model-picker"));
@@ -198,7 +196,7 @@ describe("ApiKeysView — Live calls", () => {
     expect(within(voice).queryByText("Talk with Antigravity")).toBeNull();
   });
 
-  it("keeps Gemini Live API-key mode working when /api/voice/gemini/access returns 404 on an older backend", async () => {
+  it("auto-saves Gemini Live API-key mode when /api/voice/gemini/access returns 404 on an older backend", async () => {
     routeOverrides.geminiAccess = () => ({ ok: false, status: 404, body: { detail: "Not Found" } });
     routeOverrides.providers = { providers: PROVIDERS.map((p) => (p.id === "gemini-live" ? { ...p, active: false } : p)) };
     renderPage();
@@ -206,10 +204,7 @@ describe("ApiKeysView — Live calls", () => {
     fireEvent.click(await within(voice).findByTestId("live-model-picker"));
     fireEvent.click(await screen.findByRole("option", { name: "Gemini Live" }));
     const chooser = await within(voice).findByTestId("gemini-live-access");
-    const saveBtn = await within(voice).findByRole("button", { name: "Save and use Gemini Live" });
-    await waitFor(() => expect((saveBtn as HTMLButtonElement).disabled).toBe(false));
     expect(within(voice).queryByRole("alert")).toBeNull();
-    fireEvent.click(saveBtn);
     await waitFor(() => {
       const switchCall = calls.find((c) => c.url === "/api/realtime/switch");
       expect(switchCall?.body).toEqual({ provider: "gemini-live", persist: true, accept_experimental: false });
@@ -217,7 +212,7 @@ describe("ApiKeysView — Live calls", () => {
     // Switching to Subscription on an older backend asks for a restart instead of allowing an unsupported save.
     fireEvent.click(within(chooser).getByRole("radio", { name: "Subscription" }));
     expect(within(voice).getByText("Restart required to take effect.")).toBeTruthy();
-    expect((within(voice).getByRole("button", { name: "Save and use Gemini Live" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(calls.filter((c) => c.url === "/api/realtime/switch")).toHaveLength(1);
   });
 
   it("offers an inline retry button when /api/voice/gemini/access fails with a server error", async () => {
@@ -261,7 +256,7 @@ describe("ApiKeysView — Live calls", () => {
     expect(within(voice).queryByTestId("provider-row-gemini")).toBeNull();
   });
 
-  it("lists every realtime provider, Grok with the xAI mark, and switches calls to it", async () => {
+  it("lists every realtime provider, Grok with the xAI mark, and auto-switches calls to it on selection", async () => {
     renderPage();
     const realtime = await screen.findByTestId("voice-realtime");
     expect(await within(realtime).findByTestId("provider-row-gemini-live")).toBeTruthy();
@@ -271,7 +266,6 @@ describe("ApiKeysView — Live calls", () => {
     expect(grok.textContent).toContain("xAI Grok Live");
     expect(within(grok).getByTestId("provider-logo-grok-realtime").getAttribute("data-family")).toBe("xai");
     expect(within(realtime).queryByTestId("provider-row-gemini-live")).toBeNull();
-    fireEvent.click(within(grok).getByRole("radio"));
     await waitFor(() => {
       const sw = calls.find((call) => call.method === "POST" && call.url === "/api/realtime/switch");
       expect(sw?.body).toMatchObject({ provider: "grok-realtime", persist: true });
