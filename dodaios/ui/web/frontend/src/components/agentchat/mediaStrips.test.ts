@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { extractMarkdownImages, isDrawableImageUrl, parseMediaStrip, standaloneImageOf } from "./mediaStrips";
+import {
+  computeVisibleStripCount,
+  extractMarkdownImages,
+  isDrawableImageUrl,
+  parseMediaStrip,
+  standaloneImageOf,
+  stripTileWidth,
+} from "./mediaStrips";
 
 describe("mediaStrips helpers", () => {
   it("accepts only app-served images and safe data URIs as drawable", () => {
@@ -51,5 +58,25 @@ describe("mediaStrips helpers", () => {
       { src: "/api/media/no-label.png", label: "image" },
     ]);
     expect(parseMediaStrip("not-json", "image")).toEqual([]);
+  });
+
+  it("fills the available row width before collapsing true overflow into +N", () => {
+    const square = stripTileWidth(1024, 1024);
+    const wide = stripTileWidth(1920, 1080);
+    const tall = stripTileWidth(1000, 2200);
+    expect(square).toBe(104);
+    expect(wide).toBe(183);
+    expect(tall).toBe(80);
+
+    // Standard 728 px thread column fits 5 and 6 square icons without any +N button.
+    expect(computeVisibleStripCount(728, Array(5).fill(square))).toBe(5);
+    expect(computeVisibleStripCount(728, Array(6).fill(square))).toBe(6);
+    // 8 square icons fit 6 tiles + +2 in 728 px, and adapt down in a narrower pane.
+    expect(computeVisibleStripCount(728, Array(8).fill(square))).toBe(6);
+    expect(computeVisibleStripCount(420, Array(8).fill(square))).toBe(3);
+    // Wide 16:9 screenshots fit 3 tiles + +N on one row in 728 px.
+    expect(computeVisibleStripCount(728, Array(5).fill(wide))).toBe(3);
+    // Unmeasured container falls back to the default cap.
+    expect(computeVisibleStripCount(0, Array(8).fill(square))).toBe(6);
   });
 });

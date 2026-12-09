@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Maximize2 } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
 
@@ -12,19 +12,21 @@ import {
   PictureDisplayContext,
   type GalleryImage,
 } from "./MediaPreview";
+import { computeVisibleStripCount, DEFAULT_STRIP_TILES, stripTileWidth } from "./mediaStrips";
 
-/** How many thumbnails a horizontal strip shows before collapsing the rest into a `+N` tile. */
-export const MAX_STRIP_TILES = 4;
+/** Fallback tile cap when no container width can be measured. */
+export const MAX_STRIP_TILES = DEFAULT_STRIP_TILES;
 
 /**
- * Horizontal thumbnail strip for consecutive app-served images in compact
- * transcripts (coding threads). Preserves native aspect ratio inside uniform
- * 120 px tall tiles, exposes download/expand controls only on hover, and opens
- * the shared gallery lightbox on click.
+ * Single-row horizontal thumbnail strip for consecutive app-served images in
+ * compact transcripts (coding threads). Fits as many tiles as cleanly fill the
+ * available row width without wrapping, preserves native aspect ratio inside
+ * uniform 104 px tall tiles, reveals download/expand controls on hover, and
+ * collapses true overflow into a compact `+N` tile opening the gallery lightbox.
  */
 export function MediaImageStrip({
   items,
-  maxVisible = MAX_STRIP_TILES,
+  maxVisible,
 }: {
   items: readonly GalleryImage[];
   maxVisible?: number;
@@ -32,9 +34,31 @@ export function MediaImageStrip({
   const t = useT();
   const display = useContext(PictureDisplayContext);
   const contextGallery = useContext(MediaGalleryContext);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [tileWidths, setTileWidths] = useState<Record<string, number>>({});
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   const [revisions, setRevisions] = useState<Record<string, number>>({});
+
+  useLayoutEffect(() => {
+    const node = stripRef.current;
+    if (!node) return;
+    const measure = () => {
+      const next = Math.floor(node.clientWidth);
+      setContainerWidth((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [items.length, display]);
+
+  const measuredWidths = useMemo(
+    () => items.map((item) => tileWidths[item.src] ?? stripTileWidth()),
+    [items, tileWidths],
+  );
 
   if (items.length === 0) return null;
 
@@ -51,7 +75,9 @@ export function MediaImageStrip({
   }
 
   const gallery = contextGallery.length > items.length ? contextGallery : items;
-  const visible = items.slice(0, maxVisible);
+  const dynamicCount = computeVisibleStripCount(containerWidth, measuredWidths, maxVisible ?? MAX_STRIP_TILES);
+  const visibleCount = maxVisible !== undefined ? Math.min(dynamicCount, maxVisible) : dynamicCount;
+  const visible = items.slice(0, visibleCount);
   const more = items.length - visible.length;
   const fallback = t("chat_media.image_fallback");
   const unavailable = t("chat_media.unavailable");
@@ -71,7 +97,11 @@ export function MediaImageStrip({
 
   return (
     <Dialog.Root open={openIndex !== null} onOpenChange={(open) => { if (!open) setOpenIndex(null); }}>
-      <div className="not-prose my-2 flex flex-wrap items-stretch gap-2" data-testid="chat-media-strip">
+      <div
+        ref={stripRef}
+        className="not-prose my-2 flex flex-nowrap items-stretch gap-2 overflow-hidden"
+        data-testid="chat-media-strip"
+      >
         {visible.map((item, index) => {
           const isFailed = failed.has(item.src);
           const revision = revisions[item.src] ?? 0;
@@ -82,13 +112,13 @@ export function MediaImageStrip({
               data-testid="chat-media"
               data-kind="image"
               data-layout="strip"
-              className="group relative flex h-[120px] min-w-[96px] max-w-[216px] shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-muted/25"
+              className="group relative flex h-[104px] min-w-[80px] max-w-[192px] shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-muted/25"
             >
               {isFailed ? (
                 <span
                   role="status"
                   title={`${item.label}: ${unavailable}`}
-                  className="flex h-full w-36 flex-col items-center justify-center gap-1 px-2 text-center text-xs text-muted-foreground"
+                  className="flex h-full w-28 flex-col items-center justify-center gap-1 px-2 text-center text-xs text-muted-foreground"
                 >
                   <AlertCircle aria-hidden className="h-4 w-4 shrink-0" />
                   <span className="sr-only">{unavailable}</span>
@@ -122,6 +152,10 @@ export function MediaImageStrip({
                       alt={item.label}
                       loading="lazy"
                       decoding="async"
+                      onLoad={(event) => {
+                        const width = stripTileWidth(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight);
+                        setTileWidths((prev) => (prev[item.src] === width ? prev : { ...prev, [item.src]: width }));
+                      }}
                       onError={() => {
                         setFailed((prev) => new Set(prev).add(item.src));
                       }}
@@ -149,8 +183,8 @@ export function MediaImageStrip({
             type="button"
             data-testid="chat-media-strip-more"
             aria-label={fill(t("chat_media.more_images"), { count: more })}
-            onClick={() => openAt(maxVisible)}
-            className="flex h-[120px] min-w-[72px] shrink-0 items-center justify-center rounded-xl border border-border/70 bg-muted/40 px-3 text-sm font-semibold tabular-nums text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => openAt(visible.length)}
+            className="flex h-[104px] w-14 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-muted/40 text-sm font-semibold tabular-nums text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             +{more}
           </button>

@@ -483,29 +483,29 @@ describe("compact media strips and inline image links", () => {
   });
 
   it("groups consecutive images into one compact thumbnail strip with +N overflow and gallery lightbox", () => {
-    const imgs = [1, 2, 3, 4, 5, 6].map((n) => `![Asset ${n}](/api/media/asset-${n}.png)`).join("\n\n");
+    const imgs = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `![Asset ${n}](/api/media/asset-${n}.png)`).join("\n\n");
     render(
       <PictureLayoutContext.Provider value="compact">
         <ChatMarkdown text={imgs} />
       </PictureLayoutContext.Provider>,
     );
     const strip = screen.getByTestId("chat-media-strip");
-    // Four visible tiles plus a +2 overflow tile.
-    expect(strip.querySelectorAll("img")).toHaveLength(4);
+    // Unmeasured container falls back to 6 visible tiles plus a +2 overflow tile.
+    expect(strip.querySelectorAll("img")).toHaveLength(6);
     const more = screen.getByTestId("chat-media-strip-more");
     expect(more.textContent).toBe("+2");
 
-    // Clicking +2 jumps straight to image 5 of 6 in the gallery lightbox.
+    // Clicking +2 jumps straight to image 7 of 8 in the gallery lightbox.
     fireEvent.click(more);
     const viewer = screen.getByTestId("chat-media-viewer");
-    expect(within(viewer).getByTestId("chat-media-gallery-count").textContent).toBe("5 of 6");
-    expect(within(viewer).getByAltText("Asset 5").getAttribute("src")).toBe("/api/media/asset-5.png");
+    expect(within(viewer).getByTestId("chat-media-gallery-count").textContent).toBe("7 of 8");
+    expect(within(viewer).getByAltText("Asset 7").getAttribute("src")).toBe("/api/media/asset-7.png");
 
     // Keyboard and button navigation move between images cleanly.
     fireEvent.click(within(viewer).getByRole("button", { name: "Next image" }));
-    expect(within(viewer).getByTestId("chat-media-gallery-count").textContent).toBe("6 of 6");
+    expect(within(viewer).getByTestId("chat-media-gallery-count").textContent).toBe("8 of 8");
     fireEvent.keyDown(window, { key: "ArrowLeft" });
-    expect(within(viewer).getByTestId("chat-media-gallery-count").textContent).toBe("5 of 6");
+    expect(within(viewer).getByTestId("chat-media-gallery-count").textContent).toBe("7 of 8");
   });
 
   it("renders a single compact image bounded at 200px without a permanent bottom download text row", () => {

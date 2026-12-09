@@ -10,6 +10,53 @@ import { isRemoteMedia, mediaKind, safeMediaUrl, type GalleryImage } from "./Med
 
 export type { GalleryImage };
 
+/** Height of every thumbnail tile inside a horizontal strip, in pixels. */
+export const STRIP_TILE_HEIGHT = 104;
+export const STRIP_MIN_TILE_WIDTH = 80;
+export const STRIP_MAX_TILE_WIDTH = 192;
+export const STRIP_GAP = 8;
+/** Width of the compact `+N` overflow button (`w-14`), in pixels. */
+export const STRIP_OVERFLOW_WIDTH = 56;
+/** Fallback tile cap when the container has not been measured yet (e.g. jsdom). */
+export const DEFAULT_STRIP_TILES = 6;
+
+/** Expected outer pixel width of a strip tile (including its 1 px border) from natural dimensions. */
+export function stripTileWidth(naturalWidth?: number, naturalHeight?: number): number {
+  if (!naturalWidth || !naturalHeight) return STRIP_TILE_HEIGHT;
+  const inner = Math.round((naturalWidth / naturalHeight) * (STRIP_TILE_HEIGHT - 2));
+  return Math.max(STRIP_MIN_TILE_WIDTH, Math.min(STRIP_MAX_TILE_WIDTH, inner + 2));
+}
+
+/**
+ * How many thumbnail tiles fit cleanly on one horizontal row of `containerWidth` px.
+ * Returns `widths.length` when every image fits without an overflow tile; otherwise
+ * reserves room for the `+N` tile and returns the highest count that fits (at least 1).
+ */
+export function computeVisibleStripCount(
+  containerWidth: number,
+  widths: readonly number[],
+  fallbackMax = DEFAULT_STRIP_TILES,
+): number {
+  if (widths.length === 0) return 0;
+  if (containerWidth <= 0) return Math.min(widths.length, fallbackMax);
+
+  const totalAll = widths.reduce((sum, width) => sum + width, 0) + (widths.length - 1) * STRIP_GAP;
+  if (totalAll <= containerWidth) return widths.length;
+
+  let used = 0;
+  let count = 0;
+  for (let i = 0; i < widths.length; i += 1) {
+    const step = (count > 0 ? STRIP_GAP : 0) + widths[i];
+    if (used + step + STRIP_GAP + STRIP_OVERFLOW_WIDTH <= containerWidth) {
+      used += step;
+      count += 1;
+    } else {
+      break;
+    }
+  }
+  return Math.max(1, count);
+}
+
 /** True only for images this app serves itself (or safe `data:image/*` URIs). */
 export function isDrawableImageUrl(raw: string): boolean {
   const safe = safeMediaUrl(raw);
