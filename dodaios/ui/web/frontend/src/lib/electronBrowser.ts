@@ -142,6 +142,7 @@ export interface ElectronBrowserBridge {
   ) => Promise<{ ok: boolean; reason?: string }>;
   setVisible: (surfaceId: string, visible: boolean) => Promise<{ ok: boolean }>;
   setOccluded: (surfaceId: string, occluded: boolean) => Promise<{ ok: boolean }>;
+  hideAll?: () => Promise<{ ok: boolean }>;
   navigate: (
     surfaceId: string,
     url: string,
@@ -236,10 +237,60 @@ export function hasElectronBrowserBridge(): boolean {
   return getElectronBrowserBridge() !== null;
 }
 
+const DEFAULT_BROWSER_SURFACES = ["ide-browser"] as const;
+const DETACHED_TOOL_VIEWS = new Set(["appshot-editor", "call-transcript"]);
+
+/**
+ * Returns `false` for detached tool/solo windows (which share `preload.js`
+ * with the main window but do not own the main window's embedded browser
+ * surfaces).
+ */
+export function isMainDesktopWindow(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("solo") === "1") return false;
+    const view = params.get("view");
+    if (view && DETACHED_TOOL_VIEWS.has(view)) return false;
+  } catch {
+    // Non-standard location search string; fall back to treating as main window.
+  }
+  return true;
+}
+
+/**
+ * Hide every native `WebContentsView` owned by the main desktop window without
+ * destroying tabs or sessions. Used before document reloads and at app boot so
+ * stale native views can never linger over loading screens or unrelated views,
+ * even when running against an older live Electron shell process that predates
+ * `hideAll`.
+ */
+export async function hideAllNativeBrowserSurfaces(
+  extraSurfaceIds: readonly string[] = [],
+): Promise<void> {
+  if (!isMainDesktopWindow()) return;
+  const bridge = getElectronBrowserBridge();
+  if (!bridge) return;
+  if (typeof bridge.hideAll === "function") {
+    try {
+      await bridge.hideAll();
+      return;
+    } catch {
+      // Fall through to per-surface hide if the IPC handler is absent.
+    }
+  }
+  const ids = new Set<string>([...DEFAULT_BROWSER_SURFACES, ...extraSurfaceIds]);
+  await Promise.allSettled(
+    Array.from(ids, (id) => bridge.setVisible(id, false)),
+  );
+}
+
 const OCCLUDER_SELECTOR = [
   "[role='dialog']",
   "[role='alertdialog']",
   "[role='menu']",
+  "[role='listbox']",
+  "[data-combobox-panel]",
   "[data-radix-popper-content-wrapper]",
   "[data-hides-native-browser]",
 ].join(",");
@@ -281,9 +332,17 @@ export function useBrowserOcclusion(
       let hit = false;
       for (const el of candidates) {
         if (stage.contains(el)) continue;
-        if (el.getAttribute("aria-hidden") === "true") continue;
+        if (el.hidden || el.getAttribute("aria-hidden") === "true") continue;
         const style = window.getComputedStyle(el);
-        if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+        if (style.display === "none" || style.visibility === "hidden") {
+          continue;
+        }
+        // Dialogs using `animate-in fade-in-0` report `opacity: 0` on the
+        // insertion frame while animating to `1` purely in CSS (no further DOM
+        // mutations). Only skip an `opacity: 0` node when it is not running an
+        // animation.
+        const isAnimating = Boolean(style.animationName && style.animationName !== "none");
+        if (style.opacity === "0" && !isAnimating) {
           continue;
         }
         if (rectsOverlap(stageRect, el.getBoundingClientRect())) {
@@ -300,12 +359,16 @@ export function useBrowserOcclusion(
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["class", "style", "data-state", "aria-hidden", "open"],
+      attributeFilter: ["class", "style", "data-state", "aria-hidden", "open", "hidden"],
     });
     window.addEventListener("resize", check);
+    document.addEventListener("animationend", check, true);
+    document.addEventListener("transitionend", check, true);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", check);
+      document.removeEventListener("animationend", check, true);
+      document.removeEventListener("transitionend", check, true);
     };
   }, [stageRef, enabled]);
 

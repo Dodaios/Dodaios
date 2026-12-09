@@ -148,10 +148,21 @@ class BrowserSurfaceManager {
     } catch {
       hostZoom = 1.0;
     }
-    const x = Math.max(0, Math.round((Number(bounds.x) || 0) * hostZoom));
-    const y = Math.max(0, Math.round((Number(bounds.y) || 0) * hostZoom));
-    const width = Math.max(0, Math.round((Number(bounds.width) || 0) * hostZoom));
-    const height = Math.max(0, Math.round((Number(bounds.height) || 0) * hostZoom));
+    let x = Math.max(0, Math.round((Number(bounds.x) || 0) * hostZoom));
+    let y = Math.max(0, Math.round((Number(bounds.y) || 0) * hostZoom));
+    let width = Math.max(0, Math.round((Number(bounds.width) || 0) * hostZoom));
+    let height = Math.max(0, Math.round((Number(bounds.height) || 0) * hostZoom));
+    // Clamp native child view bounds to the host window's content area so a
+    // stale or shrinking layout never leaves a view overflowing the frame.
+    if (this.hostWindow && !this.hostWindow.isDestroyed() && typeof this.hostWindow.getContentSize === "function") {
+      const [contentW, contentH] = this.hostWindow.getContentSize();
+      if (Number.isFinite(contentW) && contentW > 0 && Number.isFinite(contentH) && contentH > 0) {
+        x = Math.min(x, contentW);
+        y = Math.min(y, contentH);
+        width = Math.min(width, Math.max(0, contentW - x));
+        height = Math.min(height, Math.max(0, contentH - y));
+      }
+    }
     return { x, y, width, height };
   }
 
@@ -626,6 +637,22 @@ class BrowserSurfaceManager {
     for (const surface of this.surfaces.values()) {
       this._syncVisibility(surface);
     }
+  }
+
+  /**
+   * Detach and hide every native browser surface without destroying its tabs
+   * or session state. Called whenever the host renderer reloads, navigates to
+   * a new document, or crashes so stale WebContentsViews never stay layered
+   * over loading screens or unrelated views.
+   */
+  hideAllSurfaces() {
+    for (const surface of this.surfaces.values()) {
+      surface.visible = false;
+      surface.occluded = false;
+      this._syncVisibility(surface);
+      this._emitState(surface);
+    }
+    return { ok: true };
   }
 
   setBounds(surfaceId, bounds, { visible, occluded } = {}) {

@@ -159,6 +159,13 @@ export function IdeSidePanelFrame({ children, markInUse = false, appearance, onS
                 />
               </div>
             )}
+            {pane.isResizing && (
+              <div
+                data-hides-native-browser=""
+                data-testid="ide-side-panel-resize-shield"
+                className="fixed inset-0 z-50 cursor-col-resize"
+              />
+            )}
             {/* Same element either way, so a maximized panel is never remounted.
                 A press anywhere in it (capture phase: the terminals in it stop
                 their own events) makes it the area in use. */}
@@ -411,7 +418,7 @@ export function IdeSidePanel({ appearance, onScreen = true }: { appearance?: Ter
       {/* Keyed by tab: Changes and Folder share one component and must not share its state. */}
       {/* Split, every tab sits in its pane; the same element moves between the
           whole area and a pane, so a browser page or a chat never reloads. */}
-      <SidePanelOnScreen.Provider value={onScreen}>
+      <SidePanelOnScreen.Provider value={onScreen && open}>
       <div ref={content} id={`${SIDE_PANEL_ID}-content`} role="tabpanel" data-testid="ide-side-panel-content"
         data-split={split ? "true" : undefined} data-panes={split ? placed.leaves.length : undefined}
         className="relative min-h-0 flex-1"
@@ -431,7 +438,11 @@ export function IdeSidePanel({ appearance, onScreen = true }: { appearance?: Ter
         })}
         {SIDE_PANEL_TABS.filter((tab) => tab.keepAlive && tabs.includes(tab.id)).map((tab) => (
           <div key={tab.id} hidden={!open || !shown(tab.id)} data-testid={`ide-side-panel-column-${tab.id}`}
-            className={bodyClass} style={boxOf(tab.id)}>{tab.render()}</div>
+            className={bodyClass} style={boxOf(tab.id)}>
+            <SidePanelOnScreen.Provider value={onScreen && open && shown(tab.id)}>
+              {tab.render()}
+            </SidePanelOnScreen.Provider>
+          </div>
         ))}
         {terminals.map((terminal) => <div key={terminal.id} hidden={!open || !shown(terminal.id)}
           className={bodyClass} style={boxOf(terminal.id)}

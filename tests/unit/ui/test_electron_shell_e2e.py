@@ -348,6 +348,72 @@ async def test_live_electron_shell_selection_controls_and_cdp_isolation(
 
         surfaces = host.list_browser_surfaces()
         assert any(s.get("surfaceId") == "ide-browser" for s in surfaces)
+
+        # 9. Reloading the main window immediately hides native browser surfaces
+        #    while preserving their tabs so they never linger over loading screens.
+        reload_res = host.reload_windows()
+        assert reload_res.get("ok") is True
+        reloaded_surfaces = host.list_browser_surfaces()
+        ide_surface = next(
+            (s for s in reloaded_surfaces if s.get("surfaceId") == "ide-browser"), None
+        )
+        assert ide_surface is not None
+        assert ide_surface.get("visible") is False
+        assert len(ide_surface.get("tabs") or []) == 1
+
+        # 10. A renderer-initiated location.reload() (not via /window/reload)
+        #     also triggers did-start-navigation and hides the native view.
+        host_target: dict | None = None
+        deadline = time.monotonic() + 5.0
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            while time.monotonic() < deadline:
+                resp = await client.get(f"{host.cdp_url}/json/list")
+                resp.raise_for_status()
+                host_target = next(
+                    (
+                        t
+                        for t in resp.json()
+                        if t.get("type") == "page" and "/host" in str(t.get("url") or "")
+                    ),
+                    None,
+                )
+                if host_target is not None:
+                    break
+                await asyncio.sleep(0.1)
+        assert host_target is not None
+        assert (
+            host._rpc(
+                "POST",
+                "/browser/bounds",
+                {
+                    "surface_id": "ide-browser",
+                    "bounds": {"x": 20, "y": 40, "width": 960, "height": 640},
+                    "visible": True,
+                    "occluded": False,
+                },
+            ).get("ok")
+            is True
+        )
+        async with websockets.connect(
+            str(host_target["webSocketDebuggerUrl"]), max_size=4 * 1024 * 1024
+        ) as host_ws:
+            await _cdp_call(host_ws, 1, "Runtime.evaluate", {"expression": "location.reload()"})
+        hidden_after_js_reload = False
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            cur = next(
+                (
+                    s
+                    for s in host.list_browser_surfaces()
+                    if s.get("surfaceId") == "ide-browser"
+                ),
+                None,
+            )
+            if cur is not None and cur.get("visible") is False:
+                hidden_after_js_reload = True
+                break
+            await asyncio.sleep(0.1)
+        assert hidden_after_js_reload is True
     finally:
         host.shutdown()
         server.shutdown()

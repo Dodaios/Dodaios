@@ -74,6 +74,7 @@ contextBridge.exposeInMainWorld("dodaiosBrowser", {
     ipcRenderer.invoke("dodaios:browser:set-visible", { surfaceId, visible }),
   setOccluded: (surfaceId, occluded) =>
     ipcRenderer.invoke("dodaios:browser:set-occluded", { surfaceId, occluded }),
+  hideAll: () => ipcRenderer.invoke("dodaios:browser:hide-all"),
   navigate: (surfaceId, url) =>
     ipcRenderer.invoke("dodaios:browser:navigate", { surfaceId, url }),
   newTab: (surfaceId, url = "") =>

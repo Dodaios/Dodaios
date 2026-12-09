@@ -17,7 +17,15 @@ import { loadUiLocale, useI18nStore } from "./i18n";
 import { installDomMutationGuard } from "./lib/domMutationGuard";
 import { installSelectAllScope } from "./lib/selectAllScope";
 import { installExternalLinkGuard } from "./lib/externalLinkGuard";
+import { hideAllNativeBrowserSurfaces } from "./lib/electronBrowser";
 import "./index.css";
+
+// Immediately hide any native Electron WebContentsView left visible by a
+// previous document before a reload or crash. Because Electron IPC is FIFO,
+// this clears stale views before React mounts loading screens (such as
+// "Loading projects..."), and a mounted browser stage re-shows itself once its
+// DOM box is actually on screen.
+void hideAllNativeBrowserSurfaces();
 
 // Before React touches the page: a translator or extension that rewrites
 // nodes under the app must cost one stale label, not the whole view.

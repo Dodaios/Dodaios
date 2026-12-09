@@ -8,6 +8,7 @@ import type {
   ElectronBrowserState,
 } from "@/lib/electronBrowser";
 import { useIdeThreadsStore } from "@/store/ideThreads";
+import { SidePanelOnScreen } from "../sidePanelOnScreen";
 import { BrowserTab } from "./BrowserTab";
 import { useBrowserAnnotationsStore } from "./browserAnnotations";
 import { openLinkInIdeBrowser, useIdeBrowserLinkStore } from "./ideBrowserLinks";
@@ -287,7 +288,6 @@ describe("NativeElectronBrowser via BrowserTab", () => {
     expect(staged[0].screenshotDataUrl).toBe("data:image/png;base64,iVBORw0KGgo=");
     expect(useBrowserAnnotationsStore.getState().pendingScreenshots["sess-42"]).toHaveLength(1);
   });
-
   it("falls back to interactive snapshot annotation overlay when native IPC handler is unavailable", async () => {
     const initial = makeState({ url: "https://github.com/", title: "GitHub" });
     const { bridge } = installFakeBridge(initial);
@@ -313,5 +313,123 @@ describe("NativeElectronBrowser via BrowserTab", () => {
       clientY: 50,
     });
     expect(screen.getByTestId("fallback-annotation-context-menu")).toBeTruthy();
+  });
+
+  it("hides the native surface on pagehide/beforeunload and when SidePanelOnScreen turns false", async () => {
+    const initial = makeState({ url: "https://github.com/", title: "GitHub" });
+    const { bridge } = installFakeBridge(initial);
+
+    const view = render(
+      <SidePanelOnScreen.Provider value={true}>
+        <BrowserTab />
+      </SidePanelOnScreen.Provider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const stage = screen.getByTestId("electron-browser-stage");
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      left: 500,
+      top: 120,
+      right: 1000,
+      bottom: 720,
+      width: 500,
+      height: 600,
+      x: 500,
+      y: 120,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    // Switching away from the browser tab or closing the side panel drops
+    // SidePanelOnScreen to false and immediately hides the native view.
+    (bridge.setVisible as ReturnType<typeof vi.fn>).mockClear();
+    view.rerender(
+      <SidePanelOnScreen.Provider value={false}>
+        <BrowserTab />
+      </SidePanelOnScreen.Provider>,
+    );
+    expect(bridge.setVisible).toHaveBeenCalledWith("ide-browser", false);
+
+    // Page unload / manual reload also hides the native view immediately.
+    (bridge.setVisible as ReturnType<typeof vi.fn>).mockClear();
+    fireEvent(window, new Event("pagehide"));
+    expect(bridge.setVisible).toHaveBeenCalledWith("ide-browser", false);
+
+    (bridge.setVisible as ReturnType<typeof vi.fn>).mockClear();
+    fireEvent(window, new Event("beforeunload"));
+    expect(bridge.setVisible).toHaveBeenCalledWith("ide-browser", false);
+  });
+
+  it("does not re-occlude the native view when a slow snapshot resolves after a dialog closes", async () => {
+    const initial = makeState({ url: "https://github.com/", title: "GitHub" });
+    const { bridge } = installFakeBridge(initial);
+    let resolveSnap: ((res: { ok: boolean; dataUrl: string }) => void) | null = null;
+    (bridge.captureSnapshot as ReturnType<typeof vi.fn>).mockImplementation(
+      () =>
+        new Promise<{ ok: boolean; dataUrl: string }>((resolve) => {
+          resolveSnap = resolve;
+        }),
+    );
+
+    render(<BrowserTab />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const stage = screen.getByTestId("electron-browser-stage");
+    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+      left: 500,
+      top: 120,
+      right: 1000,
+      bottom: 720,
+      width: 500,
+      height: 600,
+      x: 500,
+      y: 120,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue({
+      left: 400,
+      top: 80,
+      right: 900,
+      bottom: 500,
+      width: 500,
+      height: 420,
+      x: 400,
+      y: 80,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    await act(async () => {
+      document.body.appendChild(dialog);
+      await Promise.resolve();
+    });
+    expect(bridge.setBounds).toHaveBeenLastCalledWith(
+      "ide-browser",
+      expect.objectContaining({ x: 500, y: 120, width: 500, height: 600 }),
+      { visible: true, occluded: true },
+    );
+
+    // Close the dialog before the snapshot finishes.
+    await act(async () => {
+      dialog.remove();
+      await Promise.resolve();
+    });
+    expect(bridge.setBounds).toHaveBeenLastCalledWith(
+      "ide-browser",
+      expect.objectContaining({ x: 500, y: 120, width: 500, height: 600 }),
+      { visible: true, occluded: false },
+    );
+
+    await act(async () => {
+      resolveSnap?.({ ok: true, dataUrl: "data:image/png;base64,late" });
+      await Promise.resolve();
+    });
+    expect(bridge.setOccluded).not.toHaveBeenCalledWith("ide-browser", true);
+    expect(screen.queryByTestId("electron-browser-occlusion-snapshot")).toBeNull();
   });
 });

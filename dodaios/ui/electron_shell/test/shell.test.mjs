@@ -121,3 +121,105 @@ test("buildAnnotationOverlayScript builds valid injectable JS with nonce and lab
   // Verify syntax is valid JS without executing DOM code.
   assert.doesNotThrow(() => new Function(script));
 });
+
+test("BrowserSurfaceManager.hideAllSurfaces detaches views while keeping tabs and clamps bounds", () => {
+  const Module = require("node:module");
+  const origLoad = Module._load;
+  const createdViews = [];
+
+  class FakeWebContents {
+    constructor() {
+      this._destroyed = false;
+      this._url = "about:blank";
+      this._zoom = 1.0;
+      this._listeners = new Map();
+    }
+    isDestroyed() { return this._destroyed; }
+    getUserAgent() { return "Mozilla/5.0 Chrome/145.0.0.0 Electron/45.6.1 Safari/537.36"; }
+    setUserAgent() {}
+    getURL() { return this._url; }
+    getZoomFactor() { return this._zoom; }
+    setZoomFactor(z) { this._zoom = z; }
+    canGoBack() { return false; }
+    canGoForward() { return false; }
+    loadURL(url) { this._url = url; return Promise.resolve(); }
+    setWindowOpenHandler() {}
+    on(ev, fn) { this._listeners.set(ev, fn); }
+    close() { this._destroyed = true; }
+  }
+
+  class FakeWebContentsView {
+    constructor() {
+      this.webContents = new FakeWebContents();
+      this.bounds = null;
+      this.visible = null;
+      createdViews.push(this);
+    }
+    setBounds(b) { this.bounds = b; }
+    setVisible(v) { this.visible = v; }
+  }
+
+  const fakeElectron = {
+    BrowserWindow: class {},
+    Menu: { buildFromTemplate: () => ({ popup: () => {} }) },
+    WebContentsView: FakeWebContentsView,
+    clipboard: { writeText: () => {} },
+    session: {
+      fromPartition: () => ({
+        getUserAgent: () => "Mozilla/5.0 Chrome/145.0.0.0 Safari/537.36",
+        setUserAgent: () => {},
+        setPermissionRequestHandler: () => {},
+      }),
+    },
+    shell: { openExternal: () => Promise.resolve() },
+  };
+
+  const managerPath = require.resolve("../browser_manager.js");
+  delete require.cache[managerPath];
+  Module._load = function (request, parent, isMain) {
+    if (request === "electron") return fakeElectron;
+    return origLoad.call(this, request, parent, isMain);
+  };
+
+  try {
+    const { BrowserSurfaceManager } = require("../browser_manager.js");
+    const attached = new Set();
+    const hostWindow = {
+      isDestroyed: () => false,
+      getContentSize: () => [1200, 800],
+      contentView: {
+        addChildView: (v) => attached.add(v),
+        removeChildView: (v) => attached.delete(v),
+      },
+    };
+    const mainView = {
+      webContents: { isDestroyed: () => false, getZoomFactor: () => 1.0 },
+    };
+    const mgr = new BrowserSurfaceManager(hostWindow, mainView);
+    mgr.ensureSurface("ide-browser", { url: "https://github.com/" });
+    mgr.setBounds(
+      "ide-browser",
+      { x: 700, y: 120, width: 800, height: 900 },
+      { visible: true, occluded: false },
+    );
+
+    assert.equal(attached.size, 1);
+    assert.deepEqual(createdViews[0].bounds, { x: 700, y: 120, width: 500, height: 680 });
+    assert.equal(createdViews[0].visible, true);
+
+    // Reload / navigation hides all views without closing open tabs.
+    const res = mgr.hideAllSurfaces();
+    assert.deepEqual(res, { ok: true });
+    assert.equal(attached.size, 0);
+    assert.equal(createdViews[0].visible, false);
+
+    const snap = mgr.getSurfaceSnapshot("ide-browser");
+    assert.equal(snap.visible, false);
+    assert.equal(snap.occluded, false);
+    assert.equal(snap.tabs.length, 1);
+    assert.equal(snap.url, "https://github.com/");
+  } finally {
+    Module._load = origLoad;
+    delete require.cache[managerPath];
+  }
+});

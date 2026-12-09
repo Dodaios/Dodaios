@@ -31,6 +31,9 @@ import {
 } from "lucide-react";
 import { useT } from "@/i18n";
 import { openExternalUrl } from "@/lib/openExternal";
+import { useIdeSidePanelStore } from "@/store/ideSidePanel";
+import { useNavSidebarStore } from "@/store/navSidebar";
+import { useTilingStore } from "@/store/tiling";
 import {
   getElectronBrowserBridge,
   useBrowserOcclusion,
@@ -120,6 +123,11 @@ export function NativeElectronBrowser() {
   const toggleAnnotateRef = useRef<() => void>(() => {});
 
   const pending = useIdeBrowserLinkStore((store) => store.pending);
+  const sidePanelLayout = useIdeSidePanelStore((store) => store.layout);
+  const sidePanelMaximized = useIdeSidePanelStore((store) => store.maximized);
+  const tilingTree = useTilingStore((store) => store.tree);
+  const tilingMaximizedId = useTilingStore((store) => store.maximizedId);
+  const navCollapsed = useNavSidebarStore((store) => store.collapsed);
 
   const currentUrl = surface?.url && surface.url !== "about:blank" ? surface.url : "";
   const showStartPage = !currentUrl;
@@ -131,6 +139,12 @@ export function NativeElectronBrowser() {
   useEffect(() => {
     if (!bridge) return undefined;
     let mounted = true;
+    const hideOnUnload = () => {
+      void bridge.setVisible(SURFACE_ID, false);
+    };
+    window.addEventListener("pagehide", hideOnUnload);
+    window.addEventListener("beforeunload", hideOnUnload);
+
     const unsubState = bridge.onState((next) => {
       if (!mounted || next.surfaceId !== SURFACE_ID) return;
       setSurface(next);
@@ -185,13 +199,15 @@ export function NativeElectronBrowser() {
 
     return () => {
       mounted = false;
+      window.removeEventListener("pagehide", hideOnUnload);
+      window.removeEventListener("beforeunload", hideOnUnload);
       unsubState();
       unsubShortcut();
       unsubAnnotations();
       void bridge.setVisible(SURFACE_ID, false);
       useNativeBrowserArea.getState().setArea(SURFACE_ID, null);
     };
-  }, [bridge, initialUrl, t]);
+  }, [bridge, initialUrl]);
 
   // Open links queued from the IDE or chat directly in the native Chromium surface.
   useEffect(() => {
@@ -208,21 +224,24 @@ export function NativeElectronBrowser() {
   }, [pending, bridge, surface?.url]);
 
   // Capture a crisp PNG snapshot when occluded by a modal/popover so there is no white flash.
+  // Visibility/occlusion itself is applied immediately by `syncBounds` so dialogs
+  // are never covered while a snapshot is in flight.
   useEffect(() => {
-    if (!bridge) return;
+    if (!bridge) return undefined;
     const wasOccluded = prevOccludedRef.current;
     prevOccludedRef.current = occluded;
+    let cancelled = false;
     if (occluded && !wasOccluded && showingNative) {
-      void bridge
-        .captureSnapshot(SURFACE_ID)
-        .then((res) => {
-          if (res.ok && res.dataUrl) setSnapshotUrl(res.dataUrl);
-          return bridge.setOccluded(SURFACE_ID, true);
-        });
-    } else if (!occluded && wasOccluded) {
-      void bridge.setOccluded(SURFACE_ID, false);
+      void bridge.captureSnapshot(SURFACE_ID).then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.dataUrl) setSnapshotUrl(res.dataUrl);
+      });
+    } else if (!occluded) {
       setSnapshotUrl("");
     }
+    return () => {
+      cancelled = true;
+    };
   }, [bridge, occluded, showingNative]);
 
   // Sync stage DOM bounds continuously to the Electron WebContentsView + ToastLayer avoidance.
@@ -235,7 +254,12 @@ export function NativeElectronBrowser() {
       return;
     }
     const rect = el.getBoundingClientRect();
-    if (rect.width < 2 || rect.height < 2) {
+    const offViewport =
+      rect.right <= 0 ||
+      rect.bottom <= 0 ||
+      rect.left >= window.innerWidth ||
+      rect.top >= window.innerHeight;
+    if (rect.width < 2 || rect.height < 2 || offViewport) {
       void bridge.setVisible(SURFACE_ID, false);
       useNativeBrowserArea.getState().setArea(SURFACE_ID, null);
       return;
@@ -255,18 +279,39 @@ export function NativeElectronBrowser() {
 
   useEffect(() => {
     syncBounds();
+    const rafId = window.requestAnimationFrame(syncBounds);
     const el = stageRef.current;
-    if (!el) return undefined;
+    if (!el) {
+      return () => {
+        window.cancelAnimationFrame(rafId);
+      };
+    }
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncBounds) : null;
     ro?.observe(el);
     window.addEventListener("resize", syncBounds);
     window.addEventListener("scroll", syncBounds, true);
+    window.addEventListener("transitionend", syncBounds, true);
     return () => {
+      window.cancelAnimationFrame(rafId);
       ro?.disconnect();
       window.removeEventListener("resize", syncBounds);
       window.removeEventListener("scroll", syncBounds, true);
+      window.removeEventListener("transitionend", syncBounds, true);
     };
-  }, [syncBounds, findOpen, annotateMode, annotations.length, justAttached, surface?.tabs.length, surface?.errorText]);
+  }, [
+    syncBounds,
+    findOpen,
+    annotateMode,
+    annotations.length,
+    justAttached,
+    surface?.tabs.length,
+    surface?.errorText,
+    sidePanelLayout,
+    sidePanelMaximized,
+    tilingTree,
+    tilingMaximizedId,
+    navCollapsed,
+  ]);
 
   const openUrl = useCallback(
     (nextUrl: string) => {

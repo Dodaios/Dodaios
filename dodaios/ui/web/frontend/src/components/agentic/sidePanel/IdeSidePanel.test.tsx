@@ -530,4 +530,66 @@ describe("IdeSidePanel", () => {
     expect(store()).toMatchObject({ layout: null, active: "agents", tabs: ["agents", "changes"] });
     expect(JSON.parse(localStorage.getItem("jarvis.agenticIde.sidePanelLayout.v1")!)).toMatchObject({ layout: null });
   });
+
+  it("mounts a native-browser-hiding resize shield while dragging the outer side panel resizer", () => {
+    act(() => useIdeSidePanelStore.setState({ open: true, tabs: ["browser"], active: "browser" }));
+    render(<Harness />);
+    expect(screen.queryByTestId("ide-side-panel-resize-shield")).toBeNull();
+    fireEvent.pointerDown(screen.getByTestId("ide-side-panel-resizer"), { button: 0, clientX: 600 });
+    const shield = screen.getByTestId("ide-side-panel-resize-shield");
+    expect(shield.hasAttribute("data-hides-native-browser")).toBe(true);
+    fireEvent.pointerUp(window, { clientX: 650 });
+    expect(screen.queryByTestId("ide-side-panel-resize-shield")).toBeNull();
+  });
+
+  it("immediately hides the native Electron browser when switching away from the browser tab", async () => {
+    const setVisible = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("dodaiosBrowser", {
+      ensureSurface: vi.fn().mockResolvedValue({
+        surfaceId: "ide-browser",
+        partition: "persist:dodaios-browser-ide-browser",
+        visible: true,
+        occluded: false,
+        activeTabId: "tab_1",
+        url: "https://github.com/",
+        title: "GitHub",
+        favicon: "",
+        isLoading: false,
+        canGoBack: false,
+        canGoForward: false,
+        zoomFactor: 1.0,
+        devToolsOpen: false,
+        errorText: "",
+        findResult: null,
+        cdpUrl: "",
+        tabs: [{ id: "tab_1", url: "https://github.com/", title: "GitHub", favicon: "", isLoading: false }],
+      }),
+      setBounds: vi.fn().mockResolvedValue({ ok: true }),
+      setVisible,
+      setOccluded: vi.fn().mockResolvedValue({ ok: true }),
+      navigate: vi.fn().mockResolvedValue({ ok: true }),
+      newTab: vi.fn().mockResolvedValue({ ok: true }),
+      switchTab: vi.fn().mockResolvedValue({ ok: true }),
+      closeTab: vi.fn().mockResolvedValue({ ok: true }),
+      action: vi.fn().mockResolvedValue({ ok: true }),
+      captureSnapshot: vi.fn().mockResolvedValue({ ok: true, dataUrl: "" }),
+      getState: vi.fn().mockResolvedValue(null),
+      getCdpTarget: vi.fn().mockResolvedValue({ ok: true }),
+      destroySurface: vi.fn().mockResolvedValue({ ok: true }),
+      onState: vi.fn(() => () => {}),
+      onShortcut: vi.fn(() => () => {}),
+    });
+    try {
+      act(() => useIdeSidePanelStore.setState({ open: true, tabs: ["browser", "agents"], active: "browser" }));
+      render(<Harness />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      setVisible.mockClear();
+      fireEvent.click(screen.getByTestId("ide-side-panel-tab-agents"));
+      expect(setVisible).toHaveBeenCalledWith("ide-browser", false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

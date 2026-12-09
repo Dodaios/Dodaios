@@ -216,6 +216,28 @@ function createMainWindow() {
       }
     }
   });
+  // Native WebContentsView surfaces live in mainWindow.contentView above the
+  // host UI. Hide them immediately on any main-frame reload/navigation or
+  // renderer crash so they never linger over loading screens or other views;
+  // tabs stay alive and re-attach once a mounted browser stage claims bounds.
+  wc.on("did-start-navigation", (eventOrDetails, _url, isInPlaceArg, isMainFrameArg) => {
+    const isMainFrame =
+      typeof isMainFrameArg === "boolean"
+        ? isMainFrameArg
+        : Boolean(eventOrDetails && eventOrDetails.isMainFrame);
+    const isInPlace =
+      typeof isInPlaceArg === "boolean"
+        ? isInPlaceArg
+        : Boolean(eventOrDetails && eventOrDetails.isInPlace);
+    if (isMainFrame && !isInPlace && surfaceManager) {
+      surfaceManager.hideAllSurfaces();
+    }
+  });
+  wc.on("render-process-gone", () => {
+    if (surfaceManager) {
+      surfaceManager.hideAllSurfaces();
+    }
+  });
   wc.on("did-finish-load", () => {
     const first = !bootTokenInjected;
     bootTokenInjected = true;
@@ -393,6 +415,14 @@ function registerIpc() {
   ipcMain.handle("dodaios:browser:set-occluded", (_e, { surfaceId, occluded }) =>
     surfaceManager ? surfaceManager.setOccluded(surfaceId, occluded) : { ok: false },
   );
+  ipcMain.handle("dodaios:browser:hide-all", (event) => {
+    // Only the main host renderer owns the embedded surfaces; a detached tool
+    // window must never hide the main window's browser panel.
+    if (!surfaceManager || !mainView || event.sender !== mainView.webContents) {
+      return { ok: false, reason: "not_main_view" };
+    }
+    return surfaceManager.hideAllSurfaces();
+  });
   ipcMain.handle("dodaios:browser:navigate", (_e, { surfaceId, url }) =>
     surfaceManager ? surfaceManager.navigate(surfaceId, url) : { ok: false },
   );
@@ -481,6 +511,9 @@ async function startControlServer() {
         return { ok: true, view: body.view };
       },
       "POST /window/reload": () => {
+        if (surfaceManager) {
+          surfaceManager.hideAllSurfaces();
+        }
         if (mainView && !mainView.webContents.isDestroyed()) {
           mainView.webContents.reloadIgnoringCache();
         }
@@ -493,6 +526,8 @@ async function startControlServer() {
         ok: true,
         surfaces: surfaceManager ? surfaceManager.listSurfaces() : [],
       }),
+      "POST /browser/hide-all": () =>
+        surfaceManager ? surfaceManager.hideAllSurfaces() : { ok: false, reason: "no_window" },
       "POST /browser/ensure-surface": async (body) => {
         if (!surfaceManager) return { ok: false, reason: "no_window" };
         const state = surfaceManager.ensureSurface(body.surface_id, {
