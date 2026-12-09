@@ -3,13 +3,44 @@ import { ArrowUp, Trash2, X } from "lucide-react";
 import { DictationButton } from "@/components/agentchat/DictationButton";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
 import { useT } from "@/i18n";
-import type { BrowserAnnotationDraft, BrowserAnnotationRect } from "@/lib/electronBrowser";
+import type {
+  BrowserAnnotationDraft,
+  BrowserAnnotationRect,
+  BrowserAnnotationViewport,
+} from "@/lib/electronBrowser";
 import { shortAnnotationTarget } from "./browserAnnotations";
 
 const POPOVER_W = 280;
 const POPOVER_H = 128;
 const MARGIN = 10;
 const GAP = 10;
+
+/**
+ * Map a rect measured in the webpage's CSS viewport into the host browser
+ * stage's CSS pixel coordinates so host/tab zoom never shifts the popover off
+ * the highlighted element or region.
+ */
+export function scaleRectToContainer(
+  rect: BrowserAnnotationRect,
+  viewport: BrowserAnnotationViewport | undefined,
+  containerWidth: number,
+  containerHeight: number,
+): BrowserAnnotationRect {
+  const scaleX =
+    viewport && viewport.width > 0 && containerWidth > 0
+      ? containerWidth / viewport.width
+      : 1;
+  const scaleY =
+    viewport && viewport.height > 0 && containerHeight > 0
+      ? containerHeight / viewport.height
+      : 1;
+  return {
+    x: rect.x * scaleX,
+    y: rect.y * scaleY,
+    width: rect.width * scaleX,
+    height: rect.height * scaleY,
+  };
+}
 
 /**
  * Place the floating composer beside the marked region (right side first,
@@ -140,7 +171,13 @@ export function BrowserAnnotationComposer({
     createdAt: 0,
   });
   const canSave = text.trim().length > 0 || dictation.awaitingText;
-  const pos = computeFloatingPosition(draft.rect, containerWidth, containerHeight);
+  const scaledAnchor = scaleRectToContainer(
+    draft.rect,
+    draft.viewport,
+    containerWidth,
+    containerHeight,
+  );
+  const pos = computeFloatingPosition(scaledAnchor, containerWidth, containerHeight);
 
   return (
     <div

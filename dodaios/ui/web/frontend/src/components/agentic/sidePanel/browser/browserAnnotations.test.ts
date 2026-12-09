@@ -7,7 +7,7 @@ import {
   shortBrowserPageLabel,
   useBrowserAnnotationsStore,
 } from "./browserAnnotations";
-import { computeFloatingPosition } from "./BrowserAnnotationComposer";
+import { computeFloatingPosition, scaleRectToContainer } from "./BrowserAnnotationComposer";
 
 function makeAnnotation(overrides: Partial<BrowserAnnotation> = {}): BrowserAnnotation {
   return {
@@ -163,5 +163,14 @@ describe("browserAnnotations store and formatter", () => {
     expect(cornerPos.left).toBe(370);
     expect(cornerPos.top).toBeLessThanOrEqual(600 - 128 - 10);
     expect(cornerPos.top).toBeGreaterThanOrEqual(10);
+
+    // Scales webpage viewport rect accurately into zoomed host stage coordinates
+    const scaled = scaleRectToContainer(
+      { x: 100, y: 50, width: 400, height: 200 },
+      { width: 1000, height: 800, scrollX: 0, scrollY: 0, dpr: 1 },
+      800,
+      640,
+    );
+    expect(scaled).toEqual({ x: 80, y: 40, width: 320, height: 160 });
   });
 });
