@@ -388,6 +388,7 @@ _SKILL_RE = re.compile(
 # words ("merkwürdig", "tragisch", "legal").  # i18n-allow: names the excluded German tokens
 _ACTION_FALLBACK_RE = re.compile(
     r"\b(?:open|close|start|stop|create|write|save|add|change|set|restart|"
+    r"spawn\w*|delegat\w*|delegier\w*|"  # i18n-allow: speech input
     r"install|connect|delete|move|send|run|build|research|call|click|type|"
     r"upload|download|book|buy|post|reply|switch\w*|turn\w*|play\w*|"
     r"paus\w*|resume|remember|notes?|schedule|remind\w*|cancel\w*|"

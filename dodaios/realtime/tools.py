@@ -18,8 +18,10 @@ from dodaios.brain.cu_gate import (
     llm_computer_use_allowed,
 )
 from dodaios.brain.spawn_gate import (
-    SPAWN_VEHICLE_TOOL_NAMES,
+    is_spawn_decline_or_feature_talk,
+    is_spawn_vehicle_call,
     llm_spawn_allowed,
+    names_spawn_vehicle,
     spawn_blocked_feedback,
 )
 from dodaios.brain.tool_use_loop import (
@@ -36,6 +38,10 @@ from dodaios.brain.turn_planner import (
     plan_turn,
 )
 from dodaios.core import runtime_refs
+from dodaios.core.agent_orchestration import (
+    is_agent_orchestration_tool,
+    is_coding_agent_inspection,
+)
 from dodaios.core.protocols import (
     RiskTier,
     SupervisorToolDescriptor,
@@ -226,9 +232,15 @@ _GREETING_OR_FAREWELL_RE = re.compile(
 )
 _LEADING_CANCELLATION_RE = re.compile(
     r"^(?:nein|no|nicht|abbrechen|abbruch|stopp?|cancel|abort|"  # i18n-allow: voice guard
-    r"never\s*mind|don'?t|do\s+not|lass\s+(?:das|es)|doch\s+nicht|"  # i18n-allow: voice guard
+    r"never\s*mind|don'?t|do\s+not|doch\s+nicht|"  # i18n-allow: voice guard
+    r"lass\s+(?:das|es)"  # i18n-allow: voice guard
+    r"(?:\s+(?:sein|bleiben|lieber|einfach|gut\s+sein|bitte))?(?:\s*[.!?,;]|$)|"  # i18n-allow
     r"vergiss\s+es|forget\s+it|h[öo]r\s+auf|aufh[öo]ren|"  # i18n-allow: voice guard
-    r"cancela(?:r)?|n[ãa]o|deixa\s+estar)\b",
+    r"cancela(?:r)?|d[ée]jalo|n[ãa]o|deixa\s+estar)\b",
+    re.IGNORECASE,
+)
+_GERMAN_CAUSATIVE_LASS_RE = re.compile(
+    r"^\s*lass(?:e|t)?\b",  # i18n-allow: voice guard
     re.IGNORECASE,
 )
 _EXTRA_CANCEL_PHRASES_RE = re.compile(
@@ -243,9 +255,21 @@ _AGENT_TARGET_RE = re.compile(
 
 
 def _classify_across_locales(text: str, *, language: str = "") -> tuple[str, ...]:
+    lang = str(language or "").strip().lower().split("-", 1)[0]
+    # Spanish's veto list includes bare ``mal`` ("bad"), which collides with the
+    # everyday German modal particle ("Starte mal einen Neon Agent."). Only
+    # check the active session locale plus English when a locale is known, and
+    # skip Spanish when an unlabelled short utterance carries German ``mal``.
+    locales: tuple[str, ...]
+    if lang:
+        locales = (lang, "en")
+    elif re.search(r"\bmal\b", text, re.IGNORECASE):
+        locales = ("de", "en", "pt")
+    else:
+        locales = _SUPPORTED_CONFIRM_LOCALES
     verdicts: list[str] = []
     seen: set[str] = set()
-    for loc in (language, *_SUPPORTED_CONFIRM_LOCALES):
+    for loc in locales:
         code = str(loc or "").strip()
         if not code or code in seen:
             continue
@@ -268,37 +292,128 @@ def _is_cancellation_or_veto(text: str, *, language: str = "") -> bool:
     if len(cleaned.split()) <= _MAX_MIDFLIGHT_WORDS:
         if _EXTRA_CANCEL_PHRASES_RE.search(cleaned):
             return True
+        # Causative German delegation ("let an agent check/handle this") uses
+        # "lass" as "let", not as a standalone abort command.
+        if (
+            _GERMAN_CAUSATIVE_LASS_RE.match(cleaned)
+            and names_spawn_vehicle(cleaned)
+            and not is_spawn_decline_or_feature_talk(cleaned)
+        ):
+            return False
         if "veto" in _classify_across_locales(cleaned, language=language):
             return True
     return False
+
+
+_WORKSPACE_DISPATCH_ACTIONS = frozenset({
+    "create",
+    "open_workspace",
+    "send",
+    "restart",
+    "fork",
+})
+_NAMED_AGENT_TARGET_KEYS = (
+    "agent",
+    "to",
+    "target_agent",
+    "recipient",
+    "name",
+    "thread",
+    "workspace",
+)
 
 
 def _is_cancelled_workspace_create(
     name: str,
     arguments: dict[str, Any] | None,
     text: str,
+    *,
+    language: str = "",
 ) -> bool:
-    """A pure cancellation/veto ("Nein, stopp", "Cancel that") never orders a workspace create."""
+    """A cancellation/veto ("Nein, stopp", "Cancel that") never dispatches a workspace agent."""
     return (
         name == "workspace-orchestrate"
         and isinstance(arguments, dict)
-        and arguments.get("action") in {"create", "open_workspace"}
-        and _is_cancellation_or_veto(text)
+        and arguments.get("action") in _WORKSPACE_DISPATCH_ACTIONS
+        and _is_cancellation_or_veto(text, language=language)
+    )
+
+
+def _is_workspace_inspection_veto(
+    name: str,
+    arguments: dict[str, Any] | None,
+    text: str,
+) -> bool:
+    """A pure inspection turn targeting an existing agent never creates or sends."""
+    return (
+        name == "workspace-orchestrate"
+        and isinstance(arguments, dict)
+        and arguments.get("action") in _WORKSPACE_DISPATCH_ACTIONS
+        and is_coding_agent_inspection(text)
+    )
+
+
+def _targets_named_agent(
+    name: str,
+    arguments: dict[str, Any] | None,
+    text: str,
+) -> bool:
+    """True when an agent-handoff call names a target explicitly mentioned in ``text``."""
+    if not is_agent_orchestration_tool(name) or not isinstance(arguments, dict):
+        return False
+    lowered = text.casefold()
+    for key in _NAMED_AGENT_TARGET_KEYS:
+        raw = str(arguments.get(key) or "").strip()
+        if len(raw) < 2 or raw.casefold() == "free":
+            continue
+        if re.search(rf"\b{re.escape(raw.casefold())}\b", lowered):
+            return True
+    return False
+
+
+def _orders_tool_action(
+    name: str,
+    arguments: dict[str, Any] | None,
+    text: str,
+    *,
+    language: str = "",
+) -> bool:
+    """True when ``text`` orders this tool (action verb or explicit agent handoff)."""
+    if _is_cancelled_workspace_create(name, arguments, text, language=language):
+        return False
+    if is_action_order(text):
+        return True
+    return (
+        is_agent_orchestration_tool(name)
+        and not _is_cancellation_or_veto(text, language=language)
+        and not is_spawn_decline_or_feature_talk(text)
+        and (
+            names_spawn_vehicle(text)
+            or _targets_named_agent(name, arguments, text)
+        )
     )
 
 
 def is_explicit_action_order(text: str, *, language: str = "") -> bool:
     """Whether ``text`` is an uncancelled explicit order suitable to survive a brief aside."""
     cleaned = str(text or "").strip()
-    if not cleaned or not is_action_order(cleaned):
+    if not cleaned:
         return False
     if _is_cancellation_or_veto(cleaned, language=language):
         return False
     if (
         _is_instructional_question(cleaned)
         or _is_self_identification(cleaned)
-        or _is_meta_debug_intent(cleaned)
+        or is_coding_agent_inspection(cleaned)
     ):
+        return False
+    explicit_agent = (
+        names_spawn_vehicle(cleaned)
+        and not is_spawn_decline_or_feature_talk(cleaned)
+    )
+    if not is_action_order(cleaned) and not explicit_agent:
+        return False
+    if _is_meta_debug_intent(cleaned) and not explicit_agent:
         return False
     return True
 
@@ -424,6 +539,8 @@ def _turn_shape_refusal(
     name: str,
     user_text: str,
     arguments: dict[str, Any] | None = None,
+    *,
+    language: str = "",
 ) -> str:
     """Refuse a native call whose tool the user's words cannot have asked for.
 
@@ -479,7 +596,13 @@ def _turn_shape_refusal(
     tier = _effective_call_tier(descriptor, arguments)
     if tier == "safe":
         return ""
-    orders = is_action_order(text) and not _is_cancelled_workspace_create(name, arguments, text)
+    if _is_workspace_inspection_veto(name, arguments, text):
+        return (
+            "The user's latest request is to inspect an existing agent. "
+            "Use workspace-orchestrate find and observe. No agent was started "
+            "or assigned work by this call."
+        )
+    orders = _orders_tool_action(name, arguments, text, language=language)
     reads_only = _call_only_reads(descriptor, arguments)
     if not reads_only and (tier in {"ask", "block"} or _is_side_effect_tool(descriptor)):
         if orders:
@@ -1283,16 +1406,20 @@ class RealtimeToolBridge:
             message = "The user asked for instructions; the side-effect tool was not run."
         elif _is_self_identification(user_text) and _is_side_effect_tool(descriptor):
             message = "The user was introducing themselves; the side-effect tool was not run."
-        elif name == "spawn_worker" and _is_meta_debug_intent(user_text):
+        elif (
+            is_spawn_vehicle_call(name, arguments)
+            and _is_meta_debug_intent(user_text)
+            and not names_spawn_vehicle(user_text)
+        ):
             message = "A meta/debug request must be answered directly, not delegated."
-        elif name in SPAWN_VEHICLE_TOOL_NAMES and not llm_spawn_allowed(user_text):
+        elif is_spawn_vehicle_call(name, arguments) and not llm_spawn_allowed(user_text):
             # Explicit-delegation gate (maintainer mandate 2026-07-18): the
             # realtime model may start a background agent ONLY when the user's
             # spoken turn asks for one (or confirms an offer one turn later).
             # Deterministic — prompt-side discouragement failed repeatedly.
             # See dodaios/brain/spawn_gate.py.
             message = spawn_blocked_feedback(user_text)
-        elif name in SPAWN_VEHICLE_TOOL_NAMES:
+        elif is_spawn_vehicle_call(name, arguments):
             # The spawn gate above already said YES for this exact tool, and it
             # is the STRICTER test: it demands the user name the vehicle
             # ("agent", "worker", "spawn") or confirm an offer. Falling through
@@ -1329,7 +1456,9 @@ class RealtimeToolBridge:
             # a fresh turn to shape-check: "Yes." orders nothing by itself.
             return ""
         else:
-            message = _turn_shape_refusal(descriptor, name, user_text, arguments)
+            message = _turn_shape_refusal(
+                descriptor, name, user_text, arguments, language=self._language
+            )
             if not message:
                 return ""
         await self._publish_denied(name, message)
