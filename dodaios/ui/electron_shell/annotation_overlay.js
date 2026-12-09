@@ -62,7 +62,7 @@ function buildAnnotationOverlayScript({
     let startY = 0;
     let downElement = null;
     let hoveredElement = null;
-    let draft = null;
+    let hasDraft = false;
     let rafId = 0;
 
     function setStyle(el, styles) {
@@ -396,101 +396,7 @@ function buildAnnotationOverlayScript({
     });
     hintPill.textContent = labels.hint;
 
-    const popover = setStyle(document.createElement("div"), {
-      position: "fixed",
-      pointerEvents: "auto",
-      display: "none",
-      boxSizing: "border-box",
-      width: "310px",
-      maxWidth: "calc(100vw - 20px)",
-      background: "#111827",
-      color: "#f9fafb",
-      border: "1px solid rgba(148, 163, 184, 0.35)",
-      borderRadius: "12px",
-      padding: "10px",
-      fontFamily: FONT_SANS,
-      boxShadow: "0 16px 40px rgba(0, 0, 0, 0.48)",
-    });
-    const popHead = setStyle(document.createElement("div"), {
-      display: "flex",
-      alignItems: "center",
-      gap: "6px",
-      marginBottom: "8px",
-      fontSize: "11px",
-      color: "#cbd5e1",
-    });
-    const popNum = setStyle(document.createElement("span"), {
-      display: "inline-flex",
-      alignItems: "center",
-      justifyContent: "center",
-      minWidth: "20px",
-      height: "20px",
-      padding: "0 5px",
-      borderRadius: "999px",
-      background: "#f59e0b",
-      color: "#0f172a",
-      fontWeight: "700",
-      fontSize: "11px",
-    });
-    const popTarget = setStyle(document.createElement("span"), {
-      flex: "1",
-      minWidth: "0",
-      overflow: "hidden",
-      textOverflow: "ellipsis",
-      whiteSpace: "nowrap",
-      fontFamily: FONT_MONO,
-    });
-    popHead.append(popNum, popTarget);
-
-    const popInput = setStyle(document.createElement("textarea"), {
-      width: "100%",
-      boxSizing: "border-box",
-      minHeight: "66px",
-      maxHeight: "160px",
-      resize: "vertical",
-      borderRadius: "8px",
-      border: "1px solid rgba(148, 163, 184, 0.35)",
-      background: "#0b1120",
-      color: "#f8fafc",
-      padding: "8px",
-      fontSize: "13px",
-      lineHeight: "1.4",
-      outline: "none",
-      fontFamily: FONT_SANS,
-    });
-    popInput.placeholder = labels.placeholder;
-
-    const popActions = setStyle(document.createElement("div"), {
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "flex-end",
-      gap: "6px",
-      marginTop: "8px",
-    });
-    function makeBtn(bg, color, text, extra = {}) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = text;
-      return setStyle(b, {
-        border: "0",
-        borderRadius: "7px",
-        padding: "5px 10px",
-        fontSize: "12px",
-        fontWeight: "500",
-        cursor: "pointer",
-        fontFamily: FONT_SANS,
-        background: bg,
-        color,
-        ...extra,
-      });
-    }
-    const btnDelete = makeBtn("rgba(239, 68, 68, 0.18)", "#fca5a5", labels.delete, { marginRight: "auto" });
-    const btnCancel = makeBtn("transparent", "#cbd5e1", labels.cancel);
-    const btnSave = makeBtn("#3b82f6", "#ffffff", labels.save);
-    popActions.append(btnDelete, btnCancel, btnSave);
-    popover.append(popHead, popInput, popActions);
-
-    shadow.append(shield, pinsLayer, hoverBox, hoverTag, dragBox, hintPill, popover);
+    shadow.append(shield, pinsLayer, hoverBox, hoverTag, dragBox, hintPill);
     (document.body || document.documentElement).appendChild(host);
 
     function elementAt(x, y) {
@@ -605,135 +511,63 @@ function buildAnnotationOverlayScript({
       hoveredElement = null;
     }
 
-    function placePopover(anchorRect) {
-      const popW = 310;
-      const popH = 155;
-      const margin = 10;
-      let left = anchorRect.x;
-      let top = anchorRect.y + anchorRect.height + 10;
-      if (top + popH > window.innerHeight - margin) {
-        top = Math.max(margin, anchorRect.y - popH - 10);
-      }
-      if (left + popW > window.innerWidth - margin) {
-        left = Math.max(margin, window.innerWidth - popW - margin);
-      }
-      left = Math.max(margin, left);
-      popover.style.left = left + "px";
-      popover.style.top = top + "px";
-    }
-
-    function closePopover() {
-      draft = null;
-      popover.style.display = "none";
+    function clearDraft() {
+      hasDraft = false;
       dragBox.style.display = "none";
     }
 
     function openPopoverForNew(nextDraft) {
-      draft = nextDraft;
-      const nextNum = annotations.length + 1;
-      popNum.textContent = "#" + nextNum;
-      popTarget.textContent = shortTargetLabel(nextDraft.element, nextDraft.rect);
-      popInput.placeholder = labels.placeholder;
-      popInput.value = "";
-      btnDelete.style.display = "none";
-      popover.style.display = "block";
-      placePopover(nextDraft.rect);
+      hasDraft = true;
       hideHover();
       dragBox.style.display = "block";
       dragBox.style.left = nextDraft.rect.x + "px";
       dragBox.style.top = nextDraft.rect.y + "px";
       dragBox.style.width = nextDraft.rect.width + "px";
       dragBox.style.height = nextDraft.rect.height + "px";
-      window.setTimeout(() => popInput.focus(), 0);
+      emit("draft", {
+        draft: {
+          mode: "new",
+          kind: nextDraft.kind,
+          url: window.location.href,
+          pageTitle: document.title || "",
+          rect: roundRect(nextDraft.rect),
+          pageRect: roundRect(nextDraft.pageRect),
+          viewport: viewportSnapshot(),
+          ...(nextDraft.element ? { element: nextDraft.element } : {}),
+          ...(nextDraft.regionElements && nextDraft.regionElements.length
+            ? { regionElements: nextDraft.regionElements }
+            : {}),
+        },
+      });
     }
 
     function openPopoverForEdit(item, currentRect) {
-      draft = {
-        mode: "edit",
-        annotationId: item.id,
-        kind: item.kind,
-        rect: currentRect,
-        pageRect: item.pageRect,
-        element: item.element,
-        regionElements: item.regionElements,
-      };
-      popNum.textContent = "#" + item.number;
-      popTarget.textContent = shortTargetLabel(item.element, currentRect);
-      popInput.placeholder = labels.placeholder;
-      popInput.value = item.comment || "";
-      btnDelete.style.display = "inline-block";
-      popover.style.display = "block";
-      placePopover(currentRect);
+      hasDraft = true;
       hideHover();
-      window.setTimeout(() => {
-        popInput.focus();
-        popInput.select();
-      }, 0);
+      dragBox.style.display = "block";
+      dragBox.style.left = currentRect.x + "px";
+      dragBox.style.top = currentRect.y + "px";
+      dragBox.style.width = currentRect.width + "px";
+      dragBox.style.height = currentRect.height + "px";
+      emit("draft", {
+        draft: {
+          mode: "edit",
+          annotationId: item.id,
+          number: item.number,
+          kind: item.kind,
+          url: item.url || window.location.href,
+          pageTitle: item.pageTitle || document.title || "",
+          comment: item.comment || "",
+          rect: roundRect(currentRect),
+          pageRect: roundRect(item.pageRect || currentRect),
+          viewport: item.viewport || viewportSnapshot(),
+          ...(item.element ? { element: item.element } : {}),
+          ...(item.regionElements && item.regionElements.length
+            ? { regionElements: item.regionElements }
+            : {}),
+        },
+      });
     }
-
-    function commitDraft() {
-      if (!draft) return;
-      const comment = popInput.value.trim();
-      if (!comment) {
-        popInput.focus();
-        return;
-      }
-      if (draft.mode === "edit" && draft.annotationId) {
-        annotations = annotations.map((a) =>
-          a.id === draft.annotationId ? { ...a, comment } : a,
-        );
-        emit("update", { annotations });
-      } else {
-        const id = "ann_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
-        const item = {
-          id,
-          number: annotations.length + 1,
-          kind: draft.kind,
-          url: window.location.href,
-          pageTitle: document.title || "",
-          comment,
-          rect: roundRect(draft.rect),
-          pageRect: roundRect(draft.pageRect),
-          viewport: viewportSnapshot(),
-          ...(draft.element ? { element: draft.element } : {}),
-          ...(draft.regionElements && draft.regionElements.length ? { regionElements: draft.regionElements } : {}),
-          createdAt: Date.now(),
-        };
-        if (draft.liveEl) liveElements.set(id, draft.liveEl);
-        annotations = [...annotations, item];
-        emit("update", { annotations });
-      }
-      closePopover();
-      renderPins();
-    }
-
-    function deleteDraft() {
-      if (!draft || draft.mode !== "edit" || !draft.annotationId) return;
-      liveElements.delete(draft.annotationId);
-      annotations = annotations
-        .filter((a) => a.id !== draft.annotationId)
-        .map((a, idx) => ({ ...a, number: idx + 1 }));
-      emit("update", { annotations });
-      closePopover();
-      renderPins();
-    }
-
-    for (const ev of ["keydown", "keyup", "keypress", "mousedown", "pointerdown", "click"]) {
-      popover.addEventListener(ev, (e) => e.stopPropagation());
-    }
-
-    btnSave.addEventListener("click", commitDraft);
-    btnCancel.addEventListener("click", closePopover);
-    btnDelete.addEventListener("click", deleteDraft);
-    popInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        commitDraft();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        closePopover();
-      }
-    });
 
     shield.addEventListener("pointermove", (e) => {
       if (!isActive || captureMode) return;
@@ -761,7 +595,7 @@ function buildAnnotationOverlayScript({
         }
         return;
       }
-      if (draft) return;
+      if (hasDraft) return;
       const el = elementAt(e.clientX, e.clientY);
       if (!el || el === hoveredElement) return;
       hoveredElement = el;
@@ -789,8 +623,8 @@ function buildAnnotationOverlayScript({
       if (!isActive || captureMode || e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
-      if (draft) {
-        closePopover();
+      if (hasDraft) {
+        clearDraft();
       }
       pointerDown = true;
       isDragging = false;
@@ -836,10 +670,11 @@ function buildAnnotationOverlayScript({
     function onWindowKeyDown(e) {
       if (!isActive) return;
       if (e.key === "Escape") {
-        if (draft) {
+        if (hasDraft) {
           e.preventDefault();
           e.stopPropagation();
-          closePopover();
+          clearDraft();
+          emit("draft", { draft: null });
         } else {
           e.preventDefault();
           e.stopPropagation();
@@ -859,7 +694,7 @@ function buildAnnotationOverlayScript({
       hintPill.style.display = isActive && !captureMode ? "block" : "none";
       if (!isActive) {
         hideHover();
-        closePopover();
+        clearDraft();
       }
       renderPins();
     }
@@ -868,14 +703,12 @@ function buildAnnotationOverlayScript({
       captureMode = Boolean(on);
       if (captureMode) {
         hideHover();
-        popover.style.display = "none";
         dragBox.style.display = "none";
         hintPill.style.display = "none";
         shield.style.pointerEvents = "none";
       } else {
         shield.style.pointerEvents = isActive ? "auto" : "none";
         hintPill.style.display = isActive ? "block" : "none";
-        if (draft) popover.style.display = "block";
       }
       renderPins();
     }
@@ -928,10 +761,6 @@ function buildAnnotationOverlayScript({
       if (next && typeof next === "object") {
         labels = { ...labels, ...next };
         hintPill.textContent = labels.hint;
-        popInput.placeholder = labels.placeholder;
-        btnSave.textContent = labels.save;
-        btnCancel.textContent = labels.cancel;
-        btnDelete.textContent = labels.delete;
       }
     }
 
@@ -951,6 +780,7 @@ function buildAnnotationOverlayScript({
         setActive,
         setCaptureMode,
         syncAnnotations,
+        clearDraft,
         focusAnnotation,
         annotateAtPoint,
         updateLabels,

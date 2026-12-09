@@ -103,11 +103,27 @@ export interface BrowserAnnotation {
   createdAt: number;
 }
 
+export interface BrowserAnnotationDraft {
+  mode: "new" | "edit";
+  annotationId?: string;
+  number?: number;
+  kind: "element" | "region";
+  url: string;
+  pageTitle?: string;
+  comment?: string;
+  rect: BrowserAnnotationRect;
+  pageRect: BrowserAnnotationRect;
+  viewport: BrowserAnnotationViewport;
+  element?: BrowserAnnotationElementInfo;
+  regionElements?: BrowserAnnotationElementInfo[];
+}
+
 export interface ElectronBrowserAnnotationsEvent {
   surfaceId: string;
   tabId: string;
   annotateMode: boolean;
   annotations: BrowserAnnotation[];
+  draft?: BrowserAnnotationDraft | null;
 }
 
 export interface ElectronAnnotationLabels {

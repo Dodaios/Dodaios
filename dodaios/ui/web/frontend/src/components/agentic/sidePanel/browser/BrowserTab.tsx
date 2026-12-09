@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, MessageSquarePlus, RotateCw, Search, ArrowUpRight } from "lucide-react";
 import { useLocaleChunk, useT } from "@/i18n";
-import { hasElectronBrowserBridge, type BrowserAnnotation } from "@/lib/electronBrowser";
+import { hasElectronBrowserBridge, type BrowserAnnotation, type BrowserAnnotationDraft } from "@/lib/electronBrowser";
 import { openExternalUrl } from "@/lib/openExternal";
 import { BrandedSelect } from "@/components/ui/select";
 import { BrowserCanvas } from "@/components/society/card/BrowserCanvas";
@@ -9,6 +9,7 @@ import { useBrowserView } from "@/components/society/card/useBrowserView";
 import { SidePanelOnScreen } from "../sidePanelOnScreen";
 import { browserFrameSandbox, browserShortcuts, isLocalBrowserAddress, localPreviewUrl, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
 import { burnAnnotationsOntoCanvas, resolveActiveComposerTarget, useBrowserAnnotationsStore } from "./browserAnnotations";
+import { BrowserAnnotationComposer } from "./BrowserAnnotationComposer";
 import { BrowserAnnotationsBar } from "./BrowserAnnotationsBar";
 import { FallbackAnnotationOverlay } from "./FallbackAnnotationOverlay";
 import { pageSizeFor, useOnScreen, useSettledSize } from "./browserViewport";
@@ -56,6 +57,7 @@ function FallbackBrowserTab() {
   const [reloadId, setReloadId] = useState(0);
   const [annotateMode, setAnnotateMode] = useState(false);
   const [annotations, setAnnotations] = useState<BrowserAnnotation[]>([]);
+  const [activeDraft, setActiveDraft] = useState<BrowserAnnotationDraft | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [justAttached, setJustAttached] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -143,9 +145,32 @@ function FallbackBrowserTab() {
       screenshotDataUrl: screenshotDataUrl || undefined,
     });
     setAnnotations([]);
+    setActiveDraft(null);
     setAnnotateMode(false);
     setJustAttached(true);
     window.setTimeout(() => setJustAttached(false), 2600);
+  }
+
+  function saveFallbackDraft(comment: string) {
+    if (!activeDraft) return;
+    if (activeDraft.mode === "edit" && activeDraft.annotationId) {
+      setAnnotations((prev) => prev.map((a) => (a.id === activeDraft.annotationId ? { ...a, comment } : a)));
+    } else {
+      const id = `ann_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const item: BrowserAnnotation = {
+        id,
+        number: annotations.length + 1,
+        kind: activeDraft.kind,
+        url: activeDraft.url || (local ? url : state.url || url),
+        comment,
+        rect: activeDraft.rect,
+        pageRect: activeDraft.pageRect,
+        viewport: activeDraft.viewport,
+        createdAt: Date.now(),
+      };
+      setAnnotations((prev) => [...prev, item]);
+    }
+    setActiveDraft(null);
   }
 
   return <section data-testid="ide-browser-tab" className="flex h-full min-h-0 flex-col">
@@ -178,10 +203,24 @@ function FallbackBrowserTab() {
       attaching={false}
       justAttached={justAttached}
       onFocus={(id) => { setHighlightedId(id); window.setTimeout(() => setHighlightedId(null), 900); }}
-      onRemove={(id) => setAnnotations((prev) => prev.filter((a) => a.id !== id).map((a, idx) => ({ ...a, number: idx + 1 })))}
-      onClear={() => setAnnotations([])}
+      onRemove={(id) => {
+        setAnnotations((prev) => prev.filter((a) => a.id !== id).map((a, idx) => ({ ...a, number: idx + 1 })));
+        if (activeDraft?.annotationId === id) setActiveDraft(null);
+      }}
+      onClear={() => { setAnnotations([]); setActiveDraft(null); }}
       onAttach={attachFallbackAnnotations}
-      onToggleMode={() => setAnnotateMode((v) => !v)}
+      onToggleMode={() => { setAnnotateMode((v) => !v); setActiveDraft(null); }}
+    />}
+    {url && activeDraft && <BrowserAnnotationComposer
+      draft={activeDraft}
+      nextNumber={annotations.length + 1}
+      onSave={saveFallbackDraft}
+      onDelete={activeDraft.mode === "edit" && activeDraft.annotationId ? () => {
+        const id = activeDraft.annotationId!;
+        setAnnotations((prev) => prev.filter((a) => a.id !== id).map((a, idx) => ({ ...a, number: idx + 1 })));
+        setActiveDraft(null);
+      } : undefined}
+      onCancel={() => setActiveDraft(null)}
     />}
     {!local && state.tabs.length > 1 && <BrandedSelect value={state.target}
       ariaLabel={t("society.browser_live.tabs")} disabled={!state.manual}
@@ -223,11 +262,12 @@ function FallbackBrowserTab() {
         active={annotateMode}
         url={local ? url : state.url || url}
         annotations={annotations}
+        activeDraft={activeDraft}
         highlightedId={highlightedId}
-        onChange={setAnnotations}
+        onSelectDraft={setActiveDraft}
         onAttach={attachFallbackAnnotations}
-        onClear={() => setAnnotations([])}
-        onExit={() => setAnnotateMode(false)}
+        onClear={() => { setAnnotations([]); setActiveDraft(null); }}
+        onExit={() => { setAnnotateMode(false); setActiveDraft(null); }}
       />}
     </div>
   </section>;

@@ -298,9 +298,14 @@ class BrowserSurfaceManager {
           tab.annotations = sanitizeAnnotationList(payload.annotations);
           this._emitAnnotations(surface, tab);
           this._emitState(surface);
+        } else if (payload.type === "draft" && payload.draft && typeof payload.draft === "object") {
+          if (this.mainView && !this.mainView.webContents.isDestroyed()) {
+            this.mainView.webContents.focus();
+          }
+          this._emitAnnotations(surface, tab, payload.draft);
         } else if (payload.type === "exit") {
           tab.annotateMode = false;
-          this._emitAnnotations(surface, tab);
+          this._emitAnnotations(surface, tab, null);
           this._emitState(surface);
         }
       } catch {
@@ -873,14 +878,18 @@ class BrowserSurfaceManager {
     }
   }
 
-  _emitAnnotations(surface, tab) {
+  _emitAnnotations(surface, tab, draft = undefined) {
     if (!surface || !tab) return;
-    this.onAnnotations({
+    const payload = {
       surfaceId: surface.id,
       tabId: tab.id,
       annotateMode: Boolean(tab.annotateMode),
       annotations: tab.annotations.slice(),
-    });
+    };
+    if (draft !== undefined) {
+      payload.draft = draft;
+    }
+    this.onAnnotations(payload);
   }
 
   async setAnnotateMode(surfaceId, enabled, labels = {}) {
@@ -940,7 +949,10 @@ class BrowserSurfaceManager {
       const key = JSON.stringify(active.annotPrefix);
       const serialized = JSON.stringify(active.annotations);
       await active.view.webContents
-        .executeJavaScript(`window[${key}] && window[${key}].syncAnnotations(${serialized});`, true)
+        .executeJavaScript(
+          `if (window[${key}]) { window[${key}].clearDraft && window[${key}].clearDraft(); window[${key}].syncAnnotations(${serialized}); }`,
+          true,
+        )
         .catch(() => {});
     }
     this._emitAnnotations(surface, active);

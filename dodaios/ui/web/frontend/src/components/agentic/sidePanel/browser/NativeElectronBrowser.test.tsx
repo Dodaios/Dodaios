@@ -313,6 +313,17 @@ describe("NativeElectronBrowser via BrowserTab", () => {
       clientY: 50,
     });
     expect(screen.getByTestId("fallback-annotation-context-menu")).toBeTruthy();
+
+    // Clicking "Annotate page" in the context menu opens the Dodaios-native composer with dictation mic
+    fireEvent.click(screen.getByRole("menuitem", { name: "Annotate page" }));
+    expect(screen.getByTestId("browser-annotation-composer")).toBeTruthy();
+    expect(screen.getByTestId("dictation-button")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("browser-annotation-input"), {
+      target: { value: "Make hero title larger" },
+    });
+    fireEvent.click(screen.getByTestId("browser-annotation-save"));
+    expect(screen.getAllByTestId("browser-annotation-pill")).toHaveLength(1);
   });
 
   it("hides the native surface on pagehide/beforeunload and when SidePanelOnScreen turns false", async () => {

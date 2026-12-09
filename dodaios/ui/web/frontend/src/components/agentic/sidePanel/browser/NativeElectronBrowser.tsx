@@ -38,6 +38,7 @@ import {
   getElectronBrowserBridge,
   useBrowserOcclusion,
   type BrowserAnnotation,
+  type BrowserAnnotationDraft,
   type ElectronBrowserState,
   type ElectronBrowserTab,
 } from "@/lib/electronBrowser";
@@ -48,6 +49,7 @@ import {
   resolveActiveComposerTarget,
   useBrowserAnnotationsStore,
 } from "./browserAnnotations";
+import { BrowserAnnotationComposer } from "./BrowserAnnotationComposer";
 import { BrowserAnnotationsBar } from "./BrowserAnnotationsBar";
 import { FallbackAnnotationOverlay } from "./FallbackAnnotationOverlay";
 import { useOnScreen } from "./browserViewport";
@@ -112,6 +114,7 @@ export function NativeElectronBrowser() {
   const [annotateMode, setAnnotateMode] = useState(false);
   const [snapshotAnnotateMode, setSnapshotAnnotateMode] = useState(false);
   const [annotations, setAnnotations] = useState<BrowserAnnotation[]>([]);
+  const [activeDraft, setActiveDraft] = useState<BrowserAnnotationDraft | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [attachingAnnotations, setAttachingAnnotations] = useState(false);
   const [justAttached, setJustAttached] = useState(false);
@@ -181,6 +184,9 @@ export function NativeElectronBrowser() {
           if (!mounted || payload.surfaceId !== SURFACE_ID) return;
           setAnnotateMode(Boolean(payload.annotateMode));
           setAnnotations(Array.isArray(payload.annotations) ? payload.annotations : []);
+          if (payload.draft !== undefined) {
+            setActiveDraft(payload.draft);
+          }
         })
       : () => {};
 
@@ -303,6 +309,7 @@ export function NativeElectronBrowser() {
     findOpen,
     annotateMode,
     annotations.length,
+    Boolean(activeDraft),
     justAttached,
     surface?.tabs.length,
     surface?.errorText,
@@ -359,6 +366,7 @@ export function NativeElectronBrowser() {
     if (!next) {
       setAnnotateMode(false);
       setSnapshotAnnotateMode(false);
+      setActiveDraft(null);
       if (bridge.setAnnotateMode) {
         void bridge.setAnnotateMode(SURFACE_ID, false).catch(() => {});
       }
@@ -400,21 +408,67 @@ export function NativeElectronBrowser() {
   }, [bridge, annotateMode, showStartPage, t]);
   toggleAnnotateRef.current = toggleAnnotate;
 
+  const saveDraftComment = useCallback(
+    (comment: string) => {
+      if (!activeDraft) return;
+      let next: BrowserAnnotation[];
+      if (activeDraft.mode === "edit" && activeDraft.annotationId) {
+        next = annotations.map((a) =>
+          a.id === activeDraft.annotationId ? { ...a, comment } : a,
+        );
+      } else {
+        const id = `ann_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        const item: BrowserAnnotation = {
+          id,
+          number: annotations.length + 1,
+          kind: activeDraft.kind,
+          url: activeDraft.url || currentUrl,
+          pageTitle: activeDraft.pageTitle || surface?.title || "",
+          comment,
+          rect: activeDraft.rect,
+          pageRect: activeDraft.pageRect,
+          viewport: activeDraft.viewport,
+          ...(activeDraft.element ? { element: activeDraft.element } : {}),
+          ...(activeDraft.regionElements?.length
+            ? { regionElements: activeDraft.regionElements }
+            : {}),
+          createdAt: Date.now(),
+        };
+        next = [...annotations, item];
+      }
+      setAnnotations(next);
+      setActiveDraft(null);
+      if (!snapshotAnnotateMode && bridge?.syncAnnotations) {
+        void bridge.syncAnnotations(SURFACE_ID, next).catch(() => {});
+      }
+    },
+    [activeDraft, annotations, bridge, currentUrl, snapshotAnnotateMode, surface?.title],
+  );
+
+  const cancelDraftComment = useCallback(() => {
+    setActiveDraft(null);
+    if (!snapshotAnnotateMode && bridge?.syncAnnotations) {
+      void bridge.syncAnnotations(SURFACE_ID, annotations).catch(() => {});
+    }
+  }, [annotations, bridge, snapshotAnnotateMode]);
+
   const removeAnnotation = useCallback(
     (id: string) => {
       const next = annotations
         .filter((a) => a.id !== id)
         .map((a, idx) => ({ ...a, number: idx + 1 }));
       setAnnotations(next);
+      if (activeDraft?.annotationId === id) setActiveDraft(null);
       if (!snapshotAnnotateMode && bridge?.syncAnnotations) {
         void bridge.syncAnnotations(SURFACE_ID, next).catch(() => {});
       }
     },
-    [annotations, bridge, snapshotAnnotateMode],
+    [annotations, activeDraft?.annotationId, bridge, snapshotAnnotateMode],
   );
 
   const clearAnnotations = useCallback(() => {
     setAnnotations([]);
+    setActiveDraft(null);
     if (!snapshotAnnotateMode && bridge?.syncAnnotations) {
       void bridge.syncAnnotations(SURFACE_ID, []).catch(() => {});
     }
@@ -745,6 +799,21 @@ export function NativeElectronBrowser() {
         />
       )}
 
+      {/* Dodaios-native comment composer with microphone dictation */}
+      {!showStartPage && activeDraft && (
+        <BrowserAnnotationComposer
+          draft={activeDraft}
+          nextNumber={annotations.length + 1}
+          onSave={saveDraftComment}
+          onDelete={
+            activeDraft.mode === "edit" && activeDraft.annotationId
+              ? () => removeAnnotation(activeDraft.annotationId!)
+              : undefined
+          }
+          onCancel={cancelDraftComment}
+        />
+      )}
+
       {/* Inline Find-in-Page bar */}
       {findOpen && !showStartPage && (
         <div
@@ -874,8 +943,9 @@ export function NativeElectronBrowser() {
                 active={annotateMode}
                 url={currentUrl}
                 annotations={annotations}
+                activeDraft={activeDraft}
                 highlightedId={highlightedId}
-                onChange={setAnnotations}
+                onSelectDraft={setActiveDraft}
                 onAttach={() => void attachAnnotationsToPrompt()}
                 onClear={clearAnnotations}
                 onExit={toggleAnnotate}
