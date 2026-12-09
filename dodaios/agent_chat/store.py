@@ -95,6 +95,9 @@ CREATE TABLE IF NOT EXISTS agent_chat_thread_owners (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_chat_sessions_updated
     ON agent_chat_sessions(updated_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_chat_events_user_msg
+    ON agent_chat_events(session_id, ts_ms)
+    WHERE kind = 'user_message';
 CREATE TABLE IF NOT EXISTS jarvis_chat_selection (
     id          INTEGER PRIMARY KEY CHECK (id = 1),
     provider    TEXT NOT NULL,

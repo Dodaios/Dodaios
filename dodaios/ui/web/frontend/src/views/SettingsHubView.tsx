@@ -1,7 +1,11 @@
 import * as Dialog from "@radix-ui/react-dialog";
+import { QueryClientContext } from "@tanstack/react-query";
 import { isTourEvent } from "@/components/onboarding/tourEvents";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type LazyExoticComponent } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentType, type LazyExoticComponent } from "react";
 import { ArrowUpRight, Loader2, Search, X } from "lucide-react";
+import { boardSummaryQuery } from "@/hooks/useBoard";
+import { boardInsightsQuery } from "@/hooks/useBoardInsights";
+import { fetchJson, type ProfileResponse } from "@/views/profile/api";
 import {
   HUB_GROUPS,
   HUB_PAGES,
@@ -185,6 +189,24 @@ export function SettingsHubView() {
     }
   }, [pendingJump]);
 
+  const queryClient = useContext(QueryClientContext);
+  const prefetchProfile = useCallback(() => {
+    void import("@/views/ProfileView");
+    if (!queryClient) return;
+    void queryClient.prefetchQuery({
+      queryKey: ["profile"],
+      queryFn: () => fetchJson<ProfileResponse>("/api/profile"),
+    });
+    void queryClient.prefetchQuery(boardSummaryQuery);
+    void queryClient.prefetchQuery(boardInsightsQuery);
+  }, [queryClient]);
+
+  // Warm the Profile chunk and stats as soon as Settings opens so clicking
+  // Profile renders immediately without waiting on a cold round-trip.
+  useEffect(() => {
+    prefetchProfile();
+  }, [prefetchProfile]);
+
   // Leaving the General page forgets the slice; coming back shows the first.
   useEffect(() => {
     if (active !== "settings") setPickedPage(null);
@@ -244,6 +266,8 @@ export function SettingsHubView() {
           data-testid={entryTestId(entry)}
           data-kind={entry.kind}
           onClick={() => pick(entry)}
+          onMouseEnter={entry.kind === "tab" && entry.id === "profile" ? prefetchProfile : undefined}
+          onFocus={entry.kind === "tab" && entry.id === "profile" ? prefetchProfile : undefined}
           title={hint}
           aria-current={isActive ? "page" : undefined}
           className={cn(
