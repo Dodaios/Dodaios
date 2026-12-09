@@ -84,17 +84,35 @@ const ROUGHNESS_STEP = 0.25;
 const METALNESS_STEP = 0.25;
 const step = (value: number, size: number) => Math.round(value / size) * size;
 
-/** One white, vertex-coloured material per finish, shared by every batch. */
+/** One white, vertex-coloured material per finish, shared by every batch (bounded LRU). */
+const MAX_FINISH_MATERIALS = 64;
 const finishMaterials = new Map<string, MeshStandardMaterial>();
+
+/** Dispose all cached finish materials when tearing down figure scenes. */
+export function disposeFinishMaterials(): void {
+  for (const material of finishMaterials.values()) material.dispose();
+  finishMaterials.clear();
+}
+
 function finishMaterial(finish: string, like: MeshStandardMaterial): MeshStandardMaterial {
   let material = finishMaterials.get(finish);
-  if (!material) {
-    material = like.clone();
-    material.color.set("#ffffff");
-    material.vertexColors = true;
-    material.roughness = step(like.roughness, ROUGHNESS_STEP);
-    material.metalness = step(like.metalness, METALNESS_STEP);
+  if (material) {
+    finishMaterials.delete(finish);
     finishMaterials.set(finish, material);
+    return material;
+  }
+  material = like.clone();
+  material.color.set("#ffffff");
+  material.vertexColors = true;
+  material.roughness = step(like.roughness, ROUGHNESS_STEP);
+  material.metalness = step(like.metalness, METALNESS_STEP);
+  finishMaterials.set(finish, material);
+  while (finishMaterials.size > MAX_FINISH_MATERIALS) {
+    const oldest = finishMaterials.keys().next().value;
+    if (oldest === undefined) break;
+    const evicted = finishMaterials.get(oldest);
+    finishMaterials.delete(oldest);
+    evicted?.dispose();
   }
   return material;
 }

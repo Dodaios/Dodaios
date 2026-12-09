@@ -20,6 +20,8 @@ an empty state instead of crashing.
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import time
 from typing import Any
 
@@ -87,10 +89,27 @@ def _row_to_summary(row: dict[str, Any]) -> dict[str, Any]:
 # ----------------------------------------------------------------------
 
 
+_GWS_WHICH_CACHE: tuple[tuple[str, int], float, str | None] | None = None
+
+
+def _cached_gws_path() -> str | None:
+    global _GWS_WHICH_CACHE
+    key = (os.environ.get("PATH", ""), id(shutil.which))
+    now = time.monotonic()
+    if (
+        _GWS_WHICH_CACHE is not None
+        and _GWS_WHICH_CACHE[0] == key
+        and now - _GWS_WHICH_CACHE[1] < 30.0
+    ):
+        return _GWS_WHICH_CACHE[2]
+    found = shutil.which("gws")
+    _GWS_WHICH_CACHE = (key, time.monotonic(), found)
+    return found
+
+
 @router.get("/integrations")
-async def integrations_status(request: Request) -> dict[str, Any]:
-    """Status of external integrations — the UI renders a setup banner when
-    something is missing (e.g. the Telegram bot token is not set)."""
+def integrations_status(request: Request) -> dict[str, Any]:
+    """Status of external integrations — runs off the event loop via FastAPI's threadpool."""
     from dodaios.core.config import get_secret
 
     # Telegram
@@ -103,10 +122,7 @@ async def integrations_status(request: Request) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             chat_id = ""
 
-    # gws CLI: try to resolve the path
-    import shutil
-
-    gws_path = shutil.which("gws")
+    gws_path = _cached_gws_path()
 
     return {
         "telegram": {

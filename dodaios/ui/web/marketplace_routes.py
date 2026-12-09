@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -341,7 +342,7 @@ def _mcp_live(
             return available, None if available else "AMD SMI is unavailable on this host"
         launcher = str(install[0]) if install else ""
         if launcher:
-            resolved = resolve_executable(launcher)
+            resolved = _cached_resolve_executable(launcher)
             if resolved != launcher or Path(resolved).is_file():
                 return True, None
         return False, (launcher or None)
@@ -351,31 +352,71 @@ def _mcp_live(
 router.include_router(_read_only_router)
 
 
-@router.get("/plugins")
-async def list_plugins(
-    response: Response,
-    request: Request = None,  # type: ignore[assignment]  # direct calls in tests pass none
-) -> dict[str, Any]:
-    # Never let an embedded webview (pywebview/WebView2) serve a stale cached
-    # plugin list: WebView2 heuristically caches this GET, so after a catalog
-    # change the desktop window kept showing the old/empty list while a fresh
-    # browser tab showed the new one. no-store forces every fetch to hit the
-    # server. (Bug: "plugins disappear / don't show in the desktop app".)
-    response.headers["Cache-Control"] = "no-store"
-    catalog = load_catalog()
+_EXEC_RESOLVE_CACHE: dict[tuple[str, str], tuple[float, str]] = {}
+_SPEC_DUMP_CACHE: dict[tuple[int, str], dict[str, Any]] = {}
+_PLUGINS_RESPONSE_CACHE: tuple[tuple[Any, ...], float, dict[str, Any]] | None = None
+_PLUGINS_RESPONSE_TTL_S = 15.0
+
+
+def _cached_resolve_executable(launcher: str) -> str:
+    path_env = os.environ.get("PATH", "")
+    key = (launcher, path_env)
+    now = time.monotonic()
+    hit = _EXEC_RESOLVE_CACHE.get(key)
+    if hit is not None and now - hit[0] < 30.0:
+        return hit[1]
+    resolved = resolve_executable(launcher)
+    if len(_EXEC_RESOLVE_CACHE) >= 128:
+        _EXEC_RESOLVE_CACHE.clear()
+    _EXEC_RESOLVE_CACHE[key] = (now, resolved)
+    return resolved
+
+
+def _cached_spec_dump(catalog_id: int, spec: Any) -> dict[str, Any]:
+    key = (catalog_id, spec.id)
+    cached = _SPEC_DUMP_CACHE.get(key)
+    if cached is None:
+        if len(_SPEC_DUMP_CACHE) >= 256:
+            _SPEC_DUMP_CACHE.clear()
+        cached = spec.model_dump(mode="json")
+        if isinstance(getattr(spec, "fallback_auth", None), PatPasteAuth):
+            cached["fallback_auth"] = spec.fallback_auth.model_dump(mode="json")
+        _SPEC_DUMP_CACHE[key] = cached
+    return dict(cached)
+
+
+def _build_plugins_payload(catalog: Any, cli_registry: Any, cfg: Any) -> dict[str, Any]:
+    global _PLUGINS_RESPONSE_CACHE
+    from dodaios.clis.capability_provider import connected_overlap_clis
+    from dodaios.core.config import secret_generation
+    from dodaios.core.plugin_token_store import token_cache_generation
+    from dodaios.marketplace.connect_helpers import is_placeholder_client_id, resolve_pkce_client
+
+    covering_clis = connected_overlap_clis(cli_registry)
+    cache_key = (
+        id(catalog), catalog.version, secret_generation(), token_cache_generation(),
+        id(cli_registry), id(cfg), os.environ.get("PATH", ""),
+        tuple(sorted(covering_clis.keys())),
+        id(TokenStore), id(plugin_status_meta), id(read_only_fields),
+    )
+    now = time.monotonic()
+    if (
+        _PLUGINS_RESPONSE_CACHE is not None
+        and _PLUGINS_RESPONSE_CACHE[0] == cache_key
+        and now - _PLUGINS_RESPONSE_CACHE[1] < _PLUGINS_RESPONSE_TTL_S
+    ):
+        return _PLUGINS_RESPONSE_CACHE[2]
+
     store = TokenStore()
     enriched: list[dict[str, Any]] = []
     connected = 0
-    # A connected CLI for the same service takes precedence: the brain hides
-    # this plugin's tools unless the user names the plugin (#601). The card
-    # says so instead of a bare "Connected · Live".
-    from dodaios.clis.capability_provider import connected_overlap_clis
-
-    cli_registry = getattr(request.app.state, "cli_registry", None) if request is not None else None
-    cfg = getattr(request.app.state, "config", None) if request is not None else None
-    covering_clis = connected_overlap_clis(cli_registry)
+    catalog_id = id(catalog)
+    try:
+        from dodaios.brain.factory import ROUTER_TOOLS
+    except Exception:  # noqa: BLE001
+        ROUTER_TOOLS = frozenset()
     for spec in catalog.plugins:
-        item = spec.model_dump(mode="json")
+        item = _cached_spec_dump(catalog_id, spec)
         meta = plugin_status_meta(spec.id, store)
         status = meta.status
         item["status"] = status
@@ -395,47 +436,24 @@ async def list_plugins(
             )
 
             item["unavailable_reason"] = amd_unavailable_reason()
-            # Stable code so the UI shows the reason in the user's language.
             item["unavailable_reason_code"] = amd_unavailable_reason_code(
                 item["unavailable_reason"]
             )
         if isinstance(spec.auth, OAuthPkceLoopbackAuth):
-            from dodaios.marketplace.connect_helpers import (
-                is_placeholder_client_id,
-                resolve_pkce_client,
-            )
-
             effective_client_id, _ = resolve_pkce_client(
                 spec.id, spec.auth.client_id, spec.auth.client_secret
             )
-            # Configuration state is safe to expose; the client id and secret
-            # themselves never leave the backend. The dialog uses this to stop
-            # placeholder-only installs before they launch a doomed OAuth tab.
             item["oauth_client_configured"] = not is_placeholder_client_id(effective_client_id)
-        # Browser-auth standard state: WHERE the client comes from, so the
-        # dialog can tell "publisher-provided, one click" apart from
-        # "expert override active" and "provisioning pending", plus whether
-        # a token fallback exists. Additive — older frontends keep reading
-        # `oauth_client_configured`.
         standard = _auth_standard_payload(spec)
         if standard is not None:
             item["auth_standard"] = standard
             if isinstance(spec.auth, OAuthDeviceFlowAuth):
                 item["oauth_client_configured"] = standard["ready"]
-        if isinstance(getattr(spec, "fallback_auth", None), PatPasteAuth):
-            item["fallback_auth"] = spec.fallback_auth.model_dump(mode="json")
         mcp = spec.mcp_server or {}
         mcp_live, runtime_missing = _mcp_live(mcp, plugin_id=spec.id, status=status)
         if runtime_missing:
             item["runtime_missing"] = runtime_missing
-        native_live = False
-        if spec.native_tool:
-            try:
-                from dodaios.brain.factory import ROUTER_TOOLS
-
-                native_live = spec.native_tool in ROUTER_TOOLS
-            except Exception:  # noqa: BLE001
-                native_live = False
+        native_live = bool(spec.native_tool and spec.native_tool in ROUTER_TOOLS)
         item["live_callable"] = mcp_live or native_live
         covering = covering_clis.get(spec.id) if status == "connected" else None
         item["covered_by_cli"] = covering["name"] if covering else None
@@ -444,18 +462,29 @@ async def list_plugins(
         if status == "connected":
             connected += 1
         enriched.append(item)
-    return {
+    payload = {
         "version": catalog.version,
         "schema_version": catalog.schema_version,
-        # Section order for the store. Served rather than hardcoded in the UI so
-        # a new category is a backend-only change; the frontend appends any
-        # category it receives that is not listed here instead of dropping (or
-        # crashing on) it.
         "category_order": list(CATEGORY_ORDER),
         "plugins": enriched,
         "total": len(enriched),
         "connected": connected,
     }
+    _PLUGINS_RESPONSE_CACHE = (cache_key, time.monotonic(), payload)
+    return payload
+
+
+@router.get("/plugins")
+async def list_plugins(
+    response: Response,
+    request: Request = None,  # type: ignore[assignment]  # direct calls in tests pass none
+) -> dict[str, Any]:
+    # Never let an embedded webview cache the plugin list heuristically.
+    response.headers["Cache-Control"] = "no-store"
+    catalog = load_catalog()
+    cli_registry = getattr(request.app.state, "cli_registry", None) if request is not None else None
+    cfg = getattr(request.app.state, "config", None) if request is not None else None
+    return await asyncio.to_thread(_build_plugins_payload, catalog, cli_registry, cfg)
 
 
 # ----------------------------------------------------------------------

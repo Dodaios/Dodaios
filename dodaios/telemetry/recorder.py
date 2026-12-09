@@ -12,6 +12,7 @@ A `contextlib` flag guards async-safe write failures.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import dataclasses
@@ -60,10 +61,9 @@ class FlightRecorder:
         await rec.close()
     """
 
-    # JSONL lines are buffered and written to the file via `fsync` every
-    # `flush_interval_s` seconds — avoids disk-I/O pain from many small
-    # writes, without losing crash safety.
-    flush_interval_s: float = 1.0
+    # JSONL lines are buffered and flushed off the event loop every
+    # `flush_interval_s` seconds to batch disk I/O without losing crash safety.
+    flush_interval_s: float = 5.0
 
     # Binary-data inline limit. Anything larger is externalized into `blobs/`.
     blob_inline_limit_bytes: int = 64 * 1024
@@ -87,6 +87,8 @@ class FlightRecorder:
             self.flush_interval_s = flush_interval_s
 
         self._lock = threading.Lock()
+        self._io_lock = threading.Lock()
+        self._in_flight_writes = 0
         self._buffer: list[str] = []
         self._current_day: str = self._today()
         self._last_flush_ns: int = 0
@@ -160,18 +162,39 @@ class FlightRecorder:
                     return cand
         return base
 
+    def _write_lines_sync(self, lines: list[str]) -> None:
+        """Append buffered JSONL lines on a worker thread, serialized by ``_io_lock``."""
+        with self._io_lock:
+            path = self._current_file()
+            with path.open("a", encoding="utf-8") as f:
+                f.write("\n".join(lines))
+                f.write("\n")
+
+    def _wait_io_barrier(self) -> None:
+        with self._io_lock:
+            pass
+
     async def flush(self) -> None:
-        """Writes buffered lines to the current JSONL file."""
+        """Writes buffered lines to the current JSONL file off the event loop."""
         with self._lock:
             if not self._buffer:
-                return
-            lines = self._buffer
-            self._buffer = []
-            self._last_flush_ns = self._now_ns()
-        path = self._current_file()
-        with path.open("a", encoding="utf-8") as f:
-            f.write("\n".join(lines))
-            f.write("\n")
+                in_flight = self._in_flight_writes
+                lines: list[str] = []
+            else:
+                lines = self._buffer
+                self._buffer = []
+                self._last_flush_ns = self._now_ns()
+                self._in_flight_writes += 1
+                in_flight = 0
+        if not lines:
+            if in_flight > 0:
+                await asyncio.to_thread(self._wait_io_barrier)
+            return
+        try:
+            await asyncio.to_thread(self._write_lines_sync, lines)
+        finally:
+            with self._lock:
+                self._in_flight_writes -= 1
 
     async def close(self) -> None:
         await self.flush()

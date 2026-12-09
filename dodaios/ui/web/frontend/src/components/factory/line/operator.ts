@@ -24,12 +24,35 @@ const HOP_M_PER_S = 3.4;
 const TAG_PX = { width: 512, height: 140 } as const;
 const EYE = "#1b1a19";
 
+const MAX_PICTURE_CACHE = 24;
 const pictures = new Map<string, CanvasTexture>();
+
+function rememberPicture(url: string, texture: CanvasTexture): void {
+  const existing = pictures.get(url);
+  if (existing && existing !== texture) existing.dispose();
+  pictures.delete(url);
+  pictures.set(url, texture);
+  while (pictures.size > MAX_PICTURE_CACHE) {
+    const oldest = pictures.keys().next().value;
+    if (oldest === undefined) break;
+    pictures.get(oldest)?.dispose();
+    pictures.delete(oldest);
+  }
+}
+
+/** Dispose all cached operator mark textures (e.g. on factory teardown). */
+export function disposeOperatorPictureCache(): void {
+  for (const texture of pictures.values()) texture.dispose();
+  pictures.clear();
+}
 
 /** A mark's file as a texture, for marks whose colour is a gradient. */
 function pictureFor(url: string, ready: (texture: Texture) => void): void {
   const known = pictures.get(url);
   if (known) {
+    // Refresh LRU order.
+    pictures.delete(url);
+    pictures.set(url, known);
     ready(known);
     return;
   }
@@ -43,7 +66,7 @@ function pictureFor(url: string, ready: (texture: Texture) => void): void {
     for (const [dx, dy] of [[-6, 0], [6, 0], [0, -6], [0, 6], [0, 0]]) context.drawImage(image, dx, dy, 512, 512);
     const texture = new CanvasTexture(canvas);
     texture.colorSpace = SRGBColorSpace;
-    pictures.set(url, texture);
+    rememberPicture(url, texture);
     ready(texture);
   };
   image.src = url;

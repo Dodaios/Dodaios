@@ -1,4 +1,5 @@
-import { createContext, memo, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ThreadTimelineShowEarlier, useThreadTimelineWindow } from "./ThreadTimelineWindow";
 import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
 import { ChatMarkdown, MediaPreview } from "@/components/agentchat/ChatMarkdown";
@@ -1110,11 +1111,6 @@ export function usePlanViews(items: readonly TimelineItem[]): ReadonlyMap<string
   }, [items]);
 }
 
-/** How many of a just-opened thread's newest items paint before the rest. */
-const OPENING_TAIL = 6;
-/** No thread painted yet: the column just mounted. */
-const OPENING = Symbol("opening");
-
 /**
  * The scrolling column. It follows the newest line while the reader is at
  * the bottom and stays put once they scroll up to read; a button brings them
@@ -1143,63 +1139,17 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
   const scroller = useRef<HTMLDivElement | null>(null);
   const pinned = useRef(true);
   const [away, setAway] = useState(false);
+  const resetAway = useCallback(() => setAway(false), []);
   const plans = usePlanViews(items);
-
-  // A thread opened from another one (or from a new thread's page) paints its
-  // newest messages first and the older ones a moment later, out of the way
-  // of the click: drawing a long conversation at once held the window still
-  // for a good part of a second.
-  const [settled, setSettled] = useState<string | null | typeof OPENING>(OPENING);
-  const fresh = settled !== sessionId;
-  const hasItems = items.length > 0;
-  const trimmed = fresh && items.length > OPENING_TAIL;
-  const shown = trimmed ? items.slice(-OPENING_TAIL) : items;
-
-  // A newly opened thread starts at its newest message.
-  useLayoutEffect(() => {
-    pinned.current = true;
-    setAway(false);
-    if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
-  }, [sessionId]);
-
-  // Its messages come in with a short fade instead of a hard cut.
-  const revealed = useRef<string | null | typeof OPENING>(OPENING);
-  const revealAnim = useRef<Animation | null>(null);
-  useLayoutEffect(() => {
-    if (!hasItems || revealed.current === sessionId) return;
-    revealed.current = sessionId;
-    revealAnim.current?.cancel();
-    revealAnim.current = null;
-    const content = scroller.current?.firstElementChild;
-    if (!content || typeof content.animate !== "function" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    revealAnim.current = content.animate([{ opacity: 0, transform: "translate3d(0, 4px, 0)" }, { opacity: 1, transform: "none" }], { duration: 130, easing: "cubic-bezier(0.2, 0, 0, 1)" });
-  }, [sessionId, hasItems]);
-
-  useEffect(() => {
-    if (!fresh || !hasItems) return;
-    let cancelled = false;
-    let frame: number | undefined;
-    const schedule = () => { if (!cancelled) frame = requestAnimationFrame(() => startTransition(() => setSettled(sessionId))); };
-    // Wait for the short fade to finish before mounting older turns so it does not drop frames mid-animation.
-    const anim = trimmed ? revealAnim.current : null;
-    if (anim && anim.playState === "running") void anim.finished.then(schedule, () => undefined);
-    else schedule();
-    return () => { cancelled = true; if (frame !== undefined) cancelAnimationFrame(frame); };
-  }, [fresh, trimmed, sessionId, hasItems]);
-
-  useLayoutEffect(() => {
-    if (scroller.current && pinned.current) scroller.current.scrollTop = scroller.current.scrollHeight;
-  }, [shown, bottomInset, lead]);
-
-  useEffect(() => {
-    const box = scroller.current;
-    if (!box || typeof ResizeObserver === "undefined") return;
-    // Content that grows without a re-render (an image loading) keeps the pin too.
-    const observer = new ResizeObserver(() => { if (pinned.current) box.scrollTop = box.scrollHeight; });
-    const content = box.firstElementChild;
-    if (content) observer.observe(content);
-    return () => observer.disconnect();
-  }, []);
+  const { shown, hiddenCount, expandEarlier, deferThreshold } = useThreadTimelineWindow({
+    items,
+    sessionId,
+    scroller,
+    pinned,
+    bottomInset,
+    lead,
+    onResetAway: resetAway,
+  });
 
   // A file or folder the answers name opens beside the conversation, at the line they name.
   const openPath = useCallback((path: string, line?: number, folders?: string[]) => {
@@ -1213,6 +1163,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
         const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
         pinned.current = atBottom;
         setAway(!atBottom);
+        if (hiddenCount > 0 && box.scrollTop < 240) expandEarlier();
       }}
       // Positioned, so every absolute piece inside (a screen-reader-only
       // status line) is clipped here instead of stretching the column below.
@@ -1221,8 +1172,17 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
       {/* "Select all" outside a text field selects this conversation (lib/selectAllScope). */}
       <div data-select-all className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-5 pt-6" style={{ paddingBottom: bottomInset + 24 }}>
         {lead}
+        <ThreadTimelineShowEarlier hiddenCount={hiddenCount} onExpand={expandEarlier} />
         <ThreadSessionId.Provider value={sessionId}>
-          {shown.map((item) => <ItemView key={item.id} item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />)}
+          {shown.map((item, index) => (
+            index < deferThreshold ? (
+              <div key={item.id} className="[content-visibility:auto] [contain-intrinsic-size:auto_140px]">
+                <ItemView item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
+              </div>
+            ) : (
+              <ItemView key={item.id} item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
+            )
+          ))}
         </ThreadSessionId.Provider>
       </div>
     </div>

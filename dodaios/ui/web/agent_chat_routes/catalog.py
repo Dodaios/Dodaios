@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -36,6 +38,99 @@ router = APIRouter()
 
 
 # ------------------------------------------------------------------ catalog
+
+
+_SHELL_LABEL_LOCK = threading.Lock()
+_SHELL_LABEL_CACHE: tuple[tuple[str, str, int], float, str] | None = None
+_SHELL_LABEL_TTL_S = 60.0
+
+
+def _cached_shell_label() -> str:
+    global _SHELL_LABEL_CACHE
+    key = (os.environ.get("PATH", ""), os.environ.get("SHELL", ""), id(shell_label))
+    now = time.monotonic()
+    with _SHELL_LABEL_LOCK:
+        if (
+            _SHELL_LABEL_CACHE is not None
+            and _SHELL_LABEL_CACHE[0] == key
+            and now - _SHELL_LABEL_CACHE[1] < _SHELL_LABEL_TTL_S
+        ):
+            return _SHELL_LABEL_CACHE[2]
+    label = shell_label()
+    with _SHELL_LABEL_LOCK:
+        _SHELL_LABEL_CACHE = (key, time.monotonic(), label)
+    return label
+
+
+_CATALOG_ROWS_LOCK = threading.Lock()
+_CATALOG_ROWS_CACHE: dict[tuple[Any, ...], tuple[float, list[dict[str, Any]]]] = {}
+_CATALOG_ROWS_TTL_S = 10.0
+
+
+def _catalog_rows_cached(
+    surface: str, live_models: dict[str, list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    from dodaios.agent_chat import agent_provider_prefs
+    from dodaios.core.config import secret_generation
+
+    prefs = agent_provider_prefs.load()
+    live_sig = tuple(
+        (k, tuple(m.get("id", "") for m in v)) for k, v in sorted(live_models.items())
+    )
+    cache_key = (
+        surface,
+        secret_generation(),
+        os.environ.get("PATH", ""),
+        repr(prefs),
+        live_sig,
+        id(_r.resolve_runner),
+        id(_r._cli_installed),
+        id(_r._catalog_rows),
+    )
+    now = time.monotonic()
+    with _CATALOG_ROWS_LOCK:
+        hit = _CATALOG_ROWS_CACHE.get(cache_key)
+        if hit is not None and now - hit[0] < _CATALOG_ROWS_TTL_S:
+            return hit[1]
+    rows = _r._catalog_rows(surface, live_models)
+    with _CATALOG_ROWS_LOCK:
+        if len(_CATALOG_ROWS_CACHE) >= 32:
+            _CATALOG_ROWS_CACHE.clear()
+        _CATALOG_ROWS_CACHE[cache_key] = (time.monotonic(), rows)
+    return rows
+
+
+def _catalog_sync_bundle(
+    svc: Any, surface: str, live_models: dict[str, list[dict[str, Any]]]
+) -> tuple[list[dict[str, Any]], str, dict[str, Any] | None]:
+    rows = _catalog_rows_cached(surface, live_models)
+    shell = _cached_shell_label()
+    selection_obj = svc.store.chat_selection() if surface == "jarvis" else None
+    selection = selection_obj.to_dict() if selection_obj is not None else None
+    return rows, shell, selection
+
+
+_LIVE_MODELS_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, list[dict[str, Any]]]]] = {}
+_LIVE_MODELS_TTL_S = 10.0
+
+
+async def _live_cli_models_cached(
+    surface: str, account_id: str, folder: str
+) -> tuple[dict[str, list[dict[str, Any]]], bool]:
+    key = (surface, account_id, folder, os.environ.get("PATH", ""), id(_r._live_cli_models))
+    now = time.monotonic()
+    with _CATALOG_ROWS_LOCK:
+        hit = _LIVE_MODELS_CACHE.get(key)
+        if hit is not None and now - hit[0] < _LIVE_MODELS_TTL_S:
+            return hit[1], False
+    live_models = await _r._live_cli_models()
+    loading = reads_running()
+    if not loading:
+        with _CATALOG_ROWS_LOCK:
+            if len(_LIVE_MODELS_CACHE) >= 32:
+                _LIVE_MODELS_CACHE.clear()
+            _LIVE_MODELS_CACHE[key] = (time.monotonic(), live_models)
+    return live_models, loading
 
 
 @router.get("/catalog")
@@ -77,35 +172,34 @@ async def get_catalog(
         if agent_accounts.resolve(account_id) is None:
             raise HTTPException(status_code=400, detail="Unknown subscription account")
     folder = _r._folder_for(surface, cwd)
-    with cli_catalog_scope(
-        account_id=account_id,
-        cwd=Path(folder) if folder else None,
-        ignore_user_config=kit_for(surface).brain_runner and cli_seats,
-    ):
-        live_models = await _r._live_cli_models() if cli_seats else {}
-        models_loading = cli_seats and reads_running()
-    # Off the event loop: every CLI row resolves its binary on PATH, and that
-    # many ``shutil.which`` walks cost ~0.3 s on a Windows PATH — a stall the
-    # whole app shared on every composer open (AP-26 spirit, async-def freeze).
-    rows = await asyncio.to_thread(_r._catalog_rows, surface, live_models)
+    if cli_seats:
+        with cli_catalog_scope(
+            account_id=account_id,
+            cwd=Path(folder) if folder else None,
+            ignore_user_config=kit_for(surface).brain_runner and cli_seats,
+        ):
+            live_models, models_loading = await _live_cli_models_cached(
+                surface, account_id, folder or ""
+            )
+    else:
+        live_models, models_loading = {}, False
+    rows, shell, selection = await asyncio.to_thread(
+        _catalog_sync_bundle, svc, surface, live_models
+    )
     return {
         "providers": rows,
         # A CLI is still listing its models (``agy models`` can take half a
         # minute): the composer reads the catalog again shortly.
         "models_loading": models_loading,
         "default_cwd": svc.default_cwd(surface),
-        "shell": shell_label(),
+        "shell": shell,
         # This backend takes a plan's review with its answer (plan_review.py).
         # A window newer than its backend reads the missing flag and keeps the
         # plan read-only, instead of sending edits that would be dropped.
         "plan_review": True,
         # Portable context handover across coding-agent runners and models.
         "context_handover": True,
-        "selection": (
-            selection.to_dict()
-            if surface == "jarvis" and (selection := svc.store.chat_selection()) is not None
-            else None
-        ),
+        "selection": selection,
     }
 
 
@@ -117,9 +211,6 @@ def _catalog_rows(
     from dodaios.core.config import get_provider_secret
     from dodaios.missions.worker_runtime.provider_map import JARVIS_TO_WORKER_SLUG
 
-    # Every surface's rows carry the models hidden on the API Keys page, and
-    # every model picker leaves them out. The on/off switch is the agents'
-    # own: other surfaces keep every seat.
     prefs = agent_provider_prefs.load()
     agents = surface == agent_provider_prefs.AGENT_SURFACE
     plain = kit_for(surface).plain

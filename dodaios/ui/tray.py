@@ -13,6 +13,7 @@ threads are marshaled to the main thread via PyObjCTools.AppHelper.callAfter.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import queue
 import sys
@@ -31,6 +32,7 @@ from dodaios.platform.probes import display_present
 _TRAY_NAME = " ".join(p for p in (PRODUCT_NAME, current_instance().label) if p)
 
 log = logging.getLogger("dodaios.ui.tray")
+_QUEUE_STOP = object()
 
 
 class JarvisState(str, Enum):
@@ -116,7 +118,7 @@ class JarvisTray:
         self._state = JarvisState.IDLE
         self._icon: Any = None
         self._thread: threading.Thread | None = None
-        self._command_queue: queue.Queue[TrayCommand] = queue.Queue()
+        self._command_queue: queue.Queue[TrayCommand | object] = queue.Queue()
         # True when the darwin icon runs detached on the AppKit main thread;
         # icon mutations must then be marshaled via _call_on_main (BUG-056).
         self._darwin_detached = False
@@ -260,6 +262,7 @@ class JarvisTray:
         finally:
             self._notify_unavailable()
             self._setup_complete.clear()
+            self._command_queue.put(_QUEUE_STOP)
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -348,6 +351,7 @@ class JarvisTray:
         self._ready.clear()
         self._setup_complete.clear()
         self._presence.stop()
+        self._command_queue.put(_QUEUE_STOP)
         if self._icon is not None:
             icon = self._icon
 
@@ -402,22 +406,28 @@ class JarvisTray:
     async def command_stream(self) -> asyncio.Queue[TrayCommand]:
         """Async bridge: yields tray commands as an asyncio queue.
 
-        The caller can do `await queue.get()`; a background task reads
-        from the thread-safe queue.Queue and forwards them.
+        Event-driven (zero periodic polling wakeups): blocks on the thread-safe
+        queue until a menu command or shutdown sentinel arrives.
         """
         aq: asyncio.Queue[TrayCommand] = asyncio.Queue()
         loop = asyncio.get_running_loop()
 
         def _forwarder() -> None:
-            while True:
-                try:
-                    cmd = self._command_queue.get(timeout=0.5)
-                except queue.Empty:
-                    if self._thread is None or not self._thread.is_alive():
-                        break
+            while not self._stopping.is_set():
+                if (
+                    not self._darwin_detached
+                    and (self._thread is None or not self._thread.is_alive())
+                    and self._command_queue.empty()
+                ):
+                    break
+                item = self._command_queue.get()
+                if item is _QUEUE_STOP:
+                    break
+                if not isinstance(item, TrayCommand):
                     continue
-                asyncio.run_coroutine_threadsafe(aq.put(cmd), loop)
-                if cmd.action in ("quit", "quit_all"):
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(aq.put_nowait, item)
+                if item.action in ("quit", "quit_all"):
                     break
 
         threading.Thread(target=_forwarder, name="jarvis-tray-bridge", daemon=True).start()

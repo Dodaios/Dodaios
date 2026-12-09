@@ -55,6 +55,7 @@ import { FallbackAnnotationOverlay } from "./FallbackAnnotationOverlay";
 import { useOnScreen } from "./browserViewport";
 import { useIdeBrowserLinkStore } from "./ideBrowserLinks";
 import { useNativeBrowserArea } from "./nativeBrowserArea";
+import { useNativeBrowserBoundsSync } from "./useNativeBrowserBoundsSync";
 
 const URL_KEY = "jarvis.agenticIde.browserUrl.v1";
 const SURFACE_ID = "ide-browser";
@@ -268,74 +269,26 @@ export function NativeElectronBrowser() {
     };
   }, [bridge, occluded, showingNative]);
 
-  // Sync stage DOM bounds continuously to the Electron WebContentsView + ToastLayer avoidance.
-  const syncBounds = useCallback(() => {
-    if (!bridge) return;
-    const el = stageRef.current;
-    if (!el || !showingNative) {
-      void bridge.setVisible(SURFACE_ID, false);
-      useNativeBrowserArea.getState().setArea(SURFACE_ID, null);
-      return;
-    }
-    const rect = el.getBoundingClientRect();
-    const offViewport =
-      rect.right <= 0 ||
-      rect.bottom <= 0 ||
-      rect.left >= window.innerWidth ||
-      rect.top >= window.innerHeight;
-    if (rect.width < 2 || rect.height < 2 || offViewport) {
-      void bridge.setVisible(SURFACE_ID, false);
-      useNativeBrowserArea.getState().setArea(SURFACE_ID, null);
-      return;
-    }
-    void bridge.setBounds(
-      SURFACE_ID,
-      { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
-      { visible: true, occluded },
-    );
-    useNativeBrowserArea.getState().setArea(
-      SURFACE_ID,
-      occluded
-        ? null
-        : { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
-    );
-  }, [bridge, showingNative, occluded]);
-
-  useEffect(() => {
-    syncBounds();
-    const rafId = window.requestAnimationFrame(syncBounds);
-    const el = stageRef.current;
-    if (!el) {
-      return () => {
-        window.cancelAnimationFrame(rafId);
-      };
-    }
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncBounds) : null;
-    ro?.observe(el);
-    window.addEventListener("resize", syncBounds);
-    window.addEventListener("scroll", syncBounds, true);
-    window.addEventListener("transitionend", syncBounds, true);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      ro?.disconnect();
-      window.removeEventListener("resize", syncBounds);
-      window.removeEventListener("scroll", syncBounds, true);
-      window.removeEventListener("transitionend", syncBounds, true);
-    };
-  }, [
-    syncBounds,
-    findOpen,
-    annotateMode,
-    annotations.length,
-    Boolean(activeDraft),
-    surface?.tabs.length,
-    surface?.errorText,
-    sidePanelLayout,
-    sidePanelMaximized,
-    tilingTree,
-    tilingMaximizedId,
-    navCollapsed,
-  ]);
+  useNativeBrowserBoundsSync({
+    bridge,
+    surfaceId: SURFACE_ID,
+    stageRef,
+    showingNative,
+    occluded,
+    layoutDeps: [
+      findOpen,
+      annotateMode,
+      annotations.length,
+      Boolean(activeDraft),
+      surface?.tabs.length,
+      surface?.errorText,
+      sidePanelLayout,
+      sidePanelMaximized,
+      tilingTree,
+      tilingMaximizedId,
+      navCollapsed,
+    ],
+  });
 
   const openUrl = useCallback(
     (nextUrl: string) => {

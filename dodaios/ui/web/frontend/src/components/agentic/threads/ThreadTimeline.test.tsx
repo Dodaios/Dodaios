@@ -445,6 +445,18 @@ describe("switching threads", () => {
     expect(screen.queryByText("message 0")).toBeNull();
     expect(await screen.findByText("message 0")).toBeTruthy();
   });
+
+  it("caps very long threads (>80 items) after opening and expands older turns on demand", async () => {
+    const huge = Array.from({ length: 100 }, (_, index) => user(`h${index}`, `huge-msg-${index}`));
+    render(<ThreadTimeline items={huge} sessionId="huge" bottomInset={0} />);
+    expect(screen.getByText("huge-msg-99")).toBeTruthy();
+    const more = await screen.findByTestId("thread-timeline-show-earlier");
+    expect(more.textContent).toContain("(40)");
+    expect(screen.queryByText("huge-msg-0")).toBeNull();
+    fireEvent.click(more);
+    expect(await screen.findByText("huge-msg-0")).toBeTruthy();
+    expect(screen.queryByTestId("thread-timeline-show-earlier")).toBeNull();
+  });
 });
 
 describe("model fallback line", () => {

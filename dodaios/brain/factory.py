@@ -382,6 +382,11 @@ def _needs_vision_engine(*, per_turn_vision: bool, cu_enabled: bool) -> bool:
     return per_turn_vision or cu_enabled
 
 
+def _log_tool_collisions(count: int) -> None:
+    if count:
+        log.info("Resolved %d tool name collisions (native over virtual)", count)
+
+
 def _load_tools_for_tier(
     tier: str,
     *,
@@ -409,7 +414,7 @@ def _load_tools_for_tier(
         mission_manager: MissionManager instance for ``spawn_worker``.
             When None, the tool is removed from the set.
     """
-    from dodaios.core.entry_points import entry_points
+    from dodaios.core.entry_points import entry_points_for
 
     if tier != "router":
         raise ValueError(
@@ -419,16 +424,12 @@ def _load_tools_for_tier(
 
     allow = ROUTER_TOOLS
     tools: dict[str, Any] = {}
-    # ``app-command`` and the other virtual loaders can expand to a name that
-    # is also provided by a purpose-built native entry point.  Entry-point
-    # iteration order is not a contract, so plain ``tools[name] = tool`` made
-    # the winner environment-dependent (notably Command Registry
-    # ``wiki-ingest`` versus the native lazy-curator WikiIngestTool).  Track
-    # provenance and make the precedence explicit: native > virtual; ties are
-    # resolved by stable source name.
+    # Native entry points outrank virtual loaders; ties break by source name.
     tool_sources: dict[str, tuple[bool, str]] = {}
+    collision_count = 0
 
     def register_tool(tool: Any, *, source: str, virtual: bool) -> None:
+        nonlocal collision_count
         name = str(getattr(tool, "name", "") or "").strip()
         if not name:
             log.warning("Tool from %s has no name and was skipped", source)
@@ -436,31 +437,26 @@ def _load_tools_for_tier(
         candidate = (not virtual, source)
         existing = tool_sources.get(name)
         if existing is not None:
+            collision_count += 1
             candidate_wins = candidate[0] and not existing[0]
             if candidate[0] == existing[0]:
                 candidate_wins = candidate[1] < existing[1]
             if not candidate_wins:
-                log.info(
+                log.debug(
                     "Tool name collision for %r: keeping %s %r over %s %r",
-                    name,
-                    "native" if existing[0] else "virtual",
-                    existing[1],
-                    "native" if candidate[0] else "virtual",
-                    candidate[1],
+                    name, "native" if existing[0] else "virtual", existing[1],
+                    "native" if candidate[0] else "virtual", candidate[1],
                 )
                 return
-            log.info(
+            log.debug(
                 "Tool name collision for %r: replacing %s %r with %s %r",
-                name,
-                "native" if existing[0] else "virtual",
-                existing[1],
-                "native" if candidate[0] else "virtual",
-                candidate[1],
+                name, "native" if existing[0] else "virtual", existing[1],
+                "native" if candidate[0] else "virtual", candidate[1],
             )
         tools[name] = tool
         tool_sources[name] = candidate
 
-    for ep in entry_points(group="jarvis.tool"):
+    for ep in entry_points_for("jarvis.tool"):
         if ep.name not in allow:
             continue
         try:
@@ -592,6 +588,7 @@ def _load_tools_for_tier(
         except Exception as exc:  # noqa: BLE001 — broad-except: module boundary — tool plugin
             log.warning("Tool %s not loadable: %s", ep.name, exc)
             module_health.report_failure(f"plugin:tool:{ep.name}", exc)
+    _log_tool_collisions(collision_count)
 
     # Phase 7.3 — self-mod tools are not discoverable via entry_points
     # (they require a shared state writer + PendingMutationStore). Plan-§AD-2:
@@ -1359,7 +1356,7 @@ def _legacy_full_brain(bus: Any | None = None) -> Any:
     from dodaios.brain.manager import BrainManager
     from dodaios.core import config as cfg
     from dodaios.core.bus import EventBus
-    from dodaios.core.entry_points import entry_points
+    from dodaios.core.entry_points import entry_points_for
     from dodaios.memory import (
         CORE_MEMORY_FILENAME,
         CoreMemory,
@@ -1421,7 +1418,7 @@ def _legacy_full_brain(bus: Any | None = None) -> Any:
     from dodaios.harness.manager import HarnessManager
     harness_manager = HarnessManager(bus=bus)
 
-    for ep in entry_points(group="jarvis.tool"):
+    for ep in entry_points_for("jarvis.tool"):
         if ep.name not in active_tools:
             continue
         try:

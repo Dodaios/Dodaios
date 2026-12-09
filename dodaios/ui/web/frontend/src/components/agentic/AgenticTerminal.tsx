@@ -630,7 +630,6 @@ export const AgenticTerminal = memo(function AgenticTerminal({
         // On a grid where the focused pane is the one standing accent, that
         // read as a flicker rather than as a pane taking focus.
         "relative flex h-full w-full flex-col overflow-hidden",
-        appearance === "dark" && "backdrop-blur-[4px]",
         headerMode === "none" ? "border-0" : "border",
         headerMode === "compact" ? "rounded-2xl" : headerMode === "none" || minimal ? "rounded-none" : "rounded-lg",
         "transition-[box-shadow,border-color,opacity] duration-150 ease-out motion-reduce:transition-none",

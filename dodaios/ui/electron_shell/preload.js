@@ -63,6 +63,16 @@ contextBridge.exposeInMainWorld("dodaiosDesktop", {
     ipcRenderer.invoke("dodaios:desktop:set-zoom", { factor, view }),
   openExternal: (url) =>
     ipcRenderer.invoke("dodaios:desktop:open-external", { url }),
+  getWindowActivity: () =>
+    ipcRenderer.invoke("dodaios:desktop:get-window-activity"),
+  setAccessibility: (enabled) =>
+    ipcRenderer.invoke("dodaios:desktop:set-accessibility", { enabled: Boolean(enabled) }),
+  onWindowActivity: (listener) => {
+    if (typeof listener !== "function") return () => {};
+    const wrapped = (_event, state) => listener(state);
+    ipcRenderer.on("dodaios:desktop:window-activity", wrapped);
+    return () => ipcRenderer.removeListener("dodaios:desktop:window-activity", wrapped);
+  },
 });
 
 contextBridge.exposeInMainWorld("dodaiosBrowser", {

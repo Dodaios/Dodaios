@@ -1,11 +1,26 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const motion = vi.hoisted(() => ({ reduced: false }));
-vi.mock("framer-motion", () => ({ useReducedMotion: () => motion.reduced }));
-
 import { PetSprite, integerScaleFor, spriteFrameAt } from "@/components/pets/PetSprite";
 import { resolvePetAnimation, type PetAnimation } from "@/lib/petStates";
+
+let reducedMotion = false;
+
+function installMatchMedia() {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn((query: string) => ({
+      matches: query.includes("prefers-reduced-motion") ? reducedMotion : false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+}
 
 const ANIMATIONS: Record<string, PetAnimation> = {
   idle: { row: 0, frames: 4, fps: 4, loop: true },
@@ -20,7 +35,8 @@ function cell(): HTMLElement {
 }
 
 beforeEach(() => {
-  motion.reduced = false;
+  reducedMotion = false;
+  installMatchMedia();
   vi.useFakeTimers();
 });
 
@@ -52,31 +68,32 @@ describe("PetSprite", () => {
     render(<PetSprite pet={PET} state="listening" scale={2.6} label="Gigi" />);
     const box = screen.getByRole("img", { name: "Gigi" });
     expect(box.style.width).toBe("144px");
-    expect(cell().style.transform).toBe("scale(3)");
+    expect(cell().style.transform).toBe("scale(3) translate3d(0px, 0px, 0)");
     expect(cell().style.backgroundPosition).toBe("0px -48px");
     expect(cell().style.backgroundImage).toContain("/api/pets/gigi/sheet.png");
   });
 
-  it("steps a looping row at the manifest's fps and wraps", () => {
+  it("steps a looping row at the manifest's fps and wraps via GPU transform", () => {
     render(<PetSprite pet={PET} state="idle" scale={1} />);
-    expect(cell().style.backgroundPosition).toBe("0px 0px");
+    expect(cell().style.transform).toBe("scale(1) translate3d(0px, 0px, 0)");
     act(() => vi.advanceTimersByTime(250));
-    expect(cell().style.backgroundPosition).toBe("-48px 0px");
+    expect(cell().style.transform).toBe("scale(1) translate3d(-48px, 0px, 0)");
     act(() => vi.advanceTimersByTime(750));
-    expect(cell().style.backgroundPosition).toBe("0px 0px");
+    expect(cell().style.transform).toBe("scale(1) translate3d(0px, 0px, 0)");
   });
 
   it("holds the last frame of a one-shot row", () => {
     render(<PetSprite pet={PET} state="success" scale={1} />);
     act(() => vi.advanceTimersByTime(1000));
-    expect(cell().style.backgroundPosition).toBe("-96px -192px");
+    expect(cell().style.backgroundPosition).toBe("0px -192px");
+    expect(cell().style.transform).toBe("scale(1) translate3d(-96px, 0px, 0)");
   });
 
   it("shows frame 0 still under reduced motion", () => {
-    motion.reduced = true;
+    reducedMotion = true;
     render(<PetSprite pet={PET} state="idle" scale={1} />);
     act(() => vi.advanceTimersByTime(1000));
-    expect(cell().style.backgroundPosition).toBe("0px 0px");
+    expect(cell().style.transform).toBe("scale(1) translate3d(0px, 0px, 0)");
   });
 
   it("is decorative without a label", () => {

@@ -24,10 +24,18 @@ from dodaios.agent_runtimes.model_map import (
 
 router = APIRouter(prefix="/api/agent-runtimes", tags=["agent-runtimes"])
 
-#: ``[checked_at, providers, access_choices]``: the keyring is read at most every
-#: few seconds, since the UI polls this route while an install runs.
-_USABLE_CACHE: list[Any] = [float("-inf"), [], {}]
-_USABLE_TTL_S = 10.0
+#: ``[checked_at, secret_gen, providers, access_choices]``: the keyring is read
+#: at most every 30 s unless a secret changes (or ``refresh=true``).
+_USABLE_CACHE: list[Any] = [float("-inf"), -1, [], {}]
+_USABLE_TTL_S = 30.0
+
+
+def _compute_usable_bundle(config: Any | None) -> tuple[list[str], dict[str, Any]]:
+    if config is None:
+        from dodaios.core.config import load_config
+
+        config = load_config()
+    return usable_providers(config), access_choices()
 
 
 @router.get("")
@@ -41,26 +49,31 @@ async def list_agent_runtimes(request: Request, refresh: bool = False) -> dict[s
     ``access_blocked`` (a way refused for Extra Usage) stay empty for older
     clients: the Claude subscription runs only through the official Claude
     CLI, on the plan, never as Extra Usage."""
-    now = time.monotonic()
-    if refresh or now - _USABLE_CACHE[0] > _USABLE_TTL_S:
-        config = getattr(request.app.state, "config", None)
-        if config is None:
-            from dodaios.core.config import load_config
+    from dodaios.core.config import secret_generation
 
-            config = await asyncio.to_thread(load_config)
-        usable = await asyncio.to_thread(usable_providers, config)
-        _USABLE_CACHE[:] = [
-            now,
-            usable,
-            await asyncio.to_thread(access_choices),
-        ]
+    now = time.monotonic()
+    gen = secret_generation()
+    needs_usable = (
+        refresh
+        or _USABLE_CACHE[1] != gen
+        or now - _USABLE_CACHE[0] > _USABLE_TTL_S
+    )
+    if needs_usable:
+        config = getattr(request.app.state, "config", None)
+        runtimes, (usable, choices) = await asyncio.gather(
+            manager.statuses(refresh=refresh),
+            asyncio.to_thread(_compute_usable_bundle, config),
+        )
+        _USABLE_CACHE[:] = [time.monotonic(), gen, usable, choices]
+    else:
+        runtimes = await manager.statuses(refresh=refresh)
     return {
-        "runtimes": await manager.statuses(refresh=refresh),
-        "supported_providers": list(_USABLE_CACHE[1]),
+        "runtimes": runtimes,
+        "supported_providers": list(_USABLE_CACHE[2]),
         "all_providers": sorted(supported_providers()),
         "subscription_providers": sorted(subscription_providers()),
         "login_providers": [],
-        "access": dict(_USABLE_CACHE[2]),
+        "access": dict(_USABLE_CACHE[3]),
         "access_blocked": {},
     }
 

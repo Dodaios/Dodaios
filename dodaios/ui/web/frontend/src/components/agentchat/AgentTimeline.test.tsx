@@ -476,3 +476,30 @@ describe("the conversation look's time stamps", () => {
     expect(stampOf(new Date(2026, 10, 14, 8, 57).getTime())).toMatch(/^Yesterday \d{1,2}:57/);
   });
 });
+
+describe("long conversation progressive windowing", () => {
+  it("mounts only the newest tail window initially for >80 rows and reveals earlier rows on demand", () => {
+    const items: TimelineItem[] = Array.from({ length: 100 }, (_, index) => ({
+      type: "user",
+      id: `u${index}`,
+      text: `long-chat-msg-${index}`,
+      attachments: [],
+      tsMs: 1000 + index,
+    }));
+    render(
+      <AgentTimeline
+        items={items}
+        assistantName="Dodaios"
+        providerLabel={(id) => id}
+        onDecide={() => undefined}
+      />,
+    );
+    expect(screen.getByText("long-chat-msg-99")).toBeTruthy();
+    expect(screen.queryByText("long-chat-msg-0")).toBeNull();
+    const more = screen.getByTestId("agent-timeline-show-earlier");
+    expect(more.textContent).toContain("(40)");
+    fireEvent.click(more);
+    expect(screen.getByText("long-chat-msg-0")).toBeTruthy();
+    expect(screen.queryByTestId("agent-timeline-show-earlier")).toBeNull();
+  });
+});

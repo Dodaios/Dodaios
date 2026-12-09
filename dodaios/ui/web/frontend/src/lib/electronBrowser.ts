@@ -376,22 +376,65 @@ export function useBrowserOcclusion(
       setOccluded((prev) => (prev === hit ? prev : hit));
     };
 
+    const nodeTouchesOccluder = (node: Node): boolean => {
+      if (!(node instanceof Element)) return false;
+      if (node.matches(OCCLUDER_SELECTOR)) return true;
+      return node.childElementCount > 0 && node.querySelector(OCCLUDER_SELECTOR) !== null;
+    };
+
+    const recordsTouchOccluder = (records: MutationRecord[]): boolean => {
+      for (const record of records) {
+        if (record.type === "childList") {
+          for (const node of record.addedNodes) {
+            if (nodeTouchesOccluder(node)) return true;
+          }
+          for (const node of record.removedNodes) {
+            if (nodeTouchesOccluder(node)) return true;
+          }
+        } else if (record.type === "attributes") {
+          const target = record.target;
+          if (
+            target instanceof Element &&
+            (target.matches(OCCLUDER_SELECTOR) || target.closest(OCCLUDER_SELECTOR) !== null)
+          ) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    let rafId = 0;
+    const scheduleCheck = () => {
+      if (rafId !== 0) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        check();
+      });
+    };
+
     check();
-    const observer = new MutationObserver(check);
+    const observer = new MutationObserver((records) => {
+      // Skip ordinary DOM/style/class mutations (sprites, streaming text,
+      // terminal cursor updates) so `document.querySelectorAll` only runs when
+      // a dialog/menu/popover actually enters, exits, or changes attributes.
+      if (recordsTouchOccluder(records)) check();
+    });
     observer.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
       attributeFilter: ["class", "style", "data-state", "aria-hidden", "open", "hidden"],
     });
-    window.addEventListener("resize", check);
-    document.addEventListener("animationend", check, true);
-    document.addEventListener("transitionend", check, true);
+    window.addEventListener("resize", scheduleCheck);
+    document.addEventListener("animationend", scheduleCheck, true);
+    document.addEventListener("transitionend", scheduleCheck, true);
     return () => {
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
       observer.disconnect();
-      window.removeEventListener("resize", check);
-      document.removeEventListener("animationend", check, true);
-      document.removeEventListener("transitionend", check, true);
+      window.removeEventListener("resize", scheduleCheck);
+      document.removeEventListener("animationend", scheduleCheck, true);
+      document.removeEventListener("transitionend", scheduleCheck, true);
     };
   }, [stageRef, enabled]);
 

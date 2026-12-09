@@ -35,8 +35,8 @@ from collections.abc import Callable
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
-from dodaios.brain.manager import SUPPORTED_REPLY_LANGUAGES
 from dodaios.core.config import RECOGNITION_LANGUAGE_CHOICES
+from dodaios.i18n.locales import SUPPORTED_LOCALES
 from dodaios.speech.local_models import FASTER_WHISPER_PACKAGE
 from dodaios.ui.overlay_styles import OVERLAY_STYLES, normalize_overlay_style
 
@@ -47,6 +47,10 @@ from .settings_approval_helpers import (
     apply_approval_modes_in_memory,
     permission_modes_payload,
 )
+
+# Kept locally from i18n.locales so importing settings_routes does not pull in
+# dodaios.brain.manager (~700 ms + httpx/rich/pydantic.v1) for one tuple.
+SUPPORTED_REPLY_LANGUAGES: tuple[str, ...] = ("auto", *SUPPORTED_LOCALES)
 
 log = logging.getLogger(__name__)
 

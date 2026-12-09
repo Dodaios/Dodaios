@@ -92,8 +92,20 @@ export interface ActionCardProps {
   className?: string;
 }
 
-/** Which settled cards the person opened, across remounts (a virtualized list, a fold). */
+/** Which settled cards the person opened, across remounts (bounded LRU). */
+const MAX_OPEN_SETTLED = 200;
 const openSettled = new Map<string, boolean>();
+
+function rememberOpenSettled(id: string, isOpen: boolean): void {
+  openSettled.delete(id);
+  if (!isOpen) return;
+  openSettled.set(id, true);
+  while (openSettled.size > MAX_OPEN_SETTLED) {
+    const oldest = openSettled.keys().next().value;
+    if (oldest === undefined) break;
+    openSettled.delete(oldest);
+  }
+}
 
 export function ActionCard(props: ActionCardProps) {
   if (props.settled) return <SettledCard {...props} settled={props.settled} />;
@@ -144,8 +156,9 @@ function SettledCard({ id, source, ariaLabel, lines, disclosure, children, settl
   const expandable = Boolean(lines?.filter(Boolean).length || disclosure?.text || children || settled.body);
   const [open, setOpen] = useState(() => openSettled.get(id) ?? false);
   const toggle = () => setOpen((was) => {
-    openSettled.set(id, !was);
-    return !was;
+    const next = !was;
+    rememberOpenSettled(id, next);
+    return next;
   });
   const sentence = <>
     <span className={cn("action-card-dot")} data-tone={settled.tone} aria-hidden />

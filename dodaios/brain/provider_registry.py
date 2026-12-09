@@ -10,7 +10,7 @@ import logging
 from typing import Any
 
 from dodaios.core import module_health
-from dodaios.core.entry_points import entry_points
+from dodaios.core.entry_points import entry_points_for
 from dodaios.core.protocols import Brain
 
 PLUGIN_GROUP = "jarvis.brain"
@@ -29,7 +29,7 @@ class BrainProviderRegistry:
     def _load(self) -> None:
         if self._loaded:
             return
-        eps = entry_points(group=PLUGIN_GROUP)
+        eps = entry_points_for(PLUGIN_GROUP)
         for ep in eps:
             try:
                 cls = ep.load()

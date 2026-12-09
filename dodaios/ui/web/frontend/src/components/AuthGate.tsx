@@ -14,14 +14,15 @@ declare global {
 type GateState = "checking" | "locked" | "authorized";
 type SplashPhase = "shown" | "exiting" | "gone";
 const DESKTOP_TOKEN_WAIT_MS = 300;
-/** Shortest time the boot splash stays up, measured from the window opening,
- *  so a warm start still reads as one deliberate reveal rather than a flash. */
-const SPLASH_MIN_MS = 1100;
-/** Time the progress line gets to visibly complete before the splash leaves. */
-const SPLASH_COMPLETE_MS = 380;
+/** Shortest time the boot splash stays up. Zero on warm starts so an
+ *  already-ready backend reveals the app immediately instead of holding a
+ *  1.1 s artificial lock over the mounted UI. */
+const SPLASH_MIN_MS = 0;
+/** Extra delay after auth resolves before starting the fade-out. */
+const SPLASH_COMPLETE_MS = 0;
 /** Removes the splash even when `animationend` never fires (a hidden window
  *  throttles animations, and a test environment has none at all). */
-const SPLASH_EXIT_FALLBACK_MS = 1000;
+const SPLASH_EXIT_FALLBACK_MS = 220;
 
 interface AuthGateProps {
   children: ReactNode;
@@ -86,11 +87,16 @@ export function AuthGate({ children, quiet = false }: AuthGateProps) {
       SPLASH_MIN_MS - (performance.now() - openedAt),
     );
     let frame = 0;
-    const timer = window.setTimeout(() => {
+    const startExit = () => {
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => setSplash("exiting"));
       });
-    }, wait);
+    };
+    if (wait <= 0) {
+      startExit();
+      return () => cancelAnimationFrame(frame);
+    }
+    const timer = window.setTimeout(startExit, wait);
     return () => {
       window.clearTimeout(timer);
       cancelAnimationFrame(frame);

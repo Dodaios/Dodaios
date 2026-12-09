@@ -213,10 +213,10 @@
       /* Exit — added by AuthGate once the app is mounted underneath. */
       #jarvis-boot-splash.jbs-exit {
         pointer-events: none;
-        animation: jbs-fade-out .5s cubic-bezier(.4, 0, .2, 1) .1s forwards;
+        animation: jbs-fade-out .12s cubic-bezier(.4, 0, .2, 1) forwards;
       }
       #jarvis-boot-splash.jbs-exit .jbs-group {
-        animation: jbs-step-back .36s cubic-bezier(.4, 0, 1, 1) forwards;
+        animation: jbs-step-back .12s cubic-bezier(.4, 0, 1, 1) forwards;
       }
       @keyframes jbs-mark-in {
         from { opacity: 0; transform: scale(.92); }
@@ -358,7 +358,6 @@
       (function () {
         var CRASH_GRACE_MS = 2500;
         var LOAD_GRACE_MS = 20000;
-        var POLL_MS = 500;
         var RETRY_MS = 700;
         var SLOW_RETRY_MS = 3000;
         var FAST_TRIES = 20;
@@ -370,7 +369,6 @@
         var HOLDING = "jarvis-build-holding";
         var HOLDING_ATTR = 'data-state="' + HOLDING + '"';
         var KEY = "jarvis:blank-reloaded";
-        var started = Date.now();
         var lastError = "";
 
         window.addEventListener(
@@ -608,44 +606,46 @@
           root.appendChild(box);
         }
 
-        // The clock the grace period is measured against. It starts at page
-        // load and is re-based every time the app goes from up to not-up, so a
-        // section switch that empties #root twenty minutes in gets the same
-        // 2.5 s of benefit of the doubt the first paint got — not an instant
-        // verdict from a stopwatch that has been running since boot.
-        var emptySince = started;
+        // Event-driven watchdog (MutationObserver + one-shot grace timer):
+        // zero background wakeups once the app is healthy, while still catching
+        // both a stalled startup splash and a later crash that empties #root.
         var wasUp = false;
+        var graceTimer = null;
+        var stopped = false;
+        var rootObserver = null;
+        var bodyObserver = null;
+        var observedRoot = null;
+        var clearedGuard = false;
 
-        var timer = setInterval(function () {
+        function clearGrace() {
+          if (graceTimer !== null) {
+            clearTimeout(graceTimer);
+            graceTimer = null;
+          }
+        }
+
+        function teardown() {
+          stopped = true;
+          clearGrace();
+          if (rootObserver) {
+            rootObserver.disconnect();
+            rootObserver = null;
+          }
+          if (bodyObserver) {
+            bodyObserver.disconnect();
+            bodyObserver = null;
+          }
+        }
+
+        function triggerFailure() {
+          graceTimer = null;
+          if (stopped) return;
           var now = state();
           if (now === "up") {
-            // Healthy — but do NOT stop watching. This watchdog used to
-            // clearInterval() here, which retired it permanently the moment the
-            // app painted once. Everything it exists to catch can still happen
-            // afterwards: a lazy section chunk whose import throws above every
-            // error boundary empties #root minutes later, and with the timer
-            // gone nothing noticed. The window simply stayed on the stage's
-            // near-black ground with no card, no reason and no button — the
-            // "it goes black when I switch sections" report. Watching costs one
-            // childElementCount read every 500 ms; not watching costs the user
-            // the whole window.
-            wasUp = true;
-            emptySince = null;
-            // The page is healthy: give the next incident its own reload.
-            try {
-              sessionStorage.removeItem(KEY);
-            } catch (e) {
-              /* storage blocked — nothing to release */
-            }
+            evaluate();
             return;
           }
-          if (emptySince === null) emptySince = Date.now();
-          var waited = Date.now() - emptySince;
-          // Once the app HAS painted, an empty #root is a crash rather than a
-          // slow bundle, so the short clock applies to both states.
-          var grace = now === "empty" || wasUp ? CRASH_GRACE_MS : LOAD_GRACE_MS;
-          if (waited < grace) return;
-          clearInterval(timer);
+          teardown();
           var spent = null;
           try {
             spent = sessionStorage.getItem(KEY);
@@ -666,7 +666,49 @@
             return;
           }
           report();
-        }, POLL_MS);
+        }
+
+        function attachRootObserver() {
+          if (stopped || typeof MutationObserver !== "function") return;
+          var currentRoot = document.getElementById("root");
+          if (currentRoot === observedRoot) return;
+          if (rootObserver) rootObserver.disconnect();
+          observedRoot = currentRoot;
+          if (currentRoot) {
+            rootObserver = new MutationObserver(evaluate);
+            rootObserver.observe(currentRoot, { childList: true });
+          }
+        }
+
+        function evaluate() {
+          if (stopped) return;
+          attachRootObserver();
+          var now = state();
+          if (now === "up") {
+            wasUp = true;
+            clearGrace();
+            // The page is healthy: release any spent reload guard once (not on a timer).
+            if (!clearedGuard) {
+              clearedGuard = true;
+              try {
+                sessionStorage.removeItem(KEY);
+              } catch (e) {
+                /* storage blocked — nothing to release */
+              }
+            }
+            return;
+          }
+          clearedGuard = false;
+          if (graceTimer !== null) return;
+          var grace = now === "empty" || wasUp ? CRASH_GRACE_MS : LOAD_GRACE_MS;
+          graceTimer = setTimeout(triggerFailure, grace);
+        }
+
+        if (typeof MutationObserver === "function" && document.body) {
+          bodyObserver = new MutationObserver(evaluate);
+          bodyObserver.observe(document.body, { childList: true });
+        }
+        evaluate();
       })();
     </script>
     <script type="module" src="/src/main.tsx"></script>

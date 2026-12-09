@@ -49,12 +49,12 @@ class AppSetupMixin(_HostBase):
     """App assembly: the route graph hand-off and the registries mounted on the app."""
 
     def _finish_app_setup(self, app: FastAPI) -> None:
-        """Install optional surfaces before any consumer receives this app.
+        """Install optional surfaces before any consumer receives this app."""
+        if getattr(self, "_defer_feature_routes", False):
+            from .lazy_routes import install_lazy_feature_routes
 
-        Desktop defers this work behind local voice warmup. Headless and other
-        callers retain eager construction. The shared bus, skill registry and
-        voice-status subscriber already exist before this method runs.
-        """
+            install_lazy_feature_routes(self, app)
+            return
         # Sub-agent registry (dashboard feature) — subscribes to the bus immediately.
         try:
             from dodaios.agents import JarvisAgentRegistry
@@ -652,77 +652,110 @@ class AppSetupMixin(_HostBase):
             app.state.doc_registry = None
 
     def _setup_cli_registry(self, app: FastAPI) -> None:
-        """Set up the ``CliToolRegistry`` and run the catalog probe asynchronously.
+        """Set up ``CliToolRegistry`` (deferred off ``WebServer.__init__`` on desktop boot)."""
+        if getattr(self, "_defer_feature_routes", False):
+            self._deferred_cli_registry = True
+            self._cli_registry = None
+            app.state.cli_registry = None
+            return
+        self._ensure_cli_registry(app)
 
-        The constructor creates the registry without probing (non-blocking).
-        An asyncio task is scheduled in ``start()`` that runs ``bootstrap()`` —
-        until then the endpoints return ``status=checking`` for all entries.
-
-        Failure cases: read-only FS or DB lock → no crash, just an empty registry.
-        """
+    def _ensure_cli_registry(self, app: FastAPI) -> Any | None:
+        """Idempotently construct and attach ``CliToolRegistry`` (safe off-loop)."""
+        if self._cli_registry is not None:
+            return self._cli_registry
         try:
             from dodaios.clis.registry import CliToolRegistry
             from dodaios.clis.shared import set_active_registry
 
             registry = CliToolRegistry(bus=self.bus)
             self._cli_registry = registry
+            self._deferred_cli_registry = False
             app.state.cli_registry = registry
-            # Shared state: from here on, CliToolLoader and make_cli_patterns_fn
-            # see the same instance — the LLM gets the real connected CLIs as
-            # tools, not an empty catalog copy.
             set_active_registry(registry)
             logger.info(
                 "CliToolRegistry created ({} catalog entries, bootstrap pending)",
                 len(registry.catalog().all()),
             )
+            return registry
         except Exception as exc:  # noqa: BLE001
             logger.opt(exception=exc).warning(
                 "CliToolRegistry setup failed — CLIs view stays empty"
             )
             app.state.cli_registry = None
+            return None
 
     def _setup_plugin_registry(self, app: FastAPI) -> None:
-        """Construct the PluginToolRegistry (non-blocking) and publish it.
+        """Set up ``PluginToolRegistry`` (deferred off ``WebServer.__init__`` on desktop boot)."""
+        if getattr(self, "_defer_feature_routes", False):
+            self._deferred_plugin_registry = True
+            self._plugin_registry = None
+            app.state.plugin_registry = None
+            return
+        self._ensure_plugin_registry(app)
 
-        Mirror of _setup_cli_registry: the bootstrap (which opens an MCPClient
-        per connected plugin) is scheduled as a background task in start(). The
-        shared handle lets the plugin-tools loader + the marketplace routes see
-        the SAME instance on the SAME bus.
-        """
+    def _ensure_plugin_registry(self, app: FastAPI) -> Any | None:
+        """Idempotently construct and attach ``PluginToolRegistry`` (safe off-loop)."""
+        if self._plugin_registry is not None:
+            return self._plugin_registry
         try:
             from dodaios.marketplace.plugin_registry import PluginToolRegistry
             from dodaios.marketplace.plugin_shared import set_active_plugin_registry
 
             registry = PluginToolRegistry(bus=self.bus)
             self._plugin_registry = registry
+            self._deferred_plugin_registry = False
             app.state.plugin_registry = registry
             set_active_plugin_registry(registry)
             logger.info("PluginToolRegistry created (bootstrap pending)")
+            return registry
         except Exception as exc:  # noqa: BLE001
             logger.opt(exception=exc).warning(
                 "PluginToolRegistry setup failed — plugins stay worker-only"
             )
             app.state.plugin_registry = None
             self._plugin_registry = None
+            return None
 
     def _schedule_registry_bootstraps(self) -> None:
         """Start registry discovery after composition without delaying readiness."""
 
-        async def bootstrap(registry: Any, label: str) -> None:
+        async def bootstrap(registry: Any, label: str, ensure_fn: Any = None) -> None:
             try:
-                await registry.bootstrap()
+                if registry is None and ensure_fn is not None:
+                    registry = await asyncio.to_thread(ensure_fn, self.app)
+                if registry is not None:
+                    await registry.bootstrap()
             except Exception as exc:  # noqa: BLE001 -- other registries remain usable
                 logger.opt(exception=exc).warning("{} registry bootstrap failed", label)
 
-        for registry, attribute, label in (
-            (self._cli_registry, "_cli_bootstrap_task", "cli"),
-            (self._plugin_registry, "_plugin_bootstrap_task", "plugin"),
-        ):
+        specs = (
+            (
+                self._cli_registry,
+                getattr(self, "_deferred_cli_registry", False),
+                self._ensure_cli_registry,
+                "_cli_bootstrap_task",
+                "cli",
+            ),
+            (
+                self._plugin_registry,
+                getattr(self, "_deferred_plugin_registry", False),
+                self._ensure_plugin_registry,
+                "_plugin_bootstrap_task",
+                "plugin",
+            ),
+        )
+        for registry, deferred, ensure_fn, attribute, label in specs:
             existing = getattr(self, attribute, None)
-            if registry is not None and (existing is None or existing.done()):
-                setattr(self, attribute, asyncio.create_task(
-                    bootstrap(registry, label), name=f"{label}-registry-bootstrap",
-                ))
+            if (registry is not None or deferred) and (existing is None or existing.done()):
+                setattr(
+                    self,
+                    attribute,
+                    asyncio.create_task(
+                        bootstrap(registry, label, ensure_fn if deferred else None),
+                        name=f"{label}-registry-bootstrap",
+                    ),
+                )
 
     async def _stop_registry_bootstraps(self) -> bool:
         """Cancel both owners before awaiting either one's resource cleanup."""

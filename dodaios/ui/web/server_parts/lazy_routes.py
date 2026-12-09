@@ -1,0 +1,766 @@
+"""Prefix-dispatched lazy router mounting for fast desktop boot.
+
+When ``WebServer(..., defer_feature_routes=True)`` builds the desktop app,
+importing all ~120 feature route modules upfront takes 4–10 s (dragging in
+``numpy``, ``aiosqlite``, ``BrainManager``, ``AgenticIDE``, ``Folio``,
+``Missions``, ``Society``, etc.) even though only ~15 tiny routers are needed
+for first paint.
+
+This module mounts those ~15 lightweight first-paint routers eagerly (~150 ms)
+and installs :class:`LazyRouterGroup` Starlette ``BaseRoute`` shims (<1 ms
+total) for the remaining ~102 routers + ``/api/control/mcp`` mount:
+
+- On first HTTP or WebSocket request matching a group's prefix, the group
+  imports its route module(s) **off the event loop** via ``asyncio.to_thread``
+  (serialized per group), splices the real FastAPI ``_IncludedRouter`` objects
+  into ``app.router.routes`` at its slot, and dispatches the request cleanly.
+- Calling ``app.openapi()`` materializes every remaining group first so OpenAPI
+  and ``jarvis api`` / ``app_actions`` always observe the complete route graph.
+- A gentle low-priority background pre-warmer materializes idle groups one by
+  one after voice readiness so subsequent tab navigation is instant.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import threading
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, FastAPI
+from loguru import logger
+from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.routing import BaseRoute, Match, Mount
+from starlette.types import Receive, Scope, Send
+
+
+def _prefix_matches(path: str, prefixes: tuple[str, ...]) -> bool:
+    for prefix in prefixes:
+        if path == prefix or path.startswith(prefix + "/"):
+            return True
+    return False
+
+
+def _is_local_models_path(path: str) -> bool:
+    return path.startswith("/api/providers/") and "/local-models" in path
+
+
+@dataclass(frozen=True)
+class _GroupSpec:
+    name: str
+    prefixes: tuple[str, ...]
+    modules: tuple[tuple[str, str], ...]
+    predicate: Callable[[str], bool] | None = None
+    on_load: str | None = None
+    optional: bool = False
+    is_mcp_mount: bool = False
+    priority: int = 10
+
+
+class LazyRouterGroup(BaseRoute):
+    """Starlette ``BaseRoute`` shim that imports and mounts a router group on first hit."""
+
+    def __init__(
+        self,
+        spec: _GroupSpec,
+        *,
+        server: Any,
+        app: FastAPI,
+        manager: LazyRouteManager,
+    ) -> None:
+        self.spec = spec
+        self._server = server
+        self._app = app
+        self._manager = manager
+        self.path = spec.prefixes[0] if spec.prefixes else f"/{spec.name}"
+        self.name = f"lazy:{spec.name}"
+        self.methods: set[str] | None = None
+        self._import_lock = threading.Lock()
+        self._async_lock: asyncio.Lock | None = None
+        self._async_lock_loop: asyncio.AbstractEventLoop | None = None
+        self._imported: list[Any] | None = None
+        self._routes: tuple[BaseRoute, ...] | None = None
+
+    @property
+    def materialized(self) -> bool:
+        return self._routes is not None
+
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        scope_type = scope.get("type")
+        if scope_type not in ("http", "websocket"):
+            return Match.NONE, {}
+        routes = self._routes
+        if routes is not None:
+            return self._match_materialized(routes, scope)
+        path = scope.get("path", "")
+        if self.spec.predicate is not None:
+            matched = self.spec.predicate(path)
+        else:
+            matched = _prefix_matches(path, self.spec.prefixes)
+        if matched:
+            return Match.FULL, {}
+        return Match.NONE, {}
+
+    @staticmethod
+    def _match_materialized(routes: Sequence[BaseRoute], scope: Scope) -> tuple[Match, Scope]:
+        partial: Match = Match.NONE
+        partial_scope: Scope = {}
+        for route in routes:
+            match, child_scope = route.matches(scope)
+            if match == Match.FULL:
+                return Match.FULL, child_scope
+            if match == Match.PARTIAL and partial == Match.NONE:
+                partial = match
+                partial_scope = child_scope
+        return partial, partial_scope
+
+    def _import_once(self) -> list[Any]:
+        """Import route modules & run thread-safe setup hooks (safe off-loop)."""
+        with self._import_lock:
+            if self._imported is not None:
+                return self._imported
+            loaded: list[Any] = []
+            if self.spec.on_load is not None:
+                self._manager.run_hook(self.spec.on_load, self._server, self._app)
+            if self.spec.is_mcp_mount:
+                mod = importlib.import_module("dodaios.ui.web.mcp_server_routes")
+                loaded.append(Mount("/api/control/mcp", app=mod.build_mcp_asgi_app()))
+            else:
+                for mod_name, attr in self.spec.modules:
+                    try:
+                        mod = importlib.import_module(mod_name)
+                    except ImportError as exc:
+                        if self.spec.optional:
+                            logger.warning(
+                                "Optional route module {} not available: {}", mod_name, exc
+                            )
+                            continue
+                        raise
+                    loaded.append(getattr(mod, attr))
+            self._imported = loaded
+            return loaded
+
+    def _attach_loaded(self, loaded: Sequence[Any]) -> tuple[BaseRoute, ...]:
+        """Splice real FastAPI route entries into ``app.router.routes`` at our slot."""
+        with self._manager.attach_lock:
+            if self._routes is not None:
+                return self._routes
+            app = self._app
+            new_entries: list[BaseRoute] = []
+            for item in loaded:
+                if isinstance(item, APIRouter):
+                    before = len(app.router.routes)
+                    app.include_router(item)
+                    added = app.router.routes[before:]
+                    del app.router.routes[before:]
+                    new_entries.extend(added)
+                elif isinstance(item, BaseRoute):
+                    new_entries.append(item)
+            routes = list(app.router.routes)
+            try:
+                idx = routes.index(self)
+            except ValueError:  # Shim already replaced; append materialized entries.
+                routes.extend(new_entries)
+            else:
+                routes[idx : idx + 1] = new_entries
+            # Atomic reference swap so in-flight Starlette iterations see a valid list.
+            app.router.routes = routes
+            app.openapi_schema = None
+            self._routes = tuple(new_entries)
+            return self._routes
+
+    def materialize_sync(self) -> tuple[BaseRoute, ...]:
+        """Synchronously import and mount this group (used by ``app.openapi()``)."""
+        if self._routes is not None:
+            return self._routes
+        loaded = self._import_once()
+        return self._attach_loaded(loaded)
+
+    def _get_async_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._async_lock is None or self._async_lock_loop is not loop:
+            self._async_lock = asyncio.Lock()
+            self._async_lock_loop = loop
+        return self._async_lock
+
+    async def ensure_materialized(self) -> tuple[BaseRoute, ...]:
+        """Materialize off-loop on first hit; concurrent requests share one load."""
+        if self._routes is not None:
+            return self._routes
+        async with self._get_async_lock():
+            if self._routes is not None:
+                return self._routes
+            loaded = await asyncio.to_thread(self._import_once)
+            return self._attach_loaded(loaded)
+
+    async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+        routes = await self.ensure_materialized()
+        partial: BaseRoute | None = None
+        partial_scope: Scope | None = None
+        for route in routes:
+            match, child_scope = route.matches(scope)
+            if match == Match.FULL:
+                scope.update(child_scope)
+                await route.handle(scope, receive, send)
+                return
+            if match == Match.PARTIAL and partial is None:
+                partial = route
+                partial_scope = child_scope
+        if partial is not None and partial_scope is not None:
+            scope.update(partial_scope)
+            await partial.handle(scope, receive, send)
+            return
+        if scope.get("type") == "websocket":
+            await send({"type": "websocket.close", "code": 1000})
+            return
+        response = (
+            JSONResponse({"detail": "Not Found"}, status_code=404)
+            if scope.get("path", "").startswith("/api")
+            else PlainTextResponse("Not Found", status_code=404)
+        )
+        await response(scope, receive, send)
+
+
+# Tiny routers actually hit during desktop first paint (~230 ms total).
+_FIRST_PAINT_MODULES: tuple[tuple[str, str], ...] = (
+    ("dodaios.ui.web.local_voice_routes", "router"),
+    ("dodaios.ui.web.desktop_routes", "router"),
+    ("dodaios.ui.web.profile_routes", "router"),
+    ("dodaios.ui.web.settings_routes", "router"),
+    ("dodaios.ui.web.attention_routes", "router"),
+    ("dodaios.ui.web.status_light_routes", "router"),
+    ("dodaios.ui.web.onboarding_routes", "router"),
+)
+
+# All remaining feature routers grouped by disjoint static prefix (more-specific
+# prefixes listed strictly ahead of broader prefixes).
+_LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
+    _GroupSpec(
+        "frontier", ("/api/frontier",), (("dodaios.ui.web.frontier_routes", "router"),), priority=1
+    ),
+    _GroupSpec(
+        "permissions",
+        ("/api/permissions",),
+        (("dodaios.ui.web.permissions_routes", "router"),),
+        priority=2,
+    ),
+    _GroupSpec("pets", ("/api/pets",), (("dodaios.ui.web.pets_routes", "router"),), priority=2),
+    _GroupSpec(
+        "update", ("/api/update",), (("dodaios.ui.web.update_routes", "router"),), priority=2
+    ),
+    _GroupSpec(
+        "voice-call",
+        ("/api/voice",),
+        (("dodaios.ui.web.voice_call_routes", "router"),),
+        priority=2,
+    ),
+    _GroupSpec(
+        "starter-plan",
+        ("/api/setup",),
+        (("dodaios.ui.web.starter_plan_routes", "router"),),
+        priority=3,
+    ),
+    _GroupSpec(
+        "wallpaper",
+        ("/api/wallpaper",),
+        (("dodaios.ui.web.wallpaper_routes", "router"),),
+        priority=3,
+    ),
+    _GroupSpec(
+        "tasks",
+        ("/api/tasks",),
+        (
+            ("dodaios.ui.web.routine_hooks_routes", "router"),
+            ("dodaios.ui.web.tasks_routes", "router"),
+        ),
+        priority=2,
+    ),
+    _GroupSpec(
+        "agent-chat",
+        ("/api/agent-chat",),
+        (
+            ("dodaios.ui.web.agent_chat_routes", "router"),
+            ("dodaios.ui.web.ritual_routes", "router"),
+        ),
+        on_load="agent_chat",
+        priority=0,
+    ),
+    _GroupSpec(
+        "local-models",
+        (),
+        (
+            ("dodaios.ui.web.local_models_routes", "router"),
+            ("dodaios.ui.web.local_models_assistant_routes", "router"),
+        ),
+        predicate=_is_local_models_path,
+        priority=5,
+    ),
+    _GroupSpec(
+        "providers",
+        (
+            "/api/brain",
+            "/api/codex",
+            "/api/computer-use",
+            "/api/jarvis-agent",
+            "/api/local-gpu",
+            "/api/providers",
+            "/api/realtime",
+            "/api/secrets",
+            "/api/stt",
+            "/api/tts",
+        ),
+        (
+            ("dodaios.ui.web.provider_routes", "router"),
+            ("dodaios.ui.web.computer_use_routes", "router"),
+        ),
+        priority=1,
+    ),
+    _GroupSpec("chats", ("/api/chats",), (("dodaios.ui.web.chats_routes", "router"),), priority=2),
+    _GroupSpec(
+        "chat-library",
+        ("/api/chat-library",),
+        (("dodaios.ui.web.chat_library_routes", "router"),),
+        priority=3,
+    ),
+    _GroupSpec("control-mcp", ("/api/control/mcp",), (), is_mcp_mount=True),
+    _GroupSpec("control", ("/api/control",), (("dodaios.ui.web.control_routes", "router"),)),
+    _GroupSpec("mcps", ("/api/mcps",), (("dodaios.ui.web.mcp_routes", "router"),)),
+    _GroupSpec("agent-mcp", ("/api/agent-mcp",), (("dodaios.ui.web.agent_mcp_routes", "router"),)),
+    _GroupSpec("tools", ("/api/tools",), (("dodaios.ui.web.tools_routes", "router"),)),
+    _GroupSpec(
+        "tool-model", ("/api/tool-model",), (("dodaios.ui.web.tool_model_routes", "router"),)
+    ),
+    _GroupSpec(
+        "diagnostics", ("/api/diagnostics",), (("dodaios.ui.web.diagnostics_routes", "router"),)
+    ),
+    _GroupSpec("live", ("/api/live",), (("dodaios.ui.web.live_routes", "router"),)),
+    _GroupSpec(
+        "antigravity", ("/api/antigravity",), (("dodaios.ui.web.antigravity_routes", "router"),)
+    ),
+    _GroupSpec("claude", ("/api/claude",), (("dodaios.ui.web.claude_routes", "router"),)),
+    _GroupSpec(
+        "grok-build", ("/api/grok-build",), (("dodaios.ui.web.grok_build_routes", "router"),)
+    ),
+    _GroupSpec("devin", ("/api/devin",), (("dodaios.ui.web.devin_routes", "router"),)),
+    _GroupSpec(
+        "agent-accounts",
+        ("/api/agent-accounts",),
+        (("dodaios.ui.web.agent_accounts_routes", "router"),),
+    ),
+    _GroupSpec(
+        "ide-browser", ("/api/ide-browser",), (("dodaios.ui.web.ide_browser_routes", "router"),)
+    ),
+    _GroupSpec("soul", ("/api/soul",), (("dodaios.ui.web.soul_routes", "router"),)),
+    _GroupSpec(
+        "setup-report",
+        ("/api/setup-report",),
+        (("dodaios.ui.web.setup_report_routes", "router"),),
+    ),
+    _GroupSpec("self-mod", ("/api/self-mod",), (("dodaios.ui.web.self_mod_routes", "router"),)),
+    _GroupSpec("skills", ("/api/skills",), (("dodaios.ui.web.skills_routes", "router"),)),
+    _GroupSpec("docs", ("/api/docs",), (("dodaios.ui.web.docs_routes", "router"),)),
+    _GroupSpec("clis", ("/api/clis",), (("dodaios.ui.web.cli_routes", "router"),), on_load="clis"),
+    _GroupSpec("costs", ("/api/costs",), (("dodaios.ui.web.costs_routes", "router"),)),
+    _GroupSpec("traces", ("/api/traces",), (("dodaios.ui.web.traces_routes", "router"),)),
+    _GroupSpec("commands", ("/api/commands",), (("dodaios.ui.web.commands_routes", "router"),)),
+    _GroupSpec("friends", ("/api/friends",), (("dodaios.ui.web.friends_routes", "router"),)),
+    _GroupSpec(
+        "marketplace-publish",
+        ("/api/marketplace/publish",),
+        (("dodaios.ui.web.marketplace_publish_routes", "router"),),
+    ),
+    _GroupSpec(
+        "marketplace",
+        ("/api/marketplace",),
+        (("dodaios.ui.web.marketplace_routes", "router"),),
+        on_load="marketplace",
+    ),
+    _GroupSpec(
+        "custom-apis", ("/api/custom-apis",), (("dodaios.ui.web.custom_api_routes", "router"),)
+    ),
+    _GroupSpec(
+        "telephony",
+        ("/api/telephony",),
+        (("dodaios.ui.web.telephony_routes", "router"),),
+        on_load="telephony",
+    ),
+    _GroupSpec(
+        "browser-voice",
+        ("/ws/audio", "/ws/realtime-transport"),
+        (("dodaios.browser_voice.route", "router"),),
+        priority=4,
+    ),
+    _GroupSpec(
+        "sub-agents",
+        ("/api/sub-agents",),
+        (("dodaios.ui.web.sub_agents_routes", "router"),),
+        on_load="sub_agents",
+    ),
+    _GroupSpec("outputs", ("/api/outputs",), (("dodaios.ui.web.outputs_routes", "router"),)),
+    _GroupSpec("downloads", ("/api/downloads",), (("dodaios.ui.web.downloads_routes", "router"),)),
+    _GroupSpec("clipboard", ("/api/clipboard",), (("dodaios.ui.web.clipboard_routes", "router"),)),
+    _GroupSpec("link-icon", ("/api/link-icon",), (("dodaios.ui.web.link_icon_routes", "router"),)),
+    _GroupSpec("socials", ("/api/socials",), (("dodaios.ui.web.socials_routes", "router"),)),
+    _GroupSpec("feedback", ("/api/feedback",), (("dodaios.ui.web.feedback_routes", "router"),)),
+    _GroupSpec("workspace", ("/api/workspace",), (("dodaios.ui.web.workspace_routes", "router"),)),
+    _GroupSpec(
+        "workspace-clis",
+        ("/api/workspace-clis",),
+        (("dodaios.ui.web.workspace_clis_routes", "router"),),
+    ),
+    _GroupSpec(
+        "agentic-ide-git",
+        ("/api/agentic-ide/git",),
+        (
+            ("dodaios.ui.web.agentic_ide_scm_routes", "router"),
+            ("dodaios.ui.web.agentic_ide_git_routes", "router"),
+        ),
+    ),
+    _GroupSpec(
+        "agentic-ide-resources",
+        ("/api/agentic-ide/resources",),
+        (("dodaios.ui.web.agentic_ide_resources_routes", "router"),),
+    ),
+    _GroupSpec(
+        "agentic-ide-skills",
+        ("/api/agentic-ide/skills",),
+        (("dodaios.ui.web.ide_skills_routes", "router"),),
+    ),
+    _GroupSpec(
+        "agentic-ide",
+        ("/api/agentic-ide",),
+        (
+            ("dodaios.ui.web.agentic_ide_view_routes", "router"),
+            ("dodaios.ui.web.agentic_ide_routes", "router"),
+        ),
+        on_load="agentic_ide",
+    ),
+    _GroupSpec(
+        "team-threads",
+        ("/api/team-threads",),
+        (("dodaios.ui.web.team_thread_routes", "router"),),
+    ),
+    _GroupSpec("projects", ("/api/projects",), (("dodaios.ui.web.project_routes", "router"),)),
+    _GroupSpec(
+        "self-build", ("/api/self-build",), (("dodaios.ui.web.self_build_routes", "router"),)
+    ),
+    _GroupSpec(
+        "self-change", ("/api/self-change",), (("dodaios.ui.web.self_change_routes", "router"),)
+    ),
+    _GroupSpec(
+        "self-improvement",
+        ("/api/self-improvement",),
+        (("dodaios.ui.web.self_improvement_routes", "router"),),
+    ),
+    _GroupSpec("folio", ("/api/folio",), (("dodaios.ui.web.folio_routes", "router"),)),
+    _GroupSpec(
+        "learning-book",
+        ("/api/learning-book",),
+        (("dodaios.ui.web.learning_book_routes", "router"),),
+    ),
+    _GroupSpec("contacts", ("/api/contacts",), (("dodaios.ui.web.contacts_routes", "router"),)),
+    _GroupSpec(
+        "computers-pairing",
+        ("/api/computers/pairing",),
+        (("dodaios.ui.web.server_pairing_routes", "router"),),
+    ),
+    _GroupSpec("computers", ("/api/computers",), (("dodaios.ui.web.computers_routes", "router"),)),
+    _GroupSpec("mobile", ("/api/mobile", "/m"), (("dodaios.ui.web.mobile_routes", "router"),)),
+    _GroupSpec(
+        "looks",
+        ("/api/looks", "/looks-frame"),
+        (
+            ("dodaios.ui.web.looks_routes", "router"),
+            ("dodaios.ui.web.looks_routes", "frame_router"),
+        ),
+    ),
+    _GroupSpec("designs", ("/api/designs",), (("dodaios.ui.web.designs_routes", "router"),)),
+    _GroupSpec(
+        "dictionary", ("/api/dictionary",), (("dodaios.ui.web.dictionary_routes", "router"),)
+    ),
+    _GroupSpec("dictation", ("/api/dictation",), (("dodaios.ui.web.dictation_routes", "router"),)),
+    _GroupSpec("workflows", ("/api/workflows",), (("dodaios.ui.web.workflows_routes", "router"),)),
+    _GroupSpec(
+        "conductor",
+        ("/api/conductor",),
+        (("conductor.api", "router"),),
+        optional=True,
+    ),
+    _GroupSpec(
+        "previews",
+        ("/api/previews",),
+        (("dodaios.ui.web.preview_routes", "router"),),
+        on_load="previews",
+    ),
+    _GroupSpec(
+        "board",
+        ("/api/board",),
+        (
+            ("dodaios.ui.web.board_routes", "router"),
+            ("dodaios.ui.web.board_routes", "board_router"),
+            ("dodaios.ui.web.federation_proxy_routes", "router"),
+        ),
+        on_load="board",
+    ),
+    _GroupSpec("review", ("/api/review",), (("dodaios.ui.web.review_routes", "router"),)),
+    _GroupSpec(
+        "screen-context",
+        ("/api/screen-context",),
+        (("dodaios.ui.web.screen_context_routes", "router"),),
+    ),
+    _GroupSpec(
+        "app-actions", ("/api/app-actions",), (("dodaios.ui.web.app_actions_routes", "router"),)
+    ),
+    _GroupSpec("appshot", ("/api/appshot",), (("dodaios.ui.web.appshot_routes", "router"),)),
+    _GroupSpec("jarvisx", ("/api/jarvisx",), (("dodaios.ui.web.dodaiosx_routes", "router"),)),
+    _GroupSpec("deck", ("/api/deck",), (("dodaios.ui.web.deck_routes", "router"),)),
+    _GroupSpec("sessions", ("/api/sessions",), (("dodaios.ui.web.sessions_routes", "router"),)),
+    _GroupSpec(
+        "runs",
+        ("/api/runs",),
+        (
+            ("dodaios.runs.routes", "router"),
+            ("dodaios.runs.runs_ws", "router"),
+        ),
+    ),
+    _GroupSpec(
+        "agent-server",
+        ("/api/agent-server",),
+        (("dodaios.ui.web.agent_server_routes", "router"),),
+    ),
+    _GroupSpec(
+        "society",
+        ("/api/society",),
+        (
+            ("dodaios.ui.web.society_routes", "router"),
+            ("dodaios.ui.web.society_browser_routes", "router"),
+            ("dodaios.ui.web.browser_profile_routes", "router"),
+            ("dodaios.ui.web.society_figure_routes", "router"),
+        ),
+    ),
+    _GroupSpec(
+        "agent-runtimes",
+        ("/api/agent-runtimes",),
+        (("dodaios.ui.web.agent_runtime_routes", "router"),),
+    ),
+    _GroupSpec(
+        "runtime-gateway",
+        ("/api/runtime-gateway/v1",),
+        (("dodaios.ui.web.runtime_gateway_routes", "router"),),
+    ),
+    _GroupSpec("drop", ("/api/chat",), (("dodaios.ui.web.drop_routes", "router"),)),
+    _GroupSpec(
+        "missions",
+        ("/api/missions",),
+        (
+            ("dodaios.ui.web.missions_auth", "router"),
+            ("dodaios.ui.web.missions_routes", "router"),
+            ("dodaios.ui.web.missions_ws_routes", "router"),
+            ("dodaios.ui.web.missions_pty_routes", "router"),
+        ),
+        on_load="missions",
+        priority=4,
+    ),
+    _GroupSpec(
+        "mission-billing",
+        ("/api/mission-billing",),
+        (("dodaios.ui.web.mission_billing_routes", "router"),),
+    ),
+    _GroupSpec(
+        "personal-memory",
+        ("/api/memory/vault",),
+        (("dodaios.ui.web.personal_memory_routes", "router"),),
+    ),
+    _GroupSpec(
+        "living-pages",
+        ("/api/living-pages",),
+        (("dodaios.ui.web.living_pages_routes", "router"),),
+    ),
+    _GroupSpec(
+        "nodes",
+        ("/api/nodes", "/clip-media"),
+        (
+            ("dodaios.ui.web.nodes_routes", "router"),
+            ("dodaios.ui.web.clip_routes", "router"),
+        ),
+    ),
+    _GroupSpec("notify", ("/api/notify",), (("dodaios.ui.web.notify_routes", "router"),)),
+    _GroupSpec(
+        "slack-channel",
+        ("/api/channels/slack",),
+        (("dodaios.ui.web.slack_channel_routes", "router"),),
+    ),
+    _GroupSpec("trust", ("/api/trust",), (("dodaios.ui.web.trust_routes", "router"),)),
+)
+
+
+class LazyRouteManager:
+    """Owns all :class:`LazyRouterGroup` instances, OpenAPI hook, and gentle pre-warmer."""
+
+    def __init__(self, server: Any, app: FastAPI) -> None:
+        self._server = server
+        self._app = app
+        self.attach_lock = threading.Lock()
+        self._hook_lock = threading.Lock()
+        self._hooks_done: set[str] = set()
+        self.groups: list[LazyRouterGroup] = []
+
+    def run_hook(self, name: str, server: Any, app: FastAPI) -> None:
+        with self._hook_lock:
+            if name in self._hooks_done:
+                return
+            self._hooks_done.add(name)
+        _run_group_hook(name, server, app)
+
+    def materialize_all_sync(self) -> None:
+        for group in self.groups:
+            if not group.materialized:
+                group.materialize_sync()
+
+    async def prewarm_background(self) -> None:
+        """Gently materialize high-priority UI route groups after first-paint settles.
+
+        Only priority <= 2 groups (first-screen chat, providers, pets, tasks,
+        updates, voice-call) are pre-warmed; the remaining ~85 long-tail route
+        groups stay truly lazy until first accessed so we never hold the GIL
+        during initial navigation or inflate idle RSS by hundreds of MB.
+        """
+        from dodaios.core import runtime_refs as _rr
+
+        await _rr.await_wake_model_ready(timeout=12.0)
+        await asyncio.sleep(3.5)
+        ordered = sorted(
+            (g for g in self.groups if g.spec.priority <= 2),
+            key=lambda g: g.spec.priority,
+        )
+        for group in ordered:
+            if group.materialized:
+                continue
+            try:
+                await group.ensure_materialized()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001  # broad-except: background prewarm boundary
+                logger.opt(exception=exc).warning(
+                    "Background lazy-route pre-warm failed for {}", group.spec.name
+                )
+            await asyncio.sleep(0.15)
+
+
+def _run_group_hook(name: str, server: Any, app: FastAPI) -> None:
+    if name == "agent_chat":
+        from dodaios.agent_chat.tasks import run_subscription_task
+        from dodaios.core.task_agent import register_runner
+
+        register_runner(run_subscription_task)
+    elif name == "agentic_ide":
+        from dodaios.agentic_ide import notifications as ide_notifications
+
+        ide_notifications.set_publisher(server.bus.publish)
+    elif name == "telephony":
+        if getattr(app.state, "telephony_manager", None) is None:
+            from dodaios.telephony.status import TelephonyManager
+
+            app.state.telephony_manager = TelephonyManager()
+    elif name == "sub_agents":
+        if getattr(app.state, "sub_agent_registry", None) is None:
+            try:
+                from dodaios.agents import JarvisAgentRegistry
+
+                reg = JarvisAgentRegistry(bus=server.bus)
+                reg.attach()
+                app.state.sub_agent_registry = reg
+            except Exception as exc:  # noqa: BLE001  # broad-except: optional sub-agent registry
+                logger.opt(exception=exc).warning("JarvisAgentRegistry lazy setup failed")
+    elif name == "previews":
+        if getattr(app.state, "preview_registry", None) is None:
+            try:
+                from dodaios.preview.registry import PreviewRegistry
+
+                reg = PreviewRegistry(bus=server.bus)
+                reg.attach()
+                app.state.preview_registry = reg
+            except Exception as exc:  # noqa: BLE001  # broad-except: optional preview registry
+                logger.opt(exception=exc).warning("PreviewRegistry lazy setup failed")
+    elif name == "board":
+        if getattr(app.state, "board_store", None) is None:
+            server._setup_board(app)
+    elif name == "missions":
+        if getattr(app.state, "missions_ws_manager", None) is None:
+            from dodaios.ui.web.missions_ws_routes import ConnectionManager
+
+            app.state.missions_ws_manager = ConnectionManager()
+    elif name == "clis":
+        server._ensure_cli_registry(app)
+    elif name == "marketplace":
+        server._ensure_plugin_registry(app)
+
+
+def _seed_app_state_defaults(server: Any, app: FastAPI) -> None:
+    """Install documented None/factory placeholders so routes degrade cleanly until warmed."""
+    app.state.sub_agent_registry = None
+    app.state.friend_registry = None
+    app.state.channel_manager = None
+    app.state.channel_chat_bridge = None
+    app.state.telephony_manager = None
+    app.state.team_threads = None
+    app.state.self_build = None
+    app.state.self_change = None
+    app.state.self_improvement = None
+    app.state.folio = None
+    app.state.society = None
+    app.state.society_factory = server._build_society_runtime
+    app.state.session_store = None
+    app.state.mission_manager = None
+    app.state.kontrollierer = None
+    app.state.mission_tool_approvals = server._mission_tool_approvals
+    app.state.missions_ws_manager = None
+    app.state.agent_chat = None
+    app.state.agent_chat_factory = server._build_agent_chat_service
+    app.state.agent_chat_db = (
+        Path(getattr(getattr(server.cfg, "memory", None), "data_dir", None) or "data")
+        / "agent_chat.db"
+    )
+    app.state.board_aggregator = None
+    app.state.board_store = None
+    app.state.board_insights = None
+    app.state.achievement_evaluator = None
+    app.state.bio_generator = None
+    app.state.bio_store = None
+    app.state.preview_registry = None
+    try:
+        from dodaios.brain.factory import set_society_factory
+
+        set_society_factory(server._build_society_runtime)
+    except Exception as exc:  # noqa: BLE001  # broad-except: optional brain factory hook
+        logger.opt(exception=exc).debug("set_society_factory deferred: {}", exc)
+
+
+def install_lazy_feature_routes(server: Any, app: FastAPI) -> LazyRouteManager:
+    """Mount lightweight first-paint routers + lazy prefix shims for desktop boot."""
+    _seed_app_state_defaults(server, app)
+    for mod_name, attr in _FIRST_PAINT_MODULES:
+        mod = importlib.import_module(mod_name)
+        app.include_router(getattr(mod, attr))
+
+    manager = LazyRouteManager(server, app)
+    for spec in _LAZY_GROUP_SPECS:
+        group = LazyRouterGroup(spec, server=server, app=app, manager=manager)
+        manager.groups.append(group)
+        app.router.routes.append(group)
+
+    # OpenAPI contract: materialize every remaining lazy router on demand so
+    # ``/api/openapi.json``, ``jarvis api``, and ``app_actions`` see all paths.
+    orig_openapi = app.openapi
+
+    def _openapi_with_lazy() -> dict[str, Any]:
+        manager.materialize_all_sync()
+        return orig_openapi()
+
+    app.openapi = _openapi_with_lazy  # type: ignore[method-assign]
+    server._lazy_route_manager = manager
+    server._register_static_or_spa(app)
+    return manager

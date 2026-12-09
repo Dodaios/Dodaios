@@ -4,7 +4,7 @@
  * It can be embedded in the section or opened as a modal; Radix Dialog
  * provides focus containment and Escape-to-close for the modal.
  */
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 
@@ -71,6 +71,7 @@ export function AgentCardOverlay({
   const displayName = agent ? societyDisplayName(agent, assistantName) : "";
   const activity = useRosterActivity(roster, useSocietyChatStore);
   const [modelSaving, setModelSaving] = useState(false);
+  const headerModelSlotValue = useMemo(() => ({ saving: modelSaving }), [modelSaving]);
   const Title = embedded ? "h2" : Dialog.Title;
   const Description = embedded ? "p" : Dialog.Description;
   const content = agent ? (
@@ -115,7 +116,7 @@ export function AgentCardOverlay({
         options={<OptionsRail agent={agent} onRetired={onClose} sample={sample} onModelSavingChange={setModelSaving} />}
       >
         <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={t("society.card.chat")} data-testid="agent-card-chat">
-          <HeaderModelSlotContext.Provider value={{ saving: modelSaving }}>
+          <HeaderModelSlotContext.Provider value={headerModelSlotValue}>
             <AgentChatPanel key={agent.agentId} agent={agent} roster={roster} />
           </HeaderModelSlotContext.Provider>
         </section>

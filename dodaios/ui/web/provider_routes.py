@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -379,16 +380,13 @@ def _codex_brain_usable() -> bool:
         return False
 
 
-def _stored_base_url(spec: ProviderSpec) -> str | None:
-    """The persisted ``[brain.providers.<id>].base_url`` override, or ``None``.
-
-    Only read for cards that expose the URL field; "" (the cleared state the
-    writer leaves behind) reports as ``None`` so the UI shows the placeholder.
-    """
+def _stored_base_url(spec: ProviderSpec, *, cfg: Any | None = None) -> str | None:
+    """The persisted ``[brain.providers.<id>].base_url`` override, or ``None``."""
     if not spec.supports_base_url:
         return None
     try:
-        prov = cfg_mod.load_config().brain.providers.get(spec.id)
+        resolved = cfg if cfg is not None else cfg_mod.load_config()
+        prov = resolved.brain.providers.get(spec.id)
     except Exception:  # noqa: BLE001 — a card list must never 500 on config trouble
         return None
     value = (getattr(prov, "base_url", None) or "").strip()
@@ -591,6 +589,7 @@ def _spec_to_payload(
     local_model_override: str | None = None,
     local_requested_device: str = "cpu",
     google_live_subscription_ready: bool | None = None,
+    cfg: Any | None = None,
 ) -> dict[str, Any]:
     if spec.tier == "brain":
         active = spec.id == active_brain
@@ -653,7 +652,7 @@ def _spec_to_payload(
     }
     codex_status = None
     if spec.auth_mode == "codex":
-        codex_status = CodexAuthService(_codex_binary_path()).status().to_dict()
+        codex_status = CodexAuthService(_codex_binary_path(cfg=cfg)).status().to_dict()
     antigravity_status = None
     if spec.id == "antigravity":
         from dodaios.google_cli.auth_service import GoogleCliAuthService
@@ -703,7 +702,7 @@ def _spec_to_payload(
         # (PUT /providers/{id}/base-url); None base_url = vendor default.
         "supports_base_url": spec.supports_base_url,
         "default_base_url": spec.default_base_url,
-        "base_url": _stored_base_url(spec),
+        "base_url": _stored_base_url(spec, cfg=cfg),
         # Whether this card's server can be TOLD to fetch a model
         # (POST /providers/{id}/pull). A capability flag, so the UI renders the
         # download panel without knowing a provider name (AP-21).
@@ -1048,19 +1047,16 @@ def _resolve_cfg(request: Request):
         return None
 
 
-def _codex_binary_path(request: Request | None = None) -> str | None:
-    cfg = _resolve_cfg(request) if request is not None else None
+def _codex_binary_path(request: Request | None = None, *, cfg: Any | None = None) -> str | None:
+    if cfg is None:
+        cfg = _resolve_cfg(request) if request is not None else None
     if cfg is None:
         try:
             cfg = cfg_mod.load_config()
         except Exception as exc:  # noqa: BLE001 — fall back to PATH resolution
-            # Same trap: without the log, a broken config silently becomes
-            # "no pinned binary path", which reads downstream as a missing CLI.
             log.warning(
-                "Codex binary path unavailable — configuration could not be "
-                "loaded (%s: %s); falling back to PATH resolution",
-                type(exc).__name__,
-                exc,
+                "Codex binary path unavailable (%s: %s); falling back to PATH resolution",
+                type(exc).__name__, exc,
             )
             cfg = None
     return getattr(getattr(cfg, "codex", None), "binary_path", "") or None
@@ -1273,80 +1269,86 @@ def _bus_from_brain(request: Request):
 # ----------------------------------------------------------------------
 
 
-@router.get("/providers")
-async def list_providers(request: Request) -> dict[str, Any]:
-    """Return every provider with its current configured and active status."""
+_PROVIDERS_CACHE_GEN: int = 0
+_PROVIDERS_LIST_CACHE: tuple[tuple[Any, ...], float, list[dict[str, Any]]] | None = None
+_FAMILIES_LIST_CACHE: tuple[tuple[Any, ...], float, list[dict[str, Any]]] | None = None
+_PROVIDERS_CACHE_TTL_S = 15.0
+
+
+def _build_providers_snapshot(request: Request) -> list[dict[str, Any]]:
+    global _PROVIDERS_LIST_CACHE
     active_brain = _active_brain(request)
     active_tts = _active_tts(request)
     active_stt = _active_stt(request)
-    # Subscription discovery can invoke the Codex CLI. Keep that synchronous
-    # login probe off FastAPI's event loop just like the credential payload
-    # build below.
-    active_realtime = await asyncio.to_thread(_active_realtime, request)
+    active_realtime = _active_realtime(request)
     active_computer_use = _active_computer_use(request)
-    # Resolved in a worker thread first (keyring + config file); the read that
-    # follows is then a memo hit. See ``_warm_active_polish``.
-    await _warm_active_polish(request)
     active_dictation = _active_polish(request)
-    # When a local STT provider is ALREADY the active one, its card must report
-    # on the checkpoint the config names — not the catalog default. Otherwise a
-    # user who pinned a different Whisper size in jarvis.toml would read a
-    # reassuring "ready" about a model their install never loads.
     local_model_override: str | None = None
-    # The device the config asks the local recognizer for. Read regardless of
-    # the active provider: the local card shows GPU truth even while a cloud
-    # provider is active, because that is when a person decides to switch.
     local_requested_device = "cpu"
     cfg = None
     try:
         cfg = _resolve_cfg(request)
         stt_cfg = getattr(cfg, "stt", None)
         local_model_override = whisper_card_model(cfg)
-        local_requested_device = (
-            (getattr(stt_cfg, "device", "") or "cpu").strip().lower() or "cpu"
-        )
+        local_requested_device = (getattr(stt_cfg, "device", "") or "cpu").strip().lower() or "cpu"
     except Exception as exc:  # noqa: BLE001 — the provider list must never 500
         log.debug("Local STT model override lookup failed (%s); using the default.", exc)
 
-    # Off the event loop: building the payload reads every secret slot from the
-    # OS keyring and probes the Codex/Google CLI status — all synchronous. On the
-    # loop it stalled EVERY concurrent request for seconds each time the UI
-    # refetched after a key save / switch / test (the "whole screen feels stuck"
-    # complaint); in a worker thread the loop stays responsive.
-    def _build() -> list[dict[str, Any]]:
-        google_live_sub_ready = _rt_access.google_live_subscription_ready(cfg)
-        return [
-            _spec_to_payload(
-                spec,
-                active_brain=active_brain,
-                active_tts=active_tts,
-                active_stt=active_stt,
-                active_realtime=active_realtime,
-                active_computer_use=active_computer_use,
-                active_dictation=active_dictation,
-                local_model_override=local_model_override,
-                local_requested_device=local_requested_device,
-                google_live_subscription_ready=google_live_sub_ready,
-            )
-            for spec in PROVIDERS
-            # A hidden spec is withdrawn from the catalog: no card, no CLI
-            # row. Its runtime plumbing stays live for an existing selection.
-            if not spec.hidden
-        ]
+    cache_key = (
+        id(cfg), cfg_mod.secret_generation(), _PROVIDERS_CACHE_GEN,
+        active_brain, active_tts, active_stt, active_realtime,
+        active_computer_use, active_dictation, local_model_override,
+        local_requested_device, os.environ.get("PATH", ""),
+        id(cfg_mod.get_secret), id(CodexAuthService),
+    )
+    now = time.monotonic()
+    if (
+        _PROVIDERS_LIST_CACHE is not None
+        and _PROVIDERS_LIST_CACHE[0] == cache_key
+        and now - _PROVIDERS_LIST_CACHE[1] < _PROVIDERS_CACHE_TTL_S
+    ):
+        return _PROVIDERS_LIST_CACHE[2]
 
-    return {"providers": await asyncio.to_thread(_build)}
+    google_live_sub_ready = _rt_access.google_live_subscription_ready(cfg)
+    kw = dict(
+        active_brain=active_brain, active_tts=active_tts, active_stt=active_stt,
+        active_realtime=active_realtime, active_computer_use=active_computer_use,
+        active_dictation=active_dictation, local_model_override=local_model_override,
+        local_requested_device=local_requested_device,
+        google_live_subscription_ready=google_live_sub_ready, cfg=cfg,
+    )
+    rows = [_spec_to_payload(spec, **kw) for spec in PROVIDERS if not spec.hidden]
+    _PROVIDERS_LIST_CACHE = (cache_key, time.monotonic(), rows)
+    return rows
+
+
+@router.get("/providers")
+async def list_providers(request: Request) -> dict[str, Any]:
+    """Return every provider with its current configured and active status."""
+    await _warm_active_polish(request)
+    return {"providers": await asyncio.to_thread(_build_providers_snapshot, request)}
 
 
 @router.get("/providers/families")
 async def list_provider_families() -> dict[str, Any]:
-    """The catalog folded into one entry per company (see ``provider_families``).
-
-    Presence only — never a key value. Built off the event loop: every family
-    reads its key slots from the OS keyring.
-    """
+    """The catalog folded into one entry per company (presence only)."""
+    global _FAMILIES_LIST_CACHE
     from dodaios.providers.families import build_families
 
-    return {"families": await asyncio.to_thread(build_families)}
+    cache_key = (
+        cfg_mod.secret_generation(), _PROVIDERS_CACHE_GEN,
+        id(build_families), id(cfg_mod.get_secret),
+    )
+    now = time.monotonic()
+    if (
+        _FAMILIES_LIST_CACHE is not None
+        and _FAMILIES_LIST_CACHE[0] == cache_key
+        and now - _FAMILIES_LIST_CACHE[1] < _PROVIDERS_CACHE_TTL_S
+    ):
+        return {"families": _FAMILIES_LIST_CACHE[2]}
+    families = await asyncio.to_thread(build_families)
+    _FAMILIES_LIST_CACHE = (cache_key, time.monotonic(), families)
+    return {"families": families}
 
 
 # Belt-and-suspenders ceiling for the whole /test call. run_provider_test's own
@@ -2106,7 +2108,11 @@ def _section_health_fingerprint(
 
 
 def _invalidate_section_health_state(request: Request) -> None:
-    """Discard cached and in-flight health work after a configuration change."""
+    """Discard cached provider lists and in-flight health work after a config change."""
+    global _PROVIDERS_CACHE_GEN, _PROVIDERS_LIST_CACHE, _FAMILIES_LIST_CACHE
+    _PROVIDERS_CACHE_GEN += 1
+    _PROVIDERS_LIST_CACHE = None
+    _FAMILIES_LIST_CACHE = None
     request.app.state._section_health_cache = None
     tasks = getattr(request.app.state, "_section_health_tasks", None)
     if not isinstance(tasks, dict):

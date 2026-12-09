@@ -491,6 +491,78 @@ async def _live_continuation_map(request: Request) -> dict[str, str]:
     return out
 
 
+_DELIVERABLE_CACHE: dict[Path, tuple[tuple[int, ...], int]] = {}
+_MARKER_CACHE: dict[Path, tuple[int, dict[str, Any] | None]] = {}
+
+
+def _entry_mtime_ns(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:  # missing directory/file is treated as zero mtime
+        return 0
+
+
+def _read_marker_cached(entry: Path, dir_mtime_ns: int) -> dict[str, Any] | None:
+    hit = _MARKER_CACHE.get(entry)
+    if hit is not None and hit[0] == dir_mtime_ns:
+        return hit[1]
+    marker = read_standalone_marker(entry)
+    if len(_MARKER_CACHE) >= 1024:
+        _MARKER_CACHE.clear()
+    _MARKER_CACHE[entry] = (dir_mtime_ns, marker)
+    return marker
+
+
+def _scan_outputs_disk(
+    roots: list[Path],
+) -> tuple[
+    list[Path],
+    dict[Path, dict[str, Any] | None],
+    dict[Path, float | None],
+    dict[Path, int],
+    bool,
+    list[OSError],
+]:
+    """Scan output directories, markers, mtimes, and deliverable counts off the event loop."""
+    entries_by_name: dict[str, Path] = {}
+    read_errors: list[OSError] = []
+    readable_root_found = False
+    for root in roots:
+        if not root.is_dir():
+            continue
+        try:
+            root_entries = [path for path in root.iterdir() if path.is_dir()]
+        except OSError as exc:
+            logger.warning("outputs: listdir failed for %s: %s", root, exc)
+            read_errors.append(exc)
+            continue
+        readable_root_found = True
+        for entry in root_entries:
+            entries_by_name.setdefault(entry.name, entry)
+
+    sorted_entries = sorted(entries_by_name.values(), key=lambda path: path.name, reverse=True)
+    entries: list[Path] = []
+    markers: dict[Path, dict[str, Any] | None] = {}
+    mtimes: dict[Path, float | None] = {}
+    for entry in sorted_entries:
+        try:
+            st = entry.stat()
+            mtime_ns = st.st_mtime_ns
+            mtime_s: float | None = st.st_mtime
+        except OSError:  # folder removed mid-scan; keep empty timestamp
+            mtime_ns = 0
+            mtime_s = None
+        marker = _read_marker_cached(entry, mtime_ns)
+        if is_chat_attachment(marker or {}):
+            continue
+        entries.append(entry)
+        markers[entry] = marker
+        mtimes[entry] = mtime_s
+
+    artifact_counts = _count_all_deliverables(entries)
+    return entries, markers, mtimes, artifact_counts, readable_root_found, read_errors
+
+
 @router.get("", response_model=OutputsResponse)
 async def list_outputs(request: Request) -> OutputsResponse:
     """List output directories newest-first.
@@ -503,42 +575,19 @@ async def list_outputs(request: Request) -> OutputsResponse:
     (None otherwise) — the frontend needs it to POST
     `/api/missions/{id}/cancel` for the hold-to-abort affordance.
     """
-    entries_by_name: dict[str, Path] = {}
-    read_errors: list[OSError] = []
-    readable_root_found = False
-    for root in _outputs_roots(request):
-        if not root.is_dir():
-            continue
-        try:
-            root_entries = [path for path in root.iterdir() if path.is_dir()]
-        except OSError as exc:
-            logger.warning("outputs: listdir failed for %s: %s", root, exc)
-            read_errors.append(exc)
-            continue
-        readable_root_found = True
-        for entry in root_entries:
-            # Roots are ordered canonical-first. A duplicate slug therefore
-            # resolves to the current canonical copy on every detail endpoint.
-            entries_by_name.setdefault(entry.name, entry)
+    roots = _outputs_roots(request)
+    (
+        entries,
+        standalone_markers,
+        entry_mtimes,
+        artifact_counts,
+        readable_root_found,
+        read_errors,
+    ) = await asyncio.to_thread(_scan_outputs_disk, roots)
 
     if not readable_root_found and read_errors:
         exc = read_errors[0]
         raise HTTPException(status_code=500, detail=f"Outputs root not readable: {exc}") from exc
-    entries = sorted(entries_by_name.values(), key=lambda path: path.name, reverse=True)
-    # A chat's parked media is served by URL, never listed as a run — see
-    # CHAT_ATTACHMENT_KINDS for the "Chat media" flood this prevents.
-    entries = [
-        entry
-        for entry in entries
-        if not is_chat_attachment(read_standalone_marker(entry) or {})
-    ]
-
-    # Artifact archives can contain entire generated projects.  Walking them is
-    # blocking filesystem work and must never run on the ASGI event-loop thread:
-    # a live 2026-08-09 trace caught this glob freezing every HTTP route and
-    # WebSocket for 15 seconds.  Keep the walk sequential (one disk worker, not
-    # one per mission) so a large archive cannot turn into an I/O stampede.
-    artifact_counts = await asyncio.to_thread(_count_all_deliverables, entries)
 
     sessions: list[dict[str, Any]] = []
     # Map dir-name → mission-id prefix derived from the dir-name itself.
@@ -561,23 +610,7 @@ async def list_outputs(request: Request) -> OutputsResponse:
     continuation = await _live_continuation_map(request)
 
     for entry in entries:
-        # Skip worktree-slug-only dirs (``<ts>__<utterance>__<short>``). Their
-        # ``short`` is an unrelated ``uuid.uuid4().hex[:8]`` from
-        # ``WorktreeManager.create`` and has no mission-id mapping, so they
-        # would render as ``status="unknown"`` cards next to their canonical
-        # ``mission_<short>`` sibling — that's the "two sub-agents for one
-        # task" UX bug reported on 2026-05-26. The worktree dir is temporary
-        # scaffolding (cleaned in ``Controller._run_task_with_critic_loop``
-        # finally); power users can still address it via
-        # ``/api/outputs/{slug}/artifacts`` directly.
-        #
-        # A STANDALONE run is the documented exception: it has no
-        # ``mission_<short>`` sibling to be a duplicate of, so skipping it does
-        # not de-duplicate anything — it just hides the run entirely. An
-        # on-demand visualisation is the first of these; see
-        # dodaios/missions/standalone_run.py for why the exception is a marker
-        # file rather than a naming trick.
-        standalone = read_standalone_marker(entry)
+        standalone = standalone_markers.get(entry)
         if standalone is None and dir_to_mission_prefix.get(entry.name) is None:
             continue
         parsed = _parse_slug(entry.name)
@@ -594,10 +627,7 @@ async def list_outputs(request: Request) -> OutputsResponse:
         # Persistent mission_* dirs have no timestamp in the slug — fall back
         # to mtime so the sidebar still sorts newest-first sensibly.
         if parsed["started_at"] is None:
-            try:
-                parsed["started_at"] = entry.stat().st_mtime
-            except OSError:  # an unreadable folder keeps no start time
-                pass
+            parsed["started_at"] = entry_mtimes.get(entry)
         prefix = dir_to_mission_prefix.get(entry.name)
         # Look up by the mission-id prefix encoded in the dir-name. For
         # worktree slug-style dirs this is ``None`` and the row stays
@@ -695,7 +725,24 @@ def _count_all_deliverables(entries: list[Path]) -> dict[Path, int]:
 
 
 def _count_deliverables(session_dir: Path) -> int:
-    """Count genuine archived files without reading their contents."""
+    """Count genuine archived files without reading their contents (mtime-cached)."""
+    tasks_dir = session_dir / "tasks"
+    tasks_mtime = _entry_mtime_ns(tasks_dir)
+    if tasks_mtime == 0:
+        return 0
+    sig_parts = [_entry_mtime_ns(session_dir), tasks_mtime]
+    try:
+        for task_child in tasks_dir.iterdir():
+            files_dir = task_child / "artifacts" / "files"
+            fm = _entry_mtime_ns(files_dir)
+            if fm:
+                sig_parts.append(fm)
+    except OSError:  # tasks folder disappeared mid-scan; treat as zero deliverables
+        return 0
+    sig = tuple(sig_parts)
+    cached = _DELIVERABLE_CACHE.get(session_dir)
+    if cached is not None and cached[0] == sig:
+        return cached[1]
     count = 0
     try:
         for child in session_dir.glob("tasks/*/artifacts/files/**/*"):
@@ -709,6 +756,9 @@ def _count_deliverables(session_dir: Path) -> int:
                 count += 1
     except OSError as exc:
         logger.debug("outputs: deliverable count failed for %s: %s", session_dir, exc)
+    if len(_DELIVERABLE_CACHE) >= 1024:
+        _DELIVERABLE_CACHE.clear()
+    _DELIVERABLE_CACHE[session_dir] = (sig, count)
     return count
 
 

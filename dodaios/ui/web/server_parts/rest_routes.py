@@ -3,12 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import os
+import shutil
+import threading
+import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import Response
 from loguru import logger
 from pydantic import BaseModel
+
+try:
+    import orjson as _orjson
+except ImportError:
+    _orjson = None  # type: ignore[assignment]
 
 from dodaios import __version__
 from dodaios.core import module_health
@@ -20,6 +32,210 @@ from dodaios.terminal import discover_shells
 
 if TYPE_CHECKING:
     pass
+
+_REST_CACHE_LOCK = threading.Lock()
+_CONFIG_JSON_CACHE: tuple[tuple[Any, ...], bytes, str] | None = None
+_PLUGINS_CACHE: tuple[int, float, dict[str, list[str]]] | None = None
+_PLUGINS_TTL_S = 60.0
+_BINARY_DETECT_CACHE: dict[tuple[str, str], tuple[float, str | None]] = {}
+_BINARY_DETECT_TTL_S = 30.0
+_MEMORY_FACTS_CACHE: tuple[Path, tuple[int, int] | None, dict[str, Any]] | None = None
+_AGENT_STATUS_CACHE: tuple[tuple[Any, ...], float, dict[str, Any]] | None = None
+_AGENT_STATUS_TTL_S = 15.0
+
+
+def _serialize_config_cached(cfg: Any) -> tuple[bytes, str]:
+    """Return ``(json_bytes, weak_etag)`` for *cfg*, cached by config identity."""
+    global _CONFIG_JSON_CACHE
+    key = (
+        id(cfg),
+        getattr(getattr(cfg, "brain", None), "primary", None),
+        getattr(getattr(cfg, "brain", None), "reply_language", None),
+        getattr(getattr(cfg, "ui", None), "theme", None),
+        getattr(getattr(cfg, "ui", None), "language", None),
+    )
+    with _REST_CACHE_LOCK:
+        if _CONFIG_JSON_CACHE is not None and _CONFIG_JSON_CACHE[0] == key:
+            return _CONFIG_JSON_CACHE[1], _CONFIG_JSON_CACHE[2]
+    if _orjson is not None:
+        raw = _orjson.dumps(cfg.model_dump(), option=_orjson.OPT_NON_STR_KEYS, default=str)
+    else:
+        raw = json.dumps(cfg.model_dump(mode="json"), separators=(",", ":")).encode("utf-8")
+    etag = f'W/"{hashlib.blake2b(raw, digest_size=8).hexdigest()}"'
+    with _REST_CACHE_LOCK:
+        _CONFIG_JSON_CACHE = (key, raw, etag)
+    return raw, etag
+
+
+def _detect_bridge_binary_cached(binary_path: str) -> str | None:
+    """Resolve the bridge binary on PATH with a 30s PATH-keyed cache."""
+    path_env = os.environ.get("PATH", "")
+    cache_key = (binary_path, path_env)
+    now = time.monotonic()
+    with _REST_CACHE_LOCK:
+        hit = _BINARY_DETECT_CACHE.get(cache_key)
+        if hit is not None and now - hit[0] < _BINARY_DETECT_TTL_S:
+            return hit[1]
+    found = shutil.which(binary_path)
+    if not found:
+        for ext in (".cmd", ".ps1", ".exe"):
+            cand = shutil.which(binary_path + ext)
+            if cand:
+                found = cand
+                break
+    with _REST_CACHE_LOCK:
+        if len(_BINARY_DETECT_CACHE) >= 32:
+            _BINARY_DETECT_CACHE.clear()
+        _BINARY_DETECT_CACHE[cache_key] = (now, found)
+    return found
+
+
+def _read_memory_facts_cached() -> dict[str, Any]:
+    """Read ``core_memory.json`` off-loop with stat-based caching."""
+    global _MEMORY_FACTS_CACHE
+    from dodaios.core.config import DATA_DIR
+    from dodaios.memory import CORE_MEMORY_FILENAME, CoreMemory
+
+    path = DATA_DIR / CORE_MEMORY_FILENAME
+    try:
+        st = path.stat()
+        stat_id: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+    except OSError:  # missing memory file is loaded as empty core memory
+        stat_id = None
+    with _REST_CACHE_LOCK:
+        if (
+            _MEMORY_FACTS_CACHE is not None
+            and _MEMORY_FACTS_CACHE[0] == path
+            and _MEMORY_FACTS_CACHE[1] == stat_id
+        ):
+            return _MEMORY_FACTS_CACHE[2]
+    mem = CoreMemory.load(path)
+    data = mem.all()
+    with _REST_CACHE_LOCK:
+        _MEMORY_FACTS_CACHE = (path, stat_id, data)
+    return data
+
+
+def _invalidate_memory_facts_cache() -> None:
+    global _MEMORY_FACTS_CACHE
+    with _REST_CACHE_LOCK:
+        _MEMORY_FACTS_CACHE = None
+
+
+def _collect_agent_status_io(
+    binary_path: str, mappings: tuple[Any, ...]
+) -> tuple[str | None, dict[str, tuple[bool, bool]], str, bool, bool]:
+    """Batch all sync disk/keyring/PATH lookups for ``/api/jarvis-agent/status`` in one thread."""
+    from dodaios.core.config import (
+        get_jarvis_agent_secret,
+        get_provider_secret,
+        get_secret,
+        jarvis_agent_secret_slot,
+    )
+
+    binary_detected = _detect_bridge_binary_cached(binary_path)
+    flags: dict[str, tuple[bool, bool]] = {}
+    for mapping in mappings:
+        slot = jarvis_agent_secret_slot(mapping.jarvis)
+        try:
+            dedicated = bool(slot and get_secret(slot[0], env_fallback=slot[1]))
+            shared = bool(get_provider_secret(mapping.jarvis))
+        except Exception:  # broad-except: one unreadable store hides no other row  # noqa: BLE001
+            dedicated, shared = False, False
+        flags[mapping.jarvis] = (dedicated, shared)
+
+    claude_oauth_status = ""
+    try:
+        from dodaios.claude_credentials import freshest_claude_oauth
+
+        claude_oauth_status = str(freshest_claude_oauth().status or "")
+    except (ImportError, OSError, ValueError, RuntimeError):  # missing/corrupt OAuth file -> absent
+        claude_oauth_status = ""
+
+    try:
+        codex_key = bool(get_secret("codex_openai_api_key", env_fallback="CODEX_OPENAI_API_KEY"))
+    except (OSError, RuntimeError, ValueError):  # unreadable secret slot counts as absent
+        codex_key = False
+    try:
+        antigravity_key = bool(get_jarvis_agent_secret("gemini"))
+    except (OSError, RuntimeError, ValueError):  # unreadable secret slot counts as absent
+        antigravity_key = False
+    return binary_detected, flags, claude_oauth_status, codex_key, antigravity_key
+
+
+def _bootstrap_config_and_settings(request: Request, cfg: Any) -> dict[str, Any]:
+    """Assemble sync-readable bootstrap sections (config, appearance, languages, onboarding)."""
+    from dodaios.core.config import load_config, resolve_config_path
+
+    try:
+        live_cfg = load_config()
+    except (OSError, ValueError, RuntimeError) as exc:  # fall back to boot cfg
+        logger.debug("bootstrap fresh config read failed: %s", exc)
+        live_cfg = cfg
+
+    ui_theme = str(getattr(getattr(live_cfg, "ui", None), "theme", "dark"))
+    ui_lang = str(getattr(getattr(live_cfg, "ui", None), "language", "en"))
+
+    try:
+        from dodaios.core.locales import supported_ui_locales
+
+        ui_options = list(supported_ui_locales())
+    except (ImportError, OSError, RuntimeError):  # locale catalog optional in minimal builds
+        ui_options = ["en", "de"]
+
+    brain = getattr(request.app.state, "brain", None)
+    reply_lang = str(
+        getattr(brain, "reply_language", None)
+        or getattr(getattr(live_cfg, "brain", None), "reply_language", "auto")
+    )
+    try:
+        from dodaios.brain.manager import SUPPORTED_REPLY_LANGUAGES
+
+        reply_options = list(SUPPORTED_REPLY_LANGUAGES)
+    except (ImportError, AttributeError):  # brain module optional during early/minimal boot
+        reply_options = ["auto", "en", "de"]
+
+    try:
+        from dodaios.setup.onboarding_fastpath import state_payload as onboarding_payload
+
+        onboarding_state = onboarding_payload(resolve_config_path())
+    except (ImportError, OSError, ValueError, RuntimeError) as exc:
+        logger.debug("bootstrap onboarding_state fallback: %s", exc)
+        onboarding_state = {"completed": False, "skipped": False, "terms_accepted": False}
+
+    return {
+        "config": cfg.model_dump(),
+        "appearance": {"theme": ui_theme, "options": ["dark", "light", "system"]},
+        "ui_language": {"language": ui_lang, "options": ui_options},
+        "reply_language": {"language": reply_lang, "options": reply_options},
+        "onboarding_state": onboarding_state,
+    }
+
+
+async def _build_ui_bootstrap(
+    request: Request, server: Any, cfg: Any, instance_name: str
+) -> dict[str, Any]:
+    """Consolidated first-paint bootstrap payload served from cached primitives."""
+    sync_part = await asyncio.to_thread(_bootstrap_config_and_settings, request, cfg)
+    try:
+        from ..status_light_routes import status_light as get_status_light
+
+        light = await get_status_light(request)
+    except Exception as exc:  # broad-except: partial fallback during early boot  # noqa: BLE001
+        logger.debug("bootstrap status_light fallback: %s", exc)
+        light = {"state": "idle", "items": []}
+
+    return {
+        **sync_part,
+        "health": {
+            "ok": True,
+            "version": __version__,
+            "instance": instance_name,
+            "degraded": module_health.degraded_names(),
+        },
+        "status_light": light,
+        "voice_status": {"ready": bool(getattr(server, "_voice_ready", False))},
+    }
 
 
 
@@ -74,15 +290,45 @@ class RestRoutesMixin(_HostBase):
             # no-op instead of returning FastAPI's 405 Method Not Allowed.
             return Response(status_code=204)
 
-        @app.get("/api/config")
-        async def get_config() -> dict[str, Any]:
+        @app.get("/api/ui/bootstrap", response_model=None)
+        async def ui_bootstrap(request: Request, response: Response) -> dict[str, Any]:
+            """Consolidated first-paint payload for the desktop shell."""
+            response.headers["Cache-Control"] = "no-store, max-age=0"
+            return await _build_ui_bootstrap(request, self, cfg, _instance_name())
+
+        @app.get("/api/config", response_model=None)
+        async def get_config(request: Request) -> Response:
             # Read-only snapshot — secrets are, by design, never in the config.
-            return cfg.model_dump()
+            raw, etag = _serialize_config_cached(cfg)
+            if_none_match = request.headers.get("if-none-match", "")
+            if if_none_match and etag in if_none_match:
+                return Response(
+                    status_code=304,
+                    headers={"ETag": etag, "Cache-Control": "no-cache"},
+                )
+            return Response(
+                content=raw,
+                media_type="application/json",
+                headers={"ETag": etag, "Cache-Control": "no-cache"},
+            )
 
         @app.get("/api/plugins")
         async def get_plugins() -> dict[str, list[str]]:
+            global _PLUGINS_CACHE
+            now = time.monotonic()
+            fn_id = id(list_all_plugins)
+            with _REST_CACHE_LOCK:
+                if (
+                    _PLUGINS_CACHE is not None
+                    and _PLUGINS_CACHE[0] == fn_id
+                    and now - _PLUGINS_CACHE[1] < _PLUGINS_TTL_S
+                ):
+                    return _PLUGINS_CACHE[2]
             try:
-                return list_all_plugins()
+                result = await asyncio.to_thread(list_all_plugins)
+                with _REST_CACHE_LOCK:
+                    _PLUGINS_CACHE = (fn_id, time.monotonic(), result)
+                return result
             except Exception as exc:  # noqa: BLE001
                 logger.opt(exception=exc).warning("Plugin discovery failed")
                 return {}
@@ -169,8 +415,6 @@ class RestRoutesMixin(_HostBase):
             Contract: docs/jarvis-agents-bridge.md §4.3 wizard/setup extension.
             The endpoint returns NO secrets — only a boolean for whether a key is set.
             """
-            import shutil
-
             from ..agent_status import subscription_statuses
 
             codex_bin = getattr(getattr(cfg, "codex", None), "binary_path", "") or None
@@ -232,74 +476,38 @@ class RestRoutesMixin(_HostBase):
                 model_resolved = f"{provider_slug}/{primary_deep_model}"
 
             binary_path = oc_cfg.binary_path if oc_cfg is not None else "openclaw"
-
-            def _detect_binary() -> str | None:
-                """Resolve the bridge binary — up to four full PATH scans."""
-                found = shutil.which(binary_path)
-                if found:
-                    return found
-                for ext in (".cmd", ".ps1", ".exe"):
-                    cand = shutil.which(binary_path + ext)
-                    if cand:
-                        return cand
-                return None
-
-            # Off the loop: a PATH scan walks every directory on PATH, and on a
-            # long Windows PATH that is the slowest thing this route does. Left
-            # inline it froze every other section for as long as it took.
-            binary_detected: str | None = await asyncio.to_thread(_detect_binary)
+            (
+                binary_detected,
+                key_flags_map,
+                claude_oauth_status,
+                codex_key,
+                antigravity_key,
+            ) = await asyncio.to_thread(_collect_agent_status_io, binary_path, MAPPINGS)
 
             from dodaios.brain.assistant_name import agent_brand
-            from dodaios.core.config import (
-                get_jarvis_agent_secret,
-                get_provider_secret,
-                get_secret,
-                jarvis_agent_secret_slot,
-            )
+            from dodaios.core.config import jarvis_agent_secret_slot
             from dodaios.ui.web.provider_spec import get_spec
 
             # Display brand follows the wake-word-derived assistant name.
             brand = agent_brand(cfg)
 
-            def _key_flags(
-                slot: tuple[str, str] | None, provider: str
-            ) -> tuple[bool, bool]:
-                """Whether a dedicated and/or a shared credential exists."""
-                try:
-                    dedicated = bool(slot and get_secret(slot[0], env_fallback=slot[1]))
-                    shared = bool(get_provider_secret(provider))
-                except Exception:  # noqa: BLE001 — one unreadable store hides no other row
-                    return False, False
-                return dedicated, shared
-
             mapping_rows = []
             for mapping in MAPPINGS:
                 slot = jarvis_agent_secret_slot(mapping.jarvis)
                 secret_key = slot[0] if slot else None
-                # Off the loop: each of these reads the OS credential store,
-                # which blocks for as long as that store feels like taking.
-                dedicated_key_set, shared_key_set = await asyncio.to_thread(
-                    _key_flags, slot, mapping.jarvis
+                dedicated_key_set, shared_key_set = key_flags_map.get(
+                    mapping.jarvis, (False, False)
                 )
                 api_key_set = dedicated_key_set or shared_key_set
                 oauth_connected = False
                 oauth_stale = False
-                # Claude subscription auth is owned by the CLI. Its status
-                # command covers platform-native stores such as macOS Keychain;
-                # the legacy bearer-file check only preserves the recoverable
-                # expired state for older Linux/Windows installs.
                 if mapping.jarvis == "claude-api":
                     try:
-                        from dodaios.claude_credentials import (
-                            freshest_claude_oauth,
-                        )
-
                         auth_status = auth_statuses["claude"]
                         oauth_connected = bool(
                             auth_status.connected and auth_status.mode == "subscription"
                         )
-                        snapshot_status = freshest_claude_oauth().status
-                        oauth_stale = not oauth_connected and snapshot_status == "expired"
+                        oauth_stale = not oauth_connected and claude_oauth_status == "expired"
                     except Exception:  # noqa: BLE001
                         oauth_connected = False
                         oauth_stale = False
@@ -382,15 +590,6 @@ class RestRoutesMixin(_HostBase):
             except Exception:  # noqa: BLE001
                 codex_connected = False
                 codex_installed = False
-            try:
-                codex_key = bool(
-                    get_secret(
-                        "codex_openai_api_key",
-                        env_fallback="CODEX_OPENAI_API_KEY",
-                    )
-                )
-            except Exception:  # noqa: BLE001
-                codex_key = False
             mapping_rows.append(
                 {
                     "jarvis": "openai-codex",
@@ -438,10 +637,6 @@ class RestRoutesMixin(_HostBase):
                 )
             except Exception:  # noqa: BLE001
                 antigravity_connected = False
-            try:
-                antigravity_key = bool(get_jarvis_agent_secret("gemini"))
-            except Exception:  # noqa: BLE001
-                antigravity_key = False
             antigravity_ready = (
                 antigravity_provider_ready(
                     antigravity_status,
@@ -554,32 +749,45 @@ class RestRoutesMixin(_HostBase):
         async def jarvis_agent_status() -> dict[str, Any]:
             """Read bridge configuration and provider credential readiness without secrets."""
             nonlocal pending_agent_status
-            from ..agent_status import observe_status_result
+            global _AGENT_STATUS_CACHE
+            from dodaios.core.config import secret_generation
 
-            # Several windows ask together. Share only unfinished work so a new
-            # read after a login or config change still gets a fresh snapshot.
+            from ..agent_status import observe_status_result, subscription_statuses
+
+            cache_key = (
+                id(cfg),
+                secret_generation(),
+                os.environ.get("PATH", ""),
+                id(subscription_statuses),
+                getattr(getattr(cfg.brain, "worker", None), "provider", None),
+                getattr(cfg.brain, "primary", None),
+            )
+            now = time.monotonic()
+            with _REST_CACHE_LOCK:
+                if (
+                    _AGENT_STATUS_CACHE is not None
+                    and _AGENT_STATUS_CACHE[0] == cache_key
+                    and now - _AGENT_STATUS_CACHE[1] < _AGENT_STATUS_TTL_S
+                ):
+                    return _AGENT_STATUS_CACHE[2]
+
+            # Several windows ask together. Share unfinished work, then cache briefly.
             if pending_agent_status is None or pending_agent_status.done():
                 pending_agent_status = asyncio.create_task(_jarvis_agent_status_snapshot())
                 pending_agent_status.add_done_callback(observe_status_result)
-            return await asyncio.shield(pending_agent_status)
+            result = await asyncio.shield(pending_agent_status)
+            with _REST_CACHE_LOCK:
+                _AGENT_STATUS_CACHE = (cache_key, time.monotonic(), result)
+            return result
 
         @app.get("/api/memory/facts")
         async def get_memory_facts() -> dict[str, Any]:
-            """Returns the core memory (persona, user facts, preferences).
-
-            The frontend shows this in the notes view, so the user can see
-            what Jarvis has remembered. core_memory.json is automatically
-            injected into the system prompt on the next brain call — so this
-            view is a read-only mirror of the persistent memory state.
-            """
-            from dodaios.core.config import DATA_DIR
-            from dodaios.memory import CORE_MEMORY_FILENAME, CoreMemory
-
+            """Returns the core memory (persona, user facts, preferences)."""
             from ..error_text import LOG_HINT
 
             try:
-                mem = CoreMemory.load(DATA_DIR / CORE_MEMORY_FILENAME)
-                return {"ok": True, "data": mem.all()}
+                data = await asyncio.to_thread(_read_memory_facts_cached)
+                return {"ok": True, "data": data}
             except Exception as exc:  # noqa: BLE001
                 logger.opt(exception=exc).warning("Memory read error")
                 return {"ok": False, "error": "memory read failed. " + LOG_HINT, "data": {}}
@@ -597,9 +805,13 @@ class RestRoutesMixin(_HostBase):
             if not fact:
                 return {"ok": False, "error": "fact is missing"}
             try:
-                mem = CoreMemory.load(DATA_DIR / CORE_MEMORY_FILENAME)
-                mem.add_fact(fact, category=category)
-                return {"ok": True, "data": mem.all()}
+                def _add() -> dict[str, Any]:
+                    mem = CoreMemory.load(DATA_DIR / CORE_MEMORY_FILENAME)
+                    mem.add_fact(fact, category=category)
+                    _invalidate_memory_facts_cache()
+                    return mem.all()
+
+                return {"ok": True, "data": await asyncio.to_thread(_add)}
             except Exception as exc:  # noqa: BLE001
                 logger.opt(exception=exc).warning("Memory write error")
                 return {"ok": False, "error": "memory write failed. " + LOG_HINT}
@@ -617,18 +829,20 @@ class RestRoutesMixin(_HostBase):
             if not fact:
                 return {"ok": False, "error": "fact is missing"}
             try:
-                mem = CoreMemory.load(DATA_DIR / CORE_MEMORY_FILENAME)
-                ok = mem.remove_fact(fact, category=category)
-                return {"ok": ok, "data": mem.all()}
+                def _remove() -> tuple[bool, dict[str, Any]]:
+                    mem = CoreMemory.load(DATA_DIR / CORE_MEMORY_FILENAME)
+                    ok = mem.remove_fact(fact, category=category)
+                    _invalidate_memory_facts_cache()
+                    return ok, mem.all()
+
+                ok, data = await asyncio.to_thread(_remove)
+                return {"ok": ok, "data": data}
             except Exception as exc:  # noqa: BLE001
                 logger.opt(exception=exc).warning("Memory delete error")
                 return {"ok": False, "error": "memory delete failed. " + LOG_HINT}
 
         @app.get("/api/terminal/shells")
         async def terminal_shells() -> dict[str, Any]:
-            """Returns all shells installed on this system.
-
-            The frontend uses this to populate the shell dropdown with only
-            available options — no "command not found" on spawn.
-            """
-            return {"shells": [{"id": s.id, "label": s.label} for s in discover_shells()]}
+            """Returns all shells installed on this system."""
+            shells = await asyncio.to_thread(discover_shells)
+            return {"shells": [{"id": s.id, "label": s.label} for s in shells]}

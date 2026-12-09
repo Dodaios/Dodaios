@@ -1,32 +1,110 @@
 import { useEffect, useRef, useState } from "react";
-import { useReducedMotion } from "framer-motion";
 
 import { resolvePetAnimation, type PetState } from "@/lib/petStates";
 import type { Pet } from "@/lib/petsApi";
 import { cn } from "@/lib/utils";
+import {
+  isWindowPaused,
+  subscribeWindowActivity,
+  usePrefersReducedMotion,
+  useWindowActive,
+} from "@/lib/windowActivity";
+
+/**
+ * Shared sprite animation clock: all mounted PetSprites share a single timer
+ * instead of each spawning its own independent `setInterval`. The clock only
+ * runs while at least one visible sprite needs stepping and the window is
+ * active.
+ */
+interface SpriteTickerEntry {
+  intervalMs: number;
+  lastStepAt: number;
+  tick: () => boolean;
+}
+
+const spriteTickers = new Set<SpriteTickerEntry>();
+let sharedClockTimer: number | null = null;
+let sharedClockPeriodMs = 0;
+let windowUnsubscribe: (() => void) | null = null;
+
+function stopSharedClock(): void {
+  if (sharedClockTimer !== null) {
+    window.clearInterval(sharedClockTimer);
+    sharedClockTimer = null;
+    sharedClockPeriodMs = 0;
+  }
+}
+
+function stepSharedClock(): void {
+  if (isWindowPaused() || spriteTickers.size === 0) {
+    stopSharedClock();
+    return;
+  }
+  const now = Date.now();
+  let removed = false;
+  for (const entry of [...spriteTickers]) {
+    if (now - entry.lastStepAt + 1 < entry.intervalMs) continue;
+    // Advance by whole intervals so fake-timer leaps stay phase-accurate.
+    const steps = Math.max(1, Math.floor((now - entry.lastStepAt + 1) / entry.intervalMs));
+    entry.lastStepAt += steps * entry.intervalMs;
+    for (let i = 0; i < steps; i += 1) {
+      if (!entry.tick()) {
+        spriteTickers.delete(entry);
+        removed = true;
+        break;
+      }
+    }
+  }
+  if (removed) syncSharedClock();
+}
+
+function syncSharedClock(): void {
+  if (typeof window === "undefined") return;
+  if (spriteTickers.size === 0 || isWindowPaused()) {
+    stopSharedClock();
+    if (spriteTickers.size === 0 && windowUnsubscribe) {
+      windowUnsubscribe();
+      windowUnsubscribe = null;
+    }
+    return;
+  }
+  if (!windowUnsubscribe) {
+    windowUnsubscribe = subscribeWindowActivity(() => syncSharedClock());
+  }
+  let fastest = Number.POSITIVE_INFINITY;
+  for (const entry of spriteTickers) {
+    if (entry.intervalMs < fastest) fastest = entry.intervalMs;
+  }
+  const desired = Math.max(16, Math.round(fastest));
+  if (sharedClockTimer !== null && sharedClockPeriodMs === desired) return;
+  stopSharedClock();
+  sharedClockPeriodMs = desired;
+  sharedClockTimer = window.setInterval(stepSharedClock, desired);
+}
+
+function registerSpriteTicker(intervalMs: number, tick: () => boolean): () => void {
+  const entry: SpriteTickerEntry = {
+    intervalMs: Math.max(16, intervalMs),
+    lastStepAt: Date.now(),
+    tick,
+  };
+  spriteTickers.add(entry);
+  syncSharedClock();
+  return () => {
+    spriteTickers.delete(entry);
+    syncSharedClock();
+  };
+}
 
 /**
  * One pet, one state, drawn straight from its sprite sheet.
  *
- * The frame is a `frame_size` square of the sheet shown as a CSS background,
- * then enlarged by an INTEGER factor with nearest-neighbour sampling, so the
- * pixels stay crisp squares the way the desktop draws them. The sheet's own
- * size is never needed: the cell is cut at source scale and the whole box is
- * scaled with a transform.
- *
- * Frames advance on a small timer that writes the background position
- * directly (no React render per frame), at the manifest's fps — the same
- * order the desktop plays (`spriteFrameAt`): a looping row wraps and shows its
- * accent cells (a blink) only every few loops, a one-shot row holds its last
- * frame, and the talking row (drawn closed to widest) swings back and forth.
- * The timer stops while the sprite is off-screen, and under
- * `prefers-reduced-motion` the sprite shows frame 0 and never moves.
- *
- * `px` asks for an exact edge length instead: the app's own marks (the
- * sidebar, the greeting, a trace's live line) are smaller than one source
- * frame. A whole-number factor stays pixel-crisp; a fractional one is
- * resampled smoothly, because nearest-neighbour at, say, 0.42 drops whole
- * rows of the outline.
+ * The active row strip (`frames * frame_size` wide) is placed inside an
+ * `overflow: hidden` box sized to one scaled cell, and each animation step
+ * shifts the strip purely via GPU compositor `transform: scale(f) translate3d(...)`
+ * rather than mutating `backgroundPosition` (avoiding main-thread Paint/Raster
+ * and AXTree invalidation on every tick). All visible sprites share one clock
+ * and stop automatically when off-screen, paused, or under reduced motion.
  */
 export function PetSprite({
   pet,
@@ -48,7 +126,8 @@ export function PetSprite({
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const cellRef = useRef<HTMLDivElement>(null);
-  const reduced = useReducedMotion() ?? false;
+  const reduced = usePrefersReducedMotion();
+  const windowActive = useWindowActive();
   const onScreen = useOnScreen(boxRef);
 
   const size = pet.frame_size;
@@ -67,21 +146,23 @@ export function PetSprite({
   useEffect(() => {
     const cell = cellRef.current;
     if (!cell || !drawable) return;
+    let currentFrame = -1;
     const place = (frame: number) => {
-      cell.style.backgroundPosition = `${-frame * size}px ${-row * size}px`;
+      if (frame === currentFrame) return;
+      currentFrame = frame;
+      cell.style.transform = `scale(${factor}) translate3d(${-frame * size}px, 0px, 0)`;
     };
     place(0);
-    if (frames <= 1 || reduced || !onScreen) return;
+    if (frames <= 1 || reduced || !onScreen || !windowActive) return;
     let step = 0;
-    const timer = window.setInterval(() => {
+    return registerSpriteTicker(1000 / Math.max(1, fps), () => {
       step += 1;
       if (!loop && !swing && step >= frames) {
-        window.clearInterval(timer);
-        return;
+        return false;
       }
       place(spriteFrameAt(step, frames, { loop, accentFrames, accentEvery, swing }));
-    }, 1000 / Math.max(1, fps));
-    return () => window.clearInterval(timer);
+      return true;
+    });
     // Primitives only: the animation object is rebuilt on every render, and
     // depending on it would restart the row each time a parent repaints.
   }, [
@@ -94,8 +175,10 @@ export function PetSprite({
     accentEvery,
     swing,
     size,
+    factor,
     reduced,
     onScreen,
+    windowActive,
     pet.sheet_url,
   ]);
 
@@ -116,11 +199,11 @@ export function PetSprite({
           data-testid="pet-sprite-cell"
           className={cn("absolute left-0 top-0 bg-no-repeat", crisp && "[image-rendering:pixelated]")}
           style={{
-            width: size,
+            width: size * Math.max(1, frames),
             height: size,
             backgroundImage: `url("${pet.sheet_url.replace(/"/g, "%22")}")`,
             backgroundPosition: `0px ${-row * size}px`,
-            transform: `scale(${factor})`,
+            transform: `scale(${factor}) translate3d(0px, 0px, 0)`,
             transformOrigin: "0 0",
           }}
         />

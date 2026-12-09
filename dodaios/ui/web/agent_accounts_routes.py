@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import threading
 import time
 from typing import Any
 from uuid import UUID
@@ -82,8 +84,43 @@ def _display_name(platform: str) -> str:
     return entry.display_name if entry is not None else platform
 
 
-def _collect() -> dict[str, Any]:
+_ACCOUNTS_CACHE_LOCK = threading.Lock()
+_ACCOUNTS_CACHE_GEN: int = 0
+_ACCOUNTS_CACHE: tuple[tuple[Any, ...], float, dict[str, Any]] | None = None
+_ACCOUNTS_CACHE_TTL_S = 15.0
+
+
+def _invalidate_accounts_cache() -> None:
+    global _ACCOUNTS_CACHE_GEN, _ACCOUNTS_CACHE
+    with _ACCOUNTS_CACHE_LOCK:
+        _ACCOUNTS_CACHE_GEN += 1
+        _ACCOUNTS_CACHE = None
+
+
+def _collect(*, bypass_cache: bool = False) -> dict[str, Any]:
     """Every account of every platform, described, plus who is active."""
+    global _ACCOUNTS_CACHE
+    from dodaios.claude_auth import auth_cache_generation
+    from dodaios.core.config import DATA_DIR
+
+    cache_key = (
+        _ACCOUNTS_CACHE_GEN,
+        auth_cache_generation(),
+        os.environ.get("PATH", ""),
+        str(DATA_DIR),
+        id(agent_accounts.snapshots),
+        id(agent_accounts.active_account),
+        id(google_usage.seat),
+    )
+    if not bypass_cache:
+        now = time.monotonic()
+        with _ACCOUNTS_CACHE_LOCK:
+            if (
+                _ACCOUNTS_CACHE is not None
+                and _ACCOUNTS_CACHE[0] == cache_key
+                and now - _ACCOUNTS_CACHE[1] < _ACCOUNTS_CACHE_TTL_S
+            ):
+                return _ACCOUNTS_CACHE[2]
     groups = [
         {
             "platform": platform,
@@ -109,7 +146,10 @@ def _collect() -> dict[str, Any]:
                 "accounts": [seat.to_dict()],
             }
         )
-    return {"platforms": groups}
+    result = {"platforms": groups}
+    with _ACCOUNTS_CACHE_LOCK:
+        _ACCOUNTS_CACHE = (cache_key, time.monotonic(), result)
+    return result
 
 
 @router.get("", summary="Stored subscriptions per coding CLI")
@@ -228,7 +268,12 @@ async def create_account(req: AccountCreateRequest) -> dict[str, Any]:
     except AccountError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     snapshot = await asyncio.to_thread(agent_accounts.describe, account)
-    return {"ok": True, "account": snapshot.to_dict(), **await asyncio.to_thread(_collect)}
+    _invalidate_accounts_cache()
+    return {
+        "ok": True,
+        "account": snapshot.to_dict(),
+        **await asyncio.to_thread(_collect, bypass_cache=True),
+    }
 
 
 @router.put("/active", summary="Switch which subscription new terminals use")
@@ -247,11 +292,12 @@ async def set_active(req: ActiveRequest, request: Request) -> dict[str, Any]:
     from dodaios.ui.web.provider_routes import _invalidate_section_health_state
 
     _invalidate_section_health_state(request)
+    _invalidate_accounts_cache()
     return {
         "ok": True,
         "active_account": account.id,
         "message": f"New {platform} terminals will use {account.label}.",
-        **await asyncio.to_thread(_collect),
+        **await asyncio.to_thread(_collect, bypass_cache=True),
     }
 
 
@@ -345,6 +391,7 @@ async def get_login_flow(flow_id: str, request: Request) -> dict[str, Any]:
         from dodaios.ui.web.provider_routes import _invalidate_section_health_state
 
         _invalidate_section_health_state(request)
+        _invalidate_accounts_cache()
     return _flow_or_404(state)
 
 
@@ -376,7 +423,12 @@ async def rename(account_id: str, req: AccountRenameRequest) -> dict[str, Any]:
         account = await asyncio.to_thread(agent_accounts.rename_account, account_id, req.label)
     except AccountError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"ok": True, "account": account.to_dict(), **await asyncio.to_thread(_collect)}
+    _invalidate_accounts_cache()
+    return {
+        "ok": True,
+        "account": account.to_dict(),
+        **await asyncio.to_thread(_collect, bypass_cache=True),
+    }
 
 
 @router.delete(
@@ -400,8 +452,9 @@ async def delete(account_id: str, request: Request, remove_files: bool = False) 
     from dodaios.ui.web.provider_routes import _invalidate_section_health_state
 
     _invalidate_section_health_state(request)
+    _invalidate_accounts_cache()
     return {
         "ok": True,
         "message": f"{account.label} was removed.",
-        **await asyncio.to_thread(_collect),
+        **await asyncio.to_thread(_collect, bypass_cache=True),
     }

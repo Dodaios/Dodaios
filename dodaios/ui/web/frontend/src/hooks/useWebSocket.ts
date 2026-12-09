@@ -28,7 +28,6 @@ import { STT_FAILURE_REASONS } from "@/hooks/useDictation";
 import { useMicrophoneToast } from "@/hooks/useMicrophoneToast";
 import { usePermissionToast } from "@/hooks/usePermissionToast";
 import { handleAppshotEditRequest } from "@/store/appshotEditor";
-import { useDeckStore } from "@/store/deck";
 import { useDesignsStore } from "@/store/designs";
 import { MEMORY_WRITE_EVENT, useMemoryWrites } from "@/store/memoryWrites";
 import { useHomeStore } from "@/store/home";
@@ -36,7 +35,7 @@ import { useAgentChatStore } from "@/store/agentChat";
 import { invalidateAgentChatSessions } from "@/lib/agentChatApi";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { PANE_ACTIVITY_EVENT } from "@/store/workspacePanes";
-import { WSAudioLevel, WSEventEnvelope, WSWelcome } from "@/schema/ws";
+import { WSEventEnvelope, WSWelcome } from "@/schema/ws";
 import {
   useI18nStore,
   hydrateUiLanguage,
@@ -112,8 +111,44 @@ export function useWebSocket(): void {
         clearVoiceOutputLevel("native");
       },
       onMessage: (raw) => {
-        const welcome = WSWelcome.safeParse(raw);
-        if (welcome.success) {
+        if (!raw || typeof raw !== "object") return;
+        const frame = raw as {
+          type?: unknown;
+          input?: unknown;
+          output?: unknown;
+          event_name?: unknown;
+        };
+
+        // Fast-path 30 Hz audio level frames: zero allocations and zero
+        // validator overhead. Skip redundant writes when already silent.
+        if (frame.type === "audio.level") {
+          const input = frame.input;
+          if (typeof input === "number" && Number.isFinite(input) && input >= 0 && input <= 1) {
+            const output = frame.output;
+            if (output === undefined) {
+              setVoiceInputLevel(input, "native");
+            } else if (
+              typeof output === "number" &&
+              Number.isFinite(output) &&
+              output >= 0 &&
+              output <= 1
+            ) {
+              setVoiceInputLevel(input, "native");
+              setVoiceOutputLevel(output, "native");
+            }
+          }
+          return;
+        }
+
+        // Fast-path bundle hot-reload push event (avoids polling GET / every 5s).
+        if (frame.type === "bundle_changed") {
+          window.dispatchEvent(new CustomEvent("dodaios:bundle-changed", { detail: raw }));
+          return;
+        }
+
+        if (frame.type === "welcome") {
+          const welcome = WSWelcome.safeParse(raw);
+          if (!welcome.success) return;
           // The real app sends `welcome` immediately after accepting the socket;
           // this — not the raw open — is the authoritative "connected" signal.
           setConnected(true);
@@ -153,19 +188,15 @@ export function useWebSocket(): void {
           return;
         }
 
-        const audioLevel = WSAudioLevel.safeParse(raw);
-        if (audioLevel.success) {
-          setVoiceInputLevel(audioLevel.data.input, "native");
-          // Absent (older backend) leaves the tap where it was rather than
-          // asserting silence — see lib/voiceOutputLevel on 0 vs null.
-          const out = audioLevel.data.output;
-          if (out !== undefined) setVoiceOutputLevel(out, "native");
-          return;
-        }
+        if (frame.type !== "event") return;
 
         const parsed = WSEventEnvelope.safeParse(raw);
         if (!parsed.success) return;
         const env = parsed.data;
+
+        if (env.event_name === "BundleChanged" || env.event_name === "bundle_changed") {
+          window.dispatchEvent(new CustomEvent("dodaios:bundle-changed", { detail: env.payload }));
+        }
 
         pushEvent({
           id: `${env.timestamp_ns}-${env.trace_id.slice(0, 8)}`,
@@ -279,13 +310,6 @@ export function useWebSocket(): void {
             }
           }
         }
-
-        // Mission deck: cost, computer-use, capture, terminals, wiki, words.
-        // The reducer hands back the same object for every event it does not
-        // read, so this is one cheap call, not a re-render per event.
-        useDeckStore
-          .getState()
-          .ingest(env.event_name, env.payload, Math.floor(env.timestamp_ns / 1_000_000));
 
         // Front page: the live transcript (heard words, spoken answers,
         // typed turns) the voice stage shows. Same shape of call; the

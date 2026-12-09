@@ -23,6 +23,14 @@ else:
     _HostBase = object
 
 
+_BG_TASKS_TO_CANCEL = (
+    "_anyio_pool_warm_task",
+    "_deferred_reload_task",
+    "_ambient_loops_task",
+    "_lazy_route_prewarm_task",
+)
+
+
 class LifecycleMixin(_HostBase):
     """``start()`` and ``stop()``: the boot order and the shutdown order."""
 
@@ -153,9 +161,10 @@ class LifecycleMixin(_HostBase):
             # this; the end of the deferred phase is the calm moment instead.
             self._schedule_anyio_pool_warm()
 
-        # Phase-6 mission stack — MissionManager with a DB path derived from
-        # the config's memory data_dir (same folder as data/jarvis.db, its
-        # own file data/missions.db). Recovery runs in start().
+        # Phase-6 mission stack — pre-import heavy mission modules off-loop on
+        # deferred desktop boots so _init_mission_stack never stalls the live UI.
+        if getattr(self, "_defer_feature_routes", False):
+            await asyncio.to_thread(self._prewarm_mission_imports)
         try:
             await self._init_mission_stack()
         except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — missions
@@ -190,96 +199,15 @@ class LifecycleMixin(_HostBase):
             )
         _boot_mark("flight_recorder")
 
-        # The self-change registry (versioned, gated, reversible self-changes).
-        _self_change = None
-        try:
-            import asyncio as _asyncio
-
-            from dodaios.self_change import wiring as _sc_wiring
-
-            _boot_loop = _asyncio.get_running_loop()
-            _self_change = _sc_wiring.install(
-                Path(self.cfg.memory.data_dir),
-                self.cfg,
-                lambda: _boot_loop,
-                publish=self.bus.publish,
-            )
-            self.app.state.self_change = _self_change
-        except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — self-change
-            module_health.report_failure("self-change", exc)
-            logger.opt(exception=exc).warning(
-                "self-change registry init failed — self-changes are not gated this run"
-            )
-
-        # The night cycle of the self-improvement kernel (docs/self-improvement.md):
-        # looks every ten minutes whether a night is due and the person is away.
-        if _self_change is not None:
-            try:
-                from dodaios.rsi import night as _night
-
-                _nights = _night.install(
-                    Path(self.cfg.memory.data_dir),
-                    _self_change,
-                    config=self.cfg,
-                    loop=_boot_loop,
-                )
-                _nights.start()
-                self.app.state.self_improvement = _nights
-            except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — self-improvement
-                module_health.report_failure("self-improvement", exc)
-                logger.opt(exception=exc).warning(
-                    "self-improvement nights not started — nothing is measured this run"
-                )
-
-        # The self-building loop's ledger: opens self_build.db, nothing else at
-        # boot. Observers and builders register themselves later.
-        try:
-            from dodaios.self_build.service import start as start_self_build
-
-            _self_build = start_self_build(
-                Path(self.cfg.memory.data_dir), lambda: self.cfg, publish=self.bus.publish
-            )
-            self.app.state.self_build = _self_build
-            _self_build.start_sweeper()
-            from dodaios.self_build.app import install_in_app
-
-            install_in_app(_self_build, self.app.state, self.bus)
-            self._start_project_loops(_self_build)
-            if _self_change is not None:
-                _sc_registry, _prev_hook = _self_change, _self_build._changed
-
-                def _mirror_hook(record: Any) -> None:
-                    _prev_hook(record)
-                    try:
-                        _sc_wiring.mirror_build(_sc_registry, record)
-                    except Exception:  # noqa: BLE001 - a mirror never costs the build
-                        logger.debug("self-change mirror failed", exc_info=True)
-
-                _self_build.ledger.set_change_hook(_mirror_hook)
-                _self_change.register_external_reverter(
-                    lambda change: _sc_wiring.revert_build(_self_build, change)
-                )
-        except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — self-build
-            module_health.report_failure("self-build", exc)
-            logger.opt(exception=exc).warning(
-                "self-build ledger init failed — nothing will be self-built this run"
-            )
-
-        # Jarvis' own self-learning loop: two bus subscriptions, nothing else
-        # at boot. Reviews run later in the background (dodaios/memory/learning).
-        try:
-            from dodaios.memory.learning.loop import start_learning
-
-            start_learning(self.cfg, self.bus)
-        except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — learning-loop
-            module_health.report_failure("learning-loop", exc)
-            logger.opt(exception=exc).warning(
-                "Learning loop init failed — the assistant will not learn this run"
-            )
+        # Offload heavy ambient loops (self-change, rsi.night, self-build,
+        # folio, learning-loop, notify, lead-triggers, rituals) into a
+        # background task whose imports run off-loop so the live ASGI loop is
+        # never frozen for seconds right after APP_INTERACTIVE.
+        self._ambient_loops_task = asyncio.create_task(
+            self._init_ambient_loops_bg(), name="ambient-loops-init"
+        )
 
         # Voice-session recorder + store for the transcription view.
-        # Sub-setup: runs sync (SQLite-WAL, no async loop needed), but is
-        # run in start() so the EventBus is guaranteed to be alive.
         try:
             self._init_session_stack()
         except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — sessions
@@ -322,6 +250,11 @@ class LifecycleMixin(_HostBase):
 
         # These owners must settle before shutdown closes their registries.
         self._schedule_registry_bootstraps()
+        lazy_mgr = getattr(self, "_lazy_route_manager", None)
+        if lazy_mgr is not None:
+            self._lazy_route_prewarm_task = asyncio.create_task(
+                lazy_mgr.prewarm_background(), name="lazy-route-prewarm"
+            )
 
         # Board aggregator as a never-ending task. run_forever() does an
         # on-startup run first and then sleeps 6h (Plan §5-A Decision #2).
@@ -368,46 +301,6 @@ class LifecycleMixin(_HostBase):
         self._channel_stack_task = asyncio.create_task(
             _init_channel_stack_guarded(), name="channel-bootstrap"
         )
-
-        # Desktop notifications and the reminder scheduler (dodaios/notify).
-        # Only the default app delivers: a second (dev) instance would tell
-        # every reminder twice. JARVIS_DEV_REMINDERS=1 lets the dev app tell
-        # its own data dir's reminders in its chat, without desktop
-        # notifications, to try how they read (docs/dev-instance.md).
-        try:
-            from dodaios.core.instance import current_instance
-            from dodaios.notify import wiring as notify_wiring
-
-            owns = current_instance().owns_ambient_duties
-            dev_reminders = not owns and os.environ.get("JARVIS_DEV_REMINDERS") == "1"
-            notify_wiring.install(
-                app_state=self.app.state,
-                bus=self.bus,
-                cfg=self.cfg,
-                get_service=lambda: getattr(self.app.state, "agent_chat", None),
-                start_scheduler=owns or dev_reminders,
-                desktop_reminders=owns,
-            )
-        except Exception as exc:  # noqa: BLE001 — the app runs without notifications  # broad-except: module boundary — notify
-            module_health.report_failure("notify", exc)
-            logger.opt(exception=exc).warning("notify: not started")
-
-        try:
-            from dodaios.lead_triggers import wiring as trigger_wiring
-
-            trigger_wiring.install(self.bus)
-        except Exception as exc:  # noqa: BLE001 — the app runs without event triggers  # broad-except: module boundary — lead-triggers
-            module_health.report_failure("lead-triggers", exc)
-            logger.opt(exception=exc).warning("lead triggers: not started")
-
-        try:
-            from dodaios.rituals import said as ritual_said
-
-            # What a ritual gathered after it was started by voice is said in the open call.
-            ritual_said.install(self.bus)
-        except Exception as exc:  # noqa: BLE001 — rituals still start; a late result is only written  # broad-except: module boundary — rituals
-            module_health.report_failure("rituals", exc)
-            logger.opt(exception=exc).warning("rituals: voice not wired")
 
         # Run the deferred registry disk scans (skill + doc reload_sync) off the
         # boot critical path. Each is a blocking glob + FTS index build (~hundreds
@@ -471,6 +364,180 @@ class LifecycleMixin(_HostBase):
         self._schedule_credential_migration()
         self._schedule_distribution_check()
 
+    def _prewarm_mission_imports(self) -> None:
+        """Import mission, session, and task stack modules off the event loop."""
+        try:
+            if getattr(self.app.state, "missions_ws_manager", None) is None:
+                from dodaios.ui.web.missions_ws_routes import ConnectionManager
+
+                self.app.state.missions_ws_manager = ConnectionManager()
+            import dodaios.missions.init  # noqa: F401
+            import dodaios.sessions.init  # noqa: F401
+            import dodaios.tasks.runner  # noqa: F401
+            import dodaios.tasks.scheduler  # noqa: F401
+            import dodaios.tasks.store  # noqa: F401
+        except Exception as exc:  # noqa: BLE001  # broad-except: best-effort stack import prewarm
+            logger.opt(exception=exc).debug("Stack import pre-warm skipped: {}", exc)
+
+    def _install_self_change_sync(self, boot_loop: asyncio.AbstractEventLoop) -> tuple[Any, Any]:
+        from dodaios.self_change import wiring as sc_wiring
+
+        sc = sc_wiring.install(
+            Path(self.cfg.memory.data_dir),
+            self.cfg,
+            lambda: boot_loop,
+            publish=self.bus.publish,
+        )
+        return sc, sc_wiring
+
+    def _install_self_build_sync(self, self_change: Any, sc_wiring: Any) -> Any:
+        from dodaios.self_build.app import install_in_app
+        from dodaios.self_build.service import start as start_self_build
+
+        sb = start_self_build(
+            Path(self.cfg.memory.data_dir), lambda: self.cfg, publish=self.bus.publish
+        )
+        self.app.state.self_build = sb
+        install_in_app(sb, self.app.state, self.bus)
+        self._start_project_loops(sb)
+        if self_change is not None and sc_wiring is not None:
+            sc_reg, prev_hook = self_change, sb._changed
+
+            def _mirror_hook(record: Any) -> None:
+                prev_hook(record)
+                try:
+                    sc_wiring.mirror_build(sc_reg, record)
+                except Exception:  # noqa: BLE001 - a mirror never costs the build
+                    logger.debug("self-change mirror failed", exc_info=True)
+
+            sb.ledger.set_change_hook(_mirror_hook)
+            self_change.register_external_reverter(
+                lambda change: sc_wiring.revert_build(sb, change)
+            )
+        return sb
+
+    def _install_notify_and_triggers_on_loop(self, mods: tuple[Any, Any, Any]) -> None:
+        notify_wiring, trigger_wiring, ritual_said = mods
+        if notify_wiring is not None:
+            try:
+                from dodaios.core.instance import current_instance
+
+                owns = current_instance().owns_ambient_duties
+                dev_reminders = not owns and os.environ.get("JARVIS_DEV_REMINDERS") == "1"
+                notify_wiring.install(
+                    app_state=self.app.state,
+                    bus=self.bus,
+                    cfg=self.cfg,
+                    get_service=lambda: getattr(self.app.state, "agent_chat", None),
+                    start_scheduler=owns or dev_reminders,
+                    desktop_reminders=owns,
+                )
+            except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — notify
+                module_health.report_failure("notify", exc)
+                logger.opt(exception=exc).warning("notify: not started")
+        if trigger_wiring is not None:
+            try:
+                trigger_wiring.install(self.bus)
+            except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — lead-triggers
+                module_health.report_failure("lead-triggers", exc)
+                logger.opt(exception=exc).warning("lead triggers: not started")
+        if ritual_said is not None:
+            try:
+                ritual_said.install(self.bus)
+            except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — rituals
+                module_health.report_failure("rituals", exc)
+                logger.opt(exception=exc).warning("rituals: voice not wired")
+
+    @staticmethod
+    def _import_notify_and_triggers() -> tuple[Any, Any, Any]:
+        import importlib
+
+        out: list[Any] = []
+        for name in (
+            "dodaios.notify.wiring",
+            "dodaios.lead_triggers.wiring",
+            "dodaios.rituals.said",
+        ):
+            try:
+                out.append(importlib.import_module(name))
+            except Exception as exc:  # noqa: BLE001  # broad-except: optional ambient module boundary
+                logger.opt(exception=exc).warning("ambient module import failed: {}", name)
+                out.append(None)
+        return out[0], out[1], out[2]
+
+    async def _init_ambient_loops_bg(self) -> None:
+        """Start ambient self-change/improvement/build/folio/learning/notify loops off-loop."""
+        await asyncio.sleep(0.05)
+        boot_loop = asyncio.get_running_loop()
+        self_change = sc_wiring = None
+        try:
+            self_change, sc_wiring = await asyncio.to_thread(
+                self._install_self_change_sync, boot_loop
+            )
+            self.app.state.self_change = self_change
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — self-change
+            module_health.report_failure("self-change", exc)
+            logger.opt(exception=exc).warning(
+                "self-change registry init failed — self-changes are not gated this run"
+            )
+        await asyncio.sleep(0)
+        if self_change is not None:
+            try:
+                def _build_nights() -> Any:
+                    from dodaios.rsi import night as _night
+
+                    return _night.install(
+                        Path(self.cfg.memory.data_dir),
+                        self_change,
+                        config=self.cfg,
+                        loop=boot_loop,
+                    )
+
+                nights = await asyncio.to_thread(_build_nights)
+                nights.start()
+                self.app.state.self_improvement = nights
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — self-improvement
+                module_health.report_failure("self-improvement", exc)
+                logger.opt(exception=exc).warning(
+                    "self-improvement nights not started — nothing is measured this run"
+                )
+        await asyncio.sleep(0)
+        try:
+            self_build = await asyncio.to_thread(
+                self._install_self_build_sync, self_change, sc_wiring
+            )
+            self_build.start_sweeper()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — self-build
+            module_health.report_failure("self-build", exc)
+            logger.opt(exception=exc).warning(
+                "self-build ledger init failed — nothing will be self-built this run"
+            )
+        await asyncio.sleep(0)
+        try:
+            def _import_learning() -> Any:
+                from dodaios.memory.learning.loop import start_learning
+
+                return start_learning
+
+            start_learning = await asyncio.to_thread(_import_learning)
+            start_learning(self.cfg, self.bus)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001  # broad-except: module boundary — learning-loop
+            module_health.report_failure("learning-loop", exc)
+            logger.opt(exception=exc).warning(
+                "Learning loop init failed — the assistant will not learn this run"
+            )
+        await asyncio.sleep(0)
+        mods = await asyncio.to_thread(self._import_notify_and_triggers)
+        self._install_notify_and_triggers_on_loop(mods)
+
     def _start_project_loops(self, self_build: Any) -> None:
         """The loops that work in the person's coding projects: the code builder
         (it only watches what it opened) and Folio. Neither does anything at
@@ -522,7 +589,7 @@ class LifecycleMixin(_HostBase):
         # Own and drain them here instead of leaving asyncio.run()/pytest to
         # discover them during loop teardown. Stop the deferred registry reload
         # before its registries are closed below so shutdown cannot race a scan.
-        for attr in ("_anyio_pool_warm_task", "_deferred_reload_task"):
+        for attr in _BG_TASKS_TO_CANCEL:
             task = getattr(self, attr, None)
             setattr(self, attr, None)
             if task is not None and not task.done():

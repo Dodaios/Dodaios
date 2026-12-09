@@ -40,7 +40,10 @@ const USER_DATA_DIR = envStr("DODAIOS_ELECTRON_USER_DATA", "");
 const ICON_PATH = envStr("DODAIOS_ICON_PATH", "");
 const FRAMELESS = envStr("DODAIOS_FRAMELESS", "1") !== "0";
 const CDP_PORT = Number(envStr("DODAIOS_ELECTRON_CDP_PORT", "0")) || 0;
-const ALLOW_REMOTE_DEBUG = envStr("DODAIOS_ALLOW_CDP", "1") !== "0";
+const ALLOW_REMOTE_DEBUG = envStr("DODAIOS_ALLOW_CDP", "0") === "1";
+const FORCE_ACCESSIBILITY = envStr("DODAIOS_FORCE_ACCESSIBILITY", "0") === "1";
+const ENABLE_SPELLCHECK = envStr("DODAIOS_SPELLCHECK", "0") === "1";
+const REVEAL_FALLBACK_MS = 1500;
 const ALLOWED_DRAG_ROOTS = envStr("DODAIOS_ALLOWED_DRAG_DIRS", "")
   .split(path.delimiter)
   .filter(Boolean)
@@ -53,15 +56,20 @@ if (USER_DATA_DIR) {
   app.setPath("userData", USER_DATA_DIR);
 }
 
-// Enable local-only CDP when permitted so Browser-Use / Playwright can attach
-// directly to native agent WebContentsView targets with zero screenshot lag.
+// Enable local-only CDP only when explicitly requested via env + valid port.
 if (ALLOW_REMOTE_DEBUG && CDP_PORT > 0 && CDP_PORT < 65536) {
   app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
   app.commandLine.appendSwitch("remote-debugging-port", String(CDP_PORT));
 }
 
-// Keep Chromium's accessibility tree warm for dictation & screen readers.
-app.commandLine.appendSwitch("force-renderer-accessibility");
+// Chromium/OS accessibility (Windows UIA, macOS NSAccessibility) activates
+// lazily when an assistive client queries it, and can also be toggled on
+// demand via `POST /shell/accessibility` or `dodaiosDesktop.setAccessibility`.
+// Forcing the full renderer AXTree globally serialized every DOM/animation
+// tick across IPC (~7% Electron main kernel CPU + high renderer overhead).
+if (FORCE_ACCESSIBILITY) {
+  app.commandLine.appendSwitch("force-renderer-accessibility");
+}
 
 // On headless/CI Linux (Xvfb without GPU sandbox), honor explicit env opt-in.
 if (process.platform === "linux" && envStr("DODAIOS_ELECTRON_NO_SANDBOX", "0") === "1") {
@@ -173,6 +181,50 @@ function attachHostTextContextMenu(wc, ownerWindow) {
   });
 }
 
+function windowActivitySnapshot(win) {
+  if (!win || win.isDestroyed()) {
+    return { visible: false, focused: false, minimized: false };
+  }
+  const minimized = Boolean(win.isMinimized());
+  const visible = Boolean(win.isVisible()) && !minimized;
+  const focused = Boolean(win.isFocused()) && visible;
+  return { visible, focused, minimized };
+}
+
+function wireWindowActivity(win, getWebContents, onChange = null) {
+  let lastKey = "";
+  const broadcast = (force = false) => {
+    const state = windowActivitySnapshot(win);
+    const key = `${state.visible ? 1 : 0}${state.focused ? 1 : 0}${state.minimized ? 1 : 0}`;
+    if (!force && key === lastKey) return state;
+    lastKey = key;
+    if (typeof onChange === "function") {
+      onChange(state);
+    }
+    const wc = getWebContents();
+    if (wc && !wc.isDestroyed()) {
+      wc.send("dodaios:desktop:window-activity", state);
+    }
+    return state;
+  };
+  for (const ev of ["focus", "blur", "minimize", "restore", "hide", "show"]) {
+    win.on(ev, () => broadcast(false));
+  }
+  return broadcast;
+}
+
+function setAccessibilityEnabled(enabled) {
+  const next = Boolean(enabled);
+  if (typeof app.setAccessibilitySupportEnabled === "function") {
+    app.setAccessibilitySupportEnabled(next);
+  }
+  const current =
+    typeof app.isAccessibilitySupportEnabled === "function"
+      ? Boolean(app.isAccessibilitySupportEnabled())
+      : next;
+  return { ok: true, enabled: current };
+}
+
 function createMainWindow() {
   const isMac = process.platform === "darwin";
   const winOpts = {
@@ -201,15 +253,49 @@ function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      spellcheck: true,
+      spellcheck: ENABLE_SPELLCHECK,
+      backgroundThrottling: true,
     },
   });
   mainWindow.contentView.addChildView(mainView);
-  mainWindow.show();
   layoutMainView();
 
   const wc = mainView.webContents;
+  if (typeof wc.setBackgroundThrottling === "function") {
+    wc.setBackgroundThrottling(true);
+  }
   attachHostTextContextMenu(wc, mainWindow);
+
+  let revealed = false;
+  let revealTimer = null;
+  const revealMainWindow = () => {
+    if (revealed) return;
+    revealed = true;
+    if (revealTimer) {
+      clearTimeout(revealTimer);
+      revealTimer = null;
+    }
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      mainWindow.show();
+      layoutMainView();
+    }
+  };
+  revealTimer = setTimeout(revealMainWindow, REVEAL_FALLBACK_MS);
+  if (typeof revealTimer.unref === "function") {
+    revealTimer.unref();
+  }
+  wc.once("dom-ready", revealMainWindow);
+  wc.once("did-fail-load", revealMainWindow);
+
+  const broadcastMainActivity = wireWindowActivity(
+    mainWindow,
+    () => (mainView && !mainView.webContents.isDestroyed() ? mainView.webContents : null),
+    (state) => {
+      if (surfaceManager) {
+        surfaceManager.setHostVisible(state.visible);
+      }
+    },
+  );
 
   // Never allow the host app frame to navigate to untrusted external URLs;
   // open external http(s) links in the OS browser instead.
@@ -253,10 +339,13 @@ function createMainWindow() {
     const first = !bootTokenInjected;
     bootTokenInjected = true;
     injectHostTokens(wc, first);
+    revealMainWindow();
+    broadcastMainActivity(true);
   });
 
   surfaceManager = new BrowserSurfaceManager(mainWindow, mainView, {
     cdpPort: ALLOW_REMOTE_DEBUG ? CDP_PORT : 0,
+    spellcheck: ENABLE_SPELLCHECK,
     onStateChange: (snapshot) => {
       if (mainView && !mainView.webContents.isDestroyed()) {
         mainView.webContents.send("dodaios:browser:state", snapshot);
@@ -281,6 +370,10 @@ function createMainWindow() {
   mainWindow.on("enter-full-screen", layoutMainView);
   mainWindow.on("leave-full-screen", layoutMainView);
   mainWindow.on("closed", () => {
+    if (revealTimer) {
+      clearTimeout(revealTimer);
+      revealTimer = null;
+    }
     if (surfaceManager) {
       surfaceManager.destroyAll();
     }
@@ -375,6 +468,8 @@ function openDetachedWindow(view, title, urlPath) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: ENABLE_SPELLCHECK,
+      backgroundThrottling: true,
     },
   };
   if (ICON_PATH && fs.existsSync(ICON_PATH)) {
@@ -383,10 +478,42 @@ function openDetachedWindow(view, title, urlPath) {
   const child = new BrowserWindow(childOpts);
   applyWindowIdentity(child, APP_IDENTITY);
   detachedWindows.set(view, child);
-  child.webContents.on("did-finish-load", () => injectHostTokens(child.webContents, false));
-  child.on("closed", () => detachedWindows.delete(view));
-  child.show();
-  child.loadURL(fullUrl).catch(() => {});
+  let childRevealed = false;
+  let childRevealTimer = null;
+  const revealChild = () => {
+    if (childRevealed) return;
+    childRevealed = true;
+    if (childRevealTimer) {
+      clearTimeout(childRevealTimer);
+      childRevealTimer = null;
+    }
+    if (!child.isDestroyed() && !child.isVisible()) {
+      child.show();
+    }
+  };
+  childRevealTimer = setTimeout(revealChild, REVEAL_FALLBACK_MS);
+  if (typeof childRevealTimer.unref === "function") {
+    childRevealTimer.unref();
+  }
+  child.once("ready-to-show", revealChild);
+  const broadcastChildActivity = wireWindowActivity(child, () =>
+    !child.isDestroyed() ? child.webContents : null,
+  );
+  child.webContents.on("did-finish-load", () => {
+    injectHostTokens(child.webContents, false);
+    revealChild();
+    broadcastChildActivity(true);
+  });
+  child.on("closed", () => {
+    if (childRevealTimer) {
+      clearTimeout(childRevealTimer);
+      childRevealTimer = null;
+    }
+    detachedWindows.delete(view);
+  });
+  child.loadURL(fullUrl).catch(() => {
+    revealChild();
+  });
   return { ok: true, view };
 }
 
@@ -418,6 +545,17 @@ function registerIpc() {
       };
     }
   });
+  ipcMain.handle("dodaios:desktop:get-window-activity", (event) => {
+    for (const win of detachedWindows.values()) {
+      if (!win.isDestroyed() && win.webContents === event.sender) {
+        return windowActivitySnapshot(win);
+      }
+    }
+    return windowActivitySnapshot(mainWindow);
+  });
+  ipcMain.handle("dodaios:desktop:set-accessibility", (_e, { enabled }) =>
+    setAccessibilityEnabled(enabled),
+  );
 
   ipcMain.handle("dodaios:browser:ensure", (_e, { surfaceId, partition, url }) =>
     surfaceManager ? surfaceManager.ensureSurface(surfaceId, { partition, url }) : null,
@@ -590,6 +728,14 @@ async function startControlServer() {
         surfaceManager
           ? surfaceManager.getCdpTargetInfo(body.surface_id)
           : { ok: false, reason: "no_window" },
+      "GET /shell/accessibility": () => ({
+        ok: true,
+        enabled:
+          typeof app.isAccessibilitySupportEnabled === "function"
+            ? Boolean(app.isAccessibilitySupportEnabled())
+            : false,
+      }),
+      "POST /shell/accessibility": (body) => setAccessibilityEnabled(Boolean(body && body.enabled)),
       "POST /shell/shutdown": () => {
         setImmediate(() => app.quit());
         return { ok: true };
@@ -603,8 +749,10 @@ app.whenReady().then(async () => {
   applyMacDockIcon(app, nativeImage, APP_IDENTITY);
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform)));
   registerIpc();
-  createMainWindow();
+  // Bind the loopback control server BEFORE creating the main window so Python
+  // receives the ready handshake immediately without waiting on renderer init.
   const listening = await startControlServer();
+  createMainWindow();
   emitProtocolLine({
     kind: "ready",
     pid: process.pid,

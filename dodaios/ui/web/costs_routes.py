@@ -264,7 +264,7 @@ class _EntryCache:
     section is never stale, and switching a filter costs nothing.
     """
 
-    _TTL_S = 15.0
+    _TTL_S = 35.0
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -401,32 +401,68 @@ _refresher = _IndexRefresher()
 class _IndexStatusCache:
     """``index_state`` walks the transcript folders (a few thousand ``stat``
     calls); the summary is polled every 30 s and re-requested on every filter
-    click, so the walk is shared for a short while rather than repeated.
-
-    The TTL outlives that poll on purpose. At ten seconds against a thirty-second
-    poll it expired before every request, so each one paid for the full walk —
-    the badge costing more than the numbers it sits beside."""
+    click, so the walk is shared via stale-while-revalidate rather than
+    blocking cold or expired requests."""
 
     _TTL_S = 45.0
+    _COLD_WAIT_S = 0.05
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._key: str | None = None
         self._value: IndexStatus | None = None
         self._at = 0.0
+        self._refreshing: set[str] = set()
+        self._events: dict[str, threading.Event] = {}
+
+    def _start_refresh(self, key: str, data_dir: Path | None) -> tuple[threading.Event, bool]:
+        with self._lock:
+            ev = self._events.get(key)
+            if key in self._refreshing and ev is not None:
+                return ev, False
+            self._refreshing.add(key)
+            ev = threading.Event()
+            self._events[key] = ev
+
+        def _worker() -> None:
+            try:
+                value = _index_status(data_dir)
+                with self._lock:
+                    self._key = key
+                    self._value = value
+                    self._at = time.monotonic()
+            finally:
+                with self._lock:
+                    self._refreshing.discard(key)
+                ev.set()
+
+        threading.Thread(target=_worker, name="cli-index-status", daemon=True).start()
+        return ev, True
 
     def get(self, data_dir: Path | None) -> IndexStatus:
         key = str(data_dir)
         now = time.monotonic()
         with self._lock:
-            if self._value is not None and self._key == key and (now - self._at) < self._TTL_S:
-                return self._value
-        value = _index_status(data_dir)
-        with self._lock:
-            self._key = key
-            self._value = value
-            self._at = now
-        return value
+            if self._value is not None and self._key == key:
+                stale = (now - self._at) >= self._TTL_S
+                cached = self._value
+            else:
+                stale = True
+                cached = None
+        if cached is not None:
+            if stale:
+                self._start_refresh(key, data_dir)
+            return cached
+        ev, started_now = self._start_refresh(key, data_dir)
+        if started_now:
+            ev.wait(timeout=self._COLD_WAIT_S)
+            with self._lock:
+                if self._value is not None and self._key == key:
+                    return self._value
+        return IndexStatus(
+            files_known=0, files_indexed=0, files_pending=0, bytes_pending=0, turns=0,
+            complete=True,
+        )
 
 
 def _index_status(data_dir: Path | None) -> IndexStatus:
@@ -467,24 +503,40 @@ def _sources(request: Request) -> CostSources:
     return default_sources(Path(data_dir) if data_dir else None)
 
 
-def _currency() -> Currency:
-    """Read ``[cost].eur_per_usd`` from the active config file.
+_CURRENCY_LOCK = threading.Lock()
+_CURRENCY_CACHE: tuple[Path, tuple[int, int] | None, Currency] | None = None
 
-    Read straight from the TOML rather than through the config model: the
-    ``[cost]`` section predates the typed schema and carries no other reader,
-    and a display-only exchange rate is not worth a schema migration.
-    """
+
+def _currency() -> Currency:
+    """Read ``[cost].eur_per_usd`` from the active config file (stat-cached)."""
+    global _CURRENCY_CACHE
     try:
         import tomllib
 
         from dodaios.core.config import resolve_config_path
 
         path = resolve_config_path()
-        if path.exists():
+        try:
+            st = path.stat()
+            fid: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+        except OSError:  # absent config file uses default exchange rate
+            fid = None
+        with _CURRENCY_LOCK:
+            if (
+                _CURRENCY_CACHE is not None
+                and _CURRENCY_CACHE[0] == path
+                and _CURRENCY_CACHE[1] == fid
+            ):
+                return _CURRENCY_CACHE[2]
+        result = Currency(eur_per_usd=_FALLBACK_EUR_PER_USD, source="default")
+        if fid is not None:
             data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
             raw = data.get("cost", {}).get("eur_per_usd")
             if isinstance(raw, int | float) and raw > 0:
-                return Currency(eur_per_usd=float(raw), source="config")
+                result = Currency(eur_per_usd=float(raw), source="config")
+        with _CURRENCY_LOCK:
+            _CURRENCY_CACHE = (path, fid, result)
+        return result
     except (OSError, ValueError) as exc:
         # A malformed config must not take the section down; the fallback
         # rate is clearly labelled as such in the response.
@@ -521,19 +573,32 @@ def _facets(entries: list[CostEntry]) -> Facets:
     return Facets(providers=providers, models=models, roles=roles, surfaces=surfaces)
 
 
-def _agent_roster(data_dir: Path | None) -> dict[str, tuple[str, str]]:
-    """``agent_id -> (name, state)`` from the society roster, read-only.
+_ROSTER_LOCK = threading.Lock()
+_ROSTER_CACHE: dict[Path, tuple[tuple[int, int, int, int], dict[str, tuple[str, str]]]] = {}
 
-    Read straight from ``society.db`` rather than through the society runtime:
-    this is a report, and building the runtime would start the whole agent
-    substrate just to name a few rows. A missing or locked store only costs
-    the names; the numbers stand on their own.
-    """
+
+def _stat_pair(path: Path) -> tuple[int, int]:
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:  # missing db or wal file has zero signature
+        return (0, 0)
+
+
+def _agent_roster(data_dir: Path | None) -> dict[str, tuple[str, str]]:
+    """``agent_id -> (name, state)`` from the society roster, read-only (stat-cached)."""
     if data_dir is None:
         return {}
     path = Path(data_dir) / "society.db"
-    if not path.exists():
+    db_stat = _stat_pair(path)
+    if db_stat == (0, 0):
         return {}
+    wal_stat = _stat_pair(Path(f"{path}-wal"))
+    sig = (db_stat[0], db_stat[1], wal_stat[0], wal_stat[1])
+    with _ROSTER_LOCK:
+        cached = _ROSTER_CACHE.get(path)
+        if cached is not None and cached[0] == sig:
+            return cached[1]
     try:
         conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=1.0)
     except sqlite3.Error as exc:
@@ -546,7 +611,12 @@ def _agent_roster(data_dir: Path | None) -> dict[str, tuple[str, str]]:
         return {}
     finally:
         conn.close()
-    return {str(r[0]): (str(r[1] or ""), str(r[2] or "")) for r in rows}
+    roster = {str(r[0]): (str(r[1] or ""), str(r[2] or "")) for r in rows}
+    with _ROSTER_LOCK:
+        if len(_ROSTER_CACHE) >= 8:
+            _ROSTER_CACHE.clear()
+        _ROSTER_CACHE[path] = (sig, roster)
+    return roster
 
 
 def _with_agent_names(rows: list[dict[str, Any]], data_dir: Path | None) -> list[dict[str, Any]]:

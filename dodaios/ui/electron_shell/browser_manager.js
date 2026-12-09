@@ -49,6 +49,10 @@ function sanitizeAnnotationList(list) {
 const DEFAULT_ZOOM_MIN = 0.25;
 const DEFAULT_ZOOM_MAX = 3.0;
 const MAX_TABS_PER_SURFACE = 24;
+const DEFAULT_HIBERNATE_AFTER_MS = 15 * 60 * 1000;
+const HIBERNATE_SWEEP_INTERVAL_MS = 60 * 1000;
+const HIDDEN_FRAME_RATE = 1;
+const ACTIVE_FRAME_RATE = 60;
 
 function clampZoom(factor) {
   const value = Number(factor);
@@ -99,16 +103,33 @@ function goForward(wc) {
  * menu, DevTools, Find-in-Page, per-tab zoom, and DPI-accurate bounds.
  */
 class BrowserSurfaceManager {
-  constructor(hostWindow, mainView, { onStateChange, onShortcut, onAnnotations, cdpPort = 0 } = {}) {
+  constructor(
+    hostWindow,
+    mainView,
+    {
+      onStateChange,
+      onShortcut,
+      onAnnotations,
+      cdpPort = 0,
+      hibernateAfterMs = DEFAULT_HIBERNATE_AFTER_MS,
+      sweepIntervalMs = HIBERNATE_SWEEP_INTERVAL_MS,
+      spellcheck = false,
+    } = {},
+  ) {
     this.hostWindow = hostWindow;
     this.mainView = mainView;
     this.onStateChange = onStateChange || (() => {});
     this.onShortcut = onShortcut || (() => {});
     this.onAnnotations = onAnnotations || (() => {});
     this.cdpPort = Number(cdpPort) || 0;
+    this.hibernateAfterMs = Math.max(0, Number(hibernateAfterMs) || 0);
+    this.sweepIntervalMs = Math.max(1000, Number(sweepIntervalMs) || HIBERNATE_SWEEP_INTERVAL_MS);
+    this.spellcheck = Boolean(spellcheck);
+    this.hostVisible = true;
     this.surfaces = new Map();
     this.authPopups = new Set();
     this.configuredPartitions = new Set();
+    this._hibernateTimer = null;
   }
 
   _partitionFor(surfaceId, customPartition) {
@@ -203,6 +224,29 @@ class BrowserSurfaceManager {
     return surface.tabs.find((t) => t.id === surface.activeTabId) || surface.tabs[0] || null;
   }
 
+  _buildTabView(surface) {
+    const view = new WebContentsView({
+      webPreferences: {
+        partition: surface.partition,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        spellcheck: this.spellcheck,
+        backgroundThrottling: true,
+        navigateOnDragDrop: false,
+      },
+    });
+    const wc = view.webContents;
+    const cleanUa = sanitizeChromeUserAgent(wc.getUserAgent());
+    if (cleanUa) {
+      wc.setUserAgent(cleanUa);
+    }
+    if (typeof wc.setBackgroundThrottling === "function") {
+      wc.setBackgroundThrottling(true);
+    }
+    return view;
+  }
+
   _createTab(surface, initialUrl = "") {
     if (surface.tabs.length >= MAX_TABS_PER_SURFACE) {
       const active = this._activeTab(surface);
@@ -212,21 +256,7 @@ class BrowserSurfaceManager {
       return active;
     }
     const tabId = `tab_${crypto.randomBytes(6).toString("hex")}`;
-    const view = new WebContentsView({
-      webPreferences: {
-        partition: surface.partition,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        spellcheck: true,
-        navigateOnDragDrop: false,
-      },
-    });
-    const wc = view.webContents;
-    const cleanUa = sanitizeChromeUserAgent(wc.getUserAgent());
-    if (cleanUa) {
-      wc.setUserAgent(cleanUa);
-    }
+    const view = this._buildTabView(surface);
     const tab = {
       id: tabId,
       view,
@@ -239,6 +269,9 @@ class BrowserSurfaceManager {
       zoomFactor: 1.0,
       devToolsOpen: false,
       attached: false,
+      hibernated: false,
+      hiddenSince: 0,
+      autoMuted: false,
       errorText: "",
       annotateMode: false,
       annotPrefix: "",
@@ -254,6 +287,128 @@ class BrowserSurfaceManager {
     this._syncVisibility(surface);
     this._emitState(surface);
     return tab;
+  }
+
+  _tabWebContents(tab) {
+    if (!tab || tab.hibernated || !tab.view || !tab.view.webContents) return null;
+    return tab.view.webContents.isDestroyed() ? null : tab.view.webContents;
+  }
+
+  _reviveTab(surface, tab) {
+    if (!tab || !tab.hibernated) return this._tabWebContents(tab);
+    const view = this._buildTabView(surface);
+    tab.view = view;
+    tab.hibernated = false;
+    tab.attached = false;
+    tab.autoMuted = false;
+    tab.hiddenSince = 0;
+    this._wireTabEvents(surface, tab);
+    const wc = view.webContents;
+    if (tab.zoomFactor !== 1.0 && typeof wc.setZoomFactor === "function") {
+      wc.setZoomFactor(tab.zoomFactor);
+    }
+    if (tab.url && isAllowedWebUrl(tab.url)) {
+      this._loadUrlOnTab(surface, tab, tab.url);
+    }
+    return wc;
+  }
+
+  _applyTabPowerState(tab, isVisible) {
+    const wc = this._tabWebContents(tab);
+    if (!wc) return;
+    if (typeof wc.setBackgroundThrottling === "function") {
+      wc.setBackgroundThrottling(true);
+    }
+    if (isVisible) {
+      tab.hiddenSince = 0;
+      if (typeof wc.setFrameRate === "function") {
+        wc.setFrameRate(ACTIVE_FRAME_RATE);
+      }
+      if (tab.autoMuted && typeof wc.setAudioMuted === "function") {
+        wc.setAudioMuted(false);
+        tab.autoMuted = false;
+      }
+    } else {
+      if (!tab.hiddenSince) {
+        tab.hiddenSince = Date.now();
+      }
+      if (typeof wc.setFrameRate === "function") {
+        wc.setFrameRate(HIDDEN_FRAME_RATE);
+      }
+      if (typeof wc.setAudioMuted === "function") {
+        const alreadyMuted = typeof wc.isAudioMuted === "function" ? wc.isAudioMuted() : false;
+        if (!alreadyMuted) {
+          wc.setAudioMuted(true);
+          tab.autoMuted = true;
+        }
+      }
+    }
+  }
+
+  _syncHibernateTimer() {
+    if (this.hibernateAfterMs <= 0) return;
+    let hasHiddenLiveTab = false;
+    for (const surface of this.surfaces.values()) {
+      for (const tab of surface.tabs) {
+        if (!tab.hibernated && tab.hiddenSince > 0 && this._tabWebContents(tab)) {
+          hasHiddenLiveTab = true;
+          break;
+        }
+      }
+      if (hasHiddenLiveTab) break;
+    }
+    if (hasHiddenLiveTab && !this._hibernateTimer) {
+      this._hibernateTimer = setInterval(() => this.hibernateIdleTabs(), this.sweepIntervalMs);
+      if (typeof this._hibernateTimer.unref === "function") {
+        this._hibernateTimer.unref();
+      }
+    } else if (!hasHiddenLiveTab && this._hibernateTimer) {
+      clearInterval(this._hibernateTimer);
+      this._hibernateTimer = null;
+    }
+  }
+
+  hibernateIdleTabs(nowMs = Date.now()) {
+    if (this.hibernateAfterMs <= 0) return 0;
+    let hibernatedCount = 0;
+    for (const surface of this.surfaces.values()) {
+      const surfaceVisible =
+        this.hostVisible && surface.visible && !surface.occluded;
+      let changed = false;
+      for (const tab of surface.tabs) {
+        if (tab.hibernated || !tab.hiddenSince) continue;
+        if (surfaceVisible && tab.id === surface.activeTabId) continue;
+        if (tab.devToolsOpen || tab.annotateMode) continue;
+        if (nowMs - tab.hiddenSince < this.hibernateAfterMs) continue;
+        if (!tab.url || tab.url === "about:blank") continue;
+        if (tab.attached && this.hostWindow && !this.hostWindow.isDestroyed()) {
+          this.hostWindow.contentView.removeChildView(tab.view);
+          tab.attached = false;
+        }
+        const wc = this._tabWebContents(tab);
+        if (wc) {
+          wc.close();
+        }
+        tab.view = null;
+        tab.hibernated = true;
+        tab.isLoading = false;
+        tab.autoMuted = false;
+        hibernatedCount += 1;
+        changed = true;
+      }
+      if (changed) {
+        this._emitState(surface);
+      }
+    }
+    this._syncHibernateTimer();
+    return hibernatedCount;
+  }
+
+  setHostVisible(visible) {
+    const next = Boolean(visible);
+    if (this.hostVisible === next) return;
+    this.hostVisible = next;
+    this.syncAllBounds();
   }
 
   _wireTabEvents(surface, tab) {
@@ -597,10 +752,15 @@ class BrowserSurfaceManager {
     if (!tab || tab.view.webContents.isDestroyed()) return false;
     if (!isAllowedWebUrl(url)) return false;
     tab.url = url;
+    if (tab.hibernated) {
+      this._reviveTab(surface, tab);
+    }
+    const wc = this._tabWebContents(tab);
+    if (!wc) return false;
     tab.errorText = "";
     tab.isLoading = true;
     this._emitState(surface);
-    tab.view.webContents.loadURL(url).catch((err) => {
+    wc.loadURL(url).catch((err) => {
       if (err && err.code === "ERR_ABORTED") return;
       tab.isLoading = false;
       tab.errorText = err ? String(err.message || err) : "Navigation failed";
@@ -613,29 +773,43 @@ class BrowserSurfaceManager {
     if (!this.hostWindow || this.hostWindow.isDestroyed()) return;
     const scaled = this._scaledBounds(surface.bounds);
     const shouldShow =
-      surface.visible && !surface.occluded && scaled.width > 0 && scaled.height > 0;
+      this.hostVisible &&
+      surface.visible &&
+      !surface.occluded &&
+      scaled.width > 0 &&
+      scaled.height > 0;
     for (const tab of surface.tabs) {
       const isActive = tab.id === surface.activeTabId;
       const showThis = shouldShow && isActive;
       if (showThis) {
-        if (!tab.attached) {
-          this.hostWindow.contentView.addChildView(tab.view);
-          tab.attached = true;
+        if (tab.hibernated) {
+          this._reviveTab(surface, tab);
         }
-        tab.view.setBounds(scaled);
-        if (typeof tab.view.setVisible === "function") {
-          tab.view.setVisible(true);
+        if (tab.view) {
+          if (!tab.attached) {
+            this.hostWindow.contentView.addChildView(tab.view);
+            tab.attached = true;
+          }
+          tab.view.setBounds(scaled);
+          if (typeof tab.view.setVisible === "function") {
+            tab.view.setVisible(true);
+          }
+          this._applyTabPowerState(tab, true);
         }
       } else {
-        if (typeof tab.view.setVisible === "function") {
-          tab.view.setVisible(false);
-        }
-        if (tab.attached) {
-          this.hostWindow.contentView.removeChildView(tab.view);
-          tab.attached = false;
+        if (tab.view) {
+          if (typeof tab.view.setVisible === "function") {
+            tab.view.setVisible(false);
+          }
+          if (tab.attached) {
+            this.hostWindow.contentView.removeChildView(tab.view);
+            tab.attached = false;
+          }
+          this._applyTabPowerState(tab, false);
         }
       }
     }
+    this._syncHibernateTimer();
   }
 
   syncAllBounds() {
@@ -732,11 +906,12 @@ class BrowserSurfaceManager {
     const index = surface.tabs.findIndex((t) => t.id === tabId);
     if (index === -1) return { ok: false, reason: "unknown_tab" };
     const [removed] = surface.tabs.splice(index, 1);
-    if (removed.attached && !this.hostWindow.isDestroyed()) {
+    if (removed.attached && removed.view && !this.hostWindow.isDestroyed()) {
       this.hostWindow.contentView.removeChildView(removed.view);
     }
-    if (!removed.view.webContents.isDestroyed()) {
-      removed.view.webContents.close();
+    const removedWc = this._tabWebContents(removed);
+    if (removedWc) {
+      removedWc.close();
     }
     if (surface.tabs.length === 0) {
       surface.activeTabId = null;
@@ -754,10 +929,13 @@ class BrowserSurfaceManager {
     const surface = this.surfaces.get(String(surfaceId));
     if (!surface) return { ok: false, reason: "unknown_surface" };
     const active = this._activeTab(surface);
-    if (!active || active.view.webContents.isDestroyed()) {
+    if (active && active.hibernated) {
+      this._reviveTab(surface, active);
+    }
+    const wc = this._tabWebContents(active);
+    if (!active || !wc) {
       return { ok: false, reason: "no_active_tab" };
     }
-    const wc = active.view.webContents;
     switch (op) {
       case "back":
         return { ok: goBack(wc) };
@@ -791,11 +969,12 @@ class BrowserSurfaceManager {
   setZoom(surfaceId, factor) {
     const surface = this.surfaces.get(String(surfaceId));
     const active = this._activeTab(surface);
-    if (!surface || !active || active.view.webContents.isDestroyed()) {
+    const wc = this._tabWebContents(active);
+    if (!surface || !active || !wc) {
       return { ok: false, reason: "no_active_tab" };
     }
     const clamped = clampZoom(factor);
-    active.view.webContents.setZoomFactor(clamped);
+    wc.setZoomFactor(clamped);
     active.zoomFactor = clamped;
     this._emitState(surface);
     return { ok: true, zoomFactor: clamped };
@@ -804,10 +983,10 @@ class BrowserSurfaceManager {
   toggleDevTools(surfaceId) {
     const surface = this.surfaces.get(String(surfaceId));
     const active = this._activeTab(surface);
-    if (!surface || !active || active.view.webContents.isDestroyed()) {
+    const wc = this._tabWebContents(active);
+    if (!surface || !active || !wc) {
       return { ok: false, reason: "no_active_tab" };
     }
-    const wc = active.view.webContents;
     if (wc.isDevToolsOpened()) {
       wc.closeDevTools();
       active.devToolsOpen = false;
@@ -822,17 +1001,18 @@ class BrowserSurfaceManager {
   findInPage(surfaceId, text, options = {}) {
     const surface = this.surfaces.get(String(surfaceId));
     const active = this._activeTab(surface);
-    if (!surface || !active || active.view.webContents.isDestroyed()) {
+    const wc = this._tabWebContents(active);
+    if (!surface || !active || !wc) {
       return { ok: false, reason: "no_active_tab" };
     }
     const query = String(text || "");
     if (!query) {
-      active.view.webContents.stopFindInPage("clearSelection");
+      wc.stopFindInPage("clearSelection");
       surface.findResult = null;
       this._emitState(surface);
       return { ok: true };
     }
-    active.view.webContents.findInPage(query, {
+    wc.findInPage(query, {
       forward: options.forward !== false,
       findNext: Boolean(options.findNext),
       matchCase: Boolean(options.matchCase),
@@ -843,11 +1023,12 @@ class BrowserSurfaceManager {
   async captureSnapshot(surfaceId) {
     const surface = this.surfaces.get(String(surfaceId));
     const active = this._activeTab(surface);
-    if (!surface || !active || active.view.webContents.isDestroyed()) {
+    const wc = this._tabWebContents(active);
+    if (!surface || !active || !wc) {
       return { ok: false, dataUrl: "" };
     }
     try {
-      const image = await active.view.webContents.capturePage();
+      const image = await wc.capturePage();
       return { ok: true, dataUrl: image.toDataURL() };
     } catch {
       return { ok: false, dataUrl: "" };
@@ -862,7 +1043,8 @@ class BrowserSurfaceManager {
   }
 
   async _injectAnnotationOverlay(surface, tab) {
-    if (!tab || tab.view.webContents.isDestroyed()) return false;
+    const wc = this._tabWebContents(tab);
+    if (!tab || !wc) return false;
     const prefix = this._ensureAnnotPrefix(tab);
     const script = buildAnnotationOverlayScript({
       channelPrefix: prefix,
@@ -871,7 +1053,7 @@ class BrowserSurfaceManager {
       labels: tab.annotLabels,
     });
     try {
-      await tab.view.webContents.executeJavaScript(script, true);
+      await wc.executeJavaScript(script, true);
       return true;
     } catch {
       return false;
@@ -895,7 +1077,8 @@ class BrowserSurfaceManager {
   async setAnnotateMode(surfaceId, enabled, labels = {}) {
     const surface = this.surfaces.get(String(surfaceId));
     const active = this._activeTab(surface);
-    if (!surface || !active || active.view.webContents.isDestroyed()) {
+    const wc = this._tabWebContents(active);
+    if (!surface || !active || !wc) {
       return { ok: false, reason: "no_active_tab" };
     }
     active.annotateMode = Boolean(enabled);
@@ -906,7 +1089,7 @@ class BrowserSurfaceManager {
       await this._injectAnnotationOverlay(surface, active);
     } else if (active.annotPrefix) {
       const key = JSON.stringify(active.annotPrefix);
-      await active.view.webContents
+      await wc
         .executeJavaScript(`window[${key}] && window[${key}].setActive(false);`, true)
         .catch(() => {});
     }
@@ -922,7 +1105,8 @@ class BrowserSurfaceManager {
   async annotateAtPoint(surfaceId, x, y) {
     const surface = this.surfaces.get(String(surfaceId));
     const active = this._activeTab(surface);
-    if (!surface || !active || active.view.webContents.isDestroyed()) {
+    const wc = this._tabWebContents(active);
+    if (!surface || !active || !wc) {
       return { ok: false, reason: "no_active_tab" };
     }
     active.annotateMode = true;
@@ -930,7 +1114,7 @@ class BrowserSurfaceManager {
     const key = JSON.stringify(active.annotPrefix);
     const px = Number(x) || 0;
     const py = Number(y) || 0;
-    await active.view.webContents
+    await wc
       .executeJavaScript(`window[${key}] && window[${key}].annotateAtPoint(${px}, ${py});`, true)
       .catch(() => {});
     this._emitAnnotations(surface, active);
@@ -941,14 +1125,15 @@ class BrowserSurfaceManager {
   async syncAnnotations(surfaceId, annotations) {
     const surface = this.surfaces.get(String(surfaceId));
     const active = this._activeTab(surface);
-    if (!surface || !active || active.view.webContents.isDestroyed()) {
+    const wc = this._tabWebContents(active);
+    if (!surface || !active || !wc) {
       return { ok: false, reason: "no_active_tab" };
     }
     active.annotations = sanitizeAnnotationList(annotations);
     if (active.annotPrefix) {
       const key = JSON.stringify(active.annotPrefix);
       const serialized = JSON.stringify(active.annotations);
-      await active.view.webContents
+      await wc
         .executeJavaScript(
           `if (window[${key}]) { window[${key}].clearDraft && window[${key}].clearDraft(); window[${key}].syncAnnotations(${serialized}); }`,
           true,
@@ -963,13 +1148,14 @@ class BrowserSurfaceManager {
   async focusAnnotation(surfaceId, annotationId) {
     const surface = this.surfaces.get(String(surfaceId));
     const active = this._activeTab(surface);
-    if (!surface || !active || active.view.webContents.isDestroyed()) {
+    const wc = this._tabWebContents(active);
+    if (!surface || !active || !wc) {
       return { ok: false, reason: "no_active_tab" };
     }
     await this._injectAnnotationOverlay(surface, active);
     const key = JSON.stringify(active.annotPrefix);
     const idJson = JSON.stringify(String(annotationId || ""));
-    await active.view.webContents
+    await wc
       .executeJavaScript(`window[${key}] && window[${key}].focusAnnotation(${idJson});`, true)
       .catch(() => {});
     return { ok: true };
@@ -978,10 +1164,10 @@ class BrowserSurfaceManager {
   async captureAnnotatedSnapshot(surfaceId) {
     const surface = this.surfaces.get(String(surfaceId));
     const active = this._activeTab(surface);
-    if (!surface || !active || active.view.webContents.isDestroyed()) {
+    const wc = this._tabWebContents(active);
+    if (!surface || !active || !wc) {
       return { ok: false, dataUrl: "", annotations: [], url: "", title: "" };
     }
-    const wc = active.view.webContents;
     await this._injectAnnotationOverlay(surface, active);
     const key = JSON.stringify(active.annotPrefix);
     try {
@@ -1022,10 +1208,13 @@ class BrowserSurfaceManager {
   async getCdpTargetInfo(surfaceId) {
     const surface = this.surfaces.get(String(surfaceId));
     const active = this._activeTab(surface);
-    if (!surface || !active || active.view.webContents.isDestroyed()) {
+    if (active && active.hibernated) {
+      this._reviveTab(surface, active);
+    }
+    const wc = this._tabWebContents(active);
+    if (!surface || !active || !wc) {
       return { ok: false, reason: "no_active_tab" };
     }
-    const wc = active.view.webContents;
     let targetId = "";
     try {
       if (!wc.debugger.isAttached()) {
@@ -1096,17 +1285,23 @@ class BrowserSurfaceManager {
     const surface = this.surfaces.get(String(surfaceId));
     if (!surface) return;
     for (const tab of surface.tabs) {
-      if (tab.attached && !this.hostWindow.isDestroyed()) {
+      if (tab.attached && tab.view && !this.hostWindow.isDestroyed()) {
         this.hostWindow.contentView.removeChildView(tab.view);
       }
-      if (!tab.view.webContents.isDestroyed()) {
-        tab.view.webContents.close();
+      const wc = this._tabWebContents(tab);
+      if (wc) {
+        wc.close();
       }
     }
     this.surfaces.delete(String(surfaceId));
+    this._syncHibernateTimer();
   }
 
   destroyAll() {
+    if (this._hibernateTimer) {
+      clearInterval(this._hibernateTimer);
+      this._hibernateTimer = null;
+    }
     for (const popup of this.authPopups) {
       if (!popup.isDestroyed()) popup.close();
     }

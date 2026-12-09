@@ -7,6 +7,7 @@ import { removeWorkspace, renameWorkspace, type IdeProject } from "@/lib/agentic
 import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
 import { useRunLocale } from "@/components/runs/format";
+import { isWindowPaused } from "@/lib/windowActivity";
 import { useEventStore } from "@/store/events";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { ChatLibraryError, deleteProject, openProject, openProjectIn, patchProject, reorderProjects, revealProject } from "@/lib/chatLibraryApi";
@@ -184,7 +185,9 @@ export function ThreadTree() {
     if (!store.catalog || store.catalogStale) void store.loadCatalog();
     void store.loadSessions();
     // A window nobody looks at reads nothing; the next look is at most one interval away.
-    const timer = window.setInterval(() => { if (!document.hidden) void useThreadChatStore.getState().loadSessions(); }, onCoding ? POLL_MS : IDLE_POLL_MS);
+    const timer = window.setInterval(() => {
+      if (!document.hidden && !isWindowPaused()) void useThreadChatStore.getState().loadSessions();
+    }, onCoding ? POLL_MS : IDLE_POLL_MS);
     return () => window.clearInterval(timer);
   }, [onCoding]);
 

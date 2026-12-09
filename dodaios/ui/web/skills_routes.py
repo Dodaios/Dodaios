@@ -88,16 +88,26 @@ def _is_builtin(name: str) -> bool:
     return name in BUILTIN_SKILL_NAMES
 
 
+_SUMMARY_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+_SUMMARY_CACHE_TTL_S = 10.0
+
+
 def _skill_to_summary(s: Skill) -> dict[str, Any]:
-    """Lean representation for ``GET /api/skills`` — without the body."""
+    """Lean representation for ``GET /api/skills`` — without the body (cached per revision)."""
+    import time as _time
+
+    cache_key = (
+        id(s), s.body_hash, getattr(s, "root", None), getattr(s, "path", None), id(read_origin)
+    )
+    now = _time.monotonic()
+    hit = _SUMMARY_CACHE.get(cache_key)
+    if hit is not None and now - hit[0] < _SUMMARY_CACHE_TTL_S:
+        return dict(hit[1])
     fm = s.frontmatter
-    # resources as a plain dict with lists (instead of tuples) for JSON serialization
     resources = {k: list(v) for k, v in s.resources.items()}
     resource_count = sum(len(v) for v in resources.values())
-    # One stat per skill for the ones nobody installed (the common case); the
-    # read only happens for a skill that actually carries a receipt.
     origin = read_origin(s.root)
-    return {
+    summary = {
         "name": s.name,
         "state": s.state.value,
         "is_builtin": _is_builtin(s.name),
@@ -110,17 +120,14 @@ def _skill_to_summary(s: Skill) -> dict[str, Any]:
         "tags": list(fm.tags) if fm else [],
         "resources": resources,
         "resource_count": resource_count,
-        # Read through the portable adapter: a SKILL.md written for the open
-        # Agent Skills format, not for Jarvis. The ignored keys travel with it
-        # — the owner of the file has to be able to see what was dropped from
-        # it, which is the whole difference between tolerant and sloppy.
         "portable": s.portable,
         "ignored_fields": list(s.ignored_fields),
-        # When SKILL.md was last written, for the "Last updated" column of the
-        # desktop list. Null when the file cannot be stat-ed (a skill parsed
-        # from memory in tests, or one deleted between list and stat).
         "updated_at": _skill_updated_at(s),
     }
+    if len(_SUMMARY_CACHE) >= 512:
+        _SUMMARY_CACHE.clear()
+    _SUMMARY_CACHE[cache_key] = (now, summary)
+    return dict(summary)
 
 
 def _skill_updated_at(s: Skill) -> str | None:

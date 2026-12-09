@@ -1,32 +1,10 @@
+import { isWindowPaused } from "@/lib/windowActivity";
 import { isSectionOnScreen } from "@/store/tiling";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import {
-  ChevronRight,
-  ChevronsDownUp,
-  ClipboardPaste,
-  Columns2,
-  Copy,
-  CopyPlus,
-  ExternalLink,
-  FileDiff,
-  FilePlus,
-  Folder,
-  FolderOpen,
-  FolderPlus,
-  FolderSearch,
-  GitBranch,
-  GitCompareArrows,
-  Loader2,
-  Pencil,
-  Redo2,
-  RefreshCw,
-  Scissors,
-  Search,
-  SquareArrowOutUpRight,
-  SquarePen,
-  SquareTerminal,
-  Trash2,
-  Undo2,
+  ChevronRight, ChevronsDownUp, ClipboardPaste, Columns2, Copy, CopyPlus, ExternalLink, FileDiff, FilePlus,
+  Folder, FolderOpen, FolderPlus, FolderSearch, GitBranch, GitCompareArrows, Loader2, Pencil, Redo2, RefreshCw,
+  Scissors, Search, SquareArrowOutUpRight, SquarePen, SquareTerminal, Trash2, Undo2,
   X,
 } from "lucide-react";
 import { fill, useT } from "@/i18n";
@@ -155,7 +133,7 @@ function useWorkspaceChanges(workspaceId: string | null) {
     let alive = true;
     let timer: number | undefined;
     const tick = async () => {
-      if (isSectionOnScreen("agentic-ide")) {
+      if (isSectionOnScreen("agentic-ide") && !document.hidden && !isWindowPaused()) {
         try {
           const next = await fetchWorkspaceChanges(workspaceId);
           if (alive) {

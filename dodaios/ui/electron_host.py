@@ -8,6 +8,7 @@ same window/surface contract as the legacy pywebview host so ``DesktopApp`` and
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import os
@@ -20,8 +21,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.parse import urlparse
 
 from dodaios.core.process_tree import ProcessTree, make_process_tree
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
@@ -178,6 +178,9 @@ class ElectronDesktopHost:
         self._control_url = ""
         self._cdp_url = ""
         self._lock = threading.RLock()
+        self._rpc_lock = threading.Lock()
+        self._rpc_conn: http.client.HTTPConnection | None = None
+        self._rpc_target: tuple[str, int] | None = None
         self._ready = threading.Event()
         self._ready_error = ""
         self._closed = False
@@ -347,6 +350,43 @@ class ElectronDesktopHost:
             return 0
         return int(proc.wait())
 
+    def _close_rpc_conn_locked(self) -> None:
+        conn, self._rpc_conn = self._rpc_conn, None
+        self._rpc_target = None
+        if conn is not None:
+            try:
+                conn.close()
+            except OSError as exc:
+                log.debug("Electron shell keep-alive socket close skipped: %s", exc)
+
+    def _rpc_once(
+        self,
+        host: str,
+        port: int,
+        method: str,
+        path: str,
+        payload: bytes | None,
+        headers: dict[str, str],
+        timeout_s: float,
+    ) -> dict[str, Any]:
+        conn = self._rpc_conn
+        if conn is None or self._rpc_target != (host, port):
+            self._close_rpc_conn_locked()
+            conn = http.client.HTTPConnection(host, port, timeout=timeout_s)
+            self._rpc_conn = conn
+            self._rpc_target = (host, port)
+        else:
+            conn.timeout = timeout_s
+            if conn.sock is not None:
+                conn.sock.settimeout(timeout_s)
+        conn.request(method, path, body=payload, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace")
+        if resp.status >= 400:
+            raise http.client.HTTPException(f"HTTP {resp.status}")
+        parsed = json.loads(raw) if raw else {}
+        return parsed if isinstance(parsed, dict) else {"ok": True}
+
     def _rpc(
         self,
         method: str,
@@ -359,25 +399,49 @@ class ElectronDesktopHost:
             return {"ok": False, "reason": "shell_not_running"}
         if not self._control_url.startswith("http://127.0.0.1:"):
             return {"ok": False, "reason": "invalid_control_url"}
-        url = f"{self._control_url}{path}"
-        data = json.dumps(body).encode("utf-8") if body is not None else None
-        req = Request(  # noqa: S310 — validated loopback http://127.0.0.1 control URL
-            url,
-            data=data,
-            method=method,
-            headers={
-                "X-Dodaios-Shell-Token": self._control_token,
-                "Content-Type": "application/json",
-            },
-        )
-        try:
-            with urlopen(req, timeout=timeout_s) as resp:  # noqa: S310 — loopback control server only
-                raw = resp.read().decode("utf-8", errors="replace")
-                parsed = json.loads(raw) if raw else {}
-                return parsed if isinstance(parsed, dict) else {"ok": True}
-        except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
-            log.warning("Electron shell RPC %s %s failed: %s", method, path, exc)
-            return {"ok": False, "reason": type(exc).__name__}
+        parsed_url = urlparse(self._control_url)
+        host = parsed_url.hostname or ""
+        port = parsed_url.port or 0
+        if host != "127.0.0.1" or port <= 0:
+            return {"ok": False, "reason": "invalid_control_url"}
+        payload = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {
+            "X-Dodaios-Shell-Token": self._control_token,
+            "Content-Type": "application/json",
+            "Connection": "keep-alive",
+        }
+        if payload is not None:
+            headers["Content-Length"] = str(len(payload))
+        with self._rpc_lock:
+            for attempt in range(2):
+                try:
+                    return self._rpc_once(host, port, method, path, payload, headers, timeout_s)
+                except (
+                    http.client.HTTPException,
+                    ConnectionError,
+                    TimeoutError,
+                    OSError,
+                    ValueError,
+                ) as exc:
+                    self._close_rpc_conn_locked()
+                    retryable = attempt == 0 and isinstance(
+                        exc,
+                        (
+                            http.client.RemoteDisconnected,
+                            http.client.BadStatusLine,
+                            http.client.CannotSendRequest,
+                            ConnectionResetError,
+                            BrokenPipeError,
+                        ),
+                    )
+                    if retryable:
+                        continue
+                    log.warning("Electron shell RPC %s %s failed: %s", method, path, exc)
+                    return {"ok": False, "reason": type(exc).__name__}
+        return {"ok": False, "reason": "rpc_failed"}
+
+    def set_accessibility(self, enabled: bool) -> dict[str, Any]:
+        return self._rpc("POST", "/shell/accessibility", {"enabled": bool(enabled)})
 
     # ---- DesktopApp shell contract -----------------------------------------
 
@@ -449,6 +513,8 @@ class ElectronDesktopHost:
             self._closed = True
         if self._control_url and self._proc is not None and self._proc.poll() is None:
             self._rpc("POST", "/shell/shutdown", {}, timeout_s=1.5)
+        with self._rpc_lock:
+            self._close_rpc_conn_locked()
         proc = self._proc
         if proc is not None and proc.poll() is None:
             try:
@@ -688,6 +754,9 @@ def try_run_electron_shell(desktop_app: Any) -> int | None:
 
     from dodaios.ui.desktop_app import WINDOW_TITLE  # noqa: PLC0415
 
+    cdp_opt_in = (
+        os.environ.get("DODAIOS_ALLOW_CDP") or os.environ.get("DODAIOS_CDP") or "0"
+    ).strip() == "1"
     config = ElectronLaunchConfig(
         app_url=desktop_app._url(),
         window_title=WINDOW_TITLE,
@@ -697,7 +766,7 @@ def try_run_electron_shell(desktop_app: Any) -> int | None:
         user_data_dir=user_data_dir,
         icon_path=icon_path,
         frameless=True,
-        allow_cdp=not browser_login_required(),
+        allow_cdp=cdp_opt_in and not browser_login_required(),
         allowed_drag_dirs=tuple(drag_dirs),
         data_dir=Path(DATA_DIR),
         app_name=identity_fields.get("app_name", WINDOW_TITLE),
