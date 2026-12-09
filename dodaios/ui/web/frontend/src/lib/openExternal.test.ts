@@ -8,6 +8,45 @@ afterEach(() => {
 });
 
 describe("openExternalUrl", () => {
+  it("uses the Electron desktop bridge first when available", async () => {
+    const openExternal = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal("dodaiosDesktop", {
+      shell: "electron",
+      startFileDrag: vi.fn(),
+      windowCommand: vi.fn(),
+      setZoom: vi.fn(),
+      openExternal,
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+    const winOpen = vi.spyOn(window, "open").mockImplementation(() => null);
+
+    await expect(openExternalUrl("https://github.com/")).resolves.toBe(true);
+    expect(openExternal).toHaveBeenCalledWith("https://github.com/");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(winOpen).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the backend bridge when Electron openExternal fails or rejects", async () => {
+    const openExternal = vi.fn().mockRejectedValueOnce(new Error("no handler"));
+    vi.stubGlobal("dodaiosDesktop", {
+      shell: "electron",
+      startFileDrag: vi.fn(),
+      windowCommand: vi.fn(),
+      setZoom: vi.fn(),
+      openExternal,
+    });
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ opened: true }),
+    }));
+    vi.stubGlobal("fetch", fetchMock as unknown as typeof fetch);
+
+    await expect(openExternalUrl("https://github.com/")).resolves.toBe(true);
+    expect(openExternal).toHaveBeenCalledWith("https://github.com/");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("reports true when the backend bridge opens the browser", async () => {
     vi.stubGlobal(
       "fetch",

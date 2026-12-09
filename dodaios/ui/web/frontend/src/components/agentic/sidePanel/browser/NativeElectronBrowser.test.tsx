@@ -131,6 +131,18 @@ describe("NativeElectronBrowser via BrowserTab", () => {
 
     fireEvent.click(screen.getByTestId("electron-browser-devtools"));
     expect(bridge.action).toHaveBeenCalledWith("ide-browser", "devtools");
+
+    // Open in external browser delegates to Electron's desktop bridge
+    const openExternal = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("dodaiosDesktop", {
+      shell: "electron",
+      startFileDrag: vi.fn(),
+      windowCommand: vi.fn(),
+      setZoom: vi.fn(),
+      openExternal,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Open in your browser" }));
+    expect(openExternal).toHaveBeenCalledWith("https://example.com/");
   });
 
   it("supports Find-in-Page bar, match counts, zoom reset, and queued IDE links", async () => {

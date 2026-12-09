@@ -363,8 +363,15 @@ function registerIpc() {
   );
   ipcMain.handle("dodaios:desktop:open-external", async (_e, { url }) => {
     if (!isAllowedWebUrl(url)) return { ok: false, reason: "bad_url" };
-    await shell.openExternal(url);
-    return { ok: true };
+    try {
+      await shell.openExternal(url);
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        reason: String(err && err.message ? err.message : err),
+      };
+    }
   });
 
   ipcMain.handle("dodaios:browser:ensure", (_e, { surfaceId, partition, url }) =>
