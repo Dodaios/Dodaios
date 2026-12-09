@@ -17,6 +17,11 @@ from typing import Any
 from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
 from dodaios.core.google_access import call_options
 from dodaios.core.mcp_names import cli_tool_name
+from dodaios.core.tool_images import (
+    MCP_IMAGE_MAX_BYTES,
+    MCP_MAX_IMAGES,
+    extract_result_images,
+)
 from dodaios.core.turn_language import resolve_conversation_language
 from dodaios.core.voice_tool_context import voice_tool_scope
 from dodaios.speech.hangup import (
@@ -588,6 +593,7 @@ class GoogleVoiceTools:
                 succeeded=bool(tool_result.get("success")),
             )
             if not self.admitted:
+                clean_receipt, _ = extract_result_images(tool_result)
                 record_post_hangup_result(
                     call_id,
                     InflightVoiceWork(
@@ -598,7 +604,7 @@ class GoogleVoiceTools:
                         language=self.language,
                         settled=True,
                         status="done" if tool_result.get("success") else "failed",
-                        result=tool_result,
+                        result=clean_receipt,
                         requires_followup=True,
                     ),
                 )
@@ -662,11 +668,22 @@ class GoogleVoiceTools:
 
         @server.call_tool()
         async def call_tool(name: str, arguments: dict[str, Any]) -> types.CallToolResult:
+            from dodaios.vision.image_budget import cap_image_b64
+
             result = await self.invoke(name, arguments)
-            payload = json.dumps(result, ensure_ascii=False)
+            cleaned, images = extract_result_images(result, max_images=MCP_MAX_IMAGES)
+            payload = json.dumps(cleaned, ensure_ascii=False)
+            content: list[Any] = [types.TextContent(type="text", text=payload)]
+            for mime, data in images:
+                capped_mime, capped_data = cap_image_b64(mime, data, MCP_IMAGE_MAX_BYTES)
+                content.append(
+                    types.ImageContent(
+                        type="image", data=capped_data, mimeType=capped_mime
+                    )
+                )
             return types.CallToolResult(
-                content=[types.TextContent(type="text", text=payload)],
-                isError=not bool(result.get("success")),
+                content=content,
+                isError=not bool(cleaned.get("success")),
             )
         return server
 

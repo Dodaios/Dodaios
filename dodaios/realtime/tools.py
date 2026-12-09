@@ -48,6 +48,11 @@ from dodaios.core.protocols import (
     SupervisorToolGateway,
     SupervisorToolRequest,
 )
+from dodaios.core.tool_images import (
+    MCP_MAX_IMAGES,
+    extract_artifact_images,
+    strip_output_image,
+)
 from dodaios.safety.command_impact import READ
 from dodaios.safety.tool_executor import VOICE_CONFIRM_SENTINEL
 from dodaios.voice.echo_confirmation import classify_response
@@ -159,18 +164,35 @@ def _outcome_unverified(output: Any) -> bool:
     return isinstance(output, dict) and output.get("verified") is False
 
 
-def _bounded_result(success: bool, output: Any, error: str | None) -> dict[str, Any]:
+def _bounded_result(
+    success: bool,
+    output: Any,
+    error: str | None,
+    artifacts: Any = None,
+) -> dict[str, Any]:
+    clean_output, out_image = strip_output_image(output)
+    images: list[dict[str, str]] = []
+    if out_image is not None:
+        images.append({"mime": out_image[0], "data": out_image[1]})
+    if success and artifacts:
+        _, art_images = extract_artifact_images(
+            artifacts, max_images=max(0, MCP_MAX_IMAGES - len(images))
+        )
+        for mime, data in art_images:
+            images.append({"mime": mime, "data": data})
     payload: dict[str, Any] = {
         "success": bool(success),
-        "output": _json_safe(output),
+        "output": _json_safe(clean_output),
         "error": str(error) if error else None,
     }
-    unverified = success and _outcome_unverified(output)
+    unverified = success and _outcome_unverified(clean_output)
     if unverified:
         payload["unverified"] = True
         payload["instruction"] = _UNVERIFIED_OUTCOME_INSTRUCTION
     serialized = json.dumps(payload, ensure_ascii=False, default=str)
     if len(serialized) <= _MAX_RESULT_CHARS:
+        if images:
+            payload["_images"] = images
         return payload
     truncated: dict[str, Any] = {
         "success": bool(success),
@@ -184,6 +206,8 @@ def _bounded_result(success: bool, output: Any, error: str | None) -> dict[str, 
     if unverified:
         truncated["unverified"] = True
         truncated["instruction"] = _UNVERIFIED_OUTCOME_INSTRUCTION
+    if images:
+        truncated["_images"] = images
     return truncated
 
 
@@ -1214,6 +1238,7 @@ class RealtimeToolBridge:
                 bool(getattr(result, "success", False)),
                 getattr(result, "output", None),
                 getattr(result, "error", None),
+                getattr(result, "artifacts", None),
             )
             self._confirmed_receipt = (name, response)
             self._confirmed_user_text = self._last_user_text
@@ -1249,6 +1274,7 @@ class RealtimeToolBridge:
             bool(getattr(result, "success", False)),
             getattr(result, "output", None),
             getattr(result, "error", None),
+            getattr(result, "artifacts", None),
         )
         self._mark_consequential_fulfilled(descriptor, arguments, response)
         return name, response
