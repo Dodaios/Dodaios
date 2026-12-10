@@ -81,9 +81,12 @@ const SettingsHubDialog = lazyPropView<{ onClose: () => void }>(SETTINGS_HUB_IDS
 const SettingsHubView = lazy(() =>
   import("@/views/SettingsHubView").then((m) => ({ default: m.SettingsHubView })),
 );
-const AgentsView = lazyView(["agents"], () =>
-  import("@/views/agents/AgentsView").then((m) => ({
-    default: m.AgentsView,
+// The Agents section is the society (MASTERPLAN §4.1): stage + agents rail +
+// model cards. The board it replaced is the society's stage until the island
+// lands, loaded by SocietyView itself.
+const SocietyView = lazyView(["agents"], () =>
+  import("@/views/society/SocietyView").then((m) => ({
+    default: m.SocietyView,
   })),
 );
 const MemoryView = lazyView(["memory"], () =>
@@ -306,11 +309,11 @@ const isCoding = (section: string) => (CODING_SECTION_IDS as readonly string[]).
  */
 /**
  * Lightweight sections eligible for the bounded LRU Keep-Alive pool in classic
- * (non-tiled) mode. Heavy WebGL/iframe views (`factory`, `visualization`)
- * unmount on leave so they never hold GPU contexts or iframes in the background.
+ * (non-tiled) mode. Heavy WebGL/iframe views (`factory`, `agents`,
+ * `visualization`) unmount on leave so they never hold GPU contexts or iframes
+ * in the background.
  */
 const LIGHTWEIGHT_KEEP_ALIVE: ReadonlySet<string> = new Set([
-  "agents",
   "dictation",
   "dictionary",
   "voice-language",
@@ -607,7 +610,7 @@ function SwitchOnActiveSection({ active }: { active: string }) {
     case "chats":
       return <ChatsSurface />;
     case "agents":
-      return <AgentsView />;
+      return <SocietyView />;
     // CLIs list + CLI Test Hub are merged behind the "CLIs" entry.
     case "clis":
     case "cli-test-hub":

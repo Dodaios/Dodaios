@@ -54,7 +54,13 @@ export type VoiceState =
 
 /** The full lowercased supervisor vocabulary, in the order it is declared. */
 export const VOICE_STATES: readonly VoiceState[] = [
-  "idle", "connecting", "listening", "thinking", "speaking", "paused", "error",
+  "idle",
+  "connecting",
+  "listening",
+  "thinking",
+  "speaking",
+  "paused",
+  "error",
 ];
 
 export type SectionId =
@@ -148,16 +154,54 @@ export type SectionId =
   | "trust";
 
 export const SECTION_IDS = [
-  "chats", "agents", "skills", "plugins", "docs", "mcps", "sessions", "costs",
-  "clis", "cli-test-hub", "board", "languages", "profile", "memory", "apikeys",
-  "computers", "settings", "telephony", "telephony-setup", "socials", "taskbar",
-  "feedback", "agent-instructions", "appshots", "shortcuts", "pets", "designs",
-  "phone", "notifications", "dictionary", "dictation",
+  "chats",
+  "agents",
+  "skills",
+  "plugins",
+  "docs",
+  "mcps",
+  "sessions",
+  "costs",
+  "clis",
+  "cli-test-hub",
+  "board",
+  "languages",
+  "profile",
+  "memory",
+  "apikeys",
+  "computers",
+  "settings",
+  "telephony",
+  "telephony-setup",
+  "socials",
+  "taskbar",
+  "feedback",
+  "agent-instructions",
+  "appshots",
+  "shortcuts",
+  "pets",
+  "designs",
+  "phone",
+  "notifications",
+  "dictionary",
+  "dictation",
   // `satisfies` only catches array entries that are missing from the union,
-  // never a union member missing from the array — keep these in lockstep.
-  "voice-shortcuts", "voice-language", "voice-api-keys", "visualization",
-  "agentic-ide", "chat-workspace", "agentic-ide-classic", "marketplace",
-  "learning-book", "self-build", "self-improvement", "folio", "factory", "trust",
+  // never a union member missing from the array — these three have to be added
+  // by hand as well (docs/BUGS.md, the recurring enum-drift class).
+  "voice-shortcuts",
+  "voice-language",
+  "voice-api-keys",
+  "visualization",
+  "agentic-ide",
+  "chat-workspace",
+  "agentic-ide-classic",
+  "marketplace",
+  "learning-book",
+  "self-build",
+  "self-improvement",
+  "folio",
+  "factory",
+  "trust",
 ] as const satisfies readonly SectionId[];
 
 export function isSectionId(value: unknown): value is SectionId {
@@ -188,8 +232,15 @@ export const LEGACY_SECTION_ALIASES: Readonly<Record<string, SectionId>> = {
  * Sections whose id still exists (it crosses many layers, see
  * test_section_id_parity) but that are no longer shown, and where a request
  * for them lands instead.
+ *
+ * - "agents": named agents are no longer part of the product (2026-11-11).
+ *   Their page stays unreachable: the assistant's routines and cards live in
+ *   its conversation, so every way that led to the Agents page (a notice, a
+ *   status row, a spoken "go to", a remembered link) lands there.
  */
-export const RETIRED_SECTIONS: Readonly<Partial<Record<SectionId, SectionId>>> = {};
+export const RETIRED_SECTIONS: Readonly<Partial<Record<SectionId, SectionId>>> = {
+  agents: "chats",
+};
 
 /** The section a request for `id` shows: `id` itself unless it is retired. */
 export function landingSection(id: SectionId): SectionId {
@@ -362,50 +413,6 @@ export interface CodingModeState {
   workspace: string;
 }
 
-/** Lightweight global attention counters for the Agents NavRail status dot. */
-export interface AgentAttentionNotice {
-  agentId: string; sessionId: string; approvalId: string; toolName: string; summary: string;
-}
-export interface AgentAttentionState {
-  pendingApprovals: number; failedSessions: number; runningSessions: number; lastApproval: AgentAttentionNotice | null;
-}
-const EMPTY_AGENT_ATTENTION: AgentAttentionState = {
-  pendingApprovals: 0, failedSessions: 0, runningSessions: 0, lastApproval: null,
-};
-const nonNegInt = (v: unknown, fb: number) =>
-  typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : fb;
-
-function reduceAgentAttention(prev: AgentAttentionState, name: string, payload: unknown): AgentAttentionState | null {
-  if (!payload || typeof payload !== "object") return null;
-  const p = payload as Record<string, unknown>;
-  const topic = typeof p.topic === "string" ? p.topic : "";
-  if (name === "agent.attention_changed" || name === "AgentStudioAttentionChanged" || topic === "agent.attention_changed") {
-    const pendingApprovals = nonNegInt(p.pending_approvals, prev.pendingApprovals);
-    return {
-      pendingApprovals,
-      failedSessions: nonNegInt(p.failed_sessions, prev.failedSessions),
-      runningSessions: nonNegInt(p.running_sessions, prev.runningSessions),
-      lastApproval: pendingApprovals === 0 ? null : prev.lastApproval,
-    };
-  }
-  if (name === "agent.approval_needed" || name === "AgentApprovalNeeded" || topic === "agent.approval_needed") {
-    const approvalId = typeof p.approval_id === "string" ? p.approval_id : "";
-    const isNew = approvalId !== "" && prev.lastApproval?.approvalId !== approvalId;
-    return {
-      ...prev,
-      pendingApprovals: isNew ? Math.max(prev.pendingApprovals + 1, 1) : Math.max(prev.pendingApprovals, 1),
-      lastApproval: {
-        agentId: typeof p.agent_id === "string" ? p.agent_id : "",
-        sessionId: typeof p.session_id === "string" ? p.session_id : "",
-        approvalId,
-        toolName: typeof p.tool_name === "string" ? p.tool_name : "",
-        summary: typeof p.summary === "string" ? p.summary : "",
-      },
-    };
-  }
-  return null;
-}
-
 interface EventStore extends EventTopicSlots {
   events: EventItem[];
   voiceState: VoiceState;
@@ -521,9 +528,7 @@ interface EventStore extends EventTopicSlots {
   // detects after exit_code=0 that it should verify an install
   // (POST /check + toast). One-shot: reset to null after verify.
   pendingInstallCliName: string | null;
-  agentAttention: AgentAttentionState;
   pushEvent: (e: EventItem) => void;
-  setAgentAttention: (patch: Partial<AgentAttentionState>) => void;
   setVoice: (v: VoiceState, session?: { provider: string; model: string }) => void;
   setVoiceReady: (ready: boolean) => void;
   setConnected: (c: boolean) => void;
@@ -685,21 +690,14 @@ export const useEventStore = create<EventStore>((set, get) => ({
   pendingTerminalCommand: null,
   cliConnectCoach: null,
   pendingInstallCliName: null,
-  agentAttention: EMPTY_AGENT_ATTENTION,
 
   pushEvent: (e) =>
     set((state) => {
       const next = [e, ...state.events];
       if (next.length > MAX_EVENTS) next.length = MAX_EVENTS;
-      const nextAttention = reduceAgentAttention(state.agentAttention, e.name, e.payload);
-      const patch: Partial<EventStore> = nextAttention
-        ? { events: next, agentAttention: nextAttention }
-        : { events: next };
+      const patch: Partial<EventStore> = { events: next };
       return applyEventTopicPatch(patch, e);
     }),
-
-  setAgentAttention: (patch) =>
-    set((state) => ({ agentAttention: { ...state.agentAttention, ...patch } })),
 
   setVoice: (v, session) => set({
     ...(v === "idle" || v === "error" || v === "connecting"

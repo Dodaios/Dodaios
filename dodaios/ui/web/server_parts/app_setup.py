@@ -80,7 +80,6 @@ class AppSetupMixin(_HostBase):
         from ..agentic_ide_routes import router as agentic_ide_router
         from ..agentic_ide_scm_routes import router as agentic_ide_scm_router
         from ..agentic_ide_view_routes import router as agentic_ide_view_router
-        from ..agents_routes import router as agents_router
         from ..antigravity_routes import router as antigravity_router
         from ..app_actions_routes import router as app_actions_router
         from ..appshot_routes import router as appshot_router
@@ -444,9 +443,6 @@ class AppSetupMixin(_HostBase):
         app.include_router(slack_channel_router)
         # Trust & privacy: standing rules, undo, the "what it knows" overview.
         app.include_router(trust_router)
-        # Clean-slate Agents surface (/api/agents/*): lazy service built on first hit.
-        app.state.agents_service = None
-        app.include_router(agents_router)
         # ConnectionManager singleton for the global event stream. Attached
         # to MissionBus.subscribe_all() in start().
         app.state.missions_ws_manager = _MissionsConnMgr()

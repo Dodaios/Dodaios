@@ -594,12 +594,6 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         (("dodaios.ui.web.slack_channel_routes", "router"),),
     ),
     _GroupSpec("trust", ("/api/trust",), (("dodaios.ui.web.trust_routes", "router"),)),
-    _GroupSpec(
-        "agents",
-        ("/api/agents",),
-        (("dodaios.ui.web.agents_routes", "router"),),
-        priority=3,
-    ),
 )
 
 
@@ -737,7 +731,6 @@ def _seed_app_state_defaults(server: Any, app: FastAPI) -> None:
     app.state.bio_generator = None
     app.state.bio_store = None
     app.state.preview_registry = None
-    app.state.agents_service = None
     try:
         from dodaios.brain.factory import set_society_factory
 

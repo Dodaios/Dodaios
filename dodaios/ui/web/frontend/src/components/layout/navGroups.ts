@@ -129,8 +129,9 @@ export const NAV_GROUPS: NavItem[][] = [
   [{ id: "chats", labelKey: "nav.chats", icon: ChatIcon }],
   // 1) Workspace — what the user builds with and reads back.
   [
-    // Agents — autonomous agents and teams running in isolated workspaces.
-    { id: "agents", labelKey: "nav.agents", icon: AgentsIcon, fallbackLabel: "Agents" },
+    // Named agents are no longer part of the product (2026-11-11): the
+    // assistant and the Agentic IDE are. The id stays until its page goes.
+    { id: "agents", labelKey: "nav.agents", icon: AgentsIcon, retired: true },
     // The learning book — everything the assistant learned and changed by
     // itself, on one page. It stands before the three pages it summarises
     // (docs/learning-book.md).

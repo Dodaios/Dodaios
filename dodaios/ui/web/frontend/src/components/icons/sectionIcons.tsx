@@ -113,15 +113,14 @@ export const MicrophoneIcon = defineIcon(
 
 // ── Workspace ─────────────────────────────────────────────────────────────
 
-/** Compact robot head with centered antenna, vertical pill eyes, and domed shoulders. */
+/** Two people, one in front of the other: a team of agents. */
 export const AgentsIcon = defineIcon(
   "AgentsIcon",
   <>
-    <path d="M12 3.5v2" />
-    <rect x="4.5" y="5.5" width="15" height="9" rx="2.75" />
-    <path d="M9.5 8.75v2.5" />
-    <path d="M14.5 8.75v2.5" />
-    <path d="M7.5 20.5h9v-.75a3.25 3.25 0 0 0-3.25-3.25h-2.5a3.25 3.25 0 0 0-3.25 3.25v.75Z" />
+    <circle cx="9.5" cy="8.5" r="3.5" />
+    <path d="M3.5 19.5a6 6 0 0 1 12 0" />
+    <path d="M15.5 5.3a3.5 3.5 0 0 1 0 6.4" />
+    <path d="M17.5 14.2a6 6 0 0 1 3 5.3" />
   </>,
 );
 

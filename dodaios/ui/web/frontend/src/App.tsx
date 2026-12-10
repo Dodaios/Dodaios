@@ -10,6 +10,7 @@ import { useCodingMode } from "@/hooks/useCodingMode";
 import { useFileDropGuard } from "@/hooks/useFileDropGuard";
 import { useSectionUrlMemory } from "@/hooks/useSectionUrlMemory";
 import { useGridSectionLayout } from "@/components/agentic/threads/openCodingThread";
+import { useSocietyWarmup } from "@/hooks/useSocietyWarmup";
 import {
   Sidebar,
   SIDEBAR_DEFAULT_WIDTH,
@@ -44,7 +45,7 @@ import { useMissionDrag } from "@/store/missionDrag";
 import { useNodePeek } from "@/store/nodePeek";
 import { installDictationFocusTracker } from "@/lib/dictationTarget";
 import { cn } from "@/lib/utils";
-import { isRailOnlySection, useSectionFullscreen } from "@/lib/fullscreenSections";
+import { isPluginSection, useSectionFullscreen } from "@/lib/fullscreenSections";
 import { useNavSidebarStore } from "@/store/navSidebar";
 
 /*
@@ -270,6 +271,7 @@ export default function App() {
   useAppZoom();
   useSectionUrlMemory();
   useGridSectionLayout();
+  useSocietyWarmup();
 
   useEffect(() => installDictationFocusTracker(), []);
 
@@ -300,9 +302,9 @@ export default function App() {
   const voiceState = useEventStore((s) => s.voiceState);
   const cliConnectCoach = useEventStore((s) => s.cliConnectCoach);
   const sectionFullscreen = useSectionFullscreen();
-  // Rail-only sections (Plugins/MCPs/Skills and Agents) keep the 52 px icon
-  // rail visible and render their own navigation column beside it.
-  const railOnly = isRailOnlySection(activeSection);
+  // Plugins, MCPs & Skills keep the 52 px icon rail visible and render their own
+  // Extensions navigation column beside it instead of the chat/project list.
+  const pluginSection = isPluginSection(activeSection);
   const solo = useEventStore((s) => s.solo);
   const missionDragging = useMissionDrag((s) => s.dragging);
   const hasNodePeek = useNodePeek((s) => s.peek !== null);
@@ -372,13 +374,13 @@ export default function App() {
           <Sidebar
             width={sidebar.size}
             collapsed={navCollapsed}
-            railOnly={railOnly}
+            railOnly={pluginSection}
           />
 
           {/* The seam between the sidebar's list and the main area, on every page that
               renders the chat/project list. It lies over the edge and takes no width, so
               the line under the caption runs through. */}
-          {!railOnly && (
+          {!pluginSection && (
             <PaneResizer
               showLine={false}
               className="z-30 -mx-[3px]"
@@ -394,7 +396,7 @@ export default function App() {
       )}
 
       <main className="relative flex min-w-0 flex-1 flex-col">
-        <div className="h-8 shrink-0" data-testid="caption-rule" />
+        {!(sectionFullscreen && activeSection === "agents") && <div className="h-8 shrink-0" data-testid="caption-rule" />}
         <div className={sectionFullscreen ? "relative flex min-h-0 min-w-0 flex-1 flex-col" : "jarvis-sheet relative flex min-h-0 min-w-0 flex-1 flex-col"}>
           <InputIsolationBanner />
           <TopBar />

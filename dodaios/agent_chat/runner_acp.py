@@ -15,7 +15,7 @@ import asyncio
 import logging
 from concurrent.futures import Future
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from dodaios.agent_runtimes import RUNNER_RUNTIMES, driver, gateway
 from dodaios.agent_runtimes.acp import AcpTurn
@@ -32,53 +32,9 @@ def supports_runner(runner: str) -> bool:
     return runner in RUNNER_RUNTIMES
 
 
-class RuntimeOwnerPort(Protocol):
-    """Surface-agnostic owner resolver for external ACP runtime sessions."""
-
-    async def get_agent(self, agent_id: str) -> Any: ...
-
-    def get_config(self) -> Any: ...
-
-    async def is_remote_session(self, session: Any) -> bool: ...
-
-
-_OWNER_PORTS: dict[str, RuntimeOwnerPort] = {}
-
-
-def register_runtime_owner(prefix: str, port: RuntimeOwnerPort) -> None:
-    """Register a surface owner resolver for session IDs starting with ``prefix:``."""
-    clean = prefix.strip().rstrip(":")
-    if not clean:
-        raise ValueError("runtime owner prefix must be non-empty")
-    _OWNER_PORTS[clean] = port
-
-
-def unregister_runtime_owner(prefix: str) -> None:
-    """Remove a previously registered runtime owner resolver (no-op if absent)."""
-    _OWNER_PORTS.pop(prefix.strip().rstrip(":"), None)
-
-
-def registered_runtime_owners() -> tuple[str, ...]:
-    """Return all registered runtime owner prefixes."""
-    return tuple(_OWNER_PORTS)
-
-
-def _resolve_owner(session_id: str) -> tuple[RuntimeOwnerPort | None, str]:
-    parts = session_id.split(":", 2)
-    if len(parts) < 2:
-        return None, ""
-    prefix, agent_id = parts[0], parts[1]
-    port = _OWNER_PORTS.get(prefix)
-    if port is not None:
-        return port, agent_id
-    if prefix == "society":
-        return None, agent_id
-    return None, ""
-
-
 def _agent_id(session_id: str) -> str:
-    _, agent_id = _resolve_owner(session_id)
-    return agent_id
+    parts = session_id.split(":", 2)
+    return parts[1] if len(parts) > 1 and parts[0] == "society" else ""
 
 
 async def _agent(agent_id: str) -> Any:
@@ -206,14 +162,12 @@ async def _runtime_turn(
     resume: str | None,
     tools: bool,
     warm: bool,
-    cfg: Any | None = None,
 ) -> RuntimeTurn:
     """The runtime's view of one turn; raises ``RouteUnavailable``."""
     from dodaios.agent_chat import dodaios_harness
 
-    resolved_cfg = cfg if cfg is not None else _config()
     route = await prepare_route(
-        resolved_cfg, session.provider, session.model,
+        _config(), session.provider, session.model,
         agent_id=agent.agent_id,
         account_id=getattr(session, "account_id", "") or "",
         session_id=session.session_id,
@@ -258,22 +212,14 @@ async def warm_session(session: Any, store: Any | None = None) -> bool:
     from dodaios.agent_chat.runner_cli import _resolved_cwd
 
     runtime_name = str(getattr(session, "runtime", "") or "")
-    session_id = str(getattr(session, "session_id", "") or "")
-    owner_port, agent_id = _resolve_owner(session_id)
+    agent_id = _agent_id(str(getattr(session, "session_id", "") or ""))
     if runtime_name not in RUNNER_RUNTIMES.values() or not agent_id:
         return False
-    if owner_port is not None:
-        if await owner_port.is_remote_session(session):
-            return False  # its process runs on the other computer, per turn
-        agent = await owner_port.get_agent(agent_id)
-        owner_cfg = owner_port.get_config()
-    else:
-        from dodaios.society.remote import placement_for_session
+    from dodaios.society.remote import placement_for_session
 
-        if await placement_for_session(session) is not None:
-            return False  # its process runs on the other computer, per turn
-        agent = await _agent(agent_id)
-        owner_cfg = None
+    if await placement_for_session(session) is not None:
+        return False  # its process runs on the other computer, per turn
+    agent = await _agent(agent_id)
     if agent is None:
         return False
     runtime = driver(runtime_name)
@@ -287,7 +233,6 @@ async def warm_session(session: Any, store: Any | None = None) -> bool:
             resume=session.vendor_session or None,
             tools=True,
             warm=True,
-            cfg=owner_cfg,
         )
         def latest_resume() -> str | None:
             fresh = store.get_session(session.session_id) if store is not None else None
@@ -318,15 +263,10 @@ async def plan_runtime_turn(
 
     session = handle.session
     runtime_name = RUNNER_RUNTIMES[runner]
-    owner_port, agent_id = _resolve_owner(session.session_id)
-    if owner_port is not None:
-        agent = await owner_port.get_agent(agent_id)
-        owner_cfg = owner_port.get_config()
-    else:
-        agent = await _agent(agent_id)
-        owner_cfg = None
+    agent_id = _agent_id(session.session_id)
+    agent = await _agent(agent_id)
     if agent is None:
-        raise CliUnavailable(f"{runtime_name.title()} requires a registered agent owner.")
+        raise CliUnavailable(f"{runtime_name.title()} runs society agents only.")
     plan_mode = session.permission_mode in ("plan", "read-only")
     runtime = driver(runtime_name)
     # The route (catalog facts, maybe a network read) and the runtime's
@@ -339,7 +279,6 @@ async def plan_runtime_turn(
             tools=not getattr(handle, "tools_disabled", False),
             # A turn placed on another computer starts its process there.
             warm=not _REMOTE_PLANNING.get(),
-            cfg=owner_cfg,
         )
     )
     try:

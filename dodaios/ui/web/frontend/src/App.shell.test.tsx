@@ -88,7 +88,7 @@ describe("App shell", () => {
     expect(screen.getByTestId("sidebar")).toBeTruthy();
   });
 
-  it.each(["plugins", "mcps", "skills", "agents"] as const)(
+  it.each(["plugins", "mcps", "skills"] as const)(
     "keeps the icon rail visible in rail-only mode without the chat resizer on %s",
     (section) => {
       render(<App />);
@@ -128,7 +128,7 @@ describe("App shell", () => {
     expect(document.documentElement.classList.contains("jarvis-wallpaper")).toBe(false);
   });
 
-  it.each(["docs", "memory"] as const)("gives the %s section the whole window", (section) => {
+  it.each(["agents", "docs", "memory"] as const)("gives the %s section the whole window", (section) => {
     useEventStore.setState({ activeSection: section });
 
     render(<App />);

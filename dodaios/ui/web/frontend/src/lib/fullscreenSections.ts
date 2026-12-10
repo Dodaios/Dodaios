@@ -3,7 +3,7 @@ import { useEventStore, type SectionId } from "@/store/events";
 import { useTilingStore } from "@/store/tiling";
 
 /** Sections that fill the whole window instead of sitting beside the sidebar. */
-const FULLSCREEN_SECTIONS: readonly SectionId[] = ["docs", "memory", "factory"];
+const FULLSCREEN_SECTIONS: readonly SectionId[] = ["agents", "docs", "memory", "factory"];
 
 /** Sections hosted in the Extensions surface beside the 52 px icon rail. */
 export const PLUGIN_SECTIONS: readonly SectionId[] = ["plugins", "mcps", "skills"];
@@ -11,14 +11,6 @@ export const PLUGIN_SECTIONS: readonly SectionId[] = ["plugins", "mcps", "skills
 /** True when `section` belongs to the Plugins, MCPs & Skills surface. */
 export function isPluginSection(section: string): section is "plugins" | "mcps" | "skills" {
   return (PLUGIN_SECTIONS as readonly string[]).includes(section);
-}
-
-/** Sections that keep the 52 px icon rail visible and provide their own left navigation column. */
-export const RAIL_ONLY_SECTIONS: readonly SectionId[] = [...PLUGIN_SECTIONS, "agents"];
-
-/** True when `section` renders beside the 52 px icon rail without the chat/project list. */
-export function isRailOnlySection(section: string): boolean {
-  return (RAIL_ONLY_SECTIONS as readonly string[]).includes(section);
 }
 
 /** True when a section floats as a full-window dialog covering the sidebar. */

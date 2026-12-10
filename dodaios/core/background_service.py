@@ -104,29 +104,18 @@ class BackgroundWork:
     #: (``dodaios.rsi.night``). Its rounds are periodic, so while this holds
     #: the service stays for as long as the computer runs.
     learning: bool = False
-    #: Active agent session turns currently in flight in ``agent_studio``.
-    active_agents: int = 0
 
     def __bool__(self) -> bool:
-        return bool(
-            self.routines
-            or self.running
-            or self.channels
-            or self.learning
-            or self.active_agents
-        )
+        return bool(self.routines or self.running or self.channels or self.learning)
 
     def payload(self) -> dict[str, Any]:
         """The work as the Settings page reads it (``/api/settings/background``)."""
-        data: dict[str, Any] = {
+        return {
             "routines": self.routines,
             "running": self.running,
             "channels": list(self.channels),
             "learning": self.learning,
         }
-        if self.active_agents:
-            data["active_agents"] = self.active_agents
-        return data
 
     def describe(self) -> str:
         parts: list[str] = []
@@ -134,8 +123,6 @@ class BackgroundWork:
             parts.append(f"{self.routines} armed routine(s)")
         if self.running:
             parts.append(f"{self.running} run(s) in flight")
-        if self.active_agents:
-            parts.append(f"{self.active_agents} active agent turn(s)")
         if self.channels:
             parts.append("channels: " + ", ".join(self.channels))
         if self.learning:
@@ -174,21 +161,7 @@ def work_from_state(state: Any) -> BackgroundWork:
         running=int(running),
         channels=channels,
         learning=_learning(state),
-        active_agents=_active_agents(state),
     )
-
-
-def _active_agents(state: Any) -> int:
-    """Count active in-flight agent turns on ``app.state`` without blocking."""
-    service = getattr(state, "agents_service", None)
-    counter = getattr(service, "active_turn_count", None)
-    if not callable(counter):
-        return 0
-    try:
-        return max(0, int(counter()))
-    except Exception:  # noqa: BLE001  # broad-except: unreadable agent service means none to keep
-        logger.opt(exception=True).debug("background: agents service state unreadable")
-        return 0
 
 
 def _learning(state: Any) -> bool:
@@ -404,37 +377,6 @@ async def drain_running_routines(state: Any, *, drain_s: float, poll_s: float) -
         logger.warning("background: {} run(s) still going — they stop with the service", running)
 
 
-async def _drain_active_agents(state: Any, *, drain_s: float, poll_s: float) -> None:
-    """Let active agent turns finish within the handover drain budget."""
-    import asyncio
-
-    active = work_from_state(state).active_agents
-    if not active:
-        return
-    service = getattr(state, "agents_service", None)
-    drain = getattr(service, "drain", None)
-    if callable(drain):
-        logger.info(
-            "background: {} agent turn(s) still in flight — up to {:.0f}s to drain",
-            active,
-            drain_s,
-        )
-        try:
-            await drain(drain_s)
-            return
-        except Exception:  # noqa: BLE001  # broad-except: fallback to polling on unexpected drain error
-            logger.opt(exception=True).warning("background: agents service drain raised")
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + drain_s
-    while active and loop.time() < deadline:
-        await asyncio.sleep(poll_s)
-        active = work_from_state(state).active_agents
-    if active:
-        logger.warning(
-            "background: {} agent turn(s) still going — they stop with the service", active
-        )
-
-
 async def hand_back(state: Any, *, drain_s: float, poll_s: float) -> None:
     """Let the work in flight end before the service lets go, all within ``drain_s``.
 
@@ -454,7 +396,6 @@ async def hand_back(state: Any, *, drain_s: float, poll_s: float) -> None:
     if callable(halt):
         halt()
     await drain_running_routines(state, drain_s=drain_s, poll_s=poll_s)
-    await _drain_active_agents(state, drain_s=max(0.0, deadline - loop.time()), poll_s=poll_s)
     wind_down = getattr(learning, "wind_down", None)
     if not callable(wind_down) or not getattr(learning, "busy", False):
         return
