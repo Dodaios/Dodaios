@@ -99,6 +99,11 @@ class CancelMixin(_HostBase):
             )
         turn_host_client.detach_all()
         for sid in list(dict.fromkeys([*self._running, *self._preparing])):
+            if sid in self._held_for_reattach:
+                continue
+            run = self._running.get(sid)
+            if run is not None and getattr(run, "detached", False):
+                continue
             await self.cancel(sid)
 
     async def _stop_reattach(self) -> None:

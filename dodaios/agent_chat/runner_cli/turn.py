@@ -1072,6 +1072,7 @@ def hosted_turn_meta(
         "vendor_session": plan.vendor_session,
         "discover": plan.discover is not None,
         "codex_home": plan.env.get("CODEX_HOME", ""),
+        "claude_config_dir": plan.env.get("CLAUDE_CONFIG_DIR", ""),
         "seats": dict(_TURN_SEATS.get() or {}),
         "cwd": str(cwd),
         "started_at": started_at,
@@ -1084,6 +1085,7 @@ def hosted_turn_meta(
 def _hosted_plan_from_meta(turn_id: str, meta: dict[str, Any]) -> CliPlan:
     shape = str(meta.get("shape") or "text")
     codex_home = str(meta.get("codex_home") or "")
+    claude_config_dir = str(meta.get("claude_config_dir") or "")
     resume = str(meta.get("vendor_session") or "") or None
     acp_meta = meta.get("acp")
     acp = None
@@ -1091,9 +1093,14 @@ def _hosted_plan_from_meta(turn_id: str, meta: dict[str, Any]) -> CliPlan:
         from dodaios.agent_runtimes.acp import AcpTurn
 
         acp = AcpTurn.from_hosted_meta(turn_id, acp_meta)
+    env: dict[str, str] = {}
+    if codex_home:
+        env["CODEX_HOME"] = codex_home
+    if claude_config_dir:
+        env["CLAUDE_CONFIG_DIR"] = claude_config_dir
     return CliPlan(
         argv=[],
-        env={"CODEX_HOME": codex_home} if codex_home else {},
+        env=env,
         stdin_text=None,
         shape="acp" if acp is not None else (shape if shape in _SHAPES else "text"),
         vendor_session=resume,

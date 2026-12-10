@@ -341,11 +341,23 @@ class SessionsMixin(_HostBase):
         from dodaios.agent_chat import turn_host_client
 
         hosted = turn_host_client.host_available()
+        live_client = getattr(turn_host_client, "_client", None)
+        known_live = (
+            turn_host_client.live_turn_ids()
+            if hosted and live_client is not None and getattr(live_client, "connected", False)
+            else None
+        )
         out: list[str] = []
         for sid in dict.fromkeys(self.running_session_ids()):
-            if hosted and self._may_be_hosted(sid):
+            if sid in self._preparing:
+                out.append(sid)
+                continue
+            if sid in self._held_for_reattach:
                 continue
             run = self._running.get(sid)
+            if hosted and self._may_be_hosted(sid):
+                if known_live is None or (run is not None and run.turn_id in known_live):
+                    continue
             if run is not None and self._is_remote_persistent_turn(sid, run.turn_id):
                 continue
             out.append(sid)
