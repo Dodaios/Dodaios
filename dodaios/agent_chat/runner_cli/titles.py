@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Final
 
 from dodaios.agent_chat import runner_cli as _rc
-from dodaios.agent_chat.events import make_event
+from dodaios.agent_chat.events import make_event, shown_text
 from dodaios.agent_chat.runner_api import TurnHandle
 from dodaios.agent_chat.runner_cli.base import _CLAUDE_CODE_RUNNERS, CliPlan, log
 from dodaios.agent_chat.runner_cli.claude import (
@@ -35,14 +35,50 @@ _CLAUDE_TITLE_GRACE_S: Final[float] = 3.0
 #: process exit.
 _LATE_TITLE_RECHECK_S: Final[float] = 2.5
 
-#: Strong references to in-flight delayed disk-title recheck tasks.
+#: Strong references to in-flight delayed disk-title / native-title tasks.
 _LATE_TITLE_TASKS: set[asyncio.Task[None]] = set()
 
 
-class _CliTitleTracker:
-    """Per-turn coordinator for Claude Code / GLM native title requests and grace waits."""
+def _opening_title_prompt(handle: TurnHandle, session: Any, fallback: str) -> str:
+    """Resolve the topic prompt for naming an unnamed coding thread.
 
-    __slots__ = ("kept", "desc", "req_id", "sent", "pending", "grace")
+    On a resumed unnamed thread whose latest turn is a short follow-up (e.g.
+    ``"continue"``), prefer the thread's opening user message so the generated
+    native title reflects the thread's actual topic.
+    """
+    msg_count = int(getattr(session, "message_count", 0) or 0)
+    if msg_count > 1:
+        for ev in getattr(handle, "history", None) or ():
+            if isinstance(ev, dict) and ev.get("kind") == "user_message":
+                first = clean_claude_title_description(shown_text(ev.get("payload") or {}))
+                if first:
+                    return first
+                break
+        stored_opener = clean_claude_title_description(str(getattr(session, "title", "") or ""))
+        if stored_opener:
+            return stored_opener
+    return clean_claude_title_description(fallback)
+
+
+class _CliTitleTracker:
+    """Per-turn coordinator for Claude Code / GLM and native CLI title requests."""
+
+    __slots__ = (
+        "kept",
+        "desc",
+        "req_id",
+        "sent",
+        "pending",
+        "grace",
+        "native_fn",
+        "record_fn",
+        "async_sent",
+        "handle",
+        "session",
+        "vendor_session",
+        "generated_title",
+        "recorded_vendor",
+    )
 
     def __init__(
         self,
@@ -55,23 +91,41 @@ class _CliTitleTracker:
         is_identity: bool,
     ) -> None:
         self.kept: list[str] = [clean_native_title(getattr(session, "cli_title", ""))]
+        self.handle = handle
+        self.session = session
+        self.vendor_session: str = str(
+            getattr(session, "vendor_session", "") or plan.vendor_session or ""
+        )
+        self.generated_title: str = ""
+        self.recorded_vendor: bool = False
         store = getattr(handle.control_service, "store", None)
         is_auto = getattr(store, "title_is_automatic", None)
-        can_request = (
-            runner in _CLAUDE_CODE_RUNNERS
-            and plan.control_init is not None
-            and plan.keep_stdin
-            and plan.acp is None
+        eligible = (
+            plan.acp is None
             and not is_identity
             and getattr(session, "surface", "") == "agent"
             and not self.kept[0]
             and (not callable(is_auto) or bool(is_auto(session)))
         )
-        self.desc: str = clean_claude_title_description(title_prompt) if can_request else ""
+        can_claude = (
+            eligible
+            and runner in _CLAUDE_CODE_RUNNERS
+            and plan.control_init is not None
+            and plan.keep_stdin
+        )
+        can_native = eligible and callable(plan.native_title)
+        self.desc: str = (
+            _opening_title_prompt(handle, session, title_prompt)
+            if (can_claude or can_native)
+            else ""
+        )
         self.req_id: str = f"{CLAUDE_TITLE_REQUEST_PREFIX}{handle.turn_id}"
-        self.sent: bool = False
+        self.sent: bool = not can_claude
         self.pending: bool = False
         self.grace: asyncio.TimerHandle | None = None
+        self.native_fn = plan.native_title if can_native else None
+        self.record_fn = plan.record_title if callable(plan.record_title) else None
+        self.async_sent: bool = False
 
     def cancel(self) -> None:
         if self.grace is not None:
@@ -116,9 +170,65 @@ class _CliTitleTracker:
         self.finish_wait(note_settled)
         return True
 
+    def _spawn_native_title(self) -> None:
+        if self.async_sent or self.native_fn is None or not self.desc or self.kept[0]:
+            return
+        self.async_sent = True
+        native_fn = self.native_fn
+        prompt = self.desc
+
+        async def _run() -> None:
+            try:
+                title = clean_native_title(await asyncio.to_thread(native_fn, prompt))
+                if not title:
+                    return
+                self.generated_title = title
+                await _sync_cli_title(self.handle, self.session, self.kept, title)
+                await self.record_if_ready(self.vendor_session)
+            except asyncio.CancelledError:
+                raise
+            except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
+                log.debug(
+                    "agent chat %s: native CLI title failed: %s", self.session.session_id, exc
+                )
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError as exc:
+            log.debug(
+                "agent chat %s: native title skipped (no loop: %s)", self.session.session_id, exc
+            )
+            return
+        task = loop.create_task(_run())
+        _LATE_TITLE_TASKS.add(task)
+        task.add_done_callback(_LATE_TITLE_TASKS.discard)
+
+    async def record_if_ready(self, vendor_session: str | None) -> None:
+        """Persist a generated native title into the CLI index once the session id is known."""
+        sid = (vendor_session or "").strip()
+        if sid:
+            self.vendor_session = sid
+        if (
+            self.recorded_vendor
+            or self.record_fn is None
+            or not self.vendor_session
+            or not self.generated_title
+        ):
+            return
+        self.recorded_vendor = True
+        try:
+            await asyncio.to_thread(self.record_fn, self.vendor_session, self.generated_title)
+        except (OSError, ValueError, RuntimeError) as exc:
+            log.debug("agent chat %s: record native title failed: %s", self.session.session_id, exc)
+
     async def maybe_request(
         self, obj: dict[str, Any], write_stdin: Callable[[str], Awaitable[bool]]
     ) -> None:
+        thread_id = obj.get("thread_id")
+        if isinstance(thread_id, str) and thread_id.strip():
+            self.vendor_session = thread_id.strip()
+        if self.native_fn is not None and not self.async_sent:
+            self._spawn_native_title()
         if (
             self.sent
             or not self.desc
@@ -220,8 +330,11 @@ async def _finish_cli_title(
     vendor_session: str | None,
     *,
     local: bool,
+    tracker: _CliTitleTracker | None = None,
 ) -> None:
     """Emit any final native title or read disk-backed native CLI titles at turn end."""
+    if tracker is not None:
+        await tracker.record_if_ready(vendor_session)
     live_title = clean_native_title(getattr(state, "cli_title", ""))
     if live_title:
         await _sync_cli_title(handle, session, kept_title, live_title)
@@ -241,7 +354,11 @@ async def _finish_cli_title(
     if disk_title:
         await _sync_cli_title(handle, session, kept_title, disk_title)
         return
-    if not kept_title[0] and _rc._LATE_TITLE_RECHECK_S > 0:
+    if (
+        not kept_title[0]
+        and not (tracker is not None and tracker.async_sent)
+        and _rc._LATE_TITLE_RECHECK_S > 0
+    ):
         _schedule_late_cli_title(
             handle.control_service,
             session.session_id,

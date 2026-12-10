@@ -153,6 +153,25 @@ def _parse_codex_review(prompt: str) -> tuple[list[str], str] | None:
     return flags, custom
 
 
+def _codex_title_hooks(
+    env: dict[str, str], model: str, identity: Any
+) -> tuple[Any, Any]:
+    if identity is not None:
+        return None, None
+    from dodaios.agent_chat.runner_cli.codex_title import (
+        record_codex_session_name,
+        request_codex_native_title,
+    )
+
+    def _native(raw: str) -> str:
+        return request_codex_native_title(raw, env, fallback_model=model)
+
+    def _record(sid: str, named: str) -> bool:
+        return record_codex_session_name(env, sid, named)
+
+    return _native, _record
+
+
 def plan_codex(
     *,
     prompt: str,
@@ -253,8 +272,16 @@ def plan_codex(
     argv += ["-"]  # prompt on stdin
     is_slash = prompt.lstrip().startswith("/")
     text = _PLAN_PREAMBLE + prompt if mode == "plan" and not is_slash else prompt
+    env = dodaios_harness.apply_env(_rc._account_env("codex"))
+    native_title, record_title = _codex_title_hooks(env, model, identity)
     return CliPlan(
-        argv, dodaios_harness.apply_env(_rc._account_env("codex")), text, "codex", resume
+        argv,
+        env,
+        text,
+        "codex",
+        resume,
+        native_title=native_title,
+        record_title=record_title,
     )
 
 

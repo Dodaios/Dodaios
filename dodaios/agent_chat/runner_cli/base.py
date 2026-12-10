@@ -547,6 +547,12 @@ class CliPlan:
     #: ``agent_runtimes.warm.Lease``): driven instead of spawning ``argv``.
     #: Its owner contains it, so the turn adds no process tree of its own.
     proc: Any | None = None
+    #: Optional native title generator invoked off the event loop when a
+    #: headless CLI (e.g. ``codex exec``) skips its own interactive titler.
+    native_title: Callable[[str], str] | None = None
+    #: Optional hook called off the event loop with ``(vendor_session, title)``
+    #: to record a generated native title into the CLI's own session index.
+    record_title: Callable[[str, str], Any] | None = None
 
 
 def _resolved_cwd(raw: Path | str | None) -> Path:

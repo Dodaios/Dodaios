@@ -1616,7 +1616,8 @@ async def _drive_cli(
     usage = dict(state.usage)
     cost_usd = getattr(state, "cost_usd", None)
     await _finish_cli_title(
-        handle, session, kept_title, state, vendor_session, local=placement is None
+        handle, session, kept_title, state, vendor_session,
+        local=placement is None, tracker=title_tracker,
     )
     await _emit_fallback_text(handle, state, plain, plain_id)
 
