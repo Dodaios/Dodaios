@@ -1,6 +1,11 @@
 {
   "factory": {
     "alpine": {
+      "original_workpiece": "Resultado original",
+      "receipt_unavailable": "Esta versión se borró, se eliminó o ya no está disponible en este proyecto.",
+      "overview": "Vista general de la región",
+      "agent_message": "Mensaje del agente",
+      "agent_response": "Respuesta del agente",
       "stream_offline": "Esperando la aplicación local de Unreal",
       "reconnect": "Volver a conectar",
       "order": "Orden",

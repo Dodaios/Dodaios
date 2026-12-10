@@ -6,5 +6,5 @@ export interface WorldSite {
   plotId: string;
   stage: Stage;
   workers: number;
-  pieces: { id: string; kind: OutputKind; passed?: boolean | null }[];
+  pieces: { id: string; label: string; kind: OutputKind; passed?: boolean | null }[];
 }

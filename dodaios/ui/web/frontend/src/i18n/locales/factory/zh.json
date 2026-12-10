@@ -1,6 +1,11 @@
 {
   "factory": {
     "alpine": {
+      "original_workpiece": "原始成果",
+      "receipt_unavailable": "此版本已清除或删除，或者无法再从此项目访问。",
+      "overview": "区域总览",
+      "agent_message": "智能体消息",
+      "agent_response": "智能体回复",
       "stream_offline": "正在等待本地虚幻引擎应用",
       "reconnect": "重新连接",
       "order": "任务",

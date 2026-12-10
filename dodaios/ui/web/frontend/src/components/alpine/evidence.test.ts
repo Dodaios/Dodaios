@@ -2,7 +2,8 @@
 import type { DiscoveredAgent } from "@/components/agentic/threads/subagents";
 import type { AgentChatEvent, AgentChatSession } from "@/lib/agentChatApi";
 import { addDiscovered } from "./discovery";
-import { foldSession } from "./evidence";
+import { foldSession, stageForProject } from "./evidence";
+import { commissioningOutput, physicalWorkpieces } from "./workpieceSelection";
 
 const session: AgentChatSession = {
   session_id: "s", title: "Optics", provider: "local", model: "test", effort: "", cwd: "/projects/optics",
@@ -26,6 +27,35 @@ const history = [
   event(11,"turn_finished",{status:"done"}),
 ];
 describe("alpine evidence", () => {
+  it("archives opaque receipts and materializes the subsequent recorded edit and check", () => {
+    const receipt = "QUJDaGVsbG8".repeat(12);
+    const messages = [
+      event(1, "turn_started"),
+      event(2, "tool_call", { name: "send_message", call_id: "send", input: { target: "review", message: receipt } }),
+      event(3, "tool_result", { call_id: "send", output: "received" }),
+    ];
+    const project = (events: AgentChatEvent[]) => ({
+      id: "p", name: "Optics", updatedMs: 900, ...foldSession("p", session, events),
+    });
+    const opaqueOnly = project([...messages, event(4, "turn_finished", { status: "done" })]);
+    const original = opaqueOnly.outputs[0];
+    expect(original.body).toBe(receipt);
+    expect(physicalWorkpieces(opaqueOnly.outputs, original.id)).toEqual([]);
+    expect(commissioningOutput(opaqueOnly)).toBeUndefined();
+    expect(stageForProject(opaqueOnly)).toBe("planned");
+
+    const checked = project([...messages,
+      event(4, "tool_call", { name: "Write", call_id: "edit", input: { file_path: "lens.py", content: "radius = 3" } }),
+      event(5, "tool_result", { call_id: "edit", output: "ok" }),
+      event(6, "tool_call", { name: "exec", call_id: "check", input: { cmd: "pytest tests/test_lens.py" } }),
+      event(7, "tool_result", { call_id: "check", output: "1 passed" }),
+      event(8, "turn_finished", { status: "done" }),
+    ]);
+    expect(checked.outputs.map(o => o.kind)).toEqual(["document", "change", "check"]);
+    expect(physicalWorkpieces(checked.outputs, original.id)).toEqual(checked.outputs.slice(1));
+    expect(commissioningOutput(checked)?.id).toBe(checked.outputs[1].id);
+    expect(stageForProject(checked)).toBe("complete");
+  });
   it("reopens the original edit and both recorded checks after a subsequent turn, reordered reconnect and repeated delivery", () => {
     const original = foldSession("p",session,history);
     const replay = foldSession("p",session,[...history,...history].reverse().concat([

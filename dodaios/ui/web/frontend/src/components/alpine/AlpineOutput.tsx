@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 
 import { MediaPreview } from "@/components/agentchat/MediaPreview";
 import type { AlpineOutput as Output } from "./evidence";
+import { outputTitle } from "./outputTitle";
 
 export function AlpineOutput({ output, say, onClose }: {
   output: Output;
@@ -16,7 +17,7 @@ export function AlpineOutput({ output, say, onClose }: {
       <Dialog.Content className="fixed left-1/2 top-1/2 z-[81] flex max-h-[85vh] w-[min(48rem,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-slate-500 bg-slate-950 p-5 text-slate-100 shadow-2xl">
         <header className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <Dialog.Title className="break-words text-lg font-semibold">{output.name}</Dialog.Title>
+            <Dialog.Title className="break-words text-lg font-semibold">{outputTitle(output, say)}</Dialog.Title>
             <Dialog.Description className="mt-1 break-all font-mono text-xs text-slate-300">
               {output.path && output.path + " · "}#{output.version} · {new Date(output.atMs).toLocaleString()}
             </Dialog.Description>

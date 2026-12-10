@@ -79,8 +79,8 @@ describe("Unreal video picking", () => {
   });
 
   it("opens only the current revision for this player's most recent native pick", async () => {
-    const props = { select: vi.fn(), openPiece: vi.fn(), focus: null, say: (k: string) => k };
-    const site: WorldSite = { plotId: "summit-0", stage: "active", workers: 1, pieces: [{ id: "private-revision-a", kind: "change" }] };
+    const props = { selectedPlotId: "summit-0", select: vi.fn(), openPiece: vi.fn(), focus: null, say: (k: string) => k };
+    const site: WorldSite = { plotId: "summit-0", stage: "active", workers: 1, pieces: [{ id: "private-revision-a", label: "Local title A", kind: "change" }] };
     const view = render(<UnrealWorld {...props} sites={[site]} />);
     await waitFor(() => expect(fake.send).toHaveBeenCalled());
     const first = fake.send.mock.calls.at(-1)![0].sites[0].pieces[0].handle;
@@ -106,7 +106,7 @@ describe("Unreal video picking", () => {
     expect(props.openPiece).toHaveBeenCalledExactlyOnceWith("summit-0", "private-revision-a");
 
     const inFlight = tap();
-    view.rerender(<UnrealWorld {...props} sites={[{ ...site, pieces: [{ id: "private-revision-b", kind: "change" }] }]} />);
+    view.rerender(<UnrealWorld {...props} sites={[{ ...site, pieces: [{ id: "private-revision-b", label: "Local title B", kind: "change" }] }]} />);
     const second = fake.send.mock.calls.at(-1)![0].sites[0].pieces[0].handle;
     expect(second).not.toEqual(first);
     sendResponse({ handle: first, requestId: inFlight.requestId });
@@ -118,5 +118,43 @@ describe("Unreal video picking", () => {
     act(() => fake.events.get("webRtcDisconnected")!());
     sendResponse({ handle: second, requestId: disconnected.requestId });
     expect(props.openPiece).toHaveBeenCalledTimes(1);
+  });
+
+  it("labels the current physical workpiece with local text inside the decoded frame only", async () => {
+    const props = { selectedPlotId: "summit-0", select: vi.fn(), openPiece: vi.fn(), focus: null, say: (k: string) => k };
+    const site: WorldSite = { plotId: "summit-0", stage: "complete", workers: 0,
+      pieces: [{ id: "version-1", label: "Private inspection report", kind: "document" }] };
+    const sites = [site, { ...site, plotId: "harbor-0", pieces: [{ ...site.pieces[0], id: "version-2", label: "Private dock layout" }] }];
+    const view = render(<UnrealWorld {...props} sites={sites} />);
+    await waitFor(() => expect(fake.send).toHaveBeenCalled());
+    const video = view.container.querySelector("video")!;
+    const host = view.getByTestId("alpine-world");
+    Object.defineProperty(host, "getBoundingClientRect", { value: () => ({ left: 10, top: 20, width: 200, height: 200 }) });
+    size(video, 200, 100);
+    const sent = fake.send.mock.calls.at(-1)![0].sites;
+    expect(JSON.stringify(sent)).not.toMatch(/Private|version-/);
+    const a = sent[0].pieces[0].handle, b = sent[1].pieces[0].handle;
+    const mark = (markers: unknown[]) => act(() => fake.response!(JSON.stringify({protocol:"fjord/1", markers})));
+    const label = () => view.queryByTestId("alpine-world-tag");
+    mark([{handle:"foreign",x:.5,y:.5}, {handle:b,x:.5,y:.5}, {handle:a,x:1.2,y:.5}, {handle:a,x:null,y:.5}]);
+    expect(label()).toBeNull();
+    mark([{handle:a,x:.25,y:.75,label:"Untrusted packet title"}, {handle:b,x:.5,y:.5}]);
+    expect(label()?.textContent).toBe("Private inspection report");
+    expect(label()?.style.left).toBe("25%");
+    expect(label()?.style.top).toBe("75%");
+    expect(label()?.parentElement?.style.height).toBe("50%");
+    expect(label()?.parentElement?.style.top).toBe("25%");
+    size(video, 100, 200);
+    act(() => video.dispatchEvent(new Event("resize")));
+    expect(label()?.parentElement?.style.width).toBe("50%");
+    expect(label()?.parentElement?.style.left).toBe("25%");
+    view.rerender(<UnrealWorld {...props} selectedPlotId="harbor-0" sites={sites} />);
+    expect(label()?.textContent).toBe("Private dock layout");
+    mark([]);
+    expect(label()).toBeNull();
+    mark([{handle:b,x:.5,y:.5}]);
+    act(() => fake.events.get("webRtcDisconnected")!());
+    expect(label()).toBeNull();
+    expect(props.openPiece).not.toHaveBeenCalled();
   });
 });

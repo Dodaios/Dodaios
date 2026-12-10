@@ -1,6 +1,11 @@
 {
   "factory": {
     "alpine": {
+      "original_workpiece": "Original workpiece",
+      "receipt_unavailable": "This version was cleared, removed, or is no longer accessible in this project.",
+      "overview": "Region overview",
+      "agent_message": "Agent message",
+      "agent_response": "Agent response",
       "stream_offline": "Waiting for the local Unreal renderer",
       "reconnect": "Reconnect",
       "order": "Order",

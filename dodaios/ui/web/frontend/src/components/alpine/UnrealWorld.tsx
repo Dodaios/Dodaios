@@ -3,9 +3,11 @@ import type { PixelStreaming } from "@epicgames-ps/lib-pixelstreamingfrontend-ue
 import type { WorldSite } from "./worldSite";
 import type { Say } from "../factory/line/plateArt";
 import { listenForFramePick } from "./streamPick";
+import { WorldTag, resolveMarkers, type WorldMarker } from "./WorldTag";
 
 interface Props {
   sites: WorldSite[];
+  selectedPlotId: string;
   focus: { id: string; sequence: number } | null;
   select: (id: string) => void;
   openPiece: (id: string, output: string) => void;
@@ -20,6 +22,7 @@ export function UnrealWorld(props: Props) {
   const handles = useRef(new Map<string, { plotId: string; id: string }>());
   const pendingPick = useRef<string | null>(null);
   const [connected, setConnected] = useState(false);
+  const [markers, setMarkers] = useState<WorldMarker[]>([]);
   const [attempt, setAttempt] = useState(0);
   const latest = useRef(props);
   latest.current = props;
@@ -40,6 +43,7 @@ export function UnrealWorld(props: Props) {
         if (active) {
           pendingPick.current = null;
           handles.current.clear();
+          setMarkers([]);
           setConnected(false);
         }
       });
@@ -48,6 +52,10 @@ export function UnrealWorld(props: Props) {
         try {
           const value = JSON.parse(message);
           if (value?.protocol !== "fjord/1") return;
+          if (Array.isArray(value.markers)) {
+            setMarkers(resolveMarkers(value.markers, handles.current));
+            return;
+          }
           if (!pendingPick.current || value.requestId !== pendingPick.current) return;
           pendingPick.current = null;
           const result = handles.current.get(value.handle);
@@ -94,7 +102,10 @@ export function UnrealWorld(props: Props) {
   useEffect(() => {
     if (connected && props.focus) stream.current?.emitUIInteraction({ protocol: "fjord/1", focus: props.focus.id });
   }, [connected, props.focus]);
+  const piece = props.sites.find(site => site.plotId === props.selectedPlotId)?.pieces[0];
+  const marker = markers.find(item => item.plotId === props.selectedPlotId && item.id === piece?.id);
   return <><div className="alpine-canvas" ref={host} data-testid="alpine-world" data-own-wheel-zoom />
+    {connected && marker && piece?.label && <WorldTag host={host} marker={marker} label={piece.label} />}
     {!connected && <div className="alpine-stream-status" role="status">{props.say("alpine.stream_offline")}
       <button onClick={() => setAttempt(n => n + 1)}>{props.say("alpine.reconnect")}</button></div>}</>;
 }

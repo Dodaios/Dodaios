@@ -1,6 +1,8 @@
 ﻿import { isDiffTool, toolDiff } from "@/components/agentchat/toolDiff";
 import type { AgentChatEvent, AgentChatSession } from "@/lib/agentChatApi";
 
+import { isOpaqueDocument } from "./outputTitle";
+
 export type AgentState = "idle" | "working" | "question" | "delivered" | "failed" | "stopped";
 export type OutputKind = "change" | "check" | "document" | "image" | "model" | "page";
 
@@ -208,7 +210,7 @@ export function stageForProject(project?: AlpineProject): "planned" | "active" |
       }
     }
     if ([...checks.values()].some(check => check.passed === false)) return "review";
-    if (order.state === "delivered" && outputs.some(output => output.kind !== "check")) delivered = true;
+    if (order.state === "delivered" && outputs.some(output => output.kind !== "check" && !isOpaqueDocument(output))) delivered = true;
   }
   if (active.length) return "active";
   return delivered ? "complete" : "planned";
