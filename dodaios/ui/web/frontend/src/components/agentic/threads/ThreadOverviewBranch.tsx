@@ -25,6 +25,8 @@ export type BranchStatusKind = "default" | "merged" | "queued" | "open" | "draft
 
 export interface BranchVisualStatus {
   kind: BranchStatusKind;
+  /** Whether this status comes from local git or a GitHub pull request. */
+  source: "local" | "github";
   icon: LucideIcon;
   tone: string;
   labelKey: string;
@@ -40,13 +42,15 @@ export interface BranchVisualStatus {
  * Resolve the visual status and icon for a local branch.
  *
  * Uses local git merge facts (`merged_into`) as well as PR state so locally
- * merged branches (without a remote PR) still show the merged icon.
+ * merged branches (without a remote PR) still show the merged icon. Local-only
+ * states stay neutral gray so they are visually distinct from GitHub PR states.
  */
 export function branchVisualStatus(row: BranchRow, defaultBranch: string): BranchVisualStatus {
   const isDefault = !row.remote_only && Boolean(defaultBranch) && row.name === defaultBranch;
   if (isDefault) {
     return {
       kind: "default",
+      source: "local",
       icon: GitBranch,
       tone: "text-muted-foreground",
       labelKey: "ide_threads.overview.branch_status_default",
@@ -54,15 +58,19 @@ export function branchVisualStatus(row: BranchRow, defaultBranch: string): Branc
   }
 
   const topPr = row.pull_requests[0] ?? null;
-  const merged = row.merged_into[0] ?? null;
-  if (merged || topPr?.state === "merged") {
+  const prMerged = row.merged_into.find((entry) => entry.via === "pull_request") ?? null;
+  const localMerged = row.merged_into.find((entry) => entry.via === "git") ?? null;
+  const isGitHubMerged = Boolean(prMerged) || topPr?.state === "merged";
+  if (isGitHubMerged || localMerged) {
+    const merged = prMerged ?? localMerged;
     return {
       kind: "merged",
+      source: isGitHubMerged ? "github" : "local",
       icon: GitMerge,
-      tone: PULL_REQUEST_TONE.merged,
+      tone: isGitHubMerged ? PULL_REQUEST_TONE.merged : "text-muted-foreground",
       labelKey: "ide_threads.overview.branch_status_merged",
       mergedTarget: merged?.target || defaultBranch || undefined,
-      prNumber: merged?.number ?? (topPr?.state === "merged" ? topPr.number : undefined),
+      prNumber: prMerged?.number ?? (topPr?.state === "merged" ? topPr.number : undefined),
     };
   }
 
@@ -71,6 +79,7 @@ export function branchVisualStatus(row: BranchRow, defaultBranch: string): Branc
   if (topPr?.state === "queued") {
     return {
       kind: "queued",
+      source: "github",
       icon: GitPullRequestArrow,
       tone: PULL_REQUEST_TONE.queued,
       labelKey: "ide_threads.overview.branch_status_queued",
@@ -82,6 +91,7 @@ export function branchVisualStatus(row: BranchRow, defaultBranch: string): Branc
   if (topPr?.state === "open") {
     return {
       kind: "open",
+      source: "github",
       icon: GitPullRequestArrow,
       tone: PULL_REQUEST_TONE.open,
       labelKey: "ide_threads.overview.branch_status_open",
@@ -93,6 +103,7 @@ export function branchVisualStatus(row: BranchRow, defaultBranch: string): Branc
   if (topPr?.state === "draft") {
     return {
       kind: "draft",
+      source: "github",
       icon: GitPullRequestDraft,
       tone: PULL_REQUEST_TONE.draft,
       labelKey: "ide_threads.overview.branch_status_draft",
@@ -104,6 +115,7 @@ export function branchVisualStatus(row: BranchRow, defaultBranch: string): Branc
   if (topPr?.state === "closed") {
     return {
       kind: "closed",
+      source: "github",
       icon: GitPullRequestClosed,
       tone: PULL_REQUEST_TONE.closed,
       labelKey: "ide_threads.overview.branch_status_closed",
@@ -114,8 +126,9 @@ export function branchVisualStatus(row: BranchRow, defaultBranch: string): Branc
 
   return {
     kind: "unmerged",
+    source: "local",
     icon: GitPullRequestArrow,
-    tone: PULL_REQUEST_TONE.open,
+    tone: "text-muted-foreground",
     labelKey: "ide_threads.overview.branch_status_unmerged",
     aheadOfBase,
   };
@@ -130,6 +143,7 @@ export function fallbackBranchVisualStatus(
     if (githubStatus.state === "merged") {
       return {
         kind: "merged",
+        source: "github",
         icon: GitMerge,
         tone: PULL_REQUEST_TONE.merged,
         labelKey: "ide_threads.overview.branch_status_merged",
@@ -139,6 +153,7 @@ export function fallbackBranchVisualStatus(
     if (githubStatus.state === "open") {
       return {
         kind: "open",
+        source: "github",
         icon: GitPullRequestArrow,
         tone: PULL_REQUEST_TONE.open,
         labelKey: "ide_threads.overview.branch_status_open",
@@ -148,6 +163,7 @@ export function fallbackBranchVisualStatus(
     if (githubStatus.state === "draft") {
       return {
         kind: "draft",
+        source: "github",
         icon: GitPullRequestDraft,
         tone: PULL_REQUEST_TONE.draft,
         labelKey: "ide_threads.overview.branch_status_draft",
@@ -157,6 +173,7 @@ export function fallbackBranchVisualStatus(
     if (githubStatus.state === "closed") {
       return {
         kind: "closed",
+        source: "github",
         icon: GitPullRequestClosed,
         tone: PULL_REQUEST_TONE.closed,
         labelKey: "ide_threads.overview.branch_status_closed",
@@ -166,6 +183,7 @@ export function fallbackBranchVisualStatus(
     if (githubStatus.state === "queued") {
       return {
         kind: "queued",
+        source: "github",
         icon: GitPullRequestArrow,
         tone: PULL_REQUEST_TONE.queued,
         labelKey: "ide_threads.overview.branch_status_queued",
@@ -175,6 +193,7 @@ export function fallbackBranchVisualStatus(
   }
   return {
     kind: "default",
+    source: "local",
     icon: GitBranch,
     tone: "text-muted-foreground",
     labelKey: "ide_threads.overview.branch_status_default",
@@ -380,6 +399,7 @@ export function ThreadOverviewBranch({
         aria-haspopup="listbox"
         data-testid="thread-overview-git"
         data-branch-status={currentVisual.kind}
+        data-branch-source={currentVisual.source}
         onClick={handleToggle}
         className={ROW_CLASS}
       >
@@ -483,6 +503,7 @@ export function ThreadOverviewBranch({
                     data-testid="thread-overview-branch-item"
                     data-branch={row.name}
                     data-status={visual.kind}
+                    data-source={visual.source}
                     onClick={() => void handleSwitch(row)}
                     className={cn(
                       "flex min-h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors",

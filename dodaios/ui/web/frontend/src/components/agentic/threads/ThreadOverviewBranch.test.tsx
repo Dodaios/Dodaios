@@ -78,11 +78,37 @@ describe("branchVisualStatus", () => {
       "main",
     );
     expect(localMerged.kind).toBe("merged");
+    expect(localMerged.source).toBe("local");
+    expect(localMerged.tone).toBe("text-muted-foreground");
     expect(localMerged.mergedTarget).toBe("main");
+
+    const prMerged = branchVisualStatus(
+      branch("fix/pr", { merged_into: [{ target: "main", via: "pull_request", number: 42, url: "" }] }),
+      "main",
+    );
+    expect(prMerged.kind).toBe("merged");
+    expect(prMerged.source).toBe("github");
+    expect(prMerged.tone).not.toBe("text-muted-foreground");
 
     const unmerged = branchVisualStatus(branch("feat/wip", { base_ahead: 3 }), "main");
     expect(unmerged.kind).toBe("unmerged");
+    expect(unmerged.source).toBe("local");
+    expect(unmerged.tone).toBe("text-muted-foreground");
     expect(unmerged.aheadOfBase).toBe(3);
+
+    const openPr = branchVisualStatus(
+      branch("feat/open-pr", {
+        pull_requests: [{
+          number: 11, title: "Open PR", url: "", state: "open", base: "main", head: "feat/open-pr",
+          head_oid: "", merged_at: "", updated_at: "", queue_position: null,
+          ci: { state: "none", url: "", total: 0, passed: 0, failed: 0, running: 0, pending: 0, commit: "", names: [] },
+        }],
+      }),
+      "main",
+    );
+    expect(openPr.kind).toBe("open");
+    expect(openPr.source).toBe("github");
+    expect(openPr.tone).not.toBe("text-muted-foreground");
 
     const draft = branchVisualStatus(
       branch("feat/draft", {
