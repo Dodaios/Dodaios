@@ -1,0 +1,20 @@
+[
+  {
+    "asset": "fir_sapling",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/fir_sapling/fir_sapling_1k.gltf",
+    "source_md5": "7b1a5ceae7be69954510b5a5c719b4fb",
+    "variant": 2
+  },
+  {
+    "asset": "rock_face_01",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/rock_face_01/rock_face_01_1k.gltf",
+    "source_md5": "b4855bc7e841a17a94332561a9b301c0",
+    "variant": 0
+  },
+  {
+    "asset": "boulder_01",
+    "source": "https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/boulder_01/boulder_01_1k.gltf",
+    "source_md5": "26e2eef4a1f68c9557c65cd375b21d6c",
+    "variant": 0
+  }
+]
