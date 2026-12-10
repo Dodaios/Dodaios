@@ -294,6 +294,64 @@ describe("the side panel's File tab", () => {
     expect(screen.getByText("@@ -4,0 +4,1 @@")).toBeTruthy();
     expect(screen.queryByText("C:/demo/app.py")).toBeNull();
   });
+
+  it("prefers git diff over fallback tool diff when preferGitDiff is set, and falls back when git is unchanged", async () => {
+    const staleToolDiff: DiffFile[] = [{
+      path: "src/app.py", added: 6, removed: 2, created: false, truncated: 0,
+      lines: [{ kind: "add", text: "truncated" }],
+    }];
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ workspace_id: "w1", path: "src/app.py", kind: "file" });
+      if (url.includes("/text-file?")) return answer(textFile("full\n", { path: "src/app.py" }));
+      if (url.includes("/diff?")) {
+        return answer({
+          workspace_id: "w1",
+          path: "src/app.py",
+          status: "modified",
+          binary: false,
+          added: 21,
+          removed: 1,
+          truncated: false,
+          hunks: [{
+            header: "@@ -1,2 +1,22 @@",
+            lines: [
+              { kind: "del", text: "old line", old_no: 1, new_no: null },
+              { kind: "add", text: "new full line", old_no: null, new_no: 1 },
+            ],
+          }],
+        });
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("src/app.py", "C:/Repo", undefined, undefined, {
+      diff: staleToolDiff,
+      commits: ["ea65985b70"],
+      preferGitDiff: true,
+    }));
+    render(<FileTab />);
+    await waitFor(() => expect(screen.getByText("+21")).toBeTruthy());
+    expect(screen.getByText("−1")).toBeTruthy();
+    expect(screen.getByText("new full line")).toBeTruthy();
+
+    // When git reports no diff (e.g. unlanded external worktree), fallback tool diff stays visible.
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ workspace_id: "w1", path: "src/app.py", kind: "file" });
+      if (url.includes("/text-file?")) return answer(textFile("full\n", { path: "src/app.py" }));
+      if (url.includes("/diff?")) {
+        return answer({
+          workspace_id: "w1", path: "src/app.py", status: "unchanged", binary: false,
+          added: 0, removed: 0, truncated: false, hunks: [],
+        });
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("src/app.py", "C:/Repo", undefined, undefined, {
+      diff: staleToolDiff,
+      preferGitDiff: true,
+    }));
+    await waitFor(() => expect(screen.getByText("+6")).toBeTruthy());
+    expect(screen.getByText("truncated")).toBeTruthy();
+  });
 });
 
 describe("files the File tab shows as themselves", () => {

@@ -121,7 +121,9 @@ export function FileTab() {
       if (!cancelled) setResult({ key: loadKey, loaded, absolute, gitDiff });
     };
     if (!workspaceId) { finish({ state: "no_workspace" }); return; }
-    const shouldLookupGitDiff = Boolean((file.fromChat || file.lookupGitDiff) && !file.diff?.length);
+    const shouldLookupGitDiff = Boolean(
+      (file.fromChat || file.lookupGitDiff) && (!file.diff?.length || file.preferGitDiff),
+    );
     void (async () => {
       try {
         const { target: granted, absolute } = file.fromChat
@@ -176,11 +178,12 @@ export function FileTab() {
   const folder = cut < 0 ? "" : clean.slice(0, cut + 1);
   const hasToolDiff = Boolean(file.diff?.length);
   const hasGitDiff = Boolean(gitDiff?.hunks.length);
+  const useGitDiff = hasGitDiff && (Boolean(file.preferGitDiff) || !hasToolDiff);
   const hasChange = hasToolDiff || hasGitDiff;
   const changes = file.diff ?? [];
   const sameFile = new Set(changes.map((change) => change.path.trim().replace(/\\/g, "/").toLowerCase())).size <= 1;
-  const added = hasToolDiff ? changes.reduce((sum, change) => sum + change.added, 0) : (gitDiff?.added ?? 0);
-  const removed = hasToolDiff ? changes.reduce((sum, change) => sum + change.removed, 0) : (gitDiff?.removed ?? 0);
+  const added = useGitDiff ? (gitDiff?.added ?? 0) : hasToolDiff ? changes.reduce((sum, change) => sum + change.added, 0) : 0;
+  const removed = useGitDiff ? (gitDiff?.removed ?? 0) : hasToolDiff ? changes.reduce((sum, change) => sum + change.removed, 0) : 0;
   const chosenView = manualView?.nonce === nonce ? manualView.view : hasChange ? "change" : "file";
   const shown = chosenView === "change" && hasChange ? "change" : "file";
   const setView = (next: "file" | "change") => setManualView({ nonce, view: next });
@@ -220,21 +223,21 @@ export function FileTab() {
     <div className="min-h-0 flex-1 overflow-auto scrollbar-jarvis" data-testid="side-file-body" data-view={shown}>
       {shown === "change"
         ? <div data-testid="side-file-change">
-          {hasToolDiff
-            ? changes.map((change, index) => <div key={`${change.path}:${index}`}>
+          {useGitDiff && gitDiff
+            ? <>
+              <DiffView hunks={gitDiff.hunks} />
+              {gitDiff.truncated && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+                {t("ide_side_panel.explorer.truncated")}
+              </p>}
+            </>
+            : changes.map((change, index) => <div key={`${change.path}:${index}`}>
               {/* One edit names one file; a patch over several names each above its lines. */}
               {!sameFile && <div className="border-b border-border px-3 py-1.5 font-mono text-xs text-muted-foreground">{change.path}</div>}
               <DiffView hunks={editHunks(change, sameFile && loaded.state === "ready" ? loaded.text : null)} />
               {change.truncated > 0 && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
                 {fill(t("ide_side_panel.file.change_truncated"), { count: String(change.truncated) })}
               </p>}
-            </div>)
-            : gitDiff && <>
-              <DiffView hunks={gitDiff.hunks} />
-              {gitDiff.truncated && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-                {t("ide_side_panel.explorer.truncated")}
-              </p>}
-            </>}
+            </div>)}
         </div>
         : loaded.state === "loading"
           ? <div className="flex h-full items-center justify-center"><Loader2 aria-label={t("ide_side_panel.file.loading")} className="h-5 w-5 animate-spin text-muted-foreground" /></div>

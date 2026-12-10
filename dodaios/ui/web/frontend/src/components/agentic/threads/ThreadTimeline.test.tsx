@@ -463,6 +463,47 @@ describe("a file beside the thread", () => {
       expect(stat?.querySelector(".text-destructive")?.textContent).toBe("−2");
     });
   });
+
+  it("aligns inline chip counts and side-panel clicks on git diff for landed commits and multi-edit files", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        available: true,
+        files: [{ path: "tests/test_git_changes.py", added: 88, removed: 0 }],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const edit1: ToolBlock = tool("e1", "", {
+      name: "edit_file",
+      input: { Path: "C:/wt/feat/tests/test_git_changes.py", Target: "pass", Replacement: "line1\nline2" },
+    });
+    const edit2: ToolBlock = tool("e2", "", {
+      name: "edit_file",
+      input: { Path: "C:/wt/feat/tests/test_git_changes.py", Target: "line2", Replacement: "line2a\nline2b" },
+    });
+    const workTurn = { ...turn([edit1, edit2, { kind: "text", id: "w", text: "Edited `test_git_changes.py`." }]), id: "t1" };
+    const summaryTurn = {
+      ...turn([{ kind: "text", id: "s", text: "Landed Commit `ea65985b70` with `test_git_changes.py`." }]),
+      id: "t2",
+    };
+    render(<ThreadTimeline items={[workTurn, summaryTurn]} sessionId="s1" bottomInset={0} folder="C:/Repo" />);
+
+    const links = screen.getAllByTestId("chat-path-link");
+    await waitFor(() => {
+      for (const link of links) {
+        const stat = link.querySelector("[data-testid=chat-path-stat]");
+        expect(stat?.querySelector(".text-success")?.textContent).toBe("+88");
+        expect(stat?.querySelector(".text-destructive")).toBeNull();
+      }
+    });
+
+    fireEvent.click(links[1]);
+    await waitFor(() => expect(useSideFileStore.getState().file?.path).toBe("test_git_changes.py"));
+    const side = useSideFileStore.getState().file;
+    expect(side?.preferGitDiff).toBe(true);
+    expect(side?.commits).toEqual(["ea65985b70"]);
+    expect(side?.diff?.length).toBe(2);
+  });
 });
 
 describe("line indicators", () => {

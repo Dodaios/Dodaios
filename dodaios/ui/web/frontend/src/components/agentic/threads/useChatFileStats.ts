@@ -21,6 +21,7 @@ import {
 import {
   collectThreadChanges,
   collectTurnChanges,
+  matchEditedFile,
   matchesTouchedPath,
   matchFileStat,
   mergeCommits,
@@ -122,10 +123,11 @@ export function useTurnFileStat(
     const refs = referencedPaths(answerTexts);
     if (!refs.length) return null;
     const answerFolders = namedFolders(answerTexts);
-    const unmatchedRefs = refs.filter((ref) => !matchFileStat(ref, folder, answerFolders, turnChanges.edits));
-    if (!unmatchedRefs.length) return null;
     const threadChanges = getThreadItems ? collectThreadChanges(getThreadItems()) : null;
     const commits = mergeCommits(turnChanges.commits, threadChanges?.commits ?? []);
+    const unmatchedRefs = refs.filter((ref) => !matchFileStat(ref, folder, answerFolders, turnChanges.edits));
+    const hasMultiEdit = refs.some((ref) => (matchEditedFile(ref, folder, answerFolders, turnChanges.edits)?.length ?? 0) > 1);
+    if (!unmatchedRefs.length && !hasMultiEdit && !commits.length) return null;
     const sinceMs = unmatchedRefs.some((ref) => matchesTouchedPath(ref, folder, answerFolders, turnChanges.touched))
       ? turnChanges.sinceMs
       : threadChanges && unmatchedRefs.some((ref) => matchesTouchedPath(ref, folder, answerFolders, threadChanges.touched))
@@ -156,7 +158,15 @@ export function useTurnFileStat(
   const lookup = useCallback((path: string, answerFolders?: string[]): FileChangeStat | null => {
     if (!turnChanges) return null;
     const folders = answerFolders ?? [];
+    const turnFiles = matchEditedFile(path, folder, folders, turnChanges.edits);
     const fromTurn = matchFileStat(path, folder, folders, turnChanges.edits);
+    const preferGit = turn.status !== "running" && (
+      !fromTurn || (turnFiles?.length ?? 0) > 1 || Boolean(gitQuery?.commits.length)
+    );
+    if (preferGit && gitStats.length) {
+      const fromGit = matchFileStat(path, folder, folders, gitStats);
+      if (fromGit) return fromGit;
+    }
     if (fromTurn) return fromTurn;
     if (gitStats.length) {
       const fromGit = matchFileStat(path, folder, folders, gitStats);
@@ -167,7 +177,7 @@ export function useTurnFileStat(
       return matchFileStat(path, folder, folders, threadChanges.edits);
     }
     return null;
-  }, [turnChanges, folder, gitStats, getThreadItems]);
+  }, [turnChanges, turn.status, folder, gitQuery, gitStats, getThreadItems]);
 
   return active ? lookup : null;
 }

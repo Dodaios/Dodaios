@@ -81,6 +81,7 @@ export interface BesideDiffContext {
   diff?: DiffFile[] | null;
   commits?: string[];
   sinceMs?: number;
+  preferGitDiff?: boolean;
 }
 
 export function openPathBeside(
@@ -99,5 +100,6 @@ export function openPathBeside(
     folders,
     ...(context?.commits?.length ? { commits: context.commits } : {}),
     ...(context?.sinceMs ? { sinceMs: context.sinceMs } : {}),
+    ...(context?.preferGitDiff ? { preferGitDiff: true } : {}),
   });
 }

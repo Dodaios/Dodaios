@@ -890,14 +890,16 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     const current = turnRef.current;
     const turnChanges = collectTurnChanges(current.blocks, current.startedMs);
     const threadChanges = getThreadItems ? collectThreadChanges(getThreadItems()) : null;
-    const diff = matchEditedFile(path, folder, folders ?? [], turnChanges.edits)
+    const turnDiff = matchEditedFile(path, folder, folders ?? [], turnChanges.edits);
+    const diff = turnDiff
       ?? (threadChanges ? matchEditedFile(path, folder, folders ?? [], threadChanges.edits) : null);
     const commits = mergeCommits(turnChanges.commits, threadChanges?.commits ?? []);
-    const sinceMs = diff ? undefined
+    const sinceMs = turnDiff ? undefined
       : matchesTouchedPath(path, folder, folders ?? [], turnChanges.touched) ? turnChanges.sinceMs
         : threadChanges && matchesTouchedPath(path, folder, folders ?? [], threadChanges.touched) ? threadChanges.sinceMs
           : undefined;
-    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders, { diff, commits, sinceMs }));
+    const preferGitDiff = current.status !== "running" && (!turnDiff || turnDiff.length > 1 || commits.length > 0);
+    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders, { diff, commits, sinceMs, preferGitDiff }));
   }, [folder, getThreadItems]);
   const turnOpener = parentOpener ? openTurnPath : null;
   const turnFileStat = useTurnFileStat(turn, folder, getThreadItems, Boolean(parentOpener));
@@ -1206,7 +1208,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
     const threadChanges = collectThreadChanges(itemsRef.current);
     const diff = matchEditedFile(path, folder, folders ?? [], threadChanges.edits);
     const sinceMs = !diff && matchesTouchedPath(path, folder, folders ?? [], threadChanges.touched) ? threadChanges.sinceMs : undefined;
-    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders, { diff, commits: threadChanges.commits, sinceMs }));
+    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders, { diff, commits: threadChanges.commits, sinceMs, preferGitDiff: true }));
   }, [folder]);
 
   return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1">

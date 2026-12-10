@@ -316,7 +316,14 @@ export function parsePatchText(patch: string): DiffFile[] {
  * there as `{path, before, after, diff}` — the file the chat's Updating
  * Memory row opens in the editor.
  */
-/** Structured ACP `diff` blocks carried on `tool_result.output` (`{"diffs": [{path, oldText, newText}]}`). */
+/** Legacy ACP output cap that sliced whole-file snapshots at 6,000 characters. */
+const LEGACY_ACP_DIFF_CAP = 6_000;
+
+function normalizeAcpPath(path: string): string {
+  return /^\/[a-z]:[\\/]/i.test(path) ? path.slice(1) : path;
+}
+
+/** Structured ACP `diff` blocks carried on `tool_result.output` (`{"diffs": [{path, oldText, newText | patch}]}`). */
 function outputDiffs(output: unknown, fallbackPath: string): DiffFile[] | null {
   const out = parseOutput(output);
   if (!out || !Array.isArray(out.diffs) || !out.diffs.length) return null;
@@ -324,30 +331,41 @@ function outputDiffs(output: unknown, fallbackPath: string): DiffFile[] | null {
   for (const entry of out.diffs) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const record = entry as Record<string, unknown>;
+    const path = normalizeAcpPath(str(record, "path", "file_path") || fallbackPath);
+    const patch = str(record, "patch");
+    if (patch) {
+      for (const file of parsePatchText(patch)) {
+        const added = typeof record.added === "number" && Number.isFinite(record.added) ? record.added : file.added;
+        const removed = typeof record.removed === "number" && Number.isFinite(record.removed) ? record.removed : file.removed;
+        const extraTruncated = typeof record.truncated === "number" && Number.isFinite(record.truncated) ? record.truncated : 0;
+        files.push({
+          ...file,
+          path: path || normalizeAcpPath(file.path),
+          added,
+          removed,
+          created: Boolean(record.created) || file.created,
+          truncated: file.truncated + extraTruncated,
+        });
+      }
+      continue;
+    }
     const before = str(record, "oldText", "old_text", "before");
     const after = str(record, "newText", "new_text", "after");
     if (before === null && after === null) continue;
-    const path = str(record, "path", "file_path") || fallbackPath;
+    // Older ACP logs sliced whole-file snapshots at 6,000 chars, corrupting
+    // edits near or past that offset. Drop them so input edits or git diff take over.
+    if ((before?.length ?? 0) === LEGACY_ACP_DIFF_CAP || (after?.length ?? 0) === LEGACY_ACP_DIFF_CAP) continue;
     files.push(build(path, before ?? "", after ?? "", !before?.trim()));
   }
   return files.length ? files : null;
 }
 
-export function toolDiff(name: string, input: unknown, output?: unknown): DiffFile[] | null {
-  const raw = (name ?? "").trim();
-  const memory = memoryDiff(raw, input, output);
-  if (memory) return memory;
-  const obj = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
-  const path = obj
-    ? (str(obj, "file_path", "path", "notebook_path", "filename", "file", "filePath", "TargetFile", "Path", "target_file") ?? "")
-    : "";
-  const acpDiffs = outputDiffs(output, path);
-  if (acpDiffs) return acpDiffs;
-  if (!isDiffTool(raw)) return null;
+function inputDiff(input: unknown, path: string): DiffFile[] | null {
   if (typeof input === "string") {
     const files = parsePatchText(input);
     return files.length ? files : null;
   }
+  const obj = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
   if (!obj) return null;
 
   // Codex hands the whole patch as one string under one of several names.
@@ -391,6 +409,32 @@ export function toolDiff(name: string, input: unknown, output?: unknown): DiffFi
   if (content !== null) return [build(path, "", content, true)];
 
   return null;
+}
+
+export function toolDiff(name: string, input: unknown, output?: unknown): DiffFile[] | null {
+  const raw = (name ?? "").trim();
+  const memory = memoryDiff(raw, input, output);
+  if (memory) return memory;
+  const obj = input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>) : null;
+  const path = obj
+    ? (str(obj, "file_path", "path", "notebook_path", "filename", "file", "filePath", "TargetFile", "Path", "target_file") ?? "")
+    : "";
+  // Prefer explicit before/after or patch fields carried on the tool call
+  // itself over whole-file ACP output snapshots, which older logs could
+  // truncate mid-file.
+  if (isDiffTool(raw)) {
+    const fromInput = inputDiff(input, path);
+    if (fromInput) {
+      // A full-file Write does not carry the previous contents; when ACP
+      // returned a clean diff against an existing file, prefer that overwrite diff.
+      if (fromInput.every((file) => file.created)) {
+        const acpOverwrite = outputDiffs(output, path);
+        if (acpOverwrite && acpOverwrite.some((file) => !file.created)) return acpOverwrite;
+      }
+      return fromInput;
+    }
+  }
+  return outputDiffs(output, path);
 }
 
 /** `+12 −3` for the row, or "" when the call added and removed nothing. */

@@ -30,6 +30,8 @@ export interface SideFile {
   sinceMs?: number;
   /** Read the file's git diff in the side tab when no inline tool diff was captured. */
   lookupGitDiff?: boolean;
+  /** Prefer git diff (working tree or named commits) over `diff` when git has changes for this file. */
+  preferGitDiff?: boolean;
 }
 
 interface SideFileState {
