@@ -6,6 +6,6 @@ public class FjordWorks : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore" });
-        PrivateDependencyModuleNames.AddRange(new[] { "Json", "PixelStreaming2" });
+        PrivateDependencyModuleNames.AddRange(new[] { "Json", "Landscape", "PixelStreaming2" });
     }
 }

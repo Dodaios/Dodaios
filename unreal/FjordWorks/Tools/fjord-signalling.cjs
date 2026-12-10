@@ -53,7 +53,9 @@ async function startSignalling(packageRoot, playerOrigin) {
             peerOptions: { iceServers: [] },
             streamerWsOptions: {
                 server: streamer, port: undefined,
-                verifyClient: ({ req }) => !req.headers.origin || req.headers.origin === 'http://127.0.0.1:8888',
+                // The native 5.9 client omits the signalling port from its Origin.
+                verifyClient: ({ req }) => !req.headers.origin || req.headers.origin === 'http://127.0.0.1' ||
+                    req.headers.origin === 'http://127.0.0.1:8888',
             },
             httpServer: player,
             playerWsOptions: {

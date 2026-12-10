@@ -8,7 +8,8 @@ param(
     [string]$SignallingModules,
     [string]$PlayerOrigin = 'http://127.0.0.1:47821',
     [ValidateRange(640, 7680)][int]$Width = 1920,
-    [ValidateRange(360, 4320)][int]$Height = 1080
+    [ValidateRange(360, 4320)][int]$Height = 1080,
+    [switch]$ProfileRide
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -27,6 +28,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Editor') {
 }
 $engineArgs += @('-RenderOffscreen', '-AudioMixer', '-Unattended', '-ForceRes', "-ResX=$Width", "-ResY=$Height",
     '-PixelStreamingURL=ws://127.0.0.1:8888')
+if ($ProfileRide) { $engineArgs += @('-FjordProfileRide', '-ExecCmds=DisableAllScreenMessages') }
 $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 & $node (Join-Path $PSScriptRoot 'fjord-signalling.cjs') $modulesRoot $PlayerOrigin $executable @engineArgs
 exit $LASTEXITCODE

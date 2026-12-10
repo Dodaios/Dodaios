@@ -44,9 +44,13 @@ def create_material(name):
     return material
 
 
-def texture(material, file, channel):
-    imports = import_content(file, TEX, file.stem)
-    tex = next(obj for obj in imports if isinstance(obj, unreal.Texture2D))
+def texture(material, file, channel, reuse_textures):
+    asset = f"{TEX}/{file.stem}"
+    if reuse_textures and ASSETS.does_asset_exist(asset):
+        tex = ASSETS.load_asset(asset)
+    else:
+        imports = import_content(file, TEX, file.stem)
+        tex = next(obj for obj in imports if isinstance(obj, unreal.Texture2D))
     sampler = unreal.MaterialSamplerType.SAMPLERTYPE_COLOR
     if channel != "Base":
         tex.set_editor_property("srgb", False)
@@ -108,7 +112,7 @@ def build_surface(name, shader, inputs, masked=False):
     return material
 
 
-def surfaces(terrain):
+def surfaces(terrain, *, reuse_textures=False):
     def world(material):
         return EDIT.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
 
@@ -120,12 +124,12 @@ def surfaces(terrain):
     ):
         for channel in ("Base", "Normal", "Roughness"):
             path = terrain / "Pbr" / f"T_{scan}_{channel}.jpg"
-            inputs[prefix + channel] = lambda m, p=path, c=channel: texture(m, p, c)
+            inputs[prefix + channel] = lambda m, p=path, c=channel: texture(m, p, c, reuse_textures)
     terrain_material = build_surface("M_FjordStrata", "fjord_strata.hlsl", inputs)
     water_inputs = {
         "PositionCm": world,
         "Seconds": lambda m: EDIT.create_material_expression(m, unreal.MaterialExpressionTime),
-        "DepthMap": lambda m: texture(m, terrain / "T_Bathymetry.png", "Roughness"),
+        "DepthMap": lambda m: texture(m, terrain / "T_Bathymetry.png", "Roughness", reuse_textures),
     }
     return terrain_material, build_surface(
         "M_FjordWater", "fjord_water.hlsl", water_inputs, masked=True

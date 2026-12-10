@@ -1,4 +1,4 @@
-"""Produce or rebuild /Game/Fjord/Maps/FjordBasin in a clean Unreal 5.7 project.
+"""Produce or rebuild /Game/Fjord/Maps/FjordBasin in the Unreal project.
 
 Pass this file to UnrealEditor-Cmd -run=pythonscript -script=<absolute path>.
 Build the project's editor target first. All source data is local and versioned.
@@ -16,7 +16,10 @@ import unreal
 
 sys.path.insert(0, str(Path(__file__).parent))
 from fjord_infrastructure import infrastructure
+from fjord_lighting import apply_daylight
+from fjord_material_usage import finalize_material_usage
 from fjord_materials import ASSETS, import_content, surfaces
+from fjord_quay_crane import place_quay_crane
 
 MAP = "/Game/Fjord/Maps/FjordBasin"
 TAG = "Fjord.Generated"
@@ -70,22 +73,12 @@ def mesh_actor(mesh, label, folder, at, scale=(1.0, 1.0, 1.0), rot=None, materia
 
 def sky():
     spawn(unreal.SkyAtmosphere, "Maritime atmosphere", "Fjord/Lighting")
-    sun = spawn(
-        unreal.DirectionalLight,
-        "Late winter sun",
-        "Fjord/Lighting",
-        rot=unreal.Rotator(pitch=-22, yaw=127, roll=0),
-    )
+    sun = spawn(unreal.DirectionalLight, "Late winter sun", "Fjord/Lighting")
     light = sun.light_component
     light.set_mobility(unreal.ComponentMobility.MOVABLE)
-    light.set_intensity(47000.0)
-    light.set_editor_property("use_temperature", True)
-    light.set_editor_property("temperature", 4900.0)
     light.set_editor_property("atmosphere_sun_light", True)
-    light.set_editor_property("light_source_angle", 0.75)
     fill = spawn(unreal.SkyLight, "Fjord skylight", "Fjord/Lighting").light_component
     fill.set_mobility(unreal.ComponentMobility.MOVABLE)
-    fill.set_editor_property("real_time_capture", True)
     fog = spawn(
         unreal.ExponentialHeightFog, "Maritime haze", "Fjord/Lighting", (0, 0, 3500)
     ).component
@@ -93,6 +86,7 @@ def sky():
     fog.set_editor_property("fog_height_falloff", 0.13)
     fog.set_editor_property("start_distance", 2600.0)
     fog.set_editor_property("enable_volumetric_fog", True)
+    apply_daylight(ACTORS.get_all_level_actors())
 
 
 def scatter(model, decoded, nature):
@@ -218,6 +212,7 @@ def author():
         water.static_mesh_component.set_cast_shadow(False)
     sites = model["sites_cm"]
     infrastructure(sites, z_at, tag)
+    place_quay_crane(sites["Harbor"], tag)
     for district, at in sites.items():
         marker = spawn(
             unreal.TargetPoint, district + " construction bench", "Fjord/Construction", at
@@ -239,12 +234,22 @@ def author():
         (x - 3400, y + 1300, z),
         rot=unreal.Rotator(pitch=0, yaw=106, roll=0),
     )
-    eye = (x - 9700, y - 10900, max(z + 6400, z_at(x - 9700, y - 10900) + 1700))
-    look = unreal.MathLibrary.find_look_at_rotation(
-        unreal.Vector(*eye), unreal.Vector(x - 800, y + 1900, z + 260)
+    # PlayerStart locates the survey pawn's ground pivot; its camera is already on a boom.
+    pivot = (x - 1100, y + 400, z + 180)
+    yaw = math.degrees(math.atan2(vy - y, vx - x))
+    spawn(
+        unreal.PlayerStart,
+        "Summit overlook",
+        "Fjord/Camera",
+        pivot,
+        unreal.Rotator(pitch=0, yaw=yaw, roll=0),
     )
-    spawn(unreal.PlayerStart, "Summit overlook", "Fjord/Camera", eye, look)
-    unreal.EditorLevelLibrary.set_level_viewport_camera_info(unreal.Vector(*eye), look)
+    look = unreal.Rotator(pitch=-38, yaw=yaw, roll=0)
+    eye = unreal.Vector(*pivot) - unreal.MathLibrary.get_forward_vector(look) * 11000
+    unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).set_level_viewport_camera_info(
+        eye, look
+    )
+    finalize_material_usage()
     if not LEVELS.save_current_level():
         raise RuntimeError("Failed to save FjordBasin")
     unreal.log("FJORD_MAP_AUTHORED " + MAP)

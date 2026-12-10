@@ -2,5 +2,7 @@ Binaries/
 DerivedDataCache/
 Intermediate/
 Saved/
+# Authored from the tracked source art by Content/Python/build_fjord.py.
+/Content/Fjord/
 .vs/
 *.sln

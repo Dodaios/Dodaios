@@ -1,6 +1,6 @@
 # Build and stream Fjord Works
 
-Use Unreal Engine 5.7 with its desktop C++ toolchain and a GPU that supports the project's renderer and hardware video encoding. These Windows commands run from the FjordWorks project directory. Set `UE_ENGINE_ROOT` to the directory containing `Engine`. PowerShell 7 can also start a separately built native game on another desktop platform.
+Use Unreal Engine 5.9 with its desktop C++ toolchain and a GPU that supports the project's renderer and hardware video encoding. These Windows commands run from the FjordWorks project directory. Set `UE_ENGINE_ROOT` to the directory containing `Engine`. PowerShell 7 can also start a separately built native game on another desktop platform.
 
 ## Author the map
 
@@ -19,7 +19,7 @@ The editor prints `FJORD_MAP_AUTHORED /Game/Fjord/Maps/FjordBasin` after generat
 
 ## Start the local session
 
-Install the version-matched Epic signalling package in a local tools directory once. Install it separately from the Dodaios frontend. [Official Pixel Streaming infrastructure](https://github.com/EpicGamesExt/PixelStreamingInfrastructure/tree/UE5.7)
+Install the Epic signalling package used by the Dodaios player in a local tools directory once. The native 5.9 renderer uses the same WebRTC connection as the 5.7 JavaScript player. [Official Pixel Streaming infrastructure](https://github.com/EpicGamesExt/PixelStreamingInfrastructure/tree/UE5.7)
 
 ```powershell
 $signals = Join-Path $env:LOCALAPPDATA 'Dodaios/FjordSignals'
@@ -32,3 +32,4 @@ if ($LASTEXITCODE) { throw 'Signalling dependencies could not be installed.' }
 Open the factory in the local Dodaios desktop or browser. Unreal renders at 1920 × 1080 by default. Change the frame size using `-Width` and `-Height`. For a cooked build pass `-Game` with the native binary inside the staged project's `Binaries` directory in place of `-Editor`. Press Ctrl+C in the launch terminal to stop the session.
 
 The helper binds the player and streamer signalling sockets to 127.0.0.1 on TCP 8889 and 8888 respectively. It uses Epic's library directly so both binds are explicit. The player accepts the Dodaios origin on port 47821. Use `-PlayerOrigin` for another local development port. Media travels over WebRTC with an empty ICE-server list. A successful signalling handshake verifies the connection endpoint. A rendered frame and a responsive camera in the Dodaios view verify the engine-to-player path.
+For a native timing trace, pass `-ProfileRide` when starting the scene. After the shaders are warm, select Summit, Valley and Harbor. Unreal writes a CSV under `Saved/Profiling/CSV` after the camera reaches the harbor. Record the browser playback separately to distinguish rendered frame time from display cadence.

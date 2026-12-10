@@ -1,6 +1,6 @@
 {
   "FileVersion": 3,
-  "EngineAssociation": "5.7",
+  "EngineAssociation": "5.9",
   "Category": "Simulation",
   "Description": "Dodaios alpine project base",
   "Modules": [
@@ -35,6 +35,10 @@
     {
       "Name": "PixelStreaming2",
       "Enabled": true
+    },
+    {
+      "Name": "AndroidFileServer",
+      "Enabled": false
     }
   ]
 }
