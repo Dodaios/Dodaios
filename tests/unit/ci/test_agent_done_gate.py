@@ -951,8 +951,9 @@ def test_unapproved_pr_integrated_in_local_main_hands_off_immediately(world: Fak
     world.branch("agent/feature")
     world.pr(
         "agent/feature",
+        isDraft=True,
         labels=[{"name": "awaiting-approval"}],
-        statusCheckRollup=[gate_ci(None, "IN_PROGRESS")],
+        statusCheckRollup=[],
     )
     world.ancestors.add((HEAD_SHA, "refs/heads/main"))
     ctx = gate.Ctx(cwd=world.top, run=world)
@@ -960,10 +961,20 @@ def test_unapproved_pr_integrated_in_local_main_hands_off_immediately(world: Fak
     verdict = gate.evaluate(ctx, None, state)
     assert verdict.verdict == "DONE"
     assert verdict.checks == {"D1": True, "D2": True, "D3": False, "D5": True}
+    assert "draft, CI starts on approval" in verdict.reason
     assert "awaiting approval" in verdict.reason
     assert "--approve" in verdict.next
     # Branch stays remembered across follow-up prompts in the same chat.
     assert state["branches"] == ["agent/feature"]
+
+
+def test_draft_pr_with_awaiting_approval_missing_from_local_main_is_fix(world: FakeWorld) -> None:
+    world.branch("agent/feature")
+    world.pr("agent/feature", isDraft=True, labels=[{"name": "awaiting-approval"}])
+    verdict = run_gate(world, ["agent/feature"])
+    assert verdict.verdict == "FIX"
+    assert verdict.checks["D5"] is False
+    assert "local main" in verdict.reason
 
 
 def test_unapproved_pr_missing_from_local_main_requires_integration(world: FakeWorld) -> None:

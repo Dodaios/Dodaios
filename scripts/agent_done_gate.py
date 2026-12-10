@@ -160,6 +160,7 @@ SEVERITY = {"FIX": 5, "WAIT": 4, "STUCK": 3, "HOLD": 2, "DONE": 1, "NONE": 0}
 
 OPT_OUT_LABELS = {"no-auto-merge", "do-not-merge", "wip", "needs-human"}
 AUTO_MERGE_LABEL = "auto-merge"
+AWAITING_APPROVAL_LABEL = "awaiting-approval"
 CONFIG_PATH = ".github/agent-done-gate.json"
 DEFAULT_CONFIG: dict[str, object] = {
     "base": "main",
@@ -727,7 +728,9 @@ def _list_branch_prs(ctx: Ctx, branch: str) -> object:
 
 
 def _is_approved_pr(ctx: Ctx, pr: dict, labels: set[str], number: int) -> bool:
-    """True once approved for merge (``auto-merge``, autoMergeRequest, or queued)."""
+    """True once ready and approved for merge (``auto-merge``, autoMergeRequest, or queued)."""
+    if pr.get("isDraft"):
+        return False
     if AUTO_MERGE_LABEL in labels or pr.get("autoMergeRequest") is not None:
         return True
     return in_merge_queue(ctx, number)
@@ -764,26 +767,34 @@ def _evaluate_awaiting_approval(
     failed, _pending, green = classify_checks(pr.get("statusCheckRollup") or [], required)
     merge_state = str(pr.get("mergeStateStatus") or "")
     notes: list[str] = []
-    if failed:
+    if pr.get("isDraft"):
+        ci_note = "draft, CI starts on approval"
+        hint_github = f"mark Ready + `{AUTO_MERGE_LABEL}` on GitHub"
+    elif failed:
         ci_note = f"CI red: {', '.join(failed[:3])}"
         notes.append(
             f"PR #{number} has failing CI checks ({', '.join(failed)}); fix before approving"
         )
+        hint_github = f"add `{AUTO_MERGE_LABEL}` on GitHub"
     elif green:
         ci_note = "CI green"
+        hint_github = f"add `{AUTO_MERGE_LABEL}` on GitHub"
     else:
         ci_note = "CI running in parallel"
+        hint_github = f"add `{AUTO_MERGE_LABEL}` on GitHub"
     if merge_state == "DIRTY":
         notes.append(f"PR #{number} conflicts with {base}; run `{LAND_HINT}` to merge {base}")
     if loose:
         notes.append(loose)
+    prefix = "Draft PR" if pr.get("isDraft") else "PR"
+    reason = (
+        f"{prefix} #{number} updated ({ci_note}) and integrated into local {base}; "
+        "awaiting approval"
+    )
     return Verdict(
         "DONE",
-        f"PR #{number} updated ({ci_note}) and integrated into local {base}; awaiting approval",
-        next=(
-            f"Approve when tested: `{LAND_HINT} --approve` "
-            f"(or add `{AUTO_MERGE_LABEL}` on GitHub)."
-        ),
+        reason,
+        next=f"Approve when tested: `{LAND_HINT} --approve` (or {hint_github}).",
         branch=branch,
         pr=number,
         sha=local,
@@ -937,10 +948,11 @@ def evaluate_branch(
 
     if state == "OPEN":
         checks["D3"] = False
-        if pr.get("isDraft") or labels & OPT_OUT_LABELS:
+        explicit_draft = bool(pr.get("isDraft")) and AWAITING_APPROVAL_LABEL not in labels
+        if explicit_draft or labels & OPT_OUT_LABELS:
             why = (
                 "a draft"
-                if pr.get("isDraft")
+                if explicit_draft
                 else "labelled " + ", ".join(sorted(labels & OPT_OUT_LABELS))
             )
             return Verdict(

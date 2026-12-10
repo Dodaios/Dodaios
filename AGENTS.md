@@ -28,8 +28,8 @@ Every coding agent must work and land **locally** until GitHub is restored:
 python scripts/ci/select_tests.py --changed-from <paths-file> --out sel.txt   # tests a diff can reach
 python scripts/ci/run_tests_parallel.py --files-from sel.txt                  # run them in parallel
 python scripts/ci/run_gates.py [--pr] [--only a,b]                            # static gates, same set as CI
-python scripts/agent_land.py                                                  # check, push PR (no auto-merge), merge into local main
-python scripts/agent_land.py --approve                                        # approve PR -> auto-merge + merge queue
+python scripts/agent_land.py                                                  # check, push draft PR (CI deferred), merge local main
+python scripts/agent_land.py --approve                                        # mark ready + auto-merge -> starts CI & merge queue
 python scripts/dev_preview.py <PR number>                                     # try a PR in the Dodaios Dev app
 python scripts/agent_done_gate.py                                             # verdict: DONE or what is left
 cd dodaios/ui/web/frontend && npm ci && npm run build                         # frontend bundle into dist
@@ -97,11 +97,12 @@ own build (docs/ci-pipeline.md, "Frontend bundle").
 Run `python scripts/agent_land.py` from your worktree. It never stashes or
 force-pushes: it updates against `origin/main` (rebase before first push; on
 follow-up prompts in the same chat it keeps commits intact and pushes
-fast-forward to the same PR), runs gates and relevant tests, opens/updates the
-PR **without** auto-merge (`awaiting-approval`) so CI runs in parallel, and
+fast-forward to the same PR), runs gates and relevant tests, opens/updates a
+**draft** PR (`awaiting-approval`; GitHub CI skips drafts to save runners), and
 merges the branch into local `main` for live testing. Run
 `python scripts/agent_land.py --approve` only after the user approves (or let
-them add `auto-merge` on GitHub), and `--discard` to drop a preview branch.
+them mark Ready + `auto-merge` on GitHub) to start CI and enter the merge queue;
+use `--discard` to drop a preview branch.
 If `shell-bash32` cannot run on Windows, run `python scripts/ci/run_gates.py`
 yourself and use `--skip-gates` only when everything else passes.
 

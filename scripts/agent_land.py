@@ -3,8 +3,8 @@
 
 One command for every coding agent working in its own worktree or clone::
 
-    python scripts/agent_land.py              # check, push PR (no auto-merge), merge local main
-    python scripts/agent_land.py --approve    # approve PR -> add auto-merge and queue on GitHub
+    python scripts/agent_land.py              # check, push draft PR (CI deferred), merge local main
+    python scripts/agent_land.py --approve    # mark ready + add auto-merge -> starts CI & queues
     python scripts/agent_land.py --discard    # close PR and rebuild local main without this branch
     python scripts/agent_land.py --sync-main  # resync local main onto origin/main + open previews
     python scripts/agent_land.py --direct     # admin only: push straight to main
@@ -18,10 +18,11 @@ What default landing does, in order — stopping at the first real problem:
 2. **Static gates** — ``scripts/ci/run_gates.py``, the same set CI runs.
 3. **Relevant tests** — ``scripts/ci/select_tests.py`` picks the test files
    the diff can affect and ``scripts/ci/run_tests_parallel.py`` runs them in
-   isolated processes. The full suite runs in CI.
+   isolated processes. The full suite runs in CI once approved.
 4. **Push & local integration** — upload Git LFS objects, push the branch and
-   open or update its pull request **without** auto-merge (labelled
-   ``awaiting-approval``), then merge the branch into local ``main`` via
+   open or update its **draft** pull request (labelled ``awaiting-approval``;
+   GitHub CI skips drafts to save runner minutes until ``--approve`` marks the
+   PR ready), then merge the branch into local ``main`` via
    ``scripts/ci/local_main.py`` so you can test it immediately in the desktop app.
 
 It never stashes, never force-pushes, and refuses a dirty worktree: the main
@@ -341,15 +342,19 @@ def approve_pull_request(branch: str, runner=run) -> bool:
 
 
 def open_or_update_pr(branch: str, *, approve: bool = False, runner=run) -> int:
-    """Open or update ``branch``'s PR without auto-merge (unless ``approve=True``)."""
+    """Open or update ``branch``'s draft PR without auto-merge (unless ``approve=True``)."""
     existing = _open_pr_info(branch, runner)
     if existing is not None:
-        print(f"PR #{existing.get('number')} updated (CI runs in parallel).")
         if approve:
+            print(f"PR #{existing.get('number')} updated; approving now.")
             return 0 if approve_pull_request(branch, runner) else 7
+        if existing.get("isDraft"):
+            print(f"Draft PR #{existing.get('number')} updated (GitHub CI starts on approval).")
+        else:
+            print(f"PR #{existing.get('number')} updated (GitHub CI runs for the new commit).")
         print(
-            "Awaiting your approval (no auto-merge). "
-            "Approve with `python scripts/agent_land.py --approve` or add `auto-merge` on GitHub."
+            "Awaiting your approval (no auto-merge). Approve with "
+            "`python scripts/agent_land.py --approve` or mark Ready + `auto-merge` on GitHub."
         )
         return 0
     if approve:
@@ -363,16 +368,26 @@ def open_or_update_pr(branch: str, *, approve: bool = False, runner=run) -> int:
         return 0
     _ensure_awaiting_label(runner)
     created = runner(
-        ["gh", "pr", "create", "--fill", "--base", "main", "--label", AWAITING_APPROVAL_LABEL]
+        [
+            "gh",
+            "pr",
+            "create",
+            "--draft",
+            "--fill",
+            "--base",
+            "main",
+            "--label",
+            AWAITING_APPROVAL_LABEL,
+        ]
     )
     if created.returncode != 0:
-        created = runner(["gh", "pr", "create", "--fill", "--base", "main"])
+        created = runner(["gh", "pr", "create", "--draft", "--fill", "--base", "main"])
     print(created.stdout + created.stderr)
     if created.returncode != 0:
         return 7
     print(
-        "PR opened without auto-merge (CI runs in parallel). "
-        "Approve with `python scripts/agent_land.py --approve` or add `auto-merge` on GitHub."
+        "Draft PR opened (GitHub CI starts only on approval). Approve with "
+        "`python scripts/agent_land.py --approve` or mark Ready + `auto-merge` on GitHub."
     )
     return 0
 
@@ -556,14 +571,17 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _try_fast_approve(remote: str, branch: str, runner=run) -> int | None:
-    """Approve immediately when HEAD is already pushed to an open PR; else ``None``."""
+    """Approve immediately when HEAD is pushed and conflict-free with ``<remote>/main``."""
     local_head = runner(["git", "rev-parse", "HEAD"]).stdout.strip()
     remote_sha = fetch_remote_branch_sha(remote, branch, runner)
     if not local_head or remote_sha != local_head:
         return None
     if _open_pr_info(branch, runner) is None:
         return None
-    step("approve open pull request (HEAD already pushed)")
+    if runner(["git", "fetch", "--quiet", remote, "main"]).returncode == 0:
+        if would_conflict_with_upstream(f"{remote}/main", runner):
+            return None
+    step("approve open pull request (HEAD already pushed, conflict-free)")
     if not approve_pull_request(branch, runner):
         return 7
     report_gate()

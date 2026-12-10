@@ -7,17 +7,18 @@ sent back to work with one imperative next step.
 
 ## Two phases of a pull request
 
-1. **Awaiting approval** (open PR without `auto-merge`, auto-merge request, or
-   merge-queue entry): the gate returns **DONE** (`forget=False`, so the session
-   keeps tracking the branch across follow-up prompts) as soon as `D1` (clean
-   worktree), `D2` (all commits pushed to the PR), and `D5` (branch integrated
-   into local `main`) hold and no open issue mention is undecided. GitHub CI
-   runs in parallel without blocking local iteration; any failing checks or
-   conflicts are surfaced as notes.
-2. **Approved for merge** (`auto-merge` label added, auto-merge requested via
-   `python scripts/agent_land.py --approve`, or queued): the gate enforces the
-   full merge lifecycle (`WAIT` / `FIX` until `D1`–`D6` hold), then resyncs
-   managed local `main` onto `origin/main` plus any remaining preview branches.
+1. **Awaiting approval** (open draft PR labelled `awaiting-approval`, or open
+   ready PR without `auto-merge`, auto-merge request, or merge-queue entry): the
+   gate returns **DONE** (`forget=False`, so the session keeps tracking the
+   branch across follow-up prompts) as soon as `D1` (clean worktree), `D2` (all
+   commits pushed to the PR), and `D5` (branch integrated into local `main`)
+   hold and no open issue mention is undecided. Draft PRs defer GitHub CI until
+   approval; plain drafts without `awaiting-approval` remain `HOLD`.
+2. **Approved for merge** (ready PR with `auto-merge` label, auto-merge
+   requested via `python scripts/agent_land.py --approve`, or queued): marking
+   the PR ready starts GitHub CI, and the gate enforces the full lifecycle
+   (`WAIT` / `FIX` until `D1`–`D6` hold), then resyncs managed local `main` onto
+   `origin/main` plus any remaining preview branches.
 
 ## Done
 

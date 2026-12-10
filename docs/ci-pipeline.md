@@ -24,7 +24,7 @@ to prove (`scripts/ci/plan_run.py` emits the tier and every job matrix):
 
 | Tier | When | What runs | Target |
 | --- | --- | --- | --- |
-| `pr` | pull request, branch run dispatched by the merge train | Static gates, the whole Linux suite, the Windows tests the change can reach (the whole Windows suite when it reaches everything), every affected lane on Linux and Windows. No macOS. | ~10 min |
+| `pr` | ready (non-draft) pull request (`opened`, `synchronize`, `reopened`, `ready_for_review`), branch run dispatched by the merge train | Static gates, the whole Linux suite, the Windows tests the change can reach (the whole Windows suite when it reaches everything), every affected lane on Linux and Windows. No macOS. Draft pull requests skip CI (0 runner minutes) until marked ready (`--approve` / "Ready for review"). | ~10 min |
 | `queue` | merge-queue group; a push that reached main without the queue | Everything `pr` runs, the whole Windows suite, plus at most two macOS jobs: the macOS tests the change can reach, filled up to about five minutes with the tests that name macOS (one runner), and the Apple Silicon desktop bundle when the macOS lane is affected. The blocking proof of the exact tree main gets. | ~10-13 min |
 | `full` | nightly, release tag, manual full dispatch | The wide matrix: Intel macOS, the ARM runners, every interpreter, the macOS test shards, all three macOS desktop rows, and the Hermes install on Windows. A red nightly opens the issue "Nightly CI is red" (`nightly-alert.yml`). | ~40 min |
 | proven | push to main of a commit the merge queue already passed | `detect` and `CI gate` only. | under 1 min |
@@ -467,8 +467,8 @@ no queue on its next tick and merges directly again.
 An agent in its own worktree runs one command after each prompt:
 
 ```bash
-python scripts/agent_land.py              # check, push PR (awaiting approval), merge into local main
-python scripts/agent_land.py --approve    # approve PR -> add auto-merge and queue on GitHub
+python scripts/agent_land.py              # check, push draft PR (CI deferred), merge into local main
+python scripts/agent_land.py --approve    # mark ready + add auto-merge -> starts CI & merge queue
 python scripts/agent_land.py --discard    # close PR and rebuild local main without this branch
 python scripts/agent_land.py --sync-main  # resync managed local main onto origin/main + open previews
 python scripts/agent_land.py --direct     # admin only: push straight to main
@@ -491,9 +491,13 @@ worktree branch:
   commits are pushed fast-forward onto the same PR (GitHub cancels the earlier
   CI run and tests the new head), and `origin/main` is merged only when an
   in-memory check finds a conflict.
-- Each push opens or updates the PR **without** auto-merge (labelled
-  `awaiting-approval`) so GitHub CI runs in parallel while the user tests
-  locally on `main`.
+- Each push opens or updates a **draft** PR (labelled `awaiting-approval`, no
+  auto-merge): GitHub CI skips draft PRs so iterating across several prompts
+  costs zero runner minutes while you test locally on `main`.
+- When you approve (`python scripts/agent_land.py --approve`, or mark Ready for
+  review + add `auto-merge` on GitHub), the PR converts to ready
+  (`ready_for_review`), GitHub runs the full PR CI suite once for the approved
+  head, and once green GitHub automatically queues and squash-merges it.
 - `scripts/ci/local_main.py` merges the branch into local `main` under a file
   lock, rebuilds `dodaios/ui/web/dist` when frontend sources changed, and tracks
   active preview branches in `<git common dir>/dodaios-local-main.json`.
