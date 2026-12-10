@@ -702,8 +702,11 @@ async def run_cli_turn(
             continuation=handle.continuation,
             output_language=getattr(handle, "output_language", ""),
         )
-    elif getattr(handle, "output_language", "") and not user_text.startswith("/goal"):
-        user_text += reply_language_line(session.surface, handle.output_language)
+    else:
+        if identity and session.surface == "society" and not user_text.lstrip().startswith("/"):
+            user_text += dodaios_harness.DRAFT_CARD_LINE
+        if getattr(handle, "output_language", "") and not user_text.startswith("/goal"):
+            user_text += reply_language_line(session.surface, handle.output_language)
     ident: dodaios_harness.Identity | None = None
     ref = approval_ref(session.session_id)
     # A society agent's seat: its own briefing is the identity (not Jarvis'

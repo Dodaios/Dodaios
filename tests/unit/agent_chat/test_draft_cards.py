@@ -14,11 +14,15 @@ import pytest
 
 from dodaios.agent_chat.approval_bridge import ChatApprovalBridge, ChatGrant, approval_ref
 from dodaios.agent_chat.draft_cards import (
+    DRAFT_CARD_LINE,
     DRAFT_FENCE,
     DRAFT_PROTOCOL,
+    dispatch_prompt,
+    draft_from_tool_calls,
     open_draft,
     open_draft_ids,
     parse_draft_block,
+    strip_draft_blocks,
     tell_claude_code,
 )
 from dodaios.agent_chat.service import AgentChatService
@@ -322,3 +326,181 @@ async def test_gmail_create_draft_and_cc_bcc_headers() -> None:
     assert "Cc: team@example.com" in raw
     assert "Bcc: audit@example.com" in raw
     assert "In-Reply-To: <orig@githubsupport.com>" in raw
+
+
+def test_lead_and_society_harnesses_carry_draft_card_rule() -> None:
+    from dodaios.agent_chat import dodaios_harness as h
+
+    assert DRAFT_CARD_LINE in h.message_lines("antworte mal", continuation=False, brief="\nB")
+    assert DRAFT_CARD_LINE in h.lead_message("antworte mal", continuation=True, brief=lambda: "\nB")
+    assert DRAFT_CARD_LINE in h.SOCIETY_PREAMBLE
+    assert f"`{DRAFT_FENCE}`" in h.ACTING_PREAMBLE
+    assert "do NOT call create_draft" in DRAFT_PROTOCOL
+    assert "do NOT call create_draft" in DRAFT_CARD_LINE
+
+
+def test_draft_from_tool_calls_promotes_mcp_and_outlook_create_draft() -> None:
+    mcp_events: list[dict[str, Any]] = [
+        {"kind": "user_message", "payload": {"text": "antworte mal"}},
+        {"kind": "turn_started", "payload": {"turn_id": "t1"}},
+        {
+            "kind": "tool_call",
+            "payload": {
+                "turn_id": "t1",
+                "call_id": "c1",
+                "name": "call_mcp_tool",
+                "input": {
+                    "ServerName": "jarvis-hands_dodaios",
+                    "ToolName": "gmail",
+                    "Arguments": {
+                        "action": "create_draft",
+                        "to": "torsten@example.com",
+                        "subject": "Re: PR #2047",
+                        "body": "Hey Torsten,\n\nThanks!",
+                        "in_reply_to": "<msg@example.com>",
+                        "references": "<msg@example.com>",
+                        "reply_quote": "Original note",
+                    },
+                },
+            },
+        },
+        {"kind": "tool_result", "payload": {"turn_id": "t1", "call_id": "c1", "is_error": False}},
+    ]
+    spec = draft_from_tool_calls(mcp_events, "t1")
+    assert spec is not None
+    assert spec.kind == "mail" and spec.channel == "gmail" and spec.tool_name == "gmail"
+    assert spec.args["action"] == "send_message"
+    assert spec.args["to"] == "torsten@example.com"
+    assert spec.args["subject"] == "Re: PR #2047"
+    assert spec.args["in_reply_to"] == "<msg@example.com>"
+    assert spec.preview["draft"]["reply_quote"] == "Original note"
+
+    # Outlook Graph JSON payload is normalized into a mail DraftSpec as well.
+    outlook_events: list[dict[str, Any]] = [
+        {"kind": "user_message", "payload": {"text": "draft a reply"}},
+        {"kind": "turn_started", "payload": {"turn_id": "t2"}},
+        {
+            "kind": "tool_call",
+            "payload": {
+                "turn_id": "t2",
+                "call_id": "c2",
+                "name": "mcp__dodaios__outlook",
+                "input": {
+                    "action": "create_draft",
+                    "body": {
+                        "subject": "Hello",
+                        "body": {"contentType": "Text", "content": "See you soon"},
+                        "toRecipients": [{"emailAddress": {"address": "alex@example.com"}}],
+                    },
+                },
+            },
+        },
+    ]
+    outlook_spec = draft_from_tool_calls(outlook_events, "t2")
+    assert outlook_spec is not None and outlook_spec.channel == "outlook"
+    assert outlook_spec.args["to"] == "alex@example.com"
+    assert outlook_spec.args["body"] == "See you soon"
+
+    # Failed create_draft call, existing outbound approval card, or draft-dispatch turn -> None.
+    failed = [
+        *mcp_events[:-1],
+        {"kind": "tool_result", "payload": {"turn_id": "t1", "call_id": "c1", "is_error": True}},
+    ]
+    assert draft_from_tool_calls(failed, "t1") is None
+
+    prior_card = open_draft(
+        [{"kind": "draft_required", "payload": spec.to_event_payload("t0", "d0")}],
+        "d0",
+    )
+    assert prior_card is not None
+    dispatched = [
+        {
+            "kind": "user_message",
+            "payload": {"text": dispatch_prompt(prior_card, spec.args, "save_draft")},
+        },
+        *mcp_events[1:],
+    ]
+    assert draft_from_tool_calls(dispatched, "t1") is None
+
+
+async def test_open_turn_drafts_falls_back_to_create_draft_tool_call(tmp_path: Path) -> None:
+    svc, session = _service(tmp_path)
+    sid = session.session_id
+    await svc._emit(sid, {"kind": "user_message", "payload": {"text": "antworte mal"}})  # noqa: SLF001
+    await svc._emit(sid, {"kind": "turn_started", "payload": {"turn_id": "t1"}})  # noqa: SLF001
+    await svc._emit(  # noqa: SLF001
+        sid,
+        {
+            "kind": "tool_call",
+            "payload": {
+                "turn_id": "t1",
+                "call_id": "c1",
+                "name": "call_mcp_tool",
+                "input": {
+                    "ServerName": "jarvis-hands_dodaios",
+                    "ToolName": "gmail",
+                    "Arguments": {
+                        "action": "create_draft",
+                        "to": "torsten@example.com",
+                        "subject": "Re: Issue #2047",
+                        "body": "Hey Torsten, thanks!",
+                    },
+                },
+            },
+        },
+    )
+    await svc._emit(  # noqa: SLF001
+        sid,
+        {"kind": "assistant_text", "payload": {"turn_id": "t1", "text": "The draft is ready."}},
+    )
+    await svc._emit(sid, {"kind": "turn_finished", "payload": {"turn_id": "t1", "status": "done"}})  # noqa: SLF001
+    await svc._open_turn_drafts(sid, "t1")  # noqa: SLF001
+
+    ids = open_draft_ids(svc.store.list_events(sid))
+    assert len(ids) == 1
+    card = open_draft(svc.store.list_events(sid), ids[0])
+    assert card is not None
+    assert card.channel == "gmail"
+    assert card.args["to"] == "torsten@example.com"
+
+
+async def test_turn_completion_ignores_draft_block_for_offer_and_language_checks() -> None:
+    from types import SimpleNamespace
+
+    from dodaios.agent_chat.turn_completion import TurnCompletion, offer_instead_of_action
+
+    reply = (
+        "Hier ist dein Antwort-Entwurf für Torsten:\n\n```jarvis-draft\n"  # i18n-allow
+        + json.dumps(
+            {
+                "kind": "mail",
+                "channel": "gmail",
+                "to": "torsten@example.com",
+                "subject": "Re: Windows resize PR",
+                "body": (
+                    "Hey Torsten, the repo has not moved yet. Please try again in a few days "
+                    "once GitHub Support restores the organization, or email the patch directly."
+                ),
+            }
+        )
+        + "\n```"
+    )
+    assert (
+        strip_draft_blocks(reply)
+        == "Hier ist dein Antwort-Entwurf für Torsten:"  # i18n-allow
+    )
+    assert offer_instead_of_action("Schreib Torsten eine Antwort", reply) is False  # i18n-allow
+
+    handle = SimpleNamespace(
+        turn_id="t1",
+        session=SimpleNamespace(session_id="s1"),
+        cancel=asyncio.Event(),
+        output_language="de",
+        emit=lambda _ev: asyncio.sleep(0),
+        request_approval=lambda *_a: asyncio.sleep(0, result="deny"),
+    )
+    svc = SimpleNamespace(pending_approvals=lambda _sid: [])
+    comp = TurnCompletion(svc, handle, "antworte mal", allow_correction=True, lead=True)
+    comp.last_text = reply
+    comp.finish_event = {"kind": "turn_finished", "payload": {"status": "done"}}
+    assert await comp.next_prompt() is None

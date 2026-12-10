@@ -337,12 +337,14 @@ class TurnPromptsMixin(_HostBase):
     # ------------------------------------------------------------ standalone draft cards
 
     async def _open_turn_drafts(self, session_id: str, turn_id: str) -> None:
-        """After any finished turn: turn a ``jarvis-draft`` fence into a Draft Card."""
+        """Turn a ``jarvis-draft`` fence (or ``create_draft`` call) into a Draft Card."""
         events = self.store.list_events(session_id, tail=self._TURN_PROMPT_TAIL)
         status, text = _s.turn_prompts.turn_reply(events, turn_id)
         if status != "done":
             return
         spec = _s.draft_cards.parse_draft_block(text)
+        if spec is None:
+            spec = _s.draft_cards.draft_from_tool_calls(events, turn_id)
         if spec is None:
             return
         for prior_id in _s.draft_cards.open_draft_ids(events):

@@ -75,7 +75,9 @@ OPERATIONS: dict[str, tuple[Operation, ...]] = {
             "POST",
             "/me/messages",
             (
-                "Save an Outlook draft without sending. Body: "
+                "Save an Outlook draft without sending (ONLY when the user explicitly asks to "
+                "save straight to Outlook Drafts; for in-chat draft review emit a `jarvis-draft` "
+                "block instead). Body: "
                 '{"subject":"...","body":{"contentType":"Text","content":"..."},'
                 '"toRecipients":[{"emailAddress":{"address":"..."}}]}.'
             ),

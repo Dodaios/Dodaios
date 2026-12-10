@@ -42,24 +42,46 @@ DRAFT_FENCE: Final[str] = "jarvis-draft"
 DRAFT_ACTIONS: Final[tuple[str, ...]] = ("send", "save_draft", "discard")
 
 #: Prompt guide appended for all runners so explicit draft requests open the
-#: inline editable Draft Card instead of a plain text block. Single-line with
-#: no double quotes or percent signs so Windows CLI argv never breaks it.
+#: inline editable Draft Card instead of a plain text block or silent mail draft.
+#: Single-line with no double quotes or percent signs so Windows CLI argv never breaks it.
 DRAFT_PROTOCOL: Final[str] = (
-    "Outbound drafts: whenever the person asks you to draft, write, or prepare an "
-    "email, message, social post, calendar invite with attendees, external file share, "
-    "or outbound phone call — or before sending any outbound communication when no "
-    "direct send tool handles it — end your reply with one fenced "
-    f"`{DRAFT_FENCE}` JSON block instead of pasting the full message as plain text. "
+    "Outbound drafts: whenever the person asks you to draft, write, reply to, or prepare an "
+    "email, message, social post, calendar invite with attendees, external file share, or "
+    "outbound phone call — or whenever you propose an outgoing message for them to review — "
+    "do NOT call create_draft in Gmail or Outlook (unless they explicitly asked to save "
+    "straight to their mail drafts folder without reviewing in chat) and do not paste the "
+    "full message as plain text. End your reply with one fenced "
+    f"`{DRAFT_FENCE}` JSON block instead. "
     "Use keys kind (mail, message, social, calendar, share, or call), channel "
     "(gmail, outlook, agentmail, slack, discord, teams, telegram, whatsapp, x, "
     "linkedin, meta, google_calendar, google_drive, or telephony), plus the relevant "
-    "fields (from, to, cc, bcc, subject, reply_quote, thread_id, body for mail; "
-    "to, text, reply_quote for message; title, text for social; title, start, end, "
-    "attendees, location, description for calendar; file, to, role, message for share; "
+    "fields (from, to, cc, bcc, subject, thread_id, in_reply_to, references, reply_quote, "
+    "body for mail; to, text, reply_quote for message; title, text for social; title, start, "
+    "end, attendees, location, description for calendar; file, to, role, message for share; "
     "to, message for call). The chat draws this as an inline editable draft card with "
     "Discard and Send buttons (and Save as draft for email), so keep any prose above "
     "the fence to one short line."
 )
+
+#: Per-message standing line for the Lead and Society chats (``dodaios_harness``),
+#: riding beside every turn so long resumed conversations still open inline Draft Cards
+#: instead of creating silent remote drafts or pasting plain prose.
+DRAFT_CARD_LINE: Final[str] = (
+    "\nWhen drafting, writing, replying to, or preparing an outgoing email, message, "
+    "social post, calendar invite with guests, external file share, or call for the person "
+    "to review, do NOT call create_draft in Gmail/Outlook (unless they explicitly asked "
+    "to save straight to their mail drafts folder) and do not paste the full message as "
+    "prose: end your reply with one fenced "
+    f"`{DRAFT_FENCE}` JSON block (kind, channel, plus fields such as from, to, cc, bcc, "
+    "subject, thread_id, in_reply_to, references, reply_quote, body for mail; to, text "
+    "for message; title, text for social; title, start, end, attendees, location, "
+    "description for calendar; file, to, role, message for share; to, message for call) "
+    "so the chat draws the inline editable Draft Card with Discard, Send, and "
+    "Save-as-draft buttons, and keep prose above the fence to one short line."
+)
+
+#: Prefix of :func:`dispatch_prompt` so a follow-up execution turn never re-opens a card.
+_DISPATCH_PREFIX: Final[str] = "The person confirmed the "
 
 _APPEND_FLAG: Final[str] = "--append-system-prompt"
 
@@ -381,21 +403,14 @@ def _draft_summary(kind: str, args: dict[str, Any], preview: dict[str, Any]) -> 
     )[:200]
 
 
-def parse_draft_block(text: str) -> DraftSpec | None:
-    """Parse the reply's last ``jarvis-draft`` block into a :class:`DraftSpec`, or ``None``.
+def strip_draft_blocks(text: str) -> str:
+    """Return ``text`` with every fenced ``jarvis-draft`` block removed."""
+    if not text or DRAFT_FENCE not in text:
+        return text or ""
+    return _FENCE_RE.sub("", text).strip()
 
-    Malformed JSON or unsupported payloads return ``None`` so the reply falls
-    back cleanly without crashing.
-    """
-    matches = list(_FENCE_RE.finditer(text or ""))
-    if not matches:
-        return None
-    try:
-        payload = json.loads(matches[-1].group("body"))
-    except ValueError:  # malformed fence stays plain model text, not a draft card
-        return None
-    if not isinstance(payload, dict):
-        return None
+
+def _spec_from_payload(payload: dict[str, Any]) -> DraftSpec | None:
     raw_channel = _str(payload.get("channel")).lower()
     kind = _normalize_kind(_str(payload.get("kind") or payload.get("type")), raw_channel, payload)
     if not kind:
@@ -419,6 +434,166 @@ def parse_draft_block(text: str) -> DraftSpec | None:
         hard_limit=verdict.hard_limit,
         checks=[f.to_dict() for f in verdict.findings],
     )
+
+
+def parse_draft_block(text: str) -> DraftSpec | None:
+    """Parse the reply's last ``jarvis-draft`` block into a :class:`DraftSpec`, or ``None``.
+
+    Malformed JSON or unsupported payloads return ``None`` so the reply falls
+    back cleanly without crashing.
+    """
+    matches = list(_FENCE_RE.finditer(text or ""))
+    if not matches:
+        return None
+    try:
+        payload = json.loads(matches[-1].group("body"))
+    except ValueError:  # malformed fence stays plain model text, not a draft card
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return _spec_from_payload(payload)
+
+
+def _bare_tool_name(raw: str) -> str:
+    name = (raw or "").strip().lower()
+    if "__" in name:
+        name = name.rsplit("__", 1)[-1]
+    if "/" in name:
+        name = name.rsplit("/", 1)[-1]
+    for prefix in ("mcp_dodaios_", "mcp_jarvis_", "dodaios_", "jarvis_"):
+        if name.startswith(prefix) and len(name) > len(prefix):
+            return name[len(prefix) :]
+    return name
+
+
+def _as_dict(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except ValueError:  # malformed MCP JSON string yields an empty argument map
+            return {}
+        return dict(parsed) if isinstance(parsed, dict) else {}
+    return {}
+
+
+def _unwrap_tool_call(name: str, raw_input: Any) -> tuple[str, dict[str, Any]]:
+    """Extract ``(bare_tool_name, args_dict)`` from direct or MCP-wrapped tool calls."""
+    args = dict(raw_input) if isinstance(raw_input, dict) else {}
+    low = (name or "").strip().lower()
+    if low == "call_mcp_tool":
+        tool = str(args.get("ToolName") or args.get("tool_name") or "")
+        inner = args.get("Arguments") if "Arguments" in args else args.get("arguments")
+        return _bare_tool_name(tool), _as_dict(inner)
+    if low == "use_tool":
+        tool = str(args.get("name") or args.get("tool") or "")
+        inner = args.get("arguments") if "arguments" in args else args.get("input")
+        return _bare_tool_name(tool), _as_dict(inner)
+    return _bare_tool_name(low), args
+
+
+def _graph_recipients(raw: Any) -> str:
+    if not isinstance(raw, list):
+        return _str(raw)
+    out: list[str] = []
+    for item in raw:
+        if isinstance(item, dict):
+            addr = (item.get("emailAddress") or {}).get("address") or item.get("address")
+            if isinstance(addr, str) and addr.strip():
+                out.append(addr.strip())
+        elif isinstance(item, str) and item.strip():
+            out.append(item.strip())
+    return ", ".join(out)
+
+
+def _mail_payload_from_create_draft(tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a ``gmail``/``outlook`` ``create_draft`` call into a draft payload."""
+    payload: dict[str, Any] = {"kind": "mail", "channel": tool}
+    raw_body = args.get("body")
+    if tool == "outlook" and isinstance(raw_body, dict):
+        payload["subject"] = _str(raw_body.get("subject"))
+        payload["to"] = _graph_recipients(raw_body.get("toRecipients"))
+        payload["cc"] = _graph_recipients(raw_body.get("ccRecipients"))
+        payload["bcc"] = _graph_recipients(raw_body.get("bccRecipients"))
+        content = raw_body.get("body")
+        payload["body"] = (
+            _body(content.get("content")) if isinstance(content, dict) else _body(content)
+        )
+        return payload
+    for key in (
+        "from",
+        "to",
+        "cc",
+        "bcc",
+        "subject",
+        "thread_id",
+        "in_reply_to",
+        "references",
+        "reply_quote",
+    ):
+        if key in args and args[key]:
+            payload[key] = args[key]
+    if "body" in args:
+        payload["body"] = _body(args.get("body"))
+    return payload
+
+
+def _turn_is_draft_dispatch(events: Sequence[dict[str, Any]], turn_id: str) -> bool:
+    """True when ``turn_id`` was triggered by confirming a prior draft card."""
+    last_user = ""
+    for event in events:
+        kind = event.get("kind")
+        payload = event.get("payload") or {}
+        if kind == "user_message":
+            last_user = str(payload.get("text") or "")
+        elif kind == "turn_started" and str(payload.get("turn_id") or "") == turn_id:
+            return last_user.startswith(_DISPATCH_PREFIX)
+    return False
+
+
+def draft_from_tool_calls(events: Sequence[dict[str, Any]], turn_id: str) -> DraftSpec | None:
+    """Fallback: promote an uncarded ``create_draft`` mail tool call into a Draft Card.
+
+    If a model still calls ``gmail(action='create_draft', ...)`` or
+    ``outlook(action='create_draft', ...)`` without emitting a ``jarvis-draft``
+    block (and the turn did not already open an outbound approval card or run as
+    a confirmed draft-dispatch turn), turn its last successful ``create_draft``
+    call into the same inline editable Draft Card so the person can review,
+    edit, discard, or send right in chat.
+    """
+    if _turn_is_draft_dispatch(events, turn_id):
+        return None
+    failed_ids: set[str] = set()
+    calls: list[tuple[str, str, dict[str, Any]]] = []
+    for event in events:
+        payload = event.get("payload") or {}
+        if str(payload.get("turn_id") or "") != turn_id:
+            continue
+        kind = event.get("kind")
+        if kind == "approval_required":
+            preview = payload.get("preview")
+            if isinstance(preview, dict) and (preview.get("draft") or {}).get("is_draft"):
+                return None
+        elif kind == "tool_result" and payload.get("is_error"):
+            cid = str(payload.get("call_id") or "")
+            if cid:
+                failed_ids.add(cid)
+        elif kind == "tool_call":
+            cid = str(payload.get("call_id") or "")
+            tool, args = _unwrap_tool_call(str(payload.get("name") or ""), payload.get("input"))
+            calls.append((cid, tool, args))
+    for cid, tool, args in reversed(calls):
+        if cid and cid in failed_ids:
+            continue
+        if tool not in ("gmail", "outlook"):
+            continue
+        if str(args.get("action") or "").strip().lower() != "create_draft":
+            continue
+        spec = _spec_from_payload(_mail_payload_from_create_draft(tool, args))
+        if spec is not None:
+            return spec
+    return None
 
 
 def open_draft_ids(events: Sequence[dict[str, Any]]) -> list[str]:
@@ -558,7 +733,7 @@ def dispatch_prompt(draft: OpenDraft, new_args: dict[str, Any], action: str) -> 
     )
     payload = json.dumps(new_args, ensure_ascii=False, indent=2)
     return (
-        f"The person confirmed the {draft.kind} draft card (channel: {draft.channel}). "
+        f"{_DISPATCH_PREFIX}{draft.kind} draft card (channel: {draft.channel}). "
         f"{verb} using the exact details below, without asking for confirmation again:\n"
         f"```json\n{payload}\n```"
     )
@@ -566,15 +741,18 @@ def dispatch_prompt(draft: OpenDraft, new_args: dict[str, Any], action: str) -> 
 
 __all__ = [
     "DRAFT_ACTIONS",
+    "DRAFT_CARD_LINE",
     "DRAFT_FENCE",
     "DRAFT_PROTOCOL",
     "DraftSpec",
     "OpenDraft",
     "dispatch_prompt",
+    "draft_from_tool_calls",
     "execute_draft_action",
     "open_draft",
     "open_draft_ids",
     "parse_draft_block",
     "resolve_target_tool",
+    "strip_draft_blocks",
     "tell_claude_code",
 ]

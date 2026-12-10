@@ -214,15 +214,17 @@ class GmailRestTool:
     name: str = "gmail"
     risk_tier: str = "ask"
     description: str = (
-        "Read, draft, send, organize and delete email in the user's connected Gmail ('check my "
-        "mail', 'mail from X', 'send an email to X', 'save a draft', 'archive that', 'delete it "
+        "Read, send, organize and delete email in the user's connected Gmail ('check my "
+        "mail', 'mail from X', 'send an email to X', 'archive that', 'delete it "
         "permanently'). Actions: list_messages (search), get_message (by id), send_message, "
-        "create_draft (saves to Gmail Drafts without sending), modify_message (labels by id: "
+        "create_draft (ONLY when the user explicitly asks to save straight to their Gmail "
+        "Drafts folder; to draft or propose a reply for review in chat, emit a `jarvis-draft` "
+        "block instead of calling create_draft), modify_message (labels by id: "
         "archive = remove INBOX, mark read = remove UNREAD, star = add STARRED), trash_message "
         "(reversible), delete_message (permanent). Pass cc, bcc, thread_id, in_reply_to and "
-        "reply_quote when replying so the draft card shows the reply context. Results carry `url` "
-        "(where the mail opens in Gmail): link the mail you sent or name. Needs the Gmail "
-        "plugin connected."
+        "reply_quote on send_message when replying so the approval draft card shows the reply "
+        "context. Results carry `url` (where the mail opens in Gmail): link the mail you sent "
+        "or name. Needs the Gmail plugin connected."
     )
     schema: dict[str, Any] = {
         "type": "object",
@@ -266,7 +268,9 @@ class GmailRestTool:
             },
             "reply_quote": {
                 "type": "string",
-                "description": "short excerpt of the replied message (shown on the draft card)",
+                "description": (
+                    "short excerpt of the replied message (shown on the send_message approval card)"
+                ),
             },
             "add_labels": {
                 "type": "array",

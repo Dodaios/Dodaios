@@ -128,6 +128,13 @@ LINES: Final[tuple[StandingLine, ...]] = (
         "It shapes the reply (length, headings, lists). The first move does not show it.",
     ),
     StandingLine(
+        "DRAFT_CARD_LINE",
+        "",
+        "",
+        "It tells the assistant to render outbound drafts as inline editable jarvis-draft "
+        "cards instead of creating silent remote drafts or plain prose.",
+    ),
+    StandingLine(
         "QUESTION_CARD_LINE",
         "",
         "",

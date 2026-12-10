@@ -44,6 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from dodaios.agent_chat.draft_cards import DRAFT_CARD_LINE
 from dodaios.core.branding import MCP_TOOLS_SERVER_NAME
 from dodaios.core.mcp_names import TOOLS_SERVER_NAMES
 from dodaios.core.response_style import CHART_GUIDANCE, CONVERSATIONAL_TURN_REMINDER, LINK_GUIDANCE
@@ -98,6 +99,7 @@ SOCIETY_PREAMBLE: Final[str] = (
     f"(Claude Code: `mcp__{_SERVER_NAME}__<tool>`; Grok Build: `{_SERVER_NAME}__<tool>` "
     "through use_tool). Your own file and shell tools act on this chat's working folder "
     "only. You are this turn's worker: spawn no sub-agents."
+    + DRAFT_CARD_LINE
 )
 
 #: How the assistant writes in its own chat. The chat shows what the assistant
@@ -309,7 +311,7 @@ def message_lines(
     lines += EFFORT_LINE
     if not continuation and first_line:
         lines += FIRST_LINE
-    return lines + REPLY_SHAPE_LINE + brief + QUESTION_CARD_LINE
+    return lines + REPLY_SHAPE_LINE + brief + DRAFT_CARD_LINE + QUESTION_CARD_LINE
 
 
 def _switch(name: str) -> bool:
@@ -409,7 +411,8 @@ ACTING_PREAMBLE: Final[str] = (
     "your Dodaios tools without stopping to ask between steps; read what you need first, "
     "then create. Creating things in the person's own apps (an event, a task, a note, a "
     "page) is fine. Anything that goes out to other people (a mail, a message, an "
-    "invitation, a post) is prepared as a draft and not sent, unless the person said to "
+    "invitation, a post) is prepared as a draft and not sent (using an inline `jarvis-draft` "
+    "card rather than calling create_draft in Gmail/Outlook), unless the person said to "
     "send it in this request. End with one short summary of what you made and what waits "
     "for their go, and call show_result_card once with each thing (kind, label, state, "
     "and the link the app returned). Something the person wants to keep and look at (a "
@@ -1341,6 +1344,7 @@ __all__ = [
     "SPAN_HEADER_NAME",
     "KEY_ENV_VAR",
     "CODING_PREAMBLE",
+    "DRAFT_CARD_LINE",
     "SOCIETY_PREAMBLE",
     "SYSTEM_PREAMBLE",
     "TRANSCRIPT_MAX_CHARS",
