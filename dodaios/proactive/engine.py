@@ -250,6 +250,46 @@ class ProactiveEngine:
         )
         return not due_open_day
 
+    async def _augment_with_synthesis(
+        self,
+        candidates: list[InsightCandidate],
+        *,
+        snapshot: Any,
+        store: ProactiveStore,
+        now: datetime,
+        lang: str,
+        topics: tuple[str, ...],
+    ) -> list[InsightCandidate]:
+        synth_writer, synth_use_default = self._synthesis_writer_config()
+        if synth_writer is None and not synth_use_default:
+            return candidates
+        muted_cats = await asyncio.to_thread(store.muted_categories)
+        recent_rows = await asyncio.to_thread(store.list_recent, limit=15)
+        recent_dismissals = [
+            str(r.get("title") or "")
+            for r in recent_rows
+            if str(r.get("outcome") or "") in ("dismissed", "not_useful", "less_like_this")
+            and str(r.get("title") or "").strip()
+        ]
+        synthesized = await synthesize_candidates(
+            snapshot,
+            now_utc=now,
+            lang=lang,
+            enabled_topics=topics,
+            existing_candidates=candidates,
+            muted_categories=muted_cats,
+            recent_dismissals=recent_dismissals,
+            writer=synth_writer,
+            use_default_writer=synth_use_default,
+        )
+        seen_fps = {cand.fingerprint for cand in candidates}
+        merged = list(candidates)
+        for cand in synthesized:
+            if cand.fingerprint not in seen_fps:
+                merged.append(cand)
+                seen_fps.add(cand.fingerprint)
+        return merged
+
     async def run_cycle(
         self,
         *,
@@ -302,38 +342,20 @@ class ProactiveEngine:
             )
 
         await asyncio.to_thread(store.pop_ready_deferred, now_ms)
-        candidates = list(
+        base_candidates = list(
             run_detectors(
                 snapshot, now_utc=now, enabled_topics=topics, from_hour=from_hour, to_hour=to_hour
             )
         )
         resolved_lang = resolve_user_language(explicit_lang=lang)
-        synth_writer, synth_use_default = self._synthesis_writer_config()
-        if synth_writer is not None or synth_use_default:
-            muted_cats = await asyncio.to_thread(store.muted_categories)
-            recent_rows = await asyncio.to_thread(store.list_recent, limit=15)
-            recent_dismissals = [
-                str(r.get("title") or "")
-                for r in recent_rows
-                if str(r.get("outcome") or "") in ("dismissed", "not_useful", "less_like_this")
-                and str(r.get("title") or "").strip()
-            ]
-            synthesized = await synthesize_candidates(
-                snapshot,
-                now_utc=now,
-                lang=resolved_lang,
-                enabled_topics=topics,
-                existing_candidates=candidates,
-                muted_categories=muted_cats,
-                recent_dismissals=recent_dismissals,
-                writer=synth_writer,
-                use_default_writer=synth_use_default,
-            )
-            seen_fps = {cand.fingerprint for cand in candidates}
-            for cand in synthesized:
-                if cand.fingerprint not in seen_fps:
-                    candidates.append(cand)
-                    seen_fps.add(cand.fingerprint)
+        candidates = await self._augment_with_synthesis(
+            base_candidates,
+            snapshot=snapshot,
+            store=store,
+            now=now,
+            lang=resolved_lang,
+            topics=topics,
+        )
         quiet_start, quiet_end = _resolve_quiet_hours(quiet_hours_active, local_now)
         ctx = GateContext(
             now_utc=now,
