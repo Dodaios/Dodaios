@@ -806,10 +806,12 @@ class RealtimeToolBridge:
         self._last_user_text = ""
         self._active_order_text = ""
         self._active_order_fulfilled = False
+        self._bridge_session_id = uuid4().hex
 
     def approve_for(self, approval_ref: str) -> None:
         """Send approval cards to ``approval_ref``: a call took these tools over."""
         self._interactive_approval_ref = approval_ref
+        self._bridge_session_id = approval_ref or uuid4().hex
         self._last_user_text = ""
         self._active_order_text = ""
         self._active_order_fulfilled = False
@@ -1300,36 +1302,52 @@ class RealtimeToolBridge:
         arguments: dict[str, Any],
         trace_id: UUID,
     ) -> Any:
-        if self._gateway is not None:
-            snapshot: dict[str, Any] = {"output_language": self._language, "voice_confirm": True}
-            utterance = self._effective_user_text()
-            if self._interactive_approval_ref:
-                # A vendor agent's task wording cannot waive an approval or confirm
-                # an earlier action on the user's behalf.
-                snapshot = {"output_language": self._language, "approval_surface": "interactive",
-                            "approval_ref": self._interactive_approval_ref}
-                utterance = ""
-            return await self._gateway.execute(
-                name,
+        from dodaios.live.brief_retry import current_voice_request
+
+        live_session_id = self._interactive_approval_ref or self._bridge_session_id
+        guard = current_voice_request.set(lambda: not self._vetoed_tool)
+        try:
+            if self._gateway is not None:
+                snapshot: dict[str, Any] = {
+                    "output_language": self._language,
+                    "voice_confirm": True,
+                    "live_session_id": live_session_id,
+                }
+                utterance = self._effective_user_text()
+                if self._interactive_approval_ref:
+                    # A vendor agent's task wording cannot waive an approval or confirm
+                    # an earlier action on the user's behalf.
+                    snapshot = {
+                        "output_language": self._language,
+                        "approval_surface": "interactive",
+                        "approval_ref": self._interactive_approval_ref,
+                        "live_session_id": live_session_id,
+                    }
+                    utterance = ""
+                return await self._gateway.execute(
+                    name,
+                    arguments,
+                    SupervisorToolRequest(
+                        trace_id=trace_id,
+                        origin="realtime",
+                        user_utterance=utterance,
+                        config_snapshot=snapshot,
+                    ),
+                )
+            tool = self._tools[name]
+            return await self._executor.execute(
+                tool,
                 arguments,
-                SupervisorToolRequest(
-                    trace_id=trace_id,
-                    origin="realtime",
-                    user_utterance=utterance,
-                    config_snapshot=snapshot,
-                ),
+                user_utterance=self._effective_user_text(),
+                config_snapshot={
+                    "output_language": self._language,
+                    "voice_confirm": True,
+                    "live_session_id": live_session_id,
+                },
+                trace_id=trace_id,
             )
-        tool = self._tools[name]
-        return await self._executor.execute(
-            tool,
-            arguments,
-            user_utterance=self._effective_user_text(),
-            config_snapshot={
-                "output_language": self._language,
-                "voice_confirm": True,
-            },
-            trace_id=trace_id,
-        )
+        finally:
+            current_voice_request.reset(guard)
 
     async def _execute_confirmed(self, trace_id: UUID) -> Any:
         if self._gateway is not None:

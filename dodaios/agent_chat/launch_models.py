@@ -13,6 +13,30 @@ from dodaios.agent_chat.speed import normalize_speed, speed_args
 ModelCatalogs = dict[str, list[dict[str, Any]]]
 
 
+def catalog_scope_for_launch(
+    args: Mapping[str, Any],
+    installed: Mapping[str, bool],
+    resolve_cli: Any,
+) -> dict[str, bool]:
+    """Limit live model discovery to the explicitly requested CLI(s)."""
+    raw = args.get("agents")
+    entries = raw if isinstance(raw, list) and raw else [args]
+    requested: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        spoken = str(entry.get("cli") or args.get("cli") or "").strip()
+        if not spoken:
+            return dict(installed)
+        cli = resolve_cli(spoken)
+        if cli is None:
+            return dict(installed)
+        requested.add(cli)
+    if not requested:
+        return dict(installed)
+    return {cli: bool(installed.get(cli, False)) for cli in requested}
+
+
 async def live_catalog(
     cwd: str,
     installed: Mapping[str, bool] | None = None,

@@ -49,6 +49,10 @@ def dispatch_context(utterance: str, config: dict, trace_id: str) -> dict:
     turn = config.get("task_revision", config.get("turn_id", trace_id))
     seed = json.dumps([conversation, turn], ensure_ascii=False)
     scopes = {"_dispatch_scope": hashlib.sha256(seed.encode()).hexdigest()}
+    if conversation:
+        scopes["_conversation_scope"] = hashlib.sha256(
+            f"conv:{conversation}".encode()
+        ).hexdigest()
     # A chat's MCP calls each have a trace of their own. What the turn was last
     # told recognises its repeated creations; it must not widen the guards on
     # existing agents, which read the dispatch scope only.

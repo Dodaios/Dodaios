@@ -1087,16 +1087,16 @@ class WorkspaceOrchestrator:
         self, args: dict[str, Any], service: Any, place: dict[str, str],
     ) -> list[tuple[Any, int, dict[str, str]]] | dict[str, Any] | str:
         """Check every group's selected CLI before allocating any worktree or thread."""
-        from dodaios.agent_chat.launch_models import check_launch_login, coding_runner, live_catalog
+        from dodaios.agent_chat import launch_models as lm
         from dodaios.society.coding_threads import _installed_clis
 
-        installed = await _installed_clis()
-        folder = place["folder"]
+        installed, folder = await _installed_clis(), place["folder"]
+        entries = [e for e in (args.get("agents") or []) if isinstance(e, dict)]
         needs_catalog = args.get("model") or args.get("speed") or any(
-            isinstance(entry, dict) and (entry.get("model") or entry.get("speed"))
-            for entry in args.get("agents") or []
+            e.get("model") or e.get("speed") for e in entries
         )
-        live = await live_catalog(folder, installed) if needs_catalog else None
+        scoped = lm.catalog_scope_for_launch(args, installed, _coding_cli)
+        live = await lm.live_catalog(folder, scoped) if needs_catalog else None
         groups = await asyncio.to_thread(
             self._thread_groups, args, service, installed, live, folder
         )
@@ -1106,8 +1106,8 @@ class WorkspaceOrchestrator:
             for row in dict.fromkeys(row for row, *_ in groups):
                 if not installed.get(row.agent, False):
                     raise ValueError(f"Could not confirm {row.label} is installed here.")
-                await asyncio.to_thread(coding_runner, row)
-                await asyncio.to_thread(check_launch_login, row)
+                await asyncio.to_thread(lm.coding_runner, row)
+                await asyncio.to_thread(lm.check_launch_login, row)
         except ValueError as exc:  # Return the runner setup error before allocating threads.
             return {
                 "status": "not_accepted", "success": False, "reason": str(exc),

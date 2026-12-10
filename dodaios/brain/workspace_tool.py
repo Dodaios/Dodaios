@@ -351,8 +351,13 @@ class WorkspaceOrchestrationTool:
                 )
 
         from dodaios.core.delegation import current_delegation_origin, origin_metadata
-        from dodaios.live.brief_retry import run_workspace
+        from dodaios.live.brief_retry import current_voice_request, run_workspace
 
+        is_voice_call = bool(
+            ctx.config.get("voice_confirm")
+            or ctx.config.get("live_session_id")
+            or current_voice_request.get() is not None
+        )
         token = current_delegation_origin.set(origin_metadata(
             language=str(ctx.config.get("output_language") or ""),
             voice_call_id=str(ctx.config.get("live_session_id") or ""),
@@ -361,6 +366,10 @@ class WorkspaceOrchestrationTool:
             result = await run_workspace(
                 self.gateway,
                 {**args, "_image_scope": scope,
+                 # A voice call runs on a spoken turn's clock: skip slow
+                 # repository scans during the brief gate (the coding agent
+                 # explores the repository itself).
+                 **({"_skip_repo_lookup": True} if is_voice_call else {}),
                  # What the person said, for a caller without a chat turn (a
                  # voice call): the brief check reads it (``dodaios.briefs``).
                  **({"_person_words": ctx.user_utterance} if ctx.user_utterance else {}),
