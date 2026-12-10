@@ -1006,6 +1006,105 @@ async def _hosted_failover(
     )
 
 
+class ReplayAcpIO:
+    """No-op ``AcpIO`` for replaying lines a restarted app already handled."""
+
+    async def write(self, frame: dict[str, Any]) -> None:
+        del frame
+
+    async def emit(self, event: dict[str, Any]) -> None:
+        del event
+
+    async def ask(self, call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
+        del call_id, name, args, summary
+        return "cancel"
+
+
+async def replay_hosted_object(
+    obj: dict[str, Any],
+    *,
+    plan: CliPlan,
+    state: Any,
+    translate: Any,
+    replay_acp_io: ReplayAcpIO,
+    title_tracker: Any,
+    keep_conversation: Any,
+    sync_title: Any,
+    note_settled: Any,
+    on_acp_result: Any,
+) -> None:
+    """Rebuild translator or ACP state for one already-acknowledged stdout object."""
+    if plan.acp is not None:
+        await plan.acp.on_message(obj, replay_acp_io)
+        keep_conversation()
+        await sync_title()
+        if plan.acp.saw_result:
+            on_acp_result()
+        note_settled()
+    elif obj.get("type") not in ("control_request", "control_response"):
+        translate(obj, state)
+        keep_conversation()
+        note_settled()
+    else:
+        title_tracker.on_replay_control(obj, state)
+
+
+def hosted_spawn_args(plan: CliPlan) -> tuple[str | None, str]:
+    """Return ``(initial_stdin, close_stdin_on)`` for spawning ``plan`` in the turn host."""
+    if plan.acp is not None:
+        return plan.acp.opening_frame(), "acp_prompt"
+    stdin = (plan.control_init or "") + plan.stdin_text if plan.stdin_text is not None else None
+    close_on = "result" if plan.keep_stdin and plan.shape == "claude" else ""
+    return stdin, close_on
+
+
+def hosted_turn_meta(
+    handle: TurnHandle, runner: str, plan: CliPlan, cwd: Path, started_at: float
+) -> dict[str, Any]:
+    """What a hosted turn needs to be carried on after an app restart."""
+    meta: dict[str, Any] = {
+        "session_id": handle.session.session_id,
+        "turn_id": handle.turn_id,
+        "runner": runner,
+        "shape": plan.shape,
+        "keep_stdin": plan.keep_stdin,
+        "control": plan.control_init is not None,
+        "vendor_session": plan.vendor_session,
+        "discover": plan.discover is not None,
+        "codex_home": plan.env.get("CODEX_HOME", ""),
+        "seats": dict(_TURN_SEATS.get() or {}),
+        "cwd": str(cwd),
+        "started_at": started_at,
+    }
+    if plan.acp is not None:
+        meta["acp"] = plan.acp.to_hosted_meta()
+    return meta
+
+
+def _hosted_plan_from_meta(turn_id: str, meta: dict[str, Any]) -> CliPlan:
+    shape = str(meta.get("shape") or "text")
+    codex_home = str(meta.get("codex_home") or "")
+    resume = str(meta.get("vendor_session") or "") or None
+    acp_meta = meta.get("acp")
+    acp = None
+    if isinstance(acp_meta, dict):
+        from dodaios.agent_runtimes.acp import AcpTurn
+
+        acp = AcpTurn.from_hosted_meta(turn_id, acp_meta)
+    return CliPlan(
+        argv=[],
+        env={"CODEX_HOME": codex_home} if codex_home else {},
+        stdin_text=None,
+        shape="acp" if acp is not None else (shape if shape in _SHAPES else "text"),
+        vendor_session=resume,
+        keep_stdin=bool(meta.get("keep_stdin")),
+        # Only its presence matters from here on: control requests are answered.
+        control_init="" if meta.get("control") else None,
+        discover=_kimi_session_after if meta.get("discover") else None,
+        acp=acp,
+    )
+
+
 async def resume_hosted_cli_turn(handle: TurnHandle, proc: Any) -> str | None:
     """Carry on a thread turn whose CLI kept running in the turn host.
 
@@ -1018,21 +1117,10 @@ async def resume_hosted_cli_turn(handle: TurnHandle, proc: Any) -> str | None:
     """
     meta = dict(getattr(proc, "meta", {}) or {})
     runner = str(meta.get("runner") or "")
-    shape = str(meta.get("shape") or "text")
     started_at = float(meta.get("started_at") or time.time())
     codex_home = str(meta.get("codex_home") or "")
     resume = str(meta.get("vendor_session") or "") or None
-    plan = CliPlan(
-        argv=[],
-        env={"CODEX_HOME": codex_home} if codex_home else {},
-        stdin_text=None,
-        shape=shape if shape in _SHAPES else "text",
-        vendor_session=resume,
-        keep_stdin=bool(meta.get("keep_stdin")),
-        # Only its presence matters from here on: control requests are answered.
-        control_init="" if meta.get("control") else None,
-        discover=_kimi_session_after if meta.get("discover") else None,
-    )
+    plan = _hosted_plan_from_meta(handle.turn_id, meta)
     log.info(
         "agent chat %s: carrying on a %s turn the turn host kept running (%.0f s old)",
         handle.turn_id,

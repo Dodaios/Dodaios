@@ -34,7 +34,7 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final, Protocol
 
@@ -115,6 +115,64 @@ class AcpIO(Protocol):
     async def ask(self, call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
         """Answer ``allow`` / ``allow_always`` / ``deny`` / ``cancel``."""
         ...
+
+
+def _mcp_servers_from_meta(raw_servers: Any) -> list[McpServer]:
+    servers: list[McpServer] = []
+    for raw in raw_servers or ():
+        if not isinstance(raw, Mapping):
+            continue
+        servers.append(
+            McpServer(
+                name=str(raw.get("name") or ""),
+                url=str(raw.get("url") or ""),
+                headers={str(k): str(v) for k, v in (raw.get("headers") or {}).items()},
+                command=str(raw.get("command") or ""),
+                args=[str(a) for a in (raw.get("args") or ())],
+                env={str(k): str(v) for k, v in (raw.get("env") or {}).items()},
+            )
+        )
+    return servers
+
+
+def _opt_str(data: Mapping[str, Any], key: str) -> str | None:
+    value = data.get(key)
+    return str(value) if value else None
+
+
+def _opt_dict(data: Mapping[str, Any], key: str) -> dict[str, Any] | None:
+    value = data.get(key)
+    return dict(value) if isinstance(value, Mapping) else None
+
+
+def _acp_turn_from_hosted_meta(
+    cls: type[AcpTurn], turn_id: str, data: Mapping[str, Any]
+) -> AcpTurn:
+    raw_window = data.get("context_window")
+    return cls(
+        turn_id=turn_id,
+        cwd=str(data.get("cwd") or ""),
+        prompt_text=str(data.get("prompt_text") or ""),
+        resume=_opt_str(data, "resume"),
+        mcp_servers=_mcp_servers_from_meta(data.get("mcp_servers")),
+        auto_allow=bool(data.get("auto_allow")),
+        auto_deny=bool(data.get("auto_deny")),
+        always_ask=bool(data.get("always_ask")),
+        client_name=str(data.get("client_name") or "dodaios"),
+        client_version=str(data.get("client_version") or ""),
+        report_session=_opt_str(data, "report_session"),
+        session_meta=_opt_dict(data, "session_meta"),
+        prompt_meta=_opt_dict(data, "prompt_meta"),
+        mode=str(data.get("mode") or ""),
+        model=str(data.get("model") or ""),
+        effort=str(data.get("effort") or ""),
+        supported_mcp_only=bool(data.get("supported_mcp_only")),
+        idle_limit=bool(data.get("idle_limit", True)),
+        sign_in_hint=str(data.get("sign_in_hint") or ""),
+        runner=str(data.get("runner") or ""),
+        context_window=int(raw_window) if isinstance(raw_window, int) else None,
+        context_model=str(data.get("context_model") or ""),
+    )
 
 
 @dataclass(slots=True)
@@ -444,6 +502,47 @@ class AcpTurn:
             return frame_line(self._prompt_request())
         request = self._session_request()
         return frame_line(request) if request is not None else ""
+
+    def to_hosted_meta(self) -> dict[str, Any]:
+        """Serializable turn config so a restarted app can rebuild this state."""
+        return {
+            "cwd": self.cwd,
+            "prompt_text": self.prompt_text,
+            "resume": self.resume,
+            "mcp_servers": [
+                {
+                    "name": server.name,
+                    "url": server.url,
+                    "headers": dict(server.headers),
+                    "command": server.command,
+                    "args": list(server.args),
+                    "env": dict(server.env),
+                }
+                for server in self.mcp_servers
+            ],
+            "auto_allow": self.auto_allow,
+            "auto_deny": self.auto_deny,
+            "always_ask": self.always_ask,
+            "client_name": self.client_name,
+            "client_version": self.client_version,
+            "report_session": self.report_session,
+            "session_meta": dict(self.session_meta) if self.session_meta else None,
+            "prompt_meta": dict(self.prompt_meta) if self.prompt_meta else None,
+            "mode": self.mode,
+            "model": self.model,
+            "effort": self.effort,
+            "supported_mcp_only": self.supported_mcp_only,
+            "idle_limit": self.idle_limit,
+            "sign_in_hint": self.sign_in_hint,
+            "runner": self.runner,
+            "context_window": self.context_window,
+            "context_model": self.context_model,
+        }
+
+    @classmethod
+    def from_hosted_meta(cls, turn_id: str, data: Mapping[str, Any]) -> AcpTurn:
+        """Rebuild an ``AcpTurn`` from :meth:`to_hosted_meta` after a restart."""
+        return _acp_turn_from_hosted_meta(cls, turn_id, data)
 
     @property
     def acp_session(self) -> str:

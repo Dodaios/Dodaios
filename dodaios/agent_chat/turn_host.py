@@ -681,11 +681,29 @@ def claude_result_without_model_turn(obj: dict[str, Any]) -> bool:
     )
 
 
+def _acp_prompt_answer(text: str) -> bool:
+    """Whether ``text`` is an ACP JSON-RPC response to ``session/prompt`` (id 3)."""
+    if '"id"' not in text or '"method"' in text:
+        return False
+    try:
+        obj = json.loads(text)
+    except ValueError:  # a non-JSON line is not an ACP response
+        return False
+    return (
+        isinstance(obj, dict)
+        and obj.get("id") == 3
+        and "method" not in obj
+        and ("result" in obj or "error" in obj)
+    )
+
+
 def _is_answer(turn: HostedTurn, text: str) -> bool:
     """Whether this stdout line is the turn's answer (``close_stdin_on``).
 
     From it on, stdin is closed once no app reads the turn any more.
     """
+    if turn.close_stdin_on == "acp_prompt":
+        return _acp_prompt_answer(text)
     obj = _line_object(text)
     kind = str(obj.get("type") or "")
     if kind == "system" and obj.get("subtype") == "task_notification":
