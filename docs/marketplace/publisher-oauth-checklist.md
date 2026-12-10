@@ -51,8 +51,10 @@ pending.
 
 ## 2. Wave 2 — Missing publisher OAuth families (8 families + Shopify draft)
 
-Register these apps in priority order, add any confidential secret to the
-Cloudflare Worker (`workers/token-broker`), add the public `client_id` to
+Register these apps in priority order and configure the public client ID and
+confidential secret on the Cloudflare Worker (`workers/token-broker`). Check
+that `https://token.dodaios.ai/health` lists the family as configured, then add
+the public `client_id` to
 `SHIPPED_PUBLIC_CLIENT_IDS` (and broker entry to `SHIPPED_TOKEN_BROKERS` where a
 secret or HTTPS callback is required), then run the 7-stage E2E audit.
 
@@ -61,7 +63,7 @@ secret or HTTPS callback is required), then run the 7-stage E2E audit.
 #### 1. `discord` (`discord`)
 - **Portal:** `https://discord.com/developers/applications`
 - **App type:** Discord Application with OAuth2 enabled (requires `client_secret` on token exchange -> add broker route `/oauth/discord/token`).
-- **Redirect URI:** `http://127.0.0.1:3129/oauth/callback`
+- **Redirect URI:** `https://token.dodaios.ai/oauth/discord/callback` (bounces to `http://127.0.0.1:3129/oauth/callback`).
 - **Scopes:** `identify guilds guilds.members.read connections`
 - **Token endpoint:** `https://discord.com/api/oauth2/token` (`client_secret_post`)
 - **Broker secret:** `DISCORD_CLIENT_SECRET`
@@ -70,17 +72,17 @@ secret or HTTPS callback is required), then run the 7-stage E2E audit.
 
 #### 4. `asana` (`asana`)
 - **Portal:** `https://app.asana.com/0/my-apps`
-- **App type:** Public OAuth App (`Manage distribution -> Any workspace`).
-- **Redirect URI:** `http://127.0.0.1:3119/oauth/callback` — if Asana rejects plain HTTP loopback, switch to HTTPS broker callback `https://token.dodaios.ai/oauth/asana/callback` (same pattern as Slack).
+- **App type:** MCP app (`Manage distribution -> Any workspace`).
+- **Redirect URI:** `https://token.dodaios.ai/oauth/asana/callback` (bounces to `http://127.0.0.1:3119/oauth/callback`).
 - **Resource indicator (RFC 8707):** `https://mcp.asana.com/v2`
 - **Scopes:** `default`
-- **Token endpoint:** `https://app.asana.com/-/oauth_token` (`client_secret_post` via broker `/oauth/asana/token` if confidential)
-- **Broker secret:** `ASANA_CLIENT_SECRET` (if confidential)
+- **Token endpoint:** `https://app.asana.com/-/oauth_token` (`client_secret_post` via broker `/oauth/asana/token`)
+- **Broker secret:** `ASANA_CLIENT_SECRET`
 - **Refresh longevity:** Access token 1h; refresh token stays valid indefinitely until revoked.
 
 #### 5. `hubspot` (`hubspot`)
-- **Portal:** `https://developers.hubspot.com` (Public App under Dodaios Developer Account)
-- **App type:** Public OAuth App (HubSpot requires `client_secret` on code exchange and refresh -> broker route `/oauth/hubspot/token`).
+- **Portal:** Development -> Projects in the Dodaios HubSpot account. New public apps use the [project-based developer platform](https://developers.hubspot.com/changelog/legacy-public-app-creation-sunset).
+- **App type:** Project-based OAuth app (HubSpot requires `client_secret` on code exchange and refresh -> broker route `/oauth/hubspot/token`).
 - **Redirect URI:** `https://token.dodaios.ai/oauth/hubspot/callback` (HubSpot requires HTTPS for public apps -> bounce to local port `3128` `/oauth/callback`, same pattern as Slack).
 - **Scopes:** `crm.objects.contacts.read crm.objects.companies.read crm.objects.deals.read`
 - **Token endpoint:** `https://api.hubapi.com/oauth/v1/token` (`client_secret_post`)
@@ -175,7 +177,7 @@ Summary of routes on `https://token.dodaios.ai/oauth` (aliased from
 | `slack` | `/slack/token` | `/slack/callback` -> `127.0.0.1:3118` | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` | Live (verify public distribution) |
 | `figma` | `/figma/token` (token + `/v1/oauth/refresh`) | *(loopback allowed)* | `FIGMA_CLIENT_ID`, `FIGMA_CLIENT_SECRET` | Live (pending Figma public review) |
 | `x` | `/x/token` | *(loopback allowed)* | `X_CLIENT_ID`, `X_CLIENT_SECRET` | Live |
-| `discord` | `/discord/token` | *(loopback allowed)* | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Deployed (503 standby; awaiting ID + secret) |
+| `discord` | `/discord/token` | `/discord/callback` -> `127.0.0.1:3129` | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Deployed (503 standby; callback live) |
 | `asana` | `/asana/token` | `/asana/callback` -> `127.0.0.1:3119` | `ASANA_CLIENT_ID`, `ASANA_CLIENT_SECRET` | Deployed (503 standby; callback live) |
 | `hubspot` | `/hubspot/token` | `/hubspot/callback` -> `127.0.0.1:3128` | `HUBSPOT_CLIENT_ID`, `HUBSPOT_CLIENT_SECRET` | Deployed (503 standby; callback live) |
 | `zoom` | `/zoom/token` | `/zoom/callback` -> `127.0.0.1:43891` | `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET` | Deployed (503 standby; callback live) |
