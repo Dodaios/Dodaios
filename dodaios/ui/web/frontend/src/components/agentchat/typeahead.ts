@@ -12,8 +12,6 @@
  */
 
 import type { NodeType } from "@/components/nodes/nodeModel";
-import { choiceTag } from "./composerChips";
-import { browseToolRows } from "./browseToolRows";
 import type { ToolChoice } from "./toolChoices";
 
 export interface TypeaheadItem {
@@ -205,22 +203,6 @@ export function sentCommandSpan(text: string): TokenSpan | null {
   const command = /^(\s*)\/[A-Za-z0-9][\w:.-]*(?=\s|$)/.exec(text);
   if (!command) return null;
   return { start: command[1].length, end: command[0].length };
-}
-
-/**
- * Catalog rows (`/api/agent-chat/tools`) as `@` rows, in the Add menu's order
- * and with its rules: connectors, not the skills behind them, and nothing
- * disconnected until someone types a name.
- */
-export function toolTypeaheadItems(rows: readonly ToolChoice[], query: string): TypeaheadItem[] {
-  return browseToolRows([...rows], query).map((row) => ({
-    value: choiceTag(row),
-    label: row.label,
-    hint: row.description,
-    kind: "tool",
-    group: `tool:${row.category}`,
-    choice: row,
-  }));
 }
 
 /** Triggers whose list is read once and filtered here; `@` asks the backend per keystroke. */

@@ -1,0 +1,113 @@
+import type { ChatAttachment } from "@/lib/agentChatApi";
+
+/** The files one draft holds, with their pictures. */
+export interface HeldFiles {
+  attachments: ChatAttachment[];
+  previews: Record<string, string>;
+}
+
+export const NOTHING_HELD: HeldFiles = { attachments: [], previews: {} };
+
+/**
+ * Held files per draft, outside React. Kept in a dependency-free leaf module
+ * so `store/agentChat.ts` can move/discard draft files without pulling
+ * `useChatAttachments.ts` and `paneDrop.ts` into the startup entry chunk.
+ */
+const parked = new WeakMap<object, Map<string, HeldFiles>>();
+export type AttachmentTarget = { key: string; discarded?: boolean };
+const attachmentTargets = new WeakMap<object, Map<string, AttachmentTarget>>();
+const listeners = new Set<() => void>();
+
+/** Only a local object URL holds memory; a backend URL has nothing to free. */
+export function revokePreview(url: string): void {
+  if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+}
+
+export function attachmentTarget(owner: object, key: string): AttachmentTarget {
+  let targets = attachmentTargets.get(owner);
+  if (!targets) {
+    targets = new Map();
+    attachmentTargets.set(owner, targets);
+  }
+  let target = targets.get(key);
+  if (!target) {
+    target = { key };
+    targets.set(key, target);
+  }
+  return target;
+}
+
+export function heldFor(owner: object, key: string): HeldFiles {
+  return parked.get(owner)?.get(key) ?? NOTHING_HELD;
+}
+
+export function updateHeld(
+  owner: object,
+  key: string,
+  update: (current: HeldFiles) => HeldFiles,
+): void {
+  const current = heldFor(owner, key);
+  const next = update(current);
+  if (next === current) return;
+  let drafts = parked.get(owner);
+  if (!drafts) {
+    drafts = new Map();
+    parked.set(owner, drafts);
+  }
+  if (next.attachments.length === 0 && Object.keys(next.previews).length === 0) drafts.delete(key);
+  else drafts.set(key, next);
+  listeners.forEach((listener) => listener());
+}
+
+/** Let go of the pictures of files handed over by `take` and never restored. */
+export function releaseHeldFiles(files: HeldFiles): void {
+  Object.values(files.previews).forEach(revokePreview);
+}
+
+/** Restore a submission to its assigned chat, including after session creation. */
+export function restoreHeldFiles(owner: object, key: string, files: HeldFiles): void {
+  updateHeld(owner, key, (current) => ({
+    attachments: [
+      ...files.attachments,
+      ...current.attachments.filter((item) => !files.attachments.some((back) => back.name === item.name)),
+    ],
+    previews: { ...files.previews, ...current.previews },
+  }));
+}
+
+/** Session creation gives the blank draft a stable key without losing new files. */
+export function moveHeldFiles(owner: object, from: string, to: string): void {
+  if (from === to) return;
+  // Uploads already in flight follow this draft to its assigned session.
+  // A later blank chat gets a fresh target instead of inheriting this alias.
+  attachmentTarget(owner, from).key = to;
+  attachmentTargets.get(owner)?.delete(from);
+  const held = heldFor(owner, from);
+  updateHeld(owner, from, () => NOTHING_HELD);
+  restoreHeldFiles(owner, to, held);
+}
+
+/** Explicit New Chat discards the previous blank draft, including late uploads. */
+export function discardHeldFiles(owner: object, key: string): void {
+  attachmentTarget(owner, key).discarded = true;
+  attachmentTargets.get(owner)?.delete(key);
+  updateHeld(owner, key, (current) => {
+    releaseHeldFiles(current);
+    return NOTHING_HELD;
+  });
+}
+
+/** Let go of every draft's held files for one owner, pictures included. */
+export function forgetHeldFiles(owner: object): void {
+  attachmentTargets.delete(owner);
+  const drafts = parked.get(owner);
+  if (!drafts) return;
+  drafts.forEach((held) => Object.values(held.previews).forEach(revokePreview));
+  parked.delete(owner);
+  listeners.forEach((listener) => listener());
+}
+
+export function subscribeHeld(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}

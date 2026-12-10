@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Pause, Zap } from "lucide-react";
-import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/AgentComposer";
+import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";

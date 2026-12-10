@@ -1,24 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderPlus, Loader2, Plus, X } from "lucide-react";
 import { fill, useT } from "@/i18n";
-import { CustomCliDialog } from "@/components/agentic/CustomCliDialog";
-import { ProjectConnectDialog } from "@/components/agentic/ProjectConnectDialog";
-import { VoiceBubble, storedVoiceBubbleOpen, storeVoiceBubbleOpen } from "@/components/agentic/VoiceBubble";
-import { RetainedWorkspaceGrid } from "@/components/agentic/RetainedWorkspaceGrid";
-import { WorkspaceAgentSetup } from "@/components/agentic/WorkspaceAgentSetup";
-import { RUN_ON_AUTO, RunOnPicker, storeRunOn, storedRunOn } from "@/components/agentic/RunOnPicker";
-import { WorkspaceOptionsDialog } from "@/components/agentic/WorkspaceOptionsDialog";
+import { storedVoiceBubbleOpen, storeVoiceBubbleOpen } from "@/components/agentic/voiceBubblePlacement";
+import { RUN_ON_AUTO, storeRunOn, storedRunOn } from "@/components/agentic/runOnStorage";
 import { FONT_DEFAULT } from "@/components/agentic/paneFont";
 import { storePaneStyle, storedPaneStyle, type PaneStyle } from "@/components/agentic/terminalThemes";
 import { IdeSidePanelFrame } from "@/components/agentic/sidePanel/IdeSidePanel";
 import { isBalancedWorkspace } from "@/components/agentic/workspaceDocking";
 import { AgentMark } from "@/components/agentic/AgentMark";
-import { CloseAgentDialog, type CloseTarget } from "@/components/agentic/CloseAgentDialog";
-import { IdeHotkeyMenu } from "@/components/agentic/IdeHotkeyMenu";
+import type { CloseTarget } from "@/components/agentic/CloseAgentDialog";
 import { leaderPassthrough, PANE_COMMAND_EVENT, PANE_INPUT_EVENT, type IdeHotkeyAction, type PaneCommand, type PaneCommandDetail, type PaneInputDetail } from "@/components/agentic/ideHotkeys";
 import { appChord } from "@/store/appChordSettings";
-import { GitCheckoutPicker } from "@/components/agentic/git/GitCheckoutPicker";
-import { GitPanelDialog } from "@/components/agentic/git/GitPanelDialog";
 import { computersApi } from "@/lib/computersApi";
 import { KEEP_CHECKOUT, prepareGit, type GitPlan } from "@/lib/gitApi";
 import { SplitRightIcon, SplitBelowIcon, SplitLeftIcon, SplitAboveIcon } from "@/components/agentic/splitIcons";
@@ -31,9 +23,9 @@ import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeSkillsStore } from "@/store/ideSkills";
 import { useIdeThreadsStore } from "@/store/ideThreads";
+import { useThreadTerminalsStore } from "@/store/threadTerminals";
 import { ThreadColumns } from "@/components/agentic/threads/ThreadColumns";
-import { ThreadTerminalDrawer } from "@/components/agentic/threads/ThreadTerminalDrawer";
-import { CodeEditorStage } from "@/components/agentic/editor/CodeEditorStage";
+import { CodeEditorHost } from "@/components/agentic/editor/CodeEditorHost";
 import { useCodeEditorStore } from "@/store/codeEditor";
 import { openProject } from "@/lib/chatLibraryApi";
 import {
@@ -42,6 +34,46 @@ import {
   type AgentStatus, type IdeProject, type IdeState, type SessionState, type TerminalState,
 } from "@/lib/agenticIdeApi";
 import { reportIdeView } from "@/lib/ideViewApi";
+
+// Heavy terminal, editor, voice, and modal subtrees load on demand so opening
+// the IDE in thread mode never parses xterm.js, Monaco chrome, FolderPicker,
+// VoiceBubble, or dialog forms upfront.
+const RetainedWorkspaceGrid = lazy(() =>
+  import("@/components/agentic/RetainedWorkspaceGrid").then((m) => ({ default: m.RetainedWorkspaceGrid })),
+);
+const ThreadTerminalDrawer = lazy(() =>
+  import("@/components/agentic/threads/ThreadTerminalDrawer").then((m) => ({ default: m.ThreadTerminalDrawer })),
+);
+const CustomCliDialog = lazy(() =>
+  import("@/components/agentic/CustomCliDialog").then((m) => ({ default: m.CustomCliDialog })),
+);
+const ProjectConnectDialog = lazy(() =>
+  import("@/components/agentic/ProjectConnectDialog").then((m) => ({ default: m.ProjectConnectDialog })),
+);
+const WorkspaceOptionsDialog = lazy(() =>
+  import("@/components/agentic/WorkspaceOptionsDialog").then((m) => ({ default: m.WorkspaceOptionsDialog })),
+);
+const CloseAgentDialog = lazy(() =>
+  import("@/components/agentic/CloseAgentDialog").then((m) => ({ default: m.CloseAgentDialog })),
+);
+const IdeHotkeyMenu = lazy(() =>
+  import("@/components/agentic/IdeHotkeyMenu").then((m) => ({ default: m.IdeHotkeyMenu })),
+);
+const GitCheckoutPicker = lazy(() =>
+  import("@/components/agentic/git/GitCheckoutPicker").then((m) => ({ default: m.GitCheckoutPicker })),
+);
+const GitPanelDialog = lazy(() =>
+  import("@/components/agentic/git/GitPanelDialog").then((m) => ({ default: m.GitPanelDialog })),
+);
+const VoiceBubble = lazy(() =>
+  import("@/components/agentic/VoiceBubble").then((m) => ({ default: m.VoiceBubble })),
+);
+const WorkspaceAgentSetup = lazy(() =>
+  import("@/components/agentic/WorkspaceAgentSetup").then((m) => ({ default: m.WorkspaceAgentSetup })),
+);
+const RunOnPicker = lazy(() =>
+  import("@/components/agentic/RunOnPicker").then((m) => ({ default: m.RunOnPicker })),
+);
 
 const APPEARANCE_KEY = "jarvis.agenticIde.terminalAppearance";
 const SPLIT_DIRECTION_KEY = "jarvis.agenticIde.splitDirection";
@@ -91,13 +123,19 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   // Grid of terminals, or one thread at a time (see store/ideThreads).
   const layout = useIdeThreadsStore((state) => state.layout);
   const threads = layout === "threads";
-  // Mount the thread surface on first visit and keep it warm behind the grid so
+  // Mount each surface on first visit and keep it warm behind the other so
   // switching between Chat and Grid never tears down timelines, scroll state,
-  // or side-column sockets.
+  // side-column sockets, or live PTY panes — while opening in Chat never pays
+  // for xterm.js until Grid mode is actually visited.
   const [threadsMounted, setThreadsMounted] = useState(threads);
   useEffect(() => {
     if (threads) setThreadsMounted(true);
   }, [threads]);
+  const [gridMounted, setGridMounted] = useState(!threads);
+  useEffect(() => {
+    if (!threads) setGridMounted(true);
+  }, [threads]);
+  const hasThreadShells = useThreadTerminalsStore((state) => state.shells.length > 0);
   // The code editor lies over the grid or the thread; both stay mounted underneath.
   // The editor opens files from the side panel, so it follows the panel's workspace.
   const ideWorkspace = usePanelWorkspace();
@@ -614,15 +652,27 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
   if (state === null) return <div data-testid="agentic-ide-loading" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("ide_view.loading_projects")}</div>;
 
   return <div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="igentic-ide">
-    <WorkspaceOptionsDialog open={optionsOpen && !!session} onOpenChange={setOptionsOpen} workspace={session?.name ?? session?.project.name ?? ""}
-      count={session?.terminals.length ?? 0} busy={busy} canAdd={agents.some((agent) => agent.installed && (agent.kind === "shell" || agent.accepts_prompts !== false))}
-      onAdd={openAgentPicker} onBalance={balanceLayout} onRename={() => { setRenameValue(session?.name ?? session?.project.name ?? ""); setRenameOpen(true); }}
-      onClose={stopWorkspace} onGit={() => setGitOpen(true)} appearance={appearance} onAppearance={saveAppearance}
-      paneStyle={paneStyle} onPaneStyle={savePaneStyle}
-      />
-    {session && <GitPanelDialog open={gitOpen} onOpenChange={setGitOpen} folder={session.folder} workspace={session.name ?? session.project.name}
-      onOpenWorktree={(tree) => openWorktreeWorkspace(tree.path, tree.branch)} onNewWorktree={newWorktreeWorkspace} />}
-    <CloseAgentDialog target={closeTarget} busy={busy} onCancel={() => setCloseRequest(null)} onConfirm={confirmClose} />
+    {optionsOpen && !!session && (
+      <Suspense fallback={null}>
+        <WorkspaceOptionsDialog open onOpenChange={setOptionsOpen} workspace={session.name ?? session.project.name ?? ""}
+          count={session.terminals.length} busy={busy} canAdd={agents.some((agent) => agent.installed && (agent.kind === "shell" || agent.accepts_prompts !== false))}
+          onAdd={openAgentPicker} onBalance={balanceLayout} onRename={() => { setRenameValue(session.name ?? session.project.name ?? ""); setRenameOpen(true); }}
+          onClose={stopWorkspace} onGit={() => setGitOpen(true)} appearance={appearance} onAppearance={saveAppearance}
+          paneStyle={paneStyle} onPaneStyle={savePaneStyle}
+          />
+      </Suspense>
+    )}
+    {session && gitOpen && (
+      <Suspense fallback={null}>
+        <GitPanelDialog open onOpenChange={setGitOpen} folder={session.folder} workspace={session.name ?? session.project.name}
+          onOpenWorktree={(tree) => openWorktreeWorkspace(tree.path, tree.branch)} onNewWorktree={newWorktreeWorkspace} />
+      </Suspense>
+    )}
+    {closeTarget && (
+      <Suspense fallback={null}>
+        <CloseAgentDialog target={closeTarget} busy={busy} onCancel={() => setCloseRequest(null)} onConfirm={confirmClose} />
+      </Suspense>
+    )}
 
     <main className="min-h-0 flex-1">
       <IdeSidePanelFrame markInUse={paneStyle === "minimal"} appearance={appearance ?? undefined} onScreen={onScreen}>
@@ -632,38 +682,53 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
           without remounting. */}
       <div className={cn("h-full min-h-0 flex-col", threads ? "flex" : "hidden")}>
         {threadsMounted && <div className="min-h-0 flex-1"><ThreadColumns onScreen={onScreen && threads && !editorShown} covered={panelCoversGrid} appearance={appearance ?? undefined} /></div>}
-        <ThreadTerminalDrawer onScreen={onScreen && threads && !editorShown && !panelCoversGrid} />
+        {hasThreadShells && (
+          <Suspense fallback={null}>
+            <ThreadTerminalDrawer onScreen={onScreen && threads && !editorShown && !panelCoversGrid} />
+          </Suspense>
+        )}
       </div>
-      {/* The grid stays mounted behind the threads: its terminals keep running
-          and come back exactly as they were when the layout switches back. */}
+      {/* The grid stays mounted behind the threads once visited: its terminals
+          keep running and come back exactly as they were when the layout switches back. */}
       <div hidden={threads} className="h-full min-h-0">
-      {session ? <RetainedWorkspaceGrid session={session} onScreen={onScreen && !threads && !editorShown && !panelCoversGrid} workspaceIds={workspaceIds} onChanged={handleGridChanged}
-        onAdd={openAgentPicker} onClose={closeAgent} onSelect={setSelected} selected={selected} fontSize={fontSize} appearance={appearance} disabled={busy}
-        onMutationStart={beginGridMutation} onMutationEnd={endGridMutation} paneStyle={paneStyle} workspaces={workspaceList} />
-      : <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+      {gridMounted && (session ? (
+        <Suspense fallback={null}>
+          <RetainedWorkspaceGrid session={session} onScreen={onScreen && !threads && !editorShown && !panelCoversGrid} workspaceIds={workspaceIds} onChanged={handleGridChanged}
+            onAdd={openAgentPicker} onClose={closeAgent} onSelect={setSelected} selected={selected} fontSize={fontSize} appearance={appearance} disabled={busy}
+            onMutationStart={beginGridMutation} onMutationEnd={endGridMutation} paneStyle={paneStyle} workspaces={workspaceList} />
+        </Suspense>
+      ) : <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
         <FolderPlus className="h-8 w-8 text-muted-foreground/70" />
         <h1 className="text-lg font-medium">{projects.some((project) => !project.scratch && !project.archived) ? t("ide_view.choose_workspace") : t("ide_threads.connect_a_project")}</h1>
         <p className="max-w-md text-sm text-muted-foreground">{projects.some((project) => !project.scratch && !project.archived) ? t("ide_view.select_workspace_hint") : t("ide_view.connect_folder_hint")}</p>
         <button type="button" onClick={() => setProjectDialog(true)} className="mt-2 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent">{t("ide_threads.connect_folder")}</button>
-      </div>}
+      </div>)}
       </div>
-      <CodeEditorStage workspaceId={ideWorkspace?.id ?? null} workspacePath={ideWorkspace?.path ?? ""} stagedPane={stagedPane} />
+      <CodeEditorHost workspaceId={ideWorkspace?.id ?? null} workspacePath={ideWorkspace?.path ?? ""} stagedPane={stagedPane} />
       </div>
       </IdeSidePanelFrame>
     </main>
 
-    <IdeHotkeyMenu enabled={hotkeysEnabled} agents={hotkeyAgents} pane={session ? selected : ""} onAction={runHotkey}
-      onRenamePane={(name) => sendPaneCommand({ kind: "rename", name })}
-      onPassThrough={() => {
-        if (!session || !selected) return;
-        // The control code of the user's leader chord; a leader that is not
-        // Ctrl+letter has none to pass through.
-        const data = leaderPassthrough(appChord("ide_menu"));
-        if (data === null) return;
-        const detail: PaneInputDetail = { workspaceId: session.id, pane: selected, data };
-        window.dispatchEvent(new CustomEvent(PANE_INPUT_EVENT, { detail }));
-      }} />
-    <VoiceBubble open={voiceOpen} onClose={closeVoice} onScreen={onScreen} onJumpToPane={jumpToPane} promptTarget={selected} />
+    {hotkeysEnabled && (
+      <Suspense fallback={null}>
+        <IdeHotkeyMenu enabled agents={hotkeyAgents} pane={session ? selected : ""} onAction={runHotkey}
+          onRenamePane={(name) => sendPaneCommand({ kind: "rename", name })}
+          onPassThrough={() => {
+            if (!session || !selected) return;
+            // The control code of the user's leader chord; a leader that is not
+            // Ctrl+letter has none to pass through.
+            const data = leaderPassthrough(appChord("ide_menu"));
+            if (data === null) return;
+            const detail: PaneInputDetail = { workspaceId: session.id, pane: selected, data };
+            window.dispatchEvent(new CustomEvent(PANE_INPUT_EVENT, { detail }));
+          }} />
+      </Suspense>
+    )}
+    {voiceOpen && (
+      <Suspense fallback={null}>
+        <VoiceBubble open onClose={closeVoice} onScreen={onScreen} onJumpToPane={jumpToPane} promptTarget={selected} />
+      </Suspense>
+    )}
 
     {agentPicker && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-background/75 p-4 backdrop-blur-sm"
       role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setAgentPicker(null); }}>
@@ -674,8 +739,10 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
           <button type="button" aria-label={t("common.close")} onClick={() => setAgentPicker(null)} className="rounded-md p-1.5 hover:bg-muted"><X className="h-4 w-4" /></button>
         </div>
 
-        {session && <div className="mb-4"><GitCheckoutPicker folder={session.folder} value={agentGit} onChange={setAgentGit} disabled={busy} context="agent" /></div>}
-        <div className="mb-4"><RunOnPicker value={agentComputer} onChange={setAgentComputer} disabled={busy} hideWhenNone /></div>
+        <Suspense fallback={null}>
+          {session && <div className="mb-4"><GitCheckoutPicker folder={session.folder} value={agentGit} onChange={setAgentGit} disabled={busy} context="agent" /></div>}
+          <div className="mb-4"><RunOnPicker value={agentComputer} onChange={setAgentComputer} disabled={busy} hideWhenNone /></div>
+        </Suspense>
 
         {session && session.terminals.length > 0 && agentGit.mode === "current" && (() => {
           const anchorTerminal = session.terminals.find((terminal) => terminal.name === splitAnchor);
@@ -738,10 +805,18 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     {/* Outside the picker's backdrop on purpose: a portal still bubbles React
         events to its parent, and a click in this form must not read as a click
         on the backdrop that dismisses the picker. */}
-    <CustomCliDialog open={customCliOpen} onOpenChange={setCustomCliOpen}
-      onSaved={() => void fetchIdeAgents(true).then((response) => setAgents(response.agents)).catch((error) => pushToast("error", (error as Error).message))} />
+    {customCliOpen && (
+      <Suspense fallback={null}>
+        <CustomCliDialog open onOpenChange={setCustomCliOpen}
+          onSaved={() => void fetchIdeAgents(true).then((response) => setAgents(response.agents)).catch((error) => pushToast("error", (error as Error).message))} />
+      </Suspense>
+    )}
 
-    {projectDialog && <ProjectConnectDialog onClose={() => setProjectDialog(false)} onConnect={connect} />}
+    {projectDialog && (
+      <Suspense fallback={null}>
+        <ProjectConnectDialog onClose={() => setProjectDialog(false)} onConnect={connect} />
+      </Suspense>
+    )}
 
     {workspaceProject && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-background/75 p-4 backdrop-blur-sm" role="presentation" onMouseDown={(event) => { if (!busy && event.target === event.currentTarget) setWorkspaceProject(null); }}>
       <section data-ide-dialog tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("ide_projects.new_workspace")} aria-busy={busy}
@@ -761,9 +836,11 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
             <input value={workspaceName} disabled={busy} onChange={(event) => setWorkspaceName(event.target.value)}
               placeholder={t("ide_view.workspace_placeholder")} className="mt-2 h-11 w-full rounded-lg border border-input bg-background/60 px-3 text-sm text-foreground outline-none focus:border-ring focus:ring-1 focus:ring-ring/30" />
           </label>
-          <WorkspaceAgentSetup agents={workspaceChoices} sessions={workspaceAgents} onChange={setWorkspaceAgents} disabled={busy} />
-          <GitCheckoutPicker folder={workspaceProject.path} value={workspaceGit} onChange={setWorkspaceGit} disabled={busy} context="workspace" />
-          <RunOnPicker value={workspaceComputer} onChange={setWorkspaceComputer} disabled={busy} allowAuto />
+          <Suspense fallback={null}>
+            <WorkspaceAgentSetup agents={workspaceChoices} sessions={workspaceAgents} onChange={setWorkspaceAgents} disabled={busy} />
+            <GitCheckoutPicker folder={workspaceProject.path} value={workspaceGit} onChange={setWorkspaceGit} disabled={busy} context="workspace" />
+            <RunOnPicker value={workspaceComputer} onChange={setWorkspaceComputer} disabled={busy} allowAuto />
+          </Suspense>
         </div>
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-muted/20 px-6 py-4 sm:px-8">
           <span className="text-xs text-muted-foreground" aria-live="polite">{fill(t(workspaceAgents.length === 1 ? "ide_view.sessions_one" : "ide_view.sessions_other"), { count: workspaceAgents.length })} · {fill(t(new Set(workspaceAgents.filter(Boolean)).size === 1 ? "ide_view.agents_one" : "ide_view.agents_other"), { count: new Set(workspaceAgents.filter(Boolean)).size })}</span>

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
 import { groupRuns, type TypeaheadItem } from "@/components/agentchat/typeahead";
@@ -6,10 +6,12 @@ import { ToolChoiceIcon } from "@/components/agentchat/ToolChoiceChips";
 import { toolIdentityStyle } from "@/components/agentchat/toolIdentity";
 import { NodeTypeIcon } from "@/components/nodes/NodeTypeIcon";
 import { nodeHueStyle } from "@/components/nodes/nodeTheme";
-import { AgentSwatch } from "@/components/society/AgentSwatch";
-import { useSocietyRoster } from "@/components/society/data";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+
+const TeammateAvatar = lazy(() =>
+  import("./TeammateAvatar").then((module) => ({ default: module.TeammateAvatar })),
+);
 
 const PANEL_MAX_HEIGHT = 320;
 const VIEWPORT_MARGIN = 8;
@@ -205,7 +207,11 @@ function Row({ item, trigger, active }: { item: TypeaheadItem; trigger: string; 
     return (
       <span className="col-span-2 flex min-w-0 items-center gap-2">
         {teammate ? (
-          <TeammateAvatar name={item.label} />
+          <Suspense
+            fallback={<span className="inline-block h-[22px] w-[22px] shrink-0 rounded-md bg-secondary" aria-hidden />}
+          >
+            <TeammateAvatar name={item.label} />
+          </Suspense>
         ) : (
           <span className="tool-identity inline-flex shrink-0" style={toolIdentityStyle(item.choice!)} aria-hidden>
             <ToolChoiceIcon row={item.choice!} size={16} />
@@ -259,24 +265,6 @@ function Name({
       {trigger}
       {children}
     </span>
-  );
-}
-
-/**
- * One of the user's agents, wearing the face it has everywhere else (roster,
- * agent chat, the agents' own "@" list). Mounted only while such a row is on
- * screen, so the roster is read only when the list names an agent; a name the
- * roster does not know still gets its deterministic symbol.
- */
-function TeammateAvatar({ name }: { name: string }) {
-  const roster = useSocietyRoster();
-  const agent = roster.data?.agents.find((a) => a.name === name);
-  return (
-    <AgentSwatch
-      agent={agent ?? ({ name } as Parameters<typeof AgentSwatch>[0]["agent"])}
-      size={22}
-      className="rounded-md"
-    />
   );
 }
 

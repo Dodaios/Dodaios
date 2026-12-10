@@ -14,8 +14,7 @@ import {
 } from "./lib/bundleWatch";
 import { reloadHeld, setReloadHold } from "./lib/reloadHold";
 import { useEventStore } from "./store/events";
-import { AGENT_PROVIDER_PREFS_KEY } from "./lib/agentProviderPrefs";
-import { SUBSCRIPTION_CHANGED } from "./lib/providerFamilies";
+import { AGENT_PROVIDER_PREFS_KEY, SUBSCRIPTION_CHANGED } from "./lib/subscriptionEvents";
 import { browserSafeReloadDeps, reloadWhenServable } from "./lib/safeReload";
 import { loadUiLocale, useI18nStore } from "./i18n";
 import { installDomMutationGuard } from "./lib/domMutationGuard";

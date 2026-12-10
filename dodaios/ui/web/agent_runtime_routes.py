@@ -9,7 +9,6 @@ start on their own (``agent_runtimes.manager``): picking a runtime sends
 from __future__ import annotations
 
 import asyncio
-import time
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -21,13 +20,28 @@ from dodaios.agent_runtimes.model_map import (
     supported_providers,
     usable_providers,
 )
+from dodaios.core.swr_cache import SwrCache
 
 router = APIRouter(prefix="/api/agent-runtimes", tags=["agent-runtimes"])
 
-#: ``[checked_at, secret_gen, providers, access_choices]``: the keyring is read
-#: at most every 30 s unless a secret changes (or ``refresh=true``).
-_USABLE_CACHE: list[Any] = [float("-inf"), -1, [], {}]
-_USABLE_TTL_S = 30.0
+#: Keyring + provider usability cached via SWR (stale after 30 s, hard expire 600 s);
+#: invalidated immediately on ``secret_generation()`` change or ``refresh=True``.
+_USABLE_SWR: SwrCache[tuple[Any, ...], tuple[list[str], dict[str, Any]]] = SwrCache(
+    maxsize=8, name="agent-runtimes-usable"
+)
+_USABLE_STALE_S = 30.0
+_USABLE_EXPIRE_S = 600.0
+
+
+class _CompatUsableCache(list[Any]):
+    """Legacy cache-reset shim so ``routes._USABLE_CACHE[:] = ...`` invalidates SWR."""
+
+    def __setitem__(self, index: Any, value: Any) -> None:
+        super().__setitem__(index, value)
+        _USABLE_SWR.invalidate()
+
+
+_USABLE_CACHE: list[Any] = _CompatUsableCache([float("-inf"), -1, [], {}])
 
 
 def _compute_usable_bundle(config: Any | None) -> tuple[list[str], dict[str, Any]]:
@@ -51,29 +65,30 @@ async def list_agent_runtimes(request: Request, refresh: bool = False) -> dict[s
     CLI, on the plan, never as Extra Usage."""
     from dodaios.core.config import secret_generation
 
-    now = time.monotonic()
-    gen = secret_generation()
-    needs_usable = (
-        refresh
-        or _USABLE_CACHE[1] != gen
-        or now - _USABLE_CACHE[0] > _USABLE_TTL_S
+    config = getattr(request.app.state, "config", None)
+    cache_key = (
+        secret_generation(),
+        id(config),
+        id(usable_providers),
+        id(access_choices),
     )
-    if needs_usable:
-        config = getattr(request.app.state, "config", None)
-        runtimes, (usable, choices) = await asyncio.gather(
-            manager.statuses(refresh=refresh),
-            asyncio.to_thread(_compute_usable_bundle, config),
-        )
-        _USABLE_CACHE[:] = [time.monotonic(), gen, usable, choices]
-    else:
-        runtimes = await manager.statuses(refresh=refresh)
+    runtimes, (usable, choices) = await asyncio.gather(
+        manager.statuses(refresh=refresh),
+        _USABLE_SWR.get_or_compute_async(
+            cache_key,
+            lambda: _compute_usable_bundle(config),
+            stale_after_s=_USABLE_STALE_S,
+            hard_expire_s=_USABLE_EXPIRE_S,
+            force_refresh=refresh,
+        ),
+    )
     return {
         "runtimes": runtimes,
-        "supported_providers": list(_USABLE_CACHE[2]),
+        "supported_providers": list(usable),
         "all_providers": sorted(supported_providers()),
         "subscription_providers": sorted(subscription_providers()),
         "login_providers": [],
-        "access": dict(_USABLE_CACHE[3]),
+        "access": dict(choices),
         "access_blocked": {},
     }
 

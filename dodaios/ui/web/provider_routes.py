@@ -38,6 +38,7 @@ from dodaios.brain.model_catalog import ModelInfo, catalog_spec, classify_model
 from dodaios.codex_auth import CodexAuthService
 from dodaios.core import config as cfg_mod
 from dodaios.core.events import SecretConfigured
+from dodaios.core.swr_cache import SwrCache
 
 # The canonical slug is re-exported even though this module no longer uses it
 # directly: the anti-drift parity test pins BOTH names to the single source
@@ -1270,13 +1271,16 @@ def _bus_from_brain(request: Request):
 
 
 _PROVIDERS_CACHE_GEN: int = 0
-_PROVIDERS_LIST_CACHE: tuple[tuple[Any, ...], float, list[dict[str, Any]]] | None = None
-_FAMILIES_LIST_CACHE: tuple[tuple[Any, ...], float, list[dict[str, Any]]] | None = None
-_PROVIDERS_CACHE_TTL_S = 15.0
+_PROVIDERS_LIST_SWR: SwrCache[tuple[Any, ...], list[dict[str, Any]]] = SwrCache(
+    maxsize=16, name="providers-list"
+)
+_FAMILIES_LIST_SWR: SwrCache[tuple[Any, ...], list[dict[str, Any]]] = SwrCache(
+    maxsize=16, name="providers-families"
+)
+_PROVIDERS_STALE_S, _PROVIDERS_EXPIRE_S = 20.0, 600.0
 
 
 def _build_providers_snapshot(request: Request) -> list[dict[str, Any]]:
-    global _PROVIDERS_LIST_CACHE
     active_brain = _active_brain(request)
     active_tts = _active_tts(request)
     active_stt = _active_stt(request)
@@ -1301,25 +1305,20 @@ def _build_providers_snapshot(request: Request) -> list[dict[str, Any]]:
         local_requested_device, os.environ.get("PATH", ""),
         id(cfg_mod.get_secret), id(CodexAuthService),
     )
-    now = time.monotonic()
-    if (
-        _PROVIDERS_LIST_CACHE is not None
-        and _PROVIDERS_LIST_CACHE[0] == cache_key
-        and now - _PROVIDERS_LIST_CACHE[1] < _PROVIDERS_CACHE_TTL_S
-    ):
-        return _PROVIDERS_LIST_CACHE[2]
 
-    google_live_sub_ready = _rt_access.google_live_subscription_ready(cfg)
-    kw = dict(
-        active_brain=active_brain, active_tts=active_tts, active_stt=active_stt,
-        active_realtime=active_realtime, active_computer_use=active_computer_use,
-        active_dictation=active_dictation, local_model_override=local_model_override,
-        local_requested_device=local_requested_device,
-        google_live_subscription_ready=google_live_sub_ready, cfg=cfg,
+    def _compute() -> list[dict[str, Any]]:
+        kw = dict(
+            active_brain=active_brain, active_tts=active_tts, active_stt=active_stt,
+            active_realtime=active_realtime, active_computer_use=active_computer_use,
+            active_dictation=active_dictation, local_model_override=local_model_override,
+            local_requested_device=local_requested_device,
+            google_live_subscription_ready=_rt_access.google_live_subscription_ready(cfg), cfg=cfg,
+        )
+        return [_spec_to_payload(spec, **kw) for spec in PROVIDERS if not spec.hidden]
+
+    return _PROVIDERS_LIST_SWR.get_or_compute(
+        cache_key, _compute, stale_after_s=_PROVIDERS_STALE_S, hard_expire_s=_PROVIDERS_EXPIRE_S
     )
-    rows = [_spec_to_payload(spec, **kw) for spec in PROVIDERS if not spec.hidden]
-    _PROVIDERS_LIST_CACHE = (cache_key, time.monotonic(), rows)
-    return rows
 
 
 @router.get("/providers")
@@ -1332,22 +1331,16 @@ async def list_providers(request: Request) -> dict[str, Any]:
 @router.get("/providers/families")
 async def list_provider_families() -> dict[str, Any]:
     """The catalog folded into one entry per company (presence only)."""
-    global _FAMILIES_LIST_CACHE
     from dodaios.providers.families import build_families
 
     cache_key = (
         cfg_mod.secret_generation(), _PROVIDERS_CACHE_GEN,
         id(build_families), id(cfg_mod.get_secret),
     )
-    now = time.monotonic()
-    if (
-        _FAMILIES_LIST_CACHE is not None
-        and _FAMILIES_LIST_CACHE[0] == cache_key
-        and now - _FAMILIES_LIST_CACHE[1] < _PROVIDERS_CACHE_TTL_S
-    ):
-        return {"families": _FAMILIES_LIST_CACHE[2]}
-    families = await asyncio.to_thread(build_families)
-    _FAMILIES_LIST_CACHE = (cache_key, time.monotonic(), families)
+    families = await _FAMILIES_LIST_SWR.get_or_compute_async(
+        cache_key, build_families,
+        stale_after_s=_PROVIDERS_STALE_S, hard_expire_s=_PROVIDERS_EXPIRE_S,
+    )
     return {"families": families}
 
 
@@ -2109,10 +2102,10 @@ def _section_health_fingerprint(
 
 def _invalidate_section_health_state(request: Request) -> None:
     """Discard cached provider lists and in-flight health work after a config change."""
-    global _PROVIDERS_CACHE_GEN, _PROVIDERS_LIST_CACHE, _FAMILIES_LIST_CACHE
+    global _PROVIDERS_CACHE_GEN
     _PROVIDERS_CACHE_GEN += 1
-    _PROVIDERS_LIST_CACHE = None
-    _FAMILIES_LIST_CACHE = None
+    _PROVIDERS_LIST_SWR.invalidate()
+    _FAMILIES_LIST_SWR.invalidate()
     request.app.state._section_health_cache = None
     tasks = getattr(request.app.state, "_section_health_tasks", None)
     if not isinstance(tasks, dict):

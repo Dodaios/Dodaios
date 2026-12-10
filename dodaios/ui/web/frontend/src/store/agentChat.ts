@@ -3,7 +3,7 @@ import { clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { applySessionPatch, isTitlePatch, mergeSessionRow } from "./agentChatRows";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
-import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
+import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/heldFiles";
 
 import {
   AgentChatApiError,

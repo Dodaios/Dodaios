@@ -1874,19 +1874,14 @@ class DesktopApp:
         *,
         session_token: str | None = None,
         realtime_transport_broker_token: str | None = None,
+        broker_token: str | None = None,
     ) -> None:
         self.cfg = cfg or load_config()
-        # The fast-boot launcher generates the token up front (on the main
-        # thread, before this backend-thread construction) so the same token is
-        # used for both the server's TokenAuth env (below) and the window's
-        # _inject_token. When not injected, generate our own (classic path).
+        # Fast-boot launcher generates tokens up front so server and window agree.
         self.session_token = session_token or _generate_session_token()
-        # Separate, process-local capability for the invisible WebRTC
-        # signalling peer used by native subscription voice.  Normal browser
-        # sessions may legitimately hold ``session_token`` too, so that token
-        # must never authorize a peer which can receive provider media.
+        # Separate process-local capability for the native voice WebRTC signalling peer.
         self.realtime_transport_broker_token = (
-            realtime_transport_broker_token or _generate_session_token()
+            realtime_transport_broker_token or broker_token or _generate_session_token()
         )
         # The ENV must be set _before_ the backend starts: the uvicorn thread
         # reads it during the FastAPI app build to prime the TokenAuth guard.
@@ -1924,6 +1919,7 @@ class DesktopApp:
         self._bootstrap: Any = None
         self._window: Any = None
         self._electron_host: Any = None
+        self._prestarted_electron_host: Any = None
         # Guards the window against staying blank in silence — a page that never
         # arrives leaves nothing behind that could report it (see
         # dodaios/ui/window_watchdog.py). Armed right after create_window.

@@ -31,6 +31,7 @@ else:
 from dodaios.audio import echo_reference, level_tap, topology
 from dodaios.audio.device_select import is_legacy_primary_mapper
 from dodaios.audio.gain import PeakLimiter, apply_output_gain, clamp_volume
+from dodaios.audio.resample import resample_int16
 from dodaios.core.events import AudioOutFirst
 from dodaios.core.protocols import AudioChunk
 
@@ -272,32 +273,8 @@ def _fade_in_pcm16(pcm: bytes, sample_rate: int, fade_ms: float) -> bytes:
 
 
 def _resample_int16(arr: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
-    """Rational resampling of int16 PCM (mono or stereo, N×C array).
-
-    Uses ``scipy.signal.resample_poly`` when available — the highest-quality
-    option (polyphase FIR, no aliasing). Falls back to linear interpolation
-    if scipy is absent (test environments).
-    """
-    if src_rate == dst_rate:
-        return arr
-    from math import gcd
-    g = gcd(src_rate, dst_rate)
-    up = dst_rate // g
-    down = src_rate // g
-    try:
-        from scipy.signal import resample_poly
-        # Float32 for resample_poly, then back to int16
-        arr_f = arr.astype(np.float32)
-        out_f = resample_poly(arr_f, up, down, axis=0)
-        return np.clip(out_f, -32768, 32767).astype(np.int16)
-    except Exception:  # noqa: BLE001
-        # scipy-free fallback: coarse linear interpolation
-        n_out = int(arr.shape[0] * dst_rate / src_rate)
-        idx = np.linspace(0, arr.shape[0] - 1, n_out)
-        idx_int = idx.astype(np.int64)
-        if arr.ndim == 1:
-            return arr[idx_int]
-        return arr[idx_int, :]
+    """Anti-aliased pure-NumPy resampling of int16 PCM (mono or stereo, N×C array)."""
+    return resample_int16(arr, src_rate, dst_rate)
 
 
 def _candidate_output_rates(source_rate: int, device_default: int = 0) -> list[int]:

@@ -14,7 +14,6 @@ import {
   knownTokenSpans,
   rememberMention,
   tokenNames,
-  toolTypeaheadItems,
   type ActiveToken,
   type TokenSpan,
   type TypeaheadItem,
@@ -93,10 +92,15 @@ async function jarvisMentions(seat: Seat, query: string, signal: AbortSignal): P
   ]);
   if (signal.aborted) throw new DOMException("aborted", "AbortError");
   if (agents.status === "rejected" && tools.status === "rejected") throw agents.reason;
+  const toolItems =
+    tools.status === "fulfilled"
+      ? (await import("./toolTypeahead")).toolTypeaheadItems(tools.value.items, query)
+      : [];
+  if (signal.aborted) throw new DOMException("aborted", "AbortError");
   return [
     ...(agents.status === "fulfilled" ? agents.value.items : []),
     ...(seat.nodes ? nodeTypeMentions(query) : []),
-    ...(tools.status === "fulfilled" ? toolTypeaheadItems(tools.value.items, query) : []),
+    ...toolItems,
   ];
 }
 

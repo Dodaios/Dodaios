@@ -14,7 +14,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { UpdateButton } from "@/components/layout/TopBar";
+import { UpdateButton } from "@/components/layout/UpdateButton";
 import { useEventStore } from "@/store/events";
 
 vi.mock("@/lib/bootStagger", () => ({ bootSettled: () => Promise.resolve() }));

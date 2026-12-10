@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -26,6 +25,7 @@ from dodaios.agent_chat.permissions import (
 from dodaios.agent_chat.subagent_transcripts import supports_subagent_discovery
 from dodaios.agent_chat.surface_kits import kit_for
 from dodaios.agent_chat.tools import shell_label
+from dodaios.core.swr_cache import SwrCache
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
     ProviderHealthResponse,
@@ -40,31 +40,26 @@ router = APIRouter()
 # ------------------------------------------------------------------ catalog
 
 
-_SHELL_LABEL_LOCK = threading.Lock()
-_SHELL_LABEL_CACHE: tuple[tuple[str, str, int], float, str] | None = None
-_SHELL_LABEL_TTL_S = 60.0
+_SHELL_LABEL_SWR: SwrCache[tuple[str, str, int], str] = SwrCache(maxsize=8, name="shell-label")
+_SHELL_LABEL_STALE_S = 60.0
+_SHELL_LABEL_EXPIRE_S = 3600.0
 
 
 def _cached_shell_label() -> str:
-    global _SHELL_LABEL_CACHE
     key = (os.environ.get("PATH", ""), os.environ.get("SHELL", ""), id(shell_label))
-    now = time.monotonic()
-    with _SHELL_LABEL_LOCK:
-        if (
-            _SHELL_LABEL_CACHE is not None
-            and _SHELL_LABEL_CACHE[0] == key
-            and now - _SHELL_LABEL_CACHE[1] < _SHELL_LABEL_TTL_S
-        ):
-            return _SHELL_LABEL_CACHE[2]
-    label = shell_label()
-    with _SHELL_LABEL_LOCK:
-        _SHELL_LABEL_CACHE = (key, time.monotonic(), label)
-    return label
+    return _SHELL_LABEL_SWR.get_or_compute(
+        key,
+        shell_label,
+        stale_after_s=_SHELL_LABEL_STALE_S,
+        hard_expire_s=_SHELL_LABEL_EXPIRE_S,
+    )
 
 
-_CATALOG_ROWS_LOCK = threading.Lock()
-_CATALOG_ROWS_CACHE: dict[tuple[Any, ...], tuple[float, list[dict[str, Any]]]] = {}
-_CATALOG_ROWS_TTL_S = 10.0
+_CATALOG_ROWS_SWR: SwrCache[tuple[Any, ...], list[dict[str, Any]]] = SwrCache(
+    maxsize=32, name="chat-catalog-rows"
+)
+_CATALOG_ROWS_STALE_S = 15.0
+_CATALOG_ROWS_EXPIRE_S = 600.0
 
 
 def _catalog_rows_cached(
@@ -87,17 +82,12 @@ def _catalog_rows_cached(
         id(_r._cli_installed),
         id(_r._catalog_rows),
     )
-    now = time.monotonic()
-    with _CATALOG_ROWS_LOCK:
-        hit = _CATALOG_ROWS_CACHE.get(cache_key)
-        if hit is not None and now - hit[0] < _CATALOG_ROWS_TTL_S:
-            return hit[1]
-    rows = _r._catalog_rows(surface, live_models)
-    with _CATALOG_ROWS_LOCK:
-        if len(_CATALOG_ROWS_CACHE) >= 32:
-            _CATALOG_ROWS_CACHE.clear()
-        _CATALOG_ROWS_CACHE[cache_key] = (time.monotonic(), rows)
-    return rows
+    return _CATALOG_ROWS_SWR.get_or_compute(
+        cache_key,
+        lambda: _r._catalog_rows(surface, live_models),
+        stale_after_s=_CATALOG_ROWS_STALE_S,
+        hard_expire_s=_CATALOG_ROWS_EXPIRE_S,
+    )
 
 
 def _catalog_sync_bundle(
@@ -110,26 +100,29 @@ def _catalog_sync_bundle(
     return rows, shell, selection
 
 
-_LIVE_MODELS_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, list[dict[str, Any]]]]] = {}
-_LIVE_MODELS_TTL_S = 10.0
+_LIVE_MODELS_SWR: SwrCache[tuple[Any, ...], dict[str, list[dict[str, Any]]]] = SwrCache(
+    maxsize=32, name="chat-live-models"
+)
+_LIVE_MODELS_STALE_S = 15.0
+_LIVE_MODELS_EXPIRE_S = 600.0
 
 
 async def _live_cli_models_cached(
     surface: str, account_id: str, folder: str
 ) -> tuple[dict[str, list[dict[str, Any]]], bool]:
     key = (surface, account_id, folder, os.environ.get("PATH", ""), id(_r._live_cli_models))
-    now = time.monotonic()
-    with _CATALOG_ROWS_LOCK:
-        hit = _LIVE_MODELS_CACHE.get(key)
-        if hit is not None and now - hit[0] < _LIVE_MODELS_TTL_S:
-            return hit[1], False
+    if _LIVE_MODELS_SWR.peek(key) is not None:
+        live_models = await _LIVE_MODELS_SWR.get_or_compute_async(
+            key,
+            _r._live_cli_models,
+            stale_after_s=_LIVE_MODELS_STALE_S,
+            hard_expire_s=_LIVE_MODELS_EXPIRE_S,
+        )
+        return live_models, False
     live_models = await _r._live_cli_models()
     loading = reads_running()
     if not loading:
-        with _CATALOG_ROWS_LOCK:
-            if len(_LIVE_MODELS_CACHE) >= 32:
-                _LIVE_MODELS_CACHE.clear()
-            _LIVE_MODELS_CACHE[key] = (time.monotonic(), live_models)
+        _LIVE_MODELS_SWR.put(key, live_models)
     return live_models, loading
 
 

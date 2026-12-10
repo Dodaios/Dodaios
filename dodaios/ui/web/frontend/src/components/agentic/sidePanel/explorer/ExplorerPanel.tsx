@@ -27,7 +27,7 @@ import { useIdeChatStore, usePanelWorkspace } from "@/store/ideChat";
 import { useIdeExplorerStore, type ExplorerView } from "@/store/ideExplorer";
 import { MAX_TERMINAL_TABS, useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { isMacClient } from "@/lib/embeddedDesktop";
-import { searchInFolder } from "@/components/agentic/sidePanel/search/SearchPanel";
+import { searchInFolder } from "@/components/agentic/sidePanel/search/searchFocusEvent";
 import { paneTitleFrom, recapsFor, usePaneRecapPoll, usePaneRecapsStore } from "@/store/paneRecaps";
 import { useWorkspacePanesStore } from "@/store/workspacePanes";
 import {

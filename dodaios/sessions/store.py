@@ -22,6 +22,7 @@ import json
 import logging
 import sqlite3
 import threading
+from collections import OrderedDict
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,8 @@ class SessionStore:
         # ships. Probed once at open(); the spoken-track lookups degrade to
         # "turn text only" where it is missing instead of raising.
         self._has_json1 = False
+        self._write_gen: int = 0
+        self._list_cache: OrderedDict[tuple[Any, ...], list[SessionListItem]] = OrderedDict()
 
     # --- Lifecycle ----------------------------------------------------
 
@@ -180,9 +183,22 @@ class SessionStore:
                 "ADD COLUMN user_text_polished TEXT NOT NULL DEFAULT ''"
             )
             log.info("SessionStore migration: added voice_turns.user_text_polished")
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_voice_events_session_kind_seq "
+            "ON voice_events(session_id, kind, seq)"
+        )
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_voice_events_live_transcript "
+            "ON voice_events(session_id, seq) WHERE kind = 'VoiceTranscriptUpdated'"
+        )
+
+    def _bump_write_gen_locked(self) -> None:
+        self._write_gen += 1
+        self._list_cache.clear()
 
     def close(self) -> None:
         with self._lock:
+            self._list_cache.clear()
             if self._conn is not None:
                 self._conn.close()
                 self._conn = None
@@ -227,6 +243,7 @@ class SessionStore:
                 """,
                 (session_id, started_ms, wake_keyword, language, voice_mode),
             )
+            self._bump_write_gen_locked()
 
     def update_session_voice_mode(self, *, session_id: str, voice_mode: str) -> None:
         """Persist runtime evidence for the effective voice engine.
@@ -240,6 +257,7 @@ class SessionStore:
                 "UPDATE voice_sessions SET voice_mode = ? WHERE id = ?",
                 (normalized, session_id),
             )
+            self._bump_write_gen_locked()
 
     def finalize_session(
         self,
@@ -278,6 +296,7 @@ class SessionStore:
                     session_id,
                 ),
             )
+            self._bump_write_gen_locked()
 
     # --- Turns --------------------------------------------------------
 
@@ -301,6 +320,7 @@ class SessionStore:
                 """,
                 (turn_id, session_id, idx, started_ms),
             )
+            self._bump_write_gen_locked()
 
     def finalize_turn(
         self,
@@ -374,6 +394,7 @@ class SessionStore:
                     turn_id,
                 ),
             )
+            self._bump_write_gen_locked()
 
     def record_turn_progress(self, *, turn_id: str, user_text: str, jarvis_text: str) -> None:
         """Store an OPEN turn's words so far; a finalized turn is never touched.
@@ -390,6 +411,7 @@ class SessionStore:
                 """,
                 (user_text, jarvis_text, turn_id),
             )
+            self._bump_write_gen_locked()
 
     def set_turn_polished(self, *, turn_id: str, text: str) -> None:
         """Attach the polished reading of a turn's user text.
@@ -410,6 +432,7 @@ class SessionStore:
                 "UPDATE voice_turns SET user_text_polished = ? WHERE id = ?",
                 (text, turn_id),
             )
+            self._bump_write_gen_locked()
 
     def update_turn_voice(
         self,
@@ -432,6 +455,7 @@ class SessionStore:
                 "voice_verified = ? WHERE id = ?",
                 (voice_name, voice_provider, 1 if voice_verified else 0, turn_id),
             )
+            self._bump_write_gen_locked()
 
     # --- Events -------------------------------------------------------
 
@@ -456,9 +480,117 @@ class SessionStore:
                 (session_id, turn_id, ts_ms, kind, json.dumps(payload, default=_json_default)),
             )
             row = cur.fetchone()
+            self._bump_write_gen_locked()
             return int(row["seq"])
 
     # --- Read-API -----------------------------------------------------
+
+    def _build_list_sessions_sql(self, *, include_empty: bool) -> str:
+        spoken_text = (
+            "TRIM(COALESCE(json_extract(spoken.payload_json, '$.text'), ''))"
+            if self._has_json1
+            else "''"
+        )
+        spoken_subq = (
+            f"(SELECT {spoken_text} FROM voice_events spoken "  # noqa: S608 — fixed SQL literals
+            f"WHERE spoken.session_id = s.id AND spoken.kind = 'SpeechSpoken' "
+            f"AND {spoken_text} != '' ORDER BY spoken.seq ASC LIMIT 1)"
+            if self._has_json1
+            else "NULL"
+        )
+        turn_subq = (
+            "(SELECT t.user_text FROM voice_turns t "
+            "WHERE t.session_id = s.id AND t.user_text != '' ORDER BY t.idx ASC LIMIT 1)"
+        )
+        if not self._has_json1:
+            where = (
+                ""
+                if include_empty
+                else (
+                    "WHERE s.ended_ms IS NULL OR EXISTS ("
+                    "SELECT 1 FROM voice_turns meaningful "
+                    "WHERE meaningful.session_id = s.id AND ("
+                    "TRIM(COALESCE(meaningful.user_text, '')) != '' "
+                    "OR TRIM(COALESCE(meaningful.jarvis_text, '')) != ''))"
+                )
+            )
+            return (
+                f"SELECT s.*, COALESCE({turn_subq}, '') AS preview "  # noqa: S608 — fixed literals
+                f"FROM voice_sessions s {where} "
+                "ORDER BY s.started_ms DESC LIMIT ? OFFSET ?"
+            )
+
+        page_cte = (
+            "page AS (SELECT * FROM voice_sessions ORDER BY started_ms DESC LIMIT ? OFFSET ?), "
+            if include_empty
+            else ""
+        )
+        session_filter = "session_id IN (SELECT id FROM page) AND " if include_empty else ""
+        live_ctes = f"""
+            WITH {page_cte}live_raw AS (
+                SELECT session_id, seq,
+                       json_extract(payload_json, '$.segment_id') AS seg_id,
+                       COALESCE(json_extract(payload_json, '$.revision'), 0) AS rev,
+                       json_extract(payload_json, '$.role') AS role,
+                       TRIM(COALESCE(json_extract(payload_json, '$.text'), '')) AS text
+                FROM voice_events
+                WHERE {session_filter}kind = 'VoiceTranscriptUpdated'
+                  AND COALESCE(json_extract(payload_json, '$.segment_id'), '') != ''
+            ),
+            live_max AS (
+                SELECT session_id, seq, role, text,
+                       RANK() OVER (
+                           PARTITION BY session_id, seg_id ORDER BY rev DESC
+                       ) AS rnk
+                FROM live_raw
+            ),
+            live_preview AS (
+                SELECT session_id, text,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY session_id
+                           ORDER BY (role = 'user') DESC, seq ASC
+                       ) AS pick
+                FROM live_max
+                WHERE rnk = 1 AND role IN ('user', 'assistant') AND text != ''
+            )
+        """
+        if include_empty:
+            return f"""
+                {live_ctes}
+                SELECT s.*,
+                       COALESCE({turn_subq}, lp.text, {spoken_subq}, '') AS preview
+                FROM page s
+                LEFT JOIN live_preview lp ON lp.session_id = s.id AND lp.pick = 1
+                ORDER BY s.started_ms DESC
+            """  # noqa: S608 — fixed SQL literals only
+
+        return f"""
+            {live_ctes}
+            SELECT s.*,
+                   COALESCE({turn_subq}, lp.text, {spoken_subq}, '') AS preview
+            FROM voice_sessions s
+            LEFT JOIN live_preview lp ON lp.session_id = s.id AND lp.pick = 1
+            WHERE s.ended_ms IS NULL
+               OR lp.session_id IS NOT NULL
+               OR EXISTS (
+                    SELECT 1
+                    FROM voice_turns meaningful
+                    WHERE meaningful.session_id = s.id
+                      AND (
+                          TRIM(COALESCE(meaningful.user_text, '')) != ''
+                          OR TRIM(COALESCE(meaningful.jarvis_text, '')) != ''
+                      )
+               )
+               OR EXISTS (
+                    SELECT 1
+                    FROM voice_events spoken
+                    WHERE spoken.session_id = s.id
+                      AND spoken.kind = 'SpeechSpoken'
+                      AND {spoken_text} != ''
+               )
+            ORDER BY s.started_ms DESC
+            LIMIT ? OFFSET ?
+        """  # noqa: S608 — fixed SQL literals only
 
     def list_sessions(
         self,
@@ -484,86 +616,27 @@ class SessionStore:
         row made a conversation the user had definitely heard unreachable
         (forensic 2026-07-27: 12 such sessions).
         """
-        spoken_text = (
-            "TRIM(COALESCE(json_extract(spoken.payload_json, '$.text'), ''))"
-            if self._has_json1
-            else "''"
-        )
-        # Realtime calls can persist only speaker snapshots, without legacy
-        # turn aggregates or SpeechSpoken events. Use the latest revision of
-        # each segment, just as the conversation detail replays it.
-        live_transcripts = "SELECT '' AS text, '' AS role, 0 AS seq WHERE 0"
-        if self._has_json1:
-            live_transcripts = """
-                SELECT TRIM(COALESCE(json_extract(live.payload_json, '$.text'), '')) AS text,
-                       json_extract(live.payload_json, '$.role') AS role,
-                       live.seq AS seq
-                FROM voice_events live
-                WHERE live.session_id = s.id
-                  AND live.kind = 'VoiceTranscriptUpdated'
-                  AND json_extract(live.payload_json, '$.role') IN ('user', 'assistant')
-                  AND COALESCE(json_extract(live.payload_json, '$.segment_id'), '') != ''
-                  AND NOT EXISTS (
-                      SELECT 1 FROM voice_events newer
-                      WHERE newer.session_id = live.session_id
-                        AND newer.kind = 'VoiceTranscriptUpdated'
-                        AND json_extract(newer.payload_json, '$.segment_id')
-                            = json_extract(live.payload_json, '$.segment_id')
-                        AND COALESCE(json_extract(newer.payload_json, '$.revision'), 0)
-                            > COALESCE(json_extract(live.payload_json, '$.revision'), 0)
-                  )
-            """
-        sql = f"""
-                SELECT s.*,
-                       COALESCE(
-                         (SELECT t.user_text
-                          FROM voice_turns t
-                          WHERE t.session_id = s.id
-                            AND t.user_text != ''
-                          ORDER BY t.idx ASC
-                          LIMIT 1),
-                         (SELECT text FROM ({live_transcripts})
-                          WHERE text != ''
-                          ORDER BY (role = 'user') DESC, seq ASC
-                          LIMIT 1),
-                         (SELECT {spoken_text}
-                          FROM voice_events spoken
-                          WHERE spoken.session_id = s.id
-                            AND spoken.kind = 'SpeechSpoken'
-                            AND {spoken_text} != ''
-                          ORDER BY spoken.seq ASC
-                          LIMIT 1),
-                         ''
-                       ) AS preview
-                FROM voice_sessions s
-                WHERE ? = 1
-                   OR s.ended_ms IS NULL
-                   OR EXISTS (SELECT 1 FROM ({live_transcripts}) WHERE text != '')
-                   OR EXISTS (
-                        SELECT 1
-                        FROM voice_turns meaningful
-                        WHERE meaningful.session_id = s.id
-                          AND (
-                              TRIM(COALESCE(meaningful.user_text, '')) != ''
-                              OR TRIM(COALESCE(meaningful.jarvis_text, '')) != ''
-                          )
-                   )
-                   OR EXISTS (
-                        SELECT 1
-                        FROM voice_events spoken
-                        WHERE spoken.session_id = s.id
-                          AND spoken.kind = 'SpeechSpoken'
-                          AND {spoken_text} != ''
-                   )
-                ORDER BY s.started_ms DESC
-                LIMIT ? OFFSET ?
-        """  # noqa: S608 — SQL fragments are fixed literals, never input
+        norm_limit = int(limit)
+        norm_offset = max(0, int(offset))
+        inc = bool(include_empty)
+        sql = self._build_list_sessions_sql(include_empty=inc)
         with self._lock:
-            cur = self._c.execute(
-                sql,
-                (1 if include_empty else 0, limit, max(0, int(offset))),
+            dv_row = self._c.execute("PRAGMA data_version").fetchone()
+            data_version = int(dv_row[0]) if dv_row is not None else 0
+            cache_key = (
+                self._write_gen,
+                self._c.total_changes,
+                data_version,
+                self._has_json1,
+                norm_limit,
+                norm_offset,
+                inc,
             )
-            rows = cur.fetchall()
+            cached = self._list_cache.get(cache_key)
+            if cached is not None:
+                self._list_cache.move_to_end(cache_key)
+                return list(cached)
+            rows = self._c.execute(sql, (norm_limit, norm_offset)).fetchall()
         # Per-row validation in a try/except: a single invalid row (e.g.
         # a hangup_reason value that drifted ahead of the Pydantic
         # Literal — see BUG-008) MUST NOT empty the whole list. We log
@@ -603,7 +676,17 @@ class SessionStore:
                 )
                 continue
             result.append(item)
-        return result
+        with self._lock:
+            if (
+                self._conn is not None
+                and self._write_gen == cache_key[0]
+                and self._conn.total_changes == cache_key[1]
+            ):
+                self._list_cache[cache_key] = result
+                self._list_cache.move_to_end(cache_key)
+                while len(self._list_cache) > 16:
+                    self._list_cache.popitem(last=False)
+        return list(result)
 
     def get_session(self, session_id: str) -> VoiceSessionRow | None:
         with self._lock:
@@ -760,6 +843,7 @@ class SessionStore:
                 """,
                 (cutoff_ms,),
             )
+            self._bump_write_gen_locked()
             return cur.rowcount
 
     def prune_horizon_ms(self) -> int | None:
@@ -820,6 +904,7 @@ class SessionStore:
                         "UPDATE voice_sessions SET ended_ms = ? WHERE id = ?",
                         (honest_end, r["id"]),
                     )
+                    self._bump_write_gen_locked()
                 repaired += 1
         return repaired
 

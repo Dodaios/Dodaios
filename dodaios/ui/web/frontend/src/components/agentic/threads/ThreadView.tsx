@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, ChevronDown, FolderPlus } from "lucide-react";
 import { fetchLinkedRepos, prepareGit } from "@/lib/gitApi";
 import { useTeamThreads } from "@/lib/teamThreadsApi";
@@ -31,7 +31,12 @@ import { fetchDiscoveredAgents, listSubagents, mergeDiscovered, subagentPath, su
 import { projectIdFor, rememberedSeat, threadTitle, useThreadChat, useThreadChatStore } from "./threadModel";
 import { forkCodingThread } from "./forkThread";
 import { openSideChatWithQuote, useComposerQuotesStore } from "./threadQuotes";
-import { TeamThreadView } from "./team/TeamThreadView";
+
+// Team threads carry their own canvas, planner, and roster choreography; load
+// them only when a team thread is selected.
+const TeamThreadView = lazy(() =>
+  import("./team/TeamThreadView").then((module) => ({ default: module.TeamThreadView })),
+);
 
 const NO_ITEMS: TimelineItem[] = [];
 /** The thread's title bar and a team member's "back to the team" line (`h-9`). */
@@ -425,7 +430,11 @@ export function ThreadView({ onScreen, column }: {
   }
 
   if (selection.team) {
-    return <TeamThreadView key={selection.team} team={selection.team} project={project} onScreen={onScreen} />;
+    return (
+      <Suspense fallback={null}>
+        <TeamThreadView key={selection.team} team={selection.team} project={project} onScreen={onScreen} />
+      </Suspense>
+    );
   }
 
   const memberOf = selection.fromTeam || session?.team_id || "";

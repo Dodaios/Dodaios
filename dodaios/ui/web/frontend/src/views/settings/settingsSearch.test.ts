@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { searchSettingsOptions, searchSettingsPages } from "./settingsSearch";
+import {
+  loadSettingsSearchLocale,
+  searchSettingsOptions,
+  searchSettingsPages,
+} from "./settingsSearch";
 
 const translate = (key: string) => key;
 
@@ -32,5 +36,12 @@ describe("searchSettingsOptions", () => {
 
   it("ignores empty queries", () => {
     expect(searchSettingsOptions("en", "   ", translate)).toEqual([]);
+  });
+
+  it("loads non-initial languages on demand for full localized search", async () => {
+    await loadSettingsSearchLocale("pt");
+    await loadSettingsSearchLocale("zh");
+    expect(searchSettingsOptions("pt", "Microfone", translate).some((m) => m.id === "audio-devices")).toBe(true); // i18n-allow
+    expect(searchSettingsOptions("zh", "麦克风", translate).some((m) => m.id === "audio-devices")).toBe(true); // i18n-allow
   });
 });

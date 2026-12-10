@@ -2026,36 +2026,31 @@ def _ensure_control_key_bg() -> None:
         _logging.getLogger(__name__).warning("Control API key bootstrap skipped: %s", exc)
 
 
-def _desktop_backend_main(args, port: int, token: str, holder: dict, app_ready) -> None:
+def _desktop_backend_main(
+    args, port: int, token: str, holder: dict, app_ready,
+    bootstrap_bound=None, broker_token: str | None = None,
+) -> None:
     """Fast-boot backend thread: bind first, then build off-loop so health stays live."""
-    import asyncio as _asyncio
-    import contextlib as _contextlib
-    import threading as _threadmod
-
-    loop = _asyncio.new_event_loop()
-    _asyncio.set_event_loop(loop)
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
     bootstrap = None
     try:
         bootstrap = _serve_bootstrap_with_retry(
-            loop,
-            "127.0.0.1",
-            port,
-            session_token=token,
-            vite_dev_url=_fast_vite_dev_url(bool(args.dev)),
-            desktop_chrome=True,
+            loop, "127.0.0.1", port, session_token=token,
+            vite_dev_url=_fast_vite_dev_url(bool(args.dev)), desktop_chrome=True,
         )
         if bootstrap is None:
             holder["already_running"] = True
             app_ready.set()
             return
+        if bootstrap_bound is not None:
+            bootstrap_bound.set()
         if os.environ.get("JARVIS_BOOT_PROFILE") == "1" and _BOOT_PROFILE_T0 is not None:
-            print(
-                f"BOOT_READY_MS={(time.perf_counter() - _BOOT_PROFILE_T0) * 1000.0:.1f}",
-                flush=True,
-            )
+            ms = (time.perf_counter() - _BOOT_PROFILE_T0) * 1000.0
+            print(f"BOOT_READY_MS={ms:.1f}", flush=True)
 
         # Defer keyring / credential-store probe off the bind -> window path.
-        _threadmod.Thread(
+        threading.Thread(
             target=_ensure_control_key_bg, name="control-key-init", daemon=True
         ).start()
 
@@ -2065,22 +2060,19 @@ def _desktop_backend_main(args, port: int, token: str, holder: dict, app_ready) 
                 load_config,
                 refresh_persisted_env_from_user_registry,
             )
-
             ensure_project_root_cwd()
             refresh_persisted_env_from_user_registry()
             cfg = load_config()
             if args.dev:
                 cfg = cfg.model_copy(update={"ui": cfg.ui.model_copy(update={"dev_mode": True})})
             if args.port is not None:
-                cfg = cfg.model_copy(
-                    update={"ui": cfg.ui.model_copy(update={"admin_api_port": args.port})}
-                )
+                ui = cfg.ui.model_copy(update={"admin_api_port": args.port})
+                cfg = cfg.model_copy(update={"ui": ui})
             from dodaios.ui.desktop_app import (
                 DesktopApp,
                 SingleInstanceError,
                 acquire_single_instance_lock,
             )
-
             if not args.no_lock:
                 try:
                     holder["lock"] = (
@@ -2095,30 +2087,29 @@ def _desktop_backend_main(args, port: int, token: str, holder: dict, app_ready) 
             def _reconcile() -> None:
                 try:
                     from dodaios.core.instance import current_instance
-
                     if not current_instance().owns_ambient_duties:
                         return
                     from dodaios.autostart import reconcile_autostart
-
                     reconcile_autostart(cfg)
                 except Exception:  # noqa: BLE001 — defense in depth; never block boot
                     pass
 
-            _threadmod.Thread(target=_reconcile, name="autostart-reconcile", daemon=True).start()
-            return DesktopApp(cfg, session_token=token)
+            threading.Thread(target=_reconcile, name="autostart-reconcile", daemon=True).start()
+            extra = {"broker_token": broker_token} if broker_token is not None else {}
+            return DesktopApp(cfg, session_token=token, **extra)
 
         # Run heavy imports + config + lock on a worker thread WHILE pumping ``loop``
         # so FastBootstrap answers /api/health, /, and /assets/* with zero post-bind stall.
-        app = loop.run_until_complete(_asyncio.to_thread(_build_desktop_app))
+        app = loop.run_until_complete(asyncio.to_thread(_build_desktop_app))
         if app is None:
             holder["already_running"] = True
-            with _contextlib.suppress(Exception):
+            with contextlib.suppress(Exception):
                 loop.run_until_complete(bootstrap.stop())
             app_ready.set()
             return
         app._backend_loop = loop
         app._bootstrap = bootstrap
-        app._backend_thread = _threadmod.current_thread()
+        app._backend_thread = threading.current_thread()
         ready_ev = getattr(app, "_backend_ready_event", None)
         if ready_ev is not None:
             ready_ev.set()
@@ -2126,9 +2117,9 @@ def _desktop_backend_main(args, port: int, token: str, holder: dict, app_ready) 
     except Exception as exc:  # noqa: BLE001
         holder["err"] = repr(exc)
         if bootstrap is not None:
-            with _contextlib.suppress(Exception):
+            with contextlib.suppress(Exception):
                 loop.run_until_complete(bootstrap.stop())
-        with _contextlib.suppress(Exception):
+        with contextlib.suppress(Exception):
             loop.close()
         app_ready.set()
         return
@@ -2159,39 +2150,42 @@ def _run_desktop_fast(args) -> int | None:
     """Fast-boot desktop entry. Returns exit code on success, or None for classic fallback."""
     import logging as _log
     import secrets
-    import threading as _threading
 
     if _fast_uses_persistent_server():
         return None
+    from dodaios.ui import electron_host as _eh
+
+    prestarted = None
     try:
         _ensure_windows_app_identity(defer_shortcut=True)
         port = args.port if args.port is not None else _fast_admin_port()
-        token = secrets.token_urlsafe(32)
+        token, broker_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         os.environ[_fast_auth_token_env()] = token
-
         holder: dict = {"app": None, "err": None, "lock": None, "already_running": False}
-        app_ready = _threading.Event()
-        backend = _threading.Thread(
+        app_ready, bootstrap_bound = threading.Event(), threading.Event()
+        backend = threading.Thread(
             target=_desktop_backend_main,
-            args=(args, port, token, holder, app_ready),
-            name="jarvis-backend",
-            daemon=True,
+            args=(args, port, token, holder, app_ready, bootstrap_bound, broker_token),
+            name="jarvis-backend", daemon=True,
         )
         backend.start()
+        app_url = _fast_vite_dev_url(bool(args.dev)) or f"http://127.0.0.1:{port}"
+        prestarted = _eh.prestart_electron_after_bootstrap(
+            bootstrap_bound, app_ready, app_url, token, broker_token
+        )
         if not app_ready.wait(timeout=60.0):
             _log.getLogger(__name__).error("fast-boot backend did not signal in 60s")
             return None
         if holder["already_running"]:
+            prestarted = _eh.safe_shutdown_electron_host(prestarted)
             from loguru import logger
 
             from dodaios.ui.desktop_app import focus_existing_instance_robust
 
             print(f"{APP_DISPLAY_NAME} is already running.", file=sys.stderr)
             focused = focus_existing_instance_robust()
-            logger.warning(
-                "launcher(fast): already running — {}",
-                "brought its window forward" if focused else "NO window found",
-            )
+            msg = "brought its window forward" if focused else "NO window found"
+            logger.warning("launcher(fast): already running — {}", msg)
             return 3
         app = holder["app"]
         if app is None:
@@ -2200,13 +2194,18 @@ def _run_desktop_fast(args) -> int | None:
             )
             return None
         app._backend_thread = backend
+        app._prestarted_electron_host, prestarted = prestarted, None
     except Exception:  # noqa: BLE001
         _log.getLogger(__name__).exception("fast-boot setup raised — classic fallback")
         return None
+    finally:
+        _eh.safe_shutdown_electron_host(prestarted)
 
     try:
         return app.run_window_only()
     finally:
+        _eh.safe_shutdown_electron_host(getattr(app, "_prestarted_electron_host", None))
+        app._prestarted_electron_host = None
         lock = holder.get("lock")
         if lock is not None:
             try:

@@ -701,12 +701,213 @@ def dispatch_destroy_all_windows(desktop_app: Any) -> None:
     desktop_app._destroy_background_keeper()
 
 
-def shutdown_electron_host(desktop_app: Any) -> None:
-    """Shut down any active Electron desktop host attached to ``desktop_app``."""
-    host = getattr(desktop_app, "_electron_host", None)
-    if host is not None:
-        desktop_app._electron_host = None
+def safe_shutdown_electron_host(host: Any) -> None:
+    """Best-effort shutdown for an Electron desktop host."""
+    if host is None:
+        return
+    try:
         host.shutdown()
+    except Exception as exc:  # noqa: BLE001 # broad-except: teardown best-effort
+        log.debug("Electron host shutdown failed during cleanup: %s", exc)
+
+
+def shutdown_electron_host(desktop_app: Any) -> None:
+    """Shut down any active or prestarted Electron host attached to ``desktop_app``."""
+    for attr in ("_electron_host", "_prestarted_electron_host"):
+        host = getattr(desktop_app, attr, None)
+        if host is not None:
+            setattr(desktop_app, attr, None)
+            host.shutdown()
+
+
+def _resolve_fast_data_dir(data_dir: Path | None = None) -> Path:
+    """Resolve the runtime data directory without importing ``dodaios.core.config``."""
+    if data_dir is not None:
+        return Path(data_dir)
+    from dodaios.core.instance import resolve_data_dir  # noqa: PLC0415
+
+    return resolve_data_dir(Path(__file__).resolve().parents[2])
+
+
+def _resolve_fast_config_path(config_path: str | Path | None = None) -> Path:
+    if config_path is not None:
+        return Path(config_path)
+    override = os.environ.get("JARVIS_CONFIG")
+    if override and override.strip():
+        return Path(override.strip())
+    from dodaios.core.identity_boot import resolve_config_file  # noqa: PLC0415
+
+    return resolve_config_file(Path(__file__).resolve().parents[2])
+
+
+def resolve_fast_theme_background(config_path: str | Path | None = None) -> str:
+    """Read ``[ui].theme`` via ``tomllib`` and return its native window background hex."""
+    from dodaios.ui.theme import window_background  # noqa: PLC0415
+
+    configured: str | None = None
+    try:
+        import tomllib  # noqa: PLC0415
+
+        path = _resolve_fast_config_path(config_path)
+        if path.is_file():
+            raw = path.read_bytes().removeprefix(b"\xef\xbb\xbf").decode("utf-8")
+            value = tomllib.loads(raw).get("ui", {}).get("theme")
+            if isinstance(value, str) and value.strip():
+                configured = value
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        log.debug("Fast theme background lookup fell back to default: %s", exc)
+    return window_background(configured)
+
+
+def _parallel_electron_boot_enabled() -> bool:
+    raw = (
+        os.environ.get("DODAIOS_PARALLEL_ELECTRON_BOOT")
+        or os.environ.get("JARVIS_PARALLEL_ELECTRON_BOOT")
+        or "1"
+    ).strip().lower()
+    return raw not in ("0", "off", "false")
+
+
+def _build_launch_config(
+    *,
+    app_url: str,
+    session_token: str,
+    broker_token: str,
+    data_dir: Path,
+    theme_background: str,
+    window_title: str | None = None,
+) -> ElectronLaunchConfig:
+    """Build an :class:`ElectronLaunchConfig` without importing heavy config modules."""
+    from dodaios.ui.web.surface_security import browser_login_required  # noqa: PLC0415
+
+    drag_dirs: list[Path] = []
+    try:
+        from dodaios.appshot.dragfile import drag_folder  # noqa: PLC0415
+        from dodaios.platform.user_dirs import downloads_dir  # noqa: PLC0415
+
+        drag_dirs = [downloads_dir(), drag_folder()]
+    except (ImportError, OSError) as exc:
+        log.debug("Native drag folders unavailable for Electron shell: %s", exc)
+
+    icon_path = _resolve_shell_icon_path()
+    identity_fields = _resolve_desktop_identity_fields()
+
+    user_data_dir: Path | None = (Path(data_dir) / "desktop" / "electron-profile").resolve()
+    try:
+        user_data_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        log.warning("Could not prepare Electron profile dir %s: %s", user_data_dir, exc)
+        user_data_dir = None
+
+    resolved_title = window_title or identity_fields.get("app_name") or "Dodaios"
+    cdp_opt_in = (
+        os.environ.get("DODAIOS_ALLOW_CDP")
+        or os.environ.get("JARVIS_ALLOW_CDP")
+        or os.environ.get("DODAIOS_CDP")
+        or os.environ.get("JARVIS_CDP")
+        or "0"
+    ).strip() == "1"
+    return ElectronLaunchConfig(
+        app_url=app_url,
+        window_title=resolved_title,
+        theme_background=theme_background,
+        session_token=session_token,
+        broker_token=broker_token,
+        user_data_dir=user_data_dir,
+        icon_path=icon_path,
+        frameless=True,
+        allow_cdp=cdp_opt_in and not browser_login_required(),
+        allowed_drag_dirs=tuple(drag_dirs),
+        data_dir=Path(data_dir),
+        app_name=identity_fields.get("app_name", resolved_title),
+        app_user_model_id=identity_fields.get("app_user_model_id", ""),
+        relaunch_command=identity_fields.get("relaunch_command", ""),
+        relaunch_display_name=identity_fields.get("relaunch_display_name", ""),
+        linux_wm_class=identity_fields.get("linux_wm_class", ""),
+        linux_desktop_name=identity_fields.get("linux_desktop_name", ""),
+    )
+
+
+def prestart_electron_shell(
+    *,
+    app_url: str,
+    session_token: str,
+    broker_token: str,
+    data_dir: Path | None = None,
+    theme_background: str | None = None,
+    window_title: str | None = None,
+) -> ElectronDesktopHost | None:
+    """Spawn Electron in parallel with Python backend init once FastBootstrap is bound.
+
+    Returns a running :class:`ElectronDesktopHost` on success, or ``None`` when
+    parallel boot is disabled, another shell is selected, or Electron fails to start.
+    """
+    if not _parallel_electron_boot_enabled():
+        return None
+    from dodaios.ui.electron_runtime import resolve_desktop_shell  # noqa: PLC0415
+
+    resolved_data_dir = _resolve_fast_data_dir(data_dir)
+    if resolve_desktop_shell(resolved_data_dir) != "electron":
+        return None
+
+    bg = theme_background if theme_background is not None else resolve_fast_theme_background()
+    config = _build_launch_config(
+        app_url=app_url,
+        session_token=session_token,
+        broker_token=broker_token,
+        data_dir=resolved_data_dir,
+        theme_background=bg,
+        window_title=window_title,
+    )
+    host = ElectronDesktopHost(config)
+    try:
+        host.start()
+    except RuntimeError as exc:
+        log.warning("Parallel Electron prestart failed (%s); will retry on window launch", exc)
+        return None
+    return host
+
+
+def prestart_electron_after_bootstrap(
+    bootstrap_bound: threading.Event,
+    app_ready: threading.Event,
+    app_url: str,
+    session_token: str,
+    broker_token: str,
+    *,
+    timeout_s: float = 60.0,
+) -> ElectronDesktopHost | None:
+    """Wait for ``bootstrap_bound`` or ``app_ready`` and prestart Electron if bound first."""
+    deadline = time.monotonic() + timeout_s
+    while not app_ready.is_set():
+        if bootstrap_bound.is_set():
+            return prestart_electron_shell(
+                app_url=app_url,
+                session_token=session_token,
+                broker_token=broker_token,
+            )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        bootstrap_bound.wait(timeout=min(0.01, remaining))
+    return None
+
+
+def _prestarted_matches_app(prestarted: Any, desktop_app: Any) -> bool:
+    """Return True when a prestarted host's URL and tokens agree with ``desktop_app``."""
+    cfg = getattr(prestarted, "config", None)
+    if cfg is None:
+        return True
+    url_fn = getattr(desktop_app, "_url", None)
+    if callable(url_fn) and cfg.app_url != url_fn():
+        return False
+    sess = getattr(desktop_app, "session_token", None)
+    if sess is not None and cfg.session_token != sess:
+        return False
+    broker = getattr(desktop_app, "realtime_transport_broker_token", None)
+    if broker is not None and cfg.broker_token != broker:
+        return False
+    return True
 
 
 def try_run_electron_shell(desktop_app: Any) -> int | None:
@@ -721,76 +922,58 @@ def try_run_electron_shell(desktop_app: Any) -> int | None:
         maybe_auto_provision_electron,
         resolve_desktop_shell,
     )
-    from dodaios.ui.web.surface_security import browser_login_required  # noqa: PLC0415
+
+    prestarted = getattr(desktop_app, "_prestarted_electron_host", None)
+    if prestarted is not None:
+        desktop_app._prestarted_electron_host = None
 
     if resolve_desktop_shell(DATA_DIR) != "electron":
+        safe_shutdown_electron_host(prestarted)
         maybe_auto_provision_electron(DATA_DIR)
         return None
 
     if not desktop_app._wait_for_backend():
+        safe_shutdown_electron_host(prestarted)
         detail = desktop_app._format_backend_boot_failure()
         sys.stderr.write(detail + "\n")
         return desktop_app.shutdown() or 2
 
-    drag_dirs: list[Path] = []
-    try:
-        from dodaios.appshot.dragfile import drag_folder  # noqa: PLC0415
-        from dodaios.platform.user_dirs import downloads_dir  # noqa: PLC0415
+    host: Any = None
+    if prestarted is not None:
+        if prestarted.is_running and _prestarted_matches_app(prestarted, desktop_app):
+            host = prestarted
+        else:
+            safe_shutdown_electron_host(prestarted)
 
-        drag_dirs = [downloads_dir(), drag_folder()]
-    except (ImportError, OSError) as exc:
-        log.debug("Native drag folders unavailable for Electron shell: %s", exc)
+    if host is None:
+        from dodaios.ui.desktop_app import WINDOW_TITLE  # noqa: PLC0415
 
-    icon_path = _resolve_shell_icon_path()
-    identity_fields = _resolve_desktop_identity_fields()
-
-    user_data_dir: Path | None = (Path(DATA_DIR) / "desktop" / "electron-profile").resolve()
-    try:
-        assert user_data_dir is not None
-        user_data_dir.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        log.warning("Could not prepare Electron profile dir %s: %s", user_data_dir, exc)
-        user_data_dir = None
-
-    from dodaios.ui.desktop_app import WINDOW_TITLE  # noqa: PLC0415
-
-    cdp_opt_in = (
-        os.environ.get("DODAIOS_ALLOW_CDP") or os.environ.get("DODAIOS_CDP") or "0"
-    ).strip() == "1"
-    config = ElectronLaunchConfig(
-        app_url=desktop_app._url(),
-        window_title=WINDOW_TITLE,
-        theme_background=desktop_app._window_background(),
-        session_token=desktop_app.session_token,
-        broker_token=desktop_app.realtime_transport_broker_token,
-        user_data_dir=user_data_dir,
-        icon_path=icon_path,
-        frameless=True,
-        allow_cdp=cdp_opt_in and not browser_login_required(),
-        allowed_drag_dirs=tuple(drag_dirs),
-        data_dir=Path(DATA_DIR),
-        app_name=identity_fields.get("app_name", WINDOW_TITLE),
-        app_user_model_id=identity_fields.get("app_user_model_id", ""),
-        relaunch_command=identity_fields.get("relaunch_command", ""),
-        relaunch_display_name=identity_fields.get("relaunch_display_name", ""),
-        linux_wm_class=identity_fields.get("linux_wm_class", ""),
-        linux_desktop_name=identity_fields.get("linux_desktop_name", ""),
-    )
-    host = ElectronDesktopHost(config)
-    forced = (
-        os.environ.get(SHELL_ENV_VAR) or os.environ.get("JARVIS_DESKTOP_SHELL") or ""
-    ).strip().lower() == "electron"
-    try:
-        host.start()
-    except RuntimeError as exc:
-        if forced:
-            raise
-        log.warning("Electron desktop shell unavailable (%s); falling back to pywebview", exc)
-        return None
+        config = _build_launch_config(
+            app_url=desktop_app._url(),
+            session_token=desktop_app.session_token,
+            broker_token=desktop_app.realtime_transport_broker_token,
+            data_dir=Path(DATA_DIR),
+            theme_background=desktop_app._window_background(),
+            window_title=WINDOW_TITLE,
+        )
+        candidate = ElectronDesktopHost(config)
+        forced = (
+            os.environ.get(SHELL_ENV_VAR) or os.environ.get("JARVIS_DESKTOP_SHELL") or ""
+        ).strip().lower() == "electron"
+        try:
+            candidate.start()
+        except RuntimeError as exc:
+            if forced:
+                raise
+            log.warning("Electron desktop shell unavailable (%s); falling back to pywebview", exc)
+            return None
+        host = candidate
 
     desktop_app._electron_host = host
     desktop_app._window_visible = True
-    desktop_app._webview_persistent_profile = user_data_dir is not None
+    desktop_app._webview_persistent_profile = (
+        getattr(getattr(host, "config", None), "user_data_dir", None) is not None
+    )
     desktop_app._start_tray_and_bridge()
     desktop_app._start_desktop_integration_repair()
     exit_code = 0

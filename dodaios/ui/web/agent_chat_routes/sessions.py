@@ -42,19 +42,33 @@ def list_sessions(
     surface: SurfaceName | None = None,
 ) -> dict[str, Any]:
     svc = _r._service(request)
-    out = []
     teams = _r._team_sessions(request) if surface in (None, "agent") else {}
-    for s in svc.store.list_sessions(limit=limit, surface=surface):
-        if surface is None and s.surface in _r.HIDDEN_SURFACES:
-            continue
+    sessions = [
+        s
+        for s in svc.store.list_sessions(limit=limit, surface=surface)
+        if not (surface is None and s.surface in _r.HIDDEN_SURFACES)
+    ]
+    running_map = {s.session_id: _r._reported_running(svc, s.session_id) for s in sessions}
+    agent_sessions = [s for s in sessions if s.surface == "agent"]
+    states = (
+        _STATES.read_many(
+            svc.store,
+            agent_sessions,
+            {s.session_id for s in agent_sessions if running_map[s.session_id]},
+        )
+        if agent_sessions
+        else {}
+    )
+    out = []
+    for s in sessions:
         d = s.to_dict()
-        d["running"] = _r._reported_running(svc, s.session_id)
+        d["running"] = running_map[s.session_id]
         if s.surface == "agent":
             d["pending_approvals"] = svc.pending_approvals(s.session_id)
             # An open question card: the sidebar marks the thread as waiting for the person.
             d["pending_questions"] = svc.pending_questions(s.session_id)
             # What the agent waits for, what it needs the person for, how it ended.
-            d.update(_STATES.read(svc.store, s, running=d["running"]).to_dict())
+            d.update(states[s.session_id].to_dict())
             d["cli_title"] = _r._cli_title(svc, s)
             # What the person gives Dodaios to name this thread (``thread_finder``).
             d["code"] = thread_finder.thread_code(s.session_id)

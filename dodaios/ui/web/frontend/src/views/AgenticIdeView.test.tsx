@@ -69,7 +69,7 @@ describe("Agentic IDE project flow", () => {
     render(<AgenticIdeView />);
     fireEvent.click(await screen.findByRole("button", { name: "Connect folder" }));
     expect(api.fetchIdeAgents).toHaveBeenCalledWith(true);
-    fireEvent.click(screen.getByRole("button", { name: "Pick folder" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Pick folder" }));
     fireEvent.click(screen.getByRole("button", { name: "Connect project" }));
     await waitFor(() => expect(openProject).toHaveBeenCalledWith("/code/app", undefined));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect project" })).toBeNull());
@@ -90,7 +90,7 @@ describe("Agentic IDE project flow", () => {
     act(() => useIdeProjectsStore.getState().newWorkspace("p1"));
     await screen.findByRole("dialog", { name: "New workspace" });
     expect(screen.queryByRole("button", { name: "Browser Harness" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "2 sessions" }));
+    fireEvent.click(await screen.findByRole("button", { name: "2 sessions" }));
     fireEvent.click(screen.getByRole("button", { name: "Edit session 2: Codex" }));
     fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
     fireEvent.change(screen.getByLabelText("Name (optional)"), { target: { value: "Installer" } });
@@ -277,7 +277,7 @@ describe("Agentic IDE project flow", () => {
     await screen.findByTestId("live-grid");
     expect(screen.queryByTestId("workspace-toolbar")).toBeNull();
     act(() => useIdeProjectsStore.getState().openWorkspaceOptions("w1"));
-    fireEvent.click(screen.getByRole("button", { name: "Rename workspace" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rename workspace" }));
     fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "Installer" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.renameWorkspace).toHaveBeenCalledWith("w1", "Installer"));

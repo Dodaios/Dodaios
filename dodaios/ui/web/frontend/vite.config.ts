@@ -14,6 +14,11 @@ import {
   classifyLocaleNamespace,
   type LocalePartition,
 } from "./src/i18n/localePartitions";
+import {
+  extractSettingsSearchIndex,
+  type SettingsSearchIndex,
+  type SettingsSearchLanguage,
+} from "./src/views/settings/settingsSearchKeys";
 
 const notices = thirdPartyNotices(__dirname);
 
@@ -174,6 +179,107 @@ function localeSplitter(): Plugin {
   };
 }
 
+const SETTINGS_SEARCH_PREFIX = "virtual:settings-search-index/";
+const SETTINGS_SEARCH_RE = /^(initial|en|de|es|pt|zh)$/;
+
+/**
+ * Emit compact per-language Settings search indexes (~45 KB per language
+ * instead of bundling ~1.5 MB of full locale JSON catalogs into `settingsSearch`).
+ *
+ * Production builds include only the compact English index upfront (for instant
+ * search and English fallback) and dynamically load the active non-English
+ * language index on demand. Under Vitest (unless testing split loading),
+ * `initial` includes `en`, `de`, and `es` so synchronous search unit tests
+ * continue resolving without awaiting dynamic chunks.
+ */
+function settingsSearchIndex(): Plugin {
+  const cache = new Map<string, { mtimeMs: number; index: SettingsSearchIndex }>();
+
+  const readIndex = (lang: SettingsSearchLanguage): SettingsSearchIndex => {
+    const filePath = path.resolve(__dirname, `src/i18n/locales/${lang}.json`);
+    const stat = fs.statSync(filePath);
+    const hit = cache.get(filePath);
+    if (hit && hit.mtimeMs === stat.mtimeMs) return hit.index;
+    const full = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown>;
+    const index = extractSettingsSearchIndex(full);
+    cache.set(filePath, { mtimeMs: stat.mtimeMs, index });
+    return index;
+  };
+
+  return {
+    name: "dodaios-settings-search-index",
+    resolveId(source) {
+      if (!source.startsWith(SETTINGS_SEARCH_PREFIX)) return undefined;
+      const key = source.slice(SETTINGS_SEARCH_PREFIX.length);
+      return SETTINGS_SEARCH_RE.test(key) ? `\0${source}` : undefined;
+    },
+    load(id) {
+      if (!id.startsWith(`\0${SETTINGS_SEARCH_PREFIX}`)) return undefined;
+      const key = id.slice(SETTINGS_SEARCH_PREFIX.length + 1);
+      if (!SETTINGS_SEARCH_RE.test(key)) return undefined;
+
+      if (key === "initial") {
+        const langs: SettingsSearchLanguage[] =
+          process.env.VITEST === "true" && process.env.DODAIOS_TEST_SPLIT_SETTINGS_SEARCH !== "1"
+            ? ["en", "de", "es"]
+            : ["en"];
+        const initial: Partial<Record<SettingsSearchLanguage, SettingsSearchIndex>> = {};
+        for (const lang of langs) {
+          this.addWatchFile(path.resolve(__dirname, `src/i18n/locales/${lang}.json`));
+          initial[lang] = readIndex(lang);
+        }
+        return `export default JSON.parse(${JSON.stringify(JSON.stringify(initial))});`;
+      }
+
+      const lang = key as SettingsSearchLanguage;
+      this.addWatchFile(path.resolve(__dirname, `src/i18n/locales/${lang}.json`));
+      const index = readIndex(lang);
+      return `export default JSON.parse(${JSON.stringify(JSON.stringify(index))});`;
+    },
+  };
+}
+
+const QUICK_SWITCH_LABELS_ID = "virtual:quick-switch-labels";
+const QUICK_SWITCH_LANGUAGES = ["en", "de", "es", "pt", "zh"] as const;
+
+/**
+ * Emit only the navigation/surface labels `quickSwitch.ts` searches across
+ * every shipped locale (~3 KB total instead of statically importing ~1.55 MB
+ * of full `en.json`/`de.json`/`es.json` catalogs into `QuickSwitcher`).
+ */
+function quickSwitchLabels(): Plugin {
+  const resolved = "\0" + QUICK_SWITCH_LABELS_ID;
+  return {
+    name: "dodaios-quick-switch-labels",
+    resolveId(source) {
+      return source === QUICK_SWITCH_LABELS_ID ? resolved : undefined;
+    },
+    load(id) {
+      if (id !== resolved) return undefined;
+      const trees = QUICK_SWITCH_LANGUAGES.map((lang) => {
+        const filePath = path.resolve(__dirname, `src/i18n/locales/${lang}.json`);
+        this.addWatchFile(filePath);
+        const full = JSON.parse(fs.readFileSync(filePath, "utf8")) as {
+          nav?: Record<string, unknown>;
+          sidebar?: { surface_voice?: string; surface_chat?: string };
+          quick_switch?: Record<string, unknown>;
+          trust?: { nav?: string };
+        };
+        return {
+          nav: full.nav ?? {},
+          sidebar: {
+            surface_voice: full.sidebar?.surface_voice,
+            surface_chat: full.sidebar?.surface_chat,
+          },
+          quick_switch: full.quick_switch ?? {},
+          trust: { nav: full.trust?.nav },
+        };
+      });
+      return `export default JSON.parse(${JSON.stringify(JSON.stringify(trees))});`;
+    },
+  };
+}
+
 const COMPRESSIBLE_EXT_RE = /\.(?:js|mjs|css|svg|json)$/i;
 const MIN_PRECOMPRESS_BYTES = 1024;
 
@@ -260,6 +366,8 @@ export default defineConfig({
     safePublication(__dirname),
     react(),
     localeSplitter(),
+    settingsSearchIndex(),
+    quickSwitchLabels(),
     materialIconAssets(),
     whiteboardAssets(__dirname),
     missingNameGate(__dirname),

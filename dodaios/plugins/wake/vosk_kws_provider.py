@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import sys
 import threading
 import time
 from collections import deque
@@ -626,9 +627,15 @@ class VoskKwsProvider:
         model = self._models.get(key)
         if model is not None:
             return model
-        # Per-path lock so EN + DE models load concurrently without double-loading one path.
-        with self._model_load_lock:
-            path_lock = self._model_path_locks.setdefault(key, threading.Lock())
+        # On Windows, each concurrent thread calling into libvosk's OpenBLAS
+        # permanently commits a 128 MB scratch buffer (see vosk_native.cap_loader_threads).
+        # Serialize model loads on win32 so only one buffer is allocated; keep
+        # concurrent per-path loads on macOS/Linux where untouched mappings are free.
+        if sys.platform == "win32":
+            path_lock = self._model_load_lock
+        else:
+            with self._model_load_lock:
+                path_lock = self._model_path_locks.setdefault(key, threading.Lock())
         with path_lock:
             model = self._models.get(key)
             if model is not None:
@@ -747,9 +754,10 @@ class VoskKwsProvider:
         return all(path in self._models for path in self._model_paths)
 
     async def start(self) -> None:
-        """Pre-load every model concurrently and fill the prewarmed stock; never breaks boot."""
+        """Pre-load every model and fill the prewarmed stock; never breaks boot."""
         loop = asyncio.get_running_loop()
-        workers = min(2, max(1, len(self._model_paths)))
+        # Windows serializes model loads to avoid a second 128 MB libvosk OpenBLAS buffer.
+        workers = 1 if sys.platform == "win32" else min(2, max(1, len(self._model_paths)))
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="vosk-load") as pool:
             async def _load_one(path: str) -> None:
                 try:

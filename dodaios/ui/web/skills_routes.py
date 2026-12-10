@@ -28,11 +28,12 @@ from pydantic import BaseModel, Field
 
 from dodaios.core.admin_password import check_admin_pass
 from dodaios.core.paths import user_skills_dir
+from dodaios.core.swr_cache import SwrCache
 from dodaios.core.uploads import UploadRejected, stage_upload
 from dodaios.skills.builtin import BUILTIN_SKILL_NAMES
 from dodaios.skills.finder import SearchFilters, SkillFinder
 from dodaios.skills.loader import parse_skill
-from dodaios.skills.origin import read_origin
+from dodaios.skills.origin import RECEIPT_NAME, read_origin
 from dodaios.skills.schema import RESOURCE_KINDS, Skill, SkillLifecycleState
 from dodaios.ui.web.error_text import internal_error
 from dodaios.ui.web.upload_intake import (
@@ -88,46 +89,44 @@ def _is_builtin(name: str) -> bool:
     return name in BUILTIN_SKILL_NAMES
 
 
-_SUMMARY_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
-_SUMMARY_CACHE_TTL_S = 10.0
+_SUMMARY_SWR: SwrCache[tuple[Any, ...], dict[str, Any]] = SwrCache(
+    maxsize=512, name="skills-summary"
+)
+_SUMMARY_STALE_S, _SUMMARY_EXPIRE_S = 30.0, 600.0
 
 
 def _skill_to_summary(s: Skill) -> dict[str, Any]:
-    """Lean representation for ``GET /api/skills`` — without the body (cached per revision)."""
-    import time as _time
+    """Lean representation for ``GET /api/skills`` — without the body (SWR-cached per revision)."""
+    root = getattr(s, "root", None)
+    try:
+        st = (Path(root) / RECEIPT_NAME).stat() if root is not None else None
+        receipt_sig = (st.st_mtime_ns, st.st_size) if st is not None else (0, 0)
+    except OSError:  # missing receipt sidecar means no marketplace origin yet
+        receipt_sig = (0, 0)
+    cache_key = (id(s), s.body_hash, root, getattr(s, "path", None), receipt_sig, id(read_origin))
 
-    cache_key = (
-        id(s), s.body_hash, getattr(s, "root", None), getattr(s, "path", None), id(read_origin)
+    def _compute() -> dict[str, Any]:
+        fm = s.frontmatter
+        resources = {k: list(v) for k, v in s.resources.items()}
+        origin = read_origin(s.root)
+        return {
+            "name": s.name, "state": s.state.value, "is_builtin": _is_builtin(s.name),
+            "error": s.error, "origin": origin.to_json() if origin is not None else None,
+            "description": fm.description if fm else "",
+            "category": fm.category if fm else "unknown",
+            "version": fm.version if fm else "",
+            "triggers": [t.model_dump() for t in fm.triggers] if fm else [],
+            "tags": list(fm.tags) if fm else [], "resources": resources,
+            "resource_count": sum(len(v) for v in resources.values()),
+            "portable": s.portable, "ignored_fields": list(s.ignored_fields),
+            "updated_at": _skill_updated_at(s),
+        }
+
+    return dict(
+        _SUMMARY_SWR.get_or_compute(
+            cache_key, _compute, stale_after_s=_SUMMARY_STALE_S, hard_expire_s=_SUMMARY_EXPIRE_S
+        )
     )
-    now = _time.monotonic()
-    hit = _SUMMARY_CACHE.get(cache_key)
-    if hit is not None and now - hit[0] < _SUMMARY_CACHE_TTL_S:
-        return dict(hit[1])
-    fm = s.frontmatter
-    resources = {k: list(v) for k, v in s.resources.items()}
-    resource_count = sum(len(v) for v in resources.values())
-    origin = read_origin(s.root)
-    summary = {
-        "name": s.name,
-        "state": s.state.value,
-        "is_builtin": _is_builtin(s.name),
-        "error": s.error,
-        "origin": origin.to_json() if origin is not None else None,
-        "description": fm.description if fm else "",
-        "category": fm.category if fm else "unknown",
-        "version": fm.version if fm else "",
-        "triggers": [t.model_dump() for t in fm.triggers] if fm else [],
-        "tags": list(fm.tags) if fm else [],
-        "resources": resources,
-        "resource_count": resource_count,
-        "portable": s.portable,
-        "ignored_fields": list(s.ignored_fields),
-        "updated_at": _skill_updated_at(s),
-    }
-    if len(_SUMMARY_CACHE) >= 512:
-        _SUMMARY_CACHE.clear()
-    _SUMMARY_CACHE[cache_key] = (now, summary)
-    return dict(summary)
 
 
 def _skill_updated_at(s: Skill) -> str | None:

@@ -44,6 +44,11 @@ const ALLOW_REMOTE_DEBUG = envStr("DODAIOS_ALLOW_CDP", "0") === "1";
 const FORCE_ACCESSIBILITY = envStr("DODAIOS_FORCE_ACCESSIBILITY", "0") === "1";
 const ENABLE_SPELLCHECK = envStr("DODAIOS_SPELLCHECK", "0") === "1";
 const REVEAL_FALLBACK_MS = 1500;
+const INITIAL_LOAD_RETRY_WINDOW_MS = 5000;
+const INITIAL_LOAD_RETRY_DELAY_MS = 40;
+// Chromium transient loopback connection failures (-102 ERR_CONNECTION_REFUSED,
+// -105 ERR_NAME_NOT_RESOLVED, -106 ERR_INTERNET_DISCONNECTED, -118 ERR_CONNECTION_TIMED_OUT).
+const TRANSIENT_LOAD_ERROR_CODES = new Set([-102, -105, -106, -118]);
 const ALLOWED_DRAG_ROOTS = envStr("DODAIOS_ALLOWED_DRAG_DIRS", "")
   .split(path.delimiter)
   .filter(Boolean)
@@ -77,14 +82,28 @@ if (process.platform === "linux" && envStr("DODAIOS_ELECTRON_NO_SANDBOX", "0") =
   app.commandLine.appendSwitch("disable-gpu-sandbox");
 }
 
-function sameAppOrigin(urlStr) {
+function sameAppOrigin(urlStr, appUrl = APP_URL) {
   try {
     const a = new URL(urlStr);
-    const b = new URL(APP_URL);
+    const b = new URL(appUrl);
     return a.origin === b.origin;
   } catch {
     return false;
   }
+}
+
+function shouldRetryInitialLoad({
+  errorCode,
+  validatedURL,
+  isMainFrame,
+  bootTokenInjected: injected,
+  elapsedMs,
+  appUrl = APP_URL,
+}) {
+  if (injected || !isMainFrame) return false;
+  if (elapsedMs >= INITIAL_LOAD_RETRY_WINDOW_MS) return false;
+  if (!TRANSIENT_LOAD_ERROR_CODES.has(errorCode)) return false;
+  return sameAppOrigin(validatedURL, appUrl);
 }
 
 function isDragPathAllowed(filePath) {
@@ -268,6 +287,14 @@ function createMainWindow() {
 
   let revealed = false;
   let revealTimer = null;
+  let initialLoadRetryTimer = null;
+  const initialLoadStartedAt = Date.now();
+  const clearInitialLoadRetry = () => {
+    if (initialLoadRetryTimer) {
+      clearTimeout(initialLoadRetryTimer);
+      initialLoadRetryTimer = null;
+    }
+  };
   const revealMainWindow = () => {
     if (revealed) return;
     revealed = true;
@@ -280,12 +307,55 @@ function createMainWindow() {
       layoutMainView();
     }
   };
+  const loadMainAppUrl = () => {
+    if (!mainView || mainView.webContents.isDestroyed()) return;
+    mainView.webContents.loadURL(APP_URL).catch((err) => {
+      const code = err && typeof err.errno === "number" ? err.errno : null;
+      const retryable =
+        !bootTokenInjected &&
+        code !== null &&
+        TRANSIENT_LOAD_ERROR_CODES.has(code) &&
+        Date.now() - initialLoadStartedAt < INITIAL_LOAD_RETRY_WINDOW_MS;
+      if (!retryable) {
+        emitProtocolLine({ kind: "error", error: String(err && err.message ? err.message : err) });
+      }
+    });
+  };
   revealTimer = setTimeout(revealMainWindow, REVEAL_FALLBACK_MS);
   if (typeof revealTimer.unref === "function") {
     revealTimer.unref();
   }
-  wc.once("dom-ready", revealMainWindow);
-  wc.once("did-fail-load", revealMainWindow);
+  wc.on("dom-ready", () => {
+    if (revealed) return;
+    if (initialLoadRetryTimer && !sameAppOrigin(wc.getURL())) return;
+    revealMainWindow();
+  });
+  wc.on("did-fail-load", (_event, errorCode, _errorDescription, validatedURL, isMainFrame) => {
+    const elapsedMs = Date.now() - initialLoadStartedAt;
+    if (
+      shouldRetryInitialLoad({
+        errorCode,
+        validatedURL,
+        isMainFrame,
+        bootTokenInjected,
+        elapsedMs,
+        appUrl: APP_URL,
+      })
+    ) {
+      clearInitialLoadRetry();
+      initialLoadRetryTimer = setTimeout(() => {
+        initialLoadRetryTimer = null;
+        loadMainAppUrl();
+      }, INITIAL_LOAD_RETRY_DELAY_MS);
+      if (typeof initialLoadRetryTimer.unref === "function") {
+        initialLoadRetryTimer.unref();
+      }
+      return;
+    }
+    if (isMainFrame) {
+      revealMainWindow();
+    }
+  });
 
   const broadcastMainActivity = wireWindowActivity(
     mainWindow,
@@ -336,6 +406,13 @@ function createMainWindow() {
     }
   });
   wc.on("did-finish-load", () => {
+    if (!sameAppOrigin(wc.getURL())) {
+      if (!initialLoadRetryTimer) {
+        revealMainWindow();
+      }
+      return;
+    }
+    clearInitialLoadRetry();
     const first = !bootTokenInjected;
     bootTokenInjected = true;
     injectHostTokens(wc, first);
@@ -370,6 +447,7 @@ function createMainWindow() {
   mainWindow.on("enter-full-screen", layoutMainView);
   mainWindow.on("leave-full-screen", layoutMainView);
   mainWindow.on("closed", () => {
+    clearInitialLoadRetry();
     if (revealTimer) {
       clearTimeout(revealTimer);
       revealTimer = null;
@@ -381,9 +459,7 @@ function createMainWindow() {
     mainView = null;
   });
 
-  wc.loadURL(APP_URL).catch((err) => {
-    emitProtocolLine({ kind: "error", error: String(err && err.message ? err.message : err) });
-  });
+  loadMainAppUrl();
 }
 
 function targetWindowForView(view) {
@@ -745,25 +821,36 @@ async function startControlServer() {
   return controlServer.listen();
 }
 
-app.whenReady().then(async () => {
-  applyMacDockIcon(app, nativeImage, APP_IDENTITY);
-  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform)));
-  registerIpc();
-  // Bind the loopback control server BEFORE creating the main window so Python
-  // receives the ready handshake immediately without waiting on renderer init.
-  const listening = await startControlServer();
-  createMainWindow();
-  emitProtocolLine({
-    kind: "ready",
-    pid: process.pid,
-    control_url: listening.url,
-    cdp_url: ALLOW_REMOTE_DEBUG && CDP_PORT > 0 ? `http://127.0.0.1:${CDP_PORT}` : "",
+if (process.env.DODAIOS_SHELL_TEST_IMPORT_ONLY !== "1") {
+  app.whenReady().then(async () => {
+    applyMacDockIcon(app, nativeImage, APP_IDENTITY);
+    Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(process.platform)));
+    registerIpc();
+    // Bind the loopback control server BEFORE creating the main window so Python
+    // receives the ready handshake immediately without waiting on renderer init.
+    const listening = await startControlServer();
+    createMainWindow();
+    emitProtocolLine({
+      kind: "ready",
+      pid: process.pid,
+      control_url: listening.url,
+      cdp_url: ALLOW_REMOTE_DEBUG && CDP_PORT > 0 ? `http://127.0.0.1:${CDP_PORT}` : "",
+    });
   });
-});
 
-app.on("window-all-closed", () => {
-  if (controlServer) {
-    void controlServer.close();
-  }
-  app.quit();
-});
+  app.on("window-all-closed", () => {
+    if (controlServer) {
+      void controlServer.close();
+    }
+    app.quit();
+  });
+}
+
+module.exports = {
+  INITIAL_LOAD_RETRY_DELAY_MS,
+  INITIAL_LOAD_RETRY_WINDOW_MS,
+  TRANSIENT_LOAD_ERROR_CODES,
+  createMainWindow,
+  sameAppOrigin,
+  shouldRetryInitialLoad,
+};

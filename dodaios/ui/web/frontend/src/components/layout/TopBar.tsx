@@ -11,10 +11,6 @@ import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useHomeStore } from "@/store/home";
 import { useDesktopChrome, WindowControls } from "@/components/layout/WindowControls";
 
-// Extracted to `./UpdateButton` so sidebar lazy-loading never pulls the updater
-// into the startup entry chunk; re-exported here for tests and existing callers.
-export { UpdateButton } from "./UpdateButton";
-
 /**
  * The window's title strip, on every screen.
  *

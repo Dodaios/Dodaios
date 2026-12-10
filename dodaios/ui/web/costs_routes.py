@@ -31,6 +31,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
+from dodaios.core.swr_cache import SwrCache
 from dodaios.costs import CostEntry, CostSources, build_report, collect_entries, default_sources
 from dodaios.costs.aggregate import bucket_ms_for, day_bounds_ms, filter_entries, group_by_day
 from dodaios.costs.model import ROLES, SURFACES
@@ -257,59 +258,64 @@ class PricingResponse(BaseModel):
 
 
 class _EntryCache:
-    """Caches the collected entries until a source file changes.
+    """SWR cache for collected entries keyed on (data dir, source mtime, range bucket).
 
-    The key is (data dir, newest source mtime, range). A live voice turn
-    updates sessions.db, the mtime moves, the next request re-reads — so the
-    section is never stale, and switching a filter costs nothing.
+    A live voice turn or DB write moves ``newest_mtime()``, so new data is
+    read synchronously; once warm, switching panels or crossing TTL never
+    stalls the UI (stale entries are served immediately and refreshed off-path).
     """
 
-    _TTL_S = 35.0
+    _STALE_S = 35.0
+    _EXPIRE_S = 600.0
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
-        # Held for the read itself, so the four panels of one page load share
-        # a single pass over the stores instead of racing each other through
-        # it. The handlers run in the threadpool, so without this a page open
-        # is four concurrent reads of the same rows off the same disk.
-        self._compute_lock = threading.Lock()
-        self._key: tuple[Any, ...] | None = None
-        self._entries: list[CostEntry] = []
-        self._at = 0.0
+        self._swr: SwrCache[tuple[Any, ...], list[CostEntry]] = SwrCache(
+            maxsize=16, name="costs-entries"
+        )
+        self._last_key: tuple[Any, ...] | None = None
 
-    def _fresh(self, key: tuple[Any, ...]) -> list[CostEntry] | None:
-        with self._lock:
-            if self._key == key and (time.monotonic() - self._at) < self._TTL_S:
-                return self._entries
-        return None
+    @property
+    def _key(self) -> tuple[Any, ...] | None:
+        return self._last_key
 
-    def get(self, sources: CostSources, since_ms: int, until_ms: int) -> list[CostEntry]:
+    @_key.setter
+    def _key(self, value: tuple[Any, ...] | None) -> None:
+        self._last_key = value
+        if value is None:
+            self._swr.invalidate()
+
+    def get(
+        self,
+        sources: CostSources,
+        since_ms: int,
+        until_ms: int,
+        *,
+        range_key: tuple[Any, ...] | None = None,
+    ) -> list[CostEntry]:
         key = (
             str(sources.sessions_db),
             round(sources.newest_mtime(), 3),
-            since_ms,
-            until_ms,
+            range_key if range_key is not None else ("bounds", since_ms, until_ms),
+            id(collect_entries),
         )
-        hit = self._fresh(key)
-        if hit is not None:
-            return hit
-        with self._compute_lock:
-            # Someone may have filled it while we queued for the read.
-            hit = self._fresh(key)
-            if hit is not None:
-                return hit
+
+        def _compute() -> list[CostEntry]:
             # The coding-CLI source pre-aggregates, so it has to know the grain
             # the report will draw at before it reads a row.
-            entries = collect_entries(
+            return collect_entries(
                 sources,
                 since_ms=since_ms,
                 until_ms=until_ms,
                 bucket_ms=bucket_ms_for(since_ms, until_ms),
             )
-            with self._lock:
-                self._key = key
-                self._entries = entries
-                self._at = time.monotonic()
+
+        entries = self._swr.get_or_compute(
+            key,
+            _compute,
+            stale_after_s=self._STALE_S,
+            hard_expire_s=self._EXPIRE_S,
+        )
+        self._last_key = key
         # Armed only after the read: the scanner walks the same gigabytes this
         # request just read, and starting it first makes the page wait behind
         # its own background job.
@@ -565,12 +571,32 @@ def _range(days: int, since_ms: int | None, until_ms: int | None) -> tuple[int, 
     return end - days * _DAY_MS, end
 
 
+_FACETS_LOCK = threading.Lock()
+_FACETS_CACHE: tuple[int, Facets] | None = None
+
+
+def _range_key(
+    days: int, since_ms: int | None, until_ms: int | None, start: int, end: int
+) -> tuple[Any, ...]:
+    if since_ms is None and until_ms is None:
+        return ("days", days)
+    return ("bounds", start, end)
+
+
 def _facets(entries: list[CostEntry]) -> Facets:
+    global _FACETS_CACHE
+    eid = id(entries)
+    with _FACETS_LOCK:
+        if _FACETS_CACHE is not None and _FACETS_CACHE[0] == eid:
+            return _FACETS_CACHE[1]
     providers = sorted({e.provider for e in entries if e.provider})
     models = sorted({e.model for e in entries if e.model})
     roles = [r for r in ROLES if any(e.role == r for e in entries)]
     surfaces = [s for s in SURFACES if any(e.surface == s for e in entries)]
-    return Facets(providers=providers, models=models, roles=roles, surfaces=surfaces)
+    res = Facets(providers=providers, models=models, roles=roles, surfaces=surfaces)
+    with _FACETS_LOCK:
+        _FACETS_CACHE = (eid, res)
+    return res
 
 
 _ROSTER_LOCK = threading.Lock()
@@ -650,6 +676,39 @@ def _split(values: list[str] | None) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
+def _load_filtered_entries(
+    request: Request,
+    days: int,
+    since_ms: int | None,
+    until_ms: int | None,
+    provider: list[str] | None,
+    model: list[str] | None,
+    role: list[str] | None,
+    surface: list[str] | None,
+    ref: list[str] | None,
+    agent: list[str] | None,
+    billing: str,
+    search: str,
+) -> tuple[CostSources, int, int, list[CostEntry], list[CostEntry]]:
+    sources = _sources(request)
+    start, end = _range(days, since_ms, until_ms)
+    entries = _cache.get(
+        sources, start, end, range_key=_range_key(days, since_ms, until_ms, start, end)
+    )
+    selected = filter_entries(
+        entries,
+        providers=_split(provider),
+        models=_split(model),
+        roles=_split(role),
+        surfaces=_split(surface),
+        refs=_split(ref),
+        agents=_split(agent),
+        search=search,
+        billing=billing,
+    )
+    return sources, start, end, entries, selected
+
+
 @router.get("/summary", response_model=CostSummary, summary="Spend and token totals")
 def get_summary(
     request: Request,
@@ -671,19 +730,8 @@ def get_summary(
     ``days=0`` reports everything ever recorded. Filters narrow the numbers
     but never the filter options themselves.
     """
-    sources = _sources(request)
-    start, end = _range(days, since_ms, until_ms)
-    entries = _cache.get(sources, start, end)
-    selected = filter_entries(
-        entries,
-        providers=_split(provider),
-        models=_split(model),
-        roles=_split(role),
-        surfaces=_split(surface),
-        refs=_split(ref),
-        agents=_split(agent),
-        search=search,
-        billing=billing,
+    sources, start, end, entries, selected = _load_filtered_entries(
+        request, days, since_ms, until_ms, provider, model, role, surface, ref, agent, billing, search
     )
     report = build_report(selected, since_ms=start, until_ms=end, top_n=top)
     payload = report.to_dict()
@@ -727,18 +775,8 @@ def get_daily(
     rows, so a day's numbers are computed exactly the way the section's
     headline numbers are and cannot drift from them.
     """
-    sources = _sources(request)
-    start, end = _range(days, since_ms, until_ms)
-    entries = filter_entries(
-        _cache.get(sources, start, end),
-        providers=_split(provider),
-        models=_split(model),
-        roles=_split(role),
-        surfaces=_split(surface),
-        refs=_split(ref),
-        agents=_split(agent),
-        search=search,
-        billing=billing,
+    _, _, _, _, entries = _load_filtered_entries(
+        request, days, since_ms, until_ms, provider, model, role, surface, ref, agent, billing, search
     )
     rows: list[DayRow] = []
     for key, day_entries in group_by_day(entries):
@@ -790,18 +828,8 @@ def get_entries(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> EntriesPage:
     """The rows behind the totals — one per model call, newest first."""
-    sources = _sources(request)
-    start, end = _range(days, since_ms, until_ms)
-    entries = filter_entries(
-        _cache.get(sources, start, end),
-        providers=_split(provider),
-        models=_split(model),
-        roles=_split(role),
-        surfaces=_split(surface),
-        refs=_split(ref),
-        agents=_split(agent),
-        search=search,
-        billing=billing,
+    _, _, _, _, entries = _load_filtered_entries(
+        request, days, since_ms, until_ms, provider, model, role, surface, ref, agent, billing, search
     )
     if sort == "cost":
         entries = sorted(entries, key=lambda e: -e.cost_usd)
@@ -837,7 +865,7 @@ def get_pricing(
     # so it is listed by its provider rather than silently dropped.
     seen = {
         e.model or f"({e.provider} — no model recorded)"
-        for e in _cache.get(sources, start, end)
+        for e in _cache.get(sources, start, end, range_key=("days", days))
     }
     rows: list[RateRow] = []
     for name in sorted(seen):

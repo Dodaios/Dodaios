@@ -47,6 +47,7 @@ from dodaios.core.branding import HTTP_USER_AGENT
 from dodaios.core.events import MarketplaceItemInstalled
 from dodaios.core.http_guard import https_only_async, public_only_async
 from dodaios.core.process_utils import resolve_executable
+from dodaios.core.swr_cache import SwrCache
 from dodaios.core.uploads import UploadRejected, stage_upload
 from dodaios.marketplace.auth import (
     ERROR_UNKNOWN,
@@ -354,8 +355,10 @@ router.include_router(_read_only_router)
 
 _EXEC_RESOLVE_CACHE: dict[tuple[str, str], tuple[float, str]] = {}
 _SPEC_DUMP_CACHE: dict[tuple[int, str], dict[str, Any]] = {}
-_PLUGINS_RESPONSE_CACHE: tuple[tuple[Any, ...], float, dict[str, Any]] | None = None
-_PLUGINS_RESPONSE_TTL_S = 15.0
+_PLUGINS_RESPONSE_SWR: SwrCache[tuple[Any, ...], dict[str, Any]] = SwrCache(
+    maxsize=16, name="marketplace-plugins"
+)
+_PLUGINS_STALE_S, _PLUGINS_EXPIRE_S = 20.0, 600.0
 
 
 def _cached_resolve_executable(launcher: str) -> str:
@@ -386,7 +389,6 @@ def _cached_spec_dump(catalog_id: int, spec: Any) -> dict[str, Any]:
 
 
 def _build_plugins_payload(catalog: Any, cli_registry: Any, cfg: Any) -> dict[str, Any]:
-    global _PLUGINS_RESPONSE_CACHE
     from dodaios.clis.capability_provider import connected_overlap_clis
     from dodaios.core.config import secret_generation
     from dodaios.core.plugin_token_store import token_cache_generation
@@ -399,79 +401,75 @@ def _build_plugins_payload(catalog: Any, cli_registry: Any, cfg: Any) -> dict[st
         tuple(sorted(covering_clis.keys())),
         id(TokenStore), id(plugin_status_meta), id(read_only_fields),
     )
-    now = time.monotonic()
-    if (
-        _PLUGINS_RESPONSE_CACHE is not None
-        and _PLUGINS_RESPONSE_CACHE[0] == cache_key
-        and now - _PLUGINS_RESPONSE_CACHE[1] < _PLUGINS_RESPONSE_TTL_S
-    ):
-        return _PLUGINS_RESPONSE_CACHE[2]
 
-    store = TokenStore()
-    enriched: list[dict[str, Any]] = []
-    connected = 0
-    catalog_id = id(catalog)
-    try:
-        from dodaios.brain.factory import ROUTER_TOOLS
-    except Exception:  # noqa: BLE001
-        ROUTER_TOOLS = frozenset()
-    for spec in catalog.plugins:
-        item = _cached_spec_dump(catalog_id, spec)
-        meta = plugin_status_meta(spec.id, store)
-        status = meta.status
-        item["status"] = status
-        item["expires_at"] = meta.expires_at
-        item["last_refreshed"] = meta.last_refreshed
-        item["reauth_reason"] = meta.reauth_reason
-        item["reauth_at"] = meta.reauth_at
-        item["refresh_expires_at"] = meta.refresh_expires_at
-        item["capability_state"] = meta.capability_state
-        item["capability_reason"] = meta.capability_reason
-        item["unavailable_reason"] = None
-        item["unavailable_reason_code"] = ""
-        if spec.id == "amd_gpu" and spec.auth.mode == "local":
-            from dodaios.marketplace.amd_mcp import (
-                amd_unavailable_reason,
-                amd_unavailable_reason_code,
-            )
+    def _compute() -> dict[str, Any]:
+        store = TokenStore()
+        enriched: list[dict[str, Any]] = []
+        connected = 0
+        catalog_id = id(catalog)
+        try:
+            from dodaios.brain.factory import ROUTER_TOOLS
+        except Exception:  # noqa: BLE001
+            ROUTER_TOOLS = frozenset()
+        for spec in catalog.plugins:
+            item = _cached_spec_dump(catalog_id, spec)
+            meta = plugin_status_meta(spec.id, store)
+            status = meta.status
+            item["status"] = status
+            item["expires_at"] = meta.expires_at
+            item["last_refreshed"] = meta.last_refreshed
+            item["reauth_reason"] = meta.reauth_reason
+            item["reauth_at"] = meta.reauth_at
+            item["refresh_expires_at"] = meta.refresh_expires_at
+            item["capability_state"] = meta.capability_state
+            item["capability_reason"] = meta.capability_reason
+            item["unavailable_reason"] = None
+            item["unavailable_reason_code"] = ""
+            if spec.id == "amd_gpu" and spec.auth.mode == "local":
+                from dodaios.marketplace.amd_mcp import (
+                    amd_unavailable_reason,
+                    amd_unavailable_reason_code,
+                )
 
-            item["unavailable_reason"] = amd_unavailable_reason()
-            item["unavailable_reason_code"] = amd_unavailable_reason_code(
-                item["unavailable_reason"]
-            )
-        if isinstance(spec.auth, OAuthPkceLoopbackAuth):
-            effective_client_id, _ = resolve_pkce_client(
-                spec.id, spec.auth.client_id, spec.auth.client_secret
-            )
-            item["oauth_client_configured"] = not is_placeholder_client_id(effective_client_id)
-        standard = _auth_standard_payload(spec)
-        if standard is not None:
-            item["auth_standard"] = standard
-            if isinstance(spec.auth, OAuthDeviceFlowAuth):
-                item["oauth_client_configured"] = standard["ready"]
-        mcp = spec.mcp_server or {}
-        mcp_live, runtime_missing = _mcp_live(mcp, plugin_id=spec.id, status=status)
-        if runtime_missing:
-            item["runtime_missing"] = runtime_missing
-        native_live = bool(spec.native_tool and spec.native_tool in ROUTER_TOOLS)
-        item["live_callable"] = mcp_live or native_live
-        covering = covering_clis.get(spec.id) if status == "connected" else None
-        item["covered_by_cli"] = covering["name"] if covering else None
-        item["covered_by_cli_label"] = covering["label"] if covering else None
-        item.update(read_only_fields(spec.id, status, store, cfg))
-        if status == "connected":
-            connected += 1
-        enriched.append(item)
-    payload = {
-        "version": catalog.version,
-        "schema_version": catalog.schema_version,
-        "category_order": list(CATEGORY_ORDER),
-        "plugins": enriched,
-        "total": len(enriched),
-        "connected": connected,
-    }
-    _PLUGINS_RESPONSE_CACHE = (cache_key, time.monotonic(), payload)
-    return payload
+                item["unavailable_reason"] = amd_unavailable_reason()
+                item["unavailable_reason_code"] = amd_unavailable_reason_code(
+                    item["unavailable_reason"]
+                )
+            if isinstance(spec.auth, OAuthPkceLoopbackAuth):
+                effective_client_id, _ = resolve_pkce_client(
+                    spec.id, spec.auth.client_id, spec.auth.client_secret
+                )
+                item["oauth_client_configured"] = not is_placeholder_client_id(effective_client_id)
+            standard = _auth_standard_payload(spec)
+            if standard is not None:
+                item["auth_standard"] = standard
+                if isinstance(spec.auth, OAuthDeviceFlowAuth):
+                    item["oauth_client_configured"] = standard["ready"]
+            mcp = spec.mcp_server or {}
+            mcp_live, runtime_missing = _mcp_live(mcp, plugin_id=spec.id, status=status)
+            if runtime_missing:
+                item["runtime_missing"] = runtime_missing
+            native_live = bool(spec.native_tool and spec.native_tool in ROUTER_TOOLS)
+            item["live_callable"] = mcp_live or native_live
+            covering = covering_clis.get(spec.id) if status == "connected" else None
+            item["covered_by_cli"] = covering["name"] if covering else None
+            item["covered_by_cli_label"] = covering["label"] if covering else None
+            item.update(read_only_fields(spec.id, status, store, cfg))
+            if status == "connected":
+                connected += 1
+            enriched.append(item)
+        return {
+            "version": catalog.version,
+            "schema_version": catalog.schema_version,
+            "category_order": list(CATEGORY_ORDER),
+            "plugins": enriched,
+            "total": len(enriched),
+            "connected": connected,
+        }
+
+    return _PLUGINS_RESPONSE_SWR.get_or_compute(
+        cache_key, _compute, stale_after_s=_PLUGINS_STALE_S, hard_expire_s=_PLUGINS_EXPIRE_S
+    )
 
 
 @router.get("/plugins")

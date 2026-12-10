@@ -55,8 +55,11 @@ import { attachFilePasteBridge } from "@/lib/editActions";
 import { cn } from "@/lib/utils";
 import { warmVoiceCall } from "@/lib/voiceApi";
 import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
+import { brainValue, shortModelLabel, splitBrainValue } from "./brainValue";
 import { ComposerPick as Pick } from "./ComposerPick";
 import "./composerPill.css";
+
+export { brainValue, shortModelLabel, splitBrainValue };
 
 /**
  * The composer — the front page's one control for talking to Jarvis by
@@ -1354,33 +1357,9 @@ function liveHealthFor(
   return live;
 }
 
-/**
- * A model's name without its family's word when the provider's mark already
- * says it: "Claude Opus 5.5" from "Claude Code" reads "Opus 5.5". A name left
- * empty, or not led by that word, or by only a version ("Gemini 3.1 Pro"), stays.
- */
-export function shortModelLabel(label: string, providerLabel: string): string {
-  const family = providerLabel.trim().split(/\s+/)[0] ?? "";
-  if (!family || !label.toLowerCase().startsWith(`${family.toLowerCase()} `)) return label;
-  const rest = label.slice(family.length).trim();
-  return rest && !/^\d/.test(rest) ? rest : label;
-}
-
 /** The front page's one round action — voice mode or Send. */
 const ROUND_ACTION_CLASS =
   "ml-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors";
-
-const BRAIN_SEP ="\u0001";
-
-/** One value for a provider + model pair in the front page's brain pick. */
-export function brainValue(provider: string, model: string): string {
-  return `${provider}${BRAIN_SEP}${model}`;
-}
-
-export function splitBrainValue(value: string): [string, string] {
-  const at = value.indexOf(BRAIN_SEP);
-  return at < 0 ? [value, ""] : [value.slice(0, at), value.slice(at + 1)];
-}
 
 export function effortLabel(level: string, t: (key: string) => string): string {
   switch (level) {

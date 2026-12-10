@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -28,6 +29,7 @@ _BG_TASKS_TO_CANCEL = (
     "_deferred_reload_task",
     "_ambient_loops_task",
     "_lazy_route_prewarm_task",
+    "_swr_prewarm_task",
 )
 
 
@@ -206,6 +208,8 @@ class LifecycleMixin(_HostBase):
         self._ambient_loops_task = asyncio.create_task(
             self._init_ambient_loops_bg(), name="ambient-loops-init"
         )
+        if not start_serving:
+            await self._ambient_loops_task
 
         # Voice-session recorder + store for the transcription view.
         try:
@@ -363,6 +367,64 @@ class LifecycleMixin(_HostBase):
         self._schedule_appshot_shortcut()
         self._schedule_credential_migration()
         self._schedule_distribution_check()
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            self._swr_prewarm_task = asyncio.create_task(
+                self._prewarm_swr_caches(), name="swr-prewarm"
+            )
+
+    def _prewarm_mounted_route_caches(self, step: str) -> None:
+        """Warm one already-mounted route SWR cache synchronously on a worker thread."""
+        if step == "plugins":
+            from dodaios.ui.web.server_parts.rest_routes import prewarm_plugins_cache
+
+            prewarm_plugins_cache()
+        elif step == "chat_catalog":
+            cat_mod = sys.modules.get("dodaios.ui.web.agent_chat_routes.catalog")
+            if cat_mod is not None:
+                cat_mod._catalog_rows_cached("jarvis", {})
+        elif step == "provider_families":
+            prov_mod = sys.modules.get("dodaios.ui.web.provider_routes")
+            if prov_mod is not None:
+                from dodaios.providers.families import build_families
+
+                key = (
+                    prov_mod.cfg_mod.secret_generation(),
+                    prov_mod._PROVIDERS_CACHE_GEN,
+                    id(build_families),
+                    id(prov_mod.cfg_mod.get_secret),
+                )
+                prov_mod._FAMILIES_LIST_SWR.get_or_compute(
+                    key,
+                    build_families,
+                    stale_after_s=prov_mod._PROVIDERS_STALE_S,
+                    hard_expire_s=prov_mod._PROVIDERS_EXPIRE_S,
+                )
+        elif step == "marketplace":
+            mkt_mod = sys.modules.get("dodaios.ui.web.marketplace_routes")
+            if mkt_mod is not None:
+                catalog = mkt_mod.load_catalog()
+                cli_registry = getattr(self.app.state, "cli_registry", None)
+                mkt_mod._build_plugins_payload(catalog, cli_registry, self.cfg)
+
+    async def _prewarm_swr_caches(self) -> None:
+        """Gently warm hot SWR caches after APP_INTERACTIVE without competing with first paint."""
+        try:
+            await asyncio.sleep(2.5)
+            for step in ("plugins", "chat_catalog", "provider_families", "marketplace"):
+                if getattr(self, "_shutting_down", False) or getattr(
+                    self.app.state, "society_stopping", False
+                ):
+                    return
+                try:
+                    await asyncio.to_thread(self._prewarm_mounted_route_caches, step)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001  # broad-except: best-effort post-interactive prewarm
+                    logger.debug("SWR prewarm step '{}' skipped: {}", step, exc)
+                await asyncio.sleep(0.15)
+        except asyncio.CancelledError:
+            logger.debug("SWR post-interactive prewarm cancelled during shutdown")
+            return
 
     def _prewarm_mission_imports(self) -> None:
         """Import mission, session, and task stack modules off the event loop."""

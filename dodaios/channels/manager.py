@@ -52,7 +52,7 @@ from typing import TYPE_CHECKING, Any
 
 from dodaios.core import module_health
 from dodaios.core.bus import EventBus
-from dodaios.core.entry_points import entry_points_for
+from dodaios.core.entry_points import entry_points
 from dodaios.core.protocols import ChannelAdapter
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -329,7 +329,7 @@ class ChannelManager:
     def _load_classes(self) -> None:
         if self._loaded:
             return
-        for ep in entry_points_for(PLUGIN_GROUP):
+        for ep in entry_points(group=PLUGIN_GROUP):
             try:
                 cls = ep.load()
                 self._classes[ep.name] = cls

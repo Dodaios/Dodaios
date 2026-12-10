@@ -31,7 +31,11 @@ import { useSettingsJump } from "@/store/settingsJump";
 import { useSectionHealth } from "@/hooks/useProviders";
 import { useT, useUiLanguage } from "@/i18n";
 import { isComboboxPanelEvent } from "@/components/ui/combobox";
-import { searchSettingsOptions, searchSettingsPages } from "@/views/settings/settingsSearch";
+import {
+  searchSettingsOptions,
+  searchSettingsPages,
+  useSettingsSearchLocale,
+} from "@/views/settings/settingsSearch";
 import { apiKeysHealthError } from "@/lib/apiKeysTab";
 import { cn } from "@/lib/utils";
 
@@ -163,6 +167,7 @@ function HubLoadingFallback() {
 export function SettingsHubView() {
   const t = useT();
   const language = useUiLanguage();
+  useSettingsSearchLocale(language);
   const active = useEventStore((s) => s.activeSection);
   const setActive = useEventStore((s) => s.setActiveSection);
   const [query, setQuery] = useState("");

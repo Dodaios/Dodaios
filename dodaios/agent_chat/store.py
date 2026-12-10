@@ -346,6 +346,7 @@ class AgentChatStore:
         # The thread search's caseless match (``search_sessions``).
         self._conn.create_function("dodaios_fold", 1, _fold, deterministic=True)
         self._lock = threading.Lock()
+        self._opening_cache: dict[tuple[str, int], tuple[str, str]] = {}
         with self._lock:
             if self._path != ":memory:":
                 self._conn.execute("PRAGMA journal_mode=WAL")
@@ -449,6 +450,7 @@ class AgentChatStore:
 
     def close(self) -> None:
         with self._lock:
+            self._opening_cache.clear()
             self._conn.close()
 
     def chat_selection(self) -> ChatSelection | None:
@@ -629,29 +631,36 @@ class AgentChatStore:
         conversation the first message is the first one since the clear.
         """
         with self._lock:
-            given = self._opening_titles(session.session_id)
+            given = self._opening_titles(session.session_id, cleared_seq=session.cleared_seq)
         return given is None or session.title in given
 
-    def _opening_titles(self, session_id: str) -> tuple[str, str] | None:
-        """The titles the conversation's first message gives it (lock held by the caller).
-
-        ``None`` when there is no message yet, or it cannot be read.
-        """
+    def _opening_titles(
+        self, session_id: str, *, cleared_seq: int | None = None
+    ) -> tuple[str, str] | None:
+        """The titles the conversation's first message gives it (lock held)."""
+        seq_floor = self._cleared_seq(session_id) if cleared_seq is None else int(cleared_seq)
+        key = (session_id, seq_floor)
+        cached = self._opening_cache.get(key)
+        if cached is not None:
+            return cached
         row = self._conn.execute(
             "SELECT payload FROM agent_chat_events WHERE session_id = ? AND seq >= ? "
             "AND kind IN ('user_message', 'agent_message') ORDER BY seq ASC LIMIT 1",
-            (session_id, self._cleared_seq(session_id)),
+            (session_id, seq_floor),
         ).fetchone()
         if row is None:
             return None
         try:
             payload = json.loads(row["payload"]) or {}
-            text = str(payload.get("text") or "")
-            shown = shown_text(payload)
+            text, shown = str(payload.get("text") or ""), shown_text(payload)
         except (TypeError, ValueError, AttributeError):  # unreadable: keep auto-titling
             return None
         # A title given before 2026-11-12 came from the composed prompt.
-        return _title_from(shown), _title_from(text)
+        titles = (_title_from(shown), _title_from(text))
+        if len(self._opening_cache) >= 2048:
+            self._opening_cache.clear()
+        self._opening_cache[key] = titles
+        return titles
 
     def _cleared_seq(self, session_id: str) -> int:
         """The seq the session's conversation starts at, 0 = its first event (lock held)."""
@@ -921,25 +930,15 @@ class AgentChatStore:
             cur = self._conn.execute(
                 "DELETE FROM agent_chat_sessions WHERE session_id = ?", (session_id,)
             )
-            self._conn.execute("DELETE FROM agent_chat_events WHERE session_id = ?", (session_id,))
-            self._conn.execute(
-                "DELETE FROM agent_chat_permission_overrides WHERE session_id = ?", (session_id,)
-            )
-            self._conn.execute(
-                "DELETE FROM agent_chat_thread_owners WHERE session_id = ?", (session_id,)
-            )
             for table in (
-                "agent_chat_approval_memory",
-                "agent_chat_parked_work",
-                "agent_chat_queued_messages",
-                "agent_chat_side_threads",
-                "agent_chat_thread_prs",
-                "agent_chat_remote_turns",
+                "agent_chat_events", "agent_chat_permission_overrides",
+                "agent_chat_thread_owners", "agent_chat_approval_memory",
+                "agent_chat_parked_work", "agent_chat_queued_messages",
+                "agent_chat_side_threads", "agent_chat_thread_prs", "agent_chat_remote_turns",
             ):
-                self._conn.execute(
-                    f"DELETE FROM {table} WHERE session_id = ?",  # noqa: S608 - fixed names
-                    (session_id,),
-                )
+                self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))  # noqa: S608
+            for key in [k for k in self._opening_cache if k[0] == session_id]:
+                del self._opening_cache[key]
             self._conn.commit()
         from dodaios.rsi import lead_turns
 
@@ -1681,12 +1680,8 @@ class AgentChatStore:
                 (session_id, floor, *kinds),
             ).fetchall()
         return [
-            {
-                "seq": int(r["seq"]),
-                "ts_ms": int(r["ts_ms"]),
-                "kind": r["kind"],
-                "payload": json.loads(r["payload"]),
-            }
+            {"seq": int(r["seq"]), "ts_ms": int(r["ts_ms"]), "kind": r["kind"],
+             "payload": json.loads(r["payload"])}
             for r in rows
         ]
 
@@ -1731,18 +1726,28 @@ class AgentChatStore:
         return self._decode_event_rows(rows)
 
 
-    def last_seq(self, session_id: str) -> int:
-        """The number of the newest event; 0 for a conversation without one.
-
-        Whoever keeps something worked out from :meth:`list_events` asks this
-        first: while it stays the same, the events are the same too.
-        """
+    def last_seqs(self, session_ids: Sequence[str]) -> dict[str, int]:
+        """Newest event seq per session via indexed scalar MAX seeks (chunked at 200)."""
+        ids = list(dict.fromkeys(session_ids))
+        out = {sid: 0 for sid in ids}
         with self._lock:
-            row = self._conn.execute(
-                "SELECT MAX(seq) AS seq FROM agent_chat_events WHERE session_id = ?",
-                (session_id,),
-            ).fetchone()
-        return int(row["seq"] or 0) if row else 0
+            for i in range(0, len(ids), 200):
+                chunk = ids[i : i + 200]
+                vals = ",".join("(?)" for _ in chunk)
+                rows = self._conn.execute(
+                    f"WITH ids(session_id) AS (VALUES {vals}) "  # noqa: S608
+                    "SELECT ids.session_id, COALESCE((SELECT MAX(e.seq) "
+                    "FROM agent_chat_events e WHERE e.session_id = ids.session_id), 0) AS seq "
+                    "FROM ids",
+                    chunk,
+                ).fetchall()
+                for row in rows:
+                    out[str(row["session_id"])] = int(row["seq"] or 0)
+        return out
+
+    def last_seq(self, session_id: str) -> int:
+        """The number of the newest event; 0 for a conversation without one."""
+        return self.last_seqs((session_id,)).get(session_id, 0)
 
     # --------------------------------------------------------- verified PRs
 

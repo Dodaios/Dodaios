@@ -49,6 +49,7 @@ from dodaios.ui.web.artifact_view import (
     render_artifact_html,
 )
 from dodaios.ui.web.mission_graph import build_mission_graph, render_mission_graph_html
+from dodaios.ui.web.outputs_cache import get_or_build_outputs, invalidate_outputs_cache
 from dodaios.ui.web.run_plan import build_run_plan
 
 logger = logging.getLogger(__name__)
@@ -576,6 +577,101 @@ async def list_outputs(request: Request) -> OutputsResponse:
     `/api/missions/{id}/cancel` for the hold-to-abort affordance.
     """
     roots = _outputs_roots(request)
+    return await get_or_build_outputs(
+        request,
+        roots,
+        lambda: _build_outputs_response(request, roots),
+        count_fn_id=id(_count_deliverables),
+    )
+
+
+def _enrich_mission_summary(
+    summary: dict[str, Any],
+    mission_row: dict[str, Any],
+    continuation: dict[str, str],
+) -> None:
+    """Populate mission DB fields onto an output summary row."""
+    status = _STATE_TO_STATUS.get(str(mission_row["state"]), "unknown")
+    summary["status"] = status
+    summary["waiting_capacity"] = (
+        str(mission_row["state"]) == MissionState.WAITING_CAPACITY.value
+    )
+    full_id = mission_row.get("full_id")
+    summary["mission_id"] = full_id
+    child_id = continuation.get(str(full_id)) if full_id else None
+    if child_id:
+        summary["active_child_id"] = child_id
+        summary["active_child_slug"] = f"mission_{child_id[:13]}"
+    summary["utterance"] = (
+        summary["utterance"]
+        or clean_request_body(str(mission_row.get("prompt") or ""))
+        or None
+    )
+    summary["summary"] = mission_row.get("terminal_summary")
+    summary["terminal_reason"] = mission_row.get("terminal_reason")
+    summary["terminal_event"] = mission_row.get("terminal_event")
+    if status == "error":
+        summary["error"] = mission_row.get("terminal_reason")
+    running = status == "running"
+    if mission_row["updated_ms"] and not running:
+        summary["completed_at"] = mission_row["updated_ms"] / 1000.0
+    if mission_row["created_ms"]:
+        end_ms = time.time() * 1000.0 if running else mission_row["updated_ms"]
+        if end_ms:
+            summary["duration_s"] = max(0.0, (end_ms - mission_row["created_ms"]) / 1000.0)
+
+
+def _build_entry_summary(
+    entry: Path,
+    standalone: dict[str, Any] | None,
+    mtime: float | None,
+    mission_row: dict[str, Any] | None,
+    continuation: dict[str, str],
+    artifact_count: int,
+) -> dict[str, Any]:
+    parsed = _parse_slug(entry.name)
+    status_override: str | None = None
+    if standalone is not None:
+        status_override = "success"
+        standalone_label = standalone_marker_label(standalone)
+        if standalone_label:
+            parsed["utterance"] = standalone_label
+    if parsed["started_at"] is None:
+        parsed["started_at"] = mtime
+    summary: dict[str, Any] = {
+        "slug": entry.name,
+        "utterance": parsed["utterance"],
+        "status": status_override or "unknown",
+        "mission_id": None,
+        "started_at": parsed["started_at"],
+        "completed_at": None,
+        "duration_s": None,
+        "github_url": None,
+        "error": None,
+        "terminal_reason": None,
+        "terminal_event": None,
+        "artifact_count": artifact_count,
+        "has_partial_output": False,
+        "needs_review": False,
+        "active_child_id": None,
+        "active_child_slug": None,
+    }
+    if mission_row is not None:
+        _enrich_mission_summary(summary, mission_row, continuation)
+    summary["has_partial_output"] = artifact_count > 0 and summary["status"] in (
+        "error",
+        "cancelled",
+    )
+    reason_key = str(summary.get("terminal_reason") or "").split(":", 1)[0]
+    summary["needs_review"] = (
+        artifact_count > 0
+        and summary["status"] == "error"
+        and reason_key in _REVIEWABLE_FAILURE_REASONS
+    )
+    return summary
+
+
+async def _build_outputs_response(request: Request, roots: tuple[Path, ...]) -> OutputsResponse:
     (
         entries,
         standalone_markers,
@@ -589,133 +685,27 @@ async def list_outputs(request: Request) -> OutputsResponse:
         exc = read_errors[0]
         raise HTTPException(status_code=500, detail=f"Outputs root not readable: {exc}") from exc
 
-    sessions: list[dict[str, Any]] = []
-    # Map dir-name → mission-id prefix derived from the dir-name itself.
-    # Persistent ``mission_<short>`` dirs encode the mission_id prefix
-    # directly (see ``_parse_slug``). Worktree slug dirs embed an unrelated
-    # ``uuid.uuid4().hex[:8]`` token instead — no mission lookup is
-    # possible for those, so we leave them as on-disk metadata only.
-    dir_to_mission_prefix: dict[str, str | None] = {}
-    all_mission_prefixes: list[str] = []
-    for entry in entries:
-        prefix = _mission_id_prefix_for_dir(entry.name)
-        dir_to_mission_prefix[entry.name] = prefix
-        if prefix is not None:
-            all_mission_prefixes.append(prefix)
-
+    dir_to_mission_prefix = {entry.name: _mission_id_prefix_for_dir(entry.name) for entry in entries}
+    all_mission_prefixes = [p for p in dir_to_mission_prefix.values() if p is not None]
     mission_status = await _mission_status_lookup(request, all_mission_prefixes)
-    # Resolve, in one pass, which terminal missions already have a still-running
-    # re-run child — so a "Continue"/"Restart" card can be shown as live instead
-    # of lying with an idle, re-runnable affordance (forensic 2026-06-28).
     continuation = await _live_continuation_map(request)
 
+    sessions: list[dict[str, Any]] = []
     for entry in entries:
         standalone = standalone_markers.get(entry)
-        if standalone is None and dir_to_mission_prefix.get(entry.name) is None:
-            continue
-        parsed = _parse_slug(entry.name)
-        if standalone is not None:
-            # The run finished the moment the directory existed: there is no
-            # worker, no review, and nothing that can still change. Saying
-            # "unknown" would put a question mark on a file that is right there.
-            summary_status_override: str | None = "success"
-            standalone_label = standalone_marker_label(standalone)
-            if standalone_label:
-                parsed["utterance"] = standalone_label
-        else:
-            summary_status_override = None
-        # Persistent mission_* dirs have no timestamp in the slug — fall back
-        # to mtime so the sidebar still sorts newest-first sensibly.
-        if parsed["started_at"] is None:
-            parsed["started_at"] = entry_mtimes.get(entry)
         prefix = dir_to_mission_prefix.get(entry.name)
-        # Look up by the mission-id prefix encoded in the dir-name. For
-        # worktree slug-style dirs this is ``None`` and the row stays
-        # unenriched — matches the legacy behaviour for those dirs.
-        mission_row: dict[str, Any] | None = (
-            mission_status.get(prefix) if prefix is not None else None
-        )
-
-        summary: dict[str, Any] = {
-            "slug": entry.name,
-            "utterance": parsed["utterance"],
-            "status": summary_status_override or "unknown",
-            "mission_id": None,
-            "started_at": parsed["started_at"],
-            "completed_at": None,
-            "duration_s": None,
-            "github_url": None,
-            "error": None,
-            "terminal_reason": None,
-            "terminal_event": None,
-            "artifact_count": 0,
-            "has_partial_output": False,
-            "needs_review": False,
-            # When this (terminal) mission has already been continued/restarted
-            # and that re-run is still live, the full id + slug of the running
-            # child — so the UI shows "running", not a redundant "Continue".
-            "active_child_id": None,
-            "active_child_slug": None,
-        }
-        if mission_row is not None:
-            status = _STATE_TO_STATUS.get(str(mission_row["state"]), "unknown")
-            summary["status"] = status
-            summary["waiting_capacity"] = (
-                str(mission_row["state"]) == MissionState.WAITING_CAPACITY.value
+        if standalone is None and prefix is None:
+            continue
+        sessions.append(
+            _build_entry_summary(
+                entry,
+                standalone,
+                entry_mtimes.get(entry),
+                mission_status.get(prefix) if prefix is not None else None,
+                continuation,
+                artifact_counts.get(entry, 0),
             )
-            summary["mission_id"] = mission_row.get("full_id")
-            full_id = mission_row.get("full_id")
-            child_id = continuation.get(str(full_id)) if full_id else None
-            if child_id:
-                summary["active_child_id"] = child_id
-                summary["active_child_slug"] = f"mission_{child_id[:13]}"
-            # The stored prompt leads with the standing quality directive the
-            # dispatcher prepends ("Deliver a complete, polished, …"); every
-            # card and graph node would show that boilerplate instead of the
-            # user's actual ask. `clean_request_body` exists precisely for
-            # UI previews — see its docstring in stream_evidence.py.
-            summary["utterance"] = (
-                summary["utterance"]
-                or clean_request_body(str(mission_row.get("prompt") or ""))
-                or None
-            )
-            summary["summary"] = mission_row.get("terminal_summary")
-            summary["terminal_reason"] = mission_row.get("terminal_reason")
-            summary["terminal_event"] = mission_row.get("terminal_event")
-            if status == "error":
-                summary["error"] = mission_row.get("terminal_reason")
-            # Running missions tick wall-clock from created_ms: right after
-            # dispatch created_ms == updated_ms, so updated-minus-created
-            # rendered a frozen "RUNNING 0.0s" until the next mission event
-            # (live mission 019eae15-5a31). The frontend polls every 3 s,
-            # so now-minus-created ticks without a client-side timer. A
-            # still-running mission also has no completion timestamp —
-            # the card then falls back to started_at for its time label.
-            running = status == "running"
-            if mission_row["updated_ms"] and not running:
-                summary["completed_at"] = mission_row["updated_ms"] / 1000.0
-            if mission_row["created_ms"]:
-                end_ms = time.time() * 1000.0 if running else mission_row["updated_ms"]
-                if end_ms:
-                    summary["duration_s"] = max(
-                        0.0,
-                        (end_ms - mission_row["created_ms"]) / 1000.0,
-                    )
-        artifact_count = artifact_counts.get(entry, 0)
-        summary["artifact_count"] = artifact_count
-        summary["has_partial_output"] = artifact_count > 0 and summary["status"] in (
-            "error",
-            "cancelled",
         )
-        terminal_reason = str(summary.get("terminal_reason") or "")
-        reason_key = terminal_reason.split(":", 1)[0]
-        summary["needs_review"] = (
-            artifact_count > 0
-            and summary["status"] == "error"
-            and reason_key in _REVIEWABLE_FAILURE_REASONS
-        )
-        sessions.append(summary)
-
     return OutputsResponse.model_validate({"sessions": sessions})
 
 
@@ -1777,6 +1767,7 @@ async def delete_output(slug: str, request: Request) -> dict[str, Any]:
     except OSError as exc:
         logger.warning("outputs: deleting run %s failed: %s", slug, exc)
         raise HTTPException(status_code=500, detail=f"delete failed: {exc}") from exc
+    invalidate_outputs_cache()
     logger.info("outputs: deleted run %s (%d folder(s))", slug, removed)
     return {"deleted": "run", "slug": slug}
 
@@ -1810,5 +1801,6 @@ async def delete_output_artifact(slug: str, path: str, request: Request) -> dict
     except OSError as exc:
         logger.warning("outputs: deleting %s/%s failed: %s", slug, path, exc)
         raise HTTPException(status_code=500, detail=f"delete failed: {exc}") from exc
+    invalidate_outputs_cache()
     logger.info("outputs: deleted %s/%s (%s)", slug, path, deleted)
     return {"deleted": deleted, "slug": slug, "path": path}

@@ -28,43 +28,76 @@ from dodaios.core.events import (
     SystemStarted,
 )
 from dodaios.core.registry import list_all_plugins
+from dodaios.core.swr_cache import SwrCache
 from dodaios.terminal import discover_shells
 
 if TYPE_CHECKING:
     pass
 
 _REST_CACHE_LOCK = threading.Lock()
+_CONFIG_DUMP_CACHE: tuple[tuple[Any, ...], dict[str, Any]] | None = None
 _CONFIG_JSON_CACHE: tuple[tuple[Any, ...], bytes, str] | None = None
-_PLUGINS_CACHE: tuple[int, float, dict[str, list[str]]] | None = None
-_PLUGINS_TTL_S = 60.0
+_PLUGINS_SWR: SwrCache[int, dict[str, list[str]]] = SwrCache(maxsize=8, name="plugins")
+_PLUGINS_STALE_S = 60.0
+_PLUGINS_EXPIRE_S = 3600.0
+_BOOTSTRAP_DISK_SWR: SwrCache[tuple[Any, ...], dict[str, Any]] = SwrCache(
+    maxsize=16, name="bootstrap"
+)
+_BOOTSTRAP_STALE_S = 10.0
+_BOOTSTRAP_EXPIRE_S = 120.0
 _BINARY_DETECT_CACHE: dict[tuple[str, str], tuple[float, str | None]] = {}
 _BINARY_DETECT_TTL_S = 30.0
 _MEMORY_FACTS_CACHE: tuple[Path, tuple[int, int] | None, dict[str, Any]] | None = None
-_AGENT_STATUS_CACHE: tuple[tuple[Any, ...], float, dict[str, Any]] | None = None
-_AGENT_STATUS_TTL_S = 15.0
 
 
-def _serialize_config_cached(cfg: Any) -> tuple[bytes, str]:
-    """Return ``(json_bytes, weak_etag)`` for *cfg*, cached by config identity."""
-    global _CONFIG_JSON_CACHE
-    key = (
+def _config_cache_key(cfg: Any) -> tuple[Any, ...]:
+    return (
         id(cfg),
         getattr(getattr(cfg, "brain", None), "primary", None),
         getattr(getattr(cfg, "brain", None), "reply_language", None),
         getattr(getattr(cfg, "ui", None), "theme", None),
         getattr(getattr(cfg, "ui", None), "language", None),
     )
+
+
+def _config_dump_cached(cfg: Any) -> dict[str, Any]:
+    """Return ``cfg.model_dump()`` cached by config identity + hot UI/brain fields."""
+    global _CONFIG_DUMP_CACHE
+    key = _config_cache_key(cfg)
+    with _REST_CACHE_LOCK:
+        if _CONFIG_DUMP_CACHE is not None and _CONFIG_DUMP_CACHE[0] == key:
+            return _CONFIG_DUMP_CACHE[1]
+    dumped = cfg.model_dump()
+    with _REST_CACHE_LOCK:
+        _CONFIG_DUMP_CACHE = (key, dumped)
+    return dumped
+
+
+def _serialize_config_cached(cfg: Any) -> tuple[bytes, str]:
+    """Return ``(json_bytes, weak_etag)`` for *cfg*, cached by config identity."""
+    global _CONFIG_JSON_CACHE
+    key = _config_cache_key(cfg)
     with _REST_CACHE_LOCK:
         if _CONFIG_JSON_CACHE is not None and _CONFIG_JSON_CACHE[0] == key:
             return _CONFIG_JSON_CACHE[1], _CONFIG_JSON_CACHE[2]
     if _orjson is not None:
-        raw = _orjson.dumps(cfg.model_dump(), option=_orjson.OPT_NON_STR_KEYS, default=str)
+        raw = _orjson.dumps(_config_dump_cached(cfg), option=_orjson.OPT_NON_STR_KEYS, default=str)
     else:
         raw = json.dumps(cfg.model_dump(mode="json"), separators=(",", ":")).encode("utf-8")
     etag = f'W/"{hashlib.blake2b(raw, digest_size=8).hexdigest()}"'
     with _REST_CACHE_LOCK:
         _CONFIG_JSON_CACHE = (key, raw, etag)
     return raw, etag
+
+
+def prewarm_plugins_cache() -> dict[str, list[str]]:
+    """Populate the ``/api/plugins`` SWR cache on a background worker thread."""
+    return _PLUGINS_SWR.get_or_compute(
+        id(list_all_plugins),
+        list_all_plugins,
+        stale_after_s=_PLUGINS_STALE_S,
+        hard_expire_s=_PLUGINS_EXPIRE_S,
+    )
 
 
 def _detect_bridge_binary_cached(binary_path: str) -> str | None:
@@ -163,52 +196,92 @@ def _collect_agent_status_io(
     return binary_detected, flags, claude_oauth_status, codex_key, antigravity_key
 
 
-def _bootstrap_config_and_settings(request: Request, cfg: Any) -> dict[str, Any]:
-    """Assemble sync-readable bootstrap sections (config, appearance, languages, onboarding)."""
+def _bootstrap_static_sections(cfg: Any) -> dict[str, Any]:
+    """Read disk-backed bootstrap sections, cached via SWR keyed on config file stat."""
     from dodaios.core.config import load_config, resolve_config_path
 
+    cfg_path = resolve_config_path()
     try:
-        live_cfg = load_config()
-    except (OSError, ValueError, RuntimeError) as exc:  # fall back to boot cfg
-        logger.debug("bootstrap fresh config read failed: %s", exc)
-        live_cfg = cfg
-
-    ui_theme = str(getattr(getattr(live_cfg, "ui", None), "theme", "dark"))
-    ui_lang = str(getattr(getattr(live_cfg, "ui", None), "language", "en"))
-
-    try:
-        from dodaios.core.locales import supported_ui_locales
-
-        ui_options = list(supported_ui_locales())
-    except (ImportError, OSError, RuntimeError):  # locale catalog optional in minimal builds
-        ui_options = ["en", "de"]
-
-    brain = getattr(request.app.state, "brain", None)
-    reply_lang = str(
-        getattr(brain, "reply_language", None)
-        or getattr(getattr(live_cfg, "brain", None), "reply_language", "auto")
-    )
-    try:
-        from dodaios.brain.manager import SUPPORTED_REPLY_LANGUAGES
-
-        reply_options = list(SUPPORTED_REPLY_LANGUAGES)
-    except (ImportError, AttributeError):  # brain module optional during early/minimal boot
-        reply_options = ["auto", "en", "de"]
+        st = cfg_path.stat()
+        cfg_stat: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+    except OSError:  # missing config file is read via defaults
+        cfg_stat = None
 
     try:
         from dodaios.setup.onboarding_fastpath import state_payload as onboarding_payload
+    except ImportError:  # onboarding helper optional in minimal builds
+        onboarding_payload = None
 
-        onboarding_state = onboarding_payload(resolve_config_path())
-    except (ImportError, OSError, ValueError, RuntimeError) as exc:
-        logger.debug("bootstrap onboarding_state fallback: %s", exc)
-        onboarding_state = {"completed": False, "skipped": False, "terms_accepted": False}
+    cache_key = (
+        str(cfg_path),
+        cfg_stat,
+        _config_cache_key(cfg),
+        id(load_config),
+        id(onboarding_payload),
+    )
 
+    def _compute() -> dict[str, Any]:
+        try:
+            live_cfg = load_config()
+        except (OSError, ValueError, RuntimeError) as exc:  # fall back to boot cfg
+            logger.debug("bootstrap fresh config read failed: %s", exc)
+            live_cfg = cfg
+
+        ui_theme = str(getattr(getattr(live_cfg, "ui", None), "theme", "dark"))
+        ui_lang = str(getattr(getattr(live_cfg, "ui", None), "language", "en"))
+        cfg_reply_lang = str(getattr(getattr(live_cfg, "brain", None), "reply_language", "auto"))
+
+        try:
+            from dodaios.core.locales import supported_ui_locales
+
+            ui_options = list(supported_ui_locales())
+        except (ImportError, OSError, RuntimeError):  # locale catalog optional in minimal builds
+            ui_options = ["en", "de"]
+
+        try:
+            from dodaios.i18n.locales import SUPPORTED_LOCALES
+
+            reply_options = ["auto", *SUPPORTED_LOCALES]
+        except (ImportError, AttributeError):  # locales module optional during minimal boot
+            reply_options = ["auto", "en", "de"]
+
+        if onboarding_payload is not None:
+            try:
+                onboarding_state = onboarding_payload(cfg_path)
+            except (OSError, ValueError, RuntimeError) as exc:
+                logger.debug("bootstrap onboarding_state fallback: %s", exc)
+                onboarding_state = {"completed": False, "skipped": False, "terms_accepted": False}
+        else:
+            onboarding_state = {"completed": False, "skipped": False, "terms_accepted": False}
+
+        return {
+            "config": _config_dump_cached(cfg),
+            "appearance": {"theme": ui_theme, "options": ["dark", "light", "system"]},
+            "ui_language": {"language": ui_lang, "options": ui_options},
+            "cfg_reply_lang": cfg_reply_lang,
+            "reply_options": reply_options,
+            "onboarding_state": onboarding_state,
+        }
+
+    return _BOOTSTRAP_DISK_SWR.get_or_compute(
+        cache_key,
+        _compute,
+        stale_after_s=_BOOTSTRAP_STALE_S,
+        hard_expire_s=_BOOTSTRAP_EXPIRE_S,
+    )
+
+
+def _bootstrap_config_and_settings(request: Request, cfg: Any) -> dict[str, Any]:
+    """Assemble bootstrap config/settings with live brain reply_language overlay."""
+    cached = _bootstrap_static_sections(cfg)
+    brain = getattr(request.app.state, "brain", None)
+    reply_lang = str(getattr(brain, "reply_language", None) or cached["cfg_reply_lang"])
     return {
-        "config": cfg.model_dump(),
-        "appearance": {"theme": ui_theme, "options": ["dark", "light", "system"]},
-        "ui_language": {"language": ui_lang, "options": ui_options},
-        "reply_language": {"language": reply_lang, "options": reply_options},
-        "onboarding_state": onboarding_state,
+        "config": cached["config"],
+        "appearance": cached["appearance"],
+        "ui_language": cached["ui_language"],
+        "reply_language": {"language": reply_lang, "options": cached["reply_options"]},
+        "onboarding_state": cached["onboarding_state"],
     }
 
 
@@ -314,21 +387,13 @@ class RestRoutesMixin(_HostBase):
 
         @app.get("/api/plugins")
         async def get_plugins() -> dict[str, list[str]]:
-            global _PLUGINS_CACHE
-            now = time.monotonic()
-            fn_id = id(list_all_plugins)
-            with _REST_CACHE_LOCK:
-                if (
-                    _PLUGINS_CACHE is not None
-                    and _PLUGINS_CACHE[0] == fn_id
-                    and now - _PLUGINS_CACHE[1] < _PLUGINS_TTL_S
-                ):
-                    return _PLUGINS_CACHE[2]
             try:
-                result = await asyncio.to_thread(list_all_plugins)
-                with _REST_CACHE_LOCK:
-                    _PLUGINS_CACHE = (fn_id, time.monotonic(), result)
-                return result
+                return await _PLUGINS_SWR.get_or_compute_async(
+                    id(list_all_plugins),
+                    list_all_plugins,
+                    stale_after_s=_PLUGINS_STALE_S,
+                    hard_expire_s=_PLUGINS_EXPIRE_S,
+                )
             except Exception as exc:  # noqa: BLE001
                 logger.opt(exception=exc).warning("Plugin discovery failed")
                 return {}
@@ -749,36 +814,15 @@ class RestRoutesMixin(_HostBase):
         async def jarvis_agent_status() -> dict[str, Any]:
             """Read bridge configuration and provider credential readiness without secrets."""
             nonlocal pending_agent_status
-            global _AGENT_STATUS_CACHE
-            from dodaios.core.config import secret_generation
+            from ..agent_status import observe_status_result
 
-            from ..agent_status import observe_status_result, subscription_statuses
-
-            cache_key = (
-                id(cfg),
-                secret_generation(),
-                os.environ.get("PATH", ""),
-                id(subscription_statuses),
-                getattr(getattr(cfg.brain, "worker", None), "provider", None),
-                getattr(cfg.brain, "primary", None),
-            )
-            now = time.monotonic()
-            with _REST_CACHE_LOCK:
-                if (
-                    _AGENT_STATUS_CACHE is not None
-                    and _AGENT_STATUS_CACHE[0] == cache_key
-                    and now - _AGENT_STATUS_CACHE[1] < _AGENT_STATUS_TTL_S
-                ):
-                    return _AGENT_STATUS_CACHE[2]
-
-            # Several windows ask together. Share unfinished work, then cache briefly.
+            # Share unfinished probes across concurrent callers without caching
+            # across completed requests so newly saved keys or CLI logins take
+            # effect on the very next read.
             if pending_agent_status is None or pending_agent_status.done():
                 pending_agent_status = asyncio.create_task(_jarvis_agent_status_snapshot())
                 pending_agent_status.add_done_callback(observe_status_result)
-            result = await asyncio.shield(pending_agent_status)
-            with _REST_CACHE_LOCK:
-                _AGENT_STATUS_CACHE = (cache_key, time.monotonic(), result)
-            return result
+            return await asyncio.shield(pending_agent_status)
 
         @app.get("/api/memory/facts")
         async def get_memory_facts() -> dict[str, Any]:

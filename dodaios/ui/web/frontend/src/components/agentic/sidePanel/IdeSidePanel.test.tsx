@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useIdeChatStore } from "@/store/ideChat";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IdeSidePanelFrame } from "./IdeSidePanel";
@@ -73,16 +73,17 @@ class PointerEventStub extends MouseEvent {
 }
 
 describe("IdeSidePanel", () => {
-  it("opens independent shell tabs and retains them through switching and collapsing", () => {
+  it("opens independent shell tabs and retains them through switching and collapsing", async () => {
     useIdeSidePanelStore.getState().setOpen(true);
     render(<Harness />);
+    await screen.findByTestId("ide-side-panel-add");
     const add = () => {
       fireEvent.click(screen.getByTestId("ide-side-panel-add"));
       fireEvent.click(screen.getByTestId("ide-side-panel-add-terminal"));
     };
     add();
     const first = useIdeSidePanelStore.getState().terminals[0];
-    const firstNode = screen.getByTestId(`shell-${first.id}`);
+    const firstNode = await screen.findByTestId(`shell-${first.id}`);
     expect(firstNode.dataset.workspace).toBe("w1");
     add();
     const second = useIdeSidePanelStore.getState().terminals[1];
@@ -104,11 +105,11 @@ describe("IdeSidePanel", () => {
     expect(localStorage.getItem("jarvis.agenticIde.sidePanelTabs.v5")).not.toContain("terminal:");
   });
 
-  it("keeps terminals pinned to their workspace and offers another shell on every + click", () => {
+  it("keeps terminals pinned to their workspace and offers another shell on every + click", async () => {
     useIdeSidePanelStore.getState().addTerminalTab("w1", "App");
     render(<Harness />);
     const first = useIdeSidePanelStore.getState().terminals[0];
-    const node = screen.getByTestId(`shell-${first.id}`);
+    const node = await screen.findByTestId(`shell-${first.id}`);
     act(() => useIdeChatStore.setState({ workspace: { id: "w2", name: "Other", path: "/code/other" } }));
     expect(screen.queryByTestId(`ide-side-panel-tab-${first.id}`)).toBeNull();
     expect(node.dataset.active).toBe("false");
@@ -121,24 +122,24 @@ describe("IdeSidePanel", () => {
     expect(node.dataset.active).toBe("true");
   });
 
-  it("requires a workspace before starting a shell", () => {
+  it("requires a workspace before starting a shell", async () => {
     useIdeSidePanelStore.getState().setOpen(true);
     useIdeChatStore.setState({ workspace: null });
     render(<Harness />);
-    fireEvent.click(screen.getByTestId("ide-side-panel-add"));
+    fireEvent.click(await screen.findByTestId("ide-side-panel-add"));
     expect((screen.getByTestId("ide-side-panel-add-terminal") as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("opens and closes from the caption toggle alone", () => {
+  it("opens and closes from the caption toggle alone", async () => {
     render(<Harness />);
     expect(screen.queryByTestId("ide-side-panel")).toBeNull();
     expect(screen.getByTestId("ide-side-panel-host").style.width).toBe("0px");
 
     fireEvent.click(screen.getByTestId("ide-side-panel-toggle"));
     expect(screen.getByTestId("ide-side-panel-toggle").getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByTestId("ide-side-panel")).toBeTruthy();
+    expect(await screen.findByTestId("ide-side-panel")).toBeTruthy();
     expect(screen.getByTestId("ide-side-panel-tab-agents").getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByTestId("ide-workspace-agents")).toBeTruthy();
+    expect(await screen.findByTestId("ide-workspace-agents")).toBeTruthy();
     expect(screen.getByTestId("ide-side-panel-resizer")).toBeTruthy();
     expect(localStorage.getItem("jarvis.agenticIde.sidePanelOpen")).toBe("1");
 
@@ -155,19 +156,19 @@ describe("IdeSidePanel", () => {
     expect(screen.getByTestId("grid")).toBe(grid);
   });
 
-  it("stays open on the launcher when the last tab closes", () => {
+  it("stays open on the launcher when the last tab closes", async () => {
     act(() => useIdeSidePanelStore.getState().setOpen(true));
     render(<Harness />);
-    fireEvent.click(screen.getByTestId("ide-side-panel-close-agents"));
+    fireEvent.click(await screen.findByTestId("ide-side-panel-close-agents"));
     expect(useIdeSidePanelStore.getState()).toMatchObject({ open: true, tabs: [] });
     expect(screen.getByTestId("ide-side-panel-launcher").textContent).toContain("Open a surface");
   });
 
-  it("opens empty on the launcher and adds only the surface picked there", () => {
+  it("opens empty on the launcher and adds only the surface picked there", async () => {
     useIdeSidePanelStore.setState({ tabs: [] });
     render(<Harness />);
     fireEvent.click(screen.getByTestId("ide-side-panel-toggle"));
-    const launcher = screen.getByTestId("ide-side-panel-launcher");
+    const launcher = await screen.findByTestId("ide-side-panel-launcher");
     expect(launcher.textContent).toContain("Browser");
     expect(launcher.textContent).toContain("Terminal");
     fireEvent.click(screen.getByTestId("ide-side-panel-launch-files"));
@@ -175,10 +176,11 @@ describe("IdeSidePanel", () => {
     expect(screen.queryByTestId("ide-side-panel-launcher")).toBeNull();
   });
 
-  it("opens a surface from its letter, but never while the reader types", () => {
+  it("opens a surface from its letter, but never while the reader types", async () => {
     act(() => useIdeSidePanelStore.setState({ open: true, tabs: [], active: "agents" }));
     // A closed menu that stays mounted (hidden) must not mute the letters.
     render(<><textarea data-testid="composer" /><div role="menu" hidden /><Harness /></>);
+    await screen.findByTestId("ide-side-panel-launcher");
     fireEvent.keyDown(screen.getByTestId("composer"), { key: "g" });
     expect(useIdeSidePanelStore.getState().tabs).toEqual([]);
     fireEvent.keyDown(document.body, { key: "g", ctrlKey: true });
@@ -187,11 +189,11 @@ describe("IdeSidePanel", () => {
     expect(useIdeSidePanelStore.getState()).toMatchObject({ tabs: ["git"], active: "git" });
   });
 
-  it("starts a terminal from T and greys it out without a workspace", () => {
+  it("starts a terminal from T and greys it out without a workspace", async () => {
     act(() => useIdeSidePanelStore.setState({ open: true, tabs: [], active: "agents" }));
     useIdeChatStore.setState({ workspace: null });
     render(<Harness />);
-    const row = screen.getByTestId("ide-side-panel-launch-terminal");
+    const row = await screen.findByTestId("ide-side-panel-launch-terminal");
     expect(row.getAttribute("aria-disabled")).toBe("true");
     expect(row.getAttribute("title")).toBe("Select a workspace to open a terminal.");
     fireEvent.keyDown(document.body, { key: "t" });
@@ -201,10 +203,10 @@ describe("IdeSidePanel", () => {
     expect(useIdeSidePanelStore.getState().terminals).toHaveLength(1);
   });
 
-  it("picks a surface by letter from the open + menu", () => {
+  it("picks a surface by letter from the open + menu", async () => {
     act(() => useIdeSidePanelStore.setState({ open: true, tabs: ["agents"], active: "agents" }));
     render(<Harness />);
-    const add = screen.getByTestId("ide-side-panel-add");
+    const add = await screen.findByTestId("ide-side-panel-add");
     fireEvent.click(add);
     expect(screen.getByTestId("ide-side-panel-add-browser").textContent).toContain("B");
     fireEvent.keyDown(add, { key: "s" });
@@ -212,11 +214,11 @@ describe("IdeSidePanel", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("keeps the browser page loaded while another tab is in front", () => {
+  it("keeps the browser page loaded while another tab is in front", async () => {
     localStorage.setItem("jarvis.agenticIde.browserUrl.v1", "http://localhost:5173/");
     act(() => useIdeSidePanelStore.setState({ open: true, tabs: ["browser", "agents"], active: "browser" }));
     render(<Harness />);
-    const frame = screen.getByTestId("ide-browser-frame");
+    const frame = await screen.findByTestId("ide-browser-frame", undefined, { timeout: 5000 });
     expect(frame.getAttribute("src")).toBe("http://localhost:5173/");
     expect(frame.getAttribute("sandbox")).not.toContain("allow-top-navigation");
     fireEvent.click(screen.getByTestId("ide-side-panel-tab-agents"));
@@ -246,7 +248,7 @@ describe("IdeSidePanel", () => {
     localStorage.setItem("jarvis.agenticIde.browserUrl.v1", "http://localhost:5173/");
     act(() => useIdeSidePanelStore.setState({ open: true, tabs: ["browser"], active: "browser" }));
     render(<Harness />);
-    expect(screen.getByTestId("ide-browser-frame").getAttribute("src")).toBe("http://localhost:5173/");
+    expect((await screen.findByTestId("ide-browser-frame")).getAttribute("src")).toBe("http://localhost:5173/");
     await act(async () => {});
     fireEvent.change(screen.getByTestId("ide-browser-address"), { target: { value: "github login" } });
     fireEvent.submit(screen.getByTestId("ide-browser-address").closest("form")!);
@@ -260,16 +262,17 @@ describe("IdeSidePanel", () => {
     stubLiveBackend(true);
     act(() => useIdeSidePanelStore.setState({ open: true, tabs: ["browser"], active: "browser" }));
     render(<Harness />);
+    await screen.findByTestId("ide-browser-address");
     expect(screen.queryByTestId("ide-browser-live")).toBeNull();
   });
 
-  it("offers the word again instead of loading an address the old bar made from it", () => {
+  it("offers the word again instead of loading an address the old bar made from it", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     localStorage.setItem("jarvis.agenticIde.browserUrl.v1", "https://github/");
     act(() => useIdeSidePanelStore.setState({ open: true, tabs: ["browser"], active: "browser" }));
     render(<Harness />);
-    expect((screen.getByTestId("ide-browser-address") as HTMLInputElement).value).toBe("github");
+    expect(((await screen.findByTestId("ide-browser-address")) as HTMLInputElement).value).toBe("github");
     expect(screen.queryByTestId("ide-browser-blocked")).toBeNull();
     expect(screen.queryByTestId("ide-browser-frame")).toBeNull();
     expect(fetch).not.toHaveBeenCalledWith("/api/ide-browser/frame-check", expect.anything());
@@ -582,9 +585,7 @@ describe("IdeSidePanel", () => {
     try {
       act(() => useIdeSidePanelStore.setState({ open: true, tabs: ["browser", "agents"], active: "browser" }));
       render(<Harness />);
-      await act(async () => {
-        await Promise.resolve();
-      });
+      await waitFor(() => expect(setVisible).toHaveBeenCalled());
       setVisible.mockClear();
       fireEvent.click(screen.getByTestId("ide-side-panel-tab-agents"));
       expect(setVisible).toHaveBeenCalledWith("ide-browser", false);
