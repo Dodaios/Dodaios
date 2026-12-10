@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PixelStreaming } from "@epicgames-ps/lib-pixelstreamingfrontend-ue5.7";
 import type { WorldSite } from "./worldSite";
 import type { Say } from "../factory/line/plateArt";
-import { plots } from "./plots";
+import { listenForFramePick } from "./streamPick";
 
 interface Props {
   sites: WorldSite[];
@@ -18,7 +18,7 @@ export function UnrealWorld(props: Props) {
   const host = useRef<HTMLDivElement>(null);
   const stream = useRef<PixelStreaming>();
   const handles = useRef(new Map<string, { plotId: string; id: string }>());
-  const counter = useRef(0);
+  const pendingPick = useRef<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const latest = useRef(props);
@@ -36,15 +36,23 @@ export function UnrealWorld(props: Props) {
       client = new PixelStreaming(config, { videoElementParent: host.current });
       stream.current = client;
       client.addEventListener("dataChannelOpen", () => { if (active) setConnected(true); });
-      client.addEventListener("webRtcDisconnected", () => { if (active) setConnected(false); });
+      client.addEventListener("webRtcDisconnected", () => {
+        if (active) {
+          pendingPick.current = null;
+          handles.current.clear();
+          setConnected(false);
+        }
+      });
       client.addResponseEventListener("fjord", message => {
         if (!active) return;
         try {
           const value = JSON.parse(message);
           if (value?.protocol !== "fjord/1") return;
+          if (!pendingPick.current || value.requestId !== pendingPick.current) return;
+          pendingPick.current = null;
           const result = handles.current.get(value.handle);
           if (result) latest.current.openPiece(result.plotId, result.id);
-          else if (plots.some(plot => plot.id === value.plot)) latest.current.select(value.plot);
+          else if (!value.handle && latest.current.sites.some(site => site.plotId === value.plot)) latest.current.select(value.plot);
         } catch { /* Other Unreal components may send unrelated text responses. */ }
       });
       client.connect();
@@ -55,6 +63,7 @@ export function UnrealWorld(props: Props) {
       client?.removeResponseEventListener("fjord");
       client?.disconnect();
       stream.current = undefined;
+      pendingPick.current = null;
       handles.current.clear();
       host.current?.replaceChildren();
     };
@@ -66,7 +75,7 @@ export function UnrealWorld(props: Props) {
     const sites = props.sites.map(site => ({
       plot: site.plotId, stage: site.stage, workers: site.workers,
       pieces: site.pieces.map(item => {
-        const key = previous.get(JSON.stringify([site.plotId, item.id])) ?? String(++counter.current);
+        const key = previous.get(JSON.stringify([site.plotId, item.id])) ?? crypto.randomUUID();
         next.set(key, { plotId: site.plotId, id: item.id });
         return { handle: key, kind: item.kind, passed: item.passed };
       }),
@@ -74,6 +83,14 @@ export function UnrealWorld(props: Props) {
     handles.current = next;
     stream.current?.emitUIInteraction({ protocol: "fjord/1", sites });
   }, [props.sites, connected]);
+  useEffect(() => {
+    if (!connected || !host.current) return;
+    return listenForFramePick(host.current, point => {
+      const requestId = crypto.randomUUID();
+      pendingPick.current = requestId;
+      stream.current?.emitUIInteraction({ protocol: "fjord/1", pick: { ...point, requestId } });
+    });
+  }, [connected]);
   useEffect(() => {
     if (connected && props.focus) stream.current?.emitUIInteraction({ protocol: "fjord/1", focus: props.focus.id });
   }, [connected, props.focus]);
