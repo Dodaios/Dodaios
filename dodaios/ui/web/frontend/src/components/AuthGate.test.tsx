@@ -176,4 +176,15 @@ describe("AuthGate", () => {
     );
     expect(screen.queryByText("Application")).toBeNull();
   });
+
+  it("scrolls the lock screen internally so the root viewport can stay overflow-hidden", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(response(401));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<AuthGate><div>Application</div></AuthGate>);
+    const main = (await screen.findByLabelText("Control Key")).closest("main");
+    expect(main).not.toBeNull();
+    expect(main!.className).toContain("h-screen");
+    expect(main!.className).toContain("overflow-y-auto");
+  });
 });

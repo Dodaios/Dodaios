@@ -1146,6 +1146,12 @@ label,
        the caret, focus rings, and (on WebView2) the parts of a scrollbar that
        CSS cannot reach. Without it a light app keeps dark native dropdowns. */
     color-scheme: light;
+    /* The app shell fills the viewport (`h-screen w-screen overflow-hidden`)
+       and every scrollable region owns its own scroller. Locking the root
+       document to `overflow: hidden` prevents transient body portals or
+       offscreen measurement nodes from flashing a root viewport scrollbar
+       that shifts `fixed inset-x-0` chrome (TopBar) horizontally. */
+    overflow: hidden;
   }
 
   .dark {
@@ -1158,7 +1164,7 @@ label,
        rather than html so rem-based spacing keeps its 16 px root. */
     font-size: 14px;
     line-height: 20px;
-    overflow-x: hidden;
+    overflow: hidden;
   }
 }
 

@@ -260,7 +260,7 @@ export function AuthGate({ children, quiet = false }: AuthGateProps) {
 
   return (
     <>
-      <main className="flex min-h-screen items-center justify-center bg-background px-4 text-foreground">
+      <main className="flex h-screen items-center justify-center overflow-y-auto bg-background px-4 py-6 text-foreground">
         <form
           className="w-full max-w-sm rounded-xl border border-border bg-card p-6"
           onSubmit={submit}
