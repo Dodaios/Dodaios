@@ -5,6 +5,7 @@ import { useTeamThreads } from "@/lib/teamThreadsApi";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { TimelineItem } from "@/components/agentchat/reduce";
 import { useEventStore } from "@/store/events";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import { fill, translate, useT } from "@/i18n";
 import { useIdeChatStore } from "@/store/ideChat";
 import { useIdeProjectsStore } from "@/store/ideProjects";
@@ -323,10 +324,20 @@ export function ThreadView({ onScreen, column }: {
         .catch((error: unknown) => console.debug("thread sub-agents unavailable", error));
     };
     load();
-    const timer = running ? window.setInterval(load, 4000) : undefined;
+    const timer = running
+      ? window.setInterval(() => {
+          if (!isWindowPaused() && !document.hidden) load();
+        }, 4000)
+      : undefined;
+    const unsubActivity = running
+      ? subscribeWindowActivity(() => {
+          if (!isWindowPaused() && !document.hidden) load();
+        })
+      : undefined;
     return () => {
       stopped = true;
       if (timer !== undefined) window.clearInterval(timer);
+      unsubActivity?.();
     };
   }, [discoversSubagents, selection.sessionId, running, onScreen]);
   // The store still holds the thread left behind until it opens the picked one: never show that.

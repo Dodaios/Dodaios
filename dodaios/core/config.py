@@ -4221,12 +4221,11 @@ def _cached_endpoint_route(
         if cached is not None:
             return cached
 
-    if path.exists():
-        data = _apply_env_overrides(_load_toml(path))
-    else:
-        data = _apply_env_overrides({})
+    data = _apply_env_overrides(_load_toml(path) if path.exists() else {})
     route = _endpoint_route_from_mapping(data, provider_id, vendor_default_base_url)
     if identity is not None:
+        if len(_ENDPOINT_ROUTE_CACHE) >= 256:
+            _ENDPOINT_ROUTE_CACHE.clear()
         _ENDPOINT_ROUTE_CACHE[key] = route
     return route
 

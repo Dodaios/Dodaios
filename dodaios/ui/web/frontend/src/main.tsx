@@ -21,7 +21,12 @@ import { installDomMutationGuard } from "./lib/domMutationGuard";
 import { installSelectAllScope } from "./lib/selectAllScope";
 import { installExternalLinkGuard } from "./lib/externalLinkGuard";
 import { hideAllNativeBrowserSurfaces } from "./lib/electronBrowser";
+import { isWindowPaused } from "./lib/windowActivity";
 import "./index.css";
+
+// Eagerly attach unified window-activity listeners so `html[data-window-paused="true"]`
+// pauses CSS animations in every window (including solo and fullscreen views).
+void isWindowPaused();
 
 // Lazy-loaded so `DesignBackdrop` and `designBackdrop.css` never bloat the
 // startup entry JS or CSS when the user runs the default theme.
@@ -56,9 +61,11 @@ installPreloadRecovery({
 // A typed reply streams into this document the way a call does, so it holds
 // reloads too. `chatThinking` always ends: the reply, an error, or the turn's
 // timeout clears it (lib/chat).
-useEventStore.subscribe((state) =>
-  setReloadHold("typed-chat-reply", state.chatThinking),
-);
+useEventStore.subscribe((state, previous) => {
+  if (state.chatThinking !== previous.chatThinking) {
+    setReloadHold("typed-chat-reply", state.chatThinking);
+  }
+});
 {
   let lastInput: number | null = null;
   const noteInput = () => {

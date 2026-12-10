@@ -5301,18 +5301,19 @@ class DesktopApp:
         self._tray = tray
 
         def _bridge_loop() -> None:
+            from dodaios.ui.tray import TrayCommand
 
             cmd_queue = tray._command_queue  # noqa: SLF001
             while not self._shutdown_done:
+                background = getattr(self, "_background", None)
+                wait_s = 1.0 if (background is not None and background.enabled) else 5.0
                 try:
-                    cmd = cmd_queue.get(timeout=0.5)
-                except queue.Empty:
-                    # With every client closed, this bridge is the remaining
-                    # observer of tray loss. Reuse its idle tick so a keeper
-                    # cannot strand execution without an Open/Quit surface.
-                    background = getattr(self, "_background", None)
+                    cmd = cmd_queue.get(timeout=wait_s)
+                except queue.Empty:  # Idle poll tick: verify background tray liveness.
                     if background is not None and background.enabled and not tray.ready:
                         self._background_control_lost()
+                    continue
+                if not isinstance(cmd, TrayCommand):
                     continue
                 action = cmd.action
                 if action == "open_ui":

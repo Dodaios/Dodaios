@@ -28,6 +28,7 @@ import { ThreadColumns } from "@/components/agentic/threads/ThreadColumns";
 import { CodeEditorHost } from "@/components/agentic/editor/CodeEditorHost";
 import { useCodeEditorStore } from "@/store/codeEditor";
 import { openProject } from "@/lib/chatLibraryApi";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 import {
   activateWorkspace, addTerminal, closeTerminal, closeWorkspace, fetchIdeAgents, fetchIdeProjects, fetchIdeState, renameWorkspace,
   reorderIdeTerminals, restoreIdeWorkspace, startIdeSession, syncAgenticIdeSurface,
@@ -238,6 +239,9 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     return () => { document.removeEventListener("keydown", onKeyDown, true); previous?.focus(); };
   }, [dialogOpen, projectDialog, workspaceProject, renameOpen, agentPicker, busy, customCliOpen]);
 
+  const lastStateSnapshot = useRef("");
+  const lastProjectsSnapshot = useRef("");
+
   const refresh = useCallback(async (allowDuringActivation = false) => {
     if (((activationRunning.current || gridMutations.current > 0) && !allowDuringActivation)) return;
     const epoch = ++refreshEpoch.current;
@@ -248,9 +252,20 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       [nextState, listing] = await Promise.all([fetchIdeState(), fetchIdeProjects()]);
     }
     if (epoch !== refreshEpoch.current || pendingActivation.current || ((activationRunning.current || gridMutations.current > 0) && !allowDuringActivation) || nextState.active_id !== listing.active_workspace_id) return;
-    setState(nextState);
-    setProjects(listing.projects);
-    publishProjects(listing.projects, listing.active_workspace_id);
+    const nextStateKey = JSON.stringify(nextState);
+    if (nextStateKey !== lastStateSnapshot.current) {
+      lastStateSnapshot.current = nextStateKey;
+      setState(nextState);
+    }
+    const nextProjectsKey = JSON.stringify({
+      projects: listing.projects,
+      active: listing.active_workspace_id,
+    });
+    if (nextProjectsKey !== lastProjectsSnapshot.current) {
+      lastProjectsSnapshot.current = nextProjectsKey;
+      setProjects(listing.projects);
+      publishProjects(listing.projects, listing.active_workspace_id);
+    }
   }, [publishProjects]);
 
   useEffect(() => {
@@ -282,9 +297,18 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     if (!onScreen) return;
     void refresh().catch((error) => console.warn("Agentic IDE state refresh failed:", error));
     const timer = window.setInterval(() => {
+      if (isWindowPaused() || document.hidden) return;
       void refresh().catch((error) => console.warn("Agentic IDE state refresh failed:", error));
     }, 4000);
-    return () => window.clearInterval(timer);
+    const unsub = subscribeWindowActivity(() => {
+      if (!isWindowPaused() && !document.hidden) {
+        void refresh().catch((error) => console.warn("Agentic IDE state refresh failed:", error));
+      }
+    });
+    return () => {
+      window.clearInterval(timer);
+      unsub();
+    };
   }, [onScreen, refresh]);
 
   useEffect(() => {

@@ -71,6 +71,7 @@ from dodaios.core.voice_tool_context import ON_SCREEN_RULE as _CHAT_SHOW_DIRECTI
 from dodaios.i18n import catalog as i18n_catalog
 from dodaios.i18n.locales import LANGUAGE_NAMES as _LANGUAGE_NAMES
 from dodaios.realtime.audio import StreamingPcm16Resampler
+from dodaios.realtime.audio import pcm16_peak as _pcm16_peak
 from dodaios.realtime.protocol import (
     PHONE_SURFACE,
     RealtimeSessionConfig,
@@ -507,16 +508,6 @@ def _retrying_this_provider_cannot_recover(status: str) -> bool:
         status in _CREDENTIAL_TERMINAL_STATUSES
         or status in _NO_SAME_PROVIDER_RETRY_STATUSES
     )
-
-
-def _pcm16_peak(pcm: bytes) -> int:
-    """Peak absolute amplitude of little-endian int16 PCM (C-speed, no numpy)."""
-    usable = len(pcm) - (len(pcm) % 2)
-    if usable < 2:
-        return 0
-    samples = array.array("h")
-    samples.frombytes(pcm[:usable])
-    return max(max(samples), -min(samples))
 
 
 def _dictionary_corrected(text: str) -> str:

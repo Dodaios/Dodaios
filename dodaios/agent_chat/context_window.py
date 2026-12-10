@@ -436,7 +436,19 @@ def parse_breakdown(markdown: str) -> Breakdown | None:
     return out
 
 
+_PROBE_CACHE_MAX_ENTRIES = 256
 _probe_cache: dict[str, tuple[float, float, Breakdown]] = {}
+
+
+def _store_probe_cache(sid: str, mtime: float, breakdown: Breakdown) -> None:
+    now_m = time.monotonic()
+    if len(_probe_cache) >= _PROBE_CACHE_MAX_ENTRIES:
+        stale = [k for k, v in _probe_cache.items() if (now_m - v[1]) >= _PROBE_CACHE_S]
+        for k in stale:
+            _probe_cache.pop(k, None)
+        while len(_probe_cache) >= _PROBE_CACHE_MAX_ENTRIES:
+            _probe_cache.pop(next(iter(_probe_cache)), None)
+    _probe_cache[sid] = (mtime, now_m, breakdown)
 
 
 def _probe_env(account: str | None) -> dict[str, str]:
@@ -528,5 +540,5 @@ async def probe_breakdown(
         return None
     breakdown = parse_breakdown(str(payload.get("result") or ""))
     if breakdown is not None:
-        _probe_cache[sid] = (mtime, time.monotonic(), breakdown)
+        _store_probe_cache(sid, mtime, breakdown)
     return breakdown

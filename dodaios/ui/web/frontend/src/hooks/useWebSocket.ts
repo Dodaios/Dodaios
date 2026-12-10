@@ -198,13 +198,15 @@ export function useWebSocket(): void {
           window.dispatchEvent(new CustomEvent("dodaios:bundle-changed", { detail: env.payload }));
         }
 
+        const tsMs = Math.floor(env.timestamp_ns / 1_000_000);
+
         pushEvent({
           id: `${env.timestamp_ns}-${env.trace_id.slice(0, 8)}`,
           name: env.event_name,
           layer: env.source_layer,
           // Backend sends wall-clock nanoseconds (time.time_ns()); JS Date wants
           // milliseconds. Without this divide new Date(ts) is "Invalid Date".
-          ts: Math.floor(env.timestamp_ns / 1_000_000),
+          ts: tsMs,
           trace_id: env.trace_id,
           payload: env.payload,
         });
@@ -234,11 +236,7 @@ export function useWebSocket(): void {
         // store, so this is a cheap no-op for every other event.
         useEventStore
           .getState()
-          .ingestThinkingEvent(
-            env.event_name,
-            env.payload,
-            Math.floor(env.timestamp_ns / 1_000_000),
-          );
+          .ingestThinkingEvent(env.event_name, env.payload, tsMs);
 
         // Live shell-command activity: the ToolExecutor's run_shell events
         // become lines on the deck's Terminals card. Pre-filtered on the
@@ -246,12 +244,7 @@ export function useWebSocket(): void {
         if (COMMAND_ACTIVITY_EVENTS.has(env.event_name)) {
           useCommandActivityStore
             .getState()
-            .ingest(
-              env.event_name,
-              env.trace_id,
-              env.payload,
-              Math.floor(env.timestamp_ns / 1_000_000),
-            );
+            .ingest(env.event_name, env.trace_id, env.payload, tsMs);
         }
 
         // A feature a macOS permission stopped: ONE toast with one button, only
@@ -316,7 +309,7 @@ export function useWebSocket(): void {
         // reducer ignores everything but the four text events.
         useHomeStore
           .getState()
-          .ingest(env.event_name, env.payload, Math.floor(env.timestamp_ns / 1_000_000));
+          .ingest(env.event_name, env.payload, tsMs);
 
         // Jarvis-Agents dashboard: build the live tree from the Phase-5.5 events.
         if (SUB_AGENT_EVENT_NAMES.has(env.event_name)) {
@@ -377,11 +370,10 @@ export function useWebSocket(): void {
               role: p.role,
               content: p.text,
               // ns → ms (see EventItem mapping above).
-              ts: Math.floor(env.timestamp_ns / 1_000_000),
+              ts: tsMs,
               thread_id: p.thread_id,
             };
             pushMessage(msg);
-            console.log("[ChatThinking] MessageSent role=", p.role);
             // Brain reply (or system diagnostic) has arrived — thinking off.
             // The "preamble" role is the Flash-Brain pre-ack; it does NOT end
             // the thinking state because the assistant's main reply is still
@@ -390,10 +382,8 @@ export function useWebSocket(): void {
               // Snapshot the live reasoning trace onto this reply so the
               // "Thought for Xs" disclosure can replay it. Also clears the flag.
               useEventStore.getState().finishThinking(msg.id);
-              console.log("[ChatThinking] reply → false");
             } else if (p.role === "system") {
               setChatThinking(false);
-              console.log("[ChatThinking] reply → false");
             }
           }
         }
@@ -409,7 +399,6 @@ export function useWebSocket(): void {
           };
           if (p.layer === "brain" || p.source_layer === "brain") {
             setChatThinking(false);
-            console.log("[ChatThinking] brain-error → false");
           }
           // A realtime provider failed or crossed families mid-call. This is
           // the ONLY channel that reaches the desktop surface, where the
@@ -523,7 +512,7 @@ export function useWebSocket(): void {
               text: p.text,
               threadId: p.thread_id ?? "",
               done: Boolean(p.done),
-              ts: Math.floor(env.timestamp_ns / 1_000_000),
+              ts: tsMs,
             });
           }
         }

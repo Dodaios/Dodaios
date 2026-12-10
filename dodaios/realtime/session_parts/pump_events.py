@@ -710,6 +710,7 @@ class _PumpEventsMixin(_HostBase):
             return None
         self._output_transcript.append(display)
         self._note_reply_delta()
+        joined_transcript = "".join(self._output_transcript)
         if (
             delegate_state is None
             and self._external_update is None
@@ -722,9 +723,7 @@ class _PumpEventsMixin(_HostBase):
             # answer repeated verbatim on the fragment "ich").
             # One-shot per armed reply: a genuine "repeat that"
             # that trips this once works on the next attempt.
-            stale_ref = self._match_stale_readback(
-                "".join(self._output_transcript)
-            )
+            stale_ref = self._match_stale_readback(joined_transcript)
             if stale_ref is not None:
                 self._stale_readback_refs.remove(stale_ref)
                 from dodaios.voice.action_phrases import (
@@ -753,7 +752,7 @@ class _PumpEventsMixin(_HostBase):
         # (BUG-089). Slot replacement keeps the growing snapshot
         # from evicting the other references.
         self._register_spoken_reference(
-            "".join(self._output_transcript),
+            joined_transcript,
             slot=f"turn:{self._turn_id or 'session'}",
         )
         await self._send_json(
@@ -1203,6 +1202,39 @@ class _PumpEventsMixin(_HostBase):
             # this turn boundary is the safe moment to rebuild.
             self._request_advised_rebuild()
 
+    def _validate_delegate_bridge(
+        self,
+        delegate_state: _DelegateTurnState,
+        *,
+        bridge_completed: bool,
+        bridge_text: str,
+        norm_bridge_text: str,
+        expected_bridge: str,
+        agent_brand: str,
+    ) -> tuple[bool, bool]:
+        if not bridge_completed:
+            return False, False
+        if delegate_state.bridge_direct_speech:
+            return True, False
+        allowed = {
+            _s._normalized_bridge_text(c)
+            for c in _s._delegate_bridge_texts(self._language)
+        }
+        allowed |= _s.all_instant_ack_lines(self._language, agent_brand=agent_brand)
+        allowed |= _s.all_progress_lines(self._language)
+        allowed.add(_s._normalized_bridge_text(expected_bridge))
+        contextual_ok = bool(
+            delegate_state.bridge_contextual
+            and bridge_text
+            and _s.contextual_ack_is_valid(
+                bridge_text,
+                utterance=delegate_state.user_text,
+                language=self._language,
+                extra_allowed_words=(agent_brand,),
+            )
+        )
+        return bool(norm_bridge_text in allowed or contextual_ok), contextual_ok
+
     async def _pump_hold_turn_for_delegate(self, delegate_state: _DelegateTurnState) -> None:
         """Hold the provider boundary for a delegate that owns the turn; play the bridge line."""
         bridge_completed = bool(
@@ -1220,41 +1252,18 @@ class _PumpEventsMixin(_HostBase):
         # grammar, the user's own words, no result marker).
         # Anything else is free-form output and stays muted.
         agent_brand = self._agent_brand()
-        allowed_bridge_lines = {
-            _s._normalized_bridge_text(candidate)
-            for candidate in _s._delegate_bridge_texts(
-                self._language
-            )
-        }
-        allowed_bridge_lines |= _s.all_instant_ack_lines(
-            self._language, agent_brand=agent_brand
-        )
-        allowed_bridge_lines |= _s.all_progress_lines(self._language)
         expected_bridge = (
             delegate_state.bridge_expected_text
             or next(iter(_s._delegate_bridge_texts(self._language)))
         )
-        allowed_bridge_lines.add(
-            _s._normalized_bridge_text(expected_bridge)
-        )
-        contextual_ok = bool(
-            delegate_state.bridge_contextual
-            and bridge_text
-            and _s.contextual_ack_is_valid(
-                bridge_text,
-                utterance=delegate_state.user_text,
-                language=self._language,
-                extra_allowed_words=(agent_brand,),
-            )
-        )
-        bridge_valid = bool(
-            bridge_completed
-            and (
-                delegate_state.bridge_direct_speech
-                or _s._normalized_bridge_text(bridge_text)
-                in allowed_bridge_lines
-                or contextual_ok
-            )
+        norm_bridge_text = _s._normalized_bridge_text(bridge_text) if bridge_text else ""
+        bridge_valid, contextual_ok = self._validate_delegate_bridge(
+            delegate_state,
+            bridge_completed=bridge_completed,
+            bridge_text=bridge_text,
+            norm_bridge_text=norm_bridge_text,
+            expected_bridge=expected_bridge,
+            agent_brand=agent_brand,
         )
         # A result that is ready BEFORE the first sample of the
         # line wins outright (no double-tap); a line that starts
@@ -1312,7 +1321,7 @@ class _PumpEventsMixin(_HostBase):
                         *_s._all_progress_pool_lines(self._language),
                     )
                     if _s._normalized_bridge_text(candidate)
-                    == _s._normalized_bridge_text(bridge_text)
+                    == norm_bridge_text
                 ),
                 bridge_text if contextual_ok else expected_bridge,
             )

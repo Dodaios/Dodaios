@@ -1462,6 +1462,7 @@ async def community_refresh(request: Request, response: Response) -> dict[str, A
 _MAX_CONTENT_BYTES = 256 * 1024
 # The same quarter hour the index itself caches for: reopening a card is free.
 _CONTENT_TTL_SECONDS = 900.0
+_CONTENT_CACHE_MAX_ENTRIES = 128
 _content_cache: dict[str, tuple[float, str, bool]] = {}
 
 
@@ -1510,7 +1511,14 @@ async def _download_text(raw_url: str, *, transport: Any = None) -> tuple[str, b
     # errors="replace": one broken byte must not hide the whole file, which is
     # the only thing this route exists to show.
     text = b"".join(chunks).decode("utf-8", errors="replace")
-    _content_cache[raw_url] = (time.time(), text, truncated)
+    now = time.time()
+    if len(_content_cache) >= _CONTENT_CACHE_MAX_ENTRIES:
+        expired = [k for k, v in _content_cache.items() if (now - v[0]) >= _CONTENT_TTL_SECONDS]
+        for k in expired:
+            _content_cache.pop(k, None)
+        while len(_content_cache) >= _CONTENT_CACHE_MAX_ENTRIES:
+            _content_cache.pop(next(iter(_content_cache)), None)
+    _content_cache[raw_url] = (now, text, truncated)
     return text, truncated
 
 

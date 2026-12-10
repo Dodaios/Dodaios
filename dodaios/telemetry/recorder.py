@@ -37,6 +37,12 @@ if TYPE_CHECKING:
 _TOP_LEVEL_FIELDS = frozenset({"trace_id", "timestamp_ns", "source_layer"})
 
 
+try:
+    import orjson as _orjson
+except ImportError:
+    _orjson = None  # type: ignore[assignment]
+
+
 def _json_default(value: Any) -> Any:
     """JSON encoder for the types the stdlib doesn't handle directly."""
     if isinstance(value, UUID):
@@ -48,6 +54,17 @@ def _json_default(value: Any) -> Any:
     if hasattr(value, "model_dump"):       # Pydantic
         return value.model_dump(mode="json")
     raise TypeError(f"Not JSON-serializable: {type(value).__name__}")
+
+
+def _dumps_telemetry_json(top: dict[str, Any]) -> str:
+    """Fast JSONL serializer preserving `_json_default` formatting."""
+    if _orjson is not None:
+        return _orjson.dumps(
+            top,
+            default=_json_default,
+            option=_orjson.OPT_NON_STR_KEYS | _orjson.OPT_PASSTHROUGH_DATACLASS,
+        ).decode("utf-8")
+    return json.dumps(top, default=_json_default, ensure_ascii=False)
 
 
 class FlightRecorder:
@@ -107,7 +124,10 @@ class FlightRecorder:
         bus.subscribe_all(self._on_event)
 
     async def _on_event(self, event: Event) -> None:
-        line = self._serialize_event(event)
+        if self._has_large_bytes(event):
+            line = await asyncio.to_thread(self._serialize_event, event)
+        else:
+            line = self._serialize_event(event)
         should_flush = False
         with self._lock:
             self._buffer.append(line)
@@ -116,28 +136,47 @@ class FlightRecorder:
         if should_flush:
             await self.flush()
 
+    def _has_large_bytes(self, event: Event) -> bool:
+        limit = self.blob_inline_limit_bytes
+        for f in dataclasses.fields(event):
+            val = getattr(event, f.name)
+            if isinstance(val, bytes) and len(val) > limit:
+                return True
+        return False
+
     # ---------------- Serialization ----------------
 
     def _serialize_event(self, event: Event) -> str:
-        data = dataclasses.asdict(event)
+        # Walk dataclass fields directly instead of dataclasses.asdict() so we
+        # never deep-copy every event payload on the hot EventBus path.
+        payload: dict[str, Any] = {}
+        limit = self.blob_inline_limit_bytes
+        for f in dataclasses.fields(event):
+            name = f.name
+            if name in ("timestamp_ns", "trace_id", "source_layer"):
+                continue
+            value = getattr(event, name)
+            if isinstance(value, UUID):
+                payload[name] = value.hex
+            elif isinstance(value, bytes) and len(value) > limit:
+                payload[name] = self._store_blob(value, hint=name)
+            elif dataclasses.is_dataclass(value) and not isinstance(value, type):
+                payload[name] = dataclasses.asdict(value)
+            else:
+                payload[name] = value
         # The contract says UUID, but this is a wildcard observer of EVERY
         # event, and a publisher that hands over a string trace id must cost
         # telemetry one line, not the event: ``.hex`` on a str raised here on
         # every dictation (2026-08-27) and the recorder dropped the event.
         trace_id = event.trace_id
         top: dict[str, Any] = {
-            "ts_ns": data.pop("timestamp_ns"),
+            "ts_ns": event.timestamp_ns,
             "trace_id": trace_id.hex if isinstance(trace_id, UUID) else str(trace_id),
             "event": type(event).__name__,
-            "layer": data.pop("source_layer", ""),
+            "layer": event.source_layer,
+            "payload": payload,
         }
-        data.pop("trace_id", None)
-        # Externalize into blobs any field that arrives as bytes.
-        for key, value in list(data.items()):
-            if isinstance(value, bytes) and len(value) > self.blob_inline_limit_bytes:
-                data[key] = self._store_blob(value, hint=key)
-        top["payload"] = data
-        return json.dumps(top, default=_json_default, ensure_ascii=False)
+        return _dumps_telemetry_json(top)
 
     def _store_blob(self, value: bytes, *, hint: str) -> dict[str, str]:
         digest = hashlib.sha256(value).hexdigest()[:16]

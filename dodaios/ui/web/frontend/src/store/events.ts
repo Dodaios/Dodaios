@@ -1,6 +1,15 @@
 import { create } from "zustand";
 import { browserPlaybackIsActive } from "@/lib/voiceOutputLevel";
 import type { MessageRole } from "@/types/messages";
+import {
+  applyEventTopicPatch,
+  deriveEventTopicSlots,
+  EMPTY_EVENT_TOPIC_SLOTS,
+  needsTopicSlotSync,
+  type EventItem,
+  type EventTopicSlots,
+} from "./eventTopics";
+export type { EventItem } from "./eventTopics";
 import type { CliConnectCoach, PendingTerminalCommand } from "./terminalCoach";
 import { readCachedAssistantName } from "@/lib/assistantNameCache";
 import { reuseHistoryRows } from "@/lib/historyRequests";
@@ -217,67 +226,9 @@ export function soloWindowFromSearch(search: string): boolean {
   return new URLSearchParams(search).get("solo") === "1";
 }
 
-export const SECTION_LABELS: Record<SectionId, string> = {
-  chats: "Chats",
-  agents: "Agents",
-  skills: "Skills",
-  plugins: "Plugins",
-  docs: "Docs",
-  mcps: "MCPs",
-  sessions: "Transcription",
-  costs: "Spend",
-  clis: "CLIs",
-  "cli-test-hub": "CLI Test Hub",
-  board: "Board",
-  languages: "Languages",
-  profile: "Profile",
-  memory: "Notes",
-  apikeys: "API Keys",
-  computers: "Computers",
-  settings: "Settings",
-  telephony: "Telephony",
-  "telephony-setup": "Telephony setup",
-  socials: "Socials",
-  taskbar: "Taskbar",
-  feedback: "Feedback",
-  "agent-instructions": "Assistant",
-  appshots: "Appshots",
-  shortcuts: "Keyboard shortcuts",
-  pets: "My Pets",
-  designs: "Designs",
-  phone: "Phone",
-  notifications: "Notifications",
-  dictionary: "Dictionary",
-  dictation: "Dictation",
-  // Plain English, deliberately NOT the "{name} Voice" brand: these labels are
-  // read back by the voice-navigation toast, which does not interpolate the
-  // assistant name. Naming the sub-section is also the more useful readback.
-  "voice-shortcuts": "Voice Shortcuts",
-  "voice-language": "Dictation Language",
-  "voice-api-keys": "Voice Input Keys",
-  visualization: "Nodes",
-  "agentic-ide": "Agentic IDE",
-  "chat-workspace": "Chat",
-  "agentic-ide-classic": "Terminal grid",
-  marketplace: "Marketplace",
-  "learning-book": "Learning book",
-  "self-build": "Built for you",
-  "self-improvement": "Self-improvement",
-  folio: "Ideas & Implementation",
-  factory: "Factory",
-  trust: "Trust and privacy",
-};
+export { SECTION_LABELS } from "./sectionLabels";
 // The i18n keys of the labels live beside this file: one table, moved out to keep this module in bounds.
 export { SECTION_LABEL_KEYS } from "./sectionLabelKeys";
-
-export interface EventItem {
-  id: string;
-  name: string;
-  layer?: string;
-  ts: number;
-  trace_id?: string;
-  payload?: unknown;
-}
 
 export interface Toast {
   id: string;
@@ -455,7 +406,7 @@ function reduceAgentAttention(prev: AgentAttentionState, name: string, payload: 
   return null;
 }
 
-interface EventStore {
+interface EventStore extends EventTopicSlots {
   events: EventItem[];
   voiceState: VoiceState;
   browserVoiceSession: { provider: string; model: string } | null;
@@ -697,6 +648,7 @@ function scheduleToastExpiry(
 
 export const useEventStore = create<EventStore>((set, get) => ({
   events: [],
+  ...EMPTY_EVENT_TOPIC_SLOTS,
   voiceState: "idle",
   browserVoiceSession: null,
   voiceReady: false,
@@ -740,7 +692,10 @@ export const useEventStore = create<EventStore>((set, get) => ({
       const next = [e, ...state.events];
       if (next.length > MAX_EVENTS) next.length = MAX_EVENTS;
       const nextAttention = reduceAgentAttention(state.agentAttention, e.name, e.payload);
-      return nextAttention ? { events: next, agentAttention: nextAttention } : { events: next };
+      const patch: Partial<EventStore> = nextAttention
+        ? { events: next, agentAttention: nextAttention }
+        : { events: next };
+      return applyEventTopicPatch(patch, e);
     }),
 
   setAgentAttention: (patch) =>
@@ -756,7 +711,7 @@ export const useEventStore = create<EventStore>((set, get) => ({
   setVoiceReady: (ready) => set({ voiceReady: ready }),
   setConnected: (c) => set({ connected: c }),
   setWarming: (warming) => set({ wsWarming: warming }),
-  clearEvents: () => set({ events: [] }),
+  clearEvents: () => set({ events: [], ...EMPTY_EVENT_TOPIC_SLOTS }),
   setActiveSection: (s) => set({ activeSection: landingSection(s) }),
 
   requestVisual: (target = "latest") =>
@@ -992,3 +947,15 @@ export const useEventStore = create<EventStore>((set, get) => ({
 
   setPendingInstallCliName: (name) => set({ pendingInstallCliName: name }),
 }));
+
+// Keep targeted topic slots synchronized when callers (e.g. unit tests) replace
+// `events` directly via `useEventStore.setState({ events: [...] })` instead of
+// going through `pushEvent`. Production `pushEvent` updates slots in O(1) via
+// the internal `set` closure and never pays this scan.
+const _rawSetState = useEventStore.setState;
+useEventStore.setState = ((partial: Parameters<typeof _rawSetState>[0], replace?: boolean) => {
+  if (needsTopicSlotSync(partial)) {
+    return _rawSetState({ ...partial, ...deriveEventTopicSlots(partial.events) }, replace as never);
+  }
+  return _rawSetState(partial, replace as never);
+}) as typeof _rawSetState;

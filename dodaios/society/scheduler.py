@@ -98,9 +98,26 @@ class SocietyScheduler:
         self._preflight = preflight
         self._trace_cap = trace_message_cap
         self._delivery_lock = asyncio.Lock()
+        self._has_pending_deliveries = False
+        self._delivery_wake: asyncio.Event | None = None
         #: run_id → agent_id of work the scheduler started and has not seen end.
         self._running: dict[str, str] = {}
         self._unsubscribe: Callable[[], None] | None = None
+
+    @property
+    def has_pending_deliveries(self) -> bool:
+        """True while at least one conversation had a deferred/busy delivery."""
+        return self._has_pending_deliveries
+
+    def bind_delivery_wake(self, event: asyncio.Event) -> None:
+        """Attach the runtime's delivery wake event so new/busy work wakes immediately."""
+        self._delivery_wake = event
+
+    def notify_delivery_pending(self) -> None:
+        self._has_pending_deliveries = True
+        wake = self._delivery_wake
+        if wake is not None:
+            wake.set()
 
     # ------------------------------------------------------------ wiring
 
@@ -145,6 +162,7 @@ class SocietyScheduler:
         elif env.msg_type in _DELIVERED and env.to_agent and env.to_agent != _USER:
             # Envelopes for the person (HOLD/RELEASE on approvals) are read by
             # the UI, the bar and voice — never delivered to a roster row.
+            self.notify_delivery_pending()
             await self.drain_deliveries()
 
     async def _veto(self, env: SocietyEnvelope, reason: FailureReason, detail: str) -> None:
@@ -302,6 +320,7 @@ class SocietyScheduler:
         canonical one), so ordering only matters within one sender's queue.
         """
         if self._delivery_lock.locked():
+            self.notify_delivery_pending()
             return
         async with self._delivery_lock:
             busy: set[tuple[str | None, str]] = set()
@@ -322,6 +341,7 @@ class SocietyScheduler:
                     continue
                 if not await self._on_deliver(env):
                     busy.add(conversation)
+            self._has_pending_deliveries = bool(busy)
 
     async def _record_assignment_reply(self, env: SocietyEnvelope) -> bool:
         """Assignment outcomes belong to the watcher, not a second chat turn."""

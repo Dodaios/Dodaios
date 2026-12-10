@@ -54,14 +54,20 @@ _STATE_COLORS: dict[JarvisState, tuple[int, int, int]] = {
 }
 
 
+_ICON_CACHE: dict[tuple[JarvisState, int], Any] = {}
+
+
 def _make_icon(state: JarvisState, size: int = 64) -> Any:
-    """Returns a PIL image for the tray.
+    """Returns a PIL image for the tray (cached per state/size).
 
     IDLE uses ``assets/icons/dodaios.ico`` (user branding); active states
     get a colored circle — so the state feedback is preserved while the
     user still sees the real Jarvis logo by default.
     """
-    from PIL import Image, ImageDraw  # type: ignore[import-untyped]
+    cache_key = (state, size)
+    cached = _ICON_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
 
     if state == JarvisState.IDLE:
         from dodaios.ui.icon_utils import (
@@ -71,7 +77,10 @@ def _make_icon(state: JarvisState, size: int = 64) -> Any:
 
         ico = load_ico_as_pil_image(project_icon_path(), size=size)
         if ico is not None:
+            _ICON_CACHE[cache_key] = ico
             return ico
+
+    from PIL import Image, ImageDraw  # type: ignore[import-untyped]
 
     color = _STATE_COLORS[state]
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -82,6 +91,7 @@ def _make_icon(state: JarvisState, size: int = 64) -> Any:
         (center - 6, center - 6, center + 6, center + 6),
         fill=(255, 255, 255, 230),
     )
+    _ICON_CACHE[cache_key] = img
     return img
 
 
@@ -128,6 +138,7 @@ class JarvisTray:
         self._presence = TrayPresenceProbe(self._presence_query)
         self._stopping = threading.Event()
         self._background_mode: str | None = None
+        self._command_stream_active = False
 
     @property
     def ready(self) -> bool:
@@ -262,7 +273,8 @@ class JarvisTray:
         finally:
             self._notify_unavailable()
             self._setup_complete.clear()
-            self._command_queue.put(_QUEUE_STOP)
+            if self._command_stream_active:
+                self._command_queue.put(_QUEUE_STOP)
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -351,7 +363,8 @@ class JarvisTray:
         self._ready.clear()
         self._setup_complete.clear()
         self._presence.stop()
-        self._command_queue.put(_QUEUE_STOP)
+        if self._command_stream_active:
+            self._command_queue.put(_QUEUE_STOP)
         if self._icon is not None:
             icon = self._icon
 
@@ -411,6 +424,7 @@ class JarvisTray:
         """
         aq: asyncio.Queue[TrayCommand] = asyncio.Queue()
         loop = asyncio.get_running_loop()
+        self._command_stream_active = True
 
         def _forwarder() -> None:
             while not self._stopping.is_set():
