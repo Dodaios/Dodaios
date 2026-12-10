@@ -8551,7 +8551,8 @@
       "annotate_screenshot_badge": "Screenshot",
       "annotate_screenshot_preview": "Preview annotated screenshot",
       "annotate_screenshot_open": "Preview annotated screenshot for {page}",
-      "annotate_screenshot_title": "Annotated screenshot · {page}"
+      "annotate_screenshot_title": "Annotated screenshot · {page}",
+      "search_engine": "Search engine"
     },
     "all_open": "Every tab is already open",
     "close_tab": "Close tab",

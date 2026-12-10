@@ -15,7 +15,6 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
   ChevronDown,
   ChevronUp,
   Code2,
@@ -43,7 +42,17 @@ import {
   type ElectronBrowserTab,
 } from "@/lib/electronBrowser";
 import { SidePanelOnScreen } from "../sidePanelOnScreen";
-import { browserShortcuts, readBrowserInput, wordFromBrokenAddress } from "./browserAddress";
+import {
+  forgetBrowserAddress,
+  getBrowserSearchEngine,
+  isTransientChallengeUrl,
+  readBrowserInput,
+  rememberBrowserAddress,
+  restoredBrowserAddress,
+  wordFromBrokenAddress,
+  type BrowserSearchEngineId,
+} from "./browserAddress";
+import { BrowserStartPage } from "./BrowserStartPage";
 import {
   burnAnnotationsOntoImageDataUrl,
   resolveActiveComposerTarget,
@@ -57,28 +66,9 @@ import { useIdeBrowserLinkStore } from "./ideBrowserLinks";
 import { useNativeBrowserArea } from "./nativeBrowserArea";
 import { useNativeBrowserBoundsSync } from "./useNativeBrowserBoundsSync";
 
-const URL_KEY = "jarvis.agenticIde.browserUrl.v1";
 const SURFACE_ID = "ide-browser";
 const iconBtn =
   "shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-40";
-
-function restoredAddress(): string {
-  try {
-    const value = localStorage.getItem(URL_KEY) || "";
-    return /^https?:\/\//i.test(value) ? value : "";
-  } catch {
-    return "";
-  }
-}
-
-function remember(url: string): void {
-  if (!/^https?:\/\//i.test(url)) return;
-  try {
-    localStorage.setItem(URL_KEY, url);
-  } catch {
-    // Browsing still works when storage is unavailable.
-  }
-}
 
 function tabLabel(tab: ElectronBrowserTab, fallback: string): string {
   if (tab.title && tab.title.trim()) return tab.title.trim();
@@ -102,12 +92,16 @@ export function NativeElectronBrowser() {
   const visible = useOnScreen(stageRef);
 
   const [initialUrl] = useState(() => {
-    const stored = restoredAddress();
+    const stored = restoredBrowserAddress();
     return wordFromBrokenAddress(stored) ? "" : stored;
   });
   const [surface, setSurface] = useState<ElectronBrowserState | null>(null);
+  const surfaceRef = useRef<ElectronBrowserState | null>(null);
+  surfaceRef.current = surface;
+  const hydratedRef = useRef(false);
+  const [searchEngine, setSearchEngine] = useState<BrowserSearchEngineId>(getBrowserSearchEngine);
   const [address, setAddress] = useState(() => {
-    const stored = restoredAddress();
+    const stored = restoredBrowserAddress();
     return wordFromBrokenAddress(stored) || stored;
   });
   const [findOpen, setFindOpen] = useState(false);
@@ -155,12 +149,17 @@ export function NativeElectronBrowser() {
       if (!mounted || next.surfaceId !== SURFACE_ID) return;
       setSurface(next);
       if (next.url && next.url !== "about:blank") {
-        remember(next.url);
+        rememberBrowserAddress(next.url);
         if (document.activeElement !== addressRef.current) {
           setAddress(next.url);
         }
-      } else if (document.activeElement !== addressRef.current) {
-        setAddress("");
+      } else {
+        if (hydratedRef.current && next.tabs.length === 0) {
+          forgetBrowserAddress();
+        }
+        if (document.activeElement !== addressRef.current) {
+          setAddress("");
+        }
       }
     });
 
@@ -193,17 +192,45 @@ export function NativeElectronBrowser() {
         })
       : () => {};
 
+    const applyInitialSnapshot = (resolved: ElectronBrowserState) => {
+      hydratedRef.current = true;
+      setSurface(resolved);
+      if (typeof resolved.annotateMode === "boolean") {
+        setAnnotateMode(resolved.annotateMode);
+      }
+      if (resolved.url && resolved.url !== "about:blank") {
+        rememberBrowserAddress(resolved.url);
+        if (document.activeElement !== addressRef.current) {
+          setAddress(resolved.url);
+        }
+      } else {
+        if (resolved.tabs.length === 0) {
+          forgetBrowserAddress();
+        }
+        if (document.activeElement !== addressRef.current) {
+          setAddress("");
+        }
+      }
+    };
+
     void bridge
       .ensureSurface(SURFACE_ID, { url: initialUrl || undefined })
       .then((snap) => {
         if (!mounted || !snap) return;
-        setSurface(snap);
-        if (typeof snap.annotateMode === "boolean") {
-          setAnnotateMode(snap.annotateMode);
+        const staleChallengeTabs = snap.tabs.filter((tab) => isTransientChallengeUrl(tab.url));
+        if (staleChallengeTabs.length === 0) {
+          applyInitialSnapshot(snap);
+          return;
         }
-        if (snap.url && snap.url !== "about:blank" && document.activeElement !== addressRef.current) {
-          setAddress(snap.url);
-        }
+        forgetBrowserAddress();
+        void (async () => {
+          let latest = snap;
+          for (const tab of staleChallengeTabs) {
+            const closed = await bridge.closeTab(SURFACE_ID, tab.id).catch(() => null);
+            if (closed?.state) latest = closed.state;
+          }
+          if (mounted) applyInitialSnapshot(latest);
+        })();
       });
 
     return () => {
@@ -238,15 +265,15 @@ export function NativeElectronBrowser() {
   useEffect(() => {
     if (!pending || !bridge) return;
     useIdeBrowserLinkStore.getState().take(pending.id);
-    remember(pending.url);
+    rememberBrowserAddress(pending.url);
     setAddress(pending.url);
     const activeUrl = surface?.url || "";
-    if (!activeUrl || activeUrl === "about:blank") {
+    if (surface && surface.tabs.length > 0 && (!activeUrl || activeUrl === "about:blank")) {
       void bridge.navigate(SURFACE_ID, pending.url);
     } else {
       void bridge.newTab(SURFACE_ID, pending.url);
     }
-  }, [pending, bridge, surface?.url]);
+  }, [pending, bridge, surface]);
 
   // Capture a crisp PNG snapshot when occluded by a modal/popover so there is no white flash.
   // Visibility/occlusion itself is applied immediately by `syncBounds` so dialogs
@@ -293,16 +320,20 @@ export function NativeElectronBrowser() {
   const openUrl = useCallback(
     (nextUrl: string) => {
       if (!bridge) return;
-      remember(nextUrl);
+      rememberBrowserAddress(nextUrl);
       setAddress(nextUrl);
-      void bridge.navigate(SURFACE_ID, nextUrl);
+      if (!surfaceRef.current || surfaceRef.current.tabs.length === 0) {
+        void bridge.newTab(SURFACE_ID, nextUrl);
+      } else {
+        void bridge.navigate(SURFACE_ID, nextUrl);
+      }
     },
     [bridge],
   );
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    const parsed = readBrowserInput(address);
+    const parsed = readBrowserInput(address, searchEngine);
     if (!parsed) return;
     addressRef.current?.blur();
     openUrl(parsed.url);
@@ -867,51 +898,15 @@ export function NativeElectronBrowser() {
         className="relative min-h-0 flex-1 overflow-hidden bg-background"
       >
         {showStartPage ? (
-          <div className="flex h-full flex-col overflow-y-auto bg-gradient-to-b from-muted/40 to-background p-4">
-            <div className="mx-auto my-auto w-full max-w-lg py-5">
-              <h2 className="mb-5 flex items-center gap-3 text-2xl font-semibold tracking-tight">
-                <Globe aria-hidden size={26} className="text-muted-foreground" />
-                {title}
-              </h2>
-              <form
-                onSubmit={handleSubmit}
-                className="flex h-12 items-center rounded-xl border border-border bg-background px-3 shadow-sm focus-within:ring-2 focus-within:ring-ring"
-              >
-                <Search size={16} aria-hidden className="shrink-0 text-muted-foreground" />
-                <input
-                  className="h-full min-w-0 flex-1 rounded-md bg-transparent px-2 text-sm outline-none"
-                  value={address}
-                  onChange={(event) => setAddress(event.target.value)}
-                  aria-label={t("ide_side_panel.browser.address")}
-                  placeholder={t("ide_side_panel.browser.placeholder")}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-                <button
-                  type="submit"
-                  className={iconBtn}
-                  disabled={!address.trim()}
-                  aria-label={t("ide_side_panel.browser.address")}
-                >
-                  <ArrowRight size={16} />
-                </button>
-              </form>
-              <div className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(7rem,1fr))] gap-2">
-                {browserShortcuts.map((site) => (
-                  <button
-                    key={site.name}
-                    type="button"
-                    onClick={() => openUrl(site.url)}
-                    title={site.url}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background px-3 py-2 text-sm hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {site.name}
-                    <ArrowUpRight size={14} aria-hidden className="text-muted-foreground" />
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
+          <BrowserStartPage
+            title={title}
+            address={address}
+            onAddressChange={setAddress}
+            onSubmit={handleSubmit}
+            onOpenShortcut={openUrl}
+            searchEngine={searchEngine}
+            onSearchEngineChange={setSearchEngine}
+          />
         ) : (
           <>
             {occluded && snapshotUrl && (

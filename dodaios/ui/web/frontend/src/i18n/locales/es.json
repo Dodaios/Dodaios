@@ -8551,7 +8551,8 @@
       "annotate_screenshot_badge": "Captura",
       "annotate_screenshot_preview": "Ver captura anotada",
       "annotate_screenshot_open": "Ver captura anotada de {page}",
-      "annotate_screenshot_title": "Captura anotada · {page}"
+      "annotate_screenshot_title": "Captura anotada · {page}",
+      "search_engine": "Buscador"
     },
     "all_open": "Todas las pestañas ya están abiertas",
     "close_tab": "Cerrar pestaña",

@@ -8551,7 +8551,8 @@
       "annotate_screenshot_badge": "Screenshot",
       "annotate_screenshot_preview": "Annotierten Screenshot ansehen",
       "annotate_screenshot_open": "Annotierten Screenshot für {page} ansehen",
-      "annotate_screenshot_title": "Annotierter Screenshot · {page}"
+      "annotate_screenshot_title": "Annotierter Screenshot · {page}",
+      "search_engine": "Suchmaschine"
     },
     "all_open": "Alle Tabs sind bereits offen",
     "close_tab": "Tab schließen",

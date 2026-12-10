@@ -8551,7 +8551,8 @@
       "annotate_screenshot_badge": "截图",
       "annotate_screenshot_preview": "预览带批注的截图",
       "annotate_screenshot_open": "预览 {page} 的带批注截图",
-      "annotate_screenshot_title": "带批注的截图 · {page}"
+      "annotate_screenshot_title": "带批注的截图 · {page}",
+      "search_engine": "搜索引擎"
     },
     "all_open": "所有标签页都已打开",
     "close_tab": "关闭标签页",

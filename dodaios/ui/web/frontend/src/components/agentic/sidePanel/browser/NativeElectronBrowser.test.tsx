@@ -435,4 +435,90 @@ describe("NativeElectronBrowser via BrowserTab", () => {
     expect(bridge.setOccluded).not.toHaveBeenCalledWith("ide-browser", true);
     expect(screen.queryByTestId("electron-browser-occlusion-snapshot")).toBeNull();
   });
+
+  it("clears stale /sorry/index challenge tabs and storage on open and searches with DuckDuckGo by default", async () => {
+    const sorryUrl =
+      "https://www.google.com/sorry/index?continue=https://www.google.com/search%3Fq%3Dweather%2520berlin";
+    localStorage.setItem("jarvis.agenticIde.browserUrl.v1", sorryUrl);
+
+    const emptyState = makeState({
+      activeTabId: null,
+      url: "",
+      title: "",
+      tabs: [],
+    });
+    const staleState = makeState({
+      activeTabId: "tab_sorry",
+      url: sorryUrl,
+      title: "",
+      tabs: [
+        { id: "tab_sorry", url: sorryUrl, title: "", favicon: "", isLoading: false },
+      ],
+    });
+    const { bridge } = installFakeBridge(staleState);
+    (bridge.closeTab as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      state: emptyState,
+    });
+
+    render(<BrowserTab />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Stored /sorry/index URL was discarded before calling ensureSurface
+    expect(bridge.ensureSurface).toHaveBeenCalledWith("ide-browser", { url: undefined });
+    // Any stale /sorry/index tab still alive in the Electron surface is closed on open
+    expect(bridge.closeTab).toHaveBeenCalledWith("ide-browser", "tab_sorry");
+    expect(localStorage.getItem("jarvis.agenticIde.browserUrl.v1")).toBeNull();
+
+    // Clean start page is shown with DuckDuckGo selected by default
+    expect(screen.getByTestId("browser-search-engine-duckduckgo").getAttribute("aria-checked")).toBe("true");
+
+    // Searching from the start page opens a new tab on DuckDuckGo (since tabs list is empty)
+    const addressInput = screen.getByTestId("ide-browser-address");
+    fireEvent.change(addressInput, { target: { value: "weather berlin" } });
+    fireEvent.submit(addressInput.closest("form")!);
+
+    expect(bridge.newTab).toHaveBeenCalledWith(
+      "ide-browser",
+      "https://duckduckgo.com/?q=weather%20berlin",
+    );
+    expect(localStorage.getItem("jarvis.agenticIde.browserUrl.v1")).toBe(
+      "https://duckduckgo.com/?q=weather%20berlin",
+    );
+  });
+
+  it("forgets persisted URL when a tab redirects to a challenge page or all tabs are closed", async () => {
+    const initial = makeState({ url: "https://example.com/", title: "Example" });
+    const { emitState } = installFakeBridge(initial);
+
+    render(<BrowserTab />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(localStorage.getItem("jarvis.agenticIde.browserUrl.v1")).toBe("https://example.com/");
+
+    act(() => {
+      emitState(
+        makeState({
+          url: "https://www.google.com/sorry/index?continue=https://www.google.com/search%3Fq%3Dtest",
+        }),
+      );
+    });
+    expect(localStorage.getItem("jarvis.agenticIde.browserUrl.v1")).toBeNull();
+
+    act(() => {
+      emitState(makeState({ url: "https://github.com/", title: "GitHub" }));
+    });
+    expect(localStorage.getItem("jarvis.agenticIde.browserUrl.v1")).toBe("https://github.com/");
+
+    act(() => {
+      emitState(makeState({ activeTabId: null, url: "", title: "", tabs: [] }));
+    });
+    expect(localStorage.getItem("jarvis.agenticIde.browserUrl.v1")).toBeNull();
+  });
 });

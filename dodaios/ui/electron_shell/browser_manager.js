@@ -868,13 +868,22 @@ class BrowserSurfaceManager {
   }
 
   navigate(surfaceId, url) {
-    const surface = this.surfaces.get(String(surfaceId)) || this.ensureSurface(surfaceId);
-    const active = this._activeTab(this.surfaces.get(String(surfaceId)));
-    if (!active || !isAllowedWebUrl(url)) {
+    if (!isAllowedWebUrl(url)) {
       return { ok: false, reason: "bad_url" };
     }
-    this._loadUrlOnTab(this.surfaces.get(String(surfaceId)), active, url);
-    return { ok: true, state: this.getSurfaceSnapshot(surfaceId) };
+    const id = String(surfaceId);
+    if (!this.surfaces.has(id)) {
+      this.ensureSurface(id, { url });
+      return { ok: true, state: this.getSurfaceSnapshot(id) };
+    }
+    const surface = this.surfaces.get(id);
+    const active = this._activeTab(surface);
+    if (!active) {
+      this._createTab(surface, url);
+      return { ok: true, state: this.getSurfaceSnapshot(id) };
+    }
+    this._loadUrlOnTab(surface, active, url);
+    return { ok: true, state: this.getSurfaceSnapshot(id) };
   }
 
   newTab(surfaceId, url = "") {

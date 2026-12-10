@@ -218,6 +218,16 @@ test("BrowserSurfaceManager.hideAllSurfaces detaches views while keeping tabs an
     assert.equal(snap.occluded, false);
     assert.equal(snap.tabs.length, 1);
     assert.equal(snap.url, "https://github.com/");
+
+    // Closing the last tab and navigating afterwards opens a fresh tab instead of failing.
+    const tabId = snap.tabs[0].id;
+    const closed = mgr.closeTab("ide-browser", tabId);
+    assert.equal(closed.ok, true);
+    assert.equal(closed.state.tabs.length, 0);
+    const nav = mgr.navigate("ide-browser", "https://duckduckgo.com/?q=test");
+    assert.equal(nav.ok, true);
+    assert.equal(nav.state.tabs.length, 1);
+    assert.equal(nav.state.url, "https://duckduckgo.com/?q=test");
   } finally {
     Module._load = origLoad;
     delete require.cache[managerPath];
