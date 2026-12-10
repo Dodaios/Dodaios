@@ -12,6 +12,19 @@ from dodaios.agent_chat.speed import normalize_speed, speed_args
 
 ModelCatalogs = dict[str, list[dict[str, Any]]]
 
+_MODEL_FAMILY_FILLER = frozenset({"agent", "agents", "agenten", "cli", "model", "models", "code"})
+
+
+def cli_names_model_family(spoken: str, model: str) -> bool:
+    """True when an unknown ``cli`` names ``model``'s family (e.g. 'gemini' + 'gemini-4-neon')."""
+    if not spoken or not model:
+        return False
+    spoken_tokens = [t for t in _tokens(spoken) if t not in _MODEL_FAMILY_FILLER]
+    if not spoken_tokens or any(len(t) < 2 for t in spoken_tokens):
+        return False
+    model_tokens = set(_tokens(model))
+    return bool(model_tokens) and all(t in model_tokens for t in spoken_tokens)
+
 
 def catalog_scope_for_launch(
     args: Mapping[str, Any],

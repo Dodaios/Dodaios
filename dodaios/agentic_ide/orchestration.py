@@ -81,7 +81,7 @@ _WORKSPACE_ACTIONS = frozenset({"open_workspace", "restore", "show"})
 MAX_THREADS_PER_REQUEST = 16
 # What a chat thread takes besides a task; the rest belongs to terminal panes.
 _THREAD_ACTIONS = frozenset(
-    {"resolve", "send", "observe", "context", "interrupt", "watch", "respond"}
+    {"resolve", "send", "observe", "inspect", "context", "interrupt", "watch", "respond"}
 )
 # How much of an agent's last prompt the status board repeats.
 _STATUS_JOB_CHARS = 200
@@ -1092,6 +1092,8 @@ class WorkspaceOrchestrator:
 
         installed, folder = await _installed_clis(), place["folder"]
         entries = [e for e in (args.get("agents") or []) if isinstance(e, dict)]
+        if refusal := pane_launch.first_unknown_cli(entries or [args], args):
+            return refusal
         needs_catalog = args.get("model") or args.get("speed") or any(
             e.get("model") or e.get("speed") for e in entries
         )
@@ -1120,11 +1122,9 @@ class WorkspaceOrchestrator:
         live: dict[str, list[dict[str, Any]]] | None, folder: str,
     ) -> Any:
         """The provider for a group and its canonical model and speed, or a refusal."""
-        cli = _coding_cli(spoken) if spoken else None
-        if spoken and cli is None:
-            from .pane_launch import unknown_cli
-
-            return unknown_cli(spoken)
+        cli, refusal = pane_launch.resolve_spoken_cli(spoken, picks["model"])
+        if refusal is not None:
+            return refusal
         row = chat_provider(cli) if cli else None
         if not cli and not picks["model"]:
             row = self.threads.default_provider(service, _default_cli())
@@ -1309,7 +1309,7 @@ class WorkspaceOrchestrator:
                 ),
                 "target": target,
             }
-        if action in {"observe", "context", "resolve"}:
+        if action in {"observe", "inspect", "context", "resolve"}:
             skip = None
             if action == "context":
                 # Pages of the whole conversation, newest first: the cursor says

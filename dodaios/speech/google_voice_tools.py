@@ -78,6 +78,12 @@ _RULES_FILE_BYTES = 24_000
 _RULES_FILE_MARGIN = 500
 #: How much of a tool's description the list carries when there is room for all of it.
 _DESCRIPTION_CHARS = 240
+#: Concise description cap for priority tools when external plugins overflow the 24 KB window.
+_PRIORITY_CUT_DESCRIPTION_CHARS = 160
+#: Share of the tool catalog budget reserved for priority-tool descriptions when cutting.
+_PRIORITY_CUT_BUDGET_RATIO = 0.65
+#: Official client prefixes MCP tools with ``mcp_<server>_`` and enforces a 64-char regex.
+_MCP_NAME_MAX_CHARS = 64 - len(f"mcp_{MCP_TOOLS_SERVER_NAME}_")
 _MORE_TOOLS = (
     "- {count} more tools are not listed here: read a tool's schema file before you "
     "call one of them.\n"
@@ -175,7 +181,12 @@ _RULES = (
     "off in this call and must NEVER be called; use only the {product} MCP tools through "
     "call_mcp_tool (server \"dodaios\") for all actions, files, coding agents, and system "
     "work. On an explicit agent order, dispatch promptly and report the creation receipt or "
-    "the actual refusal. For screenshots the person sent, use get_call_context for this "
+    "the actual refusal. For workspace-orchestrate: to start a new coding agent, call "
+    "action \"create\" directly without calling status or society-agent-catalog first, write "
+    "prompt in English with a clear done condition, and omit cli when naming a model (or use "
+    "canonical CLI names like antigravity, claude, codex); to look up an existing coding agent "
+    "or thread, call action \"find\" and then observe or context on its terminal_id. "
+    "For screenshots the person sent, use get_call_context for this "
     "call's image IDs in capture order. Pass the selected ID in image_refs. A gallery ID "
     "cannot be handed off. "
     "Use show_on_screen (server \"dodaios\") during the call to send written answers, "
@@ -399,15 +410,49 @@ def _omitted_note(
     return _MORE_TOOLS.format(count=len(omitted))
 
 
+def _mcp_wire_name(name: str) -> str:
+    """Keep MCP tool names within the client's 64-char limit after ``mcp_dodaios_``."""
+    if len(name) <= _MCP_NAME_MAX_CHARS:
+        return name
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:10]
+    prefix_len = _MCP_NAME_MAX_CHARS - len(digest) - 1
+    return f"{name[:prefix_len]}_{digest}"
+
+
+def _priority_description_limit(
+    priority: list[Any], budget: int,
+) -> int:
+    """Longest description length (up to ``_PRIORITY_CUT_DESCRIPTION_CHARS``) fitting ``budget``."""
+    if not priority or budget <= 0:
+        return 0
+    if len(_catalog(priority, 0).encode("utf-8")) > budget:
+        return 0
+    if len(_catalog(priority, _PRIORITY_CUT_DESCRIPTION_CHARS).encode("utf-8")) <= budget:
+        return _PRIORITY_CUT_DESCRIPTION_CHARS
+    fits, too_long = 0, _PRIORITY_CUT_DESCRIPTION_CHARS
+    while too_long - fits > 1:
+        limit = (fits + too_long) // 2
+        if len(_catalog(priority, limit).encode("utf-8")) <= budget:
+            fits = limit
+        else:
+            too_long = limit
+    return fits
+
+
 def _cut_catalog(
     items: list[Any], room: int, *, catalog_names: Mapping[str, str] | None = None,
 ) -> str:
-    """As many tools as fit, by name and arguments, and how many are missing."""
+    """As many tools as fit, keeping concise descriptions for core priority tools."""
     head = "\n## Tools\n"
+    priority = [item for item in items if _tool_rank(item, catalog_names) == 0]
+    priority_limit = _priority_description_limit(
+        priority, int(room * _PRIORITY_CUT_BUDGET_RATIO),
+    )
     kept: list[str] = []
     size = len(head.encode("utf-8"))
     for index, item in enumerate(items):
-        line = _tool_line(item, 0) + "\n"
+        limit = priority_limit if _tool_rank(item, catalog_names) == 0 else 0
+        line = _tool_line(item, limit) + "\n"
         note = _omitted_note(items[index + 1 :], catalog_names)
         if size + len((line + note).encode("utf-8")) > room:
             break
@@ -575,20 +620,38 @@ class GoogleVoiceTools:
 
     @property
     def declarations(self) -> tuple[dict[str, Any], ...]:
-        return self.bridge.declarations if self.bridge is not None else ()
+        raw = self.bridge.declarations if self.bridge is not None else ()
+        if not raw:
+            return ()
+        return tuple(
+            {**d, "name": _mcp_wire_name(str(d["name"]))}
+            if len(str(d.get("name", ""))) > _MCP_NAME_MAX_CHARS
+            else d
+            for d in raw
+        )
+
+    def _bridge_wire_name(self, mcp_name: str) -> str:
+        """Map an MCP-exposed tool name back to the RealtimeToolBridge wire name."""
+        if self.bridge is None:
+            return mcp_name
+        for d in self.bridge.declarations:
+            orig = str(d.get("name", ""))
+            if orig == mcp_name or _mcp_wire_name(orig) == mcp_name:
+                return orig
+        return mcp_name
 
     @property
     def has_tools(self) -> bool:
         """Whether this harness exposes actual Dodaios tools (not only call meta-tools)."""
-        return bool(self.bridge is not None and self.declarations)
+        return bool(self.bridge is not None and self.bridge.declarations)
 
     def _catalog_names(self) -> dict[str, str]:
         resolver = getattr(self.bridge, "catalog_name", None)
         if not callable(resolver):
             return {}
         return {
-            str(d["name"]): str(resolver(d["name"]))
-            for d in self.declarations
+            _mcp_wire_name(str(d["name"])): str(resolver(d["name"]))
+            for d in self.bridge.declarations
             if "name" in d
         }
 
@@ -824,6 +887,7 @@ class GoogleVoiceTools:
             return await self._invoke_end_call()
         if not self.bridge or not any(d["name"] == name for d in self.declarations):
             return {"success": False, "error": "This tool is unavailable in this call."}
+        bridge_name = self._bridge_wire_name(name)
         from dodaios.core.voice_handoff import (
             InflightVoiceWork,
             mark_inflight_delivered,
@@ -839,15 +903,15 @@ class GoogleVoiceTools:
         async def _run_tool() -> dict[str, Any]:
             with voice_tool_scope(call_id, request=client_prompt):
                 _, tool_result = await self.bridge.execute_client_tool(
-                    name, arguments, client_prompt=client_prompt,
+                    bridge_name, arguments, client_prompt=client_prompt,
                 )
             if tool_result.get("success"):
-                self.used.append((time.time_ns(), name))
-                if order_key is not None and self._is_consequential_call(name, arguments):
+                self.used.append((time.time_ns(), bridge_name))
+                if order_key is not None and self._is_consequential_call(bridge_name, arguments):
                     self._fulfilled_orders.add(order_key)
             record_tool_executed(
                 call_id,
-                name,
+                bridge_name,
                 summary=client_prompt[:200],
                 succeeded=bool(tool_result.get("success")),
             )
@@ -857,7 +921,7 @@ class GoogleVoiceTools:
                     call_id,
                     InflightVoiceWork(
                         work_id=work_id,
-                        tool=name,
+                        tool=bridge_name,
                         summary=client_prompt[:200],
                         request_text=client_prompt,
                         language=self.language,
@@ -870,7 +934,7 @@ class GoogleVoiceTools:
             return tool_result
 
         task: asyncio.Task[dict[str, Any]] = asyncio.create_task(
-            _run_tool(), name=f"google-voice-tool-{name[:24]}"
+            _run_tool(), name=f"google-voice-tool-{bridge_name[:24]}"
         )
         self._inflight.add(task)
         task.add_done_callback(self._inflight.discard)
@@ -878,7 +942,7 @@ class GoogleVoiceTools:
             call_id,
             InflightVoiceWork(
                 work_id=work_id,
-                tool=name,
+                tool=bridge_name,
                 summary=client_prompt[:200],
                 request_text=client_prompt,
                 language=self.language,
@@ -921,7 +985,9 @@ class GoogleVoiceTools:
             tools.extend(types.Tool(name=d["name"], description=d["description"],
                                     inputSchema=d["parameters"],
                                     annotations=types.ToolAnnotations(
-                                        readOnlyHint=self.bridge.allows_unprompted_read(d["name"])))
+                                        readOnlyHint=self.bridge.allows_unprompted_read(
+                                            self._bridge_wire_name(d["name"])
+                                        )))
                          for d in self.declarations if d["name"] not in {_CONTEXT, _END_CALL})
             return tools
 

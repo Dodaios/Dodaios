@@ -209,6 +209,26 @@ def _in(folder: str, roots: list[Path]) -> bool:
     return any(cwd == root or root in cwd.parents for root in roots)
 
 
+def _search_text_words(store: Any, words: list[str], note: Any) -> None:
+    """Populate ``note`` from ``store`` using single-pass multi-word search when available."""
+    multi = getattr(store, "search_sessions_multi", None)
+    if callable(multi):
+        batch = multi(words, surface=THREAD_SURFACE, limit=1000)
+        for word in words:
+            for row in batch.get(word, ()):
+                note(
+                    row["session_id"], word, snippet=row["snippet"], matches=row["matches"],
+                    title_match=row["title_match"],
+                )
+        return
+    for word in words:
+        for row in store.search_sessions(word, surface=THREAD_SURFACE, limit=1000):
+            note(
+                row["session_id"], word, snippet=row["snippet"], matches=row["matches"],
+                title_match=row["title_match"],
+            )
+
+
 def find(
     store: Any,
     *,
@@ -262,12 +282,7 @@ def find(
         hit["title_match"] = hit["title_match"] or bool(found.get("title_match"))
         return hit
 
-    for word in words:
-        for row in store.search_sessions(word, surface=THREAD_SURFACE, limit=1000):
-            note(
-                row["session_id"], word, snippet=row["snippet"], matches=row["matches"],
-                title_match=row["title_match"],
-            )
+    _search_text_words(store, words, note)
     # The name the person reads may be the native one the coding CLI gave: it
     # is in no column the search above reads.
     recent = store.list_sessions(limit=_TITLE_SCAN, surface=THREAD_SURFACE)

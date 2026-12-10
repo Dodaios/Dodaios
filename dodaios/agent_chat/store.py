@@ -42,6 +42,15 @@ from typing import Any, Final
 
 from dodaios.agent_chat.events import CLEARED_KIND, is_transient, now_ms, shown_text
 from dodaios.agent_chat.permissions import PLAN_MODES as _PLAN_MODES
+from dodaios.agent_chat.store_search import (
+    contains_any_needle as _contains_any,
+)
+from dodaios.agent_chat.store_search import (
+    fold_text as _fold,
+)
+from dodaios.agent_chat.store_search import (
+    search_sessions_multi as _search_sessions_multi,
+)
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +109,9 @@ CREATE INDEX IF NOT EXISTS idx_agent_chat_sessions_updated
 CREATE INDEX IF NOT EXISTS idx_agent_chat_events_user_msg
     ON agent_chat_events(session_id, ts_ms)
     WHERE kind = 'user_message';
+CREATE INDEX IF NOT EXISTS idx_agent_chat_events_text_search
+    ON agent_chat_events(session_id, seq)
+    WHERE kind IN ('user_message', 'agent_message', 'assistant_text');
 CREATE TABLE IF NOT EXISTS jarvis_chat_selection (
     id          INTEGER PRIMARY KEY CHECK (id = 1),
     provider    TEXT NOT NULL,
@@ -317,23 +329,6 @@ def _title_from(text: str) -> str:
     return line
 
 
-def _fold(value: Any) -> str:
-    """Caseless form for search (SQLite's ``lower`` only folds ASCII)."""
-    return value.casefold() if isinstance(value, str) else ""
-
-
-def _snippet(text: str, needle: str) -> str:
-    """One line of ``text`` around the first ``needle`` (already folded)."""
-    line = " ".join(text.split())
-    at = line.casefold().find(needle)
-    if at < 0:
-        return line[: _SNIPPET_CHARS]
-    start = max(0, at - _SNIPPET_CHARS // 3)
-    end = min(len(line), start + _SNIPPET_CHARS)
-    start = max(0, min(start, end - _SNIPPET_CHARS))
-    return ("…" if start else "") + line[start:end].strip() + ("…" if end < len(line) else "")
-
-
 class AgentChatStore:
     """Sessions + event log. ``db_path=":memory:"`` for tests."""
 
@@ -345,6 +340,7 @@ class AgentChatStore:
         self._conn.row_factory = sqlite3.Row
         # The thread search's caseless match (``search_sessions``).
         self._conn.create_function("dodaios_fold", 1, _fold, deterministic=True)
+        self._conn.create_function("dodaios_contains_any", 2, _contains_any, deterministic=True)
         self._lock = threading.Lock()
         self._opening_cache: dict[tuple[str, int], tuple[str, str]] = {}
         with self._lock:
@@ -682,6 +678,20 @@ class AgentChatStore:
             ).fetchall()
         return [self._row_to_session(r) for r in rows]
 
+    def search_sessions_multi(
+        self, queries: Sequence[str], *, surface: str = DEFAULT_SURFACE, limit: int = 50
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Single-pass variant of :meth:`search_sessions` for several words at once."""
+        return _search_sessions_multi(
+            self._conn,
+            self._lock,
+            queries,
+            surface=surface,
+            limit=limit,
+            not_a_side_thread_sql=_NOT_A_SIDE_THREAD,
+            snippet_chars=_SNIPPET_CHARS,
+        )
+
     def search_sessions(
         self, query: str, *, surface: str = DEFAULT_SURFACE, limit: int = 50
     ) -> list[dict[str, Any]]:
@@ -697,55 +707,7 @@ class AgentChatStore:
         needle = " ".join((query or "").split()).casefold()
         if not needle:
             return []
-        with self._lock:
-            sessions = self._conn.execute(
-                "SELECT session_id, title, cwd, updated_ms FROM agent_chat_sessions "  # noqa: S608
-                f"WHERE surface = ? AND {_NOT_A_SIDE_THREAD}",
-                (surface,),
-            ).fetchall()
-            rows = self._conn.execute(
-                "SELECT e.session_id, e.seq, e.ts_ms, e.kind, "  # noqa: S608
-                "json_extract(e.payload, '$.text') AS text "
-                "FROM agent_chat_events e JOIN agent_chat_sessions s "
-                "ON s.session_id = e.session_id "
-                "WHERE s.surface = ? AND e.kind IN "
-                "('user_message', 'agent_message', 'assistant_text') "
-                # A cleared conversation is found by what was said since.
-                "AND e.seq >= s.cleared_seq "
-                f"AND s.{_NOT_A_SIDE_THREAD} "
-                "AND instr(dodaios_fold(json_extract(e.payload, '$.text')), ?) > 0 "
-                "ORDER BY e.seq DESC",
-                (surface, needle),
-            ).fetchall()
-        hits: dict[str, dict[str, Any]] = {}
-        for row in rows:
-            hit = hits.get(row["session_id"])
-            if hit is None:
-                hits[row["session_id"]] = {
-                    "session_id": row["session_id"],
-                    "snippet": _snippet(str(row["text"] or ""), needle),
-                    "seq": int(row["seq"]),
-                    "kind": str(row["kind"]),
-                    "ts_ms": int(row["ts_ms"]),
-                    "matches": 1,
-                    "title_match": False,
-                }
-            else:
-                hit["matches"] += 1
-        known = {row["session_id"]: row for row in sessions}
-        for row in sessions:
-            if needle not in _fold(row["title"]):
-                continue
-            hit = hits.setdefault(row["session_id"], {
-                "session_id": row["session_id"], "snippet": "", "seq": 0, "kind": "",
-                "ts_ms": int(row["updated_ms"]), "matches": 0, "title_match": True,
-            })
-            hit["title_match"] = True
-        for hit in hits.values():
-            row = known[hit["session_id"]]
-            hit.update(title=row["title"], cwd=row["cwd"], updated_ms=int(row["updated_ms"]))
-        ordered = sorted(hits.values(), key=lambda hit: hit["updated_ms"], reverse=True)
-        return ordered[: max(1, int(limit))]
+        return self.search_sessions_multi((needle,), surface=surface, limit=limit).get(needle, [])
 
     def update_session(self, session_id: str, **fields: Any) -> AgentChatSession | None:
         """Set any of title / provider / model / effort / speed / cwd /

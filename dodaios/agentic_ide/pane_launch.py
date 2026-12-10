@@ -163,6 +163,29 @@ def unknown_cli(spoken: str) -> dict[str, Any]:
     }
 
 
+def resolve_spoken_cli(spoken: str, model: str) -> tuple[str | None, dict[str, Any] | None]:
+    """Resolve ``spoken`` to a coding CLI, allowing model-family aliases when ``model`` fits."""
+    from dodaios.agent_chat.launch_models import cli_names_model_family
+
+    cli = coding_cli(spoken) if spoken else None
+    if spoken and cli is None and not cli_names_model_family(spoken, model):
+        return None, unknown_cli(spoken)
+    return cli, None
+
+
+def first_unknown_cli(
+    entries: Sequence[dict[str, Any]], args: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Return an ``unknown_cli`` refusal if any launch entry has an unresolvable CLI."""
+    for entry in entries:
+        spoken = str(entry.get("cli") or args.get("cli") or "").strip()
+        model = str(entry.get("model") or args.get("model") or "").strip()
+        _, refusal = resolve_spoken_cli(spoken, model)
+        if refusal is not None:
+            return refusal
+    return None
+
+
 def _pick(
     entry: dict[str, Any],
     args: dict[str, Any],
@@ -182,9 +205,9 @@ def _pick(
     spoken, model, effort = (
         str(entry.get(key) or args.get(key) or "").strip() for key in ("cli", "model", "effort")
     )
-    cli = coding_cli(spoken)
-    if spoken and cli is None:
-        return unknown_cli(spoken)
+    cli, refusal = resolve_spoken_cli(spoken, model)
+    if refusal is not None:
+        return refusal
     if model:
         row = chat_provider(cli)
         if cli and row is None:
@@ -242,6 +265,8 @@ async def groups(
             "A launch speed can only be selected for chat threads. Choose Chat mode for "
             "this speed tier or omit the launch speed for a terminal pane."
         ).receipt()
+    if refusal := first_unknown_cli(entries, args):
+        return refusal
     launcher = remote_agent_argv if remote else agent_argv
     installed = {}
     live = None
