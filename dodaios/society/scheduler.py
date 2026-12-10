@@ -163,7 +163,12 @@ class SocietyScheduler:
             # Envelopes for the person (HOLD/RELEASE on approvals) are read by
             # the UI, the bar and voice — never delivered to a roster row.
             self.notify_delivery_pending()
-            await self.drain_deliveries()
+            # Delivery may publish another envelope while it owns the lock.
+            # Queue that pass for the background consumer instead of recursing.
+            if self._delivery_lock.locked():
+                self.notify_delivery_pending()
+            else:
+                await self.drain_deliveries()
 
     async def _veto(self, env: SocietyEnvelope, reason: FailureReason, detail: str) -> None:
         log.info(
@@ -319,9 +324,6 @@ class SocietyScheduler:
         Each sender talks to a recipient in its own chat (the person in the
         canonical one), so ordering only matters within one sender's queue.
         """
-        if self._delivery_lock.locked():
-            self.notify_delivery_pending()
-            return
         async with self._delivery_lock:
             busy: set[tuple[str | None, str]] = set()
             for env in await self._store.pending_deliveries():
