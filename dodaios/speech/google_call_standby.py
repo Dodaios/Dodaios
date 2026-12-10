@@ -38,7 +38,7 @@ CHECK_EVERY_S = 300.0
 #: Retry cadence while waiting for Dodaios tools to finish booting.
 TOOLS_RETRY_S = 1.0
 #: Coalesce bursts of BrainToolsChanged events (e.g. boot plugin connects) into one refresh.
-TOOLS_CHANGE_DEBOUNCE_S = 3.0
+TOOLS_CHANGE_DEBOUNCE_S = 6.0
 #: A client held this long is replaced, whether or not it was used.
 MAX_AGE_S = 6 * 3600.0
 #: How long a call waits for a client that is being made ready.
@@ -306,6 +306,11 @@ class Standby:
         if self._ready is None and (self._making is None or self._making.done()):
             self.nudge(immediate=True)
             return
+        if self._ready is not None:
+            from dodaios.speech.google_voice_tools import current_tools_fingerprint
+
+            if self._ready.terms.tools_fingerprint == current_tools_fingerprint():
+                return
         self._schedule_tools_refresh()
 
     def _schedule_tools_refresh(self) -> None:

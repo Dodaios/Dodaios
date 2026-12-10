@@ -34,9 +34,9 @@ log = logging.getLogger(__name__)
 _closing: set[asyncio.Task[None]] = set()
 #: Reading the chat's language is a few milliseconds; a busy disk must not hold a call.
 _LANGUAGE_WAIT_S = 1.5
-#: The client needs 2 to 2.5 s after the hang-up before it has written down what
-#: was said (measured). A call whose record takes longer ends without its text.
-_RECORD_WAIT_S = 4.5
+#: The client usually writes its record within ~2 s after hang-up. Waiting much
+#: longer blocks immediate dictation handover even after the microphone is closed.
+_RECORD_WAIT_S = 2.5
 
 
 def _closed(task: asyncio.Task[None]) -> None:
@@ -192,7 +192,7 @@ def _tools_of(turns: tuple[Any, ...], used: list[tuple[int, str]]) -> list[tuple
 
 async def _file_turns(
     pipe: Any, call_id: str, language: str, turns: tuple[Any, ...],
-    used: list[tuple[int, str]],
+    used: list[tuple[int, str]], *, voice_name: str = "",
 ) -> None:
     """Publish what was said as this call's turns, like every other live call.
 
@@ -221,6 +221,7 @@ async def _file_turns(
             source_layer=layer, session_id=call_id, turn_id=turn_id,
             user_text=turn.user, user_lang=spoken, jarvis_text=turn.voice, jarvis_lang=spoken,
             tier="realtime", provider=PROVIDER, model=model,
+            voice=voice_name, voice_provider=PROVIDER,
             tool_calls=tools, **ended,
         ))
 
@@ -489,7 +490,9 @@ async def _run_call(pipe: Any) -> str:  # noqa: C901 - one call's whole life, ke
                 turns = captions.fallback_turns()
             # The chat keeps what the client wrote down (or live captions if no record arrived).
             await captions.settle(turns)
-            await _file_turns(pipe, call_id, language, turns, used)
+            await _file_turns(
+                pipe, call_id, language, turns, used, voice_name=options.voice,
+            )
         if sounded is not None:
             # Played out before the session goes on to open the microphone again.
             await asyncio.gather(sounded, return_exceptions=True)

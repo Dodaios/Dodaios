@@ -81,6 +81,8 @@ class CallCaptions:
         self._can_linger_heard = False
         #: segment id -> (revision, text, start_ms)
         self._shown: dict[str, tuple[int, str, int]] = {}
+        #: segment id -> latest end_ms observed for that segment
+        self._last_ms: dict[str, int] = {}
 
     async def observe_user(
         self, heard: str, said: str, *, has_answer: bool = False,
@@ -280,12 +282,22 @@ class CallCaptions:
             if not tag[1:].isdigit():
                 continue
             index = int(tag[1:])
+            end_ms = self._last_ms.get(segment, start_ms)
             row = by_turn.setdefault(
                 index,
-                {"user": "", "voice": "", "started_ns": self._began_ns + start_ms * 1_000_000},
+                {
+                    "user": "",
+                    "voice": "",
+                    "started_ns": self._began_ns + start_ms * 1_000_000,
+                    "ended_ns": self._began_ns + end_ms * 1_000_000,
+                },
             )
+            seg_end_ns = self._began_ns + end_ms * 1_000_000
+            if seg_end_ns > row["ended_ns"]:
+                row["ended_ns"] = seg_end_ns
             if role == "u":
                 row["user"] = clean
+                row["started_ns"] = min(row["started_ns"], self._began_ns + start_ms * 1_000_000)
             elif role == "a":
                 row["voice"] = clean
         return tuple(
@@ -293,7 +305,7 @@ class CallCaptions:
                 user=row["user"],
                 voice=row["voice"],
                 started_ns=row["started_ns"],
-                ended_ns=0,
+                ended_ns=max(row["started_ns"], row["ended_ns"]),
             )
             for _idx, row in sorted(by_turn.items())
             if row["user"] or row["voice"]
@@ -325,9 +337,11 @@ class CallCaptions:
     ) -> None:
         self._shown[segment] = (revision, text, start_ms)
         now_ms = (time.time_ns() - self._began_ns) // 1_000_000
+        end_ms = max(start_ms, now_ms)
+        self._last_ms[segment] = end_ms
         await self._publish(VoiceTranscriptUpdated(
             session_id=self._call_id, segment_id=segment, role=role,  # type: ignore[arg-type]
-            text=redact_secrets(text), start_ms=start_ms, end_ms=max(start_ms, now_ms),
+            text=redact_secrets(text), start_ms=start_ms, end_ms=end_ms,
             revision=revision, source_layer=_LAYER,
             estimated_spoken_chars=self._cursor if segment == self._tracking else None,
         ))

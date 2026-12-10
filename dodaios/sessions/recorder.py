@@ -535,6 +535,12 @@ class SessionRecorder:
             session_id=self._state.record_id,
             voice_mode=VOICE_MODE_REALTIME,
         )
+        lang = str(getattr(event, "language", "") or "").strip()
+        if lang:
+            self._store.update_session_language(
+                session_id=self._state.record_id,
+                language=lang,
+            )
 
     def _on_session_ended(self, event: VoiceSessionEnded) -> None:
         if self._state is None:

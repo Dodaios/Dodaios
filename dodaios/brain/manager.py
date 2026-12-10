@@ -5759,11 +5759,9 @@ class BrainManager(_SkillsMixin, _ToolSurfaceMixin, _AgenticIdeMixin, _SpawnMixi
         if target_bus is None:
             return
 
-        async def _on_tools_changed(ev: BrainToolsChanged) -> None:
-            log.info("BrainToolsChanged received (reason=%s); refreshing tools", ev.reason)
-            await self.refresh_tools_async()
+        from dodaios.brain.manager_parts.tools_debounce import make_debounced_tools_handler
 
-        target_bus.subscribe(BrainToolsChanged, _on_tools_changed)
+        target_bus.subscribe(BrainToolsChanged, make_debounced_tools_handler(self.refresh_tools_async))
         target_bus.subscribe(AnnouncementRequested, self._on_cu_tool_completion)
 
         async def _on_secret_configured(ev: SecretConfigured) -> None:

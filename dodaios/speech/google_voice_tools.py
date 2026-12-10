@@ -61,9 +61,12 @@ _OPENING_WISHES_CHARS = 600
 _DIRECT = (
     "Answer small talk, everyday questions and whatever you know yourself directly and at "
     "once, without announcing a look-up. Pass a request on only when it needs the person's "
-    "own data, accounts, devices or one of the tools. Whenever a written answer, graphic, "
-    "email or message draft, or plugin Connect card was sent to the chat during the call, "
-    "tell the person aloud in one short sentence that you sent it to the chat. "
+    "own data, accounts, devices or one of the tools. Never confirm, promise or imply that "
+    "an action, approval, agent continuation or agent launch has started or succeeded before "
+    "a tool actually returns a confirmed result; while handing off, stay silent or say only "
+    "a brief neutral pause. Whenever a written answer, graphic, email or message draft, or "
+    "plugin Connect card was sent to the chat during the call, tell the person aloud in one "
+    "short sentence that you sent it to the chat. "
 )
 #: The client reads this much of a rule file and drops the rest without a word
 #: to the model (its own log: "truncated ..., limit 24000 bytes"). With every
@@ -159,16 +162,22 @@ _RULES = (
     "You are the person's own assistant inside {product}, on a live voice call with them. "
     "Every answer is read aloud: answer in one or two short sentences, in the person's "
     "language, without lists, headings or formatting.\n"
+    "STRICT HONESTY & EXECUTION RULE: Never claim you started, continued, approved, "
+    "submitted, fixed or created anything unless a {product} MCP tool call in this turn "
+    "returned a confirmed success result. Never say you are submitting an approval or "
+    "continuing an agent without actually executing the tool and reading its success output. "
+    "If a tool fails, is denied or is unavailable, state that plainly in one sentence.\n"
     "Use the {product} tools for anything about the person's assistant, accounts, settings "
     "and work. Call them directly through call_mcp_tool with the server name \"dodaios\". "
     "The primary tools and their arguments are listed below, so do not read their schema "
-    "files first. The client's own local shell and file-write tools are switched off in this "
-    "call; use the {product} MCP tools through call_mcp_tool (server \"dodaios\") for all "
-    "actions, coding agents, and system work. Report an action only after the tool succeeds. "
-    "On an explicit agent order, dispatch promptly and report the creation receipt or the "
-    "actual refusal. For screenshots the person sent, use get_call_context for this call's "
-    "image IDs in capture order. Pass the selected ID in image_refs. A gallery ID cannot be "
-    "handed off. "
+    "files first. ALL of the client's own local shell and filesystem tools (read_file, "
+    "edit_file, write_file, list_dir, grep_search, find_by_name, run_command) are switched "
+    "off in this call and must NEVER be called; use only the {product} MCP tools through "
+    "call_mcp_tool (server \"dodaios\") for all actions, files, coding agents, and system "
+    "work. On an explicit agent order, dispatch promptly and report the creation receipt or "
+    "the actual refusal. For screenshots the person sent, use get_call_context for this "
+    "call's image IDs in capture order. Pass the selected ID in image_refs. A gallery ID "
+    "cannot be handed off. "
     "Use show_on_screen (server \"dodaios\") during the call to send written answers, "
     "links, code, graphics (fenced mermaid, svg, html using theme CSS variables, or chart "
     "JSON), plugin/CLI Connect cards (connect), or inline editable email/message Draft "
@@ -548,7 +557,20 @@ class GoogleVoiceTools:
         options["permissions"] = {
             "allow": [f"mcp(dodaios/{name})"
                       for name in (_CONTEXT, _END_CALL, *(d["name"] for d in self.declarations))],
-            "deny": ["command(*)", "write_file(*)"],
+            "deny": [
+                "command(*)",
+                "run_command(*)",
+                "write_file(*)",
+                "write_to_file(*)",
+                "edit_file(*)",
+                "replace_file_content(*)",
+                "multi_replace_file_content(*)",
+                "read_file(*)",
+                "view_file(*)",
+                "list_dir(*)",
+                "grep_search(*)",
+                "find_by_name(*)",
+            ],
         }
 
     @property

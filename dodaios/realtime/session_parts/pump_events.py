@@ -610,6 +610,12 @@ class _PumpEventsMixin(_HostBase):
         if self._must_withhold_provider_output():
             self._note_output_withheld("transcript")
             return None
+        if not self._has_execution_evidence() and _s.has_unbacked_action_claim(event.text):
+            # Never let shadow STT unlock the opening audio hold on an unbacked
+            # action promise or premature confirmation; let the live transcript
+            # and response-close honesty check decide.
+            self._arm_promise_confirm()
+            return None
         await self._ensure_turn_started()
         await self._gate.feed_transcript(
             event.text,

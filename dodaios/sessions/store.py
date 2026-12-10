@@ -259,6 +259,18 @@ class SessionStore:
             )
             self._bump_write_gen_locked()
 
+    def update_session_language(self, *, session_id: str, language: str) -> None:
+        """Update the effective session language once confirmed by the realtime handshake."""
+        normalized = str(language or "").strip()
+        if not normalized:
+            return
+        with self._lock:
+            self._c.execute(
+                "UPDATE voice_sessions SET language = ? WHERE id = ?",
+                (normalized, session_id),
+            )
+            self._bump_write_gen_locked()
+
     def finalize_session(
         self,
         *,
