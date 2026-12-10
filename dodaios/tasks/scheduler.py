@@ -159,8 +159,10 @@ class TaskScheduler:
         self._park_after_run: set[str] = set()
         # Retained after cancel/pause so an already queued firing is revalidated.
         self._autonomous_ids: set[str] = set()
-        #: Optional owner check (see :meth:`attach_owner_gate`).
+        #: Optional primary owner check (see :meth:`attach_owner_gate`) and
+        #: composable additional gates (see :meth:`add_owner_gate`).
         self._owner_gate: Callable[[tuple[str, ...]], Awaitable[bool]] | None = None
+        self._owner_gates: list[Callable[[tuple[str, ...]], Awaitable[bool]]] = []
 
     # ------------------------------------------------------------------
     # Runner wiring (DI — the runner can be set after construction)
@@ -173,19 +175,31 @@ class TaskScheduler:
         """``gate(tags)`` is true when the task's owner is retired: skip it."""
         self._owner_gate = gate
 
+    def add_owner_gate(self, gate: Callable[[tuple[str, ...]], Awaitable[bool]]) -> None:
+        """Register an additional owner-retirement gate evaluated with ``any(...)``."""
+        if gate not in self._owner_gates:
+            self._owner_gates.append(gate)
+
     async def _owner_retired(self, task_id: str) -> bool:
         """Switch off a task whose owner was retired instead of running it."""
-        gate = self._owner_gate
-        if gate is None:
+        gates: list[Callable[[tuple[str, ...]], Awaitable[bool]]] = []
+        if self._owner_gate is not None:
+            gates.append(self._owner_gate)
+        gates.extend(g for g in self._owner_gates if g is not self._owner_gate)
+        if not gates:
             return False
         spec = await self._store.get_spec(task_id)
         if spec is None:
             return False
-        try:
-            retired = await gate(tuple(spec.tags))
-        except Exception:  # noqa: BLE001 — an unreadable owner falls through to the runner guard
-            log.warning("owner gate failed for task %s", task_id, exc_info=True)
-            return False
+        tags = tuple(spec.tags)
+        retired = False
+        for gate in gates:
+            try:
+                if await gate(tags):
+                    retired = True
+                    break
+            except Exception:  # noqa: BLE001 — an unreadable owner falls through to remaining gates
+                log.warning("owner gate failed for task %s", task_id, exc_info=True)
         if not retired:
             return False
         self._remove_from_memory(task_id)

@@ -230,6 +230,7 @@ export function loadUiLocale(lang: UiLanguage): Promise<void> {
  * when non-English) is fetched, never all five languages at once.
  */
 export type LocaleChunk =
+  | "agents"
   | "chat_tools"
   | "marketplace"
   | "local_models"
@@ -292,6 +293,13 @@ function voiceLocale(lang: UiLanguage): () => Promise<unknown> {
 }
 
 const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknown>>> = {
+  agents: {
+    en: () => import("./locales/agents/en.json"),
+    de: () => import("./locales/agents/de.json"),
+    es: () => import("./locales/agents/es.json"),
+    zh: () => import("./locales/agents/zh.json"),
+    pt: () => import("./locales/agents/pt.json"),
+  },
   chat_tools: {
     en: () => import("./locales/chat_tools/en.json"),
     de: () => import("./locales/chat_tools/de.json"),

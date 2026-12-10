@@ -12,7 +12,7 @@ type DataWarmer = (client: QueryClient) => Promise<unknown>;
  * instead of hitting a second waterfall after mount.
  */
 const SECTION_LOCALE_CHUNKS: Partial<Record<SectionId, readonly LocaleChunk[]>> = {
-  agents: ["society"],
+  agents: ["agents"],
   marketplace: ["marketplace"],
   memory: ["memory"],
   dictation: ["voice"],
@@ -39,7 +39,6 @@ const SECTION_LOCALE_PARTITIONS: Partial<Record<SectionId, readonly DeferredLoca
   clis: ["extensions"],
   "cli-test-hub": ["extensions"],
   marketplace: ["extensions"],
-  agents: ["workspace"],
   memory: ["workspace"],
   docs: ["workspace"],
   board: ["workspace"],
@@ -77,6 +76,12 @@ const PREFETCH_STALE_MS = 30_000;
  * intent (hover/focus/pointerdown), never on idle startup.
  */
 const SECTION_DATA_WARMERS: Partial<Record<SectionId, DataWarmer>> = {
+  agents: (client) =>
+    client.prefetchQuery({
+      queryKey: ["agents", "list"],
+      queryFn: () => fetchJson("/api/agents"),
+      staleTime: PREFETCH_STALE_MS,
+    }),
   plugins: (client) =>
     client.prefetchQuery({
       queryKey: ["marketplace-plugins"],

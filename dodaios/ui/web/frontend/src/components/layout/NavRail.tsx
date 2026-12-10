@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { House, type LucideIcon } from "lucide-react";
 
-import { NodesIcon, CaptureIcon, ExtensionsIcon, FactoryIcon, FolioIcon, SpeechIcon } from "@/components/icons/sectionIcons";
+import { AgentsIcon, NodesIcon, CaptureIcon, ExtensionsIcon, FactoryIcon, FolioIcon, SpeechIcon } from "@/components/icons/sectionIcons";
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useSectionPrefetch } from "@/hooks/useSectionPrefetch";
 import { useT } from "@/i18n";
@@ -28,6 +28,8 @@ const SHORTCUTS: readonly { id: SectionId; labelKey: string; Icon: LucideIcon; a
   { id: "folio", labelKey: "nav.folio", Icon: FolioIcon, also: [] },
   // Factory: the coding threads' orders as pieces on a walkable production line.
   { id: "factory", labelKey: "nav.factory", Icon: FactoryIcon, also: [] },
+  // Agents: autonomous agents and teams running in isolated workspaces.
+  { id: "agents", labelKey: "nav.agents", Icon: AgentsIcon, also: [] },
   { id: "appshots", labelKey: "nav.appshots", Icon: CaptureIcon, also: [] },
 ];
 
@@ -107,15 +109,20 @@ const IDLE_WARM_SECTIONS: readonly SectionId[] = [
   "profile",
   "visualization",
   "folio",
+  "agents",
 ];
+
+type ShortcutStatusTone = "warning" | "destructive" | null;
 
 function NavRailShortcut({
   item,
   active,
+  statusTone,
   onSelect,
 }: {
   item: (typeof SHORTCUTS)[number];
   active: SectionId;
+  statusTone?: ShortcutStatusTone;
   onSelect: (id: SectionId) => void;
 }) {
   const t = useT();
@@ -137,6 +144,17 @@ function NavRailShortcut({
           className={cn(RAIL_BUTTON, here && RAIL_BUTTON_ON)}
         >
           <Icon aria-hidden strokeWidth={1.75} className={RAIL_GLYPH} />
+          {statusTone && (
+            <span
+              aria-hidden="true"
+              data-testid={`${id}-rail-status-dot`}
+              data-tone={statusTone}
+              className={cn(
+                "pointer-events-none absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full ring-2 ring-sidebar",
+                statusTone === "destructive" ? "bg-destructive" : "bg-warning",
+              )}
+            />
+          )}
         </button>
       </Named>
     </li>
@@ -150,6 +168,13 @@ export function NavRail({ railed = false }: {
   const t = useT();
   const active = useEventStore((s) => s.activeSection);
   const setActive = useEventStore((s) => s.setActiveSection);
+  const agentAttention = useEventStore((s) => s.agentAttention);
+  const agentsStatusTone: ShortcutStatusTone =
+    agentAttention.failedSessions > 0
+      ? "destructive"
+      : agentAttention.pendingApprovals > 0
+        ? "warning"
+        : null;
   const homePrefetch = useSectionPrefetch("agentic-ide");
   const homeLabel = t("topbar.nav_home");
   // With the assistant on the rail too, its own tile says that its chat is open.
@@ -219,6 +244,7 @@ export function NavRail({ railed = false }: {
               key={item.id}
               item={item}
               active={active}
+              statusTone={item.id === "agents" ? agentsStatusTone : null}
               onSelect={(id) => {
                 if (id === "plugins") useNavSidebarStore.getState().setExtensionsCollapsed(false);
                 setActive(id);

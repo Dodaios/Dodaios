@@ -91,7 +91,11 @@ beforeEach(() => {
   calls = [];
   reported = [];
   useStatusLightStore.setState({ light: null, error: false });
-  useEventStore.setState({ activeSection: "chats", toasts: [] });
+  useEventStore.setState({
+    activeSection: "chats",
+    toasts: [],
+    agentAttention: { pendingApprovals: 0, failedSessions: 0, runningSessions: 0, lastApproval: null },
+  });
   clearApiKeysTabRequest();
   vi.stubGlobal("fetch", backend());
 });
@@ -159,6 +163,7 @@ describe("NavRail", () => {
       "sidebar-shortcut-visualization",
       "sidebar-shortcut-folio",
       "sidebar-shortcut-factory",
+      "sidebar-shortcut-agents",
       "sidebar-shortcut-appshots",
     ]);
     const folio = screen.getByTestId("sidebar-shortcut-folio");
@@ -170,6 +175,38 @@ describe("NavRail", () => {
     fireEvent.click(folio);
     expect(useEventStore.getState().activeSection).toBe("folio");
     expect(folio.getAttribute("aria-current")).toBe("page");
+  });
+
+  test("Agents stands on the rail with the robot glyph, opens its page, and shows semantic status dots", () => {
+    renderRail();
+    const agents = screen.getByTestId("sidebar-shortcut-agents");
+    expect(agents.getAttribute("aria-label")).toBe("Agents");
+    expect(agents.querySelector("svg")?.getAttribute("data-icon")).toBe("AgentsIcon");
+    expect(screen.queryByTestId("agents-rail-status-dot")).toBeNull();
+
+    act(() => {
+      useEventStore.getState().pushEvent({
+        id: "ev-1",
+        name: "agent.attention_changed",
+        ts: Date.now(),
+        payload: { pending_approvals: 1, failed_sessions: 0, running_sessions: 1 },
+      });
+    });
+    expect(screen.getByTestId("agents-rail-status-dot").dataset.tone).toBe("warning");
+
+    act(() => {
+      useEventStore.getState().pushEvent({
+        id: "ev-2",
+        name: "agent.attention_changed",
+        ts: Date.now(),
+        payload: { pending_approvals: 0, failed_sessions: 1, running_sessions: 0 },
+      });
+    });
+    expect(screen.getByTestId("agents-rail-status-dot").dataset.tone).toBe("destructive");
+
+    fireEvent.click(agents);
+    expect(useEventStore.getState().activeSection).toBe("agents");
+    expect(agents.getAttribute("aria-current")).toBe("page");
   });
 
   test("stays quiet while nothing needs the person: no running work, no artifacts", async () => {

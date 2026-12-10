@@ -2,7 +2,7 @@
   "layers": [
     ["platform", "i18n", "assets"],
     ["core"],
-    [],
+    ["agent_studio"],
     ["ui"]
   ],
   "default_layer": 2,
