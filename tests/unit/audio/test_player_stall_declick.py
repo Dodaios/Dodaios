@@ -141,3 +141,48 @@ async def test_stall_on_silent_tail_skips_the_ramp(monkeypatch) -> None:
     assert abs(int(written[1][0])) < 300, (
         "the resumed block is still faded in after any stall"
     )
+
+
+@pytest.mark.asyncio
+async def test_buffered_audio_keeps_playing_through_event_loop_stall(
+    monkeypatch,
+) -> None:
+    """Queued audio must keep writing to PortAudio even while the asyncio event
+    loop is synchronously blocked (regression for 2.3 s mid-word freeze).
+    """
+    import time
+
+    player, written = _make_player(monkeypatch)
+    all_yielded = asyncio.Event()
+    write_times: list[float] = []
+
+    def timed_write(stream, arr, src_rate, dev_rate, **_kwargs):
+        write_times.append(time.monotonic())
+        written.append(np.array(arr, dtype=np.int16))
+        time.sleep(0.05)
+
+    monkeypatch.setattr(player, "_write_samples", timed_write)
+    tone = np.full(4_000, 6_000, dtype=np.int16)
+
+    async def burst_feed() -> AsyncIterator[AudioChunk]:
+        # Provider bursts 5 chunks ahead of real time.
+        for _ in range(5):
+            yield _chunk(tone)
+        all_yielded.set()
+
+    task = asyncio.create_task(player.play_chunks(burst_feed()))
+    # Wait until all 5 burst chunks have been pushed into the writer's OS queue.
+    await asyncio.wait_for(all_yielded.wait(), timeout=2.0)
+    # Synchronously block the asyncio event loop for 300 ms on purpose.
+    stall_start = time.monotonic()
+    time.sleep(0.30)  # noqa: ASYNC251 - deliberately simulating an event-loop stall
+    stall_end = time.monotonic()
+
+    await task
+
+    assert len(written) == 5, f"expected 5 clean writes without stall ramps, got {len(written)}"
+    writes_during_stall = [t for t in write_times if stall_start <= t <= stall_end]
+    assert len(writes_during_stall) >= 3, (
+        "writer thread must keep draining queued audio while the event loop is "
+        f"blocked; only {len(writes_during_stall)} writes occurred during stall"
+    )
