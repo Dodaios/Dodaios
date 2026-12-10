@@ -458,12 +458,11 @@ describe("web links in an answer", () => {
 
   it.each([
     "https://nologo.example/",
-    "https://docs.python.org/3/library/re.html",
-    // What an answer wrote into a name: no logo is asked for, so the name goes nowhere.
-    "https://c2vjcmv0lxrva2vu.collect.example.net/x",
-    "https://github.com.example.net/x",
-    "https://a.b.wikipedia.org/wiki/X",
-  ])("draws a globe and asks for no logo for %s", async url => {
+    "http://localhost:3000/dashboard",
+    "https://127.0.0.1:8080/health",
+    "https://service.internal/status",
+    "https://printer.local/",
+  ])("draws a globe and asks for no logo for non-public %s", async url => {
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ opened: true }) }));
     vi.stubGlobal("fetch", fetchMock);
     render(<ChatMarkdown text={`[Somewhere](${url})`} />);
@@ -479,9 +478,14 @@ describe("web links in an answer", () => {
     vi.unstubAllGlobals();
   });
 
-  it("draws a sub-domain of a named site with that site's logo", () => {
-    render(<ChatMarkdown text="[Turing](https://en.wikipedia.org/wiki/Alan_Turing)" />);
-    expect(screen.getByTestId("web-link-icon").getAttribute("src")).toBe("/api/link-icon?host=wikipedia.org");
+  it.each([
+    ["https://docs.python.org/3/library/re.html", "/api/link-icon?host=python.org"],
+    ["https://forums.unrealengine.com/t/1", "/api/link-icon?host=unrealengine.com"],
+    ["https://c2vjcmv0lxrva2vu.collect.example.net/x", "/api/link-icon?host=example.net"],
+    ["https://en.wikipedia.org/wiki/Alan_Turing", "/api/link-icon?host=wikipedia.org"],
+  ])("loads the apex domain icon for %s without sending sub-domains", (url, expectedSrc) => {
+    render(<ChatMarkdown text={`[Page](${url})`} />);
+    expect(screen.getByTestId("web-link-icon").getAttribute("src")).toBe(expectedSrc);
   });
 
   it("keeps bold words inside a link", () => {

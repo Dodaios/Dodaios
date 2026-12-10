@@ -85,32 +85,69 @@ export function bareHost(url: URL): string {
   return url.hostname.toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
 }
 
+/** Valid public-style host name: letters, digits, dots and dashes, with a dot. */
+const HOST_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/;
+
+/** Common two-label public suffixes (kept equal with `link_icon_routes.py` by a test). */
+const MULTI_PART_TLDS = new Set<string>(
+  (
+    "ac.at ac.jp ac.uk co.id co.il co.in co.jp co.kr co.nz co.th co.uk co.za " +
+    "com.ar com.au com.br com.cn com.hk com.mx com.my com.ph com.pl com.sg com.tr com.tw " +
+    "com.ua com.vn edu.au edu.cn go.jp gov.au gov.br gov.uk govt.nz gv.at ne.jp " +
+    "net.au net.in or.at or.jp or.kr org.au org.br org.cn org.in org.nz org.uk org.za"
+  ).split(" "),
+);
+
+/** Local and RFC 2606 / RFC 6761 reserved TLDs that never resolve to a public site. */
+const NON_PUBLIC_TLDS = new Set<string>(
+  "arpa example home internal invalid lan local localdomain localhost test".split(" "),
+);
+
 /** Whether the list names this host itself (an own entry, not something every object has). */
 function isNamed(host: string): boolean {
   return Object.prototype.hasOwnProperty.call(SITE_NAMES, host);
 }
 
-/**
- * The named website a host belongs to: the host itself, or its parent
- * (`en.wikipedia.org`, `de.linkedin.com`, `someone.substack.com`); null for
- * every other host.
- *
- * It is also the only host a logo is asked for. The host of a link is text an
- * answer wrote: asking that host for its icon, or only looking its name up,
- * would tell whoever runs it what the answer put into the name. So a link to
- * a site the list does not name is drawn with a globe, and the backend asks
- * no other host either (`KNOWN_SITES` in `dodaios/ui/web/link_icon_routes.py`;
- * a test keeps both lists equal).
- */
-export function iconSite(host: string): string | null {
+/** The named website entry for a host, or its direct parent, else null. */
+function namedSite(host: string): string | null {
   if (isNamed(host)) return host;
   const parent = host.split(".").slice(1).join(".");
   return parent.includes(".") && isNamed(parent) ? parent : null;
 }
 
+/** The registrable apex domain (`eTLD+1`) of a public host, else null. */
+export function apexDomain(host: string): string | null {
+  const clean = host.trim().toLowerCase().replace(/^www\./, "").replace(/\.$/, "");
+  if (!HOST_RE.test(clean)) return null;
+  const labels = clean.split(".");
+  if (labels.length < 2 || NON_PUBLIC_TLDS.has(labels[labels.length - 1])) return null;
+  const lastTwo = labels.slice(-2).join(".");
+  if (MULTI_PART_TLDS.has(lastTwo)) {
+    return labels.length >= 3 ? labels.slice(-3).join(".") : null;
+  }
+  return lastTwo;
+}
+
+/**
+ * The website host whose logo is requested for `host`, or null for non-public
+ * or invalid hosts.
+ *
+ * Named websites (`SITE_NAMES`, including named sub-domains like
+ * `docs.google.com`) use their named entry; every other public host is reduced
+ * to its registrable apex domain (`forums.unrealengine.com` → `unrealengine.com`,
+ * `news.bbc.co.uk` → `bbc.co.uk`), matching `icon_host` in
+ * `dodaios/ui/web/link_icon_routes.py`, so arbitrary sub-domains written in an
+ * answer never leave this machine.
+ */
+export function iconSite(host: string): string | null {
+  const named = namedSite(host);
+  if (named !== null) return named;
+  return apexDomain(host);
+}
+
 /** The website's name for a host: a known name, the parent's known name, or the host itself. */
 export function siteName(host: string): string {
-  const site = iconSite(host);
+  const site = namedSite(host);
   return site === null ? host : SITE_NAMES[site];
 }
 
