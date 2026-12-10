@@ -125,6 +125,7 @@ class _CursorState:
     spawn_calls: set[str] = field(default_factory=set)
     started_at: dict[str, float] = field(default_factory=dict)
     model: str = ""
+    assistant_messages: int = 0
     usage_steps: int = 0
     usage_tracker: LiveUsageTracker | None = None
 
@@ -137,6 +138,31 @@ def _cursor_tracker(st: _CursorState) -> LiveUsageTracker:
     elif st.model and not st.usage_tracker.context_model:
         st.usage_tracker.context_model = st.model
     return st.usage_tracker
+
+
+def _cursor_context_numbers(
+    raw_usage: dict[str, Any],
+    norm: dict[str, int],
+    st: _CursorState,
+    *,
+    ctx_win: int | None,
+    cumulative: bool,
+) -> tuple[int, int | None]:
+    if ctx_win is None:
+        raw_win = raw_usage.get("context_window") or raw_usage.get("contextWindow")
+        if isinstance(raw_win, int | float) and raw_win > 0:
+            ctx_win = int(raw_win)
+    explicit_ctx = raw_usage.get("context_used") or raw_usage.get("context_tokens")
+    if (
+        isinstance(explicit_ctx, int | float)
+        and not isinstance(explicit_ctx, bool)
+        and explicit_ctx > 0
+    ):
+        return int(explicit_ctx), ctx_win
+    if not cumulative or st.assistant_messages <= 1:
+        return usage_context_tokens(norm, explicit_total=raw_usage.get("total_tokens")), ctx_win
+    # Multi-step cumulative ``result.usage`` is a turn sum, not window fullness.
+    return 0, ctx_win
 
 
 def _cursor_usage_events(
@@ -157,16 +183,15 @@ def _cursor_usage_events(
     resolved_model, ctx_win = window_from_result(
         model_usage, model or st.model, runner="cursor-cli"
     )
-    if ctx_win is None:
-        raw_win = raw_usage.get("context_window") or raw_usage.get("contextWindow")
-        if isinstance(raw_win, int | float) and raw_win > 0:
-            ctx_win = int(raw_win)
-    ctx_used = usage_context_tokens(norm, explicit_total=raw_usage.get("total_tokens"))
+    ctx_used, ctx_win = _cursor_context_numbers(
+        raw_usage, norm, st, ctx_win=ctx_win, cumulative=cumulative
+    )
+    active_model = resolved_model or model or st.model
     if cumulative:
         ev = tracker.note_cumulative_usage(
             norm,
-            model=resolved_model or model or st.model,
-            context_used=(ctx_used if tracker.context_used <= 0 else None),
+            model=active_model,
+            context_used=(ctx_used if tracker.context_used <= 0 and ctx_used > 0 else None),
             context_window=ctx_win,
         )
     else:
@@ -174,7 +199,7 @@ def _cursor_usage_events(
         ev = tracker.note_step_usage(
             step_id or f"cursor-step-{st.usage_steps}",
             norm,
-            model=resolved_model or model or st.model,
+            model=active_model,
             context_used=ctx_used or None,
             context_window=ctx_win,
         )
@@ -371,6 +396,7 @@ def _cursor_assistant_events(
     # field and are the ones we keep.
     if "model_call_id" in obj or "timestamp_ms" in obj:
         return []
+    st.assistant_messages += 1
     out: list[dict[str, Any]] = []
     mid = str(sid or uuid.uuid4().hex)
     message = obj.get("message")

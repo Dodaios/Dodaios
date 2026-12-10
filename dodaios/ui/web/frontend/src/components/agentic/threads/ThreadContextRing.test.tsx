@@ -97,4 +97,29 @@ describe("ThreadContextRing", () => {
     expect(details.textContent).not.toContain("unavailable");
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("refreshes from the CLI record when a stored live reading exceeds the window", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      supported: true,
+      breakdown_supported: false,
+      reading: { used: 332_152, window: 512_000, model: "gemini-4-neon" },
+      breakdown: null,
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <ThreadContextRing
+        sessionId="s-agy-corrupt"
+        live={{ used: 2_302_535, window: 1_048_576, model: "gemini-4-neon" }}
+        running={false}
+        breakdownSupported={false}
+        className=""
+      />,
+    );
+    const ring = await screen.findByTestId("thread-context-ring");
+    expect(ring.getAttribute("data-percent")).toBe("65");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(ring);
+    expect(screen.getByTestId("thread-context-summary").textContent).toContain("332k of 512k tokens");
+  });
 });

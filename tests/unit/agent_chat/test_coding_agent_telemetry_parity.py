@@ -407,16 +407,21 @@ def test_codex_stream_and_rollout_reader_emit_usage_delta_and_context(tmp_path: 
         st,
     )
     assert any(ev["kind"] == "usage_delta" for ev in stream_evs)
+    # Cumulative ``turn.completed.usage`` (39.6M across tool calls) must update
+    # live turn totals without fabricating a bogus context_usage reading.
     end_evs = translate_codex_line(
         {
             "type": "turn.completed",
-            "usage": {"input_tokens": 5000, "cached_input_tokens": 3000, "output_tokens": 200},
+            "usage": {
+                "input_tokens": 39_652_337,
+                "cached_input_tokens": 39_306_624,
+                "output_tokens": 35_373,
+            },
         },
         st,
     )
     assert any(ev["kind"] == "usage_delta" for ev in end_evs)
-    ctx_evs = [ev for ev in end_evs if ev["kind"] == "context_usage"]
-    assert ctx_evs and ctx_evs[0]["payload"]["window"] == 475_000
+    assert not [ev for ev in end_evs if ev["kind"] == "context_usage"]
 
 
 def test_opencode_stream_and_db_reader_emit_uncached_cache_and_context(tmp_path: Path) -> None:
@@ -839,3 +844,266 @@ async def test_context_route_serves_all_supported_runners_without_hardcoding_cla
         }
     finally:
         svc.store.close()
+
+
+# --------- 5. Cumulative vs single-step accuracy regressions across runners
+
+
+async def test_agy_acp_cumulative_prompt_usage_never_clobbers_gen_metadata_context(
+    tmp_path: Path,
+) -> None:
+    """Reproduce the real 2.3M / 1.05M bug: UsageWatch owns single-step context."""
+    step_blob = _make_agy_gen_blob(
+        tokens_in=9_679,
+        tokens_out=1_013,
+        cached=318_742,
+        ctx_used=332_152,
+        ctx_window=512_000,
+        model="gemini-4-neon",
+    )
+    _make_agy_db(tmp_path, "conv-real-agy", [step_blob])
+    env = {"USERPROFILE": str(tmp_path)}
+    emitted: list[dict[str, Any]] = []
+
+    class _FakeIO:
+        async def write(self, _frame: dict[str, Any]) -> None:
+            return None
+
+        async def emit(self, event: dict[str, Any]) -> None:
+            emitted.append(event)
+
+        async def ask(self, *_args: Any) -> str:
+            return "allow"
+
+    acp = AcpTurn(
+        turn_id="t-agy-acp",
+        cwd=str(tmp_path),
+        prompt_text="hi",
+        runner="agy-cli",
+        model="gemini-4-neon",
+        resume="conv-real-agy",
+    )
+    acp.vendor_session = "conv-real-agy"
+    session = SimpleNamespace(account_id="", model="gemini-4-neon")
+    handle = SimpleNamespace(session=session, turn_id="t-agy-acp", emit=_FakeIO().emit)
+    watch = UsageWatch(handle, "agy-cli", env, acp, resume=None, local=True)
+    await watch.prepare()
+    await watch._poll_once(sweep=False)
+
+    io = _FakeIO()
+    # ACP sends raw 1.05M window + cumulative used, then cumulative prompt result.
+    await acp.on_message(
+        {
+            "method": "session/update",
+            "params": {
+                "update": {
+                    "sessionUpdate": "usage_update",
+                    "used": 2_302_535,
+                    "size": 1_048_576,
+                }
+            },
+        },
+        io,
+    )
+    await acp.on_message(
+        {
+            "id": 3,
+            "result": {
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 30_764,
+                    "outputTokens": 8_847,
+                    "cachedReadTokens": 2_262_924,
+                    "cachedWriteTokens": 0,
+                    "thoughtTokens": 3_656,
+                },
+            },
+        },
+        io,
+    )
+    await watch.finish("conv-real-agy")
+
+    # Separate cache_read_input_tokens keeps uncached input_tokens intact.
+    assert acp.usage["input_tokens"] == 30_764
+    assert acp.usage["cache_read_input_tokens"] == 2_262_924
+    assert "cached_input_tokens" not in acp.usage
+
+    # Persisted context_usage reflects gen_metadata (332k / 512k), never 2.3M / 1.05M.
+    ctx_evs = [ev for ev in emitted if ev["kind"] == "context_usage"]
+    assert len(ctx_evs) == 1
+    assert ctx_evs[0]["payload"] == {
+        "turn_id": "t-agy-acp",
+        "used": 332_152,
+        "window": 512_000,
+        "model": "gemini-4-neon",
+    }
+
+
+async def test_acp_without_watcher_keeps_usage_update_context_over_prompt_result(
+    tmp_path: Path,
+) -> None:
+    emitted: list[dict[str, Any]] = []
+
+    class _FakeIO:
+        async def write(self, _frame: dict[str, Any]) -> None:
+            return None
+
+        async def emit(self, event: dict[str, Any]) -> None:
+            emitted.append(event)
+
+        async def ask(self, *_args: Any) -> str:
+            return "allow"
+
+    acp = AcpTurn(
+        turn_id="t-devin-multi",
+        cwd=str(tmp_path),
+        prompt_text="hi",
+        runner="devin-cli",
+        model="swe",
+    )
+    io = _FakeIO()
+    await acp.on_message(
+        {
+            "method": "session/update",
+            "params": {
+                "update": {
+                    "sessionUpdate": "usage_update",
+                    "used": 42_000,
+                    "size": 200_000,
+                }
+            },
+        },
+        io,
+    )
+    await acp.on_message(
+        {
+            "id": 3,
+            "result": {
+                "stopReason": "end_turn",
+                "usage": {
+                    "inputTokens": 50_000,
+                    "outputTokens": 4_000,
+                    "cachedReadTokens": 1_800_000,
+                },
+            },
+        },
+        io,
+    )
+    ctx_evs = [ev for ev in emitted if ev["kind"] == "context_usage"]
+    assert len(ctx_evs) == 1
+    assert ctx_evs[0]["payload"]["used"] == 42_000
+    assert ctx_evs[0]["payload"]["window"] == 200_000
+
+
+def test_grok_build_suffix_and_cursor_multistep_and_gemini_api_context(tmp_path: Path) -> None:
+    # 1. Grok Build strips -build suffix against models_cache.json
+    grok_home = tmp_path / ".grok"
+    grok_home.mkdir()
+    (grok_home / "models_cache.json").write_text(
+        json.dumps(
+            {"models": {"grok-4.7": {"info": {"id": "grok-4.7", "context_window": 256_000}}}}
+        ),
+        encoding="utf-8",
+    )
+    assert context_window_readers.grok_model_window(
+        "grok-4.7-build", {"GROK_HOME": str(grok_home)}
+    ) == 256_000
+
+    # 2. Cursor multi-step turn ignores cumulative result.usage for context_used
+    cst = _CursorState(turn_id="t-cur-multi", model="cursor-composer")
+    for idx in (1, 2):
+        translate_cursor_line(
+            {
+                "type": "assistant",
+                "session_id": f"cur-m-{idx}",
+                "message": {"content": [{"type": "text", "text": f"step {idx}"}]},
+            },
+            cst,
+        )
+    res_evs = translate_cursor_line(
+        {
+            "type": "result",
+            "subtype": "success",
+            "session_id": "cur-m-2",
+            "result": "done",
+            "usage": {"input_tokens": 1_500_000, "output_tokens": 5_000},
+            "modelUsage": {"cursor-composer": {"contextWindow": 200_000}},
+        },
+        cst,
+    )
+    assert not [ev for ev in res_evs if ev["kind"] == "context_usage"]
+
+    # 3. Gemini API round merges chunks and uses total_tokens without double-counting cache
+    from dodaios.agent_chat.runner_api import _merge_api_delta_usage
+
+    total: dict[str, int] = {}
+    rnd: dict[str, int] = {}
+    ctx1, _ = _merge_api_delta_usage(
+        "t-gem",
+        total,
+        rnd,
+        {"input_tokens": 76_544, "cache_read_tokens": 36_735},
+        0,
+        brain_window=1_000_000,
+        active_model="gemini-3.5-pro",
+    )
+    ctx2, _ = _merge_api_delta_usage(
+        "t-gem",
+        total,
+        rnd,
+        {"output_tokens": 3_367, "total_tokens": 79_911},
+        ctx1,
+        brain_window=1_000_000,
+        active_model="gemini-3.5-pro",
+    )
+    assert ctx2 == 79_911
+
+    # 4. Codex Cloud WS ignores cumulative total when per-step last is absent
+    from dodaios.agent_chat.runner_cli.codex_cloud_ws import _CodexCloudWsClient
+
+    emitted_ws: list[dict[str, Any]] = []
+
+    async def _ws_emit(ev: dict[str, Any]) -> None:
+        emitted_ws.append(ev)
+
+    ws = _CodexCloudWsClient(
+        ws=SimpleNamespace(),
+        handle=SimpleNamespace(
+            turn_id="t-cloud",
+            emit=_ws_emit,
+            session=SimpleNamespace(model="gpt-6.2-sol"),
+        ),
+        new_thread=True,
+    )
+    asyncio.run(
+        ws._handle_token_usage_updated(
+            {
+                "tokenUsage": {
+                    "last": {
+                        "input_tokens": 78_000,
+                        "cached_input_tokens": 70_000,
+                        "output_tokens": 400,
+                    },
+                    "total": {
+                        "input_tokens": 5_000_000,
+                        "cached_input_tokens": 4_900_000,
+                        "output_tokens": 8_000,
+                    },
+                    "modelContextWindow": 500_000,
+                }
+            }
+        )
+    )
+    asyncio.run(
+        ws._handle_token_usage_updated(
+            {
+                "usage": {
+                    "input_tokens": 12_000_000,
+                    "cached_input_tokens": 11_800_000,
+                    "output_tokens": 15_000,
+                }
+            }
+        )
+    )
+    assert ws._usage_tracker.context_used == 78_400
+    assert ws._usage_tracker.context_window == 500_000

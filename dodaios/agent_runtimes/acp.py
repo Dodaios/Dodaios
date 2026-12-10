@@ -49,8 +49,8 @@ from dodaios.agent_chat.turn_errors import gateway_unavailable_reason
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
     has_meaningful_usage,
+    is_plausible_context,
     normalize_usage,
-    usage_context_tokens,
 )
 from dodaios.core.mcp_names import CLI_TOOL_PREFIX, TOOLS_SERVER_NAMES, cli_tool_name
 
@@ -818,13 +818,15 @@ class AcpTurn:
         res = result if isinstance(result, dict) else {}
         self.prompt_answered = True
         self.stop_reason = str(res.get("stopReason") or "")
-        usage_ev = self._take_usage(res.get("usage"))
+        usage_ev = self._take_usage(res.get("usage"), from_prompt_result=True)
         if usage_ev is not None:
             await io.emit(usage_ev)
         await self._sync_gateway_usage(io)
-        ctx_ev = self._tracker().finish_context_event()
-        if ctx_ev is not None:
-            await io.emit(ctx_ev)
+        tracker = self._tracker()
+        if not tracker.prefer_watcher_context:
+            ctx_ev = tracker.finish_context_event()
+            if ctx_ev is not None:
+                await io.emit(ctx_ev)
         if self._failure_reply:
             self._fail(self._failure_reply.strip())
             return
@@ -1379,23 +1381,41 @@ class AcpTurn:
             self.cost_usd = float(amount)
 
     def _acp_context_numbers(
-        self, raw: dict[str, Any], source: dict[str, Any], norm: dict[str, int]
+        self,
+        raw: dict[str, Any],
+        source: dict[str, Any],
+        *,
+        from_prompt_result: bool,
     ) -> tuple[int, int | None]:
+        """Extract single-step context numbers from ACP ``usage_update``.
+
+        ``session/prompt`` response ``usage`` is turn-cumulative across every
+        tool-calling step in the turn, so it must NEVER be treated as current
+        context-window occupancy. Only explicit ``used`` / ``size`` fields from
+        ACP ``usage_update`` (when plausible against ``size``) describe the
+        context window.
+        """
+        if from_prompt_result:
+            return 0, None
         used_raw = raw.get("used") if "used" in raw else source.get("used")
         size_raw = raw.get("size") if "size" in raw else source.get("size")
-        ctx_used = (
-            int(used_raw)
-            if isinstance(used_raw, int | float) and not isinstance(used_raw, bool) and used_raw > 0
-            else (usage_context_tokens(norm) if norm else 0)
-        )
         ctx_win = (
             int(size_raw)
             if isinstance(size_raw, int | float) and not isinstance(size_raw, bool) and size_raw > 0
             else self.context_window
         )
+        ctx_used = (
+            int(used_raw)
+            if isinstance(used_raw, int | float) and not isinstance(used_raw, bool) and used_raw > 0
+            else 0
+        )
+        if not is_plausible_context(ctx_used, ctx_win):
+            ctx_used = 0
         return ctx_used, ctx_win
 
-    def _take_usage(self, raw: Any) -> dict[str, Any] | None:
+    def _take_usage(
+        self, raw: Any, *, from_prompt_result: bool = False
+    ) -> dict[str, Any] | None:
         """Read ACP usage (``usage_update`` or the prompt response's ``usage``)."""
         if not isinstance(raw, dict):
             return None
@@ -1405,7 +1425,8 @@ class AcpTurn:
         for theirs, ours in (
             ("inputTokens", "input_tokens"),
             ("outputTokens", "output_tokens"),
-            ("cachedReadTokens", "cached_input_tokens"),
+            # ACP reports cachedReadTokens separately from uncached inputTokens.
+            ("cachedReadTokens", "cache_read_input_tokens"),
             ("cachedWriteTokens", "cache_write_input_tokens"),
             ("thoughtTokens", "reasoning_output_tokens"),
         ):
@@ -1413,7 +1434,6 @@ class AcpTurn:
             if isinstance(value, int | float) and not isinstance(value, bool):
                 self.usage[ours] = int(value)
         aliases = {
-            "cache_read_input_tokens": "cached_input_tokens",
             "cache_creation_input_tokens": "cache_write_input_tokens",
             "thinking_tokens": "reasoning_output_tokens",
         }
@@ -1422,7 +1442,9 @@ class AcpTurn:
             if key not in self.usage and (alias is None or alias not in self.usage) and val > 0:
                 self.usage[key] = val
         self._record_acp_cost(raw, source)
-        ctx_used, ctx_win = self._acp_context_numbers(raw, source, norm)
+        ctx_used, ctx_win = self._acp_context_numbers(
+            raw, source, from_prompt_result=from_prompt_result
+        )
         tracker = self._tracker()
         active_model = self.context_model or self.model
         if norm:

@@ -176,6 +176,21 @@ def usage_context_tokens(usage: Mapping[str, Any], *, explicit_total: Any = None
     return inp + read + write + out
 
 
+#: Maximum plausible ratio of single-step context occupancy to context window.
+#: Allows a slight overshoot right before auto-compaction (e.g. 516k / 512k),
+#: while rejecting multi-step cumulative turn sums (e.g. 2.3M / 1.05M).
+MAX_PLAUSIBLE_CONTEXT_RATIO: Final[float] = 1.15
+
+
+def is_plausible_context(used: int, window: int | None) -> bool:
+    """True when ``used`` is a plausible single-step context occupancy."""
+    if used <= 0:
+        return False
+    if window and window > 0 and used > int(window * MAX_PLAUSIBLE_CONTEXT_RATIO):
+        return False
+    return True
+
+
 def has_meaningful_usage(usage: Mapping[str, Any]) -> bool:
     return any(
         isinstance(v, int | float) and not isinstance(v, bool) and v > 0
@@ -203,6 +218,9 @@ class LiveUsageTracker:
     context_model: str = ""
     _last_ctx_sent: tuple[int, int | None, str] = (0, None, "")
     emitted_context_event: bool = False
+    #: When True, local session-record ``UsageWatch`` owns context_used/window
+    #: and emits the final persisted ``context_usage`` at turn end.
+    prefer_watcher_context: bool = False
 
     def _effective_totals(self) -> dict[str, int]:
         totals = dict(self.real_usage)
@@ -271,20 +289,44 @@ class LiveUsageTracker:
             return None
         return self.note_stream_chars(len(text))
 
-    def note_context(
-        self, used: int, window: int | None = None, model: str = ""
-    ) -> dict[str, Any] | None:
-        """Update the context-window reading and emit ``usage_delta`` when it moved."""
+    def _apply_context(
+        self,
+        *,
+        model: str = "",
+        context_used: int | None = None,
+        context_window: int | None = None,
+        authoritative: bool = False,
+    ) -> None:
         if model:
             self.context_model = model
-        if window and window > 0:
-            self.context_window = int(window)
+        if self.prefer_watcher_context and not authoritative:
+            return
+        if context_window and context_window > 0:
+            self.context_window = int(context_window)
             if self.context_model:
                 from dodaios.agent_chat.context_window import learn_window
 
-                learn_window(self.context_model, int(window))
-        if used > 0:
-            self.context_used = int(used)
+                learn_window(self.context_model, int(context_window))
+        if context_used and context_used > 0:
+            effective_win = context_window or self.context_window
+            if is_plausible_context(int(context_used), effective_win):
+                self.context_used = int(context_used)
+
+    def note_context(
+        self,
+        used: int,
+        window: int | None = None,
+        model: str = "",
+        *,
+        authoritative: bool = False,
+    ) -> dict[str, Any] | None:
+        """Update the context-window reading and emit ``usage_delta`` when it moved."""
+        self._apply_context(
+            model=model,
+            context_used=used,
+            context_window=window,
+            authoritative=authoritative,
+        )
         return self._build_delta()
 
     def note_step_usage(
@@ -295,16 +337,10 @@ class LiveUsageTracker:
         model: str = "",
         context_used: int | None = None,
         context_window: int | None = None,
+        authoritative: bool = False,
     ) -> dict[str, Any] | None:
         """Fold one step's usage into cumulative turn totals (idempotent per ``step_id``)."""
-        if model:
-            self.context_model = model
-        if context_window and context_window > 0:
-            self.context_window = int(context_window)
-            if self.context_model:
-                from dodaios.agent_chat.context_window import learn_window
-
-                learn_window(self.context_model, int(context_window))
+        ctx = context_used
         if usage:
             prev = self.step_usage.get(step_id)
             merged = (
@@ -320,15 +356,14 @@ class LiveUsageTracker:
             for k, v in summed.items():
                 if v > self.real_usage.get(k, 0):
                     self.real_usage[k] = v
-            ctx = (
-                context_used
-                if context_used and context_used > 0
-                else usage_context_tokens(merged)
-            )
-            if ctx > 0:
-                self.context_used = ctx
-        elif context_used and context_used > 0:
-            self.context_used = int(context_used)
+            if not (ctx and ctx > 0):
+                ctx = usage_context_tokens(merged)
+        self._apply_context(
+            model=model,
+            context_used=ctx,
+            context_window=context_window,
+            authoritative=authoritative,
+        )
         return self._build_delta()
 
     def note_cumulative_usage(
@@ -338,21 +373,18 @@ class LiveUsageTracker:
         model: str = "",
         context_used: int | None = None,
         context_window: int | None = None,
+        authoritative: bool = False,
     ) -> dict[str, Any] | None:
         """Update monotonic turn-cumulative usage (e.g. from ``result`` or a watcher)."""
-        if model:
-            self.context_model = model
-        if context_window and context_window > 0:
-            self.context_window = int(context_window)
-            if self.context_model:
-                from dodaios.agent_chat.context_window import learn_window
-
-                learn_window(self.context_model, int(context_window))
         for k, v in usage.items():
             if v > self.real_usage.get(k, 0):
                 self.real_usage[k] = int(v)
-        if context_used and context_used > 0:
-            self.context_used = int(context_used)
+        self._apply_context(
+            model=model,
+            context_used=context_used,
+            context_window=context_window,
+            authoritative=authoritative,
+        )
         return self._build_delta()
 
     def finish_context_event(self) -> dict[str, Any] | None:

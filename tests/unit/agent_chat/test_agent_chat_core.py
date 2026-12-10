@@ -452,7 +452,7 @@ def test_codex_stream_translation_maps_items_to_tools():
         {"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 4}},
     ]
     kinds = [ev["kind"] for obj in lines for ev in translate_codex_line(obj, st)]
-    assert kinds == ["tool_call", "tool_result", "reasoning", "assistant_text"]
+    assert kinds == ["tool_call", "tool_result", "reasoning", "assistant_text", "usage_delta"]
     assert st.vendor_session == "th-9"
     assert st.usage == {"input_tokens": 10, "output_tokens": 4}
     assert st.emitted_text

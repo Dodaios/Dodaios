@@ -265,5 +265,9 @@ export function inputTokens(usage: Record<string, unknown> | null | undefined): 
   const read = count(usage, "cache_read_input_tokens", "cache_read_tokens");
   const included = count(usage, "cached_input_tokens");
   if (!input && !written && !read && !included) return null;
-  return { fresh: Math.max(0, input - included) + written, cached: read + included };
+  // When cached_input_tokens exceeds input_tokens (legacy ACP / OpenCode rows
+  // recorded before separating cache_read_input_tokens), input_tokens cannot
+  // contain it and is already the uncached share.
+  const fresh = (included > input ? input : Math.max(0, input - included)) + written;
+  return { fresh, cached: read + included };
 }

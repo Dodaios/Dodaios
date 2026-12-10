@@ -148,14 +148,19 @@ def _kimi_tracker(st: _KimiState) -> LiveUsageTracker:
 
 def _kimi_inline_usage_events(obj: dict[str, Any], st: _KimiState) -> list[dict[str, Any]]:
     norm, ratio = parse_kimi_wire_usage(obj)
+    is_result = str(obj.get("type") or "") == "result"
     if not norm:
         raw_u = obj.get("usage") or obj.get("token_usage")
         if isinstance(raw_u, dict):
             norm = normalize_usage(raw_u, input_includes_cache=False)
     if not norm:
         return []
-    st.usage_steps += 1
     tracker = _kimi_tracker(st)
+    if is_result:
+        ev = tracker.note_cumulative_usage(norm, model=str(obj.get("model") or st.model))
+        st.usage.update(tracker.real_usage)
+        return [ev] if ev is not None else []
+    st.usage_steps += 1
     used = usage_context_tokens(norm)
     ctx_win: int | None = None
     if ratio and ratio > 0 and used > 0:

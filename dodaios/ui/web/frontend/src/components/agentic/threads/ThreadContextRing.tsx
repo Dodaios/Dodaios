@@ -123,8 +123,12 @@ export function ThreadContextRing({ sessionId, live, running, breakdownSupported
   const open = hover || pinned;
   const canBreakdown = breakdownSupported && serverBreakdownSupported;
 
-  // A thread without a live reading: its last answer, from the CLI's record.
-  const needsRecord = Boolean(sessionId) && !live?.window;
+  // Reject clearly corrupted live readings (e.g. legacy multi-step turn sums
+  // stored before cumulative usage was separated from context occupancy) so
+  // the ring refreshes from the CLI's authoritative local session record.
+  const livePlausible = Boolean(live?.window) && Boolean(live && live.used > 0 && live.used <= live.window! * 1.15);
+  // A thread without a plausible live reading: its last answer, from the CLI's record.
+  const needsRecord = Boolean(sessionId) && !livePlausible;
   useEffect(() => {
     setBreakdown(null);
     setServerBreakdownSupported(true);
@@ -159,7 +163,7 @@ export function ThreadContextRing({ sessionId, live, running, breakdownSupported
           setBreakdown(answer?.breakdown ?? null);
           setFailed(!answer?.breakdown);
         }
-        if (answer?.reading && !live) {
+        if (answer?.reading && !livePlausible) {
           recordedCache.current.set(sessionId, answer.reading);
           setRecordedState({ sessionId, reading: answer.reading });
         }
@@ -174,9 +178,9 @@ export function ThreadContextRing({ sessionId, live, running, breakdownSupported
 
   const recorded = !sessionId ? null : recordedState.sessionId === sessionId ? recordedState.reading : (recordedCache.current.get(sessionId) ?? null);
 
-  const windowSize = live?.window || recorded?.window || breakdown?.window || 0;
-  const used = live?.used ?? recorded?.used ?? breakdown?.used ?? 0;
-  if (!sessionId || !windowSize || used <= 0) return null;
+  const windowSize = (livePlausible ? live?.window : 0) || recorded?.window || breakdown?.window || 0;
+  const used = (livePlausible ? live?.used : undefined) ?? recorded?.used ?? breakdown?.used ?? 0;
+  if (!sessionId || !windowSize || used <= 0 || used > windowSize * 1.15) return null;
 
   const fraction = Math.min(1, Math.max(0, used / windowSize));
   const percent = formatPercent(fraction);

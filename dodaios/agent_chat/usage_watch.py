@@ -99,8 +99,10 @@ def _sqlite_uri(path: Path) -> str:
 # ----------------------------------------------------------- per-runner readers
 
 
-def _agy_baseline(vendor_session: str, env: Mapping[str, str]) -> int:
-    db = agy_conversation_db(vendor_session, env)
+def _agy_baseline(
+    vendor_session: str, env: Mapping[str, str], account_id: str = ""
+) -> int:
+    db = agy_conversation_db(vendor_session, env, account_id=account_id)
     if db is None:
         return -1
     try:
@@ -121,8 +123,10 @@ def _agy_read(
     env: Mapping[str, str],
     baseline_idx: int,
     last_stamp: tuple[int, int],
+    *,
+    account_id: str = "",
 ) -> tuple[tuple[int, int], dict[str, int], dict[str, Any] | None] | None:
-    db = agy_conversation_db(vendor_session, env)
+    db = agy_conversation_db(vendor_session, env, account_id=account_id)
     if db is None:
         return None
     stamp = _sqlite_stat(db)
@@ -325,6 +329,19 @@ class UsageWatch:
         self._last_usage: dict[str, int] = {}
         self._last_ctx: dict[str, Any] | None = None
         self._emitted_ctx_final: bool = False
+        if self._enabled and hasattr(state, "usage_tracker"):
+            tracker = getattr(state, "usage_tracker", None)
+            if tracker is None:
+                model = str(getattr(handle.session, "model", "") or "")
+                tracker = LiveUsageTracker(
+                    turn_id=handle.turn_id,
+                    runner=runner,
+                    context_model=model,
+                    prefer_watcher_context=True,
+                )
+                state.usage_tracker = tracker
+            else:
+                tracker.prefer_watcher_context = True
 
     async def prepare(self) -> None:
         """Capture the pre-turn baseline for a resumed conversation before spawn."""
@@ -335,7 +352,7 @@ class UsageWatch:
         try:
             if self._runner == "agy-cli":
                 self._baseline_idx = await asyncio.to_thread(
-                    _agy_baseline, self._resume, self._env
+                    _agy_baseline, self._resume, self._env, account_id
                 )
             elif self._runner == "codex-cli":
                 self._baseline_offset, _ = await asyncio.to_thread(
@@ -382,6 +399,11 @@ class UsageWatch:
                     {"turn_id": self._handle.turn_id, **self._last_ctx},
                 )
             )
+        elif tracker is not None and not already_emitted:
+            fallback_ev = tracker.finish_context_event()
+            if fallback_ev is not None:
+                self._emitted_ctx_final = True
+                await self._handle.emit(fallback_ev)
 
     async def _follow(self) -> None:
         while True:
@@ -397,7 +419,12 @@ class UsageWatch:
         try:
             if self._runner == "agy-cli":
                 return await asyncio.to_thread(
-                    _agy_read, sid, self._env, self._baseline_idx, self._last_stamp
+                    _agy_read,
+                    sid,
+                    self._env,
+                    self._baseline_idx,
+                    self._last_stamp,
+                    account_id=account_id,
                 )
             if self._runner == "codex-cli":
                 return await asyncio.to_thread(
@@ -464,6 +491,7 @@ class UsageWatch:
                 model=str((self._last_ctx or {}).get("model") or ""),
                 context_used=int((self._last_ctx or {}).get("used") or 0) or None,
                 context_window=(self._last_ctx or {}).get("window"),
+                authoritative=True,
             )
             if ev is not None:
                 await self._handle.emit(ev)

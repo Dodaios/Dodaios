@@ -249,7 +249,9 @@ def read_recorded_for_runner(
             vendor_session, account_id=account_id, env=env, model=model
         )
     if runner == "agy-cli":
-        return readers.read_agy_recorded(vendor_session, env=env, model=model)
+        return readers.read_agy_recorded(
+            vendor_session, account_id=account_id, env=env, model=model
+        )
     if runner == "opencode-cli":
         return readers.read_opencode_recorded(vendor_session, env=env, model=model)
     if runner == "grok-cli":

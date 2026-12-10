@@ -23,7 +23,11 @@ from pathlib import Path
 from typing import Any, Final
 from urllib.parse import quote
 
-from dodaios.agent_chat.usage_telemetry import normalize_usage, usage_context_tokens
+from dodaios.agent_chat.usage_telemetry import (
+    is_plausible_context,
+    normalize_usage,
+    usage_context_tokens,
+)
 from dodaios.costs.agy_protobuf import parse_agy_gen_metadata
 
 log = logging.getLogger(__name__)
@@ -105,6 +109,28 @@ def codex_model_window(model: str, env: Mapping[str, str] | None = None) -> int 
     return None
 
 
+def _grok_cache_match(wanted: str, entries: list[Any]) -> int | None:
+    stripped = wanted[:-6] if wanted.endswith("-build") else ""
+    fallback: int | None = None
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        raw_info = entry.get("info")
+        info = raw_info if isinstance(raw_info, dict) else entry
+        ctx = info.get("context_window")
+        if not (isinstance(ctx, int | float) and ctx > 0):
+            continue
+        ids = {
+            str(info.get("id") or "").strip().lower(),
+            str(info.get("model") or "").strip().lower(),
+        }
+        if wanted in ids:
+            return int(ctx)
+        if stripped and stripped in ids and fallback is None:
+            fallback = int(ctx)
+    return fallback
+
+
 def grok_model_window(model: str, env: Mapping[str, str] | None = None) -> int | None:
     """Context window from Grok Build's ``models_cache.json``."""
     if not model:
@@ -124,19 +150,9 @@ def grok_model_window(model: str, env: Mapping[str, str] | None = None) -> int |
             if isinstance(models, dict)
             else (models if isinstance(models, list) else [])
         )
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            raw_info = entry.get("info")
-            info = raw_info if isinstance(raw_info, dict) else entry
-            ids = {
-                str(info.get("id") or "").strip().lower(),
-                str(info.get("model") or "").strip().lower(),
-            }
-            if wanted in ids:
-                ctx = info.get("context_window")
-                if isinstance(ctx, int | float) and ctx > 0:
-                    return int(ctx)
+        hit = _grok_cache_match(wanted, entries)
+        if hit is not None:
+            return hit
     return None
 
 
@@ -254,14 +270,55 @@ def window_for_model(
 # ------------------------------------------------------- Antigravity protobuf
 
 
-def agy_conversation_db(vendor_session: str, env: Mapping[str, str] | None = None) -> Path | None:
+def _append_unique(roots: list[Path], path: Path) -> None:
+    if path not in roots:
+        roots.append(path)
+
+
+def _agy_gemini_roots(
+    env: Mapping[str, str] | None = None, account_id: str = ""
+) -> list[Path]:
+    roots: list[Path] = []
+    source = env or os.environ
+    override = source.get("GEMINI_HOME", "").strip()
+    if override:
+        _append_unique(roots, Path(override).expanduser())
+    if env is not None:
+        for key in ("USERPROFILE", "HOME"):
+            val = env.get(key, "").strip()
+            if val:
+                _append_unique(roots, Path(val).expanduser() / ".gemini")
+    try:
+        from dodaios import agent_accounts
+
+        accounts = agent_accounts.list_accounts("antigravity")
+        own = [a for a in accounts if a.id == account_id]
+        for acc in (*own, *[a for a in accounts if a.id != account_id]):
+            base = Path(acc.config_dir)
+            _append_unique(roots, base / ".gemini")
+            _append_unique(roots, base)
+    except Exception as exc:  # broad-except: optional seat lookup falls back to default home
+        log.debug("antigravity seats unavailable (%s)", type(exc).__name__)
+    _append_unique(roots, Path.home() / ".gemini")
+    try:
+        from dodaios.core.config import DATA_DIR
+
+        _append_unique(roots, Path(DATA_DIR) / "agy_cli_home" / ".gemini")
+    except Exception as exc:  # broad-except: isolated home lookup is optional
+        log.debug("antigravity isolated home unavailable (%s)", type(exc).__name__)
+    return roots
+
+
+def agy_conversation_db(
+    vendor_session: str,
+    env: Mapping[str, str] | None = None,
+    *,
+    account_id: str = "",
+) -> Path | None:
     sid = _safe_id(vendor_session)
     if not sid:
         return None
-    override = (env or os.environ).get("GEMINI_HOME", "").strip()
-    roots = [Path(override).expanduser()] if override else []
-    roots.append(Path.home() / ".gemini")
-    for root in roots:
+    for root in _agy_gemini_roots(env, account_id):
         path = root / "antigravity-cli" / "conversations" / f"{sid}.db"
         if path.is_file():
             return path
@@ -269,9 +326,13 @@ def agy_conversation_db(vendor_session: str, env: Mapping[str, str] | None = Non
 
 
 def read_agy_recorded(
-    vendor_session: str, *, env: Mapping[str, str] | None = None, model: str = ""
+    vendor_session: str,
+    *,
+    account_id: str = "",
+    env: Mapping[str, str] | None = None,
+    model: str = "",
 ) -> dict[str, Any] | None:
-    db = agy_conversation_db(vendor_session, env)
+    db = agy_conversation_db(vendor_session, env, account_id=account_id)
     if db is None:
         return None
     try:
@@ -494,9 +555,10 @@ def _grok_turn_usage_reading(
         if isinstance(calls, int) and calls > 1
         else usage_context_tokens(norm)
     )
-    if used <= 0:
+    window = grok_model_window(found_model, env)
+    if not is_plausible_context(used, window):
         return None
-    return {"used": used, "window": grok_model_window(found_model, env), "model": found_model}
+    return {"used": used, "window": window, "model": found_model}
 
 
 def read_grok_recorded(

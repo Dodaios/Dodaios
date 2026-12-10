@@ -750,10 +750,12 @@ class _CodexCloudWsClient:
         last = raw.get("last") or raw.get("last_token_usage")
         total = raw.get("total") or raw.get("total_token_usage") or raw
         norm_total = normalize_usage(total, input_includes_cache=True)
+        # Only explicit per-step ``last`` represents current context fullness;
+        # ``total`` is cumulative across every model call in the turn.
         norm_last = (
             normalize_usage(last, input_includes_cache=True)
             if isinstance(last, dict)
-            else norm_total
+            else {}
         )
         ctx_used = usage_context_tokens(norm_last) if norm_last else 0
         raw_win = raw.get("modelContextWindow") or raw.get("model_context_window")

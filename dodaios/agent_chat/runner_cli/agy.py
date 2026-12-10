@@ -810,22 +810,29 @@ def _agy_result_usage_events(res: dict[str, Any], st: _AgyState) -> list[dict[st
     if "cache_read_input_tokens" in norm:
         st.usage["cache_read_input_tokens"] = norm["cache_read_input_tokens"]
     tracker = _agy_tracker(st)
-    ctx_used = tracker.context_used or usage_context_tokens(
-        norm, explicit_total=usage.get("total_tokens")
+    # ``result.usage`` is turn-cumulative across every tool call; never treat
+    # it as single-step context occupancy. Only explicit context_used (if any)
+    # or an already-captured single-step reading applies.
+    raw_ctx = usage.get("context_used") or res.get("context_used")
+    ctx_used = (
+        int(raw_ctx)
+        if isinstance(raw_ctx, int | float) and not isinstance(raw_ctx, bool) and raw_ctx > 0
+        else None
     )
     raw_win = usage.get("context_window") or res.get("context_window")
     ctx_win = int(raw_win) if isinstance(raw_win, int | float) and raw_win > 0 else None
     delta_ev = tracker.note_cumulative_usage(
         norm,
         model=str(res.get("model") or st.model),
-        context_used=ctx_used or None,
+        context_used=ctx_used,
         context_window=ctx_win,
     )
     if delta_ev is not None:
         out.append(delta_ev)
-    ctx_ev = tracker.finish_context_event()
-    if ctx_ev is not None:
-        out.append(ctx_ev)
+    if not tracker.prefer_watcher_context:
+        ctx_ev = tracker.finish_context_event()
+        if ctx_ev is not None:
+            out.append(ctx_ev)
     return out
 
 

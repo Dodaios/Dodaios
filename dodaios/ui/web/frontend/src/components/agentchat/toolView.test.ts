@@ -119,6 +119,11 @@ describe("token formatting", () => {
       fresh: 1000,
       cached: 4000,
     });
+    // Legacy ACP / OpenCode rows where cached_input_tokens exceeds uncached input_tokens
+    expect(inputTokens({ input_tokens: 30_764, cached_input_tokens: 2_262_924 })).toEqual({
+      fresh: 30_764,
+      cached: 2_262_924,
+    });
   });
 });
 

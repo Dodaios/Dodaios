@@ -46,7 +46,6 @@ from dodaios.agent_chat.subagent_events import (
 from dodaios.agent_chat.usage_telemetry import (
     LiveUsageTracker,
     normalize_usage,
-    usage_context_tokens,
 )
 
 
@@ -523,15 +522,17 @@ def _codex_turn_completed_events(obj: dict[str, Any], st: _CodexState) -> list[d
                 st.usage[k] = int(val)
         norm = normalize_usage(usage, input_includes_cache=True)
         tracker = _codex_tracker(st)
-        # Only fall back to turn.completed usage for context when UsageWatch
-        # has not already captured the exact last_token_usage from the rollout.
-        fallback_ctx = usage_context_tokens(norm) if tracker.context_used <= 0 and norm else None
-        delta_ev = tracker.note_cumulative_usage(norm, model=st.model, context_used=fallback_ctx)
+        # ``turn.completed.usage`` is turn-cumulative across every tool step
+        # (often tens of millions of cached tokens); never treat it as
+        # single-step context occupancy. UsageWatch reads exact
+        # ``last_token_usage`` from the rollout.
+        delta_ev = tracker.note_cumulative_usage(norm, model=st.model)
         if delta_ev is not None:
             out.append(delta_ev)
-        ctx_ev = tracker.finish_context_event()
-        if ctx_ev is not None:
-            out.append(ctx_ev)
+        if not tracker.prefer_watcher_context:
+            ctx_ev = tracker.finish_context_event()
+            if ctx_ev is not None:
+                out.append(ctx_ev)
     # A completed turn wins over a retryable error seen on the way.
     st.status = "done"
     st.error = None

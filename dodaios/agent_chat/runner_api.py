@@ -654,6 +654,7 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                 message_id = uuid.uuid4().hex
                 text_parts: list[str] = []
                 tool_calls: list[dict[str, Any]] = []
+                round_usage: dict[str, int] = {}
                 try:
                     async for delta in _stream(brain, req, handle.cancel):
                         if delta.content:
@@ -674,6 +675,7 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                             last_context_used, usage_ev = _merge_api_delta_usage(
                                 handle.turn_id,
                                 usage_total,
+                                round_usage,
                                 delta.usage,
                                 last_context_used,
                                 brain_window=brain_window,
@@ -825,18 +827,34 @@ def _api_window_and_model(brain: Any, session: Any) -> tuple[int | None, str]:
 def _merge_api_delta_usage(
     turn_id: str,
     usage_total: dict[str, int],
+    round_usage: dict[str, int],
     delta_usage: dict[str, Any],
     last_context_used: int,
     *,
     brain_window: int | None,
     active_model: str,
 ) -> tuple[int, dict[str, Any]]:
-    from dodaios.agent_chat.usage_telemetry import normalize_usage, usage_context_tokens
+    from dodaios.agent_chat.usage_telemetry import (
+        is_plausible_context,
+        normalize_usage,
+        usage_context_tokens,
+    )
 
     for k, v in delta_usage.items():
-        usage_total[k] = usage_total.get(k, 0) + int(v or 0)
-    round_ctx = usage_context_tokens(normalize_usage(delta_usage))
-    ctx_used = round_ctx if round_ctx > 0 else last_context_used
+        val = int(v or 0)
+        usage_total[k] = usage_total.get(k, 0) + val
+        round_usage[k] = round_usage.get(k, 0) + val
+    # Pass explicit ``total_tokens`` when present so providers like Gemini API
+    # (whose ``input_tokens`` already includes ``cache_read_tokens``) never
+    # double-count cached reads in single-round context occupancy.
+    round_ctx = usage_context_tokens(
+        normalize_usage(round_usage), explicit_total=round_usage.get("total_tokens")
+    )
+    ctx_used = (
+        round_ctx
+        if is_plausible_context(round_ctx, brain_window)
+        else last_context_used
+    )
     payload: dict[str, Any] = {"turn_id": turn_id, "usage": dict(usage_total)}
     if ctx_used > 0:
         payload["context"] = {"used": ctx_used, "window": brain_window, "model": active_model}
