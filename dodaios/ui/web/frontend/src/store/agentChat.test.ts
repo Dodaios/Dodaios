@@ -1206,4 +1206,42 @@ describe("the mode Build returns to", () => {
     expect(sent).toHaveLength(1);
     store.getState().disconnect();
   });
+
+  it("refreshes sibling coding-thread stores when a live session_updated changes cli_title", async () => {
+    const initial = { ...session("t-live", "agent"), cli_title: "" };
+    const updated = { ...initial, cli_title: "Fix Native Sidebar Titles" };
+    let current = [initial];
+    let listCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        if (url.startsWith("/api/agent-chat/sessions?")) {
+          listCalls += 1;
+          return new Response(JSON.stringify({ sessions: current }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+
+    const sidebar = createAgentChatStore("agent", "sidebar-title-sync");
+    const column = createAgentChatStore("agent", "column-title-sync");
+    invalidateAgentChatSessions();
+    await sidebar.getState().loadSessions();
+    await column.getState().loadSessions();
+    expect(sidebar.getState().sessions[0]?.cli_title).toBe("");
+    const callsBefore = listCalls;
+
+    column.setState({ activeSessionId: initial.session_id, activeSession: initial, timeline: EMPTY_TIMELINE });
+    current = [updated];
+    column.getState().ingest(chatEvent(1, "session_updated", { cli_title: "Fix Native Sidebar Titles" }));
+
+    expect(column.getState().activeSession?.cli_title).toBe("Fix Native Sidebar Titles");
+    await vi.waitFor(() => {
+      expect(sidebar.getState().sessions[0]?.cli_title).toBe("Fix Native Sidebar Titles");
+    });
+    expect(listCalls).toBeGreaterThan(callsBefore);
+    sidebar.getState().disconnect();
+    column.getState().disconnect();
+  });
 });

@@ -44,6 +44,8 @@ _CLAUDE_USAGE_KEYS: Final[tuple[str, ...]] = (
 class _ClaudeState:
     turn_id: str
     vendor_session: str | None = None
+    #: Latest native session title announced via control protocol or system line.
+    cli_title: str = ""
     current_message_id: str | None = None
     text_acc: dict[str, str] = field(default_factory=dict)
     thinking_acc: dict[str, str] = field(default_factory=dict)
@@ -816,6 +818,13 @@ def _claude_system_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[str,
     compacting its own conversation.
     """
     _claude_note_init(obj, st)
+    if obj.get("subtype") == "session_title_changed":
+        from dodaios.core.native_title import clean_native_title
+
+        title = clean_native_title(obj.get("title"))
+        if title:
+            st.cli_title = title
+        return []
     compaction = _claude_compaction_events(obj, st)
     if compaction is not None:
         return compaction

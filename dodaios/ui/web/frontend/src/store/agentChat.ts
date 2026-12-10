@@ -1,7 +1,7 @@
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
-import { applySessionPatch, mergeSessionRow } from "./agentChatRows";
+import { applySessionPatch, isTitlePatch, mergeSessionRow } from "./agentChatRows";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
 import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
 
@@ -1503,13 +1503,12 @@ export function createAgentChatStore(
           const running = runningForTimeline(tl, true, { sentAtMs: sentAt.get(sid) }) === true;
           announceRunning(sid, running);
         }
-        // A cleared thread may have given up the title its first message gave it.
-        if (event.kind === "turn_finished" || event.kind === "user_message" || event.kind === CONVERSATION_CLEARED) {
+        // Cleared threads and live title updates invalidate cached lists and notify sibling stores.
+        const titleChanged = isTitlePatch(event.kind, tl.sessionPatch);
+        if (event.kind === "turn_finished" || event.kind === "user_message" || event.kind === CONVERSATION_CLEARED || titleChanged) {
           invalidateAgentChatSessions();
-          void st.loadSessions();
-          // Every other list of this surface (the thread list, when this is a
-          // side column's store) reads again too; one shared request serves them.
-          if (event.kind === "turn_finished" || event.kind === CONVERSATION_CLEARED) tellPeers(peer, (other) => other.refresh());
+          if (!titleChanged) void st.loadSessions();
+          if (event.kind === "turn_finished" || event.kind === CONVERSATION_CLEARED || titleChanged) tellPeers(peer, (other) => other.refresh());
         }
       },
 

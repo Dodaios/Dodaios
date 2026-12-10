@@ -938,7 +938,9 @@ class AcpTurn:
         # user_message_chunk: nothing the timeline shows.
 
     def _on_session_info(self, update: dict[str, Any]) -> None:
-        title = " ".join(str(update.get("title") or "").split()).strip()
+        from dodaios.core.native_title import clean_native_title
+
+        title = clean_native_title(update.get("title"))
         if not title or title == self.cli_title:
             return
         self.cli_title = title

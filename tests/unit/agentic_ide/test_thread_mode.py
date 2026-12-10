@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -464,6 +465,127 @@ def test_single_session_routes_and_snapshot_keep_the_list_title_and_cli_title(
         assert renamed_acp["title"] == "Manual Devin Name"
         assert renamed_acp["cli_title"] == ""
         assert service.store.set_cli_title(acp_session.session_id, "Late CLI Title") is False
+
+
+def test_cold_disk_titles_sync_on_detail_and_persist_after_background_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Single-session detail reads disk titles immediately; list backfills SQLite async."""
+    cli_title.reset_for_tests()
+    monkeypatch.setattr(cli_title, "RECHECK_S", 0.0)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    data_dir = tmp_path / "opencode"
+    data_dir.mkdir(parents=True)
+    db = data_dir / "opencode.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT)")
+    con.execute(
+        "INSERT INTO session (id, title) VALUES (?, ?)", ("ses_detail", "Instant Detail Title")
+    )
+    con.execute("INSERT INTO session (id, title) VALUES (?, ?)", ("ses_list", "Backfilled Title"))
+    con.commit()
+    con.close()
+
+    app, service = _chat_app(tmp_path)
+    detail_session = service.store.create_session(
+        provider="opencode",
+        model="",
+        effort="",
+        cwd=str(tmp_path),
+        permission_mode="default",
+        surface="agent",
+    )
+    service.store.append_event(
+        detail_session.session_id, make_event("user_message", {"text": "check detail title"})
+    )
+    service.store.update_session(detail_session.session_id, vendor_session="ses_detail")
+
+    list_session = service.store.create_session(
+        provider="opencode",
+        model="",
+        effort="",
+        cwd=str(tmp_path),
+        permission_mode="default",
+        surface="agent",
+    )
+    service.store.append_event(
+        list_session.session_id, make_event("user_message", {"text": "check list backfill"})
+    )
+    service.store.update_session(list_session.session_id, vendor_session="ses_list")
+
+    with TestClient(app) as client:
+        # Cold single-session GET reads disk synchronously and persists into SQLite.
+        detail = client.get(f"/api/agent-chat/sessions/{detail_session.session_id}").json()[
+            "session"
+        ]
+        assert detail["cli_title"] == "Instant Detail Title"
+        stored_detail = service.store.get_session(detail_session.session_id)
+        assert stored_detail is not None and stored_detail.cli_title == "Instant Detail Title"
+
+        # Cold list triggers background read + on_thread_title backfill into SQLite.
+        client.get("/api/agent-chat/sessions?surface=agent")
+        deadline = time.monotonic() + 2.0
+        persisted = ""
+        while time.monotonic() < deadline:
+            row = service.store.get_session(list_session.session_id)
+            if row is not None and row.cli_title:
+                persisted = row.cli_title
+                break
+            time.sleep(0.02)
+        assert persisted == "Backfilled Title"
+
+
+def test_from_terminal_and_handover_decorate_cli_title_and_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Threads created via from-terminal and handover return decorated cli_title and code."""
+    from dodaios.agentic_ide import session as ide_session
+    from dodaios.agentic_ide.agent_sessions import ResumeHandle
+
+    sid = "11111111-2222-3333-4444-555555555555"
+    cli_title.reset_for_tests()
+    monkeypatch.setattr(cli_title, "RECHECK_S", 0.0)
+    monkeypatch.setattr(
+        cli_title,
+        "session_title",
+        lambda agent, s, account="": "Terminal Topic" if s == sid else "",
+    )
+    app, service = _chat_app(tmp_path)
+
+    class _FakeTerm:
+        agent = "claude"
+        resume = ResumeHandle(kind="claude_session", id=sid, captured_at=0.0)
+        model = ""
+        effort = ""
+        permission_mode = "default"
+        account = ""
+
+        def cwd(self, folder: str) -> str:
+            return folder
+
+    class _FakeRegistry:
+        def _locate(self, name: str, workspace_id: str):
+            return (SimpleNamespace(folder=str(tmp_path)), _FakeTerm())
+
+    monkeypatch.setattr(ide_session, "get_registry", lambda: _FakeRegistry())
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/agent-chat/sessions/from-terminal",
+            json={"name": "T1", "workspace_id": "ws1"},
+        )
+        assert created.status_code == 201
+        row = created.json()
+        assert row["cli_title"] == "Terminal Topic"
+        assert row["code"] == row["session_id"][:6]
+
+        handed = client.post(
+            f"/api/agent-chat/sessions/{row['session_id']}/handover",
+            json={"provider": "opencode", "mode": "new_thread", "send_now": False},
+        )
+        assert handed.status_code == 201
+        handed_row = handed.json()
+        assert "cli_title" in handed_row
+        assert handed_row["code"] == handed_row["session_id"][:6]
 
 
 def test_the_titler_reads_the_person_s_words_of_a_message_with_files(

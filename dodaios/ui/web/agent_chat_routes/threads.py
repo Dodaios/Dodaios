@@ -80,6 +80,7 @@ async def thread_from_terminal(body: FromTerminalBody, request: Request) -> dict
     session = svc.store.update_session(session.session_id, vendor_session=vendor) or session
     d = session.to_dict()
     d["running"] = False
+    await asyncio.to_thread(_r._decorate_session_title, svc, session, d)
     return d
 
 
@@ -279,6 +280,7 @@ async def handover_session(
     d["running"] = bool(turn_id) or svc.is_running(target.session_id)
     d["turn_id"] = turn_id
     d["source_session_id"] = source.session_id
+    await asyncio.to_thread(_r._decorate_session_title, svc, target, d)
     return d
 
 

@@ -792,6 +792,19 @@ def test_acp_session_info_update_persists_and_emits_cli_title(
     )
 
 
+def test_acp_session_info_update_ignores_placeholders_and_harness_tags() -> None:
+    turn = AcpTurn(turn_id="t-info", cwd=".", prompt_text="hi")
+    turn._on_session_info({"title": "New Session"})
+    assert turn.cli_title == ""
+    turn._on_session_info({"title": "<jarvis_turn_settings>\nReasoning effort: high"})
+    assert turn.cli_title == ""
+    turn._on_session_info({"title": "  Fix  ACP  Title  "})
+    assert turn.cli_title == "Fix ACP Title"
+    # A later placeholder must not clobber a valid title.
+    turn._on_session_info({"title": "New Session"})
+    assert turn.cli_title == "Fix ACP Title"
+
+
 def test_acp_tool_update_preserves_structured_diff_blocks_for_tool_diff() -> None:
     import asyncio
     import json

@@ -99,6 +99,11 @@ def _cli_title(svc: Any, session: Any) -> str:
     return thread_finder.cli_title_of(svc.store, session)
 
 
+#: Original reference so single-session routes can do a synchronous disk read
+#: while preserving 2-arg test monkeypatches on ``agent_chat_routes._cli_title``.
+_CLI_TITLE_IMPL = _cli_title
+
+
 def _decorate_session_title(svc: Any, session: Any, row: dict[str, Any]) -> None:
     """Give a single-session response the same ``cli_title`` and ``code`` as the session list.
 
@@ -109,7 +114,10 @@ def _decorate_session_title(svc: Any, session: Any, row: dict[str, Any]) -> None
     """
     if session.surface != "agent":
         return
-    row["cli_title"] = _r._cli_title(svc, session)
+    if _r._cli_title is _CLI_TITLE_IMPL:
+        row["cli_title"] = thread_finder.cli_title_of(svc.store, session, sync=True)
+    else:
+        row["cli_title"] = _r._cli_title(svc, session)
     row["code"] = thread_finder.thread_code(session.session_id)
 
 

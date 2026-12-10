@@ -38,3 +38,8 @@ export function applySessionPatch(row: AgentChatSession, patch: Record<string, u
   }
   return updated;
 }
+
+/** True when a `session_updated` patch changed the session's shown title (`cli_title` or `title`). */
+export function isTitlePatch(kind: string, patch: Record<string, unknown> | null): boolean {
+  return kind === "session_updated" && Boolean(patch && ("cli_title" in patch || "title" in patch));
+}

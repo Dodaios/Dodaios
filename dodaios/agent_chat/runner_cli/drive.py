@@ -90,6 +90,11 @@ from dodaios.agent_chat.runner_cli.cursor import _CursorState, translate_cursor_
 from dodaios.agent_chat.runner_cli.kimi import _KimiState, translate_kimi_line
 from dodaios.agent_chat.runner_cli.opencode import _OpenCodeState, translate_opencode_line
 from dodaios.agent_chat.runner_cli.plans import _PLANNERS, _release_plan
+from dodaios.agent_chat.runner_cli.titles import (
+    _CliTitleTracker,
+    _finish_cli_title,
+    _sync_cli_title,
+)
 from dodaios.agent_chat.speed import apply_speed
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -594,6 +599,8 @@ async def _run_cli_once(
         placement=placement,
         tree=tree,
         bridge=bridge,
+        title_prompt=user_text,
+        is_identity=identity is not None,
     )
     if moved is not None:
         from dodaios.agent_chat import remote_thread_sync
@@ -750,6 +757,8 @@ async def _drive_cli(
     tree: Any,
     bridge: Any | None,
     timeout_s: float | None = _TURN_TIMEOUT_S,
+    title_prompt: str = "",
+    is_identity: bool = False,
 ) -> _Outcome:
     """Read a started CLI to its end: translate, answer, and judge the outcome.
 
@@ -832,7 +841,10 @@ async def _drive_cli(
 
     #: The conversation id the session row already holds.
     kept_conversation = [getattr(session, "vendor_session", None)]
-    kept_title = [str(getattr(session, "cli_title", "") or "")]
+    title_tracker = _CliTitleTracker(
+        handle, session, plan, runner, title_prompt=title_prompt, is_identity=is_identity
+    )
+    kept_title = title_tracker.kept
 
     def _keep_conversation() -> None:
         # The CLI names its conversation in its first lines. The session takes
@@ -897,6 +909,8 @@ async def _drive_cli(
                     translate(obj, state)
                     _keep_conversation()
                     _note_settled()
+                else:
+                    title_tracker.on_replay_control(obj, state)
                 continue
             if plan.acp is not None:
                 if _provider_error() or handle.cancel.is_set():
@@ -926,10 +940,10 @@ async def _drive_cli(
                     await _answer_control_request(obj)
                     continue
                 if obj.get("type") == "control_response":
-                    # The CLI's answer to our handshake (its command list):
-                    # kept for the thread's "/" picker, never shown on the
-                    # timeline and not a line to translate.
-                    _remember_cli_commands(handle, runner, obj)
+                    await title_tracker.on_control_response(
+                        obj, state, handle, session, _note_settled,
+                        on_handshake=lambda frame: _remember_cli_commands(handle, runner, frame),
+                    )
                     continue
             if obj.get("type") == "system" and obj.get("subtype") in ("init", "commands_changed"):
                 _remember_cli_commands(handle, runner, obj)
@@ -937,6 +951,7 @@ async def _drive_cli(
                 await handle.emit(ev)
             _keep_conversation()
             await _sync_cli_title(handle, session, kept_title, getattr(state, "cli_title", ""))
+            await title_tracker.maybe_request(obj, _write_stdin)
             if (
                 plan.keep_stdin
                 and not stdin_outlives_result
@@ -951,6 +966,12 @@ async def _drive_cli(
         # end without waiting for the process (``_RESULT_EXIT_GRACE_S``). A
         # task opened again (a woken agent starts one) takes that back.
         if _answer_settled(state):
+            if title_tracker.should_hold_stdin(
+                stdin_outlives_result=stdin_outlives_result,
+                cancelled=handle.cancel.is_set(), proc=proc, note_settled=_note_settled,
+            ):
+                settled.clear()
+                return
             if plan.keep_stdin and plan.acp is None:
                 # Nothing is left to say to it; closing stdin lets the CLI
                 # exit. Until here it stayed open: an agent that waits for
@@ -1489,6 +1510,7 @@ async def _drive_cli(
         )
         if grace_kill is not None:
             grace_kill.cancel()
+        title_tracker.cancel()
 
         def _cleanup() -> None:
             if tracker is not None:
@@ -1628,52 +1650,6 @@ async def _drive_cli(
         signal if isinstance(signal, LimitSignal) and signal.hit else None,
         tool_error=bool(error_text) and error_text in not_the_cli,
     )
-
-
-async def _sync_cli_title(
-    handle: TurnHandle, session: Any, kept_title: list[str], candidate: Any
-) -> None:
-    """Persist and broadcast a native CLI title once it arrives."""
-    named = " ".join(str(candidate or "").split()).strip()
-    if not named or named == kept_title[0]:
-        return
-    store = getattr(handle.control_service, "store", None)
-    if store is not None and not store.set_cli_title(session.session_id, named):
-        return
-    kept_title[0] = named
-    await handle.emit(make_event("session_updated", {"cli_title": named}))
-
-
-async def _finish_cli_title(
-    handle: TurnHandle,
-    session: Any,
-    kept_title: list[str],
-    state: Any,
-    vendor_session: str | None,
-    *,
-    local: bool,
-) -> None:
-    """Emit any final ACP title or read disk-backed native CLI titles at turn end."""
-    await _sync_cli_title(handle, session, kept_title, getattr(state, "cli_title", ""))
-    if (
-        kept_title[0]
-        or not vendor_session
-        or not local
-        or getattr(session, "surface", "") != "agent"
-    ):
-        return
-    from dodaios.agent_chat.catalog import provider_row
-    from dodaios.agentic_ide import cli_title as _cli_title
-
-    prow = provider_row(session.provider)
-    agent = prow.agent if prow is not None else ""
-    if agent not in _cli_title.THREAD_AGENTS:
-        return
-    disk_title = await asyncio.to_thread(
-        _cli_title.read_session_title_now, agent, vendor_session, session.account_id
-    )
-    if disk_title:
-        await _sync_cli_title(handle, session, kept_title, disk_title)
 
 
 async def _emit_fallback_text(

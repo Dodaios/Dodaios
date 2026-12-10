@@ -20,6 +20,7 @@ Everything here reads the chat store, so call it off the event loop.
 from __future__ import annotations
 
 import re
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Final
@@ -89,28 +90,58 @@ def sessions_for_code(store: Any, raw: object) -> list[Any]:
     ]
 
 
-def cli_title_of(store: Any, session: Any) -> str:
+def cli_title_of(store: Any, session: Any, *, sync: bool = False) -> str:
     """The native title the coding CLI gave a thread's conversation, or "".
 
     Checks the CLI's record on disk first (Claude Code, GLM, Codex, OpenCode,
-    Grok Build, Antigravity, Kimi Code, Cursor) so live renames always win,
-    then falls back to any native title captured from an ACP
-    ``session_info_update`` and persisted on the session row. A title the
+    Grok Build, Antigravity, Kimi Code, Cursor, Devin) so live renames always
+    win, then falls back to any native title captured from an ACP
+    ``session_info_update`` or Claude control response and persisted on the
+    session row. Any native title discovered on disk is persisted back to the
+    session row so later list reads never hit a cold cache miss. A title the
     person typed always wins.
     """
     if not store.title_is_automatic(session):
         return ""
-    stored_cli = str(getattr(session, "cli_title", "") or "").strip()
+    from . import cli_title
+
+    stored_cli = cli_title.clean_native_title(getattr(session, "cli_title", ""))
     if session.vendor_session:
         from dodaios.agent_chat.catalog import provider_row
-
-        from . import cli_title
 
         row = provider_row(session.provider)
         agent = row.agent if row is not None else ""
         if agent in cli_title.THREAD_AGENTS:
-            disk = cli_title.session_title(agent, session.vendor_session, session.account_id)
+            real_reader = cli_title.session_title is cli_title._SESSION_TITLE_IMPL
+
+            def _persist(found: str) -> None:
+                if not found or found == stored_cli:
+                    return
+                set_cli = getattr(store, "set_cli_title", None)
+                if not callable(set_cli):
+                    return
+                try:
+                    set_cli(session.session_id, found)
+                except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
+                    logger.debug(
+                        "Thread finder: could not persist CLI title for {}: {}",
+                        session.session_id,
+                        exc,
+                    )
+
+            if not sync and real_reader:
+                cli_title.on_thread_title(agent, session.vendor_session, _persist)
+            disk = cli_title.clean_native_title(
+                cli_title.session_title(agent, session.vendor_session, session.account_id)
+            )
+            if not disk and sync and real_reader:
+                disk = cli_title.read_session_title_now(
+                    agent, session.vendor_session, session.account_id
+                )
             if disk:
+                if real_reader:
+                    cli_title.clear_thread_title_listener(agent, session.vendor_session)
+                _persist(disk)
                 return disk
     return stored_cli
 
