@@ -11097,7 +11097,22 @@
       "show_todos": "显示待办清单",
       "background_tasks": "后台任务",
       "links": "链接",
-      "open_agent": "打开此代理的对话"
+      "open_agent": "打开此代理的对话",
+      "local_branches": "本地分支",
+      "search_branches": "筛选分支…",
+      "loading_branches": "正在加载分支…",
+      "no_local_branches": "未找到本地分支。",
+      "branch_status_default": "默认",
+      "branch_status_merged": "已合并",
+      "branch_status_unmerged": "未合并",
+      "branch_status_open": "进行中",
+      "branch_status_draft": "草稿",
+      "branch_status_queued": "队列中",
+      "branch_status_closed": "已关闭",
+      "branch_badge_current": "当前",
+      "branch_badge_worktree": "Worktree",
+      "branch_merged_into": "已合并到 {target}",
+      "branch_in_worktree": "已在 worktree 中检出：{path}"
     },
     "plan_usage": {
       "heading": "套餐用量",

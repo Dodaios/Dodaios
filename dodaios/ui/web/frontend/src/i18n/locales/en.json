@@ -11097,7 +11097,22 @@
       "show_todos": "Show the to-do list",
       "background_tasks": "Background tasks",
       "links": "Links",
-      "open_agent": "Open this agent's conversation"
+      "open_agent": "Open this agent's conversation",
+      "local_branches": "Local branches",
+      "search_branches": "Filter branches…",
+      "loading_branches": "Loading branches…",
+      "no_local_branches": "No local branches found.",
+      "branch_status_default": "Default",
+      "branch_status_merged": "Merged",
+      "branch_status_unmerged": "Unmerged",
+      "branch_status_open": "Open",
+      "branch_status_draft": "Draft",
+      "branch_status_queued": "Queued",
+      "branch_status_closed": "Closed",
+      "branch_badge_current": "Current",
+      "branch_badge_worktree": "Worktree",
+      "branch_merged_into": "Merged into {target}",
+      "branch_in_worktree": "Checked out in worktree: {path}"
     },
     "plan_usage": {
       "heading": "Plan usage",

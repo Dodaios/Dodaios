@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Activity, Bot, ChevronRight, FileDiff, FolderTree, GitBranch, SquareTerminal, X } from "lucide-react";
+import { Activity, Bot, ChevronRight, FileDiff, FolderTree, SquareTerminal, X } from "lucide-react";
 import { planProgress } from "@/components/agentchat/agentPlan";
 import { runningBackgroundTasks, type BackgroundTask } from "@/components/agentchat/backgroundWork";
 import type { TimelineItem } from "@/components/agentchat/reduce";
@@ -24,6 +24,7 @@ import { LiveClock } from "./ThreadSubagents";
 import { usePlanViews } from "./ThreadTimeline";
 import { leadsInto, threadLinks, type ThreadLink } from "./threadLinks";
 import { currentPlan, editedFiles, folderName, type EditedFile } from "./threadOverviewModel";
+import { ThreadOverviewBranch } from "./ThreadOverviewBranch";
 import { projectPath } from "./threadPaths";
 
 /** How many rows of each list the card shows before the rest fold behind one row. */
@@ -231,8 +232,9 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
 }) {
   const t = useT();
   const lang = t("trace_report.locale");
+  const [branchSwitchTick, setBranchSwitchTick] = useState(0);
   const target = useMemo<PaneChangesTarget>(() => ({ workspaceId: workspaceId ?? "", pane: "", folder }), [workspaceId, folder]);
-  const changes = useFolderChanges(target, updatedMs, running, onScreen);
+  const changes = useFolderChanges(target, updatedMs + branchSwitchTick, running, onScreen);
   const { status } = useThreadGitHub(sessionId);
   const shellCount = useThreadTerminalsStore((state) => shellsIn(state.shells, folder).length);
   const requests = useMemo(() => pullRequestsOf(status), [status]);
@@ -314,10 +316,17 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
         testId="thread-overview-terminal" onOpen={openTerminal} disabled={!folder}>
         {shellCount > 0 && <span data-testid="thread-overview-terminal-count" className="tabular-nums">{shellCount}</span>}
       </TabRow>
-      <TabRow icon={<GitBranch aria-hidden className="h-4 w-4" />} label={t("ide_side_panel.tabs.git")} title={inPanel("git")}
-        testId="thread-overview-git" onOpen={() => openTab("git")}>
-        {branch && <span data-testid="thread-overview-branch" className="truncate font-mono text-[11px]" title={branch}>{branch}</span>}
-      </TabRow>
+      <ThreadOverviewBranch
+        folder={folder}
+        workspaceId={workspaceId}
+        fallbackBranch={branch}
+        githubStatus={status}
+        stamp={updatedMs}
+        running={running}
+        onScreen={onScreen}
+        onOpenGitTab={() => openTab("git")}
+        onBranchSwitched={() => setBranchSwitchTick((n) => n + 1)}
+      />
 
       {tasks.length > 0 && <section aria-label={t("ide_threads.overview.background_tasks")} data-testid="thread-overview-tasks">
         <Heading label={t("ide_threads.overview.background_tasks")} count={tasks.length} />

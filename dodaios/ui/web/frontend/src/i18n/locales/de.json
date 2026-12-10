@@ -11097,7 +11097,22 @@
       "show_todos": "Aufgabenliste anzeigen",
       "background_tasks": "Hintergrundaufgaben",
       "links": "Links",
-      "open_agent": "Unterhaltung dieses Agenten öffnen"
+      "open_agent": "Unterhaltung dieses Agenten öffnen",
+      "local_branches": "Lokale Branches",
+      "search_branches": "Branches filtern …",
+      "loading_branches": "Branches werden geladen …",
+      "no_local_branches": "Keine lokalen Branches gefunden.",
+      "branch_status_default": "Standard",
+      "branch_status_merged": "Gemerged",
+      "branch_status_unmerged": "Nicht gemerged",
+      "branch_status_open": "Offen",
+      "branch_status_draft": "Entwurf",
+      "branch_status_queued": "Warteschlange",
+      "branch_status_closed": "Geschlossen",
+      "branch_badge_current": "Aktuell",
+      "branch_badge_worktree": "Worktree",
+      "branch_merged_into": "In {target} gemerged",
+      "branch_in_worktree": "In Worktree ausgecheckt: {path}"
     },
     "plan_usage": {
       "heading": "Abo-Verbrauch",

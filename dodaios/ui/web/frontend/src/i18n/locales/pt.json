@@ -11097,7 +11097,22 @@
       "show_todos": "Mostrar a lista de tarefas",
       "background_tasks": "Tarefas em segundo plano",
       "links": "Ligações",
-      "open_agent": "Abrir a conversa deste agente"
+      "open_agent": "Abrir a conversa deste agente",
+      "local_branches": "Branches locais",
+      "search_branches": "Filtrar branches…",
+      "loading_branches": "Carregando branches…",
+      "no_local_branches": "Nenhuma branch local encontrada.",
+      "branch_status_default": "Padrão",
+      "branch_status_merged": "Mesclada",
+      "branch_status_unmerged": "Não mesclada",
+      "branch_status_open": "Aberta",
+      "branch_status_draft": "Rascunho",
+      "branch_status_queued": "Na fila",
+      "branch_status_closed": "Fechada",
+      "branch_badge_current": "Atual",
+      "branch_badge_worktree": "Worktree",
+      "branch_merged_into": "Mesclada em {target}",
+      "branch_in_worktree": "Em uso no worktree: {path}"
     },
     "plan_usage": {
       "heading": "Uso do plano",
