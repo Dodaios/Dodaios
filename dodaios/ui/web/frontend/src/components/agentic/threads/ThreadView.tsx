@@ -448,9 +448,13 @@ export function ThreadView({ onScreen, column }: {
     void chatStore.getState().setDraft({ cloudRepo: "", cloudBranch: "" });
     useIdeThreadsStore.getState().newThread(id);
   };
-  // The context ring: a Claude Code thread on this computer, whose CLI names its window.
-  const contextSessionId = session && !computerId && activeSessionId === session.session_id
-    && catalog?.providers.find((row) => row.id === session.provider)?.runner === "claude-cli" ? session.session_id : "";
+  // The context ring: gated purely on the runner's capability contract (and
+  // shown on any thread whose events already carry a window size, cloud/remote included).
+  const contextCap = activeProvider?.context_window;
+  const contextSupported = contextCap?.supported ?? true;
+  const contextBreakdownSupported = !computerId && (contextCap?.breakdown ?? true);
+  const contextSessionId = session && activeSessionId === session.session_id
+    && ((!computerId && contextSupported) || Boolean(timeline.context?.window)) ? session.session_id : "";
 
   // The overview card: the main column's thread only (the side panel it leads into
   // shows that thread's folder), and only while no side panel is open.
@@ -469,6 +473,7 @@ export function ThreadView({ onScreen, column }: {
   const strip = <ThreadBranchBar folder={folder} project={project} projects={visible}
     onProject={handleProjectPick} onConnect={connectProject}
     computerId={computerId} provider={activeProvider} platform={platform} contextSessionId={contextSessionId} context={timeline.context}
+    contextBreakdownSupported={contextBreakdownSupported}
     onComputer={(nextComputerId) => {
       const nextCloud = isCloudTarget(nextComputerId);
       void chatStore.getState().setDraft({

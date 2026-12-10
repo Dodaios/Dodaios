@@ -91,7 +91,6 @@ from dodaios.agent_chat.runner_cli.kimi import _KimiState, translate_kimi_line
 from dodaios.agent_chat.runner_cli.opencode import _OpenCodeState, translate_opencode_line
 from dodaios.agent_chat.runner_cli.plans import _PLANNERS, _release_plan
 from dodaios.agent_chat.speed import apply_speed
-from dodaios.agent_chat.thread_model import ModelWatch
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _READLINE_LIMIT: Final[int] = 16 * 1024 * 1024
@@ -702,6 +701,43 @@ def _remember_cli_commands(handle: TurnHandle, runner: str, obj: dict[str, Any])
         log.debug("agent chat %s: command list not kept: %s", handle.turn_id, exc)
 
 
+def _init_cli_state(
+    handle: TurnHandle,
+    proc: Any,
+    plan: CliPlan,
+    runner: str,
+    vendor_session: str | None,
+) -> tuple[Any, Any]:
+    """Build and attach telemetry to the stream translator or ACP state for one turn."""
+    from dodaios.agent_chat.usage_watch import configure_state_telemetry
+
+    if plan.acp is not None:
+        state: Any = plan.acp
+        translate: Any = None
+        # A planner does not know the turn it plans for.
+        state.turn_id = state.turn_id or handle.turn_id
+        state.run = run_tag(proc)
+        if state.on_commands is None:
+            from dodaios.agent_chat import typeahead as _typeahead
+
+            state.on_commands = lambda cmds, _r=runner, _cwd=handle.session.cwd: (
+                _typeahead.remember_cli_commands(_r, _cwd, cmds)
+            )
+    else:
+        make_state, translate = _SHAPES[plan.shape]
+        state = make_state(handle.turn_id, vendor_session)
+        if isinstance(state, _CodexState):
+            state.run = run_tag(proc)
+        if runner == "grok-cli" and isinstance(state, _ClaudeState):
+            state.grok = True
+        elif runner == "claude-cli" and isinstance(state, _ClaudeState):
+            state.usage_home = plan.env.get("CLAUDE_CONFIG_DIR", "")
+    configure_state_telemetry(
+        state, runner, str(getattr(handle.session, "model", "") or ""), handle.turn_id
+    )
+    return state, translate
+
+
 async def _drive_cli(
     handle: TurnHandle,
     proc: Any,
@@ -741,28 +777,17 @@ async def _drive_cli(
         and plan.shape == "claude"
         and bool(getattr(proc, "stdin_after_result", not hosted))
     )
-    if plan.acp is not None:
-        state: Any = plan.acp
-        translate: Any = None
-        # A planner does not know the turn it plans for.
-        state.turn_id = state.turn_id or handle.turn_id
-        state.run = run_tag(proc)
-        if state.on_commands is None:
-            from dodaios.agent_chat import typeahead as _typeahead
+    state, translate = _init_cli_state(handle, proc, plan, runner, vendor_session)
+    from dodaios.agent_chat.usage_watch import TurnTelemetry
 
-            state.on_commands = lambda cmds, _r=runner, _cwd=handle.session.cwd: (
-                _typeahead.remember_cli_commands(_r, _cwd, cmds)
-            )
-    else:
-        make_state, translate = _SHAPES[plan.shape]
-        state = make_state(handle.turn_id, vendor_session)
-        if isinstance(state, _CodexState):
-            state.run = run_tag(proc)
-        if runner == "grok-cli" and isinstance(state, _ClaudeState):
-            state.grok = True
-        elif runner == "claude-cli" and isinstance(state, _ClaudeState):
-            state.usage_home = plan.env.get("CLAUDE_CONFIG_DIR", "")
-    model_watch = ModelWatch(handle, runner, plan.env, state, local=placement is None)
+    telemetry = TurnTelemetry(
+        handle,
+        runner,
+        plan.env,
+        state,
+        resume=plan.vendor_session,
+        local=placement is None,
+    )
     # Lines that are not the CLI's JSON — a banner, a warning, the whole
     # answer of a plain-text CLI — shown as they come, and kept as the answer
     # of last resort when the stream said nothing else.
@@ -803,6 +828,7 @@ async def _drive_cli(
                 {"turn_id": handle.turn_id, "message_id": plain_id, "text": line + "\n"},
             )
         )
+        await telemetry.note_plain(line + "\n")
 
     #: The conversation id the session row already holds.
     kept_conversation = [getattr(session, "vendor_session", None)]
@@ -1401,7 +1427,7 @@ async def _drive_cli(
     stall_watcher = asyncio.create_task(_watch_stall())
     hint_watcher = asyncio.create_task(_watch_grok_idle())
     wake_watcher = asyncio.create_task(_watch_missing_wake())
-    model_watch.start()
+    await telemetry.start()
     natural: asyncio.Task[None] | None = None
     #: The turn ended on its answer, maybe before the process exited.
     ended_on_answer = False
@@ -1447,7 +1473,7 @@ async def _drive_cli(
         stall_watcher.cancel()
         hint_watcher.cancel()
         wake_watcher.cancel()
-        await model_watch.stop()
+        await telemetry.stop()
         # Nothing the process prints from here on reaches this turn: lines
         # after its answer can no longer change what was translated.
         for task in (natural, pump, drain, feeder):
@@ -1568,9 +1594,6 @@ async def _drive_cli(
             if probed:
                 status, error_text = "error", probed
 
-    await model_watch.finish()
-    usage = dict(state.usage)
-    cost_usd = getattr(state, "cost_usd", None)
     vendor_session = state.vendor_session or vendor_session
     if (
         vendor_session is None
@@ -1580,6 +1603,9 @@ async def _drive_cli(
     ):
         # A CLI that never said which conversation it opened: ask its store.
         vendor_session = await asyncio.to_thread(plan.discover, cwd, started_at)
+    await telemetry.finish(vendor_session)
+    usage = dict(state.usage)
+    cost_usd = getattr(state, "cost_usd", None)
     await _finish_cli_title(
         handle, session, kept_title, state, vendor_session, local=placement is None
     )

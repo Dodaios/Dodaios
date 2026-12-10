@@ -2,23 +2,25 @@
 
 Three sources, cheapest first:
 
-* **Live** — every Claude Code message reports its usage. The tokens the model
-  read for the newest message of the main agent (fresh input, cache reads,
-  cache writes) plus what it wrote are the conversation as the next message
-  will see it. ``runner_cli`` sends that number with each ``usage_delta`` and
-  stores it once per turn as a ``context_usage`` event, with the window size
-  the turn's ``result`` line names (``modelUsage[model].contextWindow``).
-* **Record** — a thread that ran before this existed, or whose last turn was
-  cut off, still has the CLI's own session file; its last main-chain
-  ``assistant`` row carries the same usage (:func:`read_recorded`).
-* **Breakdown** — Claude Code's local ``/context`` command splits the window
-  into system prompt, tools, skills, memory files, messages, free space and
-  the auto-compact buffer. It runs headless against a FORK of the session
+* **Live** — every coding-agent runner with token/context telemetry reports its
+  usage and newest context reading with ``usage_delta`` (from the stream, ACP
+  ``usage_update``, the runtime gateway, or a live local-record watcher in
+  :mod:`dodaios.agent_chat.usage_watch`) and stores one ``context_usage`` event
+  per turn.
+* **Record** — a reopened thread whose events predate ``context_usage``, or
+  whose last turn was cut off, reads the CLI's own session record via
+  :func:`read_recorded_for_runner` (Claude/GLM JSONL, Codex rollout JSONL,
+  Antigravity ``gen_metadata`` SQLite protobuf, OpenCode ``opencode.db``,
+  Grok Build ``updates.jsonl``, Kimi ``wire.jsonl``).
+* **Breakdown** — Claude Code / GLM's local ``/context`` command splits the
+  window into system prompt, tools, skills, memory files, messages, free space
+  and the auto-compact buffer. It runs headless against a FORK of the session
   that is never written (``--fork-session --no-session-persistence``): no
   model call, no change to the thread (:func:`probe_breakdown`).
 
-Only Claude Code is read here; other CLIs publish no window size, and an
-empty spot is more honest than a guessed number.
+Every runner declares its capability explicitly in
+:data:`CONTEXT_WINDOW_CAPABILITIES` so routes and the UI gate on capabilities
+instead of hardcoding a single CLI name.
 """
 
 from __future__ import annotations
@@ -29,11 +31,122 @@ import logging
 import os
 import re
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
 log = logging.getLogger(__name__)
+
+#: Shared capability contract for context-window reporting across EVERY runner
+#: (``CLI_RUNNERS``, external ACP runtimes, ``api``, and ``brain``).
+#: ``supported``: the runner can report real context usage/window readings.
+#: ``breakdown``: the runner supports headless ``/context`` category breakdown.
+#: ``source``: where readings come from (``stream_and_record`` | ``stream`` | ``none``).
+#: ``reason``: documented genuine CLI limit when ``supported`` is False.
+CONTEXT_WINDOW_CAPABILITIES: Final[dict[str, dict[str, Any]]] = {
+    "claude-cli": {
+        "supported": True,
+        "breakdown": True,
+        "source": "stream_and_record",
+    },
+    "glm-cli": {
+        "supported": True,
+        "breakdown": True,
+        "source": "stream_and_record",
+    },
+    "codex-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream_and_record",
+    },
+    "agy-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream_and_record",
+    },
+    "opencode-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream_and_record",
+    },
+    "grok-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream_and_record",
+    },
+    "kimi-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream_and_record",
+    },
+    "cursor-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream",
+    },
+    "devin-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream",
+    },
+    "hermes-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream",
+    },
+    "openclaw-cli": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream",
+    },
+    "api": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream",
+    },
+    "brain": {
+        "supported": True,
+        "breakdown": False,
+        "source": "stream",
+    },
+    "dsh-cli": {
+        "supported": False,
+        "breakdown": False,
+        "source": "none",
+        "reason": (
+            "dsh --profile headless prints final plain text with no token or window telemetry."
+        ),
+    },
+    "custom-cli": {
+        "supported": False,
+        "breakdown": False,
+        "source": "none",
+        "reason": (
+            "User-defined plain-text headless CLI exposes no structured token or window telemetry."
+        ),
+    },
+}
+
+
+def capability_for_runner(runner: str) -> dict[str, Any]:
+    """Return the context-window capability contract for ``runner``."""
+    spec = CONTEXT_WINDOW_CAPABILITIES.get(str(runner or "").strip())
+    if spec is None:
+        return {"supported": False, "breakdown": False, "source": "none"}
+    return {
+        "supported": bool(spec["supported"]),
+        "breakdown": bool(spec["breakdown"]),
+        "source": str(spec["source"]),
+    }
+
+
+def supports_context_window(runner: str) -> bool:
+    return bool(capability_for_runner(runner)["supported"])
+
+
+def supports_context_breakdown(runner: str) -> bool:
+    return bool(capability_for_runner(runner)["breakdown"])
 
 #: The usage fields that are the context the model read for one message.
 _INPUT_KEYS: Final[tuple[str, ...]] = (
@@ -73,30 +186,79 @@ def known_window(model: str) -> int | None:
     return _WINDOWS.get(model) if model else None
 
 
-def window_from_result(model_usage: Any, model: str) -> tuple[str, int | None]:
+def window_from_result(
+    model_usage: Any, model: str, *, runner: str = ""
+) -> tuple[str, int | None]:
     """The main model's window from a ``result`` line's ``modelUsage``.
 
     ``modelUsage`` lists every model the turn used — the main one and any
     helper (a sub-agent's, a summary's). The main agent's is the one its own
     messages named; with no name, a single entry is taken as it.
     """
-    if not isinstance(model_usage, dict) or not model_usage:
-        return model, None
-    entry = model_usage.get(model) if model else None
-    if entry is None and len(model_usage) == 1:
-        model, entry = next(iter(model_usage.items()))
-    if not isinstance(entry, dict):
-        return model, None
-    window = entry.get("contextWindow")
-    if isinstance(window, int | float) and window > 0:
-        learn_window(str(model), int(window))
-        return str(model), int(window)
+    if isinstance(model_usage, dict) and model_usage:
+        entry = model_usage.get(model) if model else None
+        if entry is None and len(model_usage) == 1:
+            model, entry = next(iter(model_usage.items()))
+        if isinstance(entry, dict):
+            window = entry.get("contextWindow")
+            if isinstance(window, int | float) and window > 0:
+                learn_window(str(model), int(window))
+                return str(model), int(window)
+    if runner and model:
+        from dodaios.agent_chat.context_window_readers import window_for_model
+
+        cached = window_for_model(runner, model)
+        if cached:
+            learn_window(str(model), cached)
+            return str(model), cached
     return model, None
 
 
-def reading(used: int, model: str, window: int | None = None) -> dict[str, Any]:
+def reading(
+    used: int, model: str, window: int | None = None, *, runner: str = ""
+) -> dict[str, Any]:
     """The payload the chat's context ring reads."""
-    return {"used": int(used), "window": window or known_window(model), "model": model}
+    resolved = window or known_window(model)
+    if not resolved and runner and model:
+        from dodaios.agent_chat.context_window_readers import window_for_model
+
+        resolved = window_for_model(runner, model)
+        if resolved:
+            learn_window(model, resolved)
+    return {"used": int(used), "window": resolved, "model": model}
+
+
+def read_recorded_for_runner(
+    runner: str,
+    vendor_session: str,
+    *,
+    account_id: str = "",
+    env: Mapping[str, str] | None = None,
+    model: str = "",
+) -> dict[str, Any] | None:
+    """Read the newest recorded context reading for any supported coding runner."""
+    if not vendor_session or not supports_context_window(runner):
+        return None
+    if runner in ("claude-cli", "glm-cli"):
+        found = find_session_file(vendor_session, account_id)
+        return read_recorded(found[0]) if found else None
+    from dodaios.agent_chat import context_window_readers as readers
+
+    if runner == "codex-cli":
+        return readers.read_codex_recorded(
+            vendor_session, account_id=account_id, env=env, model=model
+        )
+    if runner == "agy-cli":
+        return readers.read_agy_recorded(vendor_session, env=env, model=model)
+    if runner == "opencode-cli":
+        return readers.read_opencode_recorded(vendor_session, env=env, model=model)
+    if runner == "grok-cli":
+        return readers.read_grok_recorded(
+            vendor_session, account_id=account_id, env=env, model=model
+        )
+    if runner == "kimi-cli":
+        return readers.read_kimi_recorded(vendor_session, env=env, model=model)
+    return None
 
 
 # ----------------------------------------------------------- session files
@@ -286,6 +448,13 @@ def _probe_env(account: str | None) -> dict[str, str]:
     return dict(os.environ)
 
 
+def _resolve_probe_dir(cwd: str) -> Path | None:
+    if not cwd:
+        return None
+    folder = Path(cwd).expanduser()
+    return folder if folder.is_dir() else None
+
+
 async def probe_breakdown(
     *, vendor_session: str, cwd: str, model: str = "", account_id: str = ""
 ) -> Breakdown | None:
@@ -303,8 +472,8 @@ async def probe_breakdown(
     if not sid:
         return None
     found = await asyncio.to_thread(find_session_file, sid, account_id)
-    folder = Path(cwd).expanduser() if cwd else None
-    if found is None or folder is None or not folder.is_dir():
+    folder = await asyncio.to_thread(_resolve_probe_dir, cwd)
+    if found is None or folder is None:
         return None
     path, account = found
     try:

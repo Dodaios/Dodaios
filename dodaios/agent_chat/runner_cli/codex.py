@@ -43,6 +43,11 @@ from dodaios.agent_chat.subagent_events import (
     make_subagent_started,
     parse_launch_receipt,
 )
+from dodaios.agent_chat.usage_telemetry import (
+    LiveUsageTracker,
+    normalize_usage,
+    usage_context_tokens,
+)
 
 
 def codex_argv_prefix() -> list[str]:
@@ -284,6 +289,20 @@ class _CodexState:
     #: The output of the last tool call that failed: never the turn's own
     #: words about a limit (``_Outcome.tool_error``).
     last_tool_error: str | None = None
+    #: Active model id (from thread session).
+    model: str = ""
+    #: Shared live usage/context tracker.
+    usage_tracker: LiveUsageTracker | None = None
+
+
+def _codex_tracker(st: _CodexState) -> LiveUsageTracker:
+    if st.usage_tracker is None:
+        st.usage_tracker = LiveUsageTracker(
+            turn_id=st.turn_id, runner="codex-cli", context_model=st.model
+        )
+    elif st.model and not st.usage_tracker.context_model:
+        st.usage_tracker.context_model = st.model
+    return st.usage_tracker
 
 
 def _codex_item_id(st: _CodexState, item: dict[str, Any]) -> str:
@@ -454,7 +473,44 @@ def _codex_agent_message_events(
     payload: dict[str, Any] = {"turn_id": st.turn_id, "message_id": item_id, "text": text}
     if str(item.get("phase") or "").strip().lower() == "commentary":
         payload["phase"] = "commentary"
-    return [make_event("assistant_text", payload)]
+    out = [make_event("assistant_text", payload)]
+    usage_ev = _codex_tracker(st).note_stream_text(text)
+    if usage_ev is not None:
+        out.append(usage_ev)
+    return out
+
+
+def _codex_turn_completed_events(obj: dict[str, Any], st: _CodexState) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    usage = obj.get("usage")
+    if isinstance(usage, dict):
+        for k in (
+            "input_tokens",
+            "output_tokens",
+            "cached_input_tokens",
+            "cache_write_input_tokens",
+            "reasoning_output_tokens",
+        ):
+            val = usage.get(k)
+            if isinstance(val, int | float) and not isinstance(val, bool):
+                st.usage[k] = int(val)
+        norm = normalize_usage(usage, input_includes_cache=True)
+        tracker = _codex_tracker(st)
+        # Only fall back to turn.completed usage for context when UsageWatch
+        # has not already captured the exact last_token_usage from the rollout.
+        fallback_ctx = usage_context_tokens(norm) if tracker.context_used <= 0 and norm else None
+        delta_ev = tracker.note_cumulative_usage(norm, model=st.model, context_used=fallback_ctx)
+        if delta_ev is not None:
+            out.append(delta_ev)
+        ctx_ev = tracker.finish_context_event()
+        if ctx_ev is not None:
+            out.append(ctx_ev)
+    # A completed turn wins over a retryable error seen on the way.
+    st.status = "done"
+    st.error = None
+    st.last_error = None
+    st.limit = LimitSignal()
+    return out
 
 
 def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str, Any]]:
@@ -466,23 +522,7 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
             st.vendor_session = str(tid)
         return out
     if kind == "turn.completed":
-        usage = obj.get("usage") or {}
-        if isinstance(usage, dict):
-            for k in (
-                "input_tokens",
-                "output_tokens",
-                "cached_input_tokens",
-                "cache_write_input_tokens",
-                "reasoning_output_tokens",
-            ):
-                if isinstance(usage.get(k), int | float):
-                    st.usage[k] = int(usage[k])
-        # A completed turn wins over a retryable error seen on the way.
-        st.status = "done"
-        st.error = None
-        st.last_error = None
-        st.limit = LimitSignal()
-        return out
+        return _codex_turn_completed_events(obj, st)
     if kind == "turn.failed":
         st.status = "error"
         err = obj.get("error")
@@ -531,6 +571,9 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
                     },
                 )
             )
+            usage_ev = _codex_tracker(st).note_stream_text(text)
+            if usage_ev is not None:
+                out.append(usage_ev)
         return out
     if itype == "collab_tool_call":
         return _codex_collab_events(item, phase, st)

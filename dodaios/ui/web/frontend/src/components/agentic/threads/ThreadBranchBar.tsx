@@ -79,6 +79,7 @@ export function ThreadBranchBar({
   platform = "",
   contextSessionId = "",
   context,
+  contextBreakdownSupported = true,
   cloudRepo = "",
   onCloudRepo,
   cloudBranch = "",
@@ -111,6 +112,8 @@ export function ThreadBranchBar({
   contextSessionId?: string;
   /** The newest context reading of the thread's events. */
   context?: ContextReading;
+  /** Whether the runner supports headless per-category context breakdown. */
+  contextBreakdownSupported?: boolean;
   /** GitHub repository slug (owner/repo) targeted in cloud mode. */
   cloudRepo?: string;
   onCloudRepo?: (repo: string) => void;
@@ -240,7 +243,7 @@ export function ThreadBranchBar({
       </button>}
     </div>
     <ThreadPlanUsage platform={platform} className={BUTTON} />
-    {contextSessionId && <ThreadContextRing sessionId={contextSessionId} live={context} running={locked} className={BUTTON} />}
+    {contextSessionId && <ThreadContextRing sessionId={contextSessionId} live={context} running={locked} breakdownSupported={contextBreakdownSupported} className={BUTTON} />}
     {draft && repo && !isCloud && <button type="button" aria-pressed={checkout === "worktree"} data-testid="thread-worktree-toggle"
       className={cn(BUTTON, "shrink-0", checkout === "worktree" && "bg-secondary text-foreground")}
       title={t("ide_threads.worktree_toggle_title")}

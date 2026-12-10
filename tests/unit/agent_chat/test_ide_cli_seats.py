@@ -248,13 +248,14 @@ def test_opencode_lines_become_text_reasoning_tool_rows_and_usage() -> None:
     assert events[0]["payload"]["text"] == "pong"
     assert st.emitted_text and st.vendor_session == "ses_1"
 
-    assert rc.translate_opencode_line(_OC_FINISH, st) == []
+    finish_events = rc.translate_opencode_line(_OC_FINISH, st)
+    assert _kinds(finish_events) == ["usage_delta", "context_usage"]
     assert st.usage == {
         "input_tokens": 19649,
         "output_tokens": 4,
         "reasoning_output_tokens": 0,
-        "cached_input_tokens": 1792,
-        "cache_write_input_tokens": 0,
+        "cache_read_input_tokens": 1792,
+        "cache_creation_input_tokens": 0,
     }
     assert st.cost_usd == pytest.approx(0.0125)
     assert st.status == "done"
@@ -351,7 +352,7 @@ def test_kimi_separates_structured_thinking_from_assistant_text() -> None:
         },
         st,
     )
-    assert _kinds(final_events) == ["reasoning", "assistant_text"]
+    assert _kinds(final_events) == ["reasoning", "assistant_text", "usage_delta"]
     assert "Synthesizing the answer." in final_events[0]["payload"]["text"]
     assert "Double-checking the result." in final_events[0]["payload"]["text"]
     assert final_events[1]["payload"]["text"] == "The file says hello."
@@ -607,6 +608,8 @@ def test_an_opencode_turn_runs_through_the_shared_pump(
         "tool_call",
         "tool_result",
         "assistant_text",
+        "usage_delta",
+        "context_usage",
         "turn_finished",
     ]
     finished = events[-1]["payload"]

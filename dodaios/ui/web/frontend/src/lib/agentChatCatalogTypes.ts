@@ -15,6 +15,12 @@ export interface ContextHandoverCapability {
   max_tokens: number;
 }
 
+export interface ContextWindowCapability {
+  supported: boolean;
+  breakdown: boolean;
+  source: "stream_and_record" | "stream" | "none";
+}
+
 export interface ThreadForkCapability {
   supported: boolean;
   mode: "native" | "replay" | "handover";
@@ -76,6 +82,8 @@ export interface AgentChatProvider {
   cloud?: CloudCapability | null;
   /** Portable context-handover capability for this runner. */
   context_handover?: ContextHandoverCapability;
+  /** Context-window telemetry capability for this runner (live/record + optional breakdown). */
+  context_window?: ContextWindowCapability;
   /** Thread forking capability for this runner (native CLI fork, event replay, or context handover). */
   thread_fork?: ThreadForkCapability | null;
   /**

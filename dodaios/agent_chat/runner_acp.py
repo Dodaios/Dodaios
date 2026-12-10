@@ -402,6 +402,14 @@ def _plan(
         native_always=native_gate.always_for(handle.session.session_id),
         # The whole answers, for the text OpenClaw's stream cut short.
         reply_texts=lambda: gateway.turn_replies(failure),
+        runner=(
+            f"{handle.session.runtime}-cli"
+            if getattr(handle.session, "runtime", "")
+            else f"{turn.route.provider}-cli"
+        ),
+        context_model=turn.route.model,
+        context_window=turn.route.context_window,
+        usage_snapshot=lambda: gateway.turn_usage(failure),
         client_version=client_version,
         report_session=launch.vendor_session,
         session_meta=launch.session_meta,

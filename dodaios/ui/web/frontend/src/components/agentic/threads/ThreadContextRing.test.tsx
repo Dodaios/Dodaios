@@ -78,4 +78,23 @@ describe("ThreadContextRing", () => {
     fireEvent.click(ring);
     await waitFor(() => expect(screen.queryByTestId("thread-context-details")).toBeNull());
   });
+
+  it("shows summary and bar cleanly without probing /context when breakdown is unsupported", async () => {
+    render(
+      <ThreadContextRing
+        sessionId="s-agy"
+        live={{ used: 256_000, window: 512_000, model: "gemini-4-neon" }}
+        running={false}
+        breakdownSupported={false}
+        className=""
+      />,
+    );
+    const ring = screen.getByTestId("thread-context-ring");
+    expect(ring.getAttribute("data-percent")).toBe("50");
+    fireEvent.click(ring);
+    const details = await screen.findByTestId("thread-context-details");
+    expect(screen.getByTestId("thread-context-summary").textContent).toContain("256k of 512k tokens");
+    expect(details.textContent).not.toContain("unavailable");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

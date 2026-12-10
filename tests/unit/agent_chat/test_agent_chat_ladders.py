@@ -707,6 +707,8 @@ def test_translate_agy_line_builds_the_timeline():
         "tool_result",
         "tool_call",
         "tool_result",
+        "usage_delta",
+        "context_usage",
     ]
     assert events[2]["payload"]["text"] == "Let me look."
     call = events[3]["payload"]

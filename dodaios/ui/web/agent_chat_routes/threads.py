@@ -344,6 +344,35 @@ async def list_subagents(session_id: str, request: Request) -> dict[str, Any]:
     return {"agents": [agent.to_dict() for agent in agents]}
 
 
+async def _maybe_probe_breakdown(
+    context_window: Any,
+    session: Any,
+    vendor: str,
+    recorded: dict[str, Any] | None,
+    *,
+    detail: bool,
+) -> Any:
+    needs_probe = detail or (recorded is not None and not recorded.get("window"))
+    if not vendor or not needs_probe:
+        return None
+    found = await asyncio.to_thread(
+        context_window.find_session_file, vendor, session.account_id
+    )
+    if not found:
+        return None
+    breakdown = await context_window.probe_breakdown(
+        vendor_session=session.vendor_session or "",
+        cwd=session.cwd,
+        model=(recorded or {}).get("model") or session.model,
+        account_id=session.account_id,
+    )
+    if recorded is not None and not recorded.get("window"):
+        recorded["window"] = context_window.known_window(recorded["model"]) or (
+            breakdown.window if breakdown else None
+        )
+    return breakdown
+
+
 @router.get(
     "/sessions/{session_id}/context",
     summary="How full the thread's context window is, and what fills it",
@@ -354,12 +383,13 @@ async def get_context_window(
     request: Request,
     detail: bool = Query(False, description="Also ask the CLI what fills the window."),
 ) -> dict[str, Any]:
-    """A Claude Code thread's context window, for the ring under its composer.
+    """A coding thread's context window, for the ring under its composer.
 
-    ``reading`` is the last answer's count from the CLI's own session file
-    (the live count arrives with the thread's events); ``breakdown`` is
-    Claude Code's ``/context`` report, run on an unsaved fork of the session
-    when ``detail`` is set. Every other CLI answers ``supported: false``.
+    Gated on :func:`dodaios.agent_chat.context_window.capability_for_runner` so
+    every supported runner (Claude Code, GLM, Codex, Antigravity, OpenCode,
+    Grok Build, Kimi, Cursor, Devin, ACP runtimes, and API seats) reports its
+    recorded context reading when available. ``breakdown`` runs headless
+    ``/context`` only for runners that advertise ``breakdown: True``.
     """
     from dodaios.agent_chat import context_window
     from dodaios.agent_chat.thread_sessions import split_fork
@@ -369,26 +399,32 @@ async def get_context_window(
     if session is None:
         raise HTTPException(status_code=404, detail="session not found")
     runner = _r.resolve_runner(session.provider, surface=session.surface, runtime=session.runtime)
-    if runner != "claude-cli" or session.computer_id:
-        return {"supported": False, "reading": None, "breakdown": None}
+    cap = context_window.capability_for_runner(runner)
+    if not cap["supported"] or session.computer_id:
+        return {
+            "supported": False,
+            "breakdown_supported": False,
+            "reading": None,
+            "breakdown": None,
+        }
     resume_id, fork_source = split_fork(session.vendor_session)
     vendor = resume_id or fork_source or ""
-    found = await asyncio.to_thread(context_window.find_session_file, vendor, session.account_id)
-    recorded = await asyncio.to_thread(context_window.read_recorded, found[0]) if found else None
-    breakdown = None
-    if found and (detail or (recorded is not None and not recorded.get("window"))):
-        breakdown = await context_window.probe_breakdown(
-            vendor_session=session.vendor_session or "",
-            cwd=session.cwd,
-            model=(recorded or {}).get("model") or session.model,
-            account_id=session.account_id,
-        )
-        if recorded is not None and not recorded.get("window"):
-            recorded["window"] = context_window.known_window(recorded["model"]) or (
-                breakdown.window if breakdown else None
-            )
+    recorded = await asyncio.to_thread(
+        context_window.read_recorded_for_runner,
+        runner,
+        vendor,
+        account_id=session.account_id,
+        model=session.model,
+    )
+    can_breakdown = bool(cap["breakdown"])
+    breakdown = (
+        await _maybe_probe_breakdown(context_window, session, vendor, recorded, detail=detail)
+        if can_breakdown
+        else None
+    )
     return {
         "supported": True,
+        "breakdown_supported": can_breakdown,
         "reading": recorded,
         "breakdown": breakdown.to_dict() if breakdown and detail else None,
     }

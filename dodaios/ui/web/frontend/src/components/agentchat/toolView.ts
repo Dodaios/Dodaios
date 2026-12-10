@@ -261,8 +261,8 @@ function count(usage: Record<string, unknown>, ...keys: string[]): number {
 export function inputTokens(usage: Record<string, unknown> | null | undefined): { fresh: number; cached: number } | null {
   if (!usage) return null;
   const input = count(usage, "input_tokens", "input", "prompt_tokens");
-  const written = count(usage, "cache_creation_input_tokens");
-  const read = count(usage, "cache_read_input_tokens");
+  const written = count(usage, "cache_creation_input_tokens", "cache_write_input_tokens");
+  const read = count(usage, "cache_read_input_tokens", "cache_read_tokens");
   const included = count(usage, "cached_input_tokens");
   if (!input && !written && !read && !included) return null;
   return { fresh: Math.max(0, input - included) + written, cached: read + included };

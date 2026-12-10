@@ -107,6 +107,9 @@ class _ClaudeState:
     task_types: dict[str, str] = field(default_factory=dict)
     #: The list the last ``background_tasks`` event named, as (id, text, kind, agent).
     tasks_sent: tuple[tuple[str, str, str, str], ...] = ()
+    #: The coding-agent runner behind this Claude-shaped stream
+    #: (``claude-cli``, ``glm-cli``, ``grok-cli``).
+    runner: str = "claude-cli"
     #: Grok Build: its stream has no task lines, so open background work is
     #: read from tool results instead (``_grok_track_tasks``).
     grok: bool = False
@@ -194,7 +197,9 @@ def _claude_usage_event(st: _ClaudeState, *, min_output_step: int = 0) -> dict[s
     st.usage_sent = totals
     payload: dict[str, Any] = {"turn_id": st.turn_id, "usage": totals}
     if st.context_used:
-        payload["context"] = context_reading(st.context_used, st.context_model)
+        payload["context"] = context_reading(
+            st.context_used, st.context_model, runner=st.runner
+        )
     return make_event("usage_delta", payload)
 
 
@@ -1147,11 +1152,16 @@ def translate_claude_line(obj: dict[str, Any], st: _ClaudeState) -> list[dict[st
             st.cost_usd = float(cost)
         if st.context_used:
             # Once per answer, stored: a reopened thread shows its ring at once.
-            model, window = window_from_result(obj.get("modelUsage"), st.context_model)
+            model, window = window_from_result(
+                obj.get("modelUsage"), st.context_model, runner=st.runner
+            )
             out.append(
                 make_event(
                     "context_usage",
-                    {"turn_id": st.turn_id, **context_reading(st.context_used, model, window)},
+                    {
+                        "turn_id": st.turn_id,
+                        **context_reading(st.context_used, model, window, runner=st.runner),
+                    },
                 )
             )
         return out

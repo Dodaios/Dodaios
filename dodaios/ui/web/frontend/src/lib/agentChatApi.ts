@@ -4,8 +4,8 @@
 import type { ProviderHealth } from "./providerHealth";
 import { createHistoryRequests } from "@/lib/historyRequests";
 import type { CuratedModel, ModelSpeed } from "@/lib/curatedModel";
-import type { AgentChatProvider, ContextHandoverCapability, PermissionModeOption, ThreadForkCapability } from "./agentChatCatalogTypes";
-export type { AgentChatProvider, ContextHandoverCapability, CuratedModel, ModelSpeed, PermissionModeOption, ThreadForkCapability };
+import type { AgentChatProvider, ContextHandoverCapability, ContextWindowCapability, PermissionModeOption, ThreadForkCapability } from "./agentChatCatalogTypes";
+export type { AgentChatProvider, ContextHandoverCapability, ContextWindowCapability, CuratedModel, ModelSpeed, PermissionModeOption, ThreadForkCapability };
 
 export interface AgentChatCatalog {
   providers: AgentChatProvider[];

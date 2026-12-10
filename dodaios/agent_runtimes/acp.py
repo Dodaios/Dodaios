@@ -46,6 +46,12 @@ from dodaios.agent_chat.subagent_events import (
     parse_launch_receipt,
 )
 from dodaios.agent_chat.turn_errors import gateway_unavailable_reason
+from dodaios.agent_chat.usage_telemetry import (
+    LiveUsageTracker,
+    has_meaningful_usage,
+    normalize_usage,
+    usage_context_tokens,
+)
 from dodaios.core.mcp_names import CLI_TOOL_PREFIX, TOOLS_SERVER_NAMES, cli_tool_name
 
 log = logging.getLogger(__name__)
@@ -360,6 +366,14 @@ class AcpTurn:
     on_commands: Callable[[list[dict[str, Any]]], None] | None = None
     #: Optional callback receiving native titles from ``session_info_update``.
     on_title: Callable[[str], None] | None = None
+    #: Coding-agent runner name (``agy-cli``, ``devin-cli``, ``hermes-cli``, ``openclaw-cli``).
+    runner: str = ""
+    #: Known context window size from the runtime route, if any.
+    context_window: int | None = None
+    #: Model id reported in ``context_usage`` when not switching via ACP ``_plan_model``.
+    context_model: str = ""
+    #: Optional gateway usage snapshot ``() -> (usage, ctx_used, ctx_window, model)``.
+    usage_snapshot: Callable[[], tuple[dict[str, int], int, int | None, str]] | None = None
 
     # --- fields the CLI runner reads after the turn ---
     vendor_session: str | None = None
@@ -377,6 +391,8 @@ class AcpTurn:
     #: The runtime answered ``session/prompt`` with a result: its process and
     #: the Gateway behind it work, whatever the turn's own outcome.
     prompt_answered: bool = False
+    #: Shared live usage/context tracker synced with ``UsageWatch`` and stream chunks.
+    usage_tracker: LiveUsageTracker | None = field(default=None, init=False)
 
     # --- what the agent announced in ``initialize`` ---
     agent_name: str = ""
@@ -673,6 +689,7 @@ class AcpTurn:
             self._fail("ACP session/new returned no session id")
             return
         self.vendor_session = self.report_session or self._acp_session
+        self._capture_session_model(res)
         problem = self._plan_setup(res)
         if problem:
             self._fail(problem)
@@ -702,7 +719,13 @@ class AcpTurn:
         res = result if isinstance(result, dict) else {}
         self.prompt_answered = True
         self.stop_reason = str(res.get("stopReason") or "")
-        self._take_usage(res.get("usage"))
+        usage_ev = self._take_usage(res.get("usage"))
+        if usage_ev is not None:
+            await io.emit(usage_ev)
+        await self._sync_gateway_usage(io)
+        ctx_ev = self._tracker().finish_context_event()
+        if ctx_ev is not None:
+            await io.emit(ctx_ev)
         if self._failure_reply:
             self._fail(self._failure_reply.strip())
             return
@@ -867,6 +890,7 @@ class AcpTurn:
                 {"turn_id": self.turn_id, "message_id": self._text_id, "text": text},
             )
         )
+        await self._emit_stream_usage(len(text), io)
 
     async def _on_update(self, params: dict[str, Any], io: AcpIO) -> None:
         sent = params.get("update")
@@ -874,45 +898,43 @@ class AcpTurn:
         kind = str(update.get("sessionUpdate") or "")
         if kind == "agent_message_chunk":
             await self._on_message_chunk(update.get("content"), io)
-            return
-        if kind == "agent_thought_chunk":
+        elif kind == "agent_thought_chunk":
             text = _content_text(update.get("content"), include_reasoning=True)
             if text:
                 await self._flush_text(io)
                 await self._emit_thought_delta(text, io)
-            return
+        elif kind in ("tool_call", "tool_call_update"):
+            await self._on_tool_update(kind, update, io)
+        else:
+            await self._on_meta_update(kind, update, io)
+
+    async def _on_tool_update(self, kind: str, update: dict[str, Any], io: AcpIO) -> None:
         if kind == "tool_call":
             await self._flush_thought(io)
             await self._flush_text(io)
             await self._tool_start(update, io)
-            await self._tool_finish_if_done(update, io)
-            return
-        if kind == "tool_call_update":
+        else:
             call_id = str(update.get("toolCallId") or "")
             if call_id and call_id not in self.emitted_tool_ids:
                 await self._flush_text(io)
                 await self._tool_start(update, io)
-            await self._tool_finish_if_done(update, io)
-            return
+        await self._tool_finish_if_done(update, io)
+
+    async def _on_meta_update(self, kind: str, update: dict[str, Any], io: AcpIO) -> None:
         if kind == "current_mode_update":
             await self._on_mode(update, io)
-            return
-        if kind == "usage_update":
-            self._take_usage(update)
-            if self.usage:
-                await io.emit(
-                    make_event("usage_delta", {"turn_id": self.turn_id, "usage": dict(self.usage)})
-                )
-            return
-        if kind == "plan":
+        elif kind == "usage_update":
+            ev = self._take_usage(update)
+            if ev is not None:
+                await io.emit(ev)
+        elif kind == "config_option_update":
+            self._capture_session_model(update)
+        elif kind == "plan":
             await self._on_todo_list(update, io)
-            return
-        if kind == "available_commands_update":
+        elif kind == "available_commands_update":
             self._on_available_commands(update)
-            return
-        if kind == "session_info_update":
+        elif kind == "session_info_update":
             self._on_session_info(update)
-            return
         # user_message_chunk: nothing the timeline shows.
 
     def _on_session_info(self, update: dict[str, Any]) -> None:
@@ -1164,6 +1186,7 @@ class AcpTurn:
             )
         self._thought_parts.append(text)
         await io.emit(make_event("reasoning_delta", {"turn_id": self.turn_id, "text": text}))
+        await self._emit_stream_usage(len(text), io)
 
     async def _flush_thought(self, io: AcpIO) -> None:
         if self._thought_started is None:
@@ -1184,10 +1207,100 @@ class AcpTurn:
             )
         )
 
-    def _take_usage(self, raw: Any) -> None:
+    def _tracker(self) -> LiveUsageTracker:
+        reported_model = self.context_model or self.model
+        if self.usage_tracker is None:
+            self.usage_tracker = LiveUsageTracker(
+                turn_id=self.turn_id,
+                runner=self.runner,
+                context_window=self.context_window,
+                context_model=reported_model,
+            )
+        else:
+            self.usage_tracker.turn_id = self.turn_id
+            if self.runner and not self.usage_tracker.runner:
+                self.usage_tracker.runner = self.runner
+            if reported_model and not self.usage_tracker.context_model:
+                self.usage_tracker.context_model = reported_model
+            if self.context_window and not self.usage_tracker.context_window:
+                self.usage_tracker.context_window = self.context_window
+        return self.usage_tracker
+
+    def _capture_session_model(self, payload: dict[str, Any]) -> None:
+        options = payload.get("configOptions")
+        if not isinstance(options, list):
+            return
+        for item in options:
+            if isinstance(item, dict) and item.get("category") == "model":
+                val = str(item.get("currentValue") or "").strip()
+                if val:
+                    self._tracker().context_model = val
+                    if not self.context_model:
+                        self.context_model = val
+                return
+
+    async def _emit_stream_usage(self, chars: int, io: AcpIO) -> None:
+        ev = self._tracker().note_stream_chars(chars)
+        if ev is not None:
+            await io.emit(ev)
+        await self._sync_gateway_usage(io)
+
+    async def _sync_gateway_usage(self, io: AcpIO) -> None:
+        if self.usage_snapshot is None:
+            return
+        try:
+            gw_usage, ctx_used, ctx_win, gw_model = self.usage_snapshot()
+        except Exception:  # broad-except: telemetry snapshot never fails a turn
+            log.debug("acp: gateway usage snapshot unreadable", exc_info=True)
+            return
+        if not gw_usage and ctx_used <= 0:
+            return
+        tracker = self._tracker()
+        if has_meaningful_usage(gw_usage):
+            for k, v in gw_usage.items():
+                if v > self.usage.get(k, 0):
+                    self.usage[k] = v
+        ev = tracker.note_cumulative_usage(
+            gw_usage,
+            model=gw_model or self.context_model or self.model,
+            context_used=ctx_used or None,
+            context_window=ctx_win or self.context_window,
+        )
+        if ev is not None:
+            await io.emit(ev)
+
+    def _record_acp_cost(self, raw: dict[str, Any], source: dict[str, Any]) -> None:
+        cost = raw.get("cost") if isinstance(raw.get("cost"), dict) else source.get("cost")
+        if not isinstance(cost, dict):
+            return
+        amount = cost.get("amount")
+        if isinstance(amount, int | float) and str(cost.get("currency") or "USD") == "USD":
+            self.cost_usd = float(amount)
+
+    def _acp_context_numbers(
+        self, raw: dict[str, Any], source: dict[str, Any], norm: dict[str, int]
+    ) -> tuple[int, int | None]:
+        used_raw = raw.get("used") if "used" in raw else source.get("used")
+        size_raw = raw.get("size") if "size" in raw else source.get("size")
+        ctx_used = (
+            int(used_raw)
+            if isinstance(used_raw, int | float) and not isinstance(used_raw, bool) and used_raw > 0
+            else (usage_context_tokens(norm) if norm else 0)
+        )
+        ctx_win = (
+            int(size_raw)
+            if isinstance(size_raw, int | float) and not isinstance(size_raw, bool) and size_raw > 0
+            else self.context_window
+        )
+        return ctx_used, ctx_win
+
+    def _take_usage(self, raw: Any) -> dict[str, Any] | None:
         """Read ACP usage (``usage_update`` or the prompt response's ``usage``)."""
         if not isinstance(raw, dict):
-            return
+            return None
+        nested = raw.get("usage")
+        source = nested if isinstance(nested, dict) else raw
+        norm = normalize_usage(source, input_includes_cache=False)
         for theirs, ours in (
             ("inputTokens", "input_tokens"),
             ("outputTokens", "output_tokens"),
@@ -1195,14 +1308,32 @@ class AcpTurn:
             ("cachedWriteTokens", "cache_write_input_tokens"),
             ("thoughtTokens", "reasoning_output_tokens"),
         ):
-            value = raw.get(theirs)
-            if isinstance(value, int | float):
+            value = source.get(theirs)
+            if isinstance(value, int | float) and not isinstance(value, bool):
                 self.usage[ours] = int(value)
-        cost = raw.get("cost")
-        if isinstance(cost, dict):
-            amount = cost.get("amount")
-            if isinstance(amount, int | float) and str(cost.get("currency") or "USD") == "USD":
-                self.cost_usd = float(amount)
+        aliases = {
+            "cache_read_input_tokens": "cached_input_tokens",
+            "cache_creation_input_tokens": "cache_write_input_tokens",
+            "thinking_tokens": "reasoning_output_tokens",
+        }
+        for key, val in norm.items():
+            alias = aliases.get(key)
+            if key not in self.usage and (alias is None or alias not in self.usage) and val > 0:
+                self.usage[key] = val
+        self._record_acp_cost(raw, source)
+        ctx_used, ctx_win = self._acp_context_numbers(raw, source, norm)
+        tracker = self._tracker()
+        active_model = self.context_model or self.model
+        if norm:
+            return tracker.note_cumulative_usage(
+                norm,
+                model=active_model,
+                context_used=ctx_used or None,
+                context_window=ctx_win,
+            )
+        if ctx_used > 0:
+            return tracker.note_context(ctx_used, ctx_win, active_model)
+        return None
 
     def _fail(self, message: str) -> None:
         self.status = "error"
