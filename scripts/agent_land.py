@@ -348,6 +348,14 @@ def open_or_update_pr(branch: str, *, approve: bool = False, runner=run) -> int:
         if approve:
             print(f"PR #{existing.get('number')} updated; approving now.")
             return 0 if approve_pull_request(branch, runner) else 7
+        labels = {str(label.get("name", "")) for label in existing.get("labels") or []}
+        if not existing.get("isDraft") and AUTO_MERGE_LABEL in labels:
+            print(
+                f"PR #{existing.get('number')} updated (already approved with "
+                f"`{AUTO_MERGE_LABEL}`; GitHub CI runs for the new commit)."
+            )
+            queue_when_green(branch, runner)
+            return 0
         if existing.get("isDraft"):
             print(f"Draft PR #{existing.get('number')} updated (GitHub CI starts on approval).")
         else:

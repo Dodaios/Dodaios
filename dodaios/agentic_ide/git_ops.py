@@ -25,6 +25,7 @@ without git gets ``git_available=False`` from :func:`inspect` and a readable
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -631,6 +632,59 @@ def _require_commit(root: Path) -> None:
         )
 
 
+def _read_active_preview_registry(main_root: Path) -> dict[str, Any] | None:
+    """Return the local-preview registry when ``main`` matches its managed tip, else ``None``."""
+    common = _run(["rev-parse", "--path-format=absolute", "--git-common-dir"], main_root)
+    if common.returncode != 0 or not common.stdout.strip():
+        return None
+    reg_path = Path(common.stdout.strip()) / "dodaios-local-main.json"
+    if not reg_path.is_file():
+        return None
+    try:
+        reg = json.loads(reg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.debug("Agentic IDE git: ignoring unreadable preview registry {}: {}", reg_path, exc)
+        return None
+    if not isinstance(reg, dict) or not reg.get("branches"):
+        return None
+    managed_tip = str(reg.get("managed_tip") or "")
+    main_head = _run(["rev-parse", "--verify", "--quiet", "refs/heads/main"], main_root)
+    if not managed_tip or main_head.returncode != 0 or main_head.stdout.strip() != managed_tip:
+        return None
+    return reg
+
+
+def _first_valid_commit(main_root: Path, candidates: tuple[str, ...]) -> str | None:
+    for candidate in candidates:
+        if not candidate:
+            continue
+        probe = _run(["rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}"], main_root)
+        if probe.returncode == 0:
+            return candidate
+    return None
+
+
+def _managed_preview_worktree_base(main_root: Path, info: RepoInfo, base_ref: str) -> str:
+    """Cut new IDE worktrees off ``origin/main`` when local ``main`` holds active preview merges.
+
+    Without this, starting a second parallel worktree chat from ``main`` while
+    ``dodaios-local-main.json`` tracks unapproved preview merges would bake chat 1's
+    unapproved commits into chat 2's pull request.
+    """
+    fallback = base_ref or "HEAD"
+    wants_main = base_ref == "main" or (base_ref in ("", "HEAD") and info.branch == "main")
+    if not wants_main:
+        return fallback
+    local_only = _run(["config", "--bool", "dodaios.localOnly"], main_root)
+    if local_only.returncode == 0 and local_only.stdout.strip().lower() == "true":
+        return fallback
+    reg = _read_active_preview_registry(main_root)
+    if reg is None:
+        return fallback
+    resolved = _first_valid_commit(main_root, ("origin/main", str(reg.get("base_sha") or "")))
+    return resolved or fallback
+
+
 def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: str = "") -> Prepared:
     """Do the git half of opening a workspace/agent in ``folder``; say where to run it."""
     path = _folder(folder)
@@ -707,7 +761,8 @@ def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: st
         if existing:
             args = ["worktree", "add", str(target), name]
         else:
-            args = ["worktree", "add", "-b", name, str(target), base_ref or "HEAD"]
+            start_ref = _managed_preview_worktree_base(main_root, info, base_ref)
+            args = ["worktree", "add", "-b", name, str(target), start_ref]
         _ok(args, main_root, what="create the worktree")
         logger.info("Agentic IDE git: created worktree {} on {}", target, name)
         return Prepared(

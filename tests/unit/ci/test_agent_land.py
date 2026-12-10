@@ -122,6 +122,27 @@ def test_open_or_update_pr_on_existing_open_pr_never_auto_merges():
     assert all(cmd[:3] != ["gh", "pr", "merge"] for cmd in commands)
 
 
+def test_open_or_update_pr_keeps_auto_merge_armed_when_fixing_approved_pr():
+    commands: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        commands.append(cmd)
+        if cmd[:3] == ["gh", "pr", "view"]:
+            payload = {
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": False,
+                "labels": [{"name": "auto-merge"}],
+            }
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(payload), "")
+        if cmd[:3] == ["gh", "repo", "view"]:
+            return subprocess.CompletedProcess(cmd, 1, "", "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    assert agent_land.open_or_update_pr("agent/feature", approve=False, runner=fake_run) == 0
+    assert ["gh", "pr", "merge", "agent/feature", "--auto", "--squash"] in commands
+
+
 def test_approve_pull_request_switches_labels_and_requests_queue():
     commands: list[list[str]] = []
     state = {"draft": True}
