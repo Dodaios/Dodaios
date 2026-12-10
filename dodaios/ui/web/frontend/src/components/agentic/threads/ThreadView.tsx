@@ -41,7 +41,7 @@ const TeamThreadView = lazy(() =>
 const NO_ITEMS: TimelineItem[] = [];
 /** The thread's title bar and a team member's "back to the team" line (`h-9`). */
 const BAR_PX = 36;
-/** The overview card's distance from the title bar above and the composer below. */
+/** The overview card's distance from the title bar above and the viewport's bottom edge. */
 const OVERVIEW_GAP_PX = 12;
 /** The card never gets shorter than this; a very low window scrolls it instead. */
 const OVERVIEW_MIN_HEIGHT_PX = 160;
@@ -476,7 +476,7 @@ export function ThreadView({ onScreen, column }: {
     else setOverviewPeek(!overviewPeek);
   };
   const overviewMaxHeight = Math.max(OVERVIEW_MIN_HEIGHT_PX,
-    viewBox.height - BAR_PX * (memberOf ? 2 : 1) - composerHeight - 2 * OVERVIEW_GAP_PX);
+    viewBox.height - BAR_PX * (memberOf ? 2 : 1) - 2 * OVERVIEW_GAP_PX);
 
   // The bar tucks under the composer card, so it must come right after it.
   const strip = <ThreadBranchBar folder={folder} project={project} projects={visible}
