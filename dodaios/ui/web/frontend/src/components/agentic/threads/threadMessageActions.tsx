@@ -2,12 +2,12 @@
  * Copying a thread message, as a button under it and as right-click entries
  * on it (see lib/contextActions.ts).
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Check, Copy, GitFork, Loader2, Pause, Play, Square, Volume2, VolumeX } from "lucide-react";
 
 import { fill, useT } from "@/i18n";
 import { robustCopy } from "@/lib/clipboard";
-import { pauseReadAloud, readAloudPhase, stopReadAloud, toggleReadAloud, useReadAloud } from "@/lib/readAloud";
+import { readAloudPhase, stopReadAloud, toggleReadAloud, useReadAloud } from "@/lib/readAloud";
 import { cn } from "@/lib/utils";
 import { useContextActions } from "@/hooks/useContextActions";
 
@@ -28,25 +28,20 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 /**
  * Reads the answer aloud with the person's own voice; clicking while playing
  * pauses at the current spot and clicking again resumes from there instead of
- * starting over. Leaving the conversation pauses active playback so returning
- * can continue where it left off.
+ * starting over. Playback keeps running when switching to other chats or views
+ * and can be paused, resumed, or stopped from the top bar.
  */
-export function ReadAloudButton({ id, text }: { id: string; text: string }) {
+export function ReadAloudButton({ id, text, sessionId }: { id: string; text: string; sessionId?: string | null }) {
   const t = useT();
   const { phase, error } = useReadAloud(id);
   const active = phase === "loading" || phase === "playing" || phase === "paused";
-  useEffect(() => () => {
-    const current = readAloudPhase(id);
-    if (current === "playing") pauseReadAloud();
-    else if (current === "loading") stopReadAloud();
-  }, [id]);
   const label = phase === "error" ? fill(t("thread_turn.read_aloud_failed"), { error })
     : phase === "loading" ? t("thread_turn.stop_reading")
       : phase === "playing" ? t("thread_turn.pause_reading")
         : phase === "paused" ? t("thread_turn.resume_reading")
           : t("thread_turn.read_aloud");
   return <button type="button" aria-label={label} title={label} aria-pressed={active} data-testid="thread-read-aloud" data-phase={phase ?? "idle"}
-    onClick={() => { void toggleReadAloud(id, text); }}
+    onClick={() => { void toggleReadAloud(id, text, { sessionId }); }}
     className={cn("rounded p-1 hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
       phase === "error" ? "text-destructive" : active ? "text-foreground" : "text-muted-foreground")}>
     {phase === "loading" ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -92,15 +87,21 @@ export function useMessageMenu(text: string) {
 }
 
 /** Right-click on a finished answer: Copy answer, Read aloud / Pause / Resume (and Stop), Fork chat. */
-export function useAnswerMenu(turnId: string, answer: string, running: boolean, onFork?: () => Promise<void> | void) {
+export function useAnswerMenu(
+  turnId: string,
+  answer: string,
+  running: boolean,
+  onFork?: () => Promise<void> | void,
+  sessionId?: string | null,
+) {
   const t = useT();
   return useContextActions(!running && (answer || onFork) ? () => {
     const phase = answer ? readAloudPhase(turnId) : null;
     const readAction = phase === "playing"
-      ? { id: "read-aloud", label: t("thread_turn.pause_reading"), icon: Pause, run: () => toggleReadAloud(turnId, answer) }
+      ? { id: "read-aloud", label: t("thread_turn.pause_reading"), icon: Pause, run: () => toggleReadAloud(turnId, answer, { sessionId }) }
       : phase === "paused"
-        ? { id: "read-aloud", label: t("thread_turn.resume_reading"), icon: Play, run: () => toggleReadAloud(turnId, answer) }
-        : { id: "read-aloud", label: t("thread_turn.read_aloud"), icon: Volume2, run: () => toggleReadAloud(turnId, answer) };
+        ? { id: "read-aloud", label: t("thread_turn.resume_reading"), icon: Play, run: () => toggleReadAloud(turnId, answer, { sessionId }) }
+        : { id: "read-aloud", label: t("thread_turn.read_aloud"), icon: Volume2, run: () => toggleReadAloud(turnId, answer, { sessionId }) };
     const canStop = phase === "playing" || phase === "paused" || phase === "loading";
     return [
       ...(answer ? [

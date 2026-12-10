@@ -16,9 +16,15 @@ export interface ReadAloudState {
   id: string | null;
   phase: ReadAloudPhase | null;
   error: string;
+  /** Optional coding-thread session id, so the top bar can jump back to it. */
+  sessionId: string | null;
 }
 
-const IDLE: ReadAloudState = { id: null, phase: null, error: "" };
+export interface ReadAloudOptions {
+  sessionId?: string | null;
+}
+
+const IDLE: ReadAloudState = { id: null, phase: null, error: "", sessionId: null };
 let state: ReadAloudState = IDLE;
 const listeners = new Set<() => void>();
 let session = 0;
@@ -43,6 +49,11 @@ function subscribe(listener: () => void): () => void {
 export function useReadAloud(id: string): { phase: ReadAloudPhase | null; error: string } {
   const current = useSyncExternalStore(subscribe, () => state);
   return current.id === id ? { phase: current.phase, error: current.error } : { phase: null, error: "" };
+}
+
+/** The app-wide read-aloud state, for top-bar chrome that controls playback from any screen. */
+export function useActiveReadAloud(): ReadAloudState {
+  return useSyncExternalStore(subscribe, () => state);
 }
 
 const REASONING_TAGS = ["think", "thinking", "thought", "reasoning", "antthinking"] as const;
@@ -315,14 +326,14 @@ export function isReadingAloud(id: string): boolean {
 export function pauseReadAloud(): void {
   if (state.id === null || state.phase !== "playing") return;
   audio?.pause();
-  set({ id: state.id, phase: "paused", error: "" });
+  set({ id: state.id, phase: "paused", error: "", sessionId: state.sessionId });
 }
 
 /** Resumes paused playback from the exact position where it stopped. */
 export function resumeReadAloud(): void {
   if (state.id === null || state.phase !== "paused") return;
   const mine = session;
-  set({ id: state.id, phase: "playing", error: "" });
+  set({ id: state.id, phase: "playing", error: "", sessionId: state.sessionId });
   if (resumeGate) {
     const wake = resumeGate;
     resumeGate = null;
@@ -361,7 +372,7 @@ export function stopReadAloud(): void {
  * pauses playback when playing and resumes from the exact spot when paused;
  * calling while loading cancels it; calling on another answer stops the first.
  */
-export async function toggleReadAloud(id: string, markdown: string): Promise<void> {
+export async function toggleReadAloud(id: string, markdown: string, options?: ReadAloudOptions): Promise<void> {
   if (state.id === id) {
     if (state.phase === "playing") { pauseReadAloud(); return; }
     if (state.phase === "paused" && activeMarkdown === markdown) { resumeReadAloud(); return; }
@@ -371,8 +382,9 @@ export async function toggleReadAloud(id: string, markdown: string): Promise<voi
   const stretches = speechStretches(speakableText(markdown));
   if (!stretches.length) return;
   const mine = session;
+  const sessionId = options?.sessionId ?? null;
   activeMarkdown = markdown;
-  set({ id, phase: "loading", error: "" });
+  set({ id, phase: "loading", error: "", sessionId });
   let language = "";
   const urls: string[] = [];
   try {
@@ -392,7 +404,7 @@ export async function toggleReadAloud(id: string, markdown: string): Promise<voi
         resumeGate = null;
         if (mine !== session) return;
       }
-      set({ id, phase: "playing", error: "" });
+      set({ id, phase: "playing", error: "", sessionId });
       await play(part.url);
       if (mine !== session) return;
     }
@@ -401,7 +413,7 @@ export async function toggleReadAloud(id: string, markdown: string): Promise<voi
     if (mine !== session) return;
     audio = null;
     activeMarkdown = "";
-    set({ id, phase: "error", error: error instanceof Error ? error.message : String(error) });
+    set({ id, phase: "error", error: error instanceof Error ? error.message : String(error), sessionId: null });
     errorTimer = window.setTimeout(() => { if (mine === session) set(IDLE); }, 5000);
   } finally {
     urls.forEach((url) => URL.revokeObjectURL(url));

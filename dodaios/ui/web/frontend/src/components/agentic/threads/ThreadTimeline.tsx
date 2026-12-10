@@ -916,8 +916,9 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   // Finished: every step and thought folds behind one "Worked for …" line; the answer stays.
   const { work, answer: tail } = useMemo(() => (running ? { work: rows, answer: [] } : foldFinished(rows)), [rows, running]);
   const answer = useMemo(() => answerText(tone === "chat" ? rows : tail), [tone, rows, tail]);
+  const sessionId = useContext(ThreadSessionId);
   const forkThisTurn = onFork && !forkDisabled ? () => onFork(turn.id) : undefined;
-  const menuRef = useAnswerMenu(turn.id, answer, running, forkThisTurn);
+  const menuRef = useAnswerMenu(turn.id, answer, running, forkThisTurn, sessionId);
   const [workOpen, setWorkOpen] = useState(false);
   // The sub-agents it spawned stay in view under the fold: each opens its own conversation.
   const agents = useMemo(() => work.filter((row) => row.kind === "agent"), [work]);
@@ -1020,7 +1021,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         <div className="flex items-center gap-1.5 pt-1 text-xs text-muted-foreground" data-testid="thread-turn-closing">
           {ending && <span>{ending}</span>}
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
-          {answer && <ReadAloudButton id={turn.id} text={answer} />}
+          {answer && <ReadAloudButton id={turn.id} text={answer} sessionId={sessionId} />}
           {onFork && <ForkButton onFork={() => onFork(turn.id)} disabled={forkDisabled} />}
         </div>
       </>}
@@ -1072,7 +1073,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
             {receipt}
           </span>}
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
-          {answer && <ReadAloudButton id={turn.id} text={answer} />}
+          {answer && <ReadAloudButton id={turn.id} text={answer} sessionId={sessionId} />}
           {onFork && <ForkButton onFork={() => onFork(turn.id)} disabled={forkDisabled} />}
         </div>
       </>}

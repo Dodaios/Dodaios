@@ -211,7 +211,7 @@ describe("a thread turn in an agent chat", () => {
     expect(screen.queryByTestId("thread-fork-turn")).toBeNull();
   });
 
-  it("pauses and resumes in place on repeated clicks and preserves paused position across remount", async () => {
+  it("pauses and resumes in place on repeated clicks and keeps playing across unmount/remount", async () => {
     const created: { playCalls: number; pauseCalls: number; onended: (() => void) | null }[] = [];
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       new Response(new Blob(["audio"], { type: "audio/wav" }), { status: 200 }));
@@ -259,14 +259,12 @@ describe("a thread turn in an agent chat", () => {
       expect(created[0].playCalls).toBe(2);
       expect(fetchSpy).toHaveBeenCalledTimes(1);
 
-      // Unmounting while playing pauses playback; remounting keeps paused state to resume.
+      // Unmounting while playing (leaving the chat) keeps playback running; remounting stays in sync.
       unmount();
-      expect(created[0].pauseCalls).toBe(2);
+      expect(created[0].pauseCalls).toBe(1);
       render(<ThreadTurn turn={item} prompts="inline" />);
-      expect(button().getAttribute("data-phase")).toBe("paused");
-      await act(async () => { fireEvent.click(button()); });
       expect(button().getAttribute("data-phase")).toBe("playing");
-      expect(created[0].playCalls).toBe(3);
+      expect(created[0].playCalls).toBe(2);
 
       // Finish naturally -> returns to idle.
       await act(async () => {

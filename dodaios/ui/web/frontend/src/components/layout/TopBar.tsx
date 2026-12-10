@@ -1,5 +1,6 @@
 import { useEventStore } from "@/store/events";
 import { CodingModeBadge } from "@/components/layout/CodingModeBadge";
+import { ReadAloudBadge } from "@/components/layout/ReadAloudBadge";
 import { SectionNavButtons } from "@/components/layout/SectionNavButtons";
 import { LayoutMenuButton } from "@/components/layout/tiling/LayoutMenuButton";
 import { AssistantPanelToggle } from "@/components/home/AssistantPanelToggle";
@@ -42,7 +43,8 @@ export function TopBar() {
           if (chrome.frameless) chrome.command("maximize");
         }}
       />
-      <div className="flex shrink-0 items-center">
+      <div className="flex shrink-0 items-center gap-1">
+        <ReadAloudBadge />
         <CodingModeBadge />
         <CaptionPanelToggles />
         {controls === "trailing" && (
