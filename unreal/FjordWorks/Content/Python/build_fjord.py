@@ -146,9 +146,10 @@ def scatter(model, decoded, nature):
             rng.uniform(-180, 180) if kind != "rock_face_01" else math.degrees(math.atan2(-dy, -dx))
         )
         transform = unreal.Transform()
-        transform.translation = unreal.Vector(x, y, z - bounds.min.z * scale - sink)
+        height_scale = scale * rng.uniform(0.94, 1.08)
+        transform.translation = unreal.Vector(x, y, z - bounds.min.z * height_scale - sink)
         transform.rotation = unreal.Rotator(pitch=0, yaw=yaw, roll=0).quaternion()
-        transform.scale3d = unreal.Vector(scale, scale, scale * rng.uniform(0.94, 1.08))
+        transform.scale3d = unreal.Vector(scale, scale, height_scale)
         batches[kind].append(transform)
     for kind, instances in batches.items():
         tag(
@@ -223,6 +224,14 @@ def author():
         )
         marker.set_editor_property("tags", [TAG, "Fjord." + district])
     x, y, z = sites["Summit"]
+    vx, vy, vz = sites["Valley"]
+    mesh_actor(
+        station,
+        "Valley receiving terminal",
+        "Fjord/Infrastructure",
+        (vx - 3500, vy + 1700, vz),
+        rot=unreal.Rotator(pitch=0, yaw=-74, roll=0),
+    )
     mesh_actor(
         station,
         "Summit transfer terminal",

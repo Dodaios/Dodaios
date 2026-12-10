@@ -112,12 +112,7 @@ def surfaces(terrain):
     def world(material):
         return EDIT.create_material_expression(material, unreal.MaterialExpressionWorldPosition)
 
-    inputs = {
-        "PositionCm": world,
-        "SlopeNormal": lambda m: EDIT.create_material_expression(
-            m, unreal.MaterialExpressionVertexNormalWS
-        ),
-    }
+    inputs = {"PositionCm": world}
     for prefix, scan in (
         ("Snow", "snow_03"),
         ("Rock", "rock_boulder_cracked"),
