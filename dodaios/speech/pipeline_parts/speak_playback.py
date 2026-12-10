@@ -834,6 +834,11 @@ class SpeakPlaybackMixin(_HostBase):
                         chunk_ts = getattr(chunk, "timestamp_ns", 0) or time.time_ns()
                         if until_ns > 0 and chunk_ts < until_ns:
                             continue
+                    # While Jarvis is silently thinking (no TTS playback), feed
+                    # live mic loudness so the Dodaios Bar switches from the
+                    # thinking sweep to the user's speaking equalizer on barge-in.
+                    if not _pl.level_tap.playback_active():
+                        _pl._feed_live_mic_level(chunk)
                     if await asyncio.to_thread(detector.feed, chunk.pcm) is not None:
                         return True
         except asyncio.CancelledError:
