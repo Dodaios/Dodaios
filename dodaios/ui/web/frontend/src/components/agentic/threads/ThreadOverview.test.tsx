@@ -277,14 +277,19 @@ describe("ThreadOverview", () => {
     expect(screen.queryByTestId("thread-overview-tasks")).toBeNull();
   });
 
-  it("lists the web links the agent named, newest first, and opens one", async () => {
+  it("lists the web links the agent named with their written-out URLs, newest first, and opens one", async () => {
     show(working({ answers: [
-      "The docs are at https://example.com/docs/getting-started.",
+      "The docs are at https://example.com/docs/getting-started and [GitHub](https://github.com/Dodaios/Dodaios).",
       "Preview: [the preview build](https://preview.example.com/app) and `http://localhost:5173`.",
     ] }));
-    expect(screen.getByTestId("thread-overview-links").textContent).toContain("Links3");
+    expect(screen.getByTestId("thread-overview-links").textContent).toContain("Links4");
     const rows = screen.getAllByTestId("thread-overview-link");
-    expect(rows.map((row) => row.textContent)).toEqual(["localhost:5173", "the preview buildpreview.example.com", "Getting startedexample.com"]);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "localhost:5173",
+      "the preview buildpreview.example.com/app",
+      "example.com/docs/getting-started",
+      "github.com/Dodaios/Dodaios",
+    ]);
     fireEvent.click(rows[1]);
     expect(mocks.openLink).toHaveBeenCalledWith("https://preview.example.com/app");
     expect(onNavigate).toHaveBeenCalledTimes(1);

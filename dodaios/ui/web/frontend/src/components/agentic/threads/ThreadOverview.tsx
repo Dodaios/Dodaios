@@ -5,7 +5,7 @@ import { runningBackgroundTasks, type BackgroundTask } from "@/components/agentc
 import type { TimelineItem } from "@/components/agentchat/reduce";
 import { plural } from "@/components/agentchat/traceEntries";
 import { SiteIcon } from "@/components/agentchat/WebLink";
-import { displayAddress, webLinkInfo, webUrl } from "@/components/agentchat/webLinks";
+import { displayAddress, looksLikeAddress, webLinkInfo } from "@/components/agentchat/webLinks";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { BOARD_TONE_TEXT, pullRequestStand } from "@/components/agentic/sidePanel/agentBoard";
 import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
@@ -168,26 +168,33 @@ function TaskRow({ task, onOpen }: { task: BackgroundTask; onOpen?: () => void }
     title={`${task.text}\n${t("ide_threads.overview.open_agent")}`} className={ROW}>{body}</button>;
 }
 
-/** A web link the agent named: the site's mark, the words the chat gives it, and the site. */
+/** A web link the agent named: the site's mark, optional title, and the written-out URL. */
 function LinkRow({ link, onOpen }: { link: ThreadLink; onOpen: () => void }) {
   const t = useT();
-  // A bare address is named from the address itself, the way the conversation names it.
   const info = webLinkInfo(link.url, link.written || link.url);
   if (!info) return null;
-  const kind = info.kind;
-  const label = kind?.type === "x_post" ? fill(t("chat_links.x_post"), { user: kind.user })
-    : kind?.type === "video" ? t("chat_links.video")
-    : kind?.type === "discussion" ? t("chat_links.discussion")
-    : info.label ?? link.written;
-  // A server on this computer is told from the next one by its port.
-  const port = webUrl(link.url)?.port;
-  const site = port && info.site === info.host ? `${info.host}:${port}` : info.site;
-  const words = label === info.site ? site : label;
+  const address = displayAddress(link.url);
+  const written = link.written.trim();
+  // Keep a distinct human title when the answer wrote one; otherwise show the URL directly.
+  const hasTitle = Boolean(
+    written &&
+    !looksLikeAddress(written) &&
+    written.toLowerCase() !== info.site.toLowerCase() &&
+    written.toLowerCase() !== info.host.toLowerCase() &&
+    written.toLowerCase() !== address.toLowerCase(),
+  );
   return <button type="button" data-testid="thread-overview-link" onClick={onOpen}
-    title={`${displayAddress(link.url)}\n${fill(t("chat_links.open"), { site: info.site })}`} className={ROW}>
-    <span className="flex h-4 w-4 shrink-0 items-center justify-center"><SiteIcon host={info.host} className="h-4 w-4" /></span>
-    <span className="min-w-0 truncate">{words}</span>
-    {site !== words && <span className="ml-auto min-w-0 shrink-[999] truncate pl-1 text-xs text-muted-foreground">{site}</span>}
+    title={`${address}\n${fill(t("chat_links.open"), { site: info.site })}`}
+    className={cn(ROW, hasTitle && "items-start")}>
+    <span className={cn("flex w-4 shrink-0 items-center justify-center", hasTitle ? "h-5" : "h-4")}>
+      <SiteIcon host={info.host} className="h-4 w-4" />
+    </span>
+    {hasTitle
+      ? <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="min-w-0 truncate">{written}</span>
+          <span className="min-w-0 truncate text-xs text-muted-foreground">{address}</span>
+        </span>
+      : <span className="min-w-0 flex-1 truncate">{address}</span>}
   </button>;
 }
 
