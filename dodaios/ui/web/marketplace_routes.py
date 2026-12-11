@@ -76,6 +76,11 @@ from dodaios.marketplace.connection_verification import (
     ConnectionVerificationError,
     verify_connection,
 )
+from dodaios.marketplace.dcr_prewarm import (
+    placeholder_client_detail,
+    prepare_dcr_flow,
+    take_prepared_dcr_flow,
+)
 from dodaios.marketplace.discord_connect import (
     on_discord_connected,
     on_discord_disconnected,
@@ -804,132 +809,15 @@ async def _persist_grant_then_check(plugin_id: str, spec: Any, granted: Tokens) 
     )
 
 
-_PREPARED_DCR_TTL_SECONDS = 90.0
-_MAX_PREPARED_DCR_FLOWS = 4
-
-
-class _PreparedDcrEntry:
-    __slots__ = ("expires_at", "handler", "session", "spec")
-
-    def __init__(
-        self, spec: Any, handler: HostedMcpDcrHandler, session: Any, expires_at: float
-    ) -> None:
-        self.spec = spec
-        self.handler = handler
-        self.session = session
-        self.expires_at = expires_at
-
-
-_PREPARED_DCR: dict[str, _PreparedDcrEntry] = {}
-_PREPARING_DCR_TASKS: dict[str, asyncio.Task[_PreparedDcrEntry | None]] = {}
-
-
-async def _cancel_prepared_entry(entry: _PreparedDcrEntry) -> None:
-    try:
-        await entry.handler.cancel(entry.session)
-    except Exception as exc:  # noqa: BLE001  # broad-except: best-effort cleanup of speculative callback server
-        log.debug("prepared DCR cleanup failed (%s)", type(exc).__name__)
-
-
-async def _prune_prepared_dcr() -> None:
-    now = time.monotonic()
-    stale = [pid for pid, entry in _PREPARED_DCR.items() if entry.expires_at <= now]
-    for pid in stale:
-        entry = _PREPARED_DCR.pop(pid, None)
-        if entry is not None:
-            await _cancel_prepared_entry(entry)
-    while len(_PREPARED_DCR) > _MAX_PREPARED_DCR_FLOWS:
-        oldest_pid = next(iter(_PREPARED_DCR))
-        entry = _PREPARED_DCR.pop(oldest_pid, None)
-        if entry is not None:
-            await _cancel_prepared_entry(entry)
-
-
-async def clear_prepared_dcr_flows() -> None:
-    """Cancel and clear all speculatively prepared DCR flows."""
-    tasks = list(_PREPARING_DCR_TASKS.values())
-    _PREPARING_DCR_TASKS.clear()
-    for task in tasks:
-        task.cancel()
-    entries = list(_PREPARED_DCR.values())
-    _PREPARED_DCR.clear()
-    for entry in entries:
-        await _cancel_prepared_entry(entry)
-
-
-async def _take_prepared_dcr(plugin_id: str) -> tuple[Any, HostedMcpDcrHandler, Any] | None:
-    now = time.monotonic()
-    entry = _PREPARED_DCR.pop(plugin_id, None)
-    if entry is not None:
-        if entry.expires_at > now:
-            return entry.spec, entry.handler, entry.session
-        await _cancel_prepared_entry(entry)
-    inflight = _PREPARING_DCR_TASKS.get(plugin_id)
-    if inflight is not None:
-        try:
-            await inflight
-        except asyncio.CancelledError:
-            return None
-        except Exception as exc:  # noqa: BLE001  # broad-except: fall back to fresh start if speculative prepare failed
-            log.debug("in-flight DCR prepare for %s failed (%s)", plugin_id, type(exc).__name__)
-            return None
-        entry = _PREPARED_DCR.pop(plugin_id, None)
-        if entry is not None:
-            if entry.expires_at > time.monotonic():
-                return entry.spec, entry.handler, entry.session
-            await _cancel_prepared_entry(entry)
-    return None
-
-
 @router.post("/plugins/{plugin_id}/connect/prepare")
 async def connect_prepare(plugin_id: str) -> dict[str, Any]:
-    """Speculatively prepare a DCR OAuth session before the user clicks Connect.
-
-    Called on pointer-enter / focus of a plugin row or detail page so discovery
-    and Dynamic Client Registration finish before the click, letting
-    ``/connect/start`` return ``open_url`` in a few milliseconds.
-    """
-    await _prune_prepared_dcr()
-    existing = _PREPARED_DCR.get(plugin_id)
-    if existing is not None and existing.expires_at > time.monotonic():
-        return {"ok": True, "prepared": True}
-    if plugin_id in _PREPARING_DCR_TASKS:
-        return {"ok": True, "prepared": True}
-
+    """Speculatively prepare a DCR OAuth session before the user clicks Connect."""
     catalog = load_catalog()
     spec = catalog.by_id(plugin_id)
     if spec is None or not isinstance(spec.auth, HostedMcpOAuthDcrAuth):
         return {"ok": True, "prepared": False}
-
-    dcr_auth = spec.auth
-
-    async def _run() -> _PreparedDcrEntry | None:
-        handler = _build_dcr_handler(plugin_id, dcr_auth)
-        try:
-            session = await handler.start(spec)
-        except Exception as exc:  # noqa: BLE001  # broad-except: speculative hover pre-warm must not fail the UI
-            log.debug("plugin %s connect/prepare skipped (%s)", plugin_id, type(exc).__name__)
-            return None
-        entry = _PreparedDcrEntry(
-            spec=spec,
-            handler=handler,
-            session=session,
-            expires_at=time.monotonic() + _PREPARED_DCR_TTL_SECONDS,
-        )
-        old = _PREPARED_DCR.pop(plugin_id, None)
-        if old is not None:
-            await _cancel_prepared_entry(old)
-        _PREPARED_DCR[plugin_id] = entry
-        await _prune_prepared_dcr()
-        return entry
-
-    def _on_prepare_done(_task: asyncio.Task[_PreparedDcrEntry | None]) -> None:
-        _PREPARING_DCR_TASKS.pop(plugin_id, None)
-
-    task = asyncio.create_task(_run(), name=f"oauth-prepare:{plugin_id}")
-    _PREPARING_DCR_TASKS[plugin_id] = task
-    task.add_done_callback(_on_prepare_done)
-    return {"ok": True, "prepared": True}
+    prepared = await prepare_dcr_flow(plugin_id, spec, _build_dcr_handler)
+    return {"ok": True, "prepared": prepared}
 
 
 @router.post("/plugins/{plugin_id}/connect/start")
@@ -943,10 +831,7 @@ async def connect_start(
     The handler runs `await_completion()` in a background task — the UI
     long-polls `/connect/poll/{flow_id}` until tokens are ready.
     """
-    prepared_triple: tuple[Any, Any, Any] | None = None
-    if body is None:
-        prepared_triple = await _take_prepared_dcr(plugin_id)
-
+    prepared_triple = await take_prepared_dcr_flow(plugin_id, has_body=body is not None)
     if prepared_triple is not None:
         spec, handler, session = prepared_triple
     else:
@@ -1007,19 +892,10 @@ async def connect_start(
 
             device_client_id, _, _ = resolve_publisher_client(plugin_id, spec.auth.client_id, None)
             if is_placeholder_client_id(device_client_id):
-                detail = (
-                    f"oauth client not configured for plugin {plugin_id!r}: no "
-                    "publisher-provisioned shared client is installed yet and "
-                    "the shipped catalog carries only a placeholder client_id. "
-                    "This is a provisioning task for the project, not setup "
-                    "work for you — see the plugin's audit entry."
+                raise HTTPException(
+                    status_code=409,
+                    detail=placeholder_client_detail(plugin_id, spec, own_client_hint=False),
                 )
-                if isinstance(getattr(spec, "fallback_auth", None), PatPasteAuth):
-                    detail += (
-                        " Meanwhile you can connect with a provider-issued token "
-                        "via the dialog's token fallback."
-                    )
-                raise HTTPException(status_code=409, detail=detail)
             handler = DeviceFlowHandler(
                 DeviceFlowConfig(
                     plugin_id=plugin_id,
@@ -1043,21 +919,10 @@ async def connect_start(
 
             pkce_config = build_pkce_config(plugin_id, spec.auth)
             if is_placeholder_client_id(pkce_config.client_id):
-                detail = (
-                    f"oauth client not configured for plugin {plugin_id!r}: no "
-                    "publisher-provisioned shared client is installed yet and "
-                    "the shipped catalog carries only a placeholder client_id. "
-                    "This is a provisioning task for the project, not setup "
-                    "work for you — see the plugin's audit entry. Experts can "
-                    "still use the dialog's 'Use your own OAuth client' "
-                    "section with a self-registered app, then retry."
+                raise HTTPException(
+                    status_code=409,
+                    detail=placeholder_client_detail(plugin_id, spec, own_client_hint=True),
                 )
-                if isinstance(getattr(spec, "fallback_auth", None), PatPasteAuth):
-                    detail += (
-                        " Meanwhile you can connect with a provider-issued token "
-                        "via the dialog's token fallback."
-                    )
-                raise HTTPException(status_code=409, detail=detail)
             handler = PkceLoopbackHandler(pkce_config)
         else:
             raise HTTPException(

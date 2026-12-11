@@ -16,9 +16,10 @@ from dodaios.marketplace.auth.oauth_dcr import (
     HostedMcpDcrHandler,
     clear_discovery_cache,
 )
+from dodaios.marketplace.dcr_prewarm import clear_prepared_dcr_flows
 from dodaios.marketplace.oauth_callback_server import OAuthCallbackServer
 from dodaios.ui.web import marketplace_routes
-from dodaios.ui.web.marketplace_routes import clear_prepared_dcr_flows, router
+from dodaios.ui.web.marketplace_routes import router
 
 
 @pytest.fixture(autouse=True)

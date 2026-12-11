@@ -240,6 +240,30 @@ class HostedMcpDcrHandler:
     # transports so repeat connects skip two remote HTTPS roundtrips.
     # ------------------------------------------------------------------
 
+    def _read_cached_discovery(self, client: httpx.AsyncClient) -> dict | None:
+        if not isinstance(getattr(client, "_transport", None), httpx.AsyncHTTPTransport):
+            return None
+        cached = _DISCOVERY_CACHE.get(self._config.discovery_url)
+        if cached is None or cached.expires_at <= time.monotonic():
+            return None
+        self._discovered_resource = cached.resource
+        self._resource_scopes = (
+            list(cached.resource_scopes) if cached.resource_scopes is not None else None
+        )
+        return dict(cached.meta)
+
+    def _store_cached_discovery(self, client: httpx.AsyncClient, meta: dict) -> dict:
+        if isinstance(getattr(client, "_transport", None), httpx.AsyncHTTPTransport):
+            _DISCOVERY_CACHE[self._config.discovery_url] = _CachedDiscovery(
+                meta=dict(meta),
+                resource=self._discovered_resource,
+                resource_scopes=(
+                    tuple(self._resource_scopes) if self._resource_scopes is not None else None
+                ),
+                expires_at=time.monotonic() + _DISCOVERY_CACHE_TTL_SECONDS,
+            )
+        return meta
+
     async def _discover(self, client: httpx.AsyncClient) -> dict:
         """Returns the auth-server metadata dict. Fields used downstream:
         authorization_endpoint, token_endpoint, registration_endpoint.
@@ -250,33 +274,9 @@ class HostedMcpDcrHandler:
         dashboard (no consent) when it is missing."""
         self._discovered_resource: str | None = None
         self._resource_scopes: list[str] | None = None
-        use_cache = isinstance(
-            getattr(client, "_transport", None), httpx.AsyncHTTPTransport
-        )
-        if use_cache:
-            cached = _DISCOVERY_CACHE.get(self._config.discovery_url)
-            if cached is not None and cached.expires_at > time.monotonic():
-                self._discovered_resource = cached.resource
-                self._resource_scopes = (
-                    list(cached.resource_scopes)
-                    if cached.resource_scopes is not None
-                    else None
-                )
-                return dict(cached.meta)
-
-        def _store_cache(meta: dict) -> dict:
-            if use_cache:
-                _DISCOVERY_CACHE[self._config.discovery_url] = _CachedDiscovery(
-                    meta=dict(meta),
-                    resource=self._discovered_resource,
-                    resource_scopes=(
-                        tuple(self._resource_scopes)
-                        if self._resource_scopes is not None
-                        else None
-                    ),
-                    expires_at=time.monotonic() + _DISCOVERY_CACHE_TTL_SECONDS,
-                )
-            return meta
+        cached = self._read_cached_discovery(client)
+        if cached is not None:
+            return cached
 
         # Step 1: protected-resource → tells us which auth server to ask.
         try:
@@ -302,7 +302,7 @@ class HostedMcpDcrHandler:
             # Servers on the 2025-03-26 MCP auth spec (Atlassian) publish no
             # protected-resource document; their catalog entry points the
             # discovery URL straight at the RFC 8414 auth-server metadata.
-            return _store_cache(pr_meta)
+            return self._store_cached_discovery(client, pr_meta)
         if not auth_servers:
             raise RuntimeError(
                 "protected-resource has no authorization_servers "
@@ -332,7 +332,7 @@ class HostedMcpDcrHandler:
                     last_status = r2.status_code
                     continue
                 if "authorization_endpoint" in cand and "token_endpoint" in cand:
-                    return _store_cache(cand)
+                    return self._store_cached_discovery(client, cand)
             last_status = r2.status_code
         raise RuntimeError(
             f"auth-server metadata discovery failed for {auth_servers[0]!r} "
