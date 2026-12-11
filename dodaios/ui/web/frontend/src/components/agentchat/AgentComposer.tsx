@@ -1031,7 +1031,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
                   className={cn(
                     ROUND_ACTION_CLASS,
                     canSend || canFinishDictation
-                      ? "bg-foreground text-background hover:bg-foreground/85"
+                      ? "bg-accent text-accent-foreground hover:bg-accent/90"
                       : "bg-secondary text-faint-foreground",
                   )}
                 >

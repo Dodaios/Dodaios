@@ -15,7 +15,6 @@ import {
   Sidebar,
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_RAIL_AT_WIDTH,
-  SIDEBAR_RAIL_WIDTH,
   SIDEBAR_WIDTH_STORAGE_KEY,
 } from "@/components/layout/Sidebar";
 import { PaneResizer } from "@/components/layout/PaneResizer";
@@ -45,7 +44,7 @@ import { useMissionDrag } from "@/store/missionDrag";
 import { useNodePeek } from "@/store/nodePeek";
 import { installDictationFocusTracker } from "@/lib/dictationTarget";
 import { cn } from "@/lib/utils";
-import { isPluginSection, useSectionFullscreen } from "@/lib/fullscreenSections";
+import { useSectionFullscreen } from "@/lib/fullscreenSections";
 import { useNavSidebarStore } from "@/store/navSidebar";
 
 /*
@@ -278,8 +277,8 @@ export default function App() {
   const sidebar = useResizablePane({
     storageKey: SIDEBAR_WIDTH_STORAGE_KEY,
     defaultSize: SIDEBAR_DEFAULT_WIDTH,
-    min: SIDEBAR_RAIL_WIDTH,
-    max: 520,
+    min: SIDEBAR_RAIL_AT_WIDTH,
+    max: 440,
   });
 
   const navCollapsed = useNavSidebarStore((state) => state.collapsed);
@@ -302,9 +301,6 @@ export default function App() {
   const voiceState = useEventStore((s) => s.voiceState);
   const cliConnectCoach = useEventStore((s) => s.cliConnectCoach);
   const sectionFullscreen = useSectionFullscreen();
-  // Plugins, MCPs & Skills keep the 52 px icon rail visible and render their own
-  // Extensions navigation column beside it instead of the chat/project list.
-  const pluginSection = isPluginSection(activeSection);
   const solo = useEventStore((s) => s.solo);
   const missionDragging = useMissionDrag((s) => s.dragging);
   const hasNodePeek = useNodePeek((s) => s.peek !== null);
@@ -374,13 +370,9 @@ export default function App() {
           <Sidebar
             width={sidebar.size}
             collapsed={navCollapsed}
-            railOnly={pluginSection}
           />
 
-          {/* The seam between the sidebar's list and the main area, on every page that
-              renders the chat/project list. It lies over the edge and takes no width, so
-              the line under the caption runs through. */}
-          {!pluginSection && (
+          {!navCollapsed && !sidebarNarrow && (
             <PaneResizer
               showLine={false}
               className="z-30 -mx-[3px]"

@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { SidebarHead } from "@/components/layout/SidebarHead";
 import type { IdeProject } from "@/lib/agenticIdeApi";
@@ -19,8 +19,6 @@ vi.mock("@/hooks/useVoiceMode", () => ({
 const project = (id: string, more: Partial<IdeProject> = {}) => ({ id, path: `/work/${id}`, name: id, color: null, pinned: false, archived: false, scratch: false,
   created_at: 0, last_opened_at: 0, exists: true, chats: 0, workspaces: [], ...more }) as unknown as IdeProject;
 
-// The menu is its own chunk; fetching it once here keeps its first load out of a test's time limit.
-beforeAll(async () => { await import("@/components/layout/SidebarMenu"); });
 beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -38,24 +36,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const openMenu = async () => {
-  fireEvent.click(screen.getByTestId("sidebar-title"));
-  return screen.findByTestId("sidebar-menu");
-};
-
-it("leads the list with two rows alone: a new chat, then the assistant, the same height", () => {
+it("renders the streamlined unified sidebar order: New, Search, Voice, Nodes, Plugins, Dodaios", () => {
   render(<SidebarHead />);
-  const rows = ["sidebar-new-chat", "sidebar-assistant"].map((id) => screen.getByTestId(id));
-  expect(rows[0].compareDocumentPosition(rows[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(rows.map((row) => row.textContent)).toEqual(["New chat", "George"]);
-  for (const row of rows) expect(row.className).toContain("h-[30px]");
-  // What one starts now and then is behind the title, not a row of its own.
-  expect(screen.queryByText("New team thread")).toBeNull();
-  expect(screen.queryByText("Dodaios Live")).toBeNull();
-  // Search is one small icon: it says its name without printing it.
-  const search = screen.getByRole("button", { name: "Search" });
-  expect(search.textContent).toBe("");
-  fireEvent.click(search);
+  const order = [
+    "sidebar-new-chat",
+    "sidebar-search",
+    "sidebar-shortcut-dictation",
+    "sidebar-shortcut-visualization",
+    "sidebar-shortcut-plugins",
+    "sidebar-assistant",
+  ].map((id) => screen.getByTestId(id));
+
+  for (let i = 0; i < order.length - 1; i++) {
+    expect(order[i].compareDocumentPosition(order[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+
+  fireEvent.click(screen.getByTestId("sidebar-search"));
   expect(useThreadSearchStore.getState().open).toBe(true);
 });
 
@@ -80,27 +76,20 @@ it("asks for a folder first when there is no project to start in", () => {
   expect(useEventStore.getState().activeSection).toBe("agentic-ide");
 });
 
-it("switches between Chat and Grid via the top-left title dropdown", async () => {
+it("switches between Threads and Grid via the top mode pill", () => {
   useIdeThreadsStore.setState({ layout: "threads" });
   render(<SidebarHead />);
-  expect(screen.getByTestId("sidebar-title").textContent).toBe("Chat");
 
-  const menu = await openMenu();
-  const chatOption = within(menu).getByTestId("sidebar-mode-threads");
-  const gridOption = within(menu).getByTestId("sidebar-mode-grid");
-  expect(chatOption.getAttribute("aria-checked")).toBe("true");
-  expect(gridOption.getAttribute("aria-checked")).toBe("false");
+  const threadsBtn = screen.getByTestId("sidebar-mode-threads");
+  const gridBtn = screen.getByTestId("sidebar-mode-grid");
+  expect(threadsBtn.getAttribute("aria-pressed")).toBe("true");
+  expect(gridBtn.getAttribute("aria-pressed")).toBe("false");
 
-  fireEvent.click(gridOption);
+  fireEvent.click(gridBtn);
   expect(useIdeThreadsStore.getState().layout).toBe("grid");
-  expect(useEventStore.getState().activeSection).toBe("agentic-ide-classic");
-  expect(screen.queryByTestId("sidebar-menu")).toBeNull();
-  expect(screen.getByTestId("sidebar-title").textContent).toBe("Grid");
+  expect(useEventStore.getState().activeSection).toBe("agentic-ide");
 
-  const menuAgain = await openMenu();
-  expect(within(menuAgain).getByTestId("sidebar-mode-grid").getAttribute("aria-checked")).toBe("true");
-  fireEvent.click(within(menuAgain).getByTestId("sidebar-mode-threads"));
+  fireEvent.click(threadsBtn);
   expect(useIdeThreadsStore.getState().layout).toBe("threads");
   expect(useEventStore.getState().activeSection).toBe("agentic-ide");
-  expect(screen.getByTestId("sidebar-title").textContent).toBe("Chat");
 });

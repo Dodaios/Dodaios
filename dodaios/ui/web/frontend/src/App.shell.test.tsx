@@ -89,16 +89,15 @@ describe("App shell", () => {
   });
 
   it.each(["plugins", "mcps", "skills"] as const)(
-    "keeps the icon rail visible in rail-only mode without the chat resizer on %s",
+    "keeps the unified sidebar visible while %s floats over the app",
     (section) => {
       render(<App />);
-      expect(screen.getByTestId("sidebar").dataset.railOnly).toBe("false");
+      expect(screen.getByTestId("sidebar")).toBeTruthy();
       expect(screen.getByTestId("sidebar-resizer")).toBeTruthy();
 
       act(() => useEventStore.setState({ activeSection: section }));
       expect(screen.getByTestId("sidebar")).toBeTruthy();
-      expect(screen.getByTestId("sidebar").dataset.railOnly).toBe("true");
-      expect(screen.queryByTestId("sidebar-resizer")).toBeNull();
+      expect(screen.getByTestId("sidebar-resizer")).toBeTruthy();
     },
   );
 

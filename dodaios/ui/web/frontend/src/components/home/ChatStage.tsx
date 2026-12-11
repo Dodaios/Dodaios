@@ -19,7 +19,6 @@ import { STEER_PREFIX, type TimelineItem } from "@/components/agentchat/reduce";
 import { rosterFaces } from "@/components/agentchat/InternalMessageRun";
 import { useCachedRosterAgents } from "@/components/society/data";
 import { societyDisplayName } from "@/lib/societyDisplayName";
-import { BinaryCursorField } from "@/components/home/BinaryCursorField";
 import { Greeting } from "@/components/home/Greeting";
 import { VoiceThreadStage } from "@/components/home/VoiceThreadStage";
 import type { ApprovalDecision, ApprovalRuleChoice, PlanReviewPayload } from "@/lib/agentChatApi";
@@ -351,20 +350,16 @@ function ChatStageContent() {
   // as a wrong page that loaded slowly (2026-11-13).
   if (!hasContent && isJarvis) {
     return (
-      <div className="relative flex min-h-0 flex-1 flex-col items-center overflow-x-clip" data-testid="chat-stage" data-empty="true" data-opening={opening ? "true" : undefined}>
-        {!opening && <BinaryCursorField />}
-        <div className="relative flex w-full flex-1 flex-col items-center justify-center px-6 pb-8">
+      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-x-clip px-6 pb-16" data-testid="chat-stage" data-empty="true" data-opening={opening ? "true" : undefined}>
+        <div className="relative flex w-full max-w-[760px] flex-col items-center gap-7">
           {!opening && <Suspense fallback={<Greeting />}><FirstConversation fallback={<Greeting suggestions />} /></Suspense>}
+          <CallDock hasComposer className="call-dock selection-text-only relative w-full">
+            <CallSlot />
+            <div data-binary-field-off className="selection-text-only">
+              <AgentComposer autoFocus />
+            </div>
+          </CallDock>
         </div>
-        {/* The composer's ground paints no selection (index.css,
-            .selection-text-only): WebKit filled it grey around the box. */}
-        <CallDock hasComposer className="call-dock selection-text-only relative w-full max-w-[720px] px-6 pb-5 pt-2">
-          <CallSlot />
-          {/* The digits make way while the pointer is on the composer. */}
-          <div data-binary-field-off className="selection-text-only">
-            <AgentComposer autoFocus />
-          </div>
-        </CallDock>
       </div>
     );
   }
@@ -416,7 +411,7 @@ function ChatStageContent() {
       {/* A selection reaching the composer left a grey band across the
           ground under it in WebKit; this box only lays out, so it paints no
           selection (index.css, .selection-text-only). */}
-      <CallDock hasComposer className="call-dock selection-text-only relative w-full max-w-[720px] px-6 pb-5 pt-2">
+      <CallDock hasComposer className="call-dock selection-text-only relative w-full max-w-[760px] px-6 pb-5 pt-2">
         {!atEnd && <ScrollToEndButton onClick={jumpToEnd} testId="chat-scroll-end" />}
         {isJarvis && <CallSlot />}
         <AgentComposer />

@@ -866,12 +866,12 @@ export function ThreadComposer({
   const canSend = (value.trim().length > 0 || quotes.length > 0 || browserAnnotations.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
   const error = problem || lastError || "";
 
-  return <div className="selection-text-only mx-auto w-full max-w-3xl">
+  return <div className="selection-text-only mx-auto w-full max-w-[760px]">
     {error && <p role="alert" className="mb-2 px-4 text-xs text-destructive">{error}</p>}
     {tray}
     <QueuedMessages sessionId={activeSessionId} entries={queue} paused={paused} running={running} steers={steers}
       onPausedChange={setPaused} onProblem={setProblem} onGiveBack={giveBackHere} />
-    <div className="relative rounded-3xl">
+    <div className="relative rounded-[20px]">
       <WinterComposerHat />
       <div ref={cardRef} data-thread-mention-drop="" data-winter-composer="true"
         onDragEnter={(event) => (carriesThread(event) ? mentionDragHandlers.onDragEnter(event) : files.dragHandlers.onDragEnter(event))}
@@ -879,7 +879,7 @@ export function ThreadComposer({
         onDragLeave={(event) => { mentionDragHandlers.onDragLeave(event); files.dragHandlers.onDragLeave(event); }}
         onDrop={(event) => (carriesThread(event) ? mentionDragHandlers.onDrop(event) : files.dragHandlers.onDrop(event))}
         className={cn(
-          "selection-text-only relative z-10 overflow-hidden rounded-3xl border border-border bg-card shadow-[0_8px_24px_-12px_rgb(var(--scrim-rgb)/0.5)] transition-[border-color,box-shadow,background-color] focus-within:border-border-strong",
+          "selection-text-only relative z-10 overflow-hidden rounded-[20px] border border-border-strong/75 bg-card shadow-[0_12px_32px_-12px_rgb(var(--scrim-rgb)/0.55)] transition-[border-color,box-shadow,background-color] focus-within:border-border-strong",
           files.dragging && "border-accent ring-2 ring-accent/40",
           // While a thread is dragged anywhere, the card shows it takes it; over the card, more so.
           carrying && "border-accent ring-2 ring-accent/25",
@@ -907,7 +907,7 @@ export function ThreadComposer({
         <AtSign className="h-3.5 w-3.5" />{t("ide_threads.drop_mention")}
       </div>}
       {mirrored && <div ref={magicRef} aria-hidden data-testid="thread-composer-magic"
-        className={cn("pointer-events-none absolute inset-0 overflow-y-auto whitespace-pre-wrap break-words px-4 pb-2 pt-4 text-base leading-6 text-foreground sm:px-5",
+        className={cn("pointer-events-none absolute inset-0 overflow-y-auto whitespace-pre-wrap break-words px-5 pb-2.5 pt-4 text-[15px] leading-6 text-foreground",
           !ink && "text-transparent")}>
         <MagicWordText text={value} magic={magicRunner} commands={commands} mentions={named} agentOf={agentOf} />{"​"}
       </div>}
@@ -925,10 +925,10 @@ export function ThreadComposer({
         onBlur={() => typeahead.blur()}
         onPaste={files.onPaste}
         onScroll={(event) => { if (magicRef.current) magicRef.current.scrollTop = event.currentTarget.scrollTop; }}
-        className={cn("block max-h-[40vh] min-h-[84px] w-full resize-none bg-transparent px-4 pb-2 pt-4 text-base leading-6 text-foreground outline-none placeholder:text-faint-foreground sm:px-5",
+        className={cn("block max-h-[42vh] min-h-[104px] w-full resize-none bg-transparent px-5 pb-2.5 pt-4 text-[15px] leading-6 text-foreground outline-none placeholder:text-faint-foreground",
           ink && "relative text-transparent caret-foreground")} />
       </div>
-      <div className="flex min-w-0 items-center justify-between gap-2 px-3 pb-3 sm:px-4 sm:pb-4">
+      <div className="flex min-w-0 items-center justify-between gap-2 px-4 pb-3.5 pt-1">
         {/* The pickers keep their width: a narrow column (side by side) scrolls the row instead of stacking them. */}
         <div className="-ms-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0">
         <AgentModelPicker providers={providers} liveModels={liveModels} draft={draft}

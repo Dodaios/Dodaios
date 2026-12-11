@@ -101,12 +101,12 @@ export function AssistantRow({ railed = false }: { railed?: boolean }) {
     <button type="button" data-testid="sidebar-assistant" data-tour="nav-chats" onClick={openAssistantConversation}
       aria-current={here ? "page" : undefined}
       className={cn(
-        "flex h-[30px] w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-base text-foreground transition-colors hover:bg-secondary",
+        "flex h-[34px] w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13.5px] font-normal text-foreground/90 transition-colors hover:bg-secondary/75 hover:text-foreground-strong",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        here && "bg-secondary text-foreground-strong",
+        here && "bg-secondary font-medium text-foreground-strong",
       )}>
-      {/* The face is a little larger than the other rows' icons, centred in the same column. */}
-      <span className="flex w-4 shrink-0 justify-center">{face(20, "bg-sidebar")}</span>
+      {/* The face sits in the same 16px icon column as the nav rows above. */}
+      <span className="flex w-4 shrink-0 justify-center">{face(18, "bg-sidebar")}</span>
       <span data-testid="sidebar-assistant-name" className="min-w-0 flex-1 truncate">{name}</span>
       {/* The state is spelled out only when it is news: starting, offline, listening. At rest the dot says "fine" on its own. */}
       {voice.news && <span data-testid="sidebar-voice-label" className="max-w-[50%] shrink-0 truncate text-xs text-muted-foreground">{voice.label}</span>}

@@ -983,63 +983,52 @@ label,
 
        At base 4 and contrast 1 the ladder lands exactly on the values it had
        when it was hand-written, so nothing visibly moves. */
-    --theme-base: 4;
+    --theme-base: 13;
     --theme-contrast: 1;
 
-    /* --- The surface ladder ---------------------------------------------- */
-    --background: 0 0% calc(var(--theme-base) * 1%); /* #0A0A0A — the room, every full-bleed region */
-    --sidebar: 0 0% calc((var(--theme-base) + 2 * var(--theme-contrast)) * 1%); /* #0F0F0F — the rail, one step up, with a visible edge */
-    --card: 0 0% calc((var(--theme-base) + 5 * var(--theme-contrast)) * 1%); /* #171717 — an OBJECT: card, bubble, composer, panel */
-    --card-foreground: 0 0% 98%;
-    --secondary: 0 0% calc((var(--theme-base) + 8 * var(--theme-contrast)) * 1%); /* #1F1F1F — the LIFT: hover, selected, tile, field */
-    --secondary-foreground: 0 0% 98%; /* a selected label is ink-strong */
+    /* --- The surface ladder (Warm Charcoal Orchestrator theme) ----------- */
+    --background: 40 3% calc(var(--theme-base) * 1%); /* #22211F — warm matte charcoal room */
+    --sidebar: 40 3% calc((var(--theme-base) - 2 * var(--theme-contrast)) * 1%); /* #1C1B19 — deeper charcoal sidebar */
+    --card: 40 3% calc((var(--theme-base) + 5 * var(--theme-contrast)) * 1%); /* #2F2E2B — elevated composer, card, panel */
+    --card-foreground: 40 14% 92%;
+    --secondary: 40 3% calc((var(--theme-base) + 8 * var(--theme-contrast)) * 1%); /* #373632 — hover, pill, selected row */
+    --secondary-foreground: 40 14% 94%;
     --muted: var(--secondary); /* = --secondary: the ~65 hover:bg-muted sites read this */
     --input: var(--secondary); /* a field is a lift surface */
-    --popover: 0 0% calc((var(--theme-base) + 7 * var(--theme-contrast)) * 1%); /* #1C1C1C — the floating layer, plus .shadow-float */
-    --popover-foreground: 0 0% 98%;
-    --user-bubble: 0 0% 16%; /* #292929 — the speaker: a quiet, legible lift */
-    --user-bubble-foreground: 0 0% 98%;
-    --chat-bubble-out: 212 100% 56%;
+    --popover: 40 3% calc((var(--theme-base) + 6 * var(--theme-contrast)) * 1%); /* #31302D — floating layer */
+    --popover-foreground: 40 14% 92%;
+    --user-bubble: 40 3% 21%; /* #373632 — quiet warm lift */
+    --user-bubble-foreground: 40 14% 94%;
+    --chat-bubble-out: 15 63% 56%;
     --chat-bubble-out-foreground: 0 0% 100%;
-    --lead-bubble-out: 0 0% 20%; /* #333333 — see :root */
-    --lead-bubble-out-foreground: 0 0% 98%;
-    --chat-bubble-in: 0 0% 15%; /* #262626 — see :root */
-    --chat-bubble-in-foreground: 0 0% 95%;
+    --lead-bubble-out: 40 3% 23%; /* #3C3B37 — see :root */
+    --lead-bubble-out-foreground: 40 14% 94%;
+    --chat-bubble-in: 40 3% 18%; /* #2F2E2B — see :root */
+    --chat-bubble-in-foreground: 40 12% 91%;
     --soul-from: 347 86% 56%;
     --soul-to: 14 94% 58%;
     --memory-from: 226 92% 60%;
     --memory-to: 194 96% 50%;
     --vivid-card-foreground: 0 0% 100%;
 
-    /* --- Rims. A rim is LIGHTER than the fill it encloses ------------------
-       On near-black a dark border around a dark fill reads as a wireframe
-       with nothing inside it. Cursor's rims cover 0.2 % of its window — a
-       composer outline and a few dividers, not an edge around every card. */
-    --surface-raised: 0 0% calc((var(--theme-base) + 11 * var(--theme-contrast)) * 1%); /* #262626 — pressed/selected rows, code blocks */
-    --border: 0 0% calc((var(--theme-base) + 11 * var(--theme-contrast)) * 1%); /* #262626 — a hairline visible on room, rail AND card */
-    --border-strong: 0 0% calc((var(--theme-base) + 18 * var(--theme-contrast)) * 1%); /* #383838 — input borders, focused card, float rim */
+    /* --- Rims. Crisp warm hairlines that separate sidebar and frame composer */
+    --surface-raised: 40 3% calc((var(--theme-base) + 11 * var(--theme-contrast)) * 1%); /* #3F3E3A — pressed/selected rows, code blocks */
+    --border: 40 3% calc((var(--theme-base) + 9 * var(--theme-contrast)) * 1%); /* #3A3935 — hairline visible on room, sidebar AND card */
+    --border-strong: 40 3% calc((var(--theme-base) + 16 * var(--theme-contrast)) * 1%); /* #4C4B46 — composer outline, focused card, float rim */
 
-    /* --- Ink -------------------------------------------------------------- */
-    /* The three quieter inks sit a few points brighter than they used to
-       (63 → 67, 72 → 76, 48 → 54): grey labels and icons on a card were the
-       hardest thing to read in dark mode. Measured on the card (#171717):
-       muted 7.8:1 (was 6.9), secondary 10:1, faint 5.2:1 (was 4.2, below
-       AA) — every step now clears AA on every surface it sits on. */
-    --foreground-strong: 0 0% 100%; /* #FFFFFF — headings, headline numbers */
-    --foreground: 0 0% 98%; /* #FAFAFA — body, labels, running text */
-    --muted-foreground: 0 0% 67%; /* #ABABAB — labels, meta, table heads, icons */
-    --faint-foreground: 0 0% 54%; /* #8A8A8A — placeholder + disabled ONLY */
+    /* --- Ink (warm off-white ladder; clears AA/AAA on #2F2E2B card) ------- */
+    --foreground-strong: 40 20% 97%; /* #F9F8F5 — headings, headline numbers */
+    --foreground: 40 14% 92%; /* #ECEAE5 — body, labels, running text */
+    --muted-foreground: 40 6% 74%; /* #C1BFB9 — labels, meta, table heads, icons */
+    --faint-foreground: 40 5% 60%; /* #9E9C96 — placeholder + disabled ONLY */
     --foreground-faint: var(--faint-foreground); /* the Tailwind name */
-    --foreground-secondary: 0 0% 76%; /* #C2C2C2 — body on cards, descriptions */
+    --foreground-secondary: 40 8% 82%; /* #D5D3CD — body on cards, descriptions */
 
-    /* #FFFFFF, and a FILL. It sits one step past --foreground because a
-       near-black ground has headroom above the ink ceiling; the light theme
-       has none above `ink` and keeps the two equal. 19.8:1. */
-    --primary: 0 0% 98%;
-    --primary-foreground: 0 0% 4%; /* the room */
-    --accent: 212 100% 62%; /* #3D8BFF — the SIGNAL: links, focus, active, selected, info */
+    --primary: 40 16% 94%;
+    --primary-foreground: 40 4% 11%;
+    --accent: 15 63% 60%; /* #D97757 — warm ember accent for hero mark, send action & focus */
     --accent-foreground: 0 0% 100%;
-    --ring: 212 100% 62%;
+    --ring: 15 63% 60%;
     --success: 142 70% 45%; /* #22C35E — life: running, live, passed */
     --destructive: 0 72% 55%; /* #DF3A3A — fault: failed, blocked, error */
     --destructive-foreground: 0 0% 100%;
@@ -1055,12 +1044,12 @@ label,
     --diff-del-bg: 336 100% 36%; /* #B80049, read at 20 % */
     --gh-merged: 262 89% 72%; /* #A371F7 — GitHub dark; see :root */
 
-    --accent-rgb: 61 139 255;
+    --accent-rgb: 217 119 87;
     --scrim-rgb: 0 0 0;
     --sheen-rgb: 255 255 255;
-    --shell-rgb: 10 10 10; /* the room, as channels */
+    --shell-rgb: 34 33 31; /* the room, as channels */
 
-    --stage-bg: 0 0% 4%;
+    --stage-bg: 40 3% 13%;
     --stage-dot-rgb: 255 255 255;
     --stage-dot-strong: 0.5;
     --stage-dot-soft: 0.35;
@@ -1165,6 +1154,10 @@ label,
     font-size: 14px;
     line-height: 20px;
     overflow: hidden;
+  }
+
+  .font-display-serif {
+    font-family: Georgia, "Iowan Old Style", "Apple Garamond", Cambria, "Times New Roman", serif;
   }
 }
 

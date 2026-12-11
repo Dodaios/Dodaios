@@ -519,13 +519,13 @@ export function ThreadView({ onScreen, column }: {
         onHide={toggleOverview} onNavigate={() => setOverviewPeek(false)} />
     </div>}
     {empty
-      ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-5 pb-10">
-        <h2 className="text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl">
+      ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-16">
+        <h2 className="font-display-serif text-center text-[32px] font-normal leading-tight tracking-tight text-foreground-strong sm:text-[38px]">
           {buildBefore}
           <button ref={projectAnchor} type="button" aria-haspopup="menu" aria-expanded={projectMenu} onClick={() => setProjectMenu(!projectMenu)}
-            className="inline-flex items-center gap-1 rounded-md font-semibold text-foreground-strong hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex items-center gap-1 rounded-lg px-1.5 font-normal text-foreground-strong underline decoration-border-strong underline-offset-4 transition-colors hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             data-testid="thread-project-picker">
-            {isCloud && effectiveCloudRepo ? effectiveCloudRepo : project.name}<ChevronDown aria-hidden className="h-4 w-4 text-muted-foreground" />
+            {isCloud && effectiveCloudRepo ? effectiveCloudRepo : project.name}<ChevronDown aria-hidden className="h-5 w-5 text-muted-foreground" />
           </button>{buildAfter}
         </h2>
         <ThreadPopover anchor={projectAnchor} open={projectMenu} onClose={() => setProjectMenu(false)} label={t("ide_threads.projects")} width={260}>
