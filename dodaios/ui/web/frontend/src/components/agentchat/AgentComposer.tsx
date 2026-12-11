@@ -704,7 +704,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
       ? t("voice_state.booting")
       : t("voice_state.offline");
 
-  const hasAttachments = files.attachments.length > 0 || files.analyzing > 0;
+  const hasAttachments = files.attachments.length > 0 || files.pending.length > 0 || files.analyzing > 0;
 
   const field = (
     <ComposerChipField
@@ -859,8 +859,10 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
       {!minimal && (
         <ChatAttachmentStrip
           attachments={files.attachments}
+          pending={files.pending}
           analyzing={files.analyzing}
           onRemove={files.remove}
+          onRemovePending={files.removePending}
           previews={files.previews}
           // The picture alone, as in the thread composer: a card with the file
           // name and a "not described" receipt crowded a strip whose only job
@@ -895,8 +897,10 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
             <div className="composer-chat-attachments">
               <ChatAttachmentStrip
                 attachments={files.attachments}
+                pending={files.pending}
                 analyzing={files.analyzing}
                 onRemove={files.remove}
+                onRemovePending={files.removePending}
                 previews={files.previews}
                 look="thumbnail"
               />

@@ -1,9 +1,22 @@
 import type { ChatAttachment } from "@/lib/agentChatApi";
 
+/** A dropped, pasted or picked file shown immediately while the backend stores and reads it. */
+export interface PendingAttachment {
+  /** Stable per-item id so duplicates, renames and cancellations reconcile cleanly. */
+  id: string;
+  name: string;
+  kind: "image" | "text" | "pdf" | "other";
+  media: "image" | "video" | null;
+  /** Local `blob:` URL created synchronously on drop/paste/pick when bytes are on hand. */
+  previewUrl?: string;
+}
+
 /** The files one draft holds, with their pictures. */
 export interface HeldFiles {
   attachments: ChatAttachment[];
   previews: Record<string, string>;
+  /** Optimistic entries currently being uploaded or analysed. */
+  pending?: PendingAttachment[];
 }
 
 export const NOTHING_HELD: HeldFiles = { attachments: [], previews: {} };
@@ -79,25 +92,43 @@ export function updateHeld(
     drafts = new Map();
     parked.set(owner, drafts);
   }
-  if (next.attachments.length === 0 && Object.keys(next.previews).length === 0) drafts.delete(key);
-  else drafts.set(key, next);
+  if (next.attachments.length === 0 && Object.keys(next.previews).length === 0 && !(next.pending?.length)) {
+    drafts.delete(key);
+  } else {
+    drafts.set(key, next);
+  }
   listeners.forEach((listener) => listener());
 }
 
 /** Let go of the pictures of files handed over by `take` and never restored. */
 export function releaseHeldFiles(files: HeldFiles): void {
   Object.values(files.previews).forEach(revokePreview);
+  files.pending?.forEach((item) => {
+    if (item.previewUrl) revokePreview(item.previewUrl);
+  });
 }
 
 /** Restore a submission to its assigned chat, including after session creation. */
 export function restoreHeldFiles(owner: object, key: string, files: HeldFiles): void {
-  updateHeld(owner, key, (current) => ({
-    attachments: [
-      ...files.attachments,
-      ...current.attachments.filter((item) => !files.attachments.some((back) => back.name === item.name)),
-    ],
-    previews: { ...files.previews, ...current.previews },
-  }));
+  updateHeld(owner, key, (current) => {
+    const incomingPending = files.pending ?? [];
+    const currentPending = current.pending ?? [];
+    const mergedPending =
+      incomingPending.length || currentPending.length
+        ? [
+            ...incomingPending,
+            ...currentPending.filter((item) => !incomingPending.some((back) => back.id === item.id)),
+          ]
+        : undefined;
+    return {
+      attachments: [
+        ...files.attachments,
+        ...current.attachments.filter((item) => !files.attachments.some((back) => back.name === item.name)),
+      ],
+      previews: { ...files.previews, ...current.previews },
+      ...(mergedPending ? { pending: mergedPending } : {}),
+    };
+  });
 }
 
 /** Session creation gives the blank draft a stable key without losing new files. */
@@ -127,7 +158,7 @@ export function forgetHeldFiles(owner: object): void {
   attachmentTargets.delete(owner);
   const drafts = parked.get(owner);
   if (!drafts) return;
-  drafts.forEach((held) => Object.values(held.previews).forEach(revokePreview));
+  drafts.forEach((held) => releaseHeldFiles(held));
   parked.delete(owner);
   listeners.forEach((listener) => listener());
 }

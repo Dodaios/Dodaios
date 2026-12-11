@@ -508,6 +508,35 @@ describe("the thumbnail strip", () => {
     );
     expect(screen.queryByRole("button", { name: "Enlarge notes.pdf" })).toBeNull();
   });
+
+  it.each(["thumbnail", "card"] as const)("renders optimistic pending previews immediately (%s)", (look) => {
+    const onRemovePending = vi.fn();
+    render(
+      <ChatAttachmentStrip
+        look={look}
+        attachments={[]}
+        pending={[
+          {
+            id: "pending-1",
+            name: "shot.png",
+            kind: "image",
+            media: "image",
+            previewUrl: "blob:pending-shot",
+          },
+        ]}
+        analyzing={1}
+        onRemove={() => {}}
+        onRemovePending={onRemovePending}
+      />,
+    );
+    const pendingCard = screen.getByTestId("chat-attachment-pending-shot.png");
+    expect(pendingCard.getAttribute("aria-busy")).toBe("true");
+    expect(pendingCard.querySelector("img")?.getAttribute("src")).toBe("blob:pending-shot");
+    expect(screen.queryByTestId("chat-attachment-working")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("chat-attachment-pending-remove-shot.png"));
+    expect(onRemovePending).toHaveBeenCalledWith("pending-1");
+  });
 });
 
 describe("the app-wide file drop guard", () => {

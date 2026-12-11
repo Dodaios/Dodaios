@@ -865,9 +865,9 @@ export function ThreadComposer({
         className="px-3 pt-3 sm:px-4" />}
       {fileComments.length > 0 && <ComposerFileCommentsStrip comments={fileComments} onRemove={(id) => useFileCommentsStore.getState().removeComment(threadKey, id)} onClearAll={() => useFileCommentsStore.getState().clearTarget(threadKey)} className="px-3 pt-3 sm:px-4" />}
       {quotes.length > 0 && <ComposerQuoteStrip quotes={quotes} onRemove={(id) => useComposerQuotesStore.getState().removeQuote(threadKey, id)} className="px-3 pt-3 sm:px-4" />}
-      {(visibleAttachments.length > 0 || visibleAnalyzing > 0) && <div className="px-3 pt-3 sm:px-4">
-        <ChatAttachmentStrip attachments={visibleAttachments} analyzing={visibleAnalyzing}
-          onRemove={files.remove} previews={files.previews} look="thumbnail" />
+      {(visibleAttachments.length > 0 || files.pending.length > 0 || visibleAnalyzing > 0) && <div className="px-3 pt-3 sm:px-4">
+        <ChatAttachmentStrip attachments={visibleAttachments} pending={files.pending} analyzing={visibleAnalyzing}
+          onRemove={files.remove} onRemovePending={files.removePending} previews={files.previews} look="thumbnail" />
       </div>}
       <div ref={frameRef} className="relative">
       {carrying && <div aria-hidden data-testid="thread-mention-hint"

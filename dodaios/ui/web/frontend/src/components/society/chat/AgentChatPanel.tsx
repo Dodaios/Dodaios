@@ -1576,7 +1576,7 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
       {mentionOpen && capabilities.inventoryError ? <button type="button" className="mb-1 text-xs text-destructive underline" onClick={capabilities.retryInventory}>{t("common.retry")}</button> : null}
       <div className={CHAT_MEASURE}>
         {replyTo ? <ComposerReplyBanner replyTo={replyTo} onClear={clearReplyTo} className="mb-1.5" /> : null}
-        <ChatAttachmentStrip attachments={attachments.attachments} analyzing={attachments.analyzing} onRemove={attachments.remove} />
+        <ChatAttachmentStrip attachments={attachments.attachments} pending={attachments.pending} analyzing={attachments.analyzing} onRemove={attachments.remove} onRemovePending={attachments.removePending} previews={attachments.previews} />
       </div>
       <MentionPicker
         anchorRef={composerRef}

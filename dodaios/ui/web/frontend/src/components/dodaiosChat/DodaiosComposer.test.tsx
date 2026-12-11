@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EMPTY_TIMELINE, type Timeline } from "@/components/agentchat/reduce";
+import { clearSentPreviews, sentPreviewFor } from "@/components/agentchat/sentPreviews";
+import { forgetHeldFiles } from "@/components/agentchat/useChatAttachments";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { DodaiosComposer } from "./DodaiosComposer";
@@ -80,6 +82,10 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  forgetHeldFiles(useAgentChatStore);
+  clearSentPreviews();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   useAgentChatStore.setState({
     timeline: EMPTY_TIMELINE,
     busy: false,
@@ -88,6 +94,16 @@ afterEach(() => {
     loadCatalog: originalLoadCatalog,
   });
 });
+
+function fileTransfer(files: File[]) {
+  return {
+    files,
+    items: files.map((file) => ({ kind: "file", type: file.type, getAsFile: () => file })),
+    types: files.length ? ["Files"] : [],
+    getData: () => "",
+    dropEffect: "none",
+  };
+}
 
 describe("DodaiosComposer", () => {
   it("keeps the bottom-right button as a disabled Send button while a turn is running and the input is empty", () => {
@@ -138,5 +154,141 @@ describe("DodaiosComposer", () => {
     const sendBtn = screen.getByTestId("dodaios-composer-send") as HTMLButtonElement;
     expect(sendBtn.disabled).toBe(true);
     expect(sendBtn.className).toContain("bg-secondary");
+  });
+
+  it("shows an immediate screenshot preview on drop before the backend upload responds", async () => {
+    let resolveUpload!: (res: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { resolveUpload = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const createUrl = vi.fn(() => "blob:instant-shot");
+    const revokeUrl = vi.fn();
+    URL.createObjectURL = createUrl;
+    URL.revokeObjectURL = revokeUrl;
+
+    renderComposer();
+
+    const composer = screen.getByTestId("dodaios-composer");
+    const png = new File([new Uint8Array([137, 80, 78, 71])], "screenshot.png", { type: "image/png" });
+
+    fireEvent.dragEnter(composer, { dataTransfer: fileTransfer([png]) });
+    expect(screen.getByTestId("dodaios-composer-drop-overlay")).toBeDefined();
+
+    fireEvent.drop(composer, { dataTransfer: fileTransfer([png]) });
+    expect(screen.queryByTestId("dodaios-composer-drop-overlay")).toBeNull();
+
+    // Immediate optimistic preview — visible synchronously before the slow vision upload returns.
+    const pendingCard = screen.getByTestId("chat-attachment-pending-screenshot.png");
+    expect(pendingCard.getAttribute("aria-busy")).toBe("true");
+    expect(pendingCard.querySelector("img")?.getAttribute("src")).toBe("blob:instant-shot");
+    expect(createUrl).toHaveBeenCalledTimes(1);
+    expect((screen.getByTestId("dodaios-composer-send") as HTMLButtonElement).disabled).toBe(true);
+
+    // Backend eventually finishes (e.g. after a slow vision call or RateLimitError fallback).
+    await act(async () => {
+      resolveUpload(
+        new Response(
+          JSON.stringify({
+            attachments: [
+              {
+                name: "20261211-182300-screenshot.png",
+                reference: '".jarvis/drops/20261211-182300-screenshot.png"',
+                kind: "image",
+                detail: "",
+                described_by: "none",
+                note: "Could not be described (RateLimitError); it is attached as a file.",
+              },
+            ],
+            cwd: "C:\\work",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("chat-attachment-20261211-182300-screenshot.png")).toBeDefined(),
+    );
+    expect(screen.queryByTestId("chat-attachment-pending-screenshot.png")).toBeNull();
+    // Reuses the exact same blob URL without creating a second one or revoking it mid-transition.
+    expect(
+      screen.getByTestId("chat-attachment-20261211-182300-screenshot.png").querySelector("img")?.getAttribute("src"),
+    ).toBe("blob:instant-shot");
+    expect(createUrl).toHaveBeenCalledTimes(1);
+    expect(revokeUrl).not.toHaveBeenCalled();
+
+    const sendBtn = screen.getByTestId("dodaios-composer-send") as HTMLButtonElement;
+    expect(sendBtn.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(sendBtn);
+    });
+    expect(sentPreviewFor("20261211-182300-screenshot.png")).toBe("blob:instant-shot");
+  });
+
+  it("cancels an in-flight screenshot drop when the user removes its pending preview", async () => {
+    let resolveUpload!: (res: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { resolveUpload = resolve; })));
+    URL.createObjectURL = vi.fn(() => "blob:cancel-shot");
+    const revokeUrl = vi.fn();
+    URL.revokeObjectURL = revokeUrl;
+
+    renderComposer();
+
+    const composer = screen.getByTestId("dodaios-composer");
+    const png = new File([new Uint8Array([1, 2, 3])], "cancel-me.png", { type: "image/png" });
+    fireEvent.drop(composer, { dataTransfer: fileTransfer([png]) });
+
+    expect(screen.getByTestId("chat-attachment-pending-cancel-me.png")).toBeDefined();
+    fireEvent.click(screen.getByTestId("chat-attachment-pending-remove-cancel-me.png"));
+
+    expect(screen.queryByTestId("chat-attachment-pending-cancel-me.png")).toBeNull();
+    expect(revokeUrl).toHaveBeenCalledWith("blob:cancel-shot");
+
+    await act(async () => {
+      resolveUpload(
+        new Response(
+          JSON.stringify({
+            attachments: [
+              {
+                name: "cancel-me.png",
+                reference: '".jarvis/drops/cancel-me.png"',
+                kind: "image",
+                detail: "",
+                described_by: "none",
+                note: "",
+              },
+            ],
+            cwd: "C:\\work",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    });
+
+    expect(screen.queryByTestId("chat-attachment-cancel-me.png")).toBeNull();
+  });
+
+  it("shows an immediate preview when pasting an image into DodaiosComposer and clears it on upload error", async () => {
+    let rejectUpload!: (err: Error) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((_, reject) => { rejectUpload = reject; })));
+    URL.createObjectURL = vi.fn(() => "blob:pasted-shot");
+    const revokeUrl = vi.fn();
+    URL.revokeObjectURL = revokeUrl;
+
+    renderComposer();
+
+    const input = screen.getByTestId("dodaios-composer-input");
+    const png = new File([new Uint8Array([1, 2, 3])], "clip.png", { type: "image/png" });
+    fireEvent.paste(input, { clipboardData: fileTransfer([png]) });
+
+    const pending = screen.getByTestId("chat-attachment-pending-clip.png");
+    expect(pending.querySelector("img")?.getAttribute("src")).toBe("blob:pasted-shot");
+
+    await act(async () => {
+      rejectUpload(new Error("upload failed"));
+    });
+
+    await waitFor(() => expect(screen.queryByTestId("chat-attachment-pending-clip.png")).toBeNull());
+    expect(revokeUrl).toHaveBeenCalledWith("blob:pasted-shot");
+    expect(screen.getByTestId("dodaios-composer-attach-error").textContent).toContain("upload failed");
   });
 });

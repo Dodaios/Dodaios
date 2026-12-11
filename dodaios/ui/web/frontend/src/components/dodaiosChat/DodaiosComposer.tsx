@@ -12,6 +12,7 @@ import {
 import { DictationButton } from "@/components/agentchat/DictationButton";
 import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { effortLabel } from "@/components/agentchat/AgentComposer";
+import { rememberSentPreviews } from "@/components/agentchat/sentPreviews";
 import { releaseHeldFiles, restoreHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
 import { useComposerEffort } from "@/components/agentchat/useComposerEffort";
@@ -117,6 +118,7 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
     if (files.analyzing > 0) return;
     const held = files.take();
     if (!content && held.attachments.length === 0) return;
+    rememberSentPreviews(held.previews);
 
     const prevText = value;
     setValue("");
@@ -266,6 +268,7 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
     >
       {files.dragging && (
         <div
+          data-testid="dodaios-composer-drop-overlay"
           aria-hidden
           className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[inherit] border-2 border-dashed border-accent/70 bg-card/95 text-sm font-medium text-foreground"
         >
@@ -273,12 +276,14 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
         </div>
       )}
 
-      {files.attachments.length > 0 && (
+      {(files.attachments.length > 0 || files.pending.length > 0 || files.analyzing > 0) && (
         <div className="px-3 pt-2.5">
           <ChatAttachmentStrip
             attachments={files.attachments}
+            pending={files.pending}
             analyzing={files.analyzing}
             onRemove={files.remove}
+            onRemovePending={files.removePending}
             previews={files.previews}
             look="thumbnail"
           />
@@ -291,6 +296,7 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={handleKeyDown}
+        onPaste={files.onPaste}
         placeholder="Message Dodaios..."
         aria-label="Message Dodaios"
         data-testid="dodaios-composer-input"
