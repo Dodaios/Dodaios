@@ -8578,7 +8578,26 @@
       "annotate_screenshot_preview": "Ver captura anotada",
       "annotate_screenshot_open": "Ver captura anotada de {page}",
       "annotate_screenshot_title": "Captura anotada · {page}",
-      "search_engine": "Buscador"
+      "search_engine": "Buscador",
+      "profiles": {
+        "button_label": "Perfiles del navegador",
+        "popover_title": "Perfiles del navegador",
+        "refresh": "Actualizar perfiles del navegador",
+        "default_profile": "Predeterminado (aislado)",
+        "stats": "{bookmarks} marcadores · {cookies} cookies",
+        "delete": "Eliminar perfil importado",
+        "import_heading": "Importar desde el navegador…",
+        "import_action": "Importar",
+        "loading": "Buscando navegadores instalados…",
+        "empty_external": "No se detectaron perfiles de navegador locales.",
+        "switched": "Cambiado a {profile}.",
+        "switched_default": "Cambiado al perfil aislado predeterminado.",
+        "imported_success": "Se importó {profile}.",
+        "deleted_success": "Perfil importado eliminado.",
+        "load_error": "No se pudieron cargar los perfiles del navegador.",
+        "import_error": "No se pudo importar el perfil del navegador.",
+        "delete_error": "No se pudo eliminar el perfil del navegador."
+      }
     },
     "all_open": "Todas las pestañas ya están abiertas",
     "close_tab": "Cerrar pestaña",

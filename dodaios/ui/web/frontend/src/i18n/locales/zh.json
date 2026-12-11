@@ -8578,7 +8578,26 @@
       "annotate_screenshot_preview": "预览带批注的截图",
       "annotate_screenshot_open": "预览 {page} 的带批注截图",
       "annotate_screenshot_title": "带批注的截图 · {page}",
-      "search_engine": "搜索引擎"
+      "search_engine": "搜索引擎",
+      "profiles": {
+        "button_label": "浏览器配置文件",
+        "popover_title": "浏览器配置文件",
+        "refresh": "刷新浏览器配置文件",
+        "default_profile": "默认（隔离）",
+        "stats": "{bookmarks} 个书签 · {cookies} 个 Cookie",
+        "delete": "删除已导入的配置文件",
+        "import_heading": "从浏览器导入…",
+        "import_action": "导入",
+        "loading": "正在扫描已安装的浏览器…",
+        "empty_external": "未检测到本地浏览器配置文件。",
+        "switched": "已切换到 {profile}。",
+        "switched_default": "已切换到默认隔离配置文件。",
+        "imported_success": "已导入 {profile}。",
+        "deleted_success": "已移除导入的配置文件。",
+        "load_error": "无法加载浏览器配置文件。",
+        "import_error": "无法导入浏览器配置文件。",
+        "delete_error": "无法删除浏览器配置文件。"
+      }
     },
     "all_open": "所有标签页都已打开",
     "close_tab": "关闭标签页",

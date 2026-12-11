@@ -8578,7 +8578,26 @@
       "annotate_screenshot_preview": "Preview annotated screenshot",
       "annotate_screenshot_open": "Preview annotated screenshot for {page}",
       "annotate_screenshot_title": "Annotated screenshot · {page}",
-      "search_engine": "Search engine"
+      "search_engine": "Search engine",
+      "profiles": {
+        "button_label": "Browser profiles",
+        "popover_title": "Browser profiles",
+        "refresh": "Refresh browser profiles",
+        "default_profile": "Default (Isolated)",
+        "stats": "{bookmarks} bookmarks · {cookies} cookies",
+        "delete": "Delete imported profile",
+        "import_heading": "Import from browser…",
+        "import_action": "Import",
+        "loading": "Scanning installed browsers…",
+        "empty_external": "No local browser profiles detected.",
+        "switched": "Switched to {profile}.",
+        "switched_default": "Switched to the default isolated profile.",
+        "imported_success": "Imported {profile}.",
+        "deleted_success": "Removed imported profile.",
+        "load_error": "Could not load browser profiles.",
+        "import_error": "Could not import browser profile.",
+        "delete_error": "Could not delete browser profile."
+      }
     },
     "all_open": "Every tab is already open",
     "close_tab": "Close tab",

@@ -8578,7 +8578,26 @@
       "annotate_screenshot_preview": "Annotierten Screenshot ansehen",
       "annotate_screenshot_open": "Annotierten Screenshot für {page} ansehen",
       "annotate_screenshot_title": "Annotierter Screenshot · {page}",
-      "search_engine": "Suchmaschine"
+      "search_engine": "Suchmaschine",
+      "profiles": {
+        "button_label": "Browser-Profile",
+        "popover_title": "Browser-Profile",
+        "refresh": "Browser-Profile aktualisieren",
+        "default_profile": "Standard (isoliert)",
+        "stats": "{bookmarks} Lesezeichen · {cookies} Cookies",
+        "delete": "Importiertes Profil löschen",
+        "import_heading": "Aus Browser importieren…",
+        "import_action": "Importieren",
+        "loading": "Installierte Browser werden gesucht…",
+        "empty_external": "Keine lokalen Browser-Profile gefunden.",
+        "switched": "Zu {profile} gewechselt.",
+        "switched_default": "Zum isolierten Standardprofil gewechselt.",
+        "imported_success": "{profile} importiert.",
+        "deleted_success": "Importiertes Profil entfernt.",
+        "load_error": "Browser-Profile konnten nicht geladen werden.",
+        "import_error": "Browser-Profil konnte nicht importiert werden.",
+        "delete_error": "Browser-Profil konnte nicht gelöscht werden."
+      }
     },
     "all_open": "Alle Tabs sind bereits offen",
     "close_tab": "Tab schließen",

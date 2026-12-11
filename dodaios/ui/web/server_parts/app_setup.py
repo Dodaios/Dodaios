@@ -91,6 +91,7 @@ class AppSetupMixin(_HostBase):
         from ..board_routes import (
             router as board_router,
         )
+        from ..browser_import_routes import router as browser_import_router
         from ..browser_profile_routes import router as browser_profile_router
         from ..chat_library_routes import router as chat_library_router
         from ..chats_routes import router as chats_router
@@ -320,7 +321,8 @@ class AppSetupMixin(_HostBase):
         # doing?") and promptable from Jarvis. Reuses the same PTY stack as the
         # workspace above; adds the folder picker, call-signs, transcripts, and
         # the focused coding mode.
-        # Before the IDE router, so its /{…} paths never shadow /git/….
+        # Before the IDE router, so its /{…} paths never shadow /browser/… or /git/….
+        app.include_router(browser_import_router)
         app.include_router(agentic_ide_scm_router)
         app.include_router(agentic_ide_git_router)
         app.include_router(agentic_ide_resources_router)

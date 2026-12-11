@@ -60,6 +60,7 @@ import {
 } from "./browserAnnotations";
 import { BrowserAnnotationComposer } from "./BrowserAnnotationComposer";
 import { BrowserAnnotationsBar } from "./BrowserAnnotationsBar";
+import { BrowserProfilePicker } from "./BrowserProfilePicker";
 import { FallbackAnnotationOverlay } from "./FallbackAnnotationOverlay";
 import { useOnScreen } from "./browserViewport";
 import { useIdeBrowserLinkStore } from "./ideBrowserLinks";
@@ -803,6 +804,7 @@ export function NativeElectronBrowser() {
         >
           <Code2 size={14} />
         </button>
+        <BrowserProfilePicker buttonClassName={iconBtn} />
         <button
           type="button"
           className={iconBtn}

@@ -22,6 +22,7 @@ import { BrowserStartPage } from "./BrowserStartPage";
 import { burnAnnotationsOntoCanvas, resolveActiveComposerTarget, useBrowserAnnotationsStore } from "./browserAnnotations";
 import { BrowserAnnotationComposer } from "./BrowserAnnotationComposer";
 import { BrowserAnnotationsBar } from "./BrowserAnnotationsBar";
+import { BrowserProfilePicker } from "./BrowserProfilePicker";
 import { FallbackAnnotationOverlay } from "./FallbackAnnotationOverlay";
 import { pageSizeFor, useOnScreen, useSettledSize } from "./browserViewport";
 import { useIdeBrowserLinkStore } from "./ideBrowserLinks";
@@ -200,6 +201,7 @@ function FallbackBrowserTab() {
           </span>
         )}
       </button>
+      <BrowserProfilePicker buttonClassName={button} />
       <button type="button" className={button} disabled={!url} aria-label={t("ide_side_panel.browser.open_external")}
         onClick={() => void openExternalUrl(local ? url : state.url || url)}><ExternalLink size={15} /></button>
     </form>}
