@@ -1,13 +1,17 @@
 import { memo, useMemo, useState } from "react";
 import { FileText, ImageIcon } from "lucide-react";
 
+import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
 import { sentPreviewFor } from "@/components/agentchat/sentPreviews";
 import { ApprovalRequestCard } from "@/components/agentchat/ApprovalRequestCard";
 import { CallRecap } from "@/components/agentchat/CallRecap";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
+import { sideThreadMessages } from "@/components/agentchat/SideThread";
+import type { SidePart, TurnPart } from "@/components/agentchat/chronology";
 import {
+  SIDE_THREAD_STARTED,
   STEER_PREFIX,
   type ErrorItem,
   type NoticeItem,
@@ -21,6 +25,7 @@ import {
 } from "@/components/agentchat/reduce";
 import type { ApprovalDecision, ApprovalRuleChoice, PlanReviewPayload } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
+import type { AgentChatStoreHook } from "@/store/agentChat";
 import { DodaiosWorkingStatus } from "./DodaiosWorkingStatus";
 
 export type DodaiosDecide = (
@@ -192,12 +197,42 @@ function InlineApprovalCard({
   );
 }
 
+const AssistantBubbles = memo(function AssistantBubbles({
+  messages,
+}: {
+  messages: readonly { key: string; text: string }[];
+}) {
+  if (messages.length === 0) return null;
+  return (
+    <div className="flex w-full flex-col gap-1.5">
+      {messages.map((msg, idx) => {
+        const prev = idx > 0;
+        const next = idx < messages.length - 1;
+        const groupPos = prev && next ? "middle" : prev ? "last" : next ? "first" : "single";
+        return (
+          <div key={msg.key} className="flex w-full justify-start" data-testid="dodaios-assistant-message">
+            <div
+              className="dodaios-assistant-bubble dodaios-prose"
+              data-group-pos={groupPos}
+              data-testid="dodaios-assistant-prose"
+            >
+              <ChatMarkdown text={msg.text} />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
 const TurnView = memo(function TurnView({
   turn,
   onDecide,
+  showTyping = true,
 }: {
   turn: TurnItem;
   onDecide: DodaiosDecide;
+  showTyping?: boolean;
 }) {
   const segments = useMemo(() => extractChatSegments(turn.blocks), [turn.blocks]);
   const live = turn.status === "running";
@@ -216,7 +251,7 @@ const TurnView = memo(function TurnView({
     [turn.blocks],
   );
 
-  const showWorkingStatus = live && interactiveTools.length === 0;
+  const showWorkingStatus = showTyping && live && interactiveTools.length === 0;
 
   if (!showWorkingStatus && segments.length === 0 && interactiveTools.length === 0 && !turn.error) {
     return null;
@@ -284,12 +319,154 @@ const TurnView = memo(function TurnView({
   );
 });
 
-function NoticeRow({ item }: { item: NoticeItem }) {
+function SideEndedNote({ item }: { item: NoticeItem }) {
+  if (item.resolved === "failed") {
+    const detail = typeof item.data.error === "string" && item.data.error.trim()
+      ? item.data.error.trim()
+      : "Could not finish answering this message.";
+    return (
+      <div
+        role="alert"
+        className="max-w-[82%] rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+        data-testid="dodaios-side-error"
+      >
+        {detail}
+      </div>
+    );
+  }
+  if (item.resolved === "stopped" || item.resolved === "interrupted") {
+    return (
+      <div className="py-0.5 text-xs text-muted-foreground" data-testid="dodaios-side-state">
+        {item.resolved === "stopped" ? "Stopped" : "Interrupted"}
+      </div>
+    );
+  }
+  return null;
+}
+
+/** Earlier text bubbles of a main turn, placed above a message sent meanwhile. */
+export const DodaiosTurnPartRow = memo(function DodaiosTurnPartRow({ part }: { part: TurnPart }) {
+  const messages = useMemo(
+    () =>
+      part.blocks
+        .filter((b) => b.text.trim().length > 0)
+        .map((b, idx) => ({ key: `${part.id}-${b.id}-${idx}`, text: b.text })),
+    [part.blocks, part.id],
+  );
+  return <AssistantBubbles messages={messages} />;
+});
+
+/** A message sent while Dodaios was working — drawn like any other user bubble. */
+export const DodaiosSideMessageRow = memo(function DodaiosSideMessageRow({ item }: { item: NoticeItem }) {
+  return <UserBubble text={item.text} />;
+});
+
+/** What answered a mid-turn message: live while it runs, static bubbles once finished. */
+export const DodaiosSideAnswerRow = memo(function DodaiosSideAnswerRow({
+  item,
+  part,
+  store,
+  showTyping = true,
+}: {
+  item: NoticeItem;
+  part: SidePart;
+  store?: AgentChatStoreHook;
+  showTyping?: boolean;
+}) {
+  const running = item.resolved === "";
+
+  if ("live" in part && part.closing && store) {
+    const decide: DodaiosDecide = (approvalId, decision, rule, feedback, edits, review) =>
+      store.getState().decide(approvalId, decision, rule, feedback, edits, review);
+    const hasRunningTurn = part.live.some((entry) => entry.type === "turn" && entry.status === "running");
+    const lastRunningIdx = (() => {
+      for (let i = part.live.length - 1; i >= 0; i -= 1) {
+        const entry = part.live[i];
+        if (entry.type === "turn" && entry.status === "running") return i;
+      }
+      return -1;
+    })();
+
+    return (
+      <AgentChatStoreProvider store={store}>
+        <div
+          className="flex w-full flex-col gap-1.5 empty:hidden"
+          data-testid="dodaios-side-answer"
+          data-status={running ? "running" : item.resolved}
+        >
+          {part.live.map((entry, idx) => (
+            <DodaiosMessageRow
+              key={entry.id}
+              item={entry}
+              onDecide={decide}
+              showTyping={showTyping && idx === lastRunningIdx}
+            />
+          ))}
+          {running && showTyping && !hasRunningTurn && (
+            <DodaiosWorkingStatus testId="dodaios-side-thinking" />
+          )}
+          <SideEndedNote item={item} />
+        </div>
+      </AgentChatStoreProvider>
+    );
+  }
+
+  const rawMessages = "live" in part ? part.texts.map((b) => b.text) : part.messages;
+  const messages = rawMessages
+    .filter((text) => text.trim().length > 0)
+    .map((text, idx) => ({ key: `${item.id}-m-${idx}`, text }));
+
+  const showPending = part.closing && running && showTyping && messages.length === 0;
+  const showEnded = part.closing && !running;
+
+  if (messages.length === 0 && !showPending && !showEnded) {
+    return null;
+  }
+
+  return (
+    <div
+      className="flex w-full flex-col gap-1.5 empty:hidden"
+      data-testid="dodaios-side-answer"
+      data-status={running ? "running" : item.resolved}
+    >
+      <AssistantBubbles messages={messages} />
+      {showPending && <DodaiosWorkingStatus testId="dodaios-side-thinking" />}
+      {showEnded && <SideEndedNote item={item} />}
+    </div>
+  );
+});
+
+function NoticeRow({ item, showTyping = true }: { item: NoticeItem; showTyping?: boolean }) {
   if (item.kind === "approval_request") {
     return <ApprovalRequestCard item={item} />;
   }
   if (item.kind === "call_recap") {
     return <CallRecap item={item} />;
+  }
+  if (item.kind === SIDE_THREAD_STARTED) {
+    const running = item.resolved === "";
+    const messages = sideThreadMessages(item.data).map((text, idx) => ({
+      key: `${item.id}-m-${idx}`,
+      text,
+    }));
+    return (
+      <div className="flex w-full flex-col gap-3" data-testid="dodaios-side-thread">
+        <UserBubble text={item.text} />
+        {messages.length > 0 && <AssistantBubbles messages={messages} />}
+        {running && showTyping && messages.length === 0 && (
+          <DodaiosWorkingStatus testId="dodaios-side-thinking" />
+        )}
+        {!running && <SideEndedNote item={item} />}
+      </div>
+    );
+  }
+  if (item.kind === "message_queued") {
+    return (
+      <div className="flex w-full flex-col items-end gap-1" data-testid="dodaios-queued-message">
+        <UserBubble text={item.text} />
+        <span className="px-1 text-[11px] text-muted-foreground">Queued</span>
+      </div>
+    );
   }
   if (!item.text) return null;
   return (
@@ -314,11 +491,13 @@ function ErrorRow({ item }: { item: ErrorItem }) {
 export interface DodaiosMessageRowProps {
   item: TimelineItem;
   onDecide: DodaiosDecide;
+  showTyping?: boolean;
 }
 
 export const DodaiosMessageRow = memo(function DodaiosMessageRow({
   item,
   onDecide,
+  showTyping = true,
 }: DodaiosMessageRowProps) {
   if (item.type === "user") {
     const userItem: UserItem = item;
@@ -326,13 +505,13 @@ export const DodaiosMessageRow = memo(function DodaiosMessageRow({
     return <UserBubble text={userItem.text} attachments={userItem.attachments} />;
   }
   if (item.type === "turn") {
-    return <TurnView turn={item} onDecide={onDecide} />;
+    return <TurnView turn={item} onDecide={onDecide} showTyping={showTyping} />;
   }
   if (item.type === "error") {
     return <ErrorRow item={item} />;
   }
   if (item.type === "notice") {
-    return <NoticeRow item={item} />;
+    return <NoticeRow item={item} showTyping={showTyping} />;
   }
   return null;
 });

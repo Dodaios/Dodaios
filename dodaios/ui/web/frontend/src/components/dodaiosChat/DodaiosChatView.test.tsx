@@ -2,9 +2,19 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { TimelineItem } from "@/components/agentchat/reduce";
+import {
+  SIDE_THREAD_STARTED,
+  type NoticeItem,
+  type TimelineItem,
+} from "@/components/agentchat/reduce";
 import { SidebarHead } from "@/components/layout/SidebarHead";
-import { DodaiosMessageRow } from "./DodaiosMessageRow";
+import { newestSent } from "@/hooks/useChatScrollFollow";
+import {
+  DodaiosMessageRow,
+  DodaiosSideAnswerRow,
+  DodaiosSideMessageRow,
+  DodaiosTurnPartRow,
+} from "./DodaiosMessageRow";
 
 afterEach(cleanup);
 
@@ -154,6 +164,117 @@ describe("DodaiosMessageRow", () => {
     expect(screen.getByTestId("dodaios-turn-thinking")).toBeTruthy();
     expect(screen.getByTestId("pet-mark")).toBeTruthy();
     expect(screen.getByTestId("dodaios-working-label").className).toContain("dodaios-status-shimmer");
+  });
+
+  it("renders side-thread notices as normal user and assistant bubbles instead of raw notice text", () => {
+    const runningSide: NoticeItem = {
+      type: "notice",
+      id: "side-live-1",
+      kind: SIDE_THREAD_STARTED,
+      text: "Check the other branch too while you work.",
+      agentName: "",
+      agentId: "",
+      status: "",
+      tsMs: 2_000,
+      data: { side_id: "s-1" },
+      resolved: "",
+    };
+
+    const { rerender } = render(<DodaiosMessageRow item={runningSide} onDecide={vi.fn()} />);
+    expect(screen.queryByTestId("dodaios-notice")).toBeNull();
+    expect(screen.getByTestId("dodaios-user-text").textContent).toBe(
+      "Check the other branch too while you work.",
+    );
+    expect(screen.getByTestId("dodaios-side-thinking")).toBeTruthy();
+
+    const finishedSide: NoticeItem = {
+      ...runningSide,
+      resolved: "done",
+      data: {
+        side_id: "s-1",
+        messages: ["Looking at the other branch now.", "The other branch is clean."],
+      },
+    };
+    rerender(<DodaiosMessageRow item={finishedSide} onDecide={vi.fn()} />);
+    expect(screen.queryByTestId("dodaios-side-thinking")).toBeNull();
+    const bubbles = screen.getAllByTestId("dodaios-assistant-prose");
+    expect(bubbles).toHaveLength(2);
+    expect(bubbles[0].textContent).toContain("Looking at the other branch now.");
+    expect(bubbles[1].textContent).toContain("The other branch is clean.");
+  });
+
+  it("renders chronological side-thread rows and turn parts cleanly", () => {
+    const notice: NoticeItem = {
+      type: "notice",
+      id: "side-2",
+      kind: SIDE_THREAD_STARTED,
+      text: "Quick status check?",
+      agentName: "",
+      agentId: "",
+      status: "",
+      tsMs: 3_000,
+      data: { side_id: "s-2", messages: ["All green."] },
+      resolved: "done",
+    };
+
+    render(
+      <>
+        <DodaiosTurnPartRow
+          part={{
+            type: "turn_part",
+            id: "tp-1",
+            turn: {
+              type: "turn",
+              id: "t-1",
+              provider: "anthropic",
+              model: "opus",
+              effort: "medium",
+              runner: "api",
+              status: "running",
+              startedMs: 1_000,
+              durationMs: null,
+              usage: null,
+              liveUsage: null,
+              costUsd: null,
+              error: null,
+              blocks: [],
+            },
+            blocks: [{ kind: "text", id: "b-1", text: "Starting the build now." }],
+          }}
+        />
+        <DodaiosSideMessageRow item={notice} />
+        <DodaiosSideAnswerRow
+          item={notice}
+          part={{ closing: true, messages: ["All green."] }}
+          showTyping={false}
+        />
+      </>,
+    );
+
+    expect(screen.getByTestId("dodaios-user-text").textContent).toBe("Quick status check?");
+    const bubbles = screen.getAllByTestId("dodaios-assistant-prose");
+    expect(bubbles).toHaveLength(2);
+    expect(bubbles[0].textContent).toContain("Starting the build now.");
+    expect(bubbles[1].textContent).toContain("All green.");
+  });
+
+  it("treats mid-turn side-thread messages as newest sent for scroll follow", () => {
+    const items: TimelineItem[] = [
+      { type: "user", id: "u-1", text: "First message", attachments: [], tsMs: 1_000 },
+      {
+        type: "notice",
+        id: "side-scroll-1",
+        kind: SIDE_THREAD_STARTED,
+        text: "Second message while busy",
+        agentName: "",
+        agentId: "",
+        status: "",
+        tsMs: 2_000,
+        data: { side_id: "s-scroll" },
+        resolved: "",
+      },
+    ];
+    expect(newestSent(items)).toEqual({ id: "side-scroll-1", index: 1 });
   });
 });
 

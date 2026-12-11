@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
-import { STEER_PREFIX, type TimelineItem } from "@/components/agentchat/reduce";
+import { SIDE_THREAD_STARTED, STEER_PREFIX, type TimelineItem } from "@/components/agentchat/reduce";
 import { scrollViewportOf, useStickToBottom } from "@/hooks/useStickToBottom";
 
 /**
  * The newest message the person sent, and where it sits: a message of its own,
- * or one sent into the running turn (a `steer-` block of that turn). A result
- * that comes back by itself later (`background`) is not something they sent.
+ * a side-thread message sent while a turn was running, or one sent into the
+ * running turn (a `steer-` block of that turn). A result that comes back by
+ * itself later (`background`) is not something they sent.
  */
 export function newestSent(items: TimelineItem[]): { id: string; index: number } | null {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
     if (item.type === "user" && item.origin !== "background") return { id: item.id, index };
+    if (item.type === "notice" && item.kind === SIDE_THREAD_STARTED) return { id: item.id, index };
     if (item.type !== "turn") continue;
     for (let at = item.blocks.length - 1; at >= 0; at -= 1) {
       const block = item.blocks[at];

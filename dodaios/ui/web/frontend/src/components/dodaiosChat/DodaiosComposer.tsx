@@ -54,7 +54,6 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
   const connections = useAgentChat((s) => s.connections);
   const liveModels = useAgentChat((s) => s.liveModels);
   const draft = useAgentChat((s) => s.draft);
-  const busy = useAgentChat((s) => s.busy);
   const lastError = useAgentChat((s) => s.lastError);
   const locks = useAgentChat((s) => s.locks);
   const setDraft = useAgentChat((s) => s.setDraft);
@@ -317,7 +316,7 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={!connected || busy}
+            disabled={!connected}
             aria-label={t("agent_chat.attach_file") || "Attach files"}
             title="Attach files"
             data-testid="dodaios-composer-attach"

@@ -4,7 +4,10 @@ import { useAgentChat } from "@/components/agentchat/AgentChatStoreContext";
 import { PairConversationBoundary } from "@/components/agentchat/PairConversation";
 import { withoutAnsweredResults } from "@/components/agentchat/agentResults";
 import { withoutBackgroundNotices } from "@/components/agentchat/backgroundNotices";
+import { chronological, typingRow } from "@/components/agentchat/chronology";
 import { withOutbox } from "@/components/agentchat/outbox";
+import { sideThreadOf } from "@/components/agentchat/reduce";
+import { useSideThreadsLive } from "@/components/agentchat/useSideThreadsLive";
 import { Greeting } from "@/components/home/Greeting";
 import { VoiceThreadStage } from "@/components/home/VoiceThreadStage";
 import { useTranscriptView } from "@/components/society/chat/useTranscriptView";
@@ -18,7 +21,12 @@ import { useHomeStore } from "@/store/home";
 
 import "./DodaiosChat.css";
 import { DodaiosComposer } from "./DodaiosComposer";
-import { DodaiosMessageRow } from "./DodaiosMessageRow";
+import {
+  DodaiosMessageRow,
+  DodaiosSideAnswerRow,
+  DodaiosSideMessageRow,
+  DodaiosTurnPartRow,
+} from "./DodaiosMessageRow";
 import { DodaiosWorkingStatus } from "./DodaiosWorkingStatus";
 
 const CallWindow = lazy(() =>
@@ -87,6 +95,17 @@ function DodaiosChatContent() {
     [recorded, outbox, activeSessionId],
   );
 
+  // Mid-turn messages are answered immediately in background side threads.
+  // Watch running side threads live and interleave all messages strictly in
+  // chronological order so every new message appears at the bottom.
+  const sideLive = useSideThreadsLive(items, surface === "jarvis");
+  const sideItems = useMemo(
+    () => new Map([...sideLive].map(([id, live]) => [id, live.items])),
+    [sideLive],
+  );
+  const ordered = useMemo(() => chronological(items, sideItems), [items, sideItems]);
+  const typingId = useMemo(() => typingRow(ordered), [ordered]);
+
   useEffect(() => {
     if (!catalog || catalogStale) void loadCatalog();
   }, [catalog, catalogStale, loadCatalog]);
@@ -116,7 +135,7 @@ function DodaiosChatContent() {
     lastItem.origin !== "control" &&
     lastItem.origin !== "background" &&
     (sending || sessionRunning) &&
-    !items.some((item) => item.type === "turn" && item.status === "running");
+    typingId === null;
 
   if (voiceThreadId && !activeSessionId) {
     return (
@@ -160,9 +179,34 @@ function DodaiosChatContent() {
           data-select-all
           className="dodaios-chat-column flex flex-col gap-4 px-6 pb-8 pt-8"
         >
-          {items.map((item) => (
-            <DodaiosMessageRow key={item.id} item={item} onDecide={onDecide} />
-          ))}
+          {ordered.map((row) => {
+            if (row.kind === "turn_part") {
+              return <DodaiosTurnPartRow key={row.id} part={row.part} />;
+            }
+            if (row.kind === "side_message") {
+              return <DodaiosSideMessageRow key={row.id} item={row.item} />;
+            }
+            if (row.kind === "side_answer") {
+              const sideId = sideThreadOf(row.item)?.id ?? "";
+              return (
+                <DodaiosSideAnswerRow
+                  key={row.id}
+                  item={row.item}
+                  part={row.part}
+                  store={sideLive.get(sideId)?.store}
+                  showTyping={row.id === typingId}
+                />
+              );
+            }
+            return (
+              <DodaiosMessageRow
+                key={row.id}
+                item={row.item}
+                onDecide={onDecide}
+                showTyping={row.id === typingId}
+              />
+            );
+          })}
           {awaitingTurn && <DodaiosWorkingStatus testId="dodaios-awaiting-turn" />}
         </div>
       </ScrollArea>
