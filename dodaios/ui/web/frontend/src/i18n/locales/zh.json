@@ -8183,7 +8183,19 @@
     "write": "写入文件",
     "memory": "正在更新记忆",
     "receipt": "凭证",
-    "receipt_none": "无外部证据"
+    "receipt_none": "无外部证据",
+    "status_reading_target": "正在读取 {target}",
+    "status_editing_target": "正在编辑 {target}",
+    "status_creating_target": "正在创建 {target}",
+    "status_searching_target": "正在搜索 {target}",
+    "status_browsing_target": "正在浏览 {target}",
+    "status_running_target": "正在运行 {target}",
+    "status_checking_target": "正在检查 {target}",
+    "status_agent_target": "正在处理 {target}",
+    "status_think_1": "正在思考",
+    "status_think_2": "正在梳理上下文",
+    "status_think_3": "正在规划下一步",
+    "status_think_4": "正在整理回复"
   },
   "trace_report": {
     "locale": "zh",

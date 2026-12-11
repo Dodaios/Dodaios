@@ -8183,7 +8183,19 @@
     "write": "Write file",
     "memory": "Updating Memory",
     "receipt": "Receipt",
-    "receipt_none": "No external evidence"
+    "receipt_none": "No external evidence",
+    "status_reading_target": "Reading {target}",
+    "status_editing_target": "Editing {target}",
+    "status_creating_target": "Creating {target}",
+    "status_searching_target": "Searching {target}",
+    "status_browsing_target": "Scanning {target}",
+    "status_running_target": "Running {target}",
+    "status_checking_target": "Checking {target}",
+    "status_agent_target": "Working on {target}",
+    "status_think_1": "Thinking it through",
+    "status_think_2": "Checking the context",
+    "status_think_3": "Working out the next step",
+    "status_think_4": "Putting the answer together"
   },
   "trace_report": {
     "locale": "en",

@@ -8183,7 +8183,19 @@
     "write": "Escrever ficheiro",
     "memory": "A atualizar a memória",
     "receipt": "Comprovativo",
-    "receipt_none": "Sem prova externa"
+    "receipt_none": "Sem prova externa",
+    "status_reading_target": "Lendo {target}",
+    "status_editing_target": "Editando {target}",
+    "status_creating_target": "Criando {target}",
+    "status_searching_target": "Buscando {target}",
+    "status_browsing_target": "Verificando {target}",
+    "status_running_target": "Executando {target}",
+    "status_checking_target": "Verificando {target}",
+    "status_agent_target": "Cuidando de {target}",
+    "status_think_1": "Pensando nisso",
+    "status_think_2": "Verificando o contexto",
+    "status_think_3": "Planejando o próximo passo",
+    "status_think_4": "Montando a resposta"
   },
   "trace_report": {
     "locale": "pt-PT",

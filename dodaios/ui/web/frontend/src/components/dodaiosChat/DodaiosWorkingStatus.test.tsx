@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { TurnBlock } from "@/components/agentchat/reduce";
 import {
   DodaiosWorkingStatus,
+  extractReasoningHeadline,
   resolveLiveStatus,
   resolveLiveStatusLabel,
 } from "./DodaiosWorkingStatus";
@@ -24,27 +25,41 @@ const mockT = (key: string): string => {
     "work_trace.live_activity_memory": "Updating memory",
     "work_trace.live_activity_tools": "Using tools",
     "work_trace.live_integration_used": "Using {service}",
+    "work_trace.status_reading_target": "Reading {target}",
+    "work_trace.status_editing_target": "Editing {target}",
+    "work_trace.status_creating_target": "Creating {target}",
+    "work_trace.status_searching_target": "Searching {target}",
+    "work_trace.status_browsing_target": "Scanning {target}",
+    "work_trace.status_running_target": "Running {target}",
+    "work_trace.status_checking_target": "Checking {target}",
+    "work_trace.status_agent_target": "Working on {target}",
+    "work_trace.status_think_1": "Thinking it through",
+    "work_trace.status_think_2": "Checking the context",
+    "work_trace.status_think_3": "Working out the next step",
+    "work_trace.status_think_4": "Putting the answer together",
   };
   return dict[key] ?? key;
 };
 
 describe("resolveLiveStatus", () => {
-  it("falls back to thinking state when no blocks exist yet", () => {
-    expect(resolveLiveStatus([], mockT)).toEqual({
-      label: "Thinking…",
+  it("cycles through natural thinking phrases when no blocks exist yet", () => {
+    expect(resolveLiveStatus([], mockT, 0)).toEqual({
+      label: "Thinking it through",
       petState: "thinking",
       motionKind: "thinking",
+      isGenericThinking: true,
     });
-    expect(resolveLiveStatusLabel(undefined, mockT)).toBe("Thinking…");
+    expect(resolveLiveStatusLabel(undefined, mockT, 1)).toBe("Checking the context");
+    expect(resolveLiveStatusLabel(undefined, mockT, 2)).toBe("Working out the next step");
   });
 
-  it("uses searching animation for search and listing tools", () => {
+  it("includes the concrete search target and uses searching animation", () => {
     const blocks: TurnBlock[] = [
       {
         kind: "tool",
         callId: "c-1",
         name: "search_workspace",
-        input: { query: "videos" },
+        input: { query: "coding agent" },
         output: null,
         isError: false,
         durationMs: null,
@@ -53,9 +68,70 @@ describe("resolveLiveStatus", () => {
       },
     ];
     expect(resolveLiveStatus(blocks, mockT)).toEqual({
-      label: "Searching files",
+      label: "Searching coding agent",
       petState: "searching",
       motionKind: "searching",
+    });
+  });
+
+  it("includes the file basename for read and edit tools", () => {
+    const blocks: TurnBlock[] = [
+      {
+        kind: "tool",
+        callId: "c-read",
+        name: "read_file",
+        input: { file_path: "C:/repo/src/DodaiosChatView.tsx" },
+        output: null,
+        isError: false,
+        durationMs: null,
+        approval: null,
+        startedMs: 1_000,
+      },
+    ];
+    expect(resolveLiveStatus(blocks, mockT)).toEqual({
+      label: "Reading DodaiosChatView.tsx",
+      petState: "working",
+      motionKind: "working",
+    });
+  });
+
+  it("uses explicit toolSummary / description when provided", () => {
+    const blocks: TurnBlock[] = [
+      {
+        kind: "tool",
+        callId: "c-cmd",
+        name: "run_command",
+        input: { toolSummary: "Check running coding agents", CommandLine: "git status" },
+        output: null,
+        isError: false,
+        durationMs: null,
+        approval: null,
+        startedMs: 1_000,
+      },
+    ];
+    expect(resolveLiveStatus(blocks, mockT)).toEqual({
+      label: "Check running coding agents",
+      petState: "working",
+      motionKind: "working",
+    });
+  });
+
+  it("extracts the latest bold reasoning headline without leaking multi-paragraph dumps", () => {
+    const blocks: TurnBlock[] = [
+      {
+        kind: "reasoning",
+        id: "r-1",
+        text: "**Inspecting workspace threads**\nLooking at session state...\n**Checking coding agent spawn flow**\nMore internal detail here.",
+        durationMs: null,
+        live: true,
+        startedMs: 1_000,
+      },
+    ];
+    expect(extractReasoningHeadline(blocks)).toBe("Checking coding agent spawn flow");
+    expect(resolveLiveStatus(blocks, mockT)).toEqual({
+      label: "Checking coding agent spawn flow",
+      petState: "thinking",
+      motionKind: "thinking",
     });
   });
 
@@ -155,21 +231,22 @@ describe("resolveLiveStatus", () => {
     });
   });
 
-  it("never leaks raw reasoning text into the status line", () => {
+  it("falls back cleanly when reasoning has long unstructured prose without a bold heading", () => {
     const blocks: TurnBlock[] = [
       {
         kind: "reasoning",
-        id: "r-1",
-        text: "Internal chain of thought that should stay hidden",
+        id: "r-long",
+        text: "First paragraph of internal chain of thought that should stay hidden.\nSecond paragraph with more internal details.",
         durationMs: null,
         live: true,
         startedMs: 1_000,
       },
     ];
-    expect(resolveLiveStatus(blocks, mockT)).toEqual({
-      label: "Thinking…",
+    expect(resolveLiveStatus(blocks, mockT, 0)).toEqual({
+      label: "Thinking it through",
       petState: "thinking",
       motionKind: "thinking",
+      isGenericThinking: true,
     });
   });
 });
@@ -181,7 +258,7 @@ describe("DodaiosWorkingStatus", () => {
         kind: "tool",
         callId: "c-search",
         name: "search_files",
-        input: {},
+        input: { query: "videos" },
         output: null,
         isError: false,
         durationMs: null,
@@ -189,7 +266,7 @@ describe("DodaiosWorkingStatus", () => {
         startedMs: 1_000,
       },
     ];
-    render(<DodaiosWorkingStatus blocks={blocks} label="Loading posts" />);
+    render(<DodaiosWorkingStatus blocks={blocks} />);
 
     const status = screen.getByTestId("dodaios-working-status");
     expect(status.getAttribute("role")).toBe("status");
@@ -201,7 +278,7 @@ describe("DodaiosWorkingStatus", () => {
     expect(petMark.style.height).toBe("36px");
 
     const label = screen.getByTestId("dodaios-working-label");
-    expect(label.textContent).toBe("Loading posts");
+    expect(label.textContent).toBe("Searching videos");
     expect(label.className).toContain("dodaios-status-shimmer");
   });
 });
