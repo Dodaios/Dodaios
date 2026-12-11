@@ -255,9 +255,10 @@ class DelegateTool:
         "needs_clarification: ask first. Not for answers you can give yourself or status "
         "reads (work_board, society_status). "
         + AGENT_BRIEF_RULE
-        + " options by target: coding_agent: cli, model, effort, speed (e.g. Fast, separate "
-        "from model), count, folder/project/workspace, mode grid only when a terminal, pane "
-        "or grid was asked for; pane: workspace_id, request_id, while_busy; "
+        + " options by target: coding_agent: cli, model (omit both to auto-pick the best "
+        "healthy subscription using usage, preferences and live quota state), effort, speed "
+        "(e.g. Fast, separate from model), count, folder/project/workspace, mode grid only "
+        "when a terminal, pane or grid was asked for; pane: workspace_id, request_id, while_busy; "
         "team_thread: cwd, seats, mode, title; "
         "mission: action; routine: agent, title, schedule, announce_on_success, services "
         "(every service or site a run needs an account for; 'blocked' means set up but "

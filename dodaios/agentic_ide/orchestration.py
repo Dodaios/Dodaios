@@ -415,12 +415,14 @@ class WorkspaceOrchestrator:
             counts[thread["state"]] = counts.get(thread["state"], 0) + 1
             if thread["state"] in {"needs_input", "needs_attention"}:
                 needs_you.append(f"{thread['name']} (chat thread)")
+        providers_field = await self._coding_providers_field()
         return {
             "status": "ok",
             "counts": counts,
             "needs_you": needs_you,
             "workspaces": rows,
             **({"threads": threads} if threads else {}),
+            **providers_field,
             **({"closed_workspaces": closed} if closed else {}),
             "note": (
                 "starting = waiting for runner output; busy = in a turn; "
@@ -432,6 +434,14 @@ class WorkspaceOrchestrator:
                 "watch take a thread's terminal_id directly."
             ),
         }
+
+    async def _coding_providers_field(self) -> dict[str, Any]:
+        from .default_selection import coding_providers_summary
+
+        coding_providers = await asyncio.to_thread(
+            coding_providers_summary, service=self.threads.service()
+        )
+        return {"coding_providers": coding_providers} if coding_providers else {}
 
     @staticmethod
     def _scope_folders(args: dict[str, Any], graph: dict[str, Any]) -> list[str] | None:
@@ -1130,7 +1140,16 @@ class WorkspaceOrchestrator:
             return refusal
         row = chat_provider(cli) if cli else None
         if not cli and not picks["model"]:
-            row = self.threads.default_provider(service, _default_cli())
+            from .default_selection import selection_scope
+
+            with selection_scope(installed=installed):
+                row = self.threads.default_provider(service, _default_cli())
+            if row is not None:
+                auto_model = self.threads.default_model_for(
+                    row, service=service, live=live, folder=folder
+                )
+                if auto_model:
+                    picks["model"] = auto_model
         if row is not None or (not cli and picks["model"]):
             from dodaios.agent_chat.launch_models import LaunchModelError, resolve_chat_model
 

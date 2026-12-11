@@ -252,17 +252,31 @@ class ChatThreads:
     def default_provider(self, service: Any, fallback_cli: str | None) -> Any | None:
         """The coding agent for a request that names none.
 
-        The one the person's newest thread runs on, as a new thread in the IDE
-        starts; else ``fallback_cli``, the first coding CLI installed here.
+        Ranks installed coding CLIs by active subscription/auth, recent usage
+        history, memory preferences, and live quota/cooldown health so
+        exhausted providers are skipped in favor of healthy frontier ones.
         """
-        from dodaios.agent_chat.catalog import provider_row
+        from .default_selection import select_default_coding_agent
 
-        for session in service.store.list_sessions(limit=20, surface=THREAD_SURFACE):
-            row = provider_row(session.provider)
-            picked = chat_provider(row.agent) if row is not None and row.agent else None
-            if picked is not None:
-                return picked
+        picked = select_default_coding_agent(
+            service=service, fallback_cli=fallback_cli, chat_only=True
+        )
+        if picked is not None and picked.row is not None:
+            return picked.row
         return chat_provider(fallback_cli)
+
+    def default_model_for(
+        self,
+        row: Any,
+        *,
+        service: Any | None = None,
+        live: Any | None = None,
+        folder: str = "",
+    ) -> str:
+        """Smart default model for ``row`` when the user did not name one."""
+        from .default_selection import select_default_model
+
+        return select_default_model(row, service=service, live=live, folder=folder)
 
     # -------------------------------------------------------------- create
 

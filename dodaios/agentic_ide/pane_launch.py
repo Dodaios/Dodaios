@@ -46,9 +46,13 @@ def coding_cli(spoken: str) -> str | None:
 
 
 def default_cli() -> str | None:
-    """The first installed coding CLI, for a request that names none."""
+    """The best healthy installed coding CLI, for a request that names none."""
+    from .default_selection import select_default_coding_agent
     from .session import accepts_prompts, agent_argv
 
+    picked = select_default_coding_agent(chat_only=False)
+    if picked is not None and accepts_prompts(picked.cli) and agent_argv(picked.cli) is not None:
+        return picked.cli
     for info in workspace_agents.coding_agents():
         if accepts_prompts(info.name) and agent_argv(info.name) is not None:
             return info.name
@@ -186,6 +190,27 @@ def first_unknown_cli(
     return None
 
 
+def _default_pane_model(
+    cli: str, folder: str, live: ModelCatalogs | None, *, remote: bool
+) -> str:
+    """Smart default model for an auto-selected pane CLI, validated against its catalog."""
+    from .chat_threads import chat_provider
+    from .default_selection import select_default_model
+    from .session import SessionError
+
+    row = chat_provider(cli)
+    if row is None:
+        return ""
+    candidate = select_default_model(row, live=live, folder=folder)
+    if not candidate:
+        return ""
+    try:
+        pane_model(cli, candidate, Path(folder), remote=remote)
+        return candidate
+    except SessionError:  # keep the CLI's own default if the pane rejects the hint
+        return ""
+
+
 def _pick(
     entry: dict[str, Any],
     args: dict[str, Any],
@@ -230,6 +255,7 @@ def _pick(
                 "success": False,
                 "reason": "Install a coding runner before opening a terminal.",
             }
+        model = _default_pane_model(cli, folder, live, remote=remote)
     if cli and launcher(cli) is None:
         return {
             "status": "not_accepted",

@@ -216,7 +216,8 @@ class WorkspaceOrchestrationTool:
                 "type": "string",
                 "description": (
                     "create: the coding CLI as the user said it, e.g. 'Claude Code' or "
-                    "'Codex'; omitted, the workspace's usual CLI."
+                    "'Codex'; omitted, Dodaios auto-selects the best healthy installed "
+                    "subscription based on usage, preferences, and live quota state."
                 ),
             },
             "count": {
@@ -270,7 +271,8 @@ class WorkspaceOrchestrationTool:
                 "type": "string",
                 "description": (
                     "create/open_workspace: the model the new agents run on, as the user "
-                    "said it, without a speed tier; omitted, the CLI's default. With no "
+                    "said it, without a speed tier; omitted, a healthy default model for the "
+                    "selected CLI (stepping past rate- or usage-limited models). With no "
                     "cli it also picks the coding agent that has this model."
                 ),
             },

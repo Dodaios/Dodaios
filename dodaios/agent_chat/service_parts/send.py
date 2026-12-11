@@ -1327,10 +1327,17 @@ class SendMixin(_HostBase):
             # conversation and only when it differs from what that
             # conversation was last handed ([rsi] repo_index).
             repo_note = ""
+            coding_note = ""
             if not side_threads.is_side_thread(self, st.session_id):
                 from dodaios.rsi.repo_cards import cli_note
 
                 repo_note = cli_note(st.session_id, st.text)
+                if st.lead_pre is not None and not active_handle.continuation:
+                    from dodaios.agentic_ide.default_selection import coding_agents_health_note
+
+                    coding_note = await asyncio.to_thread(
+                        coding_agents_health_note, service=self, troubled_only=True
+                    )
             background = "\n\n".join(
                 note
                 for note in (
@@ -1338,6 +1345,7 @@ class SendMixin(_HostBase):
                     side_threads.context_note(self, st.session_id),
                     side_threads.running_note(self, st.session_id),
                     repo_note,
+                    coding_note,
                 )
                 if note
             )
