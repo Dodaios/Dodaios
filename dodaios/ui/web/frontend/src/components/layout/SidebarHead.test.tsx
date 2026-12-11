@@ -76,20 +76,7 @@ it("asks for a folder first when there is no project to start in", () => {
   expect(useEventStore.getState().activeSection).toBe("agentic-ide");
 });
 
-it("switches between Threads and Grid via the top mode pill", () => {
-  useIdeThreadsStore.setState({ layout: "threads" });
+it("leaves the Chat / Grid mode switch to TopBar instead of duplicating it in the sidebar", () => {
   render(<SidebarHead />);
-
-  const threadsBtn = screen.getByTestId("sidebar-mode-threads");
-  const gridBtn = screen.getByTestId("sidebar-mode-grid");
-  expect(threadsBtn.getAttribute("aria-pressed")).toBe("true");
-  expect(gridBtn.getAttribute("aria-pressed")).toBe("false");
-
-  fireEvent.click(gridBtn);
-  expect(useIdeThreadsStore.getState().layout).toBe("grid");
-  expect(useEventStore.getState().activeSection).toBe("agentic-ide");
-
-  fireEvent.click(threadsBtn);
-  expect(useIdeThreadsStore.getState().layout).toBe("threads");
-  expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+  expect(screen.queryByTestId("sidebar-mode-pill")).toBeNull();
 });

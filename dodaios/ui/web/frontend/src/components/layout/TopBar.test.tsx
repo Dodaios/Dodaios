@@ -179,16 +179,55 @@ describe("TopBar carries no place switch", () => {
     useEventStore.setState({ activeSection: "chats", solo: false });
   });
 
-  it("offers no Dodaios / IDE switch on any section: the sidebar picks what the main area shows", () => {
+  it("offers no Dodaios / IDE surface switch on any section", () => {
     for (const section of ["chats", "agentic-ide", "dictation"] as const) {
       useEventStore.setState({ activeSection: section });
       render(<TopBar />);
       expect(screen.queryByTestId("surface-switch")).toBeNull();
       expect(screen.queryByTestId("surface-dodaios")).toBeNull();
       expect(screen.queryByTestId("surface-ide")).toBeNull();
-      expect(screen.queryByTestId("ide-layout-switch")).toBeNull();
       cleanup();
     }
+  });
+});
+
+describe("TopBar Chat / Grid mode switch", () => {
+  beforeEach(() => {
+    useEventStore.setState({ activeSection: "visualization", solo: false });
+    useIdeThreadsStore.setState({ layout: "threads" });
+  });
+  afterEach(() => {
+    cleanup();
+    useIdeThreadsStore.setState({ layout: "threads" });
+  });
+
+  it("switches between Chat and Grid from the top bar and stays outside the window drag region", () => {
+    render(<TopBar />);
+    const modeSwitch = screen.getByTestId("topbar-mode-switch");
+    const chatBtn = screen.getByTestId("topbar-mode-chat");
+    const gridBtn = screen.getByTestId("topbar-mode-grid");
+
+    expect(modeSwitch.closest(".pywebview-drag-region")).toBeNull();
+    expect(chatBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(gridBtn.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(gridBtn);
+    expect(useIdeThreadsStore.getState().layout).toBe("grid");
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide-classic");
+    expect(gridBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(chatBtn.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(chatBtn);
+    expect(useIdeThreadsStore.getState().layout).toBe("threads");
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+    expect(chatBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(gridBtn.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("stays out of a solo tool window", () => {
+    useEventStore.setState({ solo: true });
+    render(<TopBar />);
+    expect(screen.queryByTestId("topbar-mode-switch")).toBeNull();
   });
 });
 

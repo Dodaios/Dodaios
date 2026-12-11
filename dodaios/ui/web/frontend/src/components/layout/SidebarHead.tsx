@@ -1,13 +1,11 @@
-import { Code2, MessagesSquare, Plus, Search } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import { AssistantRow } from "@/components/layout/AssistantRow";
 import { startCodingChat } from "@/components/agentic/threads/startCodingChat";
 import { ExtensionsIcon, NodesIcon, SpeechIcon } from "@/components/icons/sectionIcons";
 import { useSectionPrefetch } from "@/hooks/useSectionPrefetch";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { SETTINGS_HUB_IDS } from "@/components/layout/navGroups";
 import { useEventStore, type SectionId } from "@/store/events";
-import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import type { LucideIcon } from "lucide-react";
 
@@ -89,7 +87,7 @@ function SidebarNavRow({
 
 /**
  * Top section of the unified sidebar:
- *  1. Compact mode switch pill (Threads / Grid) aligned cleanly in the top header.
+ *  1. Top caption clearance row (matches TopBar's nav & Chat/Grid controls).
  *  2. Prominent "+ New" button to start a new coding-agent thread.
  *  3. Streamlined navigation: Search, Voice, Nodes, Plugins, Dodaios.
  */
@@ -97,63 +95,12 @@ export function SidebarHead() {
   const t = useT();
   const active = useEventStore((s) => s.activeSection);
   const setActive = useEventStore((s) => s.setActiveSection);
-  const layout = useIdeThreadsStore((state) => state.layout);
-  const setLayout = useIdeThreadsStore((state) => state.setLayout);
   const search = t("quick_switch.sidebar_search");
-
-  const switchToMode = (next: "threads" | "grid") => {
-    setLayout(next);
-    if (active !== "agentic-ide") {
-      setActive("agentic-ide");
-    }
-  };
-
-  const settingsOverlayOpen = (SETTINGS_HUB_IDS as readonly string[]).includes(active);
 
   return (
     <div data-testid="sidebar-head" className="shrink-0 select-none px-2.5">
-      {/* Compact mode switch pill aligned in the top caption row beside the back/forward buttons */}
-      <div className={cn("relative mb-2.5 flex h-7 items-center justify-end", !settingsOverlayOpen && "z-[130]")}>
-        <div
-          role="group"
-          aria-label={t("ide_threads.layout_aria")}
-          data-testid="sidebar-mode-pill"
-          className="inline-flex items-center rounded-lg border border-border/70 bg-background/60 p-0.5"
-        >
-          <button
-            type="button"
-            data-testid="sidebar-mode-threads"
-            aria-pressed={layout === "threads"}
-            title={t("ide_threads.layout_chat_short")}
-            onClick={() => switchToMode("threads")}
-            className={cn(
-              "inline-flex h-6 w-7 items-center justify-center rounded-md transition-colors",
-              FOCUS_RING,
-              layout === "threads"
-                ? "bg-secondary text-foreground-strong shadow-xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <MessagesSquare className="h-3.5 w-3.5" aria-hidden />
-          </button>
-          <button
-            type="button"
-            data-testid="sidebar-mode-grid"
-            aria-pressed={layout === "grid"}
-            title={t("ide_threads.layout_grid_short")}
-            onClick={() => switchToMode("grid")}
-            className={cn(
-              "inline-flex h-6 w-7 items-center justify-center rounded-md transition-colors",
-              FOCUS_RING,
-              layout === "grid"
-                ? "bg-secondary text-foreground-strong shadow-xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Code2 className="h-3.5 w-3.5" aria-hidden />
-          </button>
-        </div>
-      </div>
+      {/* Clearance for the fixed TopBar caption controls (sidebar/nav + Chat/Grid toggle) */}
+      <div className="mb-2.5 h-7" aria-hidden />
 
       {/* Prominent "+ New" button */}
       <button

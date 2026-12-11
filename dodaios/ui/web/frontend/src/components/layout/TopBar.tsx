@@ -1,3 +1,4 @@
+import { LayoutGrid, MessagesSquare } from "lucide-react";
 import { useEventStore } from "@/store/events";
 import { CodingModeBadge } from "@/components/layout/CodingModeBadge";
 import { ReadAloudBadge } from "@/components/layout/ReadAloudBadge";
@@ -6,6 +7,9 @@ import { AssistantPanelToggle } from "@/components/home/AssistantPanelToggle";
 import { IDE_SECTIONS } from "@/lib/ideSections";
 import { IdeSidePanelToggle } from "@/components/agentic/sidePanel/IdeSidePanelToggle";
 import { ThreadTerminalToggle } from "@/components/agentic/threads/ThreadTerminalToggle";
+import { showCodingGrid, showCodingThreads } from "@/components/agentic/threads/openCodingThread";
+import { useT } from "@/i18n";
+import { cn } from "@/lib/utils";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useHomeStore } from "@/store/home";
@@ -14,11 +18,11 @@ import { useDesktopChrome, WindowControls } from "@/components/layout/WindowCont
 /**
  * The window's title strip, on every screen.
  *
- * One thin row at the top of the window: back/forward at the left, the empty
- * middle to drag the window, and minimize, maximize and close at the right.
- * Beside the window buttons stand the toggles of what the main area shows: a
- * coding thread's terminal drawer and side panel, or the assistant's panel
- * beside its conversation.
+ * One thin row at the top of the window: back/forward and the Chat/Grid mode
+ * switch at the left, the empty middle to drag the window, and minimize,
+ * maximize and close at the right. Beside the window buttons stand the toggles
+ * of what the main area shows: a coding thread's terminal drawer and side
+ * panel, or the assistant's panel beside its conversation.
  */
 export function TopBar() {
   const chrome = useDesktopChrome();
@@ -33,6 +37,7 @@ export function TopBar() {
         <WindowControls controls={controls} maximized={chrome.maximized} onCommand={chrome.command} />
       )}
       <SectionNavButtons />
+      <IdeModeToggle />
       <div
         className="pywebview-drag-region min-w-0 flex-1"
         onDoubleClick={() => {
@@ -46,6 +51,69 @@ export function TopBar() {
         {controls === "trailing" && (
           <WindowControls controls={controls} maximized={chrome.maximized} onCommand={chrome.command} />
         )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Segmented Chat / Grid workspace switch in the top caption bar.
+ *
+ * Sits beside the navigation buttons (outside `.pywebview-drag-region`) so
+ * clicks are never swallowed by the Electron/pywebview window drag region and
+ * remain reachable even when the sidebar is collapsed.
+ */
+function IdeModeToggle() {
+  const t = useT();
+  const solo = useEventStore((s) => s.solo);
+  const layout = useIdeThreadsStore((s) => s.layout);
+  if (solo) return null;
+
+  const chatLabel = t("ide_threads.layout_chat_short");
+  const gridLabel = t("ide_threads.layout_grid_short");
+
+  return (
+    <div className="flex shrink-0 items-center pl-1.5">
+      <div
+        role="group"
+        aria-label={t("ide_threads.layout_aria")}
+        data-testid="topbar-mode-switch"
+        className="inline-flex h-6 items-center rounded-lg border border-border/70 bg-background/60 p-0.5"
+      >
+        <button
+          type="button"
+          data-testid="topbar-mode-chat"
+          aria-pressed={layout === "threads"}
+          title={chatLabel}
+          onClick={() => showCodingThreads()}
+          className={cn(
+            "inline-flex h-5 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium leading-none transition-colors",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            layout === "threads"
+              ? "bg-secondary text-foreground-strong shadow-xs"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <MessagesSquare className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span>{chatLabel}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="topbar-mode-grid"
+          aria-pressed={layout === "grid"}
+          title={gridLabel}
+          onClick={() => showCodingGrid()}
+          className={cn(
+            "inline-flex h-5 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium leading-none transition-colors",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            layout === "grid"
+              ? "bg-secondary text-foreground-strong shadow-xs"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <LayoutGrid className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span>{gridLabel}</span>
+        </button>
       </div>
     </div>
   );
