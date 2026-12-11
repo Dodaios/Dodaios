@@ -491,3 +491,122 @@ def test_only_the_mission_target_is_a_spawn_vehicle() -> None:
     assert not is_spawn_vehicle_call("delegate", {"target": "pane:T2"})
     assert not is_spawn_vehicle_call("delegate", {})
     assert is_spawn_vehicle_call("multi_spawn", {})
+
+
+# ---- image_refs forwarding -------------------------------------------------------------------
+
+
+async def test_coding_agent_forwards_selected_and_empty_image_refs() -> None:
+    workspace = Fake(
+        "workspace-orchestrate",
+        ToolResult(
+            True,
+            {
+                "status": "created",
+                "mode": "chat",
+                "agents": [{"terminal_id": "thread:abc", "name": "Codex"}],
+                "deliveries": [{"status": "accepted", "job_id": "job_img1"}],
+            },
+        ),
+    )
+    tool = _tool(workspace)
+    assert "image_refs" in tool.schema["properties"]
+
+    # Top-level image_refs forwards selected IDs.
+    first = await tool.execute(
+        {
+            "target": "coding_agent:Codex",
+            "task": "fix the pictured layout",
+            "image_refs": ["img_aaa"],
+        },
+        _ctx(),
+    )
+    assert first.success
+    assert workspace.calls[0]["image_refs"] == ["img_aaa"]
+
+    # Explicit empty list in options MUST NOT be dropped (otherwise workspace-orchestrate rejects).
+    second = await tool.execute(
+        {
+            "target": "coding_agent:Codex",
+            "task": "refactor helper without screenshots",
+            "options": {"image_refs": []},
+        },
+        _ctx(),
+    )
+    assert second.success
+    assert "image_refs" in workspace.calls[1] and workspace.calls[1]["image_refs"] == []
+
+    # Explicit top-level empty list is also preserved.
+    third = await tool.execute(
+        {
+            "target": "coding_agent:Codex",
+            "task": "rename test helper",
+            "image_refs": [],
+        },
+        _ctx(),
+    )
+    assert third.success
+    assert "image_refs" in workspace.calls[2] and workspace.calls[2]["image_refs"] == []
+
+    # Malformed image_refs is rejected before routing.
+    bad = await tool.execute(
+        {"target": "coding_agent:Codex", "task": "x", "image_refs": "img_aaa"},
+        _ctx(),
+    )
+    assert not bad.success and "image_refs" in (bad.error or "")
+    assert len(workspace.calls) == 3
+
+
+async def test_pane_target_forwards_top_level_and_empty_image_refs() -> None:
+    resolved = ToolResult(
+        True,
+        {
+            "status": "resolved",
+            "request_id": "11111111-1111-1111-1111-111111111111",
+            "target": {"project_id": "p", "workspace_id": "w", "terminal_id": "thread:t1"},
+        },
+    )
+    accepted = ToolResult(True, {"status": "accepted", "job_id": "job_p1"})
+    pane = Fake("workspace-orchestrate", [resolved, accepted, resolved, accepted])
+    tool = _tool(pane)
+
+    first = await tool.execute(
+        {"target": "pane:thread:t1", "task": "check screenshot", "image_refs": ["img_1"]},
+        _ctx(),
+    )
+    assert first.success
+    assert pane.calls[1]["image_refs"] == ["img_1"]
+
+    second = await tool.execute(
+        {
+            "target": "pane:thread:t1",
+            "task": "run unit tests",
+            "options": {"image_refs": []},
+        },
+        _ctx(),
+    )
+    assert second.success
+    assert "image_refs" in pane.calls[3] and pane.calls[3]["image_refs"] == []
+
+
+async def test_image_selection_required_surfaces_available_ids_and_retry_hint() -> None:
+    workspace = Fake(
+        "workspace-orchestrate",
+        ToolResult(
+            False,
+            {
+                "status": "image_selection_required",
+                "available_images": [{"id": "img_123", "source": "upload #1 (bug.png)"}],
+                "reason": "Select the image_refs used by this work order; use [] only if this "
+                          "task does not use any images. No task has been sent.",
+            },
+        ),
+    )
+    result = await _tool(workspace).execute(
+        {"target": "coding_agent", "task": "fix header"},
+        _ctx(),
+    )
+    assert not result.success
+    assert result.output["state"] == "image_selection_required"
+    assert "img_123" in (result.error or "")
+    assert "image_refs=[]" in result.output["next_step"]

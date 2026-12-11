@@ -402,6 +402,7 @@ def _attachment_receipts(attached: list[Any]) -> list[dict[str, Any]]:
             "kind": item.kind,
             "described_by": item.described_by,
             "note": item.note,
+            **({"image_ref": item.image_ref} if getattr(item, "image_ref", "") else {}),
         }
         for item in attached
     ]

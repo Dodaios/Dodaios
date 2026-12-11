@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { NoticeItem, ToolBlock, TurnBlock, TurnItem, TurnStatus } from "@/components/agentchat/reduce";
+import { EMPTY_TIMELINE, reduceEvents, type NoticeItem, type ToolBlock, type TurnBlock, type TurnItem, type TurnStatus } from "@/components/agentchat/reduce";
 import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { useSideFileStore } from "@/store/sideFile";
 import { pictureUrls, ThreadTimeline } from "./ThreadTimeline";
@@ -683,6 +683,59 @@ describe("a picture sent with a message", () => {
     fireEvent.click(screen.getByTestId("thread-sent-picture"));
     const viewer = screen.getByTestId("chat-media-viewer");
     expect(viewer.querySelector("img")?.getAttribute("src")).toBe("/api/outputs/shot.png");
+  });
+
+  it("renders forwarded Dodaios image_refs as visual thumbnails without raw reference text", () => {
+    const url1 = "/api/outputs/chat-media-111/files/tasks/chat/artifacts/files/media.png/download?disposition=inline";
+    const url2 = "/api/outputs/chat-media-222/files/tasks/chat/artifacts/files/media.png/download?disposition=inline";
+    const timeline = reduceEvents(EMPTY_TIMELINE, [
+      {
+        seq: 1,
+        ts_ms: 1_700_000_000_000,
+        kind: "user_message",
+        payload: {
+          author: { agent_id: "jarvis", name: "Dodaios" },
+          typed: "Fix the header spacing shown in the screenshots",
+          text: "Fix the header spacing shown in the screenshots\n\nVisual references for THIS work order (actual image files):\n- img_aaa: \".jarvis/visual-references/img_aaa.png\"",
+          attachments: [
+            { name: "screenshot.png", kind: "image", described_by: "none", image_ref: "img_aaa", url: url1 },
+            { name: "screenshot.png", kind: "image", described_by: "none", image_ref: "img_bbb", url: url2 },
+          ],
+        },
+      },
+    ]);
+    render(<ThreadTimeline items={timeline.items} sessionId="s1" bottomInset={0} />);
+
+    // Author label and clean prompt show; raw visual-references path text is hidden.
+    expect(screen.getByTestId("thread-message-author").textContent).toContain("Dodaios");
+    expect(screen.getByText("Fix the header spacing shown in the screenshots")).toBeTruthy();
+    expect(screen.queryByText(/Visual references for THIS work order/)).toBeNull();
+
+    // Both forwarded images (even with the same filename) render as preview thumbnails.
+    const strip = screen.getByTestId("thread-sent-files");
+    const thumbs = strip.querySelectorAll("[data-testid='thread-sent-picture'] img");
+    expect(thumbs).toHaveLength(2);
+    expect(thumbs[0].getAttribute("src")).toBe(url1);
+    expect(thumbs[1].getAttribute("src")).toBe(url2);
+
+    // Clicking opens the lightbox with gallery navigation across both forwarded images.
+    fireEvent.click(screen.getAllByTestId("thread-sent-picture")[0]);
+    const viewer = screen.getByTestId("chat-media-viewer");
+    expect(viewer.querySelector("img")?.getAttribute("src")).toBe(url1);
+    expect(screen.getByTestId("chat-media-gallery-count").textContent).toContain("1 of 2");
+  });
+
+  it("falls back to a clean image chip when a forwarded image URL fails to load", () => {
+    const sent = {
+      type: "user" as const,
+      id: "u-broken",
+      text: "inspect this",
+      tsMs: 1,
+      attachments: [{ name: "broken.png", kind: "image" as const, url: "/api/outputs/broken.png", describedBy: "none" }],
+    };
+    render(<ThreadTimeline items={[sent]} sessionId="s1" bottomInset={0} />);
+    fireEvent.error(screen.getByRole("img", { name: "broken.png" }));
+    expect(screen.getByTestId("thread-sent-picture-fallback").textContent).toContain("broken.png");
   });
 });
 

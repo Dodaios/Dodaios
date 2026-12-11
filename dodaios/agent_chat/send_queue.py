@@ -133,6 +133,11 @@ def _attachment_receipts(attachments: list[dict[str, Any]] | None) -> list[dict[
                 "kind": str(item.get("kind") or ""),
                 "described_by": str(item.get("described_by") or "none"),
                 "note": str(item.get("note") or ""),
+                **(
+                    {"image_ref": str(item["image_ref"])}
+                    if item.get("image_ref")
+                    else {}
+                ),
             }
         )
     return out

@@ -46,6 +46,35 @@ def _point_at_jarvis_agent(args: dict, result: dict) -> dict:
 _READS = frozenset({"status", "inspect", "resolve", "context", "observe", "find"})
 
 
+def _image_selection_prompt(scope: str, *, fresh_scope: str = "") -> ToolResult | None:
+    """Ask the caller to pick ``image_refs`` when the current message carries fresh pictures."""
+    from dodaios.core.image_references import get_store
+
+    store = get_store()
+    if not store.available(scope, fresh_only=True, fresh_scope=fresh_scope):
+        return None
+    available = store.available(scope)
+    listed = ", ".join(
+        f"{row['id']} ({row['source']})" if row.get("source") else row["id"]
+        for row in available
+        if row.get("id")
+    )
+    reason = (
+        "Select the image_refs used by this work order; use [] only if this "
+        "task does not use any images. No task has been sent."
+        + (f" Available image_refs: {listed}." if listed else "")
+    )
+    return ToolResult(
+        False,
+        {
+            "status": "image_selection_required",
+            "available_images": available,
+            "reason": reason,
+        },
+        error=reason,
+    )
+
+
 class WorkspaceOrchestrationTool:
     name = "workspace-orchestrate"
     # Handing a task to the user's own coding agent is Jarvis's job, not an
@@ -337,28 +366,23 @@ class WorkspaceOrchestrationTool:
 
     async def execute(self, args: dict, ctx: ExecutionContext) -> ToolResult:
         from dodaios.agentic_ide.dispatch_intent import dispatch_context
-        from dodaios.core.image_references import fresh_scope_for, get_store, scope_for
+        from dodaios.core.image_references import fresh_scope_for, scope_for
 
         scope = scope_for(ctx.config, ctx.trace_id)
         fresh_scope = fresh_scope_for(ctx.config, ctx.trace_id)
-        if args.get("action") in {"send", "create", "open_workspace"} and args.get("prompt"):
+        if "image_refs" in args and args["image_refs"] is None:
+            args = {k: v for k, v in args.items() if k != "image_refs"}
+        if (
+            args.get("action") in {"send", "create", "open_workspace"}
+            and args.get("prompt")
+            and "image_refs" not in args
+        ):
             # Only pictures of the message being answered ask for a choice; an
             # earlier one of the chat stays selectable without blocking every
             # later work order for a day.
-            if "image_refs" not in args and get_store().available(
-                scope, fresh_only=True, fresh_scope=fresh_scope
-            ):
-                return ToolResult(
-                    False,
-                    {
-                        "status": "image_selection_required",
-                        "available_images": get_store().available(scope),
-                    "reason": (
-                        "Select the image_refs used by this work order; use [] only if this "
-                        "task does not use any images. No task has been sent."
-                    ),
-                    },
-                )
+            selection = _image_selection_prompt(scope, fresh_scope=fresh_scope)
+            if selection is not None:
+                return selection
 
         from dodaios.core.delegation import current_delegation_origin, origin_metadata
         from dodaios.live.brief_retry import current_voice_request, run_workspace

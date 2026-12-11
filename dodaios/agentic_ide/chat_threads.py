@@ -440,6 +440,26 @@ class ChatThreads:
             return self._busy_refusal(can_steer, interrupted=when_busy == "interrupt")
         return None
 
+    async def prepare_images(
+        self, session_id: str, images: tuple[Any, ...]
+    ) -> tuple[str, list[Any], list[dict[str, Any]]]:
+        """Materialize ``images`` into the thread's folder for delivery or queued preview."""
+        if not images:
+            return "", [], []
+        from dodaios.agent_chat.catalog import provider_row
+
+        from .visual_handoff import prepare
+
+        service = self._chat()
+        session = service.store.get_session(session_id)
+        if session is None or session.surface != THREAD_SURFACE:
+            return "", [], []
+        provider = provider_row(session.provider)
+        place = _ImagePlace(
+            folder=session.cwd, agent=provider.agent if provider is not None else ""
+        )
+        return await prepare(place, place, images)
+
     async def send(
         self,
         session_id: str,
@@ -450,6 +470,7 @@ class ChatThreads:
         images: tuple[Any, ...] = (),
         when_busy: str = "refuse",
         brief: Any = None,
+        prepared_images: tuple[str, list[Any], list[dict[str, Any]]] | None = None,
         _from_queue: bool = False,
     ) -> dict[str, Any]:
         """Submit a turn in a thread; the receipt acknowledges delivery.
@@ -490,19 +511,16 @@ class ChatThreads:
                 "completed": False,
                 **self._answerable(session_id, self._state(service, session_id)),
             }
-        image_brief, pictures, receipts = "", [], []
-        if images:
-            from dodaios.agent_chat.catalog import provider_row
+        image_brief = ""
+        pictures: list[Any] = []
+        receipts: list[dict[str, Any]] = []
+        if prepared_images is not None:
+            image_brief, pictures, receipts = prepared_images
+        elif images:
             from dodaios.core.image_references import ImageReferenceError
 
-            from .visual_handoff import prepare
-
-            provider = provider_row(session.provider)
-            place = _ImagePlace(
-                folder=session.cwd, agent=provider.agent if provider is not None else ""
-            )
             try:
-                image_brief, pictures, receipts = await prepare(place, place, images)
+                image_brief, pictures, receipts = await self.prepare_images(session_id, images)
             except ImageReferenceError as exc:  # the receipt carries the reason back
                 return {
                     "status": "not_accepted",

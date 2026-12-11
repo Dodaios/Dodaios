@@ -4,17 +4,16 @@ import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, G
 import { SkillIcon } from "@/components/icons/sectionIcons";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
 import { ChatMarkdown, MediaPreview } from "@/components/agentchat/ChatMarkdown";
-import { isRemoteMedia, MediaViewerContent, PictureLayoutContext, type GalleryImage } from "@/components/agentchat/MediaPreview";
-import { forgetSentPreview, sentPreviewFor } from "@/components/agentchat/sentPreviews";
+import { isRemoteMedia, PictureLayoutContext, type GalleryImage } from "@/components/agentchat/MediaPreview";
 import { MediaImageStrip } from "@/components/agentchat/MediaImageStrip";
 import { standaloneImageOf } from "@/components/agentchat/mediaStrips";
-import * as Dialog from "@radix-ui/react-dialog";
 import { ChatFileIcon, ChatFileStat, ChatPathDrag, ChatPathOpener } from "@/components/agentchat/chatPaths";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { OutboundDraftCard } from "@/components/agentchat/actionCard/OutboundDraftCard";
-import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
+import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
+import { SentFiles } from "./ThreadSentFiles";
 import { ClearedLine, filterThreadTimelineItems, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
@@ -585,48 +584,6 @@ function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString(localeForUiLanguage(useI18nStore.getState().ui), { hour: "2-digit", minute: "2-digit" });
 }
 
-/** A picture sent with a message: a thumbnail that opens in full on a click. */
-function SentPicture({ src, name }: { src: string; name: string }) {
-  const t = useT();
-  const preview = useMemo(() => sentPreviewFor(name, src), [name, src]);
-  const [fallbackToServer, setFallbackToServer] = useState(false);
-  const displaySrc = !fallbackToServer && preview ? preview : src;
-  return <Dialog.Root>
-    <Dialog.Trigger asChild>
-      <button type="button" aria-label={fill(t("chat_media.expand"), { file: name })} data-testid="thread-sent-picture"
-        className="block shrink-0 cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <img
-          src={displaySrc}
-          alt={name}
-          draggable={false}
-          loading="eager"
-          decoding="sync"
-          onError={() => {
-            if (displaySrc !== src) {
-              forgetSentPreview(displaySrc);
-              setFallbackToServer(true);
-            }
-          }}
-          className="h-24 max-w-[200px] rounded-lg border border-border object-cover"
-        />
-      </button>
-    </Dialog.Trigger>
-    <MediaViewerContent src={displaySrc} label={name} />
-  </Dialog.Root>;
-}
-
-/** The files of one message inside its bubble: pictures as thumbnails, anything else as a chip. */
-function SentFiles({ files }: { files: readonly UserAttachment[] }) {
-  if (files.length === 0) return null;
-  return <div className="mb-2 flex flex-wrap justify-end gap-2">
-    {files.map((file) => file.url && file.kind === "image"
-      ? <SentPicture key={file.name} src={file.url} name={file.name} />
-      : <span key={file.name} className="inline-flex max-w-[240px] items-center gap-1.5 rounded-md border border-border bg-background/60 px-2 py-1 text-xs text-muted-foreground">
-        <FileText aria-hidden className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{file.name}</span>
-      </span>)}
-  </div>;
-}
-
 /** Whether this thread's agent acts on "ultrathink" / "ultracode" (Claude Code), so they show in its rainbow. */
 export const MagicWords = createContext(false);
 
@@ -659,7 +616,7 @@ const UserBubble = memo(function UserBubble({ item }: { item: UserItem }) {
       <span className="truncate">{t("society.chat.coding_thread_author").replace("{0}", item.author.name)}</span>
     </div>}
     <div className="max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-foreground">
-      <SentFiles files={item.attachments} />
+      <SentFiles files={item.attachments} hasBody={Boolean(body || quotes.length > 0)} />
       <SentQuoteBlocks quotes={quotes} />
       {body && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{hasInlineLinks
         ? <SentWithLinks text={body} magic={magic} />
@@ -1004,7 +961,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
       const steer = splitLeadingQuotes(row.text);
       return <div key={row.id} className="flex justify-end" data-testid="thread-steer-message">
         <div className="max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-foreground">
-          <SentFiles files={row.block.attachments ?? []} />
+          <SentFiles files={row.block.attachments ?? []} hasBody={Boolean(steer.body || steer.quotes.length > 0)} />
           <SentQuoteBlocks quotes={steer.quotes} />
           {steer.body && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{steer.body}</div>}
         </div>

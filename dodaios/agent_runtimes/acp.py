@@ -432,6 +432,8 @@ class AcpTurn:
     context_model: str = ""
     #: Optional gateway usage snapshot ``() -> (usage, ctx_used, ctx_window, model)``.
     usage_snapshot: Callable[[], tuple[dict[str, int], int, int | None, str]] | None = None
+    #: Inline ``(mime, base64)`` image blocks attached when ``promptCapabilities.image`` is true.
+    image_blocks: list[tuple[str, str]] = field(default_factory=list)
 
     # --- fields the CLI runner reads after the turn ---
     vendor_session: str | None = None
@@ -457,6 +459,7 @@ class AcpTurn:
     agent_version: str = ""
     can_load: bool = False
     can_http_mcp: bool = False
+    can_image: bool = False
 
     #: Requests to be confirmed before the prompt: ``(request, what failed)``.
     _setup: list[tuple[dict[str, Any], str]] = field(default_factory=list, init=False)
@@ -581,12 +584,13 @@ class AcpTurn:
         info = res.get("agentInfo") if isinstance(res.get("agentInfo"), dict) else {}
         self.agent_name = str(info.get("name") or "")
         self.agent_version = str(info.get("version") or "")
-        caps = (
-            res.get("agentCapabilities") if isinstance(res.get("agentCapabilities"), dict) else {}
-        )
+        raw_caps = res.get("agentCapabilities")
+        caps: dict[str, Any] = raw_caps if isinstance(raw_caps, dict) else {}
         self.can_load = bool(caps.get("loadSession"))
         mcp = caps.get("mcpCapabilities")
         self.can_http_mcp = isinstance(mcp, dict) and bool(mcp.get("http"))
+        prompt_caps = caps.get("promptCapabilities")
+        self.can_image = isinstance(prompt_caps, dict) and bool(prompt_caps.get("image"))
 
     def _session_request(self) -> dict[str, Any] | None:
         """``session/load`` or ``session/new``; ``None`` when the turn failed instead."""
@@ -602,9 +606,16 @@ class AcpTurn:
         return _request(_SESSION_ID, "session/new", self._session_params())
 
     def _prompt_request(self) -> dict[str, Any]:
+        prompt_blocks: list[dict[str, Any]] = []
+        if self.can_image and self.image_blocks:
+            prompt_blocks.extend(
+                {"type": "image", "mimeType": mime, "data": data}
+                for mime, data in self.image_blocks
+            )
+        prompt_blocks.append({"type": "text", "text": self.prompt_text})
         params: dict[str, Any] = {
             "sessionId": self._acp_session,
-            "prompt": [{"type": "text", "text": self.prompt_text}],
+            "prompt": prompt_blocks,
         }
         if self.prompt_meta:
             params["_meta"] = dict(self.prompt_meta)

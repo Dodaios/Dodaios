@@ -1540,6 +1540,14 @@ async def test_busy_thread_queue_with_image_refs_runs_after_active_turn(
     assert send_queue.queue_state(rig.service, sid)["items"] == [
         {"queue_id": queued["queue_id"], "text": "Inspect the attached layout bug"}
     ]
+    # Even while waiting in the queue, the queued notice carries a renderable image URL.
+    queued_notices = [
+        e["payload"]
+        for e in rig.service.store.list_events(sid)
+        if e["kind"] == "notice" and e["payload"].get("kind") == "message_queued"
+    ]
+    assert queued_notices and queued_notices[-1]["attachments"][0]["kind"] == "image"
+    assert queued_notices[-1]["attachments"][0].get("url"), queued_notices[-1]
 
     # Retrying the same request while queued reads the queued receipt without duplicating.
     retry = await rig.orchestrator.run(
@@ -1873,3 +1881,167 @@ async def test_cancel_all_clears_queued_thread_prompts_without_hanging(rig: Rig,
     ]
     assert not rig.orchestrator._queued_threads
     assert not getattr(rig.service, "_society_send_queues", {})
+
+
+async def test_delegate_and_workspace_forward_selected_images_with_ui_metadata(
+    rig: Rig, monkeypatch
+):
+    """End-to-end: delegate & workspace-orchestrate attach selected image_refs with UI URLs
+    and cleanly allow tasks with no relevant images (image_refs=[])."""
+    import io
+
+    from PIL import Image
+
+    from dodaios.brain.delegate_tool import DelegateTool
+    from dodaios.core import image_references
+    from dodaios.core.protocols import ExecutionContext
+
+    store = image_references.ImageReferences(schedule_expiry=False)
+    monkeypatch.setattr(image_references, "_STORE", store)
+    scope = "chat:lead-img-test"
+
+    def make_png(color: str) -> bytes:
+        buf = io.BytesIO()
+        Image.new("RGB", (24, 16), color).save(buf, format="PNG")
+        return buf.getvalue()
+
+    bug_ref = store.add(
+        scope, make_png("red"), "image/png", source="upload #1 (layout-bug.png)",
+        filename="layout-bug.png",
+    )
+    unrelated_ref = store.add(
+        scope, make_png("blue"), "image/png", source="upload #2 (lunch.png)",
+        filename="lunch.png",
+    )
+
+    workspace_tool = WorkspaceOrchestrationTool(rig.orchestrator)
+    delegate_tool = DelegateTool(lambda: {"workspace-orchestrate": workspace_tool})
+
+    def turn_ctx(utterance: str) -> ExecutionContext:
+        return ExecutionContext(
+            uuid4(), utterance, {"approval_ref": "agent-chat:lead-img-test"}, None
+        )
+
+    # 1. Spawn via delegate with only the relevant image_ref.
+    spawned = await delegate_tool.execute(
+        {
+            "target": "coding_agent:Claude Code",
+            "task": "Fix the header spacing shown in the screenshot",
+            "image_refs": [bug_ref],
+            "options": {"project": "Personal Jarvis"},
+        },
+        turn_ctx("Fix the layout bug"),
+    )
+    assert spawned.success, spawned
+    await rig.settle()
+    thread_id = spawned.output["detail"]["agents"][0]["terminal_id"]
+    sid = thread_id.removeprefix("thread:")
+    [first_msg] = [
+        e["payload"]
+        for e in rig.service.store.list_events(sid)
+        if e["kind"] == "user_message"
+    ]
+    assert first_msg["typed"] == "Fix the header spacing shown in the screenshot"
+    assert first_msg["author"]["name"]
+    [pic] = first_msg["attachments"]
+    assert pic["kind"] == "image"
+    assert pic["name"] == "layout-bug.png"
+    assert pic["image_ref"] == bug_ref
+    assert pic.get("url", "").startswith("/api/outputs/chat-media-"), pic
+    assert unrelated_ref not in first_msg["text"]
+
+    # 2. Follow-up in a subsequent turn via delegate target=pane:<thread_id> with an image_ref.
+    followup = await delegate_tool.execute(
+        {
+            "target": f"pane:{thread_id}",
+            "task": "Also check the spacing on mobile",
+            "image_refs": [bug_ref],
+        },
+        turn_ctx("Send follow-up with the screenshot"),
+    )
+    assert followup.success, followup
+    await rig.settle()
+    user_msgs = [
+        e["payload"]
+        for e in rig.service.store.list_events(sid)
+        if e["kind"] == "user_message"
+    ]
+    assert len(user_msgs) == 2
+    assert user_msgs[1]["typed"] == "Also check the spacing on mobile"
+    assert user_msgs[1]["attachments"][0]["name"] == "layout-bug.png"
+    assert user_msgs[1]["attachments"][0]["image_ref"] == bug_ref
+    assert user_msgs[1]["attachments"][0].get("url", "").startswith("/api/outputs/chat-media-")
+
+    # 3. Task with NO relevant images via delegate (options.image_refs=[]) succeeds cleanly.
+    no_img_delegate = await delegate_tool.execute(
+        {
+            "target": "coding_agent:Claude Code",
+            "task": "Update the changelog for the release",
+            "options": {"project": "Personal Jarvis", "image_refs": []},
+        },
+        turn_ctx("Update changelog"),
+    )
+    assert no_img_delegate.success, no_img_delegate
+    await rig.settle()
+    no_img_sid = no_img_delegate.output["detail"]["agents"][0]["terminal_id"].removeprefix(
+        "thread:"
+    )
+    [plain_msg] = [
+        e["payload"]
+        for e in rig.service.store.list_events(no_img_sid)
+        if e["kind"] == "user_message"
+    ]
+    assert not plain_msg.get("attachments")
+
+    # 4. Direct workspace-orchestrate create with image_refs=[] also succeeds cleanly.
+    no_img_ws = await workspace_tool.execute(
+        {
+            "action": "create",
+            "cli": "Claude Code",
+            "project": "Personal Jarvis",
+            "prompt": "Run the lint check",
+            "image_refs": [],
+        },
+        turn_ctx("Run lint check"),
+    )
+    assert no_img_ws.success, no_img_ws
+
+
+def test_acp_turn_attaches_image_blocks_when_agent_advertises_image_capability(tmp_path):
+    """ACP runtimes (including agy / Gemini Neon) send native image blocks when
+    promptCapabilities.image is true and stay text-only otherwise."""
+    import io
+
+    from PIL import Image
+
+    from dodaios.agent_chat import plain_chat
+    from dodaios.agent_chat.runner_cli.base import CliPlan
+    from dodaios.agent_runtimes.acp import AcpTurn
+
+    img_path = tmp_path / "shot.png"
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 12), "green").save(buf, format="PNG")
+    img_path.write_bytes(buf.getvalue())
+
+    acp = AcpTurn(turn_id="t1", cwd=str(tmp_path), prompt_text="Inspect this UI")
+    plan = CliPlan(["agy", "acp"], {}, None, "acp", None, keep_stdin=True, acp=acp)
+    assert plain_chat.attach_images(plan, "agy-cli", [img_path]) is True
+    assert len(acp.image_blocks) == 1
+
+    # Agent without promptCapabilities.image -> text-only prompt.
+    acp._take_initialize({"agentCapabilities": {"loadSession": True}})
+    acp._acp_session = "sess-1"
+    no_img_req = acp._prompt_request()
+    assert no_img_req["params"]["prompt"] == [{"type": "text", "text": "Inspect this UI"}]
+
+    # Agent with promptCapabilities.image: true -> image block before text.
+    acp._take_initialize(
+        {"agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True}}}
+    )
+    with_img_req = acp._prompt_request()
+    blocks = with_img_req["params"]["prompt"]
+    assert len(blocks) == 2
+    assert blocks[0]["type"] == "image"
+    assert blocks[0]["mimeType"] == "image/png"
+    assert blocks[0]["data"]
+    assert blocks[1] == {"type": "text", "text": "Inspect this UI"}

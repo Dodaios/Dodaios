@@ -164,6 +164,26 @@ describe("the person's turn with files", () => {
     // Fill bubble, not inverted cream (`bg-foreground/70` on near-black).
     expect(turn.querySelector(".jarvis-user-bubble")).not.toBeNull();
   });
+
+  it("draws a Dodaios-forwarded coding prompt with image_ref preview thumbnails", () => {
+    const forwardedUrl = "/api/outputs/chat-media-999/files/tasks/chat/artifacts/files/media.png/download?disposition=inline";
+    draw([
+      ev("user_message", {
+        author: { agent_id: "jarvis", name: "Dodaios" },
+        typed: "Fix the sidebar button alignment",
+        text: "Fix the sidebar button alignment\n\nVisual references for THIS work order (actual image files):\n- img_1: \".jarvis/visual-references/img_1.png\"",
+        attachments: [
+          { name: "sidebar.png", kind: "image", described_by: "none", image_ref: "img_1", url: forwardedUrl },
+        ],
+      }),
+    ]);
+    const turn = screen.getByTestId("agent-message-user");
+    expect(turn.textContent).toContain("Fix the sidebar button alignment");
+    expect(turn.textContent).not.toContain("Visual references for THIS work order");
+    const preview = within(turn).getByTestId("agent-message-image");
+    const image = within(preview).getByRole("img", { name: "sidebar.png" });
+    expect(image.getAttribute("src")).toBe(forwardedUrl);
+  });
 });
 
 describe("timeStamps", () => {

@@ -92,10 +92,15 @@ def handoff_context(cwd: str, attachments: list[Any], *, session_id: str) -> str
     for index, item in enumerate(attachments, 1):
         if item.kind != "image":
             continue
+        label = str(getattr(item, "name", "") or "").strip()
+        source = f"upload #{index} ({label})" if label else f"upload #{index}"
         try:
             refs.append(get_store().add_file(
-                scope, _upload_path(root, item.reference),
-                source=f"upload #{index}", fresh_scope=fresh_scope,
+                scope,
+                _upload_path(root, item.reference),
+                source=source,
+                fresh_scope=fresh_scope,
+                filename=label,
             ))
         except (OSError, ValueError):
             # No raw client paths in logs or error text; the ordinal identifies the chip.
@@ -113,6 +118,26 @@ def handoff_context(cwd: str, attachments: list[Any], *, session_id: str) -> str
 def handoff_references(attachments: list[Any]) -> list[str]:
     """What a ``user_message`` keeps so :func:`refresh_handoffs` finds its pictures again."""
     return [str(item.reference) for item in attachments if item.kind == "image"]
+
+
+def _event_image_pairs(event: dict[str, Any], since: int) -> list[tuple[str, str]]:
+    """``(reference, filename)`` pairs from one recent ``user_message``, newest first."""
+    if event.get("kind") != "user_message" or int(event.get("ts_ms") or 0) < since:
+        return []
+    payload = event.get("payload") or {}
+    listed = payload.get("visual_references")
+    if not isinstance(listed, list):
+        return []
+    image_names = [
+        str(row.get("name") or "").strip()
+        for row in (payload.get("attachments") or [])
+        if isinstance(row, dict) and row.get("kind") == "image"
+    ]
+    return [
+        (reference, image_names[idx] if idx < len(image_names) else "")
+        for idx, reference in enumerate(listed)
+        if isinstance(reference, str)
+    ][::-1]
 
 
 def refresh_handoffs(
@@ -134,22 +159,27 @@ def refresh_handoffs(
     root = Path(cwd).expanduser().resolve()
     scope = chat_scope(session_id)
     since = (now_ms if now_ms is not None else int(time.time() * 1000)) - _EARLIER_PICTURES_MS
-    references: list[str] = []
+    references: list[tuple[str, str]] = []
+    seen_refs: set[str] = set()
     for event in reversed(events):
-        if event.get("kind") != "user_message" or int(event.get("ts_ms") or 0) < since:
-            continue
-        listed = (event.get("payload") or {}).get("visual_references")
-        for reference in reversed(listed if isinstance(listed, list) else []):
-            if isinstance(reference, str) and reference not in references:
-                references.append(reference)
+        for reference, filename in _event_image_pairs(event, since):
+            if reference not in seen_refs:
+                seen_refs.add(reference)
+                references.append((reference, filename))
         if len(references) >= _EARLIER_PICTURES_MAX:
             break
     refs = []
-    for reference in references[:_EARLIER_PICTURES_MAX]:
+    for reference, filename in references[:_EARLIER_PICTURES_MAX]:
+        source = (
+            f"upload, earlier message ({filename})" if filename else "upload, earlier message"
+        )
         try:
             refs.append(get_store().add_file(
-                scope, _upload_path(root, reference),
-                source="upload, earlier message", fresh=False,
+                scope,
+                _upload_path(root, reference),
+                source=source,
+                fresh=False,
+                filename=filename,
             ))
         except (OSError, ValueError):  # deleted or moved since: that picture is just not offered
             continue

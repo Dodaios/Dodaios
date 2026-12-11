@@ -70,10 +70,15 @@ class ReferencedImage:
     mime: str
     source: str
     sha256: str
+    filename: str = ""
 
     @property
     def name(self) -> str:
         return self.id + _EXTENSIONS[self.mime]
+
+    @property
+    def display_name(self) -> str:
+        return self.filename or self.name
 
 
 def register_chat_parent(side_id: str, parent_id: str) -> None:
@@ -188,9 +193,10 @@ def instruction(refs: list[str], *, lasting: bool = False) -> str:
     )
     return (
         "Visual reference IDs (same order as the attached images): " + ", ".join(refs) + ". "
-        "When handing a task based on these images to delegate (options.image_refs) or "
-        "workspace-orchestrate create, open_workspace or send (image_refs), include the "
-        "relevant IDs. Select only images used by that specific task; never substitute a "
+        "When handing a task to delegate (target='coding_agent' or 'pane:...', image_refs or "
+        "options.image_refs) or workspace-orchestrate create, open_workspace or send "
+        "(image_refs), decide which images are relevant and include only those IDs "
+        "(pass image_refs: [] when the task does not use any images); never substitute a "
         "description or unrelated older screenshots. " + ending
     )
 
@@ -286,6 +292,7 @@ class ImageReferences:
         source: str,
         ttl_s: float = TTL_SECONDS,
         fresh_scope: str = "",
+        filename: str = "",
     ) -> str:
         if not scope or mime not in _EXTENSIONS or not data or len(data) > MAX_BYTES:
             raise ImageReferenceError(
@@ -294,7 +301,14 @@ class ImageReferences:
         with self._lock:
             self._expire()
             key = "img_" + uuid4().hex
-            image = ReferencedImage(key, data, mime, source, hashlib.sha256(data).hexdigest())
+            image = ReferencedImage(
+                key,
+                data,
+                mime,
+                source,
+                hashlib.sha256(data).hexdigest(),
+                filename=filename.strip(),
+            )
             until = self._clock() + max(0, ttl_s)
             owner = fresh_scope or scope
             self._insert(
@@ -318,6 +332,7 @@ class ImageReferences:
         fresh: bool = True,
         ttl_s: float = CHAT_TTL_SECONDS,
         fresh_scope: str = "",
+        filename: str = "",
     ) -> str:
         """Reference a chat upload by its file, under an ID that stays the same.
 
@@ -331,6 +346,7 @@ class ImageReferences:
         """
         key = "img_" + hashlib.sha256(f"{scope}\0{path}".encode()).hexdigest()[:32]
         owner = fresh_scope or scope
+        clean_filename = filename.strip()
         with self._lock:
             self._expire()
             now = self._clock()
@@ -341,6 +357,8 @@ class ImageReferences:
                     fresh_until = now + TTL_SECONDS
                     entry.fresh_until = max(entry.fresh_until, fresh_until)
                     entry.fresh_scopes[owner] = max(entry.fresh_scopes.get(owner, 0.0), fresh_until)
+                if clean_filename and not entry.image.filename:
+                    entry.image = replace(entry.image, filename=clean_filename)
                 self._arm_expiry()
                 return key
         mime = mimetypes.guess_type(path.name)[0] or ""
@@ -351,7 +369,14 @@ class ImageReferences:
         data = path.read_bytes()
         if not data:
             raise ImageReferenceError("The image cannot be handed off (empty image).")
-        image = ReferencedImage(key, data, mime, source, hashlib.sha256(data).hexdigest())
+        image = ReferencedImage(
+            key,
+            data,
+            mime,
+            source,
+            hashlib.sha256(data).hexdigest(),
+            filename=clean_filename,
+        )
         with self._lock:
             self._expire()
             now = self._clock()
@@ -430,7 +455,13 @@ class ImageReferences:
                             continue
                     elif entry.fresh_until <= now:
                         continue
-                out.append({"id": entry.image.id, "source": entry.image.source})
+                out.append(
+                    {
+                        "id": entry.image.id,
+                        "source": entry.image.source,
+                        **({"filename": entry.image.filename} if entry.image.filename else {}),
+                    }
+                )
             return out
 
 

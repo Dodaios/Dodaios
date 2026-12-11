@@ -225,7 +225,12 @@ def _reason_of(data: Any) -> str:
     for key in ("reason", "error", "creation_error", "message"):
         value = data.get(key)
         if isinstance(value, str) and value.strip():
-            return value.strip()
+            reason = value.strip()
+            if data.get("status") == "image_selection_required":
+                available = _format_available_images(data.get("available_images"))
+                if available and available not in reason:
+                    reason = f"{reason} Available image_refs: {available}."
+            return reason
     for delivery in data.get("deliveries") or []:
         if isinstance(delivery, dict):
             said = _first_text(delivery.get("reason"), delivery.get("error"))
@@ -235,6 +240,48 @@ def _reason_of(data: Any) -> str:
                 return f"Delivery {delivery.get('status') or 'failed'}: {said}"
     status = _first_text(data.get("status"), data.get("state"))
     return f"The hand-off ended as {status!r} without a reason." if status else ""
+
+
+def _format_available_images(raw: Any) -> str:
+    if not isinstance(raw, list):
+        return ""
+    parts: list[str] = []
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        img_id = str(row.get("id") or "").strip()
+        if not img_id:
+            continue
+        source = str(row.get("source") or "").strip()
+        parts.append(f"{img_id} ({source})" if source else img_id)
+    return ", ".join(parts)
+
+
+def _image_refs_arg(args: dict[str, Any], options: dict[str, Any]) -> dict[str, Any]:
+    """Extract an explicit ``image_refs`` list (including ``[]``) from top-level or options."""
+    if "image_refs" in args and args["image_refs"] is not None:
+        return {"image_refs": args["image_refs"]}
+    if "image_refs" in options and options["image_refs"] is not None:
+        return {"image_refs": options["image_refs"]}
+    return {}
+
+
+def _coding_agent_create_args(
+    ref: str,
+    task: str,
+    context: str,
+    criteria: str,
+    args: dict[str, Any],
+    options: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "action": "create",
+        "prompt": _brief(task, context, criteria),
+        **_brief_extras(task, context, criteria, options),
+        **({"cli": ref} if ref else {}),
+        **_coding_agent_options(options),
+        **_image_refs_arg(args, options),
+    }
 
 
 class DelegateTool:
@@ -265,8 +312,10 @@ class DelegateTool:
         + AGENT_BRIEF_RULE
         + " options by target: coding_agent: cli, model (omit both to auto-pick the best "
         "healthy subscription using usage, preferences and live quota state), effort, speed "
-        "(e.g. Fast, separate from model), count, folder/project/workspace, mode grid only "
-        "when a terminal, pane or grid was asked for; pane: workspace_id, request_id, while_busy; "
+        "(e.g. Fast, separate from model), count, folder/project/workspace, image_refs (also "
+        "accepted top-level; pass relevant visual reference IDs or [] when no attached image "
+        "is needed), mode grid only when a terminal, pane or grid was asked for; pane: "
+        "workspace_id, request_id, while_busy, image_refs; "
         "team_thread: cwd, seats, mode, title; "
         "mission: action; routine: agent, title, schedule, announce_on_success, services "
         "(every service or site a run needs an account for; 'blocked' means set up but "
@@ -314,6 +363,17 @@ class DelegateTool:
             "wait_timeout_s": {
                 "type": "number",
                 "description": f"With wait=until_done: seconds to wait, 1 to {int(_MAX_WAIT_S)}.",
+            },
+            "image_refs": {
+                "type": "array",
+                "maxItems": 20,
+                "uniqueItems": True,
+                "items": {"type": "string"},
+                "description": (
+                    "For coding_agent and pane targets: IDs of user-attached images or appshots "
+                    "relevant to this task. Pass only the IDs the coding agent needs, or [] when "
+                    "the task uses no images."
+                ),
             },
             "options": {
                 "type": "object",
@@ -366,7 +426,9 @@ class DelegateTool:
             return await self._prepare(kind, ref, tool, args, ctx)
         dispatch_args = {
             k: args.get(k)
-            for k in ("target", "task", "context", "completion_criteria", "reply", "options")
+            for k in (
+                "target", "task", "context", "completion_criteria", "reply", "image_refs", "options"
+            )
             if args.get(k) not in (None, "", {})
         }
 
@@ -405,6 +467,18 @@ class DelegateTool:
         options = args.get("options")
         if options is not None and not isinstance(options, dict):
             return ToolResult(False, None, "options must be an object.")
+        option_refs = options.get("image_refs") if isinstance(options, dict) else None
+        for raw_refs in (args.get("image_refs"), option_refs):
+            if raw_refs is None:
+                continue
+            if (
+                not isinstance(raw_refs, list)
+                or len(raw_refs) > 20
+                or any(not isinstance(item, str) for item in raw_refs)
+            ):
+                return ToolResult(
+                    False, None, "image_refs must be a list of at most 20 image IDs."
+                )
         return parsed[0], parsed[1], wait, min(max(timeout, 1.0), _MAX_WAIT_S)
 
     def _implementation(self, kind: str) -> Any | None:
@@ -470,15 +544,9 @@ class DelegateTool:
                 **({"refs": options["refs"]} if options.get("refs") else {}),
             }
         elif kind == "coding_agent":
-            under = {
-                "action": "create",
-                "prompt": _brief(task, context, criteria),
-                **_brief_extras(task, context, criteria, options),
-                **({"cli": ref} if ref else {}),
-                **_coding_agent_options(options),
-            }
+            under = _coding_agent_create_args(ref, task, context, criteria, args, options)
         elif kind == "pane":
-            return await self._route_pane(ref, tool, task, criteria, context, options, ctx)
+            return await self._route_pane(ref, tool, task, criteria, context, args, options, ctx)
         elif kind == "team_thread":
             sent_back = await _check_team_brief(task, context, criteria, options)
             if sent_back is not None:
@@ -537,6 +605,7 @@ class DelegateTool:
         task: str,
         criteria: str,
         context: str,
+        args: dict[str, Any],
         options: dict[str, Any],
         ctx: ExecutionContext,
     ) -> ToolResult:
@@ -562,7 +631,8 @@ class DelegateTool:
             "request_id": options.get("request_id") or data.get("request_id"),
             "prompt": _brief(task, context, criteria),
             **_brief_extras(task, context, criteria, options),
-            **{k: options[k] for k in ("while_busy", "image_refs") if k in options},
+            **({"while_busy": options["while_busy"]} if "while_busy" in options else {}),
+            **_image_refs_arg(args, options),
         }
         return await self._call("pane", target, tool, send, ctx, summary_task=task)
 
@@ -642,7 +712,12 @@ class DelegateTool:
             status = str((data or {}).get("status") or (data or {}).get("state") or "")
             state = (
                 status
-                if status in ("needs_clarification", "needs_revision", "refused")
+                if status in (
+                    "needs_clarification",
+                    "needs_revision",
+                    "refused",
+                    "image_selection_required",
+                )
                 else "failed"
             )
             return _answer(
@@ -795,6 +870,11 @@ def _answer(
     elif success and job_id:
         output["next_step"] = (
             "Handed over, not done. Check job_status or await_jobs before you say it is finished."
+        )
+    elif state == "image_selection_required":
+        output["next_step"] = (
+            "Nothing was sent. Retry delegate with the relevant IDs in image_refs, or "
+            "image_refs=[] if this task does not use any attached images."
         )
     elif state == "needs_revision":
         output["next_step"] = (

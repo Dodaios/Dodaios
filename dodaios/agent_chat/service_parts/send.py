@@ -600,15 +600,21 @@ class SendMixin(_HostBase):
             # file path stays in the text for the CLI's tools. A turn in a
             # provider cloud, or Codex on a connected computer, cannot take
             # this computer's picture: it keeps the description instead.
-            if plain_chat.native_images_reach(
-                st.selected_runner or _s.session_runner(st.session),
-                str(getattr(st.session, "computer_id", "") or ""),
-            ):
+            runner = st.selected_runner or _s.session_runner(st.session)
+            computer_id = str(getattr(st.session, "computer_id", "") or "")
+            if plain_chat.native_images_reach(runner, computer_id):
                 found = await asyncio.to_thread(
                     plain_chat.image_paths, st.session.cwd, st.attached, limit=None
                 )
                 st.images = tuple(str(path) for path in found)
                 native_pictures = bool(st.images)
+            elif plain_chat.acp_images_reach(runner, computer_id):
+                # ACP agents receive image blocks only if they advertise
+                # ``promptCapabilities.image``; keep descriptions/notes intact.
+                found = await asyncio.to_thread(
+                    plain_chat.image_paths, st.session.cwd, st.attached, limit=None
+                )
+                st.images = tuple(str(path) for path in found)
         if native_pictures:
             st.attached = _s._seen_directly(st.session.cwd, st.attached, st.images)
             st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)

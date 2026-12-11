@@ -38,7 +38,8 @@ async def send_thread(
     while_busy = str(args.get("while_busy") or "refuse").strip().casefold()
     if while_busy not in while_busy_choices:
         raise ValueError(f"while_busy must be one of {', '.join(while_busy_choices)}.")
-    refs = args.get("image_refs", [])
+    raw_refs = args.get("image_refs")
+    refs = [] if raw_refs is None else raw_refs
     image_scope = str(args.get("_image_scope") or "")
     _, request_id = orchestrator._reconcile(args, "send")
     if not is_request_id(request_id):
@@ -154,6 +155,9 @@ async def queue_thread_delivery(
     """Enqueue a follow-up onto the chat thread's shared FIFO send queue."""
     from dodaios.agent_chat import send_queue
     from dodaios.agent_chat.service import SessionBusy
+    from dodaios.core.image_references import ImageReferenceError
+
+    from .chat_threads import _picture_row
 
     service = orchestrator.threads.service()
     if service is None:
@@ -166,6 +170,23 @@ async def queue_thread_delivery(
             "completed": False,
             "reason": "Chat threads are not available in this build.",
         }, None
+
+    prepared_images: tuple[str, list[Any], list[dict[str, Any]]] | None = None
+    queued_attachments: list[dict[str, Any]] | None = None
+    if images:
+        try:
+            prepared_images = await orchestrator.threads.prepare_images(session_id, images)
+        except ImageReferenceError as exc:  # returned as a structured refusal to the caller
+            return {
+                "status": "not_accepted",
+                "target": target,
+                "request_id": request_id,
+                "trace_id": trace_id,
+                "input_written": False,
+                "completed": False,
+                "reason": str(exc),
+            }, None
+        queued_attachments = [_picture_row(item) for item in prepared_images[1]] or None
 
     armed = asyncio.Event()
 
@@ -187,6 +208,7 @@ async def queue_thread_delivery(
                 images=images,
                 when_busy="refuse",
                 brief=brief,
+                prepared_images=prepared_images,
                 _from_queue=True,
             )
             delivering = False
@@ -267,6 +289,7 @@ async def queue_thread_delivery(
             prompt,
             deliver=deliver,
             on_drop=on_drop,
+            attachments=queued_attachments,
         )
     except send_queue.QueueFull:  # returned as a structured refusal to the caller
         return {

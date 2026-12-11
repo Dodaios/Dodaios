@@ -216,9 +216,15 @@ def _never_delivered(receipt: dict) -> bool:
     )
 
 
+def _image_refs(args: dict[str, Any]) -> Any:
+    """Explicit image_refs from args, normalizing ``None`` or omitted to ``[]``."""
+    raw = args.get("image_refs")
+    return [] if raw is None else raw
+
+
 def _assignment(args: dict) -> str:
     """The brief AND its chosen images identify a retry."""
-    return json.dumps([str(args.get("prompt") or "").strip(), args.get("image_refs", [])])
+    return json.dumps([str(args.get("prompt") or "").strip(), _image_refs(args)])
 
 
 def _deliveries_accepted(deliveries: list[dict[str, Any]]) -> bool:
@@ -897,7 +903,7 @@ class WorkspaceOrchestrator:
                                 **target,
                                 "request_id": request_id,
                                 "prompt": prompt,
-                                "image_refs": args.get("image_refs", []),
+                                "image_refs": _image_refs(args),
                                 "_image_scope": args.get("_image_scope", ""),
                                 # Decided once for the creation; a new pane's
                                 # first prompt is not checked a second time.
@@ -1039,7 +1045,7 @@ class WorkspaceOrchestrator:
         origin = current_delegation_origin.get()
         if prompt:
             images = get_store().resolve(
-                str(args.get("_image_scope") or ""), args.get("image_refs", [])
+                str(args.get("_image_scope") or ""), _image_refs(args)
             )
             briefs: list[Any] = [None] * len(created)
             if decision is not None:
@@ -1782,7 +1788,7 @@ class WorkspaceOrchestrator:
                 prompt,
                 trace_id,
                 request_ids=delivery_ids,
-                image_refs=args.get("image_refs", []),
+                image_refs=_image_refs(args),
                 image_scope=args.get("_image_scope", ""),
                 brief=args.get("_brief"),
             )
@@ -2136,7 +2142,7 @@ class WorkspaceOrchestrator:
         # Built here, on the loop, when this is its first use: the reads below
         # that leave the loop must only ever find it, never build it.
         self.threads.service()
-        refs = args.get("image_refs", [])
+        refs = _image_refs(args)
         image_scope = str(args.get("_image_scope") or "")
         creations = await asyncio.to_thread(
             self.creations.receipts, str(args.get("_dispatch_scope") or "")
