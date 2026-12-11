@@ -106,7 +106,7 @@ def should_fast_ack(text: str) -> bool:
 
         if is_voice_control_utterance(cleaned):
             return False
-    except Exception:  # noqa: BLE001 - optional check must never block chat
+    except (ImportError, AttributeError, RuntimeError, ValueError):
         log.debug("fast_ack: voice-control check unavailable", exc_info=True)
     return True
 
@@ -151,7 +151,7 @@ async def compose_fast_ack_line(
             )
             if planned:
                 return planned
-    except Exception:  # noqa: BLE001 - never fail a chat turn on ack lookup
+    except Exception:  # broad-except: best-effort ack lookup must never fail a chat turn
         log.debug("fast_ack: contextual/planned ack unavailable, using fallback", exc_info=True)
     return _pick_fallback(language)
 
@@ -227,8 +227,8 @@ class FastAckGuard:
         try:
             await task
         except asyncio.CancelledError:
-            pass
-        except Exception:  # noqa: BLE001 - best-effort cleanup
+            log.debug("fast_ack: cancelled before emitting confirmation bubble")
+        except Exception:  # broad-except: best-effort background task cleanup
             log.debug("fast_ack: task cleanup ignored error", exc_info=True)
 
     async def _run(self) -> None:
@@ -253,7 +253,7 @@ class FastAckGuard:
             await self._emit_ack(line)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 - a fast ack must never crash a turn
+        except Exception:  # broad-except: a fast ack task must never crash a chat turn
             log.debug("fast_ack: failed to emit confirmation bubble", exc_info=True)
 
 
