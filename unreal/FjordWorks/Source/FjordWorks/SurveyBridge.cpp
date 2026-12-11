@@ -103,7 +103,9 @@ void ASurveyPawn::BeginPlay()
 
 void ASurveyPawn::SpawnConvoys()
 {
-    auto* CarrierMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Fjord/Industry/SM_FjordCarrier.SM_FjordCarrier"));
+    auto* CarrierMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Fjord/Industry/SM_WarArmoredHauler.SM_WarArmoredHauler"));
+    if (!CarrierMesh)
+        CarrierMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Fjord/Industry/SM_FjordCarrier.SM_FjordCarrier"));
     if (!CarrierMesh) return;
     static const TPair<const TCHAR*, const TCHAR*> PatrolPairs[] = {
         { TEXT("summit"), TEXT("foundry") },

@@ -181,6 +181,19 @@ def author():
             frame_mesh = mesh
         elif name == "SM_FjordFoundations":
             found_mesh = mesh
+    war_meshes = {}
+    for name in (
+        "SM_WarBastionWall",
+        "SM_WarWatchtower",
+        "SM_WarCitadelSpire",
+        "SM_WarBlastFurnace",
+        "SM_WarGantryCrane",
+        "SM_WarPowerPylon",
+        "SM_WarArmoredHauler",
+    ):
+        war_meshes[name] = new_mesh(
+            ROOT / "SourceArt" / "Station" / (name + ".gltf"), "/Game/Fjord/Industry", name
+        )
     nature = {
         key: new_mesh(
             TERRAIN / "Scans" / key / ("SM_" + key + ".gltf"), "/Game/Fjord/Nature", "SM_" + key
@@ -226,6 +239,7 @@ def author():
         sector_roles=model.get("sector_roles", {}),
         routes=model.get("routes", []),
         root_dir=ROOT,
+        war_meshes=war_meshes,
     )
     for coastal in ("harbor", "shipyard"):
         if coastal in sites:
