@@ -72,14 +72,16 @@ interface BottomWorkingStatus {
 }
 
 function pushTurnWaitingAgents(turn: TurnItem, seen: Map<string, WaitingAgent>): void {
+  // Finished turns only contribute when backed by structured `backgroundAgents`
+  // (reconciled against live `session.parked_waiting` or live seat-yields).
+  // Legacy `turn.background` string lists from historical turns are ignored
+  // so already-finished delegations from past sessions can never leak back in.
   const source: readonly WaitingAgent[] =
     turn.status === "running"
       ? turn.waitingAgents !== undefined
         ? turn.waitingAgents
         : (turn.waitingOn ?? []).map((name) => ({ id: `name:${name}`, name }))
-      : turn.backgroundAgents !== undefined
-        ? turn.backgroundAgents
-        : (turn.background ?? []).map((name) => ({ id: `name:${name}`, name }));
+      : (turn.backgroundAgents ?? []);
 
   for (const agent of source) {
     const id = agent.id.trim();

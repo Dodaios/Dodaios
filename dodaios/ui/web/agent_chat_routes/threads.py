@@ -305,6 +305,8 @@ async def get_session(
         ensure(session_id)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
     await asyncio.to_thread(_r._decorate_session_title, svc, session, d)
     events = await asyncio.to_thread(svc.store.list_events, session_id, tail=tail)
     if session.surface == "jarvis":
@@ -686,6 +688,8 @@ async def patch_session(
     await _announce_move(svc, session_id, session, current, fields, runner)
     d = session.to_dict()
     d["running"] = svc.is_running(session_id)
+    parked = getattr(svc, "parked_work", None)
+    d["parked_waiting"] = parked.active_agents(session_id) if parked is not None else {}
     await asyncio.to_thread(_r._decorate_session_title, svc, session, d)
     return d
 

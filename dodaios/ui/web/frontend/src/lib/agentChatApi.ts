@@ -110,6 +110,8 @@ export interface AgentChatSession {
   pending_approvals?: string[];
   /** Open question cards the coding agent waits on an answer for. Absent on an older backend. */
   pending_questions?: string[];
+  /** Live remaining delegates per parked turn_id, authoritative from ParkedWorkBoard. */
+  parked_waiting?: Record<string, { id: string; name: string }[]>;
   /**
    * What a running agent waits for while it does nothing itself: background
    * tasks, or one long command. Empty while it works. Absent on an older backend.

@@ -270,6 +270,13 @@ async def test_parked_wait_emits_background_wait_updates_as_delegates_complete(
             {"id": "coding-thread:b", "name": "Agent B"},
             {"id": "coding-thread:c", "name": "Agent C"},
         ]
+        assert svc.parked_work.active_agents(sid) == {
+            first_turn: [
+                {"id": "coding-thread:a", "name": "Agent A"},
+                {"id": "coding-thread:b", "name": "Agent B"},
+                {"id": "coding-thread:c", "name": "Agent C"},
+            ]
+        }
 
         # Complete parked agents one by one and verify live background_wait decrements.
         done["a"] = True
@@ -281,6 +288,12 @@ async def test_parked_wait_emits_background_wait_updates_as_delegates_complete(
                 for e in store.list_events(sid)
             )
         )
+        assert svc.parked_work.active_agents(sid) == {
+            first_turn: [
+                {"id": "coding-thread:b", "name": "Agent B"},
+                {"id": "coding-thread:c", "name": "Agent C"},
+            ]
+        }
         done["b"] = True
         done["c"] = True
         await _until(
@@ -292,6 +305,7 @@ async def test_parked_wait_emits_background_wait_updates_as_delegates_complete(
             )
         )
         await _until(lambda: len(turns) == 3 and not svc.is_running(sid))
+        assert svc.parked_work.active_agents(sid) == {}
     finally:
         svc.parked_work.stop(sid)
         store.close()

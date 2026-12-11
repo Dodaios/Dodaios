@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { reconcileParkedWaiting } from "@/components/agentchat/backgroundWork";
 import {
   ASIDE_ASKED,
   SIDE_THREAD_STARTED,
@@ -636,6 +637,113 @@ describe("DodaiosMessageRow", () => {
     const orderedAfter = chronological(tl.items);
     const afterIds = collectWaitingAgents(orderedAfter).map((a) => a.id);
     expect(afterIds).toEqual(["coding-thread:a", "coding-thread:c", "coding-thread:d"]);
+  });
+
+  it("excludes ancient/settled historical background waits and shows only the 2 genuinely active agents", () => {
+    let tl = EMPTY_TIMELINE;
+    // 1. Historical finished turns from weeks ago with legacy `background` strings (no clearing event).
+    tl = reduceEvent(tl, {
+      seq: 1,
+      ts_ms: 1_000,
+      kind: "turn_started",
+      payload: { turn_id: "t-old-1", provider: "antigravity", model: "gemini-4-neon", effort: "medium", runner: "agy-cli" },
+    });
+    tl = reduceEvent(tl, {
+      seq: 2,
+      ts_ms: 1_500,
+      kind: "turn_finished",
+      payload: {
+        turn_id: "t-old-1",
+        status: "done",
+        background: ["Chat-Output wie Grok", "Review PR #1804", "Agent-Prompts ohne Git-Bremsen"],
+      },
+    });
+    // 2. Another historical turn with structured `background_agents` that settled across an app restart.
+    tl = reduceEvent(tl, {
+      seq: 3,
+      ts_ms: 2_000,
+      kind: "turn_started",
+      payload: { turn_id: "t-old-2", provider: "antigravity", model: "gemini-4-neon", effort: "medium", runner: "agy-cli" },
+    });
+    tl = reduceEvent(tl, {
+      seq: 4,
+      ts_ms: 2_500,
+      kind: "turn_finished",
+      payload: {
+        turn_id: "t-old-2",
+        status: "done",
+        background: ["Old Restarted Agent 1", "Old Restarted Agent 2"],
+        background_agents: [
+          { id: "coding-thread:stale-1", name: "Old Restarted Agent 1" },
+          { id: "coding-thread:stale-2", name: "Old Restarted Agent 2" },
+        ],
+      },
+    });
+    // 3. Current parked turn that genuinely still has 2 live running agents.
+    tl = reduceEvent(tl, {
+      seq: 5,
+      ts_ms: 3_000,
+      kind: "turn_started",
+      payload: { turn_id: "t-current", provider: "antigravity", model: "gemini-4-neon", effort: "medium", runner: "agy-cli" },
+    });
+    tl = reduceEvent(tl, {
+      seq: 6,
+      ts_ms: 3_500,
+      kind: "turn_finished",
+      payload: {
+        turn_id: "t-current",
+        status: "done",
+        background: [
+          "Redesign Settings & Plugins As Centered Overlay Modal",
+          "Survive App Restarts For Dodaios Lead Turns",
+        ],
+        background_agents: [
+          { id: "coding-thread:live-1", name: "Redesign Settings & Plugins As Centered Overlay Modal" },
+          { id: "coding-thread:live-2", name: "Survive App Restarts For Dodaios Lead Turns" },
+        ],
+      },
+    });
+
+    // Even before snapshot reconciliation, legacy `t-old-1` strings are ignored.
+    const beforeReconcile = collectWaitingAgents(chronological(tl.items));
+    expect(beforeReconcile.some((a) => a.name.includes("Review PR #1804"))).toBe(false);
+
+    // Backend snapshot authoritatively confirms only `t-current`'s 2 agents are still live.
+    const reconciled = reconcileParkedWaiting(
+      tl,
+      {
+        "t-current": [
+          { id: "coding-thread:live-1", name: "Redesign Settings & Plugins As Centered Overlay Modal" },
+          { id: "coding-thread:live-2", name: "Survive App Restarts For Dodaios Lead Turns" },
+        ],
+      },
+      false,
+    );
+
+    const ordered = chronological(reconciled.items);
+    const active = collectWaitingAgents(ordered);
+    expect(active).toHaveLength(2);
+    expect(active.map((a) => a.id)).toEqual(["coding-thread:live-1", "coding-thread:live-2"]);
+
+    const status = resolveBottomWorkingStatus(ordered, typingRow(ordered), false);
+    expect(status?.waitingAgents).toHaveLength(2);
+    render(
+      <DodaiosWorkingStatus
+        blocks={status?.blocks}
+        waitingAgents={status?.waitingAgents}
+        testId={status?.testId}
+      />,
+    );
+    const label = screen.getByTestId("dodaios-working-label").textContent ?? "";
+    expect(label).toContain("Waiting for agents (2):");
+    expect(label).not.toContain("Review PR #1804");
+    expect(label).not.toContain("Chat-Output wie Grok");
+
+    // Once all parked waits finish (backend reports `{}`), the bottom indicator disappears.
+    const cleared = reconcileParkedWaiting(tl, {}, false);
+    const orderedCleared = chronological(cleared.items);
+    expect(collectWaitingAgents(orderedCleared)).toEqual([]);
+    expect(resolveBottomWorkingStatus(orderedCleared, typingRow(orderedCleared), false)).toBeNull();
   });
 
   it("renders live-updating status indicators on inline thread:<id> chips in assistant replies", async () => {

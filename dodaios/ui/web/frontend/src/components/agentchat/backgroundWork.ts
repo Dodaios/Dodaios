@@ -62,6 +62,49 @@ export function waitingAgentsFrom(raw: unknown): WaitingAgent[] | undefined {
 }
 
 /**
+ * Reconcile replayed timeline turns against the backend's authoritative live
+ * parked-wait map (`session.parked_waiting`) and running state.
+ *
+ * Historical finished turns whose `turn_finished` recorded `background`
+ * agents before parked waits emitted clearing `background_wait: []` events
+ * (or whose waits settled/expired across restarts) are stripped so they
+ * never leak into the live "Waiting for agents (N)" indicator.
+ */
+export function reconcileParkedWaiting<T extends { items: TimelineItem[] }>(
+  timeline: T,
+  parkedWaiting: Readonly<Record<string, readonly { id: string; name: string }[]>> | undefined,
+  sessionRunning?: boolean,
+): T {
+  if (parkedWaiting === undefined && sessionRunning !== false) return timeline;
+  let changed = false;
+  const items = timeline.items.map((item) => {
+    if (item.type !== "turn") return item;
+    if (item.status === "running") {
+      if (
+        sessionRunning === false &&
+        ((item.waitingOn?.length ?? 0) > 0 || (item.waitingAgents?.length ?? 0) > 0)
+      ) {
+        changed = true;
+        return { ...item, waitingOn: undefined, waitingAgents: undefined };
+      }
+      return item;
+    }
+    if (parkedWaiting === undefined) return item;
+    const live = waitingAgentsFrom(parkedWaiting[item.id]);
+    if (live && live.length > 0) {
+      changed = true;
+      return { ...item, background: live.map((a) => a.name), backgroundAgents: live };
+    }
+    if ((item.background?.length ?? 0) > 0 || (item.backgroundAgents?.length ?? 0) > 0) {
+      changed = true;
+      return { ...item, background: undefined, backgroundAgents: undefined };
+    }
+    return item;
+  });
+  return changed ? { ...timeline, items } : timeline;
+}
+
+/**
  * The turn is open but nobody is writing: it has said what it had to say and
  * only waits for work it started elsewhere (background tasks, agents it sent
  * out). Such a turn is not the assistant typing.

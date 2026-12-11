@@ -252,6 +252,9 @@ class ParkedWorkBoard:
         )
         self._parked.setdefault(session_id, []).append(parked)
         gate.on_change = lambda: self._save_parked(session_id, parked)
+        gate.on_pending_change = (
+            lambda pending: self._emit_wait(session_id, parked.turn_id, pending)
+        )
         self._save_parked(session_id, parked)
         parked.task = asyncio.create_task(
             self._carry(session_id, parked), name=f"voice-parked-{turn_id[:12]}"
@@ -394,6 +397,21 @@ class ParkedWorkBoard:
 
     def running(self, session_id: str) -> list[ParkedWork]:
         return list(self._parked.get(session_id, ()))
+
+    def active_agents(self, session_id: str) -> dict[str, list[dict[str, str]]]:
+        """Live remaining delegates per parked turn_id (excluding reported waits)."""
+        out: dict[str, list[dict[str, str]]] = {}
+        for item in self.running(session_id):
+            if item.reported:
+                continue
+            remaining = [
+                {"id": key, "name": work.name}
+                for key, work in item.gate.work.items()
+                if key not in item.gate.delivered
+            ]
+            if remaining:
+                out[item.turn_id] = remaining
+        return out
 
     def stop(self, session_id: str) -> int:
         """Drop the chat's background waits; the delegated work itself runs on.

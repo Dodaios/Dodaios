@@ -52,6 +52,7 @@ import {
   type PatchSessionInput,
   type ProviderHealth,
 } from "@/lib/agentChatApi";
+import { reconcileParkedWaiting } from "@/components/agentchat/backgroundWork";
 import { CONVERSATION_CLEARED, EMPTY_TIMELINE, localStopEvent, markApprovalAnswering, noteApprovalRule, reduceEvent, reduceEvents, runningTurn, settleApproval, type Timeline, type TurnItem } from "@/components/agentchat/reduce";
 import { isClearCommand } from "@/lib/threadClear";
 import { markAnswered } from "@/components/society/attention/attentionStore";
@@ -681,7 +682,11 @@ export function createAgentChatStore(
             return;
           }
           const base = afterSeq > 0 ? prev.timeline : EMPTY_TIMELINE;
-          const tl = reduceEvents(base, frame.events ?? []);
+          const tl = reconcileParkedWaiting(
+            reduceEvents(base, frame.events ?? []),
+            frame.session.parked_waiting,
+            frame.session.running,
+          );
           const existing = prev.sessions.find((row) => row.session_id === frame.session!.session_id) ?? (prev.activeSession?.session_id === frame.session!.session_id ? prev.activeSession : undefined);
           const session = aligned(mergeSessionRow(existing, frame.session), tl);
           const sessions = prev.sessions.map((row) => (row.session_id !== session.session_id ? row : surface === "agent" ? session : aligned(row, tl)));
@@ -1248,7 +1253,13 @@ export function createAgentChatStore(
         // A sweep down the list reads one or two threads, not every one it crosses.
         if (preloads.size >= PRELOAD_LIMIT) return;
         const loading = fetchAgentChatSession(sessionId)
-          .then(({ events }) => reduceEvents(EMPTY_TIMELINE, events))
+          .then(({ session, events }) =>
+            reconcileParkedWaiting(
+              reduceEvents(EMPTY_TIMELINE, events),
+              session.parked_waiting,
+              session.running,
+            ),
+          )
           .catch(() => null);
         preloads.set(sessionId, loading);
         void loading.then((read) => {
