@@ -17,6 +17,7 @@ from dodaios.agentic_ide.turn_checkpoints import (
     capture_turn_checkpoint,
     checkpoint_ref_for,
     diff_checkpoint_to_head,
+    get_turn_checkpoint_diff,
     list_checkpoints,
     restore_checkpoint,
 )
@@ -205,3 +206,90 @@ def test_checkpoint_routes_list_and_revert(tmp_path: Path) -> None:
     assert (repo / "app.py").read_text(encoding="utf-8") == "print('turn-1')\n"
     assert svc.emitted[-1][1]["kind"] == "checkpoint_reverted"
     assert svc.emitted[-1][1]["payload"]["restore_code"] is True
+
+
+def test_get_turn_checkpoint_diff_isolates_each_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+
+    # Turn 1 edits file A (app.py).
+    (repo / "app.py").write_text("print('v1')\nprint('from-turn-1')\n", encoding="utf-8")
+    cp1 = capture_turn_checkpoint(repo, "sess-diff", "turn-1")
+    assert cp1 is not None
+
+    # Turn 2 creates file B (feature.py) while leaving app.py at Turn 1's state.
+    (repo / "feature.py").write_text("def greet():\n    return 'hi'\n", encoding="utf-8")
+    cp2 = capture_turn_checkpoint(repo, "sess-diff", "turn-2")
+    assert cp2 is not None
+
+    # Turn 1 diff compares against its parent commit (cp1.ref^) and shows only app.py.
+    diff1 = get_turn_checkpoint_diff(repo, "sess-diff", "turn-1")
+    assert diff1.turn_id == "turn-1"
+    assert diff1.ref == cp1.ref
+    assert diff1.base_ref == f"{cp1.ref}^"
+    assert [(f.path, f.added, f.removed) for f in diff1.files] == [("app.py", 1, 0)]
+    assert "+print('from-turn-1')" in diff1.patch
+    assert "feature.py" not in diff1.patch
+    assert diff1.truncated is False
+
+    # Turn 2 diff compares against cp1.ref and shows ONLY feature.py (never app.py).
+    diff2 = get_turn_checkpoint_diff(repo, "sess-diff", "turn-2")
+    assert diff2.turn_id == "turn-2"
+    assert diff2.ref == cp2.ref
+    assert diff2.base_ref == cp1.ref
+    assert [(f.path, f.added, f.removed) for f in diff2.files] == [("feature.py", 2, 0)]
+    assert "+def greet():" in diff2.patch
+    assert "app.py" not in diff2.patch
+    assert diff2.truncated is False
+
+    # Truncation caps patch length while preserving full file stats.
+    capped = get_turn_checkpoint_diff(repo, "sess-diff", "turn-2", max_chars=24)
+    assert capped.truncated is True
+    assert len(capped.patch) == 24
+    assert [f.path for f in capped.files] == ["feature.py"]
+
+    # Missing turn raises not_found; non-git folder raises not_repo.
+    with pytest.raises(GitError) as missing_exc:
+        get_turn_checkpoint_diff(repo, "sess-diff", "no-such-turn")
+    assert missing_exc.value.code == "not_found"
+
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    with pytest.raises(GitError) as non_repo_exc:
+        get_turn_checkpoint_diff(plain, "sess-diff", "turn-1")
+    assert non_repo_exc.value.code == "not_repo"
+
+
+def test_checkpoint_diff_route_returns_turn_scoped_diff(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path / "repo")
+
+    (repo / "app.py").write_text("print('turn-1')\n", encoding="utf-8")
+    cp1 = capture_turn_checkpoint(repo, "s-diff", "t-1")
+    assert cp1 is not None
+
+    (repo / "only_t2.py").write_text("VALUE = 42\n", encoding="utf-8")
+    cp2 = capture_turn_checkpoint(repo, "s-diff", "t-2")
+    assert cp2 is not None
+
+    app = FastAPI()
+    app.include_router(checkpoint_router)
+    svc = _FakeAgentChatService({"s-diff": _FakeSession(session_id="s-diff", cwd=str(repo))})
+    app.state.agent_chat = svc
+    client = TestClient(app)
+
+    resp = client.get("/api/agent-chat/sessions/s-diff/checkpoints/t-2/diff")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["turn_id"] == "t-2"
+    assert body["ref"] == cp2.ref
+    assert body["base_ref"] == cp1.ref
+    assert body["files"] == [{"path": "only_t2.py", "added": 1, "removed": 0}]
+    assert "+VALUE = 42" in body["patch"]
+    assert "app.py" not in body["patch"]
+    assert body["truncated"] is False
+
+    # Missing turn and missing session return 404.
+    assert client.get("/api/agent-chat/sessions/s-diff/checkpoints/unknown/diff").status_code == 404
+    assert client.get("/api/agent-chat/sessions/missing/checkpoints/t-2/diff").status_code == 404

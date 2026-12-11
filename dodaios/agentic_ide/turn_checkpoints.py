@@ -31,6 +31,7 @@ from .git_ops import GitError
 
 #: Hidden ref namespace outside ``refs/heads`` so checkpoints never pollute branches.
 CHECKPOINT_REF_PREFIX = "refs/dodaios/checkpoints/"
+_EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 _SUBJECT_MARK = "turn-checkpoint "
 _SAFETY_SUBJECT_MARK = "pre-revert-checkpoint "
 # Checkpoints are created by the app, also on a machine with no git identity set.
@@ -66,6 +67,33 @@ class RestoreResult:
     safety_ref: str | None
     files_restored: list[str]
     restored_count: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(slots=True)
+class TurnDiffFile:
+    """Per-file line addition/deletion counts for a turn-scoped checkpoint diff."""
+
+    path: str
+    added: int
+    removed: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(slots=True)
+class TurnCheckpointDiff:
+    """Unified git diff scoped to a single turn's checkpoint."""
+
+    turn_id: str
+    ref: str
+    base_ref: str
+    files: list[TurnDiffFile]
+    patch: str
+    truncated: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -180,6 +208,7 @@ def capture_turn_checkpoint(
             "session_id": session_id,
             "turn_id": turn_id,
             "files_changed": files_changed,
+            "created_at_ns": time.time_ns(),
         },
         ensure_ascii=True,
     )
@@ -199,11 +228,10 @@ def capture_turn_checkpoint(
     )
 
 
-def list_checkpoints(folder: str | Path, session_id: str) -> list[TurnCheckpoint]:
-    """List saved turn checkpoints for ``session_id`` in ``folder``, newest first."""
-    repo_root = _repo_root(folder)
-    if repo_root is None:
-        return []
+def _list_checkpoints_with_ns(
+    repo_root: Path, session_id: str
+) -> list[tuple[TurnCheckpoint, int]]:
+    """Read saved turn checkpoints for ``session_id`` with sub-second ordering timestamps."""
     safe_session = safe_ref_segment(session_id, "session")
     session_prefix = f"{CHECKPOINT_REF_PREFIX}{safe_session}/"
     turn_prefix = f"{session_prefix}turn-"
@@ -223,7 +251,7 @@ def list_checkpoints(folder: str | Path, session_id: str) -> list[TurnCheckpoint
             git_ops._reason(listing),
         )
         return []
-    entries: list[TurnCheckpoint] = []
+    entries: list[tuple[TurnCheckpoint, int]] = []
     for line in listing.stdout.splitlines():
         ref, commit, parent, stamp, subject = ([*line.split("\t", 4), "", "", "", ""])[:5]
         if not ref.startswith(turn_prefix) or not subject.startswith(_SUBJECT_MARK):
@@ -232,18 +260,114 @@ def list_checkpoints(folder: str | Path, session_id: str) -> list[TurnCheckpoint
             meta = json.loads(subject[len(_SUBJECT_MARK) :])
         except ValueError:  # a ref written outside this module
             continue
+        created_at = int(stamp) if stamp.isdigit() else 0
+        raw_ns = meta.get("created_at_ns")
+        created_at_ns = int(raw_ns) if isinstance(raw_ns, int) else created_at * 1_000_000_000
         entries.append(
-            TurnCheckpoint(
-                session_id=str(meta.get("session_id") or session_id),
-                turn_id=str(meta.get("turn_id") or ref[len(turn_prefix) :]),
-                ref=ref,
-                commit=commit,
-                head=parent.split(" ")[0] if parent else "",
-                created_at=int(stamp) if stamp.isdigit() else 0,
-                files_changed=int(meta.get("files_changed") or 0),
+            (
+                TurnCheckpoint(
+                    session_id=str(meta.get("session_id") or session_id),
+                    turn_id=str(meta.get("turn_id") or ref[len(turn_prefix) :]),
+                    ref=ref,
+                    commit=commit,
+                    head=parent.split(" ")[0] if parent else "",
+                    created_at=created_at,
+                    files_changed=int(meta.get("files_changed") or 0),
+                ),
+                created_at_ns,
             )
         )
     return entries
+
+
+def list_checkpoints(folder: str | Path, session_id: str) -> list[TurnCheckpoint]:
+    """List saved turn checkpoints for ``session_id`` in ``folder``, newest first."""
+    repo_root = _repo_root(folder)
+    if repo_root is None:
+        return []
+    return [cp for cp, _ns in _list_checkpoints_with_ns(repo_root, session_id)]
+
+
+def _parse_numstat(output: str) -> list[TurnDiffFile]:
+    """Parse ``git diff --no-color --numstat`` lines into :class:`TurnDiffFile` entries."""
+    files: list[TurnDiffFile] = []
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t", 2)
+        if len(parts) != 3:
+            continue
+        added_raw, removed_raw, path = parts
+        added = int(added_raw) if added_raw.isdigit() else 0
+        removed = int(removed_raw) if removed_raw.isdigit() else 0
+        files.append(TurnDiffFile(path=path, added=added, removed=removed))
+    return files
+
+
+def get_turn_checkpoint_diff(
+    folder: str | Path,
+    session_id: str,
+    turn_id: str,
+    *,
+    max_chars: int = 80_000,
+) -> TurnCheckpointDiff:
+    """Return the turn-scoped diff between ``turn_id`` and its predecessor checkpoint.
+
+    If ``turn_id`` is the first checkpoint in the session, diffs against its parent
+    commit (``<ref>^``), or Git's empty tree when the checkpoint is a root commit.
+    """
+    repo_root = _repo_root(folder)
+    if repo_root is None:
+        raise GitError("Folder is not a git repository.", code="not_repo")
+    target_ref = checkpoint_ref_for(session_id, turn_id)
+    ordered = sorted(
+        _list_checkpoints_with_ns(repo_root, session_id),
+        key=lambda item: (item[0].created_at, item[1], item[0].ref),
+    )
+    target_idx = next(
+        (idx for idx, (cp, _ns) in enumerate(ordered) if cp.ref == target_ref),
+        None,
+    )
+    if target_idx is None:
+        raise GitError(f"Checkpoint {target_ref!r} was not found.", code="not_found")
+
+    if target_idx > 0:
+        base_ref = ordered[target_idx - 1][0].ref
+        base_arg = base_ref
+    else:
+        parent_probe = git_ops._run(["rev-parse", "--verify", f"{target_ref}^"], repo_root)
+        if parent_probe.returncode == 0:
+            base_ref = f"{target_ref}^"
+            base_arg = base_ref
+        else:
+            base_ref = ""
+            base_arg = _EMPTY_TREE
+
+    numstat = _git(
+        ["diff", "--no-color", "--numstat", base_arg, target_ref],
+        repo_root,
+        what="stat turn checkpoint diff",
+    )
+    files = _parse_numstat(numstat)
+
+    patch = _git(
+        ["diff", "--no-color", base_arg, target_ref],
+        repo_root,
+        what="diff turn checkpoint",
+    )
+    truncated = False
+    if max_chars > 0 and len(patch) > max_chars:
+        patch = patch[:max_chars]
+        truncated = True
+
+    return TurnCheckpointDiff(
+        turn_id=turn_id,
+        ref=target_ref,
+        base_ref=base_ref,
+        files=files,
+        patch=patch,
+        truncated=truncated,
+    )
 
 
 def _resolve_checkpoint_tree(repo_root: Path, ref: str) -> str:
@@ -380,9 +504,12 @@ __all__ = [
     "CHECKPOINT_REF_PREFIX",
     "RestoreResult",
     "TurnCheckpoint",
+    "TurnCheckpointDiff",
+    "TurnDiffFile",
     "capture_turn_checkpoint",
     "checkpoint_ref_for",
     "diff_checkpoint_to_head",
+    "get_turn_checkpoint_diff",
     "list_checkpoints",
     "restore_checkpoint",
     "safe_ref_segment",

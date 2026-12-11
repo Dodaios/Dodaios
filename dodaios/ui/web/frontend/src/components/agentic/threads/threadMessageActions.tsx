@@ -4,10 +4,16 @@
  */
 import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Copy, GitFork, Loader2, Pause, Play, RotateCcw, Square, Volume2, VolumeX, X } from "lucide-react";
+import { Check, Copy, FileDiff, GitFork, Loader2, Pause, Play, RotateCcw, Square, Volume2, VolumeX, X } from "lucide-react";
 
 import { fill, useT } from "@/i18n";
-import { fetchSessionCheckpoints, revertSessionCheckpoint, type RevertCheckpointResult } from "@/lib/checkpointApi";
+import {
+  fetchSessionCheckpoints,
+  fetchTurnCheckpointDiff,
+  revertSessionCheckpoint,
+  type RevertCheckpointResult,
+  type TurnCheckpointDiff,
+} from "@/lib/checkpointApi";
 import { robustCopy } from "@/lib/clipboard";
 import { readAloudPhase, stopReadAloud, toggleReadAloud, useReadAloud } from "@/lib/readAloud";
 import { cn } from "@/lib/utils";
@@ -251,6 +257,185 @@ export function RevertTurnButton({
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               {t("thread_turn.revert_confirm")}
             </button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function diffLineClass(line: string): string {
+  if (line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("--- ") || line.startsWith("+++ ")) {
+    return "bg-secondary/40 font-semibold text-muted-foreground";
+  }
+  if (line.startsWith("@@")) {
+    return "bg-secondary/60 text-muted-foreground";
+  }
+  if (line.startsWith("+")) {
+    return "diff-line-add bg-success/10 text-success";
+  }
+  if (line.startsWith("-")) {
+    return "diff-line-del bg-destructive/10 text-destructive";
+  }
+  return "text-foreground/85";
+}
+
+/**
+ * Opens a modal showing the turn-scoped git diff for a saved per-turn
+ * checkpoint (only the changes introduced by this turn vs the previous turn).
+ */
+export function TurnDiffButton({
+  turnId,
+  sessionId,
+  disabled,
+}: {
+  turnId: string;
+  sessionId: string;
+  disabled?: boolean;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [diff, setDiff] = useState<TurnCheckpointDiff | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    setDiff(null);
+    setCopied(false);
+    void fetchTurnCheckpointDiff(sessionId, turnId)
+      .then((data) => {
+        if (!cancelled) setDiff(data);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, sessionId, turnId]);
+
+  const label = t("thread_turn.view_turn_diff");
+  const patchLines = diff?.patch ? diff.patch.split("\n") : [];
+
+  return (
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Trigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          disabled={disabled}
+          data-testid="thread-turn-diff-btn"
+          className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+        >
+          <FileDiff className="h-3.5 w-3.5" />
+        </button>
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px]" />
+        <Dialog.Content
+          data-testid="thread-turn-diff-dialog"
+          className="fixed left-1/2 top-1/2 z-50 flex max-h-[82vh] w-[min(860px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-border bg-popover p-5 text-popover-foreground shadow-float focus:outline-none"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <Dialog.Title className="text-base font-semibold text-foreground-strong">
+                {t("thread_turn.turn_diff_title")}
+              </Dialog.Title>
+              <Dialog.Description className="mt-0.5 text-xs text-muted-foreground">
+                {diff
+                  ? fill(t("thread_turn.turn_diff_files_count"), { count: String(diff.files.length) })
+                  : t("thread_turn.view_turn_diff")}
+              </Dialog.Description>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {diff && diff.patch && (
+                <button
+                  type="button"
+                  data-testid="thread-turn-diff-copy"
+                  onClick={() => {
+                    void robustCopy(diff.patch).then(() => {
+                      setCopied(true);
+                      window.setTimeout(() => setCopied(false), 1200);
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied ? t("thread_turn.turn_diff_copied") : t("thread_turn.turn_diff_copy_patch")}
+                </button>
+              )}
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  aria-label={t("thread_turn.turn_diff_close")}
+                  className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </Dialog.Close>
+            </div>
+          </div>
+
+          <div className="mt-3 flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+            {loading && (
+              <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>{t("thread_turn.turn_diff_loading")}</span>
+              </div>
+            )}
+
+            {!loading && error && (
+              <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {error}
+              </p>
+            )}
+
+            {!loading && !error && diff && diff.files.length === 0 && !diff.patch.trim() && (
+              <p className="py-6 text-sm text-muted-foreground">{t("thread_turn.turn_diff_empty")}</p>
+            )}
+
+            {!loading && !error && diff && diff.files.length > 0 && (
+              <ul
+                data-testid="thread-turn-diff-files"
+                className="max-h-32 shrink-0 space-y-1 overflow-y-auto rounded-lg border border-border/70 bg-secondary/35 px-3 py-2 font-mono text-xs scrollbar-jarvis"
+              >
+                {diff.files.map((file) => (
+                  <li key={file.path} className="flex items-center justify-between gap-3">
+                    <span className="min-w-0 truncate text-foreground">{file.path}</span>
+                    <span className="inline-flex shrink-0 items-baseline gap-1.5 tabular-nums">
+                      {file.added > 0 && <span className="text-success">+{file.added}</span>}
+                      {file.removed > 0 && <span className="text-destructive">-{file.removed}</span>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {!loading && !error && diff && diff.truncated && (
+              <p className="text-xs text-muted-foreground">{t("thread_turn.turn_diff_truncated")}</p>
+            )}
+
+            {!loading && !error && diff && patchLines.length > 0 && (
+              <pre
+                data-testid="thread-turn-diff-patch"
+                className="m-0 min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-card py-2 font-mono text-xs leading-5 scrollbar-jarvis"
+              >
+                {patchLines.map((line, index) => (
+                  <div key={index} className={cn("whitespace-pre px-3", diffLineClass(line))}>
+                    {line || " "}
+                  </div>
+                ))}
+              </pre>
+            )}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

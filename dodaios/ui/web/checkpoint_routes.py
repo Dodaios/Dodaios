@@ -14,6 +14,7 @@ from dodaios.agentic_ide.git_ops import GitError
 from dodaios.agentic_ide.turn_checkpoints import (
     checkpoint_ref_for,
     diff_checkpoint_to_head,
+    get_turn_checkpoint_diff,
     list_checkpoints,
     restore_checkpoint,
 )
@@ -66,6 +67,34 @@ def list_session_checkpoints(session_id: str, request: Request) -> dict[str, Any
             }
         )
     return {"session_id": session_id, "checkpoints": rows}
+
+
+@router.get(
+    "/sessions/{session_id}/checkpoints/{turn_id}/diff",
+    summary="Get the turn-scoped git diff for a saved turn checkpoint",
+    description=(
+        "Returns the files changed and unified diff introduced by a single turn "
+        "compared to the previous checkpoint in the session (or its parent commit)."
+    ),
+)
+def get_session_checkpoint_diff(
+    session_id: str,
+    turn_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    svc = _require_service(request)
+    session = svc.store.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    cwd = str(getattr(session, "cwd", "") or "").strip()
+    if not cwd:
+        raise HTTPException(status_code=400, detail="session has no working folder")
+    try:
+        diff = get_turn_checkpoint_diff(cwd, session_id, turn_id)
+    except GitError as exc:
+        status_code = 404 if exc.code == "not_found" else 400
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    return diff.to_dict()
 
 
 @router.post(

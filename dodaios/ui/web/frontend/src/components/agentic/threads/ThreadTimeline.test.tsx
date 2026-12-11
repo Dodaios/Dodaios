@@ -712,3 +712,61 @@ describe("runner switched divider", () => {
     expect(pill.textContent).toBe("Switched from codex-cli · gpt-5-codex to agy-cli · gemini-3-pro");
   });
 });
+
+describe("turn checkpoint diff viewer", () => {
+  it("opens the turn-scoped diff dialog with changed files and unified patch", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          turn_id: "turn-diff-1",
+          ref: "refs/dodaios/checkpoints/s1/turn-turn-diff-1",
+          base_ref: "refs/dodaios/checkpoints/s1/turn-turn-0",
+          files: [{ path: "src/feature.ts", added: 2, removed: 1 }],
+          patch: [
+            "diff --git a/src/feature.ts b/src/feature.ts",
+            "@@ -1,2 +1,3 @@",
+            "-const oldVal = 1;",
+            "+const newVal = 2;",
+            "+export { newVal };",
+          ].join("\n"),
+          truncated: false,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    const checkpointedTurn: TurnItem = {
+      ...turn([{ kind: "text", id: "a", text: "Updated feature.ts." }]),
+      id: "turn-diff-1",
+      checkpoint: {
+        ref: "refs/dodaios/checkpoints/s1/turn-turn-diff-1",
+        commit: "abc1234",
+        filesChanged: 1,
+      },
+    };
+    try {
+      render(<ThreadTimeline items={[checkpointedTurn]} sessionId="s1" bottomInset={0} />);
+      const diffBtn = screen.getByTestId("thread-turn-diff-btn");
+      expect(screen.getByTestId("thread-revert-turn")).toBeTruthy();
+
+      fireEvent.click(diffBtn);
+
+      const dialog = await screen.findByTestId("thread-turn-diff-dialog");
+      expect(dialog).toBeTruthy();
+      const filesList = await screen.findByTestId("thread-turn-diff-files");
+      expect(filesList.textContent).toContain("src/feature.ts");
+      expect(filesList.textContent).toContain("+2");
+      expect(filesList.textContent).toContain("-1");
+
+      const patchView = screen.getByTestId("thread-turn-diff-patch");
+      expect(patchView.textContent).toContain("+const newVal = 2;");
+      expect(patchView.textContent).toContain("-const oldVal = 1;");
+      expect(screen.getByTestId("thread-turn-diff-copy")).toBeTruthy();
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "/api/agent-chat/sessions/s1/checkpoints/turn-diff-1/diff",
+        { cache: "no-store" },
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+});

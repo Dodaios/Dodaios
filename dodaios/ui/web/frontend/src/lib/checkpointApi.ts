@@ -32,6 +32,21 @@ export interface RevertCheckpointResult {
   restored_count: number;
 }
 
+export interface TurnCheckpointDiffFile {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+export interface TurnCheckpointDiff {
+  turn_id: string;
+  ref: string;
+  base_ref: string;
+  files: TurnCheckpointDiffFile[];
+  patch: string;
+  truncated: boolean;
+}
+
 async function parseJson<T>(response: Response, fallback: string): Promise<T> {
   if (response.ok) return (await response.json()) as T;
   let detail = fallback;
@@ -70,4 +85,15 @@ export async function revertSessionCheckpoint(
     },
   );
   return parseJson<RevertCheckpointResult>(res, "Could not revert to checkpoint");
+}
+
+export async function fetchTurnCheckpointDiff(
+  sessionId: string,
+  turnId: string,
+): Promise<TurnCheckpointDiff> {
+  const res = await fetch(
+    `/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(turnId)}/diff`,
+    { cache: "no-store" },
+  );
+  return parseJson<TurnCheckpointDiff>(res, "Could not load turn diff");
 }
