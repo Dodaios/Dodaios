@@ -3785,6 +3785,13 @@
       "title": "Nós enquanto são criados",
       "open_title": "Abrir os nós enquanto são criados",
       "open_description": "Quando um agente cria um documento, uma planilha ou outro nó na conversa que você está vendo, ele abre ao lado da conversa e você acompanha a escrita."
+    },
+    "keep_awake": {
+      "title": "Manter o computador acordado durante execuções",
+      "description": "Impede que este computador entre em suspensão enquanto pelo menos um turno de agente estiver ativo.",
+      "enabled_toast": "Modo acordado ativado — este computador permanecerá acordado durante execuções ativas.",
+      "disabled_toast": "Modo acordado desactivado.",
+      "unsupported": "O modo acordado não está disponível neste host."
     }
   },
   "telephony_view": {
@@ -9325,7 +9332,8 @@
         "session_diff_badge": "Alterações de {pane}",
         "follow_clear_lock": "Remover o bloqueio antigo do git",
         "follow_clear_lock_title": "Remover o bloqueio do git que existe desde {since}?",
-        "follow_clear_lock_body": "Um comando do git interrompido deixou .git/index.lock para trás, e isso impede que esta app se atualize. Remova só se nenhum comando do git estiver rodando nesta pasta."
+        "follow_clear_lock_body": "Um comando do git interrompido deixou .git/index.lock para trás, e isso impede que esta app se atualize. Remova só se nenhum comando do git estiver rodando nesta pasta.",
+        "generate_message": "Gerar mensagem de commit com IA"
       }
     },
     "skills": {

@@ -1264,6 +1264,14 @@ def set_background_keep_running(enabled: bool, *, path: Path = DEFAULT_CONFIG_FI
     _patch_table(path, "background", "keep_agents_running", bool(enabled))
 
 
+def set_keep_awake(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Persist ``[agentic_ide] keep_awake`` in jarvis.toml.
+
+    Applied live via :func:`dodaios.core.power_awake.keep_awake_manager`.
+    """
+    _patch_table(path, "agentic_ide", "keep_awake", bool(enabled))
+
+
 def set_agent_server(
     *, persistent: bool, server_url: str = "", path: Path = DEFAULT_CONFIG_FILE,
 ) -> None:

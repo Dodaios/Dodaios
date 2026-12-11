@@ -229,6 +229,7 @@ _FIRST_PAINT_MODULES: tuple[tuple[str, str], ...] = (
     ("dodaios.ui.web.local_voice_routes", "router"),
     ("dodaios.ui.web.desktop_routes", "router"),
     ("dodaios.ui.web.profile_routes", "router"),
+    ("dodaios.ui.web.keep_awake_routes", "router"),
     ("dodaios.ui.web.settings_routes", "router"),
     ("dodaios.ui.web.attention_routes", "router"),
     ("dodaios.ui.web.status_light_routes", "router"),

@@ -3785,6 +3785,13 @@
       "title": "Nodes as they are built",
       "open_title": "Open nodes as they are built",
       "open_description": "When an agent makes a document, a sheet or another node in the conversation you are looking at, it opens beside the conversation and you watch it being written."
+    },
+    "keep_awake": {
+      "title": "Keep computer awake during runs",
+      "description": "Prevent this computer from going to sleep while at least one coding agent turn is actively running.",
+      "enabled_toast": "Keep awake enabled — this computer will stay awake during active agent runs.",
+      "disabled_toast": "Keep awake disabled.",
+      "unsupported": "Keep awake is not available on this host."
     }
   },
   "telephony_view": {
@@ -9325,7 +9332,8 @@
         "session_diff_badge": "Changes by {pane}",
         "follow_clear_lock": "Remove the Stale Git Lock",
         "follow_clear_lock_title": "Remove the git lock left since {since}?",
-        "follow_clear_lock_body": "A git command that was stopped mid-way left .git/index.lock behind, and it keeps this app from updating. Remove it only if no git command is running in this folder."
+        "follow_clear_lock_body": "A git command that was stopped mid-way left .git/index.lock behind, and it keeps this app from updating. Remove it only if no git command is running in this folder.",
+        "generate_message": "Generate commit message with AI"
       }
     },
     "skills": {

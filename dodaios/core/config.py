@@ -2639,7 +2639,6 @@ class AgenticIdeConfig(BaseModel):
 
     # AP-16: a key written by a NEWER install must not fail this one's boot.
     model_config = ConfigDict(extra="allow")
-
     glm: GlmCodingPlanConfig = Field(default_factory=GlmCodingPlanConfig)
 
     prompt_writer: str = Field(
@@ -2684,6 +2683,7 @@ class AgenticIdeConfig(BaseModel):
             "what was already collected."
         ),
     )
+    keep_awake: bool = Field(default=False, description="Keep host awake while agent turns run.")
 
     model_fallback: bool = Field(
         default=True,

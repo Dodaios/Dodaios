@@ -3785,6 +3785,13 @@
       "title": "Nodos mientras se crean",
       "open_title": "Abrir los nodos mientras se crean",
       "open_description": "Cuando un agente crea un documento, una hoja u otro nodo en la conversación que estás viendo, se abre junto a la conversación y ves cómo se escribe."
+    },
+    "keep_awake": {
+      "title": "Mantener el equipo despierto durante ejecuciones",
+      "description": "Evita que este equipo entre en suspensión mientras haya al menos un turno de agente activo.",
+      "enabled_toast": "Modo despierto activado — el equipo permanecerá despierto durante ejecuciones activas.",
+      "disabled_toast": "Modo despierto desactivado.",
+      "unsupported": "El modo despierto no está disponible en este host."
     }
   },
   "telephony_view": {
@@ -9325,7 +9332,8 @@
         "session_diff_badge": "Cambios de {pane}",
         "follow_clear_lock": "Quitar el bloqueo de git antiguo",
         "follow_clear_lock_title": "¿Quitar el bloqueo de git que existe desde {since}?",
-        "follow_clear_lock_body": "Un comando de git interrumpido dejó .git/index.lock, y eso impide que esta app se actualice. Quítalo solo si ningún comando de git se está ejecutando en esta carpeta."
+        "follow_clear_lock_body": "Un comando de git interrumpido dejó .git/index.lock, y eso impide que esta app se actualice. Quítalo solo si ningún comando de git se está ejecutando en esta carpeta.",
+        "generate_message": "Generar mensaje de commit con IA"
       }
     },
     "skills": {

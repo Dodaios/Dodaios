@@ -709,6 +709,29 @@ def open_pull_request(req: PullRequestRequest) -> dict:
     return {"ok": True, "url": url}
 
 
+class GeneratePrCopyRequest(BaseModel):
+    folder: str = Field(..., min_length=1)
+    branch: str = Field(default="")
+    base: str = Field(default="")
+
+
+@router.post(
+    "/pull-request/generate",
+    summary="Generate a PR title and description from branch diff",
+)
+async def generate_pull_request_copy(req: GeneratePrCopyRequest, request: Request) -> dict:
+    from dodaios.agentic_ide.git_ai_copy import generate_pr_copy, make_brain_completer
+
+    brain = getattr(getattr(request.app, "state", None), "brain_manager", None)
+    result = await generate_pr_copy(
+        req.folder,
+        base=req.base,
+        branch=req.branch,
+        llm_complete=make_brain_completer(brain),
+    )
+    return result.to_dict()
+
+
 # The Git tab's actions. Each names an open workspace, never a path: the folder
 # comes from the workspace, so none of them can be pointed elsewhere on the machine.
 
@@ -846,3 +869,30 @@ def prune_worktrees(req: FolderRequest) -> dict:
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True}
+
+
+class ProjectScriptRunRequest(BaseModel):
+    folder: str = Field(..., min_length=1)
+    action_id: str = Field(default="")
+    mode: str = Field(default="action")
+
+
+@router.get("/project-scripts", summary="Read dodaios.json (or t3.json fallback) scripts")
+def get_project_scripts(folder: str) -> dict:
+    from dodaios.agentic_ide.project_scripts import load_project_scripts
+
+    return load_project_scripts(folder).to_dict()
+
+
+@router.post("/project-scripts/run", summary="Run a configured project script or worktree setup")
+def run_project_script(req: ProjectScriptRunRequest) -> dict:
+    from dodaios.agentic_ide.project_scripts import run_project_action, run_worktree_setup
+
+    if req.mode == "setup":
+        return run_worktree_setup(req.folder).to_dict()
+    if not req.action_id.strip():
+        raise HTTPException(status_code=422, detail="action_id is required")
+    try:
+        return run_project_action(req.folder, req.action_id.strip()).to_dict()
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

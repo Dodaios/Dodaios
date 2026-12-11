@@ -46,7 +46,14 @@ def _first_error(payload: dict[str, Any]) -> str:
 
 
 def create(
-    repo: str, token: str, *, head: str, base: str, title: str, draft: bool = False
+    repo: str,
+    token: str,
+    *,
+    head: str,
+    base: str,
+    title: str,
+    body: str = "",
+    draft: bool = False,
 ) -> CreatedPullRequest:
     """Open a pull request from ``head`` into ``base`` of ``repo`` (``owner/name``)."""
     owner, _, name = repo.partition("/")
@@ -59,18 +66,19 @@ def create(
             "GitHub does not know this repository, or this account cannot see it.",
             code="repo_missing",
         )
+    pr_input: dict[str, Any] = {
+        "repositoryId": repository,
+        "baseRefName": base,
+        "headRefName": head,
+        "title": title,
+        "draft": draft,
+    }
+    if body.strip():
+        pr_input["body"] = body.strip()
     payload = github_link.graphql(
         token,
         _CREATE,
-        {
-            "input": {
-                "repositoryId": repository,
-                "baseRefName": base,
-                "headRefName": head,
-                "title": title,
-                "draft": draft,
-            }
-        },
+        {"input": pr_input},
     )
     created = ((payload.get("data") or {}).get("createPullRequest") or {}).get("pullRequest")
     if not isinstance(created, dict) or not created.get("url"):
@@ -81,7 +89,12 @@ def create(
 
 
 def open_for_branch(
-    folder: str | Path, *, branch: str = "", title: str = "", draft: bool = False
+    folder: str | Path,
+    *,
+    branch: str = "",
+    title: str = "",
+    body: str = "",
+    draft: bool = False,
 ) -> str:
     """Push ``branch`` (default: the checked-out one) if needed and open its pull request.
 
@@ -114,7 +127,13 @@ def open_for_branch(
     subject = title.strip() or git_ops.first_subject(path, head_branch, base_ref)
     try:
         created = create(
-            repo, cred.token, head=head, base=info.default_branch, title=subject, draft=draft
+            repo,
+            cred.token,
+            head=head,
+            base=info.default_branch,
+            title=subject,
+            body=body,
+            draft=draft,
         )
     except GitHubError as exc:
         raise GitError(str(exc), code=exc.code) from exc

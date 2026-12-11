@@ -685,6 +685,20 @@ def _managed_preview_worktree_base(main_root: Path, info: RepoInfo, base_ref: st
     return resolved or fallback
 
 
+def _worktree_setup_message(target: Path, main_root: Path, name: str) -> str:
+    from dodaios.agentic_ide.project_scripts import run_worktree_setup
+
+    setup_res = run_worktree_setup(target, source_root=main_root)
+    if setup_res.source and setup_res.steps:
+        if setup_res.ok:
+            return f"Created a worktree for {name} and ran setup from {setup_res.source}."
+        return (
+            f"Created a worktree for {name}, but setup from {setup_res.source} "
+            "exited with an error."
+        )
+    return f"Created a worktree for {name}."
+
+
 def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: str = "") -> Prepared:
     """Do the git half of opening a workspace/agent in ``folder``; say where to run it."""
     path = _folder(folder)
@@ -769,7 +783,7 @@ def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: st
             folder=str(_sub_folder(path, root, target)),
             branch=name,
             created=True,
-            message=f"Created a worktree for {name}.",
+            message=_worktree_setup_message(target, main_root, name),
         )
     raise GitError(f"Unknown git option {mode!r}.", code="invalid")
 

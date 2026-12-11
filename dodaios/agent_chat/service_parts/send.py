@@ -314,6 +314,9 @@ class SendMixin(_HostBase):
         except BaseException:
             if self._running.get(session_id) is st.run:
                 self._running.pop(session_id, None)
+            from dodaios.core.power_awake import release_turn_awake
+
+            release_turn_awake(st.turn_id)
             st.run.ready.set()
             raise
         st.run.ready.set()
@@ -720,6 +723,9 @@ class SendMixin(_HostBase):
 
         self._preparing.pop(session_id, None)
         self._running[session_id] = st.run
+        from dodaios.core.power_awake import acquire_turn_awake
+
+        acquire_turn_awake(st.turn_id)
 
     # ------------------------------------------------- send: announce the turn
 
@@ -765,6 +771,9 @@ class SendMixin(_HostBase):
             finally:
                 if self._running.get(session_id) is st.run:
                     self._running.pop(session_id, None)
+                from dodaios.core.power_awake import release_turn_awake
+
+                release_turn_awake(st.turn_id)
                 st.run.ready.set()
                 from dodaios.core.tool_read_only import set_chat_read_only
 
@@ -1339,6 +1348,9 @@ class SendMixin(_HostBase):
             await stop_chat_browser(session_id)
         if self._running.get(session_id) is st.run:
             self._running.pop(session_id, None)
+        from dodaios.core.power_awake import release_turn_awake
+
+        release_turn_awake(turn_id)
         await self._make_waiting_move(session_id)
         stored_session = self.store.get_session(session_id)
         st.set_chat_read_only(

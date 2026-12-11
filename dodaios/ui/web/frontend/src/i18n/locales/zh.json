@@ -3785,6 +3785,13 @@
       "title": "节点实时构建",
       "open_title": "在构建时打开节点",
       "open_description": "当代理在你正在查看的对话中创建文档、表格或其他节点时，它会在对话旁打开，你可以看着它被写出来。"
+    },
+    "keep_awake": {
+      "title": "运行期间保持电脑唤醒",
+      "description": "只要至少有一个编程代理回合正在运行，就防止此电脑进入睡眠状态。",
+      "enabled_toast": "已开启保持唤醒 — 代理运行期间电脑将保持唤醒。",
+      "disabled_toast": "已关闭保持唤醒。",
+      "unsupported": "此主机不支持保持唤醒功能。"
     }
   },
   "telephony_view": {
@@ -9325,7 +9332,8 @@
         "session_diff_badge": "{pane} 的更改",
         "follow_clear_lock": "移除过期的 git 锁",
         "follow_clear_lock_title": "移除自 {since} 起存在的 git 锁？",
-        "follow_clear_lock_body": "一个中途停止的 git 命令留下了 .git/index.lock，它会阻止此应用更新。仅在此文件夹中没有正在运行的 git 命令时移除。"
+        "follow_clear_lock_body": "一个中途停止的 git 命令留下了 .git/index.lock，它会阻止此应用更新。仅在此文件夹中没有正在运行的 git 命令时移除。",
+        "generate_message": "使用 AI 生成提交信息"
       }
     },
     "skills": {

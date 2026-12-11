@@ -3785,6 +3785,13 @@
       "title": "Nodes beim Entstehen",
       "open_title": "Nodes beim Entstehen öffnen",
       "open_description": "Wenn ein Agent in der Unterhaltung, die du gerade ansiehst, ein Dokument, eine Tabelle oder einen anderen Node erstellt, öffnet er sich neben der Unterhaltung und du siehst zu, wie er geschrieben wird."
+    },
+    "keep_awake": {
+      "title": "Rechner während Läufen wachhalten",
+      "description": "Verhindert den Ruhezustand dieses Rechners, solange mindestens ein Coding-Agent-Turn aktiv läuft.",
+      "enabled_toast": "Wachhalte-Modus aktiviert — dieser Rechner bleibt während aktiver Läufe wach.",
+      "disabled_toast": "Wachhalte-Modus deaktiviert.",
+      "unsupported": "Wachhalte-Modus wird auf diesem Host nicht unterstützt."
     }
   },
   "telephony_view": {
@@ -9325,7 +9332,8 @@
         "session_diff_badge": "Änderungen von {pane}",
         "follow_clear_lock": "Alten git-Lock entfernen",
         "follow_clear_lock_title": "Den git-Lock von {since} entfernen?",
-        "follow_clear_lock_body": "Ein abgebrochener git-Befehl hat .git/index.lock zurückgelassen, und das hält diese App vom Aktualisieren ab. Nur entfernen, wenn in diesem Ordner gerade kein git-Befehl läuft."
+        "follow_clear_lock_body": "Ein abgebrochener git-Befehl hat .git/index.lock zurückgelassen, und das hält diese App vom Aktualisieren ab. Nur entfernen, wenn in diesem Ordner gerade kein git-Befehl läuft.",
+        "generate_message": "Commit-Nachricht mit KI generieren"
       }
     },
     "skills": {
