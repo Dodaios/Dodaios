@@ -134,43 +134,39 @@ export function DiffView({ hunks, review }: { hunks: DiffHunk[]; review?: DiffRe
                     selected && "bg-blue-500/15",
                   )}
                 >
-                  {review && (
-                    <span className="flex w-6 shrink-0 select-none items-center justify-center">
-                      {flatIdx !== undefined && meta && (
-                        <button
-                          type="button"
-                          data-testid="diff-line-comment-trigger"
-                          aria-label={t("ide_side_panel.file_comments.add_line_aria")}
-                          title={t("ide_side_panel.file_comments.add_line_title")}
-                          onMouseDown={(event) => {
-                            if (event.button !== 0) return;
-                            event.preventDefault();
-                            if (event.shiftKey && lastClickedIdxRef.current !== null) {
-                              const anchor = lastClickedIdxRef.current;
-                              setDraftRange({
-                                startIdx: Math.min(anchor, flatIdx),
-                                endIdx: Math.max(anchor, flatIdx),
-                              });
-                              return;
-                            }
-                            lastClickedIdxRef.current = flatIdx;
-                            setDragging({ anchorIdx: flatIdx, currentIdx: flatIdx });
-                          }}
-                          className={cn(
-                            "inline-flex h-[17px] w-[17px] items-center justify-center rounded-[4px] bg-blue-600 text-white shadow-sm transition-opacity hover:scale-105 hover:bg-blue-500 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400",
-                            selected ? "opacity-100" : "opacity-0 group-hover:opacity-100",
-                          )}
-                        >
-                          <Plus className="h-3 w-3 stroke-[2.75]" aria-hidden />
-                        </button>
-                      )}
-                    </span>
-                  )}
                   <span className="w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/70">
                     {line.old_no ?? ""}
                   </span>
-                  <span className="w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/70">
+                  <span className="relative w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/70">
                     {line.new_no ?? ""}
+                    {review && flatIdx !== undefined && meta && (
+                      <button
+                        type="button"
+                        data-testid="diff-line-comment-trigger"
+                        aria-label={t("ide_side_panel.file_comments.add_line_aria")}
+                        title={t("ide_side_panel.file_comments.add_line_title")}
+                        onMouseDown={(event) => {
+                          if (event.button !== 0) return;
+                          event.preventDefault();
+                          if (event.shiftKey && lastClickedIdxRef.current !== null) {
+                            const anchor = lastClickedIdxRef.current;
+                            setDraftRange({
+                              startIdx: Math.min(anchor, flatIdx),
+                              endIdx: Math.max(anchor, flatIdx),
+                            });
+                            return;
+                          }
+                          lastClickedIdxRef.current = flatIdx;
+                          setDragging({ anchorIdx: flatIdx, currentIdx: flatIdx });
+                        }}
+                        className={cn(
+                          "absolute -right-2.5 top-1/2 z-10 inline-flex h-[19px] w-[19px] -translate-y-1/2 items-center justify-center rounded-[5px] bg-[#1f6feb] text-white shadow-sm transition-[opacity,transform,background-color] hover:scale-110 hover:bg-[#388bfd] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#388bfd]",
+                          selected ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+                        )}
+                      >
+                        <Plus className="h-3 w-3 stroke-[2.75]" aria-hidden />
+                      </button>
+                    )}
                   </span>
                   <span
                     aria-hidden="true"
@@ -206,12 +202,17 @@ export function DiffView({ hunks, review }: { hunks: DiffHunk[]; review?: DiffRe
                 {showComposerAfter && draftRange && review && meta && (() => {
                   const startMeta = flatRows[draftRange.startIdx] ?? meta;
                   const endMeta = flatRows[draftRange.endIdx] ?? meta;
+                  const rawCode = flatRows
+                    .slice(Math.min(draftRange.startIdx, draftRange.endIdx), Math.max(draftRange.startIdx, draftRange.endIdx) + 1)
+                    .map((entry) => entry.line.text)
+                    .join("\n");
                   return (
                     <InlineCommentComposer
                       displayPath={review.displayPath}
                       startLine={startMeta.lineNo}
                       endLine={endMeta.lineNo}
                       side={endMeta.side}
+                      codeForSuggestion={rawCode}
                       onCancel={() => setDraftRange(null)}
                       onSubmit={(comment) => {
                         review.onAddComment({

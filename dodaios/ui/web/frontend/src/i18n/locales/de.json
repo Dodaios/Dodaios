@@ -9780,10 +9780,20 @@
       "count_one": "1 Kommentar",
       "edit": "Kommentar bearbeiten",
       "expand": "Dateikommentare ausklappen",
-      "placeholder": "Kommentar für den Agenten schreiben… (Enter zum Anheften)",
+      "fmt_bold": "Fett",
+      "fmt_code": "Inline-Code",
+      "fmt_italic": "Kursiv",
+      "fmt_list": "Aufzählung",
+      "fmt_suggest": "Änderung vorschlagen",
+      "header_line": "Kommentar zu {line}",
+      "hint_keys": "Enter zum Anheften an den Composer · Shift+Enter für Zeilenumbruch",
+      "nothing_to_preview": "Nichts zur Vorschau",
+      "placeholder": "Kommentar schreiben",
+      "preview": "Vorschau",
       "remove": "Kommentar entfernen",
       "strip_label": "Angeheftete Dateikommentare",
-      "strip_title": "Dateikommentare"
+      "strip_title": "Dateikommentare",
+      "write": "Schreiben"
     }
   },
   "appshots": {

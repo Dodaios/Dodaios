@@ -9780,10 +9780,20 @@
       "count_one": "1 条评论",
       "edit": "编辑评论",
       "expand": "展开文件评论",
-      "placeholder": "为智能体添加评论…（按 Enter 附加）",
+      "fmt_bold": "粗体",
+      "fmt_code": "行内代码",
+      "fmt_italic": "斜体",
+      "fmt_list": "无序列表",
+      "fmt_suggest": "建议修改",
+      "header_line": "在 {line} 添加评论",
+      "hint_keys": "按 Enter 附加到输入框 · Shift+Enter 换行",
+      "nothing_to_preview": "暂无预览内容",
+      "placeholder": "写下评论",
+      "preview": "预览",
       "remove": "移除评论",
       "strip_label": "已附加的文件评论",
-      "strip_title": "文件评论"
+      "strip_title": "文件评论",
+      "write": "编写"
     }
   },
   "appshots": {

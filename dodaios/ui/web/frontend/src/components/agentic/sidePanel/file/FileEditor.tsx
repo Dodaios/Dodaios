@@ -79,8 +79,8 @@ export default function FileEditor({
   const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
-  const [hoverGutter, setHoverGutter] = useState<{ line: number; top: number } | null>(null);
-  const [commentRange, setCommentRange] = useState<{ startLine: number; endLine: number; snippet: string } | null>(null);
+  const [hoverGutter, setHoverGutter] = useState<{ line: number; top: number; left: number } | null>(null);
+  const [commentRange, setCommentRange] = useState<{ startLine: number; endLine: number; snippet: string; rawCode: string } | null>(null);
   const save = useRef<(overwrite?: boolean) => Promise<void>>(async () => {});
 
   save.current = async (overwrite = false) => {
@@ -177,7 +177,8 @@ export default function FileEditor({
       if (!lineNumber) return;
       const top = editor.getTopForLineNumber(lineNumber) - editor.getScrollTop();
       if (top < 0) { setHoverGutter(null); return; }
-      setHoverGutter((prev) => (prev && prev.line === lineNumber && prev.top === top ? prev : { line: lineNumber, top }));
+      const left = Math.max(4, editor.getLayoutInfo().contentLeft - 22);
+      setHoverGutter((prev) => (prev && prev.line === lineNumber && prev.top === top && prev.left === left ? prev : { line: lineNumber, top, left }));
     });
     const scrollListener = editor.onDidScrollChange(() => setHoverGutter(null));
     if (line && line > 0) {
@@ -232,6 +233,7 @@ export default function FileEditor({
             displayPath={review.displayPath}
             startLine={commentRange.startLine}
             endLine={commentRange.endLine}
+            codeForSuggestion={commentRange.rawCode}
             onCancel={() => setCommentRange(null)}
             onSubmit={(comment) => {
               review.onAddComment({
@@ -257,7 +259,7 @@ export default function FileEditor({
             data-testid="editor-line-comment-trigger"
             aria-label={t("ide_side_panel.file_comments.add_line_aria")}
             title={t("ide_side_panel.file_comments.add_line_title")}
-            style={{ top: hoverGutter.top + 1 }}
+            style={{ top: hoverGutter.top, left: hoverGutter.left }}
             onClick={() => {
               const editor = editorRef.current;
               const model = editor?.getModel();
@@ -269,15 +271,18 @@ export default function FileEditor({
                 endLine = sel.endLineNumber;
               }
               const snippetLines: string[] = [];
+              const rawLines: string[] = [];
               if (model) {
                 const max = Math.min(endLine, startLine + 11);
                 for (let n = startLine; n <= max; n++) {
-                  snippetLines.push(`${n} | ${model.getLineContent(n)}`);
+                  const content = model.getLineContent(n);
+                  snippetLines.push(`${n} | ${content}`);
+                  rawLines.push(content);
                 }
               }
-              setCommentRange({ startLine, endLine, snippet: snippetLines.join("\n") });
+              setCommentRange({ startLine, endLine, snippet: snippetLines.join("\n"), rawCode: rawLines.join("\n") });
             }}
-            className="absolute left-1 z-10 inline-flex h-[17px] w-[17px] items-center justify-center rounded-[4px] bg-blue-600 text-white shadow-sm transition-transform hover:scale-105 hover:bg-blue-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            className="absolute z-10 inline-flex h-[19px] w-[19px] items-center justify-center rounded-[5px] bg-[#1f6feb] text-white shadow-sm transition-transform hover:scale-110 hover:bg-[#388bfd] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#388bfd]"
           >
             <Plus className="h-3 w-3 stroke-[2.75]" aria-hidden />
           </button>

@@ -9780,10 +9780,20 @@
       "count_one": "1 comment",
       "edit": "Edit comment",
       "expand": "Expand file comments",
-      "placeholder": "Add a comment for the agent… (Enter to attach)",
+      "fmt_bold": "Bold",
+      "fmt_code": "Inline code",
+      "fmt_italic": "Italic",
+      "fmt_list": "Bullet list",
+      "fmt_suggest": "Suggest a change",
+      "header_line": "Add a comment on {line}",
+      "hint_keys": "Enter to attach to composer · Shift+Enter for new line",
+      "nothing_to_preview": "Nothing to preview",
+      "placeholder": "Leave a comment",
+      "preview": "Preview",
       "remove": "Remove comment",
       "strip_label": "Attached file comments",
-      "strip_title": "File comments"
+      "strip_title": "File comments",
+      "write": "Write"
     }
   },
   "appshots": {

@@ -9780,10 +9780,20 @@
       "count_one": "1 comentário",
       "edit": "Editar comentário",
       "expand": "Expandir comentários de ficheiros",
-      "placeholder": "Escreve um comentário para o agente… (Enter para anexar)",
+      "fmt_bold": "Negrito",
+      "fmt_code": "Código em linha",
+      "fmt_italic": "Itálico",
+      "fmt_list": "Lista",
+      "fmt_suggest": "Sugerir alteração",
+      "header_line": "Adicionar um comentário em {line}",
+      "hint_keys": "Enter para anexar ao compositor · Shift+Enter para nova linha",
+      "nothing_to_preview": "Nada para pré-visualizar",
+      "placeholder": "Deixa um comentário",
+      "preview": "Pré-visualizar",
       "remove": "Remover comentário",
       "strip_label": "Comentários de ficheiros anexados",
-      "strip_title": "Comentários de ficheiros"
+      "strip_title": "Comentários de ficheiros",
+      "write": "Escrever"
     }
   },
   "appshots": {
