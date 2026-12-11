@@ -569,13 +569,15 @@ class MediaNormalizer:
 
 
 def _effective_media_kind(event: dict[str, Any]) -> str | None:
-    """Return ``assistant_text`` / ``tool_result`` / ``user_message``, or ``None``."""
+    """Return the normalized media event kind, or ``None``."""
     kind = event.get("kind")
     payload = event.get("payload") or {}
     if payload.get("is_error"):
         return None
     if kind == "notice" and payload.get("kind") == "call_message":
         return "assistant_text"
+    if kind == "notice" and payload.get("kind") == "message_queued" and payload.get("attachments"):
+        return "message_queued"
     return str(kind) if kind in {"assistant_text", "tool_result", "user_message"} else None
 
 
@@ -609,7 +611,7 @@ def normalize_media_event(
         binary_only=capture,
         extra_roots=extra_roots,
     )
-    if kind == "user_message":
+    if kind in {"user_message", "message_queued"}:
         from dodaios.agentic_ide.drops import dereference
 
         attachments = []
@@ -628,7 +630,7 @@ def normalize_media_event(
             if "attachments" in payload
             else [event]
         )
-        if normalizer.errors:
+        if kind == "user_message" and normalizer.errors:
             result.append(
                 {
                     **event,

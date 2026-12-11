@@ -170,7 +170,16 @@ class EventsMixin(_HostBase):
     @staticmethod
     def _media_normalizable(kind: Any, payload: dict[str, Any]) -> tuple[bool, bool]:
         is_call_msg = kind == "notice" and payload.get("kind") == "call_message"
-        should = kind in {"assistant_text", "tool_result", "user_message"} or is_call_msg
+        is_queued_attachments = (
+            kind == "notice"
+            and payload.get("kind") == "message_queued"
+            and bool(payload.get("attachments"))
+        )
+        should = (
+            kind in {"assistant_text", "tool_result", "user_message"}
+            or is_call_msg
+            or is_queued_attachments
+        )
         return should, is_call_msg
 
     async def _emit(self, session_id: str, event: dict[str, Any]) -> None:

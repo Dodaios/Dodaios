@@ -100,6 +100,48 @@ def _display_text(text: str, attachments: list[dict[str, Any]] | None) -> str:
     return text.strip() or ", ".join(str(item.get("name", "")) for item in attachments or [])
 
 
+def _attachment_receipts(attachments: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """Compact display receipts for a queued message's files (no extracted body text)."""
+    out: list[dict[str, Any]] = []
+    for item in attachments or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "")
+        if not name:
+            continue
+        out.append(
+            {
+                "name": name,
+                "reference": str(item.get("reference") or ""),
+                "kind": str(item.get("kind") or ""),
+                "described_by": str(item.get("described_by") or "none"),
+                "note": str(item.get("note") or ""),
+            }
+        )
+    return out
+
+
+def _queued_notice(
+    queue_id: str,
+    text: str,
+    attachments: list[dict[str, Any]] | None,
+    *,
+    edited: bool = False,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "kind": "message_queued",
+        "queue_id": queue_id,
+        "text": _display_text(text, attachments),
+    }
+    if edited:
+        payload["edited"] = True
+    receipts = _attachment_receipts(attachments)
+    if receipts:
+        payload["attachments"] = receipts
+        payload["typed"] = text
+    return payload
+
+
 def _queues(svc: Any) -> dict[str, _ChatQueue]:
     queues = getattr(svc, "_society_send_queues", None)
     if queues is None:
@@ -344,8 +386,7 @@ async def edit_waiting(svc: Any, session_id: str, queue_id: str, text: str) -> b
     await _notice(
         svc,
         session_id,
-        {"kind": "message_queued", "queue_id": queue_id,
-         "text": _display_text(text, item.attachments), "edited": True},
+        _queued_notice(queue_id, text, item.attachments, edited=True),
     )
     return True
 
@@ -422,8 +463,7 @@ async def send_or_queue(
     await _notice(
         svc,
         session_id,
-        {"kind": "message_queued", "queue_id": item.queue_id,
-         "text": _display_text(text, attachments)},
+        _queued_notice(item.queue_id, text, attachments),
     )
     if pending.drain is None or pending.drain.done():
         pending.drain = asyncio.create_task(

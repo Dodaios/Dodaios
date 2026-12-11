@@ -1798,7 +1798,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         );
         if (index < 0) return base;
         const line = base.items[index] as NoticeItem;
-        return { ...base, items: replaceAt(base.items, index, { ...line, text, data: { ...line.data, text } }) };
+        return { ...base, items: replaceAt(base.items, index, { ...line, text, data: { ...line.data, text, ...(typeof p.typed === "string" ? { typed: p.typed } : {}), ...(Array.isArray(p.attachments) ? { attachments: p.attachments } : {}) } }) };
       }
       if (kind === "message_dequeued") {
         // A waiting message started (or could not): its waiting line goes.

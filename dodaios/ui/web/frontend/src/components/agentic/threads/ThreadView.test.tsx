@@ -488,6 +488,52 @@ describe("ThreadView", () => {
     expect(rows[0]?.textContent).toContain("then update the docs and the changelog");
   });
 
+  it("shows attached images on queued messages when collapsed and expanded, and keeps them after editing", async () => {
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
+    api.fetchAgentChatSessions.mockResolvedValue([sessionRow()]);
+    api.fetchAgentChatQueue.mockResolvedValue({ paused: false, items: [] });
+    api.editQueuedMessage.mockResolvedValue(true);
+    render(<ThreadView onScreen />);
+    await waitFor(() => expect(useThreadChatStore.getState().draft.provider).toBe("claude-api"));
+    const store = useThreadChatStore.getState();
+    const attachment = { name: "shot.png", kind: "image", described_by: "vision", url: "/api/outputs/chat-media-1/shot.png" };
+    act(() => {
+      store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "refactor the parser" } });
+      store.ingest({ seq: 2, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t1", provider: "claude-api", model: "", effort: "high", runner: "claude-cli" } });
+      store.ingest({
+        seq: 3, ts_ms: 1000, kind: "notice",
+        payload: { kind: "message_queued", queue_id: "q1", text: "look at the red box", typed: "look at the red box", attachments: [attachment] },
+      });
+    });
+
+    // Collapsed row shows a compact thumbnail badge.
+    const badge = await screen.findByTestId("thread-queue-row-attachments");
+    expect(badge.querySelector("img")?.getAttribute("src")).toBe(attachment.url);
+
+    // Expanding shows the attachment strip above the editor and allows clearing text because the image stays.
+    fireEvent.click(screen.getByTestId("thread-queue-open"));
+    const thumb = screen.getByTestId("thread-queue-attachment-image");
+    expect(thumb.querySelector("img")?.getAttribute("src")).toBe(attachment.url);
+
+    const editor = screen.getByTestId("thread-queue-edit") as HTMLTextAreaElement;
+    expect(editor.value).toBe("look at the red box");
+    fireEvent.change(editor, { target: { value: "" } });
+    expect((screen.getByTestId("thread-queue-save") as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { fireEvent.click(screen.getByTestId("thread-queue-save")); });
+    expect(api.editQueuedMessage).toHaveBeenCalledWith("s1", "q1", "");
+
+    // Edited notice keeps the image and opens with empty typed text (not the filename fallback).
+    act(() => {
+      store.ingest({
+        seq: 4, ts_ms: 1100, kind: "notice",
+        payload: { kind: "message_queued", queue_id: "q1", text: "shot.png", typed: "", edited: true, attachments: [attachment] },
+      });
+    });
+    fireEvent.click(screen.getByTestId("thread-queue-open"));
+    expect((screen.getByTestId("thread-queue-edit") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.getByTestId("thread-queue-attachment-image").querySelector("img")?.getAttribute("src")).toBe(attachment.url);
+  });
+
   it("puts an edit back into the box when its message started meanwhile", async () => {
     useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
     api.fetchAgentChatSessions.mockResolvedValue([sessionRow()]);

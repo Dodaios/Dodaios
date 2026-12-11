@@ -669,3 +669,49 @@ def test_coding_thread_ignores_prose_image_mentions_but_keeps_explicit_images_an
     assert "![Chart](</api/outputs/chat-media-" in persisted[1]["payload"]["text"]
     assert "[Demo](</api/outputs/chat-media-" in persisted[1]["payload"]["text"]
     store.close()
+
+
+def test_message_queued_notice_normalizes_attachment_urls(tmp_path, monkeypatch):
+    monkeypatch.setenv("JARVIS_ISOLATION_ROOT", str(tmp_path / "archive"))
+    work = tmp_path / "work"
+    drops = work / ".jarvis" / "drops"
+    drops.mkdir(parents=True)
+    (drops / "shot.png").write_bytes(PNG)
+
+    store = AgentChatStore(tmp_path / "chat.db")
+    session = store.create_session(
+        provider="openai-codex", model="", effort="", cwd=str(work), surface="agent"
+    )
+    service = AgentChatService(store)
+
+    asyncio.run(
+        service._emit(
+            session.session_id,
+            {
+                "kind": "notice",
+                "payload": {
+                    "kind": "message_queued",
+                    "queue_id": "q-1",
+                    "text": "look at this",
+                    "typed": "look at this",
+                    "attachments": [
+                        {
+                            "name": "shot.png",
+                            "reference": "@.jarvis/drops/shot.png",
+                            "kind": "image",
+                            "described_by": "vision",
+                            "note": "",
+                        }
+                    ],
+                },
+            },
+        )
+    )
+    persisted = store.list_events(session.session_id)
+    assert len(persisted) == 1
+    attachments = persisted[0]["payload"]["attachments"]
+    assert len(attachments) == 1
+    assert "reference" not in attachments[0]
+    assert attachments[0]["name"] == "shot.png"
+    assert attachments[0]["url"].startswith("/api/outputs/chat-media-")
+    store.close()

@@ -1,6 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, AtSign, Hammer, ListChecks, Loader2, MessageCircleQuestion, ShieldAlert, Square } from "lucide-react";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
+import { userAttachments } from "@/components/agentchat/userAttachment";
 import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
 import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
 import { DictationButton } from "@/components/agentchat/DictationButton";
@@ -437,7 +438,12 @@ export function ThreadComposer({
   // Follow-ups waiting for the next turn live on the server (they survive a
   // reload); the timeline carries one waiting notice per message.
   const queue = useMemo(() => timeline.items.flatMap((item) => item.type === "notice" && item.kind === "message_queued"
-    ? [{ id: String(item.data.queue_id ?? item.id), text: item.text }] : []), [timeline.items]);
+    ? [{
+      id: String(item.data.queue_id ?? item.id),
+      text: item.text,
+      typed: typeof item.data.typed === "string" ? item.data.typed : undefined,
+      attachments: userAttachments(item.data.attachments),
+    }] : []), [timeline.items]);
   // After Stop the queue waits: the person halted the agent, it must not start the next job.
   const [paused, setPaused] = useState(false);
   const [problem, setProblem] = useState("");

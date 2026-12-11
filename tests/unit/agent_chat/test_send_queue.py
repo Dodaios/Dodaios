@@ -688,3 +688,41 @@ async def test_an_edited_waiting_message_survives_a_restart_with_its_new_words()
     _, queue_id = await send_or_queue(chat, "thread-1", "before")
     await send_queue.edit_waiting(chat, "thread-1", queue_id, "after")
     assert saved[queue_id]["text"] == "after"
+
+
+async def test_queued_notice_carries_attachment_receipts_and_keeps_them_on_edit():
+    chat = BusyChat("agent")
+    chat.busy.add("thread-1")
+    attachments = [
+        {
+            "name": "shot.png",
+            "reference": "@.jarvis/drops/shot.png",
+            "kind": "image",
+            "detail": "huge extracted body that should not bloat the notice",
+            "described_by": "vision",
+            "note": "",
+        }
+    ]
+    _, queue_id = await send_or_queue(chat, "thread-1", "check the red box", attachments)
+    notice = chat.notices[-1][1]
+    assert notice["kind"] == "message_queued"
+    assert notice["queue_id"] == queue_id
+    assert notice["text"] == "check the red box"
+    assert notice["typed"] == "check the red box"
+    assert notice["attachments"] == [
+        {
+            "name": "shot.png",
+            "reference": "@.jarvis/drops/shot.png",
+            "kind": "image",
+            "described_by": "vision",
+            "note": "",
+        }
+    ]
+
+    # Editing text — including clearing it while an attachment stays — preserves receipts.
+    assert await send_queue.edit_waiting(chat, "thread-1", queue_id, "")
+    edited = chat.notices[-1][1]
+    assert edited["edited"] is True
+    assert edited["text"] == "shot.png"
+    assert edited["typed"] == ""
+    assert edited["attachments"] == notice["attachments"]
