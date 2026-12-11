@@ -403,7 +403,9 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         (("dodaios.ui.web.sub_agents_routes", "router"),),
         on_load="sub_agents",
     ),
-    _GroupSpec("outputs", ("/api/outputs",), (("dodaios.ui.web.outputs_routes", "router"),)),
+    _GroupSpec(
+        "outputs", ("/api/outputs",), (("dodaios.ui.web.outputs_routes", "router"),), priority=2
+    ),
     _GroupSpec("downloads", ("/api/downloads",), (("dodaios.ui.web.downloads_routes", "router"),)),
     _GroupSpec("clipboard", ("/api/clipboard",), (("dodaios.ui.web.clipboard_routes", "router"),)),
     _GroupSpec("link-icon", ("/api/link-icon",), (("dodaios.ui.web.link_icon_routes", "router"),)),

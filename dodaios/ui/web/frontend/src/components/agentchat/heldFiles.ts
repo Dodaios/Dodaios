@@ -18,9 +18,34 @@ export type AttachmentTarget = { key: string; discarded?: boolean };
 const attachmentTargets = new WeakMap<object, Map<string, AttachmentTarget>>();
 const listeners = new Set<() => void>();
 
+const blobOwners = new Map<string, number>();
+
+/**
+ * Keep a local `blob:` preview alive across an additional owner (e.g. a sent
+ * message bubble displaying the picture immediately after the composer clears).
+ * Non-blob URLs need no ref-counting.
+ */
+export function retainPreview(url: string): void {
+  if (!url.startsWith("blob:")) return;
+  const current = blobOwners.get(url);
+  // First retain adds a second owner alongside the creator's own reference.
+  blobOwners.set(url, current === undefined ? 2 : current + 1);
+}
+
 /** Only a local object URL holds memory; a backend URL has nothing to free. */
 export function revokePreview(url: string): void {
-  if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+  if (!url.startsWith("blob:")) return;
+  const current = blobOwners.get(url);
+  if (current === undefined) {
+    URL.revokeObjectURL(url);
+    return;
+  }
+  if (current > 1) {
+    blobOwners.set(url, current - 1);
+    return;
+  }
+  blobOwners.delete(url);
+  URL.revokeObjectURL(url);
 }
 
 export function attachmentTarget(owner: object, key: string): AttachmentTarget {

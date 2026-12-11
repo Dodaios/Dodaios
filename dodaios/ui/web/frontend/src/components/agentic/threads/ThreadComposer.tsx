@@ -8,6 +8,7 @@ import { PlanDraftMarks, PlanReviewButton } from "@/components/agentchat/planRev
 import { planAnswer, planDraftOf, reviewOf, usePlanDraft, usePlanDrafts } from "@/components/agentchat/planReview/planDraft";
 import { runningTurn, waitsInBackground, type PendingApproval, type QuestionState, type Timeline, type ToolBlock, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
 import { releaseHeldFiles, useChatAttachments, type HeldFiles } from "@/components/agentchat/useChatAttachments";
+import { rememberSentPreviews } from "@/components/agentchat/sentPreviews";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
 import { useComposerTypeahead } from "@/components/agentchat/useComposerTypeahead";
 import { fill, useT } from "@/i18n";
@@ -696,6 +697,7 @@ export function ThreadComposer({
     }
     const key = threadKey;
     const held = files.take();
+    rememberSentPreviews(held.previews);
     const takenQuotes = useComposerQuotesStore.getState().takeQuotes(key);
     const takenAnnotations = useBrowserAnnotationsStore.getState().takeBundles(key);
     const takenFileComments = useFileCommentsStore.getState().takeComments(key);

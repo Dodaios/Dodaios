@@ -51,8 +51,16 @@ const EXTENSIONS: Record<string, MediaKind> = {
   mp3: "audio", wav: "audio", ogg: "audio", m4a: "audio", flac: "audio", aac: "audio",
 };
 
+/** True when `src` is a same-origin `blob:` URL created by this window. */
+function isLocalBlobUrl(src: string): boolean {
+  if (!/^blob:/i.test(src)) return false;
+  const inner = src.slice(5);
+  return !/^[a-z][a-z0-9+.-]*:/i.test(inner) || !isRemoteMedia(inner);
+}
+
 export function safeMediaUrl(raw: string): string | null {
   if (/^data:image\/(?:png|jpeg|gif|webp|avif);base64,[a-zA-Z0-9+/=]+$/.test(raw) && raw.length <= 32 * 1024 * 1024) return raw;
+  if (isLocalBlobUrl(raw)) return raw;
   try {
     const url = new URL(raw, "http://chat.local");
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
@@ -74,6 +82,7 @@ export function safeMediaUrl(raw: string): string | null {
  */
 export function isRemoteMedia(url: string): boolean {
   if (/^data:/i.test(url)) return false;
+  if (/^blob:/i.test(url)) return !isLocalBlobUrl(url);
   try {
     return new URL(url, window.location.href).origin !== window.location.origin;
   } catch {
@@ -116,10 +125,7 @@ function downloadAttr(href: string, label: string): true | string {
 
 /** Whether `src` is a same-origin, `data:`, or local `blob:` URL safe for direct download. */
 function isDownloadableUrl(src: string): boolean {
-  if (/^blob:/i.test(src)) {
-    const inner = src.slice(5);
-    return !/^[a-z][a-z0-9+.-]*:/i.test(inner) || !isRemoteMedia(inner);
-  }
+  if (isLocalBlobUrl(src)) return true;
   const safe = safeMediaUrl(src);
   return safe !== null && !isRemoteMedia(safe);
 }
@@ -399,6 +405,7 @@ export function MediaPreview({
   kind,
   bare = false,
   thumb = false,
+  eager = false,
   gallery,
 }: {
   src: string;
@@ -406,6 +413,8 @@ export function MediaPreview({
   kind: MediaKind;
   bare?: boolean;
   thumb?: boolean;
+  /** Prioritize immediate paint (e.g. user-attached prompt images) over lazy offscreen deferral. */
+  eager?: boolean;
   gallery?: readonly GalleryImage[];
 }) {
   const t = useT();
@@ -470,8 +479,8 @@ export function MediaPreview({
                   key={revision}
                   src={safe}
                   alt={label}
-                  loading="lazy"
-                  decoding="async"
+                  loading={eager ? "eager" : "lazy"}
+                  decoding={eager ? "sync" : "async"}
                   onError={() => { setFailedSource(src); setExpanded(false); }}
                   className={cn(
                     "m-0 block object-contain",
@@ -526,8 +535,8 @@ export function MediaPreview({
                 key={revision}
                 src={safe!}
                 alt={label}
-                loading="lazy"
-                decoding="async"
+                loading="eager"
+                decoding="sync"
                 onError={() => { setFailedSource(src); setExpanded(false); }}
                 className="m-0 h-full w-full max-w-full object-cover"
               />
@@ -546,8 +555,8 @@ export function MediaPreview({
                   key={revision}
                   src={safe!}
                   alt={label}
-                  loading="lazy"
-                  decoding="async"
+                  loading={eager ? "eager" : "lazy"}
+                  decoding={eager ? "sync" : "async"}
                   onError={() => { setFailedSource(src); setExpanded(false); }}
                   className={cn("m-0 block max-w-full rounded-lg object-contain", bare ? "max-h-[440px] border border-border/70" : "max-h-[520px]")}
                 />

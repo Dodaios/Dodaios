@@ -2,6 +2,7 @@ import { memo, useMemo, useState } from "react";
 import { FileText, ImageIcon } from "lucide-react";
 
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
+import { sentPreviewFor } from "@/components/agentchat/sentPreviews";
 import { ApprovalRequestCard } from "@/components/agentchat/ApprovalRequestCard";
 import { CallRecap } from "@/components/agentchat/CallRecap";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
@@ -52,10 +53,11 @@ function AttachmentList({ attachments }: { attachments: readonly UserAttachment[
     <div className="mb-2 flex flex-wrap justify-end gap-2">
       {attachments.map((att, idx) => {
         const kind = att.url ? mediaKind(att.url) : null;
-        if (att.url && kind === "image") {
+        if (att.url && (att.kind === "image" || kind === "image")) {
+          const displaySrc = sentPreviewFor(att.name, att.url) ?? att.url;
           return (
             <div key={`${att.name}-${idx}`} className="overflow-hidden rounded-2xl border border-border/60">
-              <MediaPreview src={att.url} label={att.name || "image"} kind="image" />
+              <MediaPreview src={displaySrc} label={att.name || "image"} kind="image" eager />
             </div>
           );
         }

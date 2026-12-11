@@ -1,6 +1,7 @@
 import { Fragment, memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
 import { PictureDisplayContext, type PictureDisplay } from "@/components/agentchat/MediaPreview";
+import { sentPreviewFor } from "@/components/agentchat/sentPreviews";
 import { FileText, ImageIcon } from "lucide-react";
 import { InternalMessageRun, groupInternalRuns, type InternalRunItem, type RunFace } from "./InternalMessageRun";
 import { BackgroundRun } from "./BackgroundRun";
@@ -546,7 +547,7 @@ const UserMessageRow = memo(function UserMessageRow({
             <div data-testid="agent-message-pictures" className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
               {pictures.map((file, index) => (
                 <span key={`${index}:${file.name}`} data-testid="agent-message-image" className="min-w-0 max-w-full shrink-0">
-                  <MediaPreview src={file.url!} label={file.name} kind="image" bare thumb />
+                  <MediaPreview src={sentPreviewFor(file.name, file.url) ?? file.url!} label={file.name} kind="image" bare thumb eager />
                 </span>
               ))}
             </div>

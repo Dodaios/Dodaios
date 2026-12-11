@@ -30,6 +30,7 @@ import { permissionModeIcon } from "@/components/agentchat/permissionIcons";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
 import { useComposerEffort } from "@/components/agentchat/useComposerEffort";
 import { releaseHeldFiles, restoreHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
+import { rememberSentPreviews } from "@/components/agentchat/sentPreviews";
 import { usePasteRescue } from "@/components/agentchat/usePasteRescue";
 import { useComposerTypeahead } from "@/components/agentchat/useComposerTypeahead";
 import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
@@ -311,6 +312,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     const selected = submitted.choices;
     const held = files.take();
     if (!content && held.attachments.length === 0) return;
+    rememberSentPreviews(held.previews);
     const draftTarget = captureComposerDraftTarget(store, sessionAtSend);
     writeComposerDraft(store, sessionAtSend, { text: "", choices: [] });
     fieldRef.current?.clear();

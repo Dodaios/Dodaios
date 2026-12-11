@@ -4,6 +4,7 @@ import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, G
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
 import { ChatMarkdown, MediaPreview } from "@/components/agentchat/ChatMarkdown";
 import { isRemoteMedia, MediaViewerContent, PictureLayoutContext, type GalleryImage } from "@/components/agentchat/MediaPreview";
+import { forgetSentPreview, sentPreviewFor } from "@/components/agentchat/sentPreviews";
 import { MediaImageStrip } from "@/components/agentchat/MediaImageStrip";
 import { standaloneImageOf } from "@/components/agentchat/mediaStrips";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -589,14 +590,30 @@ function clock(ms: number): string {
 /** A picture sent with a message: a thumbnail that opens in full on a click. */
 function SentPicture({ src, name }: { src: string; name: string }) {
   const t = useT();
+  const preview = useMemo(() => sentPreviewFor(name, src), [name, src]);
+  const [fallbackToServer, setFallbackToServer] = useState(false);
+  const displaySrc = !fallbackToServer && preview ? preview : src;
   return <Dialog.Root>
     <Dialog.Trigger asChild>
       <button type="button" aria-label={fill(t("chat_media.expand"), { file: name })} data-testid="thread-sent-picture"
         className="block shrink-0 cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <img src={src} alt={name} draggable={false} className="h-24 max-w-[200px] rounded-lg border border-border object-cover" />
+        <img
+          src={displaySrc}
+          alt={name}
+          draggable={false}
+          loading="eager"
+          decoding="sync"
+          onError={() => {
+            if (displaySrc !== src) {
+              forgetSentPreview(displaySrc);
+              setFallbackToServer(true);
+            }
+          }}
+          className="h-24 max-w-[200px] rounded-lg border border-border object-cover"
+        />
       </button>
     </Dialog.Trigger>
-    <MediaViewerContent src={src} label={name} />
+    <MediaViewerContent src={displaySrc} label={name} />
   </Dialog.Root>;
 }
 

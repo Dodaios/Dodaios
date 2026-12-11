@@ -1175,9 +1175,13 @@ async def download_output_artifact(
     """
     if disposition not in ("attachment", "inline"):
         disposition = "attachment"
-    target = _resolve_artifact_target(request, slug, path)
+    target = await asyncio.to_thread(_resolve_artifact_target, request, slug, path)
     media_type, _ = mimetypes.guess_type(target.name)
     headers = {"X-Content-Type-Options": "nosniff"}
+    # Chat media archives are content-addressed (SHA-256 of scope + bytes), so
+    # once written they are immutable and can be served straight from browser cache.
+    if slug.startswith("chat-media-"):
+        headers["Cache-Control"] = "private, max-age=31536000, immutable"
     # A worker-written file rendered inline lives in the app origin, so every
     # inline response gets the sandboxing no-script CSP the /view route uses.
     # A list of "active" types is a trap: XHTML, XML with an XHTML namespace
