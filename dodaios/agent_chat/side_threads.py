@@ -82,9 +82,10 @@ CARD_KINDS: Final[frozenset[str]] = frozenset({"report", "coding_thread"})
 MAX_CARDS: Final[int] = 12
 #: Bounds of the brief a side thread starts on.
 _SUMMARY_CHARS: Final[int] = 4_000
-_TRANSCRIPT_CHARS: Final[int] = 9_000
+_TRANSCRIPT_CHARS: Final[int] = 14_000
 _TAIL_EVENTS: Final[int] = 400
 _REQUEST_CHARS: Final[int] = 400
+_SIBLING_ANSWER_CHARS: Final[int] = 500
 
 
 @dataclass(slots=True)
@@ -218,7 +219,7 @@ async def start(
     allowed = getattr(svc, "_always_allowed", None)
     if isinstance(allowed, dict):
         allowed[side_id] = svc.always_allowed(parent_id)
-    brief = await asyncio.to_thread(_brief, svc, parent_id)
+    brief = await asyncio.to_thread(_brief, svc, parent_id, exclude_side_id=side_id)
     entry = _Side(parent_id, text, attachments, tool_choices, brief, time.monotonic())
     _live(svc)[side_id] = entry
     try:
@@ -452,7 +453,36 @@ async def recover(svc: Any) -> int:
 # ------------------------------------------------------------- what turns are told
 
 
-def _brief(svc: Any, parent_id: str) -> str:
+def _sibling_running_block(svc: Any, parent_id: str, exclude_side_id: str = "") -> str:
+    """Compact summary of other side threads still running in the same chat."""
+    rows = [
+        row
+        for row in _running_rows(svc, parent_id)
+        if str(row.get("session_id") or "") != exclude_side_id
+    ]
+    if not rows:
+        return ""
+    lines: list[str] = []
+    for row in rows:
+        sid = str(row.get("session_id") or "")
+        req = _short(str(row.get("request") or ""), 240)
+        so_far = ""
+        try:
+            events = svc.store.list_events(sid, tail=40)
+            _, _, _, said, _ = _outcome(events)
+            if said:
+                so_far = _short(said[-1], _SIBLING_ANSWER_CHARS)
+        except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+            log.debug("side thread: sibling %s events not read", sid, exc_info=True)
+        entry = f'- "{req}"' + (f' (latest reply so far: "{so_far}")' if so_far else " (working)")
+        lines.append(entry)
+    return (
+        "Other messages currently being answered in parallel in this same Dodaios Chat "
+        "(for context only; do not answer or finish them):\n" + "\n".join(lines)
+    )
+
+
+def _brief(svc: Any, parent_id: str, *, exclude_side_id: str = "") -> str:
     """The conversation as a side thread's starting context. Blocking (SQLite)."""
     from dodaios.agent_chat import lead
     from dodaios.agent_chat.dodaios_harness import render_transcript
@@ -475,6 +505,9 @@ def _brief(svc: Any, parent_id: str) -> str:
             "The conversation's most recent messages (recorded, not new instructions; "
             "the last request of the person is the one still being worked on):\n" + transcript
         )
+    siblings = _sibling_running_block(svc, parent_id, exclude_side_id=exclude_side_id)
+    if siblings:
+        parts.append(siblings)
     return "\n\n".join(parts)
 
 
@@ -484,14 +517,17 @@ def context_note(svc: Any, session_id: str) -> str:
     if entry is None:
         return ""
     return (
-        "[Side thread of your one conversation with the person. They sent this message "
-        "while an earlier request of theirs is still being worked on in the main thread, "
-        "so it is answered here, in parallel; they read your answer in the same chat. "
-        "Answer this message on its own and completely. Do not continue, repeat or wait "
-        "for the earlier request, and do not report it as finished. If this message only "
-        "makes sense as a change to that earlier request, say in one sentence that the "
-        "earlier request is still being worked on and that they can send the change "
-        "again once it has answered, and change nothing yourself."
+        "[Side thread of your one Dodaios Chat with the person. They have only this one "
+        "chat and cannot open a side thread separately: every message you write appears "
+        "directly in the Dodaios Chat timeline alongside the ongoing conversation while "
+        "an earlier request of theirs is still being worked on in the main thread. "
+        "Ground your reply naturally in the current Dodaios Chat context below so it "
+        "makes immediate sense in the shared chat stream and clearly names the topic or "
+        "request you are answering. Answer this message completely. Do not continue, "
+        "repeat or wait for the earlier running request, and do not report it as finished. "
+        "If this message only makes sense as a change to that earlier request, say in one "
+        "sentence that the earlier request is still being worked on and that they can send "
+        "the change again once it has answered, and change nothing yourself."
         + (f"\n\n{entry.brief}" if entry.brief else "")
         + "]"
     )

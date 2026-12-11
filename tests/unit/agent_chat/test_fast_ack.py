@@ -11,7 +11,13 @@ from dodaios.agent_chat.fast_ack import (
     compose_fast_ack_line,
     should_fast_ack,
 )
-from dodaios.agent_chat.side_threads import _outcome
+from dodaios.agent_chat.side_threads import (
+    _live,
+    _outcome,
+    _sibling_running_block,
+    _Side,
+    context_note,
+)
 
 
 def test_should_fast_ack_skips_trivial_and_slash_commands() -> None:
@@ -126,3 +132,52 @@ def test_side_thread_outcome_keeps_fast_ack_in_messages_but_not_final_answer() -
     assert answer == "All five agents are running again."
     assert messages == ["On it, taking a look right now.", "All five agents are running again."]
     assert times == [1000, 5000]
+
+
+def test_sibling_running_block_includes_parallel_side_threads_and_excludes_self() -> None:
+    class _FakeStore:
+        def side_threads(self, parent_id: str, *, running: bool = False):
+            assert parent_id == "main-1"
+            assert running is True
+            return [
+                {"session_id": "side-a", "request": "Restart the crashed agents"},
+                {"session_id": "side-b", "request": "Check calendar for tomorrow"},
+            ]
+
+        def list_events(self, session_id: str, *, tail: int = 40):
+            if session_id == "side-a":
+                return [
+                    {
+                        "kind": "assistant_text",
+                        "ts_ms": 100,
+                        "payload": {"text": "Restarted 5 agents."},
+                    },
+                ]
+            return []
+
+    class _FakeSvc:
+        store = _FakeStore()
+
+    block = _sibling_running_block(_FakeSvc(), "main-1", exclude_side_id="side-b")
+    assert "Restart the crashed agents" in block
+    assert "Restarted 5 agents." in block
+    assert "Check calendar for tomorrow" not in block
+
+
+def test_side_thread_context_note_grounds_reply_in_shared_dodaios_chat() -> None:
+    class _FakeSvc:
+        pass
+
+    svc = _FakeSvc()
+    _live(svc)["side-1"] = _Side(
+        parent="main-1",
+        text="Check status",
+        attachments=None,
+        tool_choices=None,
+        brief="Recent chat summary.",
+        started=0.0,
+    )
+    note = context_note(svc, "side-1")
+    assert "one Dodaios Chat" in note
+    assert "cannot open a side thread separately" in note
+    assert "Recent chat summary." in note

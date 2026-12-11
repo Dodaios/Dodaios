@@ -2,13 +2,15 @@ import { memo, useMemo, useState } from "react";
 import { FileText, ImageIcon } from "lucide-react";
 
 import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
+import { AnswerCodingAgents } from "@/components/agentchat/AnswerCodingAgents";
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
 import { sentPreviewFor } from "@/components/agentchat/sentPreviews";
 import { ApprovalRequestCard } from "@/components/agentchat/ApprovalRequestCard";
 import { CallRecap } from "@/components/agentchat/CallRecap";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
+import { PAGE_NOTICE_KIND, PageCard, pageModesForTurn } from "@/components/agentchat/PageCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
-import { sideThreadMessages } from "@/components/agentchat/SideThread";
+import { sideThreadCards, sideThreadMessages } from "@/components/agentchat/SideThread";
 import type { SidePart, TurnPart } from "@/components/agentchat/chronology";
 import {
   ASIDE_ASKED,
@@ -430,10 +432,18 @@ export const DodaiosSideAnswerRow = memo(function DodaiosSideAnswerRow({
     .filter((text) => text.trim().length > 0)
     .map((text, idx) => ({ key: `${item.id}-m-${idx}`, text }));
 
+  const cards = useMemo(
+    () => (part.closing && !("live" in part) ? sideThreadCards(item) : { pages: [], threads: [] }),
+    [item, part],
+  );
+  const pageModes = useMemo(() => pageModesForTurn(cards.pages), [cards.pages]);
+  const hasCards = cards.pages.length > 0 || cards.threads.length > 0;
+  const allSaid = useMemo(() => sideThreadMessages(item.data), [item.data]);
+
   const showPending = part.closing && running && showTyping && messages.length === 0;
   const showEnded = part.closing && !running;
 
-  if (messages.length === 0 && !showPending && !showEnded) {
+  if (messages.length === 0 && !hasCards && !showPending && !showEnded) {
     return null;
   }
 
@@ -444,6 +454,14 @@ export const DodaiosSideAnswerRow = memo(function DodaiosSideAnswerRow({
       data-status={running ? "running" : item.resolved}
     >
       <AssistantBubbles messages={messages} />
+      {cards.pages.length > 0 && (
+        <div className="my-1 flex min-w-0 flex-col gap-2" data-testid="dodaios-side-pages">
+          {cards.pages.map((page) => (
+            <PageCard key={page.id} item={page} mode={pageModes.get(page.id)} />
+          ))}
+        </div>
+      )}
+      {cards.threads.length > 0 && <AnswerCodingAgents threads={cards.threads} texts={allSaid} />}
       {showPending && <DodaiosWorkingStatus testId="dodaios-side-thinking" />}
       {showEnded && <SideEndedNote item={item} />}
     </div>
@@ -456,6 +474,12 @@ function NoticeRow({ item, showTyping = true }: { item: NoticeItem; showTyping?:
   }
   if (item.kind === "call_recap") {
     return <CallRecap item={item} />;
+  }
+  if (item.kind === PAGE_NOTICE_KIND) {
+    return <PageCard item={item} />;
+  }
+  if (item.kind === "coding_thread") {
+    return null;
   }
   if (item.kind === SIDE_THREAD_STARTED) {
     const running = item.resolved === "";

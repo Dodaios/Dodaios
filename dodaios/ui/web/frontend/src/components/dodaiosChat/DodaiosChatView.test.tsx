@@ -364,6 +364,60 @@ describe("DodaiosMessageRow", () => {
     expect(sideIdx).toBeGreaterThanOrEqual(0);
     expect(sideIdx).toBeLessThan(ordered.length - 1);
   });
+
+  it("prefers authoritative finished notice messages over stale live side-thread snapshots", () => {
+    const finishedNotice: NoticeItem = {
+      type: "notice",
+      id: "side-race",
+      kind: SIDE_THREAD_STARTED,
+      text: "Check all five agents.",
+      agentName: "",
+      agentId: "",
+      status: "",
+      tsMs: 1_000,
+      data: {
+        side_id: "s-race",
+        finished_ms: 5_000,
+        messages: ["Checking the five agents now.", "All five agents are back online."],
+        message_times: [1_500, 4_900],
+      },
+      resolved: "done",
+    };
+
+    // Simulate the live WebSocket closing before the final assistant_text arrived.
+    const staleLive = new Map<string, TimelineItem[]>([
+      [
+        "s-race",
+        [
+          {
+            type: "turn",
+            id: "side-turn-1",
+            provider: "antigravity",
+            model: "gemini-4-neon",
+            effort: "medium",
+            runner: "agy-cli",
+            status: "running",
+            startedMs: 1_100,
+            durationMs: null,
+            usage: null,
+            liveUsage: null,
+            costUsd: null,
+            error: null,
+            blocks: [{ kind: "text", id: "b-1", text: "Checking the five agents now.", tsMs: 1_500 }],
+          },
+        ],
+      ],
+    ]);
+
+    const rows = chronological([finishedNotice], staleLive);
+    const answers = rows.filter((r) => r.kind === "side_answer");
+    expect(answers).toHaveLength(1);
+    const part = answers[0].kind === "side_answer" ? answers[0].part : null;
+    expect(part && "messages" in part ? part.messages : []).toEqual([
+      "Checking the five agents now.",
+      "All five agents are back online.",
+    ]);
+  });
 });
 
 describe("SidebarHead Dodaios placement", () => {
