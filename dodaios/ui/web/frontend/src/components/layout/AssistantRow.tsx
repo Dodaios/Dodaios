@@ -6,7 +6,6 @@ import { useAssistantActivity, useAssistantOnStage } from "@/components/layout/a
 import { QuickTooltip } from "@/components/ui/tooltip";
 import { useVoiceIndicator } from "@/hooks/useVoiceIndicator";
 import { useT } from "@/i18n";
-import { NEUTRAL_ASSISTANT_NAME } from "@/lib/assistantNameCache";
 import { focusChatComposer, startNewTextChat } from "@/lib/newChat";
 import { cn } from "@/lib/utils";
 import { readLeadSessionId, useAgentChatStore } from "@/store/agentChat";
@@ -54,11 +53,16 @@ export function openAssistantConversation(): void {
  *
  * With the list folded away the row is a tile on the rail.
  */
-export function AssistantRow({ railed = false }: { railed?: boolean }) {
+export function AssistantRow({
+  railed = false,
+  prominent = false,
+}: {
+  railed?: boolean;
+  prominent?: boolean;
+}) {
   const t = useT();
-  const ownName = useEventStore((state) => state.assistantName);
-  // The name the person set; the product's word until one is known.
-  const name = ownName && ownName !== NEUTRAL_ASSISTANT_NAME ? ownName : t("sidebar.conversation");
+  // Fixed orchestrator identity: always "Dodaios" with the single official Dodaios pet mark.
+  const name = "Dodaios";
   const voice = useVoiceIndicator();
   const activity = useAssistantActivity();
   const here = useAssistantOnStage();
@@ -101,12 +105,14 @@ export function AssistantRow({ railed = false }: { railed?: boolean }) {
     <button type="button" data-testid="sidebar-assistant" data-tour="nav-chats" onClick={openAssistantConversation}
       aria-current={here ? "page" : undefined}
       className={cn(
-        "flex h-[34px] w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13.5px] font-normal text-foreground/90 transition-colors hover:bg-secondary/75 hover:text-foreground-strong",
+        prominent
+          ? "mb-2 flex h-9 w-full min-w-0 items-center gap-2.5 rounded-lg border border-border/65 bg-secondary/70 px-3 text-left text-[13.5px] font-medium text-foreground-strong transition-colors hover:bg-secondary"
+          : "flex h-[34px] w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13.5px] font-normal text-foreground/90 transition-colors hover:bg-secondary/75 hover:text-foreground-strong",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        here && "bg-secondary font-medium text-foreground-strong",
+        here && (prominent ? "bg-secondary border-border-strong/70" : "bg-secondary font-medium text-foreground-strong"),
       )}>
-      {/* The face sits in the same 16px icon column as the nav rows above. */}
-      <span className="flex w-4 shrink-0 justify-center">{face(18, "bg-sidebar")}</span>
+      {/* The face sits in the same 16px icon column as the nav rows below. */}
+      <span className="flex w-4 shrink-0 justify-center">{face(prominent ? 20 : 18, "bg-sidebar")}</span>
       <span data-testid="sidebar-assistant-name" className="min-w-0 flex-1 truncate">{name}</span>
       {/* The state is spelled out only when it is news: starting, offline, listening. At rest the dot says "fine" on its own. */}
       {voice.news && <span data-testid="sidebar-voice-label" className="max-w-[50%] shrink-0 truncate text-xs text-muted-foreground">{voice.label}</span>}

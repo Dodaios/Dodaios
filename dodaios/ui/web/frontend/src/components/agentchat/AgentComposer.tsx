@@ -22,13 +22,13 @@ import { useAgentChat, useAgentChatApi } from "@/components/agentchat/AgentChatS
 import { planReturnMode, type ProviderOption } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { folderLeaf } from "@/lib/folderPath";
-import { effortLadder, snapEffort } from "@/lib/effortLadder";
 import { rankModels } from "@/lib/modelRanking";
 import { isApiRunner, pickAgentChatFolder, preloadLocalModel, type CuratedModel } from "@/lib/agentChatApi";
 import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { runningTurn, sideThreadOf } from "@/components/agentchat/reduce";
 import { permissionModeIcon } from "@/components/agentchat/permissionIcons";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
+import { useComposerEffort } from "@/components/agentchat/useComposerEffort";
 import { releaseHeldFiles, restoreHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
 import { usePasteRescue } from "@/components/agentchat/usePasteRescue";
 import { useComposerTypeahead } from "@/components/agentchat/useComposerTypeahead";
@@ -564,37 +564,15 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
   // The effort ladder is the provider's, narrowed to the chosen model's own
   // levels when the catalog knows them (agy's Pro: low/high; its Claude
   // models: none at all, so the pick disappears).
-  const effortLevels = useMemo<string[]>(
-    () => effortLadder(provider, modelList, draft.model),
-    [provider, modelList, draft.model],
-  );
-
-  useEffect(() => {
-    // A model change can leave the picked effort off that model's ladder;
-    // fold it the way the backend does, so the label is the level that runs.
-    if (!provider || !effortLevels.some(Boolean)) return;
-    const next = snapEffort(draft.effort, effortLevels, provider.default_effort);
-    if (next !== draft.effort) void setDraft({ effort: next });
-  }, [provider, effortLevels, draft.effort, setDraft]);
-
-  const showEffort = Boolean(provider) && effortLevels.length > 1;
-
-  // The front page's effort menu: a heading over the ladder, and the
-  // provider's own default marked so a person can find their way back.
-  const effortMenuGroups = useMemo<ComboboxGroup[]>(
-    () => [
-      {
-        id: "effort",
-        label: t("agent_chat.effort_heading"),
-        options: effortLevels.map((lvl) => ({
-          value: lvl,
-          label: effortLabel(lvl, t),
-          badge: lvl === provider?.default_effort ? t("agent_chat.default_badge") : undefined,
-        })),
-      },
-    ],
-    [effortLevels, provider, t],
-  );
+  const { effortLevels, showEffort, effortMenuGroups } = useComposerEffort({
+    provider,
+    modelList,
+    draftModel: draft.model,
+    draftEffort: draft.effort,
+    setDraft,
+    formatLabel: effortLabel,
+    t,
+  });
 
   const effortGroups = useMemo<ComboboxGroup[]>(
     () => [

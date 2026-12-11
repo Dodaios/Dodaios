@@ -36,15 +36,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("renders the streamlined unified sidebar order: New, Search, Voice, Nodes, Plugins, Dodaios", () => {
+it("renders the streamlined unified sidebar order: Dodaios at top, then New, Search, Voice, Nodes, Plugins", () => {
   render(<SidebarHead />);
   const order = [
+    "sidebar-assistant",
     "sidebar-new-chat",
     "sidebar-search",
     "sidebar-shortcut-dictation",
     "sidebar-shortcut-visualization",
     "sidebar-shortcut-plugins",
-    "sidebar-assistant",
   ].map((id) => screen.getByTestId(id));
 
   for (let i = 0; i < order.length - 1; i++) {

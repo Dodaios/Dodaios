@@ -3019,6 +3019,18 @@ def _patch_table(
         _atomic_write(path, out)
 
 
+def patch_table(
+    path: Path,
+    table: str,
+    key: str,
+    value: str | bool | int | float | list[str],
+    *,
+    extra: dict[str, str | bool | int | float | list[str]] | None = None,
+) -> None:
+    """Public atomic wrapper for setting ``[table] key = value`` in ``jarvis.toml``."""
+    _patch_table(path, table, key, value, extra=extra)
+
+
 def worker_provider_changed(previous: str | None, selected: str | None) -> bool:
     """Compare worker identities without treating transport aliases as switches."""
     from dodaios.core.worker_provider_slugs import (

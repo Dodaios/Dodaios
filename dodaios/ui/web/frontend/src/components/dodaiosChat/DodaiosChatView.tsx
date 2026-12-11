@@ -1,0 +1,185 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Loader2 } from "lucide-react";
+
+import { useAgentChat } from "@/components/agentchat/AgentChatStoreContext";
+import { PairConversationBoundary } from "@/components/agentchat/PairConversation";
+import { withoutAnsweredResults } from "@/components/agentchat/agentResults";
+import { withoutBackgroundNotices } from "@/components/agentchat/backgroundNotices";
+import { withOutbox } from "@/components/agentchat/outbox";
+import { Greeting } from "@/components/home/Greeting";
+import { VoiceThreadStage } from "@/components/home/VoiceThreadStage";
+import { useTranscriptView } from "@/components/society/chat/useTranscriptView";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
+import { useChatScrollFollow } from "@/hooks/useChatScrollFollow";
+import { useHistoryPolling } from "@/hooks/useHistoryPolling";
+import type { ApprovalDecision, ApprovalRuleChoice, PlanReviewPayload } from "@/lib/agentChatApi";
+import { useEventStore } from "@/store/events";
+import { useHomeStore } from "@/store/home";
+
+import "./DodaiosChat.css";
+import { DodaiosComposer } from "./DodaiosComposer";
+import { DodaiosMessageRow } from "./DodaiosMessageRow";
+
+const CallWindow = lazy(() =>
+  import("@/components/home/CallWindow").then((module) => ({ default: module.CallWindow })),
+);
+
+function CallSlot() {
+  const callLive = useEventStore(
+    (s) => Boolean(s.voiceState) && s.voiceState !== "idle" && s.voiceState !== "error",
+  );
+  const waiting = useHomeStore((s) => s.callPending || s.callProblem !== null || s.ringing !== null);
+  const [shown, setShown] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void import("@/components/home/CallWindow"), 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (callLive || waiting) setShown(true);
+  }, [callLive, waiting]);
+
+  return shown || callLive || waiting ? (
+    <Suspense fallback={null}>
+      <CallWindow />
+    </Suspense>
+  ) : null;
+}
+
+/**
+ * Brand-new single continuous Dodaios orchestrator chat view.
+ *
+ * Completely decoupled from `components/agentchat/` views while reading the
+ * same real `useAgentChatStore` / `useEventStore` data flow (message sending,
+ * streaming, live reasoning & tool steps, voice call overlay, history loading).
+ */
+export function DodaiosChatView() {
+  const sessionId = useAgentChat((s) => s.activeSessionId);
+  return (
+    <PairConversationBoundary key={sessionId} recipient={{ id: "jarvis", name: "Dodaios" }}>
+      <DodaiosChatContent />
+    </PairConversationBoundary>
+  );
+}
+
+function DodaiosChatContent() {
+  const surface = useAgentChat((s) => s.surface);
+  const allItems = useAgentChat((s) => s.timeline.items);
+  const activeSessionId = useAgentChat((s) => s.activeSessionId);
+  const outbox = useAgentChat((s) => s.outbox);
+  const catalog = useAgentChat((s) => s.catalog);
+  const catalogStale = useAgentChat((s) => s.catalogStale);
+  const sending = useAgentChat((s) => s.busy);
+  const sessionRunning = useAgentChat((s) => s.activeSession?.running === true);
+  const opening = useAgentChat((s) => s.opening === true);
+  const decide = useAgentChat((s) => s.decide);
+  const loadCatalog = useAgentChat((s) => s.loadCatalog);
+  const loadSessions = useAgentChat((s) => s.loadSessions);
+  const voiceThreadId = useEventStore((s) => (s.activeKind === "voice" ? s.activeThreadId : null));
+
+  const unanswered = useMemo(() => withoutAnsweredResults(allItems), [allItems]);
+  const view = useTranscriptView(surface === "jarvis" ? activeSessionId : null, unanswered);
+  const recorded = useMemo(() => withoutBackgroundNotices(view.items), [view.items]);
+  const items = useMemo(
+    () => withOutbox(recorded, outbox, activeSessionId),
+    [recorded, outbox, activeSessionId],
+  );
+
+  useEffect(() => {
+    if (!catalog || catalogStale) void loadCatalog();
+  }, [catalog, catalogStale, loadCatalog]);
+  useHistoryPolling(loadSessions);
+
+  const onDecide = useCallback(
+    (
+      approvalId: string,
+      decision: ApprovalDecision,
+      rule?: ApprovalRuleChoice,
+      feedback?: string,
+      edits?: Record<string, string>,
+      review?: PlanReviewPayload,
+    ) =>
+      rule || feedback || edits || review
+        ? decide(approvalId, decision, rule, feedback, edits, review)
+        : decide(approvalId, decision),
+    [decide],
+  );
+
+  const { setRoot, columnRef, atEnd, jumpToEnd } = useChatScrollFollow(items, activeSessionId);
+  const lastItem = items[items.length - 1];
+  const hasContent = items.length > 0;
+
+  const awaitingTurn =
+    lastItem?.type === "user" &&
+    lastItem.origin !== "control" &&
+    lastItem.origin !== "background" &&
+    (sending || sessionRunning) &&
+    !items.some((item) => item.type === "turn" && item.status === "running");
+
+  if (voiceThreadId && !activeSessionId) {
+    return (
+      <div className="dodaios-chat-root relative flex min-h-0 flex-1 flex-col">
+        <VoiceThreadStage />
+        <div className="dodaios-chat-column px-6 pb-5">
+          <CallSlot />
+        </div>
+      </div>
+    );
+  }
+
+  if (!hasContent) {
+    return (
+      <div
+        className="dodaios-chat-root relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-x-clip px-6 pb-16"
+        data-testid="dodaios-chat-view"
+        data-empty="true"
+        data-opening={opening ? "true" : undefined}
+      >
+        <div className="dodaios-chat-column flex flex-col items-center gap-7">
+          {!opening && <Greeting suggestions />}
+          <div className="w-full">
+            <CallSlot />
+            <DodaiosComposer autoFocus />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="dodaios-chat-root flex min-h-0 flex-1 flex-col items-center overflow-x-clip"
+      data-testid="dodaios-chat-view"
+      data-empty="false"
+    >
+      <ScrollArea ref={setRoot} className="min-h-0 w-full flex-1">
+        <div
+          ref={columnRef}
+          data-select-all
+          className="dodaios-chat-column flex flex-col gap-6 px-6 pb-8 pt-10"
+        >
+          {items.map((item) => (
+            <DodaiosMessageRow key={item.id} item={item} onDecide={onDecide} />
+          ))}
+          {awaitingTurn && (
+            <div
+              className="inline-flex items-center gap-2 py-1 text-xs text-muted-foreground"
+              data-testid="dodaios-awaiting-turn"
+            >
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+              <span>Thinking…</span>
+            </div>
+          )}
+        </div>
+      </ScrollArea>
+
+      <div className="dodaios-chat-column relative px-6 pb-5 pt-2">
+        {!atEnd && <ScrollToEndButton onClick={jumpToEnd} testId="dodaios-scroll-end" />}
+        <CallSlot />
+        <DodaiosComposer />
+      </div>
+    </div>
+  );
+}

@@ -526,6 +526,11 @@ class WebServer(
         install_internal_error_answer(app)
 
         self._register_rest_routes(app)
+        from dodaios.api_v1 import bind_app as _bind_api_v1_app
+        from dodaios.api_v1.routes import router as _api_v1_router
+
+        app.include_router(_api_v1_router)
+        _bind_api_v1_app(app)
         self._register_ws_route(app)
 
         # Registries constructed here defer their blocking disk scan

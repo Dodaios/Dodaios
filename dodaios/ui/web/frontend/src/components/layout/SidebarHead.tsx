@@ -102,22 +102,21 @@ export function SidebarHead() {
       {/* Clearance for the fixed TopBar caption controls (sidebar/nav + Chat/Grid toggle) */}
       <div className="mb-2.5 h-7" aria-hidden />
 
-      {/* Prominent "+ New" button */}
-      <button
-        type="button"
-        data-testid="sidebar-new-chat"
-        onClick={startCodingChat}
-        className={cn(
-          "mb-2 flex h-9 w-full items-center gap-2.5 rounded-lg border border-border/65 bg-secondary/70 px-3 text-left text-[13.5px] font-medium text-foreground-strong transition-colors hover:bg-secondary",
-          FOCUS_RING,
-        )}
-      >
-        <Plus className="h-4 w-4 shrink-0 text-foreground-strong" strokeWidth={2} aria-hidden />
-        <span className="min-w-0 flex-1 truncate">{t("sidebar.new_chat")}</span>
-      </button>
+      {/* Primary top entry: Dodaios continuous orchestrator chat */}
+      <AssistantRow prominent />
 
-      {/* Streamlined navigation list: Search, Voice, Nodes, Plugins, Dodaios */}
+      {/* Streamlined navigation list: + New coding chat, Search, Voice, Nodes, Plugins */}
       <nav aria-label={t("sidebar.sections")} className="flex flex-col gap-0.5">
+        <button
+          type="button"
+          data-testid="sidebar-new-chat"
+          onClick={startCodingChat}
+          className={cn(NAV_ROW, FOCUS_RING)}
+        >
+          <Plus className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+          <span className="min-w-0 flex-1 truncate">{t("sidebar.new_chat")}</span>
+        </button>
+
         <button
           type="button"
           data-testid="sidebar-search"
@@ -133,8 +132,6 @@ export function SidebarHead() {
         {PRIMARY_SECTIONS.map((item) => (
           <SidebarNavRow key={item.id} item={item} active={active} onSelect={setActive} />
         ))}
-
-        <AssistantRow />
       </nav>
     </div>
   );

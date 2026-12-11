@@ -5,8 +5,8 @@ import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
 import { useHomeStore } from "@/store/home";
 
-const ChatStage = lazy(() =>
-  import("@/components/home/ChatStage").then((module) => ({ default: module.ChatStage })),
+const DodaiosChatView = lazy(() =>
+  import("@/components/dodaiosChat/DodaiosChatView").then((module) => ({ default: module.DodaiosChatView })),
 );
 // An agent's own chat, opened from the sidebar — society code, its own chunk.
 const HomeAgentChat = lazy(() => import("@/components/home/HomeAgentChat"));
@@ -65,7 +65,7 @@ export function AssistantChat() {
     <div className="relative flex min-h-0 flex-1 flex-col" data-testid="assistant-chat">
       <Suspense fallback={loading}>
         <ChatWithBrowser>
-          <ChatStage />
+          <DodaiosChatView />
         </ChatWithBrowser>
       </Suspense>
     </div>
