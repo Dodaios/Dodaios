@@ -28,6 +28,7 @@ import { useHomeStore } from "@/store/home";
 
 import "./DodaiosChat.css";
 import { DodaiosComposer } from "./DodaiosComposer";
+import { withoutSuppressedDodaiosNotices } from "./dodaiosNotices";
 import {
   DodaiosMessageRow,
   DodaiosSideAnswerRow,
@@ -252,7 +253,10 @@ function DodaiosChatContent() {
 
   const unanswered = useMemo(() => withoutAnsweredResults(allItems), [allItems]);
   const view = useTranscriptView(surface === "jarvis" ? activeSessionId : null, unanswered);
-  const recorded = useMemo(() => withoutBackgroundNotices(view.items), [view.items]);
+  const recorded = useMemo(
+    () => withoutSuppressedDodaiosNotices(withoutBackgroundNotices(view.items)),
+    [view.items],
+  );
   const items = useMemo(
     () => withOutbox(recorded, outbox, activeSessionId),
     [recorded, outbox, activeSessionId],
@@ -263,7 +267,13 @@ function DodaiosChatContent() {
   // chronological order so every new message appears at the bottom.
   const sideLive = useSideThreadsLive(items, surface === "jarvis");
   const sideItems = useMemo(
-    () => new Map([...sideLive].map(([id, live]) => [id, live.items])),
+    () =>
+      new Map(
+        [...sideLive].map(([id, live]) => [
+          id,
+          withoutSuppressedDodaiosNotices(withoutBackgroundNotices(live.items)),
+        ]),
+      ),
     [sideLive],
   );
   const ordered = useMemo(() => chronological(items, sideItems), [items, sideItems]);

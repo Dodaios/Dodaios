@@ -19,7 +19,13 @@ import { SidebarHead } from "@/components/layout/SidebarHead";
 import { useStatusLightStore } from "@/components/layout/statusLightStore";
 import { newestSent } from "@/hooks/useChatScrollFollow";
 import type { AgentChatSession } from "@/lib/agentChatApi";
+import { createAgentChatStore } from "@/store/agentChat";
 import { collectWaitingAgents, resolveBottomWorkingStatus } from "./DodaiosChatView";
+import {
+  formatCompactNoticeText,
+  isSuppressedDodaiosNotice,
+  withoutSuppressedDodaiosNotices,
+} from "./dodaiosNotices";
 import {
   DodaiosMessageRow,
   DodaiosSideAnswerRow,
@@ -898,6 +904,210 @@ describe("DodaiosMessageRow", () => {
     expect(within(viewer).getByRole("img", { name: "Captured UI" }).getAttribute("src")).toBe(
       "/api/outputs/captured.png",
     );
+  });
+
+  it("suppresses raw multi-paragraph delegation_report and delegation_result walls in main chat and live side threads", () => {
+    const rawDelegationWall = [
+      "Locale catalogs are updated. Next I will update `activityModel.ts`, `DodaiosChatView.tsx`, and `DodaiosWorkingStatus.tsx`.",
+      "All 72 tests passed; `scripts/agent_land.py` lands commit `bc7730005a` on `main`.",
+      "### Root causes found in live events",
+      "1. **`call_mcp_tool` wrapper** — [workingStatusCopy.ts](file:///C:/Users/Administrator/Desktop/Personal%20Jarvis/dodaios/ui/web/frontend/src/components/dodaiosChat/workingStatusCopy.ts)",
+      "### What changed",
+      "- **[DodaiosWorkingStatus.tsx](file:///C:/Users/Administrator/Desktop/Personal%20Jarvis/dodaios/ui/web/frontend/src/components/dodaiosChat/DodaiosWorkingStatus.tsx):** Unwraps `call_mcp_tool`.",
+      "### Open items",
+      "- No open points or pending decisions.",
+    ].join("\n\n");
+
+    const suppressedKinds: Array<{ kind: string; data: Record<string, unknown> }> = [
+      {
+        kind: "delegation_report",
+        data: {
+          turn_id: "turn-side-1",
+          agent_name: "Antigravity · Context-Aware Live Working Status Indicator",
+          report: JSON.stringify({ status: "completed", report: rawDelegationWall }),
+        },
+      },
+      { kind: "delegation_result", data: { agent_name: "Antigravity" } },
+      { kind: "team_report", data: { agent_name: "Lead" } },
+      { kind: "agent_report", data: { agent_name: "Worker" } },
+      { kind: "society_message", data: { agent_name: "Scout", report: rawDelegationWall } },
+      { kind: "society_result", data: { agent_name: "Scout", report: rawDelegationWall } },
+      {
+        kind: "custom_worker_completion",
+        data: { agent_name: "Worker", report: rawDelegationWall },
+      },
+    ];
+
+    for (const entry of suppressedKinds) {
+      let tl = EMPTY_TIMELINE;
+      tl = reduceEvent(tl, {
+        seq: 26,
+        ts_ms: 5_000,
+        kind: "notice",
+        payload: {
+          kind: entry.kind,
+          status: "completed",
+          text: rawDelegationWall,
+          ...entry.data,
+        },
+      });
+      const [notice] = tl.items;
+      expect(notice.type).toBe("notice");
+      expect(isSuppressedDodaiosNotice(notice)).toBe(true);
+      expect(withoutSuppressedDodaiosNotices(tl.items)).toEqual([]);
+
+      const { container } = render(<DodaiosMessageRow item={notice} onDecide={vi.fn()} />);
+      expect(container.firstChild).toBeNull();
+      expect(container.textContent ?? "").not.toContain("###");
+      expect(container.textContent ?? "").not.toContain("**");
+      expect(container.textContent ?? "").not.toContain("file:///");
+      cleanup();
+    }
+
+    // Reproduces the live side-thread screenshot flow where a `delegation_report`
+    // notice arrives in the side session beside the lead assistant's clean reply.
+    const sideNotice: NoticeItem = {
+      type: "notice",
+      id: "side-del-1",
+      kind: SIDE_THREAD_STARTED,
+      text: "Check the reasoning indicator agent.",
+      agentName: "",
+      agentId: "",
+      status: "",
+      tsMs: 1_000,
+      data: { side_id: "s-del" },
+      resolved: "",
+    };
+    const sideTurn: TurnItem = {
+      type: "turn",
+      id: "side-turn-del",
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      effort: "medium",
+      runner: "agy-cli",
+      status: "done",
+      startedMs: 1_100,
+      durationMs: 2_000,
+      usage: null,
+      liveUsage: null,
+      costUsd: null,
+      error: null,
+      blocks: [
+        { kind: "text", id: "b-reply", text: "The fix landed cleanly on `main`.", tsMs: 3_000 },
+      ],
+    };
+    const delegationNotice: NoticeItem = {
+      type: "notice",
+      id: "n-26",
+      kind: "delegation_report",
+      text: rawDelegationWall,
+      agentName: "Antigravity · Context-Aware Live Working Status Indicator",
+      agentId: "",
+      status: "completed",
+      tsMs: 2_500,
+      data: {
+        turn_id: sideTurn.id,
+        report: JSON.stringify({ status: "completed", report: rawDelegationWall }),
+      },
+      resolved: "",
+    };
+
+    const liveStore = createAgentChatStore("jarvis", "side:s-del", { voice: false });
+    const { container } = render(
+      <DodaiosSideAnswerRow
+        item={sideNotice}
+        part={{
+          closing: true,
+          live: [sideTurn, delegationNotice],
+          texts: [sideTurn.blocks[0] as Extract<TurnItem["blocks"][number], { kind: "text" }>],
+        }}
+        store={liveStore}
+        showTyping={false}
+      />,
+    );
+    expect(screen.queryByTestId("dodaios-notice")).toBeNull();
+    expect(container.textContent ?? "").toContain("The fix landed cleanly on main.");
+    expect(container.textContent ?? "").not.toContain("###");
+    expect(container.textContent ?? "").not.toContain("**");
+    expect(container.textContent ?? "").not.toContain("file:///");
+    expect(container.textContent ?? "").not.toContain("Root causes found");
+  });
+
+  it("renders unanswered coding_result as a single-line activity link without leaking raw text", () => {
+    const codingResult: NoticeItem = {
+      type: "notice",
+      id: "n-cr-1",
+      kind: "coding_result",
+      text: "Antigravity has finished: ### Root causes\n\n**[file.ts](file:///C:/repo/file.ts)** raw log dump",
+      agentName: "Antigravity · Fix Chat",
+      agentId: "",
+      status: "completed",
+      tsMs: 4_000,
+      data: {
+        assignment_id: "a-1",
+        thread_id: "th-123",
+        report: "raw report",
+      },
+      resolved: "",
+    };
+
+    const { container } = render(<DodaiosMessageRow item={codingResult} onDecide={vi.fn()} />);
+    expect(screen.queryByTestId("dodaios-notice")).toBeNull();
+    expect(screen.getByTestId("coding-thread-activity")).toBeTruthy();
+    expect(container.textContent ?? "").toContain("Antigravity · Fix Chat");
+    expect(container.textContent ?? "").not.toContain("###");
+    expect(container.textContent ?? "").not.toContain("**");
+    expect(container.textContent ?? "").not.toContain("file:///");
+    expect(container.textContent ?? "").not.toContain("raw log dump");
+  });
+
+  it("renders unknown fallback notices as compact single-line styled notices with raw Markdown stripped", () => {
+    const fallbackNotice: NoticeItem = {
+      type: "notice",
+      id: "n-fallback-1",
+      kind: "model_fallback",
+      text: "### Notice Heading\n\nSwitched to **Gemini 4 Neon** after checking [config.ts](file:///C:/repo/config.ts) and `status`.\n\nSecond paragraph that must never become a giant multi-line dump in Dodaios Chat even if the payload is unusually verbose and keeps going past one hundred sixty characters.",
+      agentName: "",
+      agentId: "",
+      status: "",
+      tsMs: 6_000,
+      data: {},
+      resolved: "",
+    };
+
+    render(<DodaiosMessageRow item={fallbackNotice} onDecide={vi.fn()} />);
+    const el = screen.getByTestId("dodaios-notice");
+    const rendered = el.textContent ?? "";
+    expect(rendered.length).toBeGreaterThan(0);
+    expect(rendered.length).toBeLessThanOrEqual(160);
+    expect(rendered).not.toContain("\n");
+    expect(rendered).not.toContain("###");
+    expect(rendered).not.toContain("**");
+    expect(rendered).not.toContain("`");
+    expect(rendered).not.toContain("file:///");
+    expect(rendered).toContain("config.ts");
+    expect(el.querySelector("span")?.className).toContain("truncate");
+    expect(formatCompactNoticeText(fallbackNotice)).toBe(rendered);
+  });
+
+  it("renders routine society_result notices as formatted assistant bubbles rather than raw notice text", () => {
+    const routineNotice: NoticeItem = {
+      type: "notice",
+      id: "n-routine-1",
+      kind: "society_result",
+      text: "Daily check finished: **all systems green**.",
+      agentName: "Dodaios",
+      agentId: "",
+      status: "done",
+      tsMs: 7_000,
+      data: { source: "routine", title: "Daily check" },
+      resolved: "",
+    };
+
+    render(<DodaiosMessageRow item={routineNotice} onDecide={vi.fn()} />);
+    expect(screen.queryByTestId("dodaios-notice")).toBeNull();
+    const prose = screen.getByTestId("dodaios-assistant-prose");
+    expect(prose.querySelector("strong")?.textContent).toBe("all systems green");
   });
 });
 

@@ -2,6 +2,8 @@ import { memo, useMemo, useState } from "react";
 import { FileText, ImageIcon } from "lucide-react";
 
 import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
+import { AgentResultLine } from "@/components/agentchat/AgentResultLine";
+import { AGENT_RESULT_KIND } from "@/components/agentchat/agentResults";
 import { AnswerCodingAgents } from "@/components/agentchat/AnswerCodingAgents";
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
 import { PictureDisplayContext, PictureLayoutContext, type GalleryImage } from "@/components/agentchat/MediaPreview";
@@ -11,6 +13,7 @@ import { CallRecap } from "@/components/agentchat/CallRecap";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { PAGE_NOTICE_KIND, PageCard, pageModesForTurn } from "@/components/agentchat/PageCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
+import { isRoutineResult } from "@/components/agentchat/routineResult";
 import { sideThreadCards, sideThreadMessages } from "@/components/agentchat/SideThread";
 import type { SidePart, TurnPart } from "@/components/agentchat/chronology";
 import {
@@ -30,6 +33,7 @@ import {
 import type { ApprovalDecision, ApprovalRuleChoice, PlanReviewPayload } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
 import type { AgentChatStoreHook } from "@/store/agentChat";
+import { formatCompactNoticeText, isSuppressedDodaiosNotice } from "./dodaiosNotices";
 import { DodaiosWorkingStatus } from "./DodaiosWorkingStatus";
 
 export type DodaiosDecide = (
@@ -520,8 +524,8 @@ function NoticeRow({ item, showTyping = true }: { item: NoticeItem; showTyping?:
   if (item.kind === PAGE_NOTICE_KIND) {
     return <PageCard item={item} />;
   }
-  if (item.kind === "coding_thread") {
-    return null;
+  if (item.kind === AGENT_RESULT_KIND) {
+    return <AgentResultLine item={item} />;
   }
   if (item.kind === SIDE_THREAD_STARTED) {
     const running = item.resolved === "";
@@ -581,9 +585,6 @@ function NoticeRow({ item, showTyping = true }: { item: NoticeItem; showTyping?:
       </div>
     );
   }
-  if (item.kind === "seat_switched") {
-    return null;
-  }
   if (item.kind === "context_reset") {
     return (
       <div
@@ -607,10 +608,27 @@ function NoticeRow({ item, showTyping = true }: { item: NoticeItem; showTyping?:
       </div>
     );
   }
-  if (!item.text) return null;
+  if (isRoutineResult(item) || item.kind === "call_message" || item.kind === "reminder_due") {
+    const body =
+      typeof item.data.voice === "string" && item.data.voice.trim()
+        ? item.data.voice.trim()
+        : item.text.trim();
+    if (!body) return null;
+    return <AssistantBubbles messages={[{ key: `${item.id}-notice`, text: body }]} />;
+  }
+  if (isSuppressedDodaiosNotice(item)) {
+    return null;
+  }
+  const compact = formatCompactNoticeText(item);
+  if (!compact) return null;
   return (
-    <div className="py-1 text-xs text-muted-foreground" data-testid="dodaios-notice">
-      {item.text}
+    <div
+      className="inline-flex max-w-full items-center self-start rounded-lg border border-border/50 bg-muted/35 px-3 py-1 text-xs text-muted-foreground"
+      data-testid="dodaios-notice"
+      data-notice-kind={item.kind || undefined}
+      title={compact}
+    >
+      <span className="min-w-0 truncate">{compact}</span>
     </div>
   );
 }
