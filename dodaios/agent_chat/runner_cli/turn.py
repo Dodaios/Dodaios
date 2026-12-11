@@ -572,6 +572,15 @@ async def _prepare_handover_prompt(
     from dodaios.agent_chat import context_handover
 
     session = handle.session
+    pending = str(getattr(session, "pending_handover", "") or "").strip()
+    if (
+        pending
+        and not resume
+        and not identity
+        and not getattr(handle, "continuation", False)
+        and not (raw_prompt or "").lstrip().startswith("/")
+    ):
+        return f"{pending}\n\n{raw_prompt}" if raw_prompt else pending
     if not context_handover.should_hand_over_cli(
         session,
         handle.history,

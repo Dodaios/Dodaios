@@ -73,6 +73,7 @@ class AppSetupMixin(_HostBase):
 
         from ..agent_accounts_routes import router as agent_accounts_router
         from ..agent_chat_routes import router as agent_chat_router
+        from ..agent_chat_switch_routes import router as agent_chat_switch_router
         from ..agent_mcp_routes import router as agent_mcp_router
         from ..agent_runtime_routes import router as agent_runtime_router
         from ..agentic_ide_git_routes import router as agentic_ide_git_router
@@ -394,7 +395,9 @@ class AppSetupMixin(_HostBase):
         # "Speak in this conversation". Reuses chat_store + session_store +
         # brain + speech_pipeline from app.state (graceful 503s when absent).
         app.include_router(chats_router)
-        self._configure_agent_chat(app, attention_router, status_light_router, agent_chat_router)
+        self._configure_agent_chat(
+            app, attention_router, status_light_router, agent_chat_router, agent_chat_switch_router
+        )
         app.include_router(checkpoint_router)
         # What a short phrase starts ("good morning"): the lead's rituals.
         app.include_router(ritual_router)
@@ -788,7 +791,12 @@ class AppSetupMixin(_HostBase):
         return not pending
 
     def _configure_agent_chat(
-        self, app: Any, attention_router: Any, status_light_router: Any, agent_chat_router: Any
+        self,
+        app: Any,
+        attention_router: Any,
+        status_light_router: Any,
+        agent_chat_router: Any,
+        agent_chat_switch_router: Any,
     ) -> None:
         # Agent chat — the typed front-page chat as an agent session on the
         # agent-tier providers (dodaios/agent_chat). The service is built on
@@ -803,3 +811,4 @@ class AppSetupMixin(_HostBase):
         app.include_router(attention_router)
         app.include_router(status_light_router)
         app.include_router(agent_chat_router)
+        app.include_router(agent_chat_switch_router)

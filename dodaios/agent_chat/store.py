@@ -82,7 +82,8 @@ CREATE TABLE IF NOT EXISTS agent_chat_sessions (
     pending_move     TEXT NOT NULL DEFAULT '',
     conversation_on  TEXT NOT NULL DEFAULT '',
     cli_title        TEXT NOT NULL DEFAULT '',
-    forked_from      TEXT NOT NULL DEFAULT ''
+    forked_from      TEXT NOT NULL DEFAULT '',
+    pending_handover TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS agent_chat_events (
     session_id  TEXT NOT NULL,
@@ -315,10 +316,13 @@ class AgentChatSession:
     cli_title: str = ""
     #: Source session id when this thread was forked from another; empty = original.
     forked_from: str = ""
+    #: Pre-built ``<context_handover>`` block queued by a mid-thread runner switch.
+    pending_handover: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data.pop("cli_title", None)
+        data.pop("pending_handover", None)
         return data
 
 
@@ -437,7 +441,7 @@ class AgentChatStore:
             )
         for col in (
             "cloud_repo", "cloud_branch", "pending_move", "conversation_on",
-            "cli_title", "forked_from",
+            "cli_title", "forked_from", "pending_handover",
         ):
             if col not in have:
                 self._conn.execute(
@@ -737,6 +741,7 @@ class AgentChatStore:
             "cli_title",
             "started_by",
             "last_message_ms",
+            "pending_handover",
         }
         updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
         if not updates:
@@ -1958,4 +1963,5 @@ class AgentChatStore:
             conversation_on=s("conversation_on"),
             cli_title=s("cli_title"),
             forked_from=s("forked_from"),
+            pending_handover=s("pending_handover"),
         )

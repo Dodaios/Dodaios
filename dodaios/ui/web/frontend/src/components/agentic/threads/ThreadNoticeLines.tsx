@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { ArrowLeftRight, MoveRight, RotateCcw } from "lucide-react";
 import { contextHandoverText, isContextHandover } from "@/components/agentchat/contextHandover";
 import { isModelFallback, MODEL_FALLBACK_EXHAUSTED_KIND, modelFallbackText } from "@/components/agentchat/modelFallback";
-import type { NoticeItem } from "@/components/agentchat/reduce";
+import { RUNNER_SWITCHED, type NoticeItem } from "@/components/agentchat/reduce";
 import { useRunLocale } from "@/components/runs/format";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -54,6 +54,7 @@ export const CHECKPOINT_REVERTED_KIND = "checkpoint_reverted";
 export function quietNoticeLine(item: NoticeItem): ReactElement | null {
   if (isModelFallback(item)) return <ModelFallbackLine item={item} />;
   if (isContextHandover(item)) return <ContextHandoverLine item={item} />;
+  if (item.kind === RUNNER_SWITCHED) return <RunnerSwitchedLine item={item} />;
   if (item.kind === THREAD_MOVED_KIND) return <ThreadMovedLine item={item} />;
   if (item.kind === CHECKPOINT_REVERTED_KIND) return <CheckpointRevertedLine item={item} />;
   return null;
@@ -74,6 +75,41 @@ export function CheckpointRevertedLine({ item }: { item: NoticeItem }) {
       <span aria-hidden className="h-px flex-1 bg-border/80" />
       <span className="inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-border bg-secondary/40 px-3 py-1 text-center text-xs text-muted-foreground">
         <RotateCcw aria-hidden className="h-3 w-3 shrink-0 text-accent" />
+        <span className="truncate">{label}</span>
+      </span>
+      <span aria-hidden className="h-px flex-1 bg-border/80" />
+    </div>
+  );
+}
+
+function switchSeatLabel(runner: string, model: string): string {
+  if (runner && model) return `${runner} · ${model}`;
+  return model || runner;
+}
+
+/** Inline divider pill when a thread switched runner/model in place (`mid_thread_switch.py`). */
+export function RunnerSwitchedLine({ item }: { item: NoticeItem }) {
+  const t = useT();
+  const data = item.data ?? {};
+  const fromRunner = word(data.from_runner);
+  const toRunner = word(data.to_runner);
+  const fromModel = word(data.from_model);
+  const toModel = word(data.to_model);
+  const sameRunner = Boolean(fromRunner && fromRunner === toRunner);
+  const fromLabel = sameRunner && (fromModel || toModel)
+    ? (fromModel || fromRunner)
+    : switchSeatLabel(fromRunner, fromModel);
+  const toLabel = sameRunner && (fromModel || toModel)
+    ? (toModel || toRunner)
+    : switchSeatLabel(toRunner, toModel);
+  const label = fromLabel && toLabel
+    ? fill(t("thread_turn.runner_switched"), { from: fromLabel, to: toLabel })
+    : item.text;
+  return (
+    <div data-testid="thread-runner-switched" role="note" className="flex items-center gap-3 py-1 text-xs text-muted-foreground">
+      <span aria-hidden className="h-px flex-1 bg-border/80" />
+      <span className="inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-border bg-secondary/40 px-3 py-1 text-center text-xs text-muted-foreground">
+        <ArrowLeftRight aria-hidden className="h-3 w-3 shrink-0 text-accent" />
         <span className="truncate">{label}</span>
       </span>
       <span aria-hidden className="h-px flex-1 bg-border/80" />

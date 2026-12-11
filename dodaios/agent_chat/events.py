@@ -97,6 +97,8 @@ Kinds (``payload`` keys in brackets):
 ``session_updated``    [title?, provider?, model?, effort?, cwd?, permission_mode?,
                         build_mode?, reported?] — ``reported``: the CLI named the model it
                         already runs on (``thread_model.py``); the thread did not switch
+``runner_switched``    [from_runner, to_runner, from_model, to_model, carried_messages] —
+                        in-place mid-thread runner/model switch (``mid_thread_switch.py``)
 ``conversation_cleared`` []                            — ``/clear`` in a coding thread: the
                         conversation starts over here. The events before it stay stored,
                         but no reader gets them any more (``store.list_events``), and the

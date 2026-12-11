@@ -472,6 +472,8 @@ export const SIDE_THREAD_FINISHED = "side_thread_finished";
 export const ASIDE_ASKED = "aside_asked";
 /** `/clear` in a coding thread: the event its conversation starts over at, and the line that says so. */
 export const CONVERSATION_CLEARED = "conversation_cleared";
+/** In-place mid-thread runner/model switch divider event (`mid_thread_switch.py`). */
+export const RUNNER_SWITCHED = "runner_switched";
 export const ASIDE_ANSWERED = "aside_answered";
 export const ASIDE_DISMISSED = "aside_dismissed";
 
@@ -1729,6 +1731,28 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         ...(base.control ? { control: base.control } : {}),
         lastSeq: base.lastSeq,
         items: [line, ...waiting],
+      };
+    }
+
+    case RUNNER_SWITCHED: {
+      const fromRunner = str(p.from_runner);
+      const toRunner = str(p.to_runner);
+      const line: NoticeItem = {
+        type: "notice",
+        id: `n-${seq || ev.ts_ms}`,
+        kind: RUNNER_SWITCHED,
+        text: str(p.text),
+        agentName: "",
+        agentId: "",
+        status: "",
+        tsMs: ev.ts_ms,
+        data: { ...p },
+        resolved: "",
+      };
+      return {
+        ...base,
+        ...(fromRunner && toRunner && fromRunner !== toRunner ? { context: undefined } : {}),
+        items: [...base.items, line],
       };
     }
 

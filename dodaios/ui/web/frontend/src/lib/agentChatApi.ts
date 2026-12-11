@@ -532,6 +532,37 @@ export async function patchAgentChatSession(
   return session;
 }
 
+export interface SwitchRunnerResult {
+  ok: boolean;
+  session_id: string;
+  from_runner: string;
+  to_runner: string;
+  from_provider?: string;
+  to_provider?: string;
+  from_model?: string;
+  to_model: string;
+  carried_messages?: number;
+  cleared_vendor_session?: boolean;
+  session?: AgentChatSession;
+}
+
+export async function switchAgentChatRunner(
+  sessionId: string,
+  runner: string,
+  model = "",
+): Promise<SwitchRunnerResult> {
+  const result = await json<SwitchRunnerResult>(
+    await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/switch-runner`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ runner, model }),
+    }),
+    "switch-runner-failed",
+  );
+  invalidateAgentChatSessions();
+  return result;
+}
+
 export async function deleteAgentChatSession(sessionId: string): Promise<void> {
   await json(
     await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}`, {

@@ -935,7 +935,13 @@ export function ThreadComposer({
           handoverFrom={started && activeSessionId && !working ? draft.provider : null}
           subagentModel={subagentModel}
           onOpen={() => chat.getState().refreshCatalog()}
-          onPick={(nextProvider, model) => void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model })} />
+          onPick={(nextProvider, model) => {
+            if (started && activeSessionId && !working && nextProvider !== draft.provider) {
+              void chat.getState().switchRunner(nextProvider, model).then(() => rememberSeat(chat.getState().draft));
+            } else {
+              void pick(nextProvider !== draft.provider ? { provider: nextProvider, model } : { model });
+            }
+          }} />
         <EffortPicker provider={provider} draft={draft} liveModels={liveModels} separated
           onPick={(effort) => void pick({ effort })} onPickSpeed={(speed) => void pick({ speed })} />
         <AccessPicker provider={provider} draft={draft} separated

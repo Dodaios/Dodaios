@@ -21,6 +21,7 @@ import {
   isApiRunner,
   invalidateAgentChatSessions,
   patchAgentChatSession,
+  switchAgentChatRunner,
   resolveAgentChatApproval,
   saveAgentChatApprovalRule,
   answerAgentChatQuestion,
@@ -206,6 +207,7 @@ export interface AgentChatStore {
   loadHealth: (refresh?: boolean) => Promise<void>;
   providerById: (id: string) => ProviderOption | null;
   setDraft: (patch: Partial<ComposerDraft>) => Promise<void>;
+  switchRunner: (provider: string, model?: string) => Promise<void>;
   setPlan: (on: boolean) => Promise<void>;
   /**
    * A blank page. `voiceSessionId` = an archived voice chat goes on stage
@@ -1086,6 +1088,55 @@ export function createAgentChatStore(
               patchQueues.delete(sid);
               patchRevisions.delete(sid);
             }
+          }
+        }
+      },
+
+      switchRunner: async (provider, model = "") => {
+        const st = get();
+        const sid = st.activeSessionId;
+        if (!sid) {
+          await st.setDraft({ provider, model });
+          return;
+        }
+        ++selectionRevision;
+        const p = st.providerById(provider);
+        const nextModel = model || p?.default_model || "";
+        const draft: ComposerDraft = p
+          ? {
+              ...st.draft,
+              provider,
+              model: nextModel,
+              accountId: "",
+              effort: p.default_effort,
+              speed: "",
+              permissionMode: p.default_permission_mode,
+              buildMode: p.default_permission_mode,
+              ...clearUnsupportedCloud(st.draft, Boolean(p.cloud)),
+            }
+          : { ...st.draft, provider, model: nextModel };
+        set({ draft });
+        writeDraft(DRAFT_KEY, draft);
+        void get().loadModels(provider);
+        try {
+          const res = await switchAgentChatRunner(sid, provider, nextModel);
+          if (res.session) {
+            const session = res.session;
+            let reconciledDraft: ComposerDraft | null = null;
+            set((s) => {
+              const active = s.activeSessionId === sid;
+              const existing = s.sessions.find((x) => x.session_id === sid) ?? (s.activeSession?.session_id === sid ? s.activeSession : undefined);
+              const merged = mergeSessionRow(existing, session);
+              if (active) reconciledDraft = draftFromSession(merged);
+              return { activeSession: active ? merged : s.activeSession, draft: reconciledDraft ?? s.draft, sessions: s.sessions.map((x) => (x.session_id === sid ? merged : x)) };
+            });
+            if (reconciledDraft) writeDraft(DRAFT_KEY, reconciledDraft);
+          }
+        } catch (err) {
+          if (get().activeSessionId === sid) {
+            const back = get().activeSession?.session_id === sid ? draftFromSession(get().activeSession!) : null;
+            set({ lastError: errorText(err), ...(back ? { draft: back } : {}) });
+            if (back) writeDraft(DRAFT_KEY, back);
           }
         }
       },

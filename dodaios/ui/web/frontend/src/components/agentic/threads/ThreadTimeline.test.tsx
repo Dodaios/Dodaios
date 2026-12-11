@@ -685,3 +685,30 @@ describe("a picture sent with a message", () => {
     expect(viewer.querySelector("img")?.getAttribute("src")).toBe("/api/outputs/shot.png");
   });
 });
+
+describe("runner switched divider", () => {
+  it("renders an inline divider pill for a runner_switched event", () => {
+    const switched: NoticeItem = {
+      type: "notice",
+      id: "n-switch-1",
+      kind: "runner_switched",
+      text: "",
+      agentName: "",
+      agentId: "",
+      status: "",
+      tsMs: 10,
+      resolved: "",
+      data: {
+        from_runner: "codex-cli",
+        to_runner: "agy-cli",
+        from_model: "gpt-5-codex",
+        to_model: "gemini-3-pro",
+        carried_messages: 4,
+      },
+    };
+    render(<ThreadTimeline items={[turn([{ kind: "text", id: "a", text: "Done." }]), switched]} sessionId="s1" bottomInset={0} />);
+    const pill = screen.getByTestId("thread-runner-switched");
+    expect(pill.getAttribute("role")).toBe("note");
+    expect(pill.textContent).toBe("Switched from codex-cli · gpt-5-codex to agy-cli · gemini-3-pro");
+  });
+});

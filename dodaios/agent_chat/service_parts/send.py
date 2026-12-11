@@ -1019,6 +1019,8 @@ class SendMixin(_HostBase):
             ),
             history_start=st.history_start,
         )
+        if getattr(st.session, "pending_handover", ""):
+            self.store.update_session(session_id, pending_handover="")
 
     # ------------------------------------------------- send: the turn task
 
