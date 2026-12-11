@@ -16,6 +16,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any, Final
 
+from dodaios.core.redact import redact_secrets
+
 #: Coding-agent states that mean a person has to act (see workspace status).
 _PANE_NEEDS_YOU: Final[frozenset[str]] = frozenset({"needs_input", "needs_attention"})
 _PANE_BUSY: Final[str] = "busy"
@@ -158,15 +160,44 @@ def _finding(f: Mapping[str, Any]) -> dict[str, Any]:
     return row
 
 
+def _job_activity_rows(
+    jobs: Iterable[Any], mission_ids: set[str],
+    dependencies: Mapping[str, list[str]], parent_jobs: Mapping[str, str],
+    progress: Mapping[str, str],
+    dependency_states: Mapping[str, Mapping[str, str]] | None = None,
+) -> list[dict[str, Any]]:
+    rows = []
+    for job in jobs:
+        if str(getattr(job, "ref", "") or "") in mission_ids:
+            continue
+        rows.append({
+            "kind": "job", "id": job.id, "job_id": job.id,
+            "parent_job_id": parent_jobs.get(job.id, ""),
+            "dependencies": dependencies.get(job.id, []),
+            "dependency_states": dict((dependency_states or {}).get(job.id, {})),
+            "runner": (getattr(job, "meta", {}) or {}).get("runner", ""),
+            "progress": progress.get(job.id, ""),
+            "error": _text(redact_secrets(str(getattr(job, "error", "") or "")), 400),
+            "title": _text(job.title) or job.kind, "state": job.state,
+            "link": {"section": "agents"},
+        })
+    return rows
+
+
 def build_status_light(
     *,
     board: Mapping[str, Any] | None = None,
     jobs: Iterable[Any] = (),
+    recent_jobs: Iterable[Any] = (),
     attention: Iterable[Mapping[str, Any]] = (),
     seats: Iterable[Any] = (),
     findings: Iterable[Mapping[str, Any]] = (),
     prepared: Iterable[Mapping[str, Any]] = (),
     browsers: Iterable[Mapping[str, Any]] = (),
+    dependencies: Mapping[str, list[str]] | None = None,
+    parent_jobs: Mapping[str, str] | None = None,
+    progress: Mapping[str, str] | None = None,
+    dependency_states: Mapping[str, Mapping[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Fold the sources into ``{running, needs_you, trouble, counts, tone}``.
 
@@ -183,18 +214,13 @@ def build_status_light(
     takeover request is a needs-you row; both open that agent's browser view.
     """
     running, board_needs, mission_ids = _from_board(board or {})
-    for job in jobs:
-        if str(getattr(job, "ref", "") or "") in mission_ids:
-            continue
-        running.append(
-            {
-                "kind": "job",
-                "id": job.id,
-                "title": _text(job.title) or job.kind,
-                "state": job.state,
-                "link": {"section": "agents"},
-            }
-        )
+    running.extend(_job_activity_rows(
+        jobs, mission_ids, dependencies or {}, parent_jobs or {}, progress or {},
+    ))
+    job_history = _job_activity_rows(
+        recent_jobs, set(), dependencies or {}, parent_jobs or {}, progress or {},
+        dependency_states or {},
+    )
     needs_you = [
         {
             "kind": str(card.get("kind") or ""),
@@ -263,6 +289,7 @@ def build_status_light(
             "prepared": len(waiting),
         },
         "running": running[:MAX_ROWS],
+        "jobs": job_history[:MAX_ROWS],
         "needs_you": needs_you[:MAX_ROWS],
         "trouble": trouble[:MAX_ROWS],
         "findings": stuck[:MAX_ROWS],

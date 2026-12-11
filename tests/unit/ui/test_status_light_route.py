@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from dodaios.orchestrator import jobs
 from dodaios.ui.web import status_light_routes as routes
 
 
@@ -78,3 +79,24 @@ def test_an_unknown_coding_cli_keeps_its_id_as_its_name(monkeypatch) -> None:
     }]}}
     body = _client(monkeypatch, board=board, cards=[]).get("/api/status-light").json()
     assert body["needs_you"][0]["agent_label"] == "no-such-cli"
+
+
+def test_recent_task_history_includes_prerequisite_states_without_changing_live_count(
+    monkeypatch,
+) -> None:
+    ledger = jobs.JobLedger(":memory:")
+    try:
+        ledger.create("mission_task", job_id="first", title="Draft", state="done")
+        ledger.create("mission_task", job_id="second", title="Review")
+        ledger.add_dependency("second", "first")
+        ledger.update("second", state="failed", error="Review failed")
+        monkeypatch.setattr(jobs, "get_ledger", lambda: ledger)
+        body = _client(monkeypatch, board={}, cards=[]).get("/api/status-light").json()
+        assert body["counts"]["running"] == 0
+        review = next(row for row in body["jobs"] if row["job_id"] == "second")
+        assert review["state"] == "failed"
+        assert review["dependencies"] == ["first"]
+        assert review["dependency_states"] == {"first": "done"}
+        assert review["error"] == "Review failed"
+    finally:
+        ledger.close()

@@ -185,10 +185,34 @@ async def compute(request: Request) -> dict[str, Any]:
 
     board, cards, prepared = await asyncio.gather(_board(), _attention_cards(request), _prepared())
     try:
-        open_jobs = jobs.get_ledger().recent(limit=50, open_only=True)
+        ledger = jobs.get_ledger()
+        open_jobs = ledger.recent(limit=50, open_only=True)
+        recent_jobs = ledger.recent(limit=25)
+        visible_jobs = {job.id: job for job in (*open_jobs, *recent_jobs)}
+        dependency_map = {job.id: ledger.dependencies(job.id) for job in visible_jobs.values()}
+        dependency_states = {
+            job_id: {
+                dependency: (
+                    state.state if (state := ledger.get(dependency)) is not None else "unknown"
+                )
+                for dependency in dependencies
+            }
+            for job_id, dependencies in dependency_map.items()
+        }
+        parent_map = {
+            job.id: parent.id
+            for job in visible_jobs.values()
+            if job.parent_span_id and (parent := ledger.by_span(job.parent_span_id)) is not None
+        }
+        progress_map = {job.id: jobs.progress_of(job.id) for job in open_jobs}
     except Exception:  # noqa: BLE001
         log.warning("status light: jobs unavailable", exc_info=True)
         open_jobs = []
+        recent_jobs = []
+        dependency_map = {}
+        dependency_states = {}
+        parent_map = {}
+        progress_map = {}
     try:
         seats = get_seat_health().troubled()
     except Exception:  # noqa: BLE001
@@ -197,11 +221,16 @@ async def compute(request: Request) -> dict[str, Any]:
     light = build_status_light(
         board=board,
         jobs=open_jobs,
+        recent_jobs=recent_jobs,
         attention=cards,
         seats=seats,
         findings=_findings(),
         prepared=prepared,
         browsers=_browsers(),
+        dependencies=dependency_map,
+        dependency_states=dependency_states,
+        parent_jobs=parent_map,
+        progress=progress_map,
     )
     return _name_seats(_name_coding_agents(light))
 

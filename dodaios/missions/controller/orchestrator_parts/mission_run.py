@@ -23,6 +23,64 @@ else:
 class _MissionRunMixin(_HostBase):
     """Public run and cancel entry points, plan execution and the per-task critic loop."""
 
+    def _plan_failure_reason(self, mission_id: str, outcomes: list[str]) -> str:
+        """Select the highest-priority observed task failure."""
+        priority = (
+            (_o.TaskOutcome.BUDGET_EXCEEDED, "budget_exceeded"),
+            (_o.TaskOutcome.SETUP_FAILED, "worktree_setup_failed"),
+            (_o.TaskOutcome.TIMED_OUT, "attempts_timed_out"),
+            (_o.TaskOutcome.ERROR, "task_error"),
+            (_o.TaskOutcome.CRITIC_UNAVAILABLE, "critic_unavailable"),
+            (_o.TaskOutcome.REJECTED, "critic_rejected"),
+            (_o.TaskOutcome.TIME_BUDGET_EXHAUSTED, "review_time_budget_exhausted"),
+            (_o.TaskOutcome.EXHAUSTED, "critic_loop_exhausted"),
+        )
+        for outcome, reason in priority:
+            if outcome in outcomes:
+                if outcome == _o.TaskOutcome.SETUP_FAILED:
+                    return self._setup_failure_reason.pop(mission_id, reason)
+                return reason
+        return "task_error"
+
+    async def _run_planned_step(
+        self, *, mission_id: str, prompt: str, step: Step, mission_dir: Path,
+        reflections: ReflectionMemory, sem: asyncio.Semaphore,
+        restore_dirs: dict[str, Path], review_only_task_ids: set[str],
+        task_id_by_slug: dict[str, str], completed_steps: dict[str, asyncio.Event],
+        step_outcomes: dict[str, str], task_outcomes: list[str],
+    ) -> None:
+        from dodaios.orchestrator import mission_jobs
+
+        try:
+            for dependency in step.dependencies:
+                await completed_steps[dependency].wait()
+            failed_dependencies = [
+                dependency for dependency in step.dependencies
+                if step_outcomes.get(task_id_by_slug[dependency]) != _o.TaskOutcome.APPROVED
+            ]
+            if failed_dependencies:
+                _o.logger.warning(
+                    "Task %s blocked by unsuccessful prerequisites: %s",
+                    step.task_id, ", ".join(failed_dependencies),
+                )
+                outcome = _o.TaskOutcome.ERROR
+            else:
+                mission_jobs.record_task_started(mission_id, step.task_id)
+                outcome = await self._run_task_with_critic_loop(
+                    mission_id=mission_id, mission_prompt=prompt, step=step,
+                    mission_dir=mission_dir, reflections=reflections, sem=sem,
+                    restore_dir=restore_dirs.get(step.task_id),
+                    review_only=step.task_id in review_only_task_ids,
+                )
+            task_outcomes.append(outcome)
+            step_outcomes[step.task_id] = outcome
+            mission_jobs.record_task_outcome(
+                mission_id, step.task_id, outcome,
+                blocked_by_dependency=bool(failed_dependencies),
+            )
+        finally:
+            completed_steps[step.slug].set()
+
     async def run_mission(self, mission_id: str) -> MissionState:
         """Runs a mission end-to-end and returns the final state.
 
@@ -37,6 +95,11 @@ class _MissionRunMixin(_HostBase):
             self._running_missions[mission_id] = task
         try:
             return await self._run_mission_inner(mission_id)
+        except (_o.asyncio.CancelledError, Exception):
+            from dodaios.orchestrator import mission_jobs
+
+            mission_jobs.interrupt_unfinished_tasks(mission_id, "execution_interrupted")
+            raise
         finally:
             self._running_missions.pop(mission_id, None)
 
@@ -229,6 +292,9 @@ class _MissionRunMixin(_HostBase):
 
         # MissionPlanReady on bus + DB
         await self._publish_plan_ready(mission_id, plan)
+        from dodaios.orchestrator import mission_jobs
+
+        mission_jobs.record_plan(mission_id, plan)
         _o.logger.info(
             "swarm team: coordinator -> scouts -> builders mission=%s "
             "steps=%d n_workers=%d slugs=%s expected_output=%r",
@@ -316,20 +382,14 @@ class _MissionRunMixin(_HostBase):
             if any(step.task_id == tid for step in plan.steps)
         }
         task_outcomes: list[str] = list(step_outcomes.values())
+        task_id_by_slug = {step.slug: step.task_id for step in plan.steps}
+        completed_steps = {step.slug: _o.asyncio.Event() for step in plan.steps}
+        for step in plan.steps:
+            if step.task_id in step_outcomes:
+                completed_steps[step.slug].set()
+                from dodaios.orchestrator import mission_jobs
 
-        async def _run(step: _o.Step) -> None:
-            outcome = await self._run_task_with_critic_loop(
-                mission_id=mission_id,
-                mission_prompt=prompt,
-                step=step,
-                mission_dir=mission_dir,
-                reflections=reflections,
-                sem=sem,
-                restore_dir=restore_dirs.get(step.task_id),
-                review_only=step.task_id in review_only_task_ids,
-            )
-            task_outcomes.append(outcome)
-            step_outcomes[step.task_id] = outcome
+                mission_jobs.record_task_outcome(mission_id, step.task_id, _o.TaskOutcome.APPROVED)
 
         # Cross-mission concurrency cap: serialise the heavy claude
         # (worker + critic) phase so a burst of missions cannot overload the
@@ -342,7 +402,16 @@ class _MissionRunMixin(_HostBase):
                         for step in plan.steps:
                             if step.task_id in step_outcomes:
                                 continue  # approved in an earlier run
-                            tg.create_task(_run(step), name=f"task-{step.task_id[:13]}")
+                            tg.create_task(self._run_planned_step(
+                                mission_id=mission_id, prompt=prompt, step=step,
+                                mission_dir=mission_dir, reflections=reflections,
+                                sem=sem, restore_dirs=restore_dirs,
+                                review_only_task_ids=review_only_task_ids,
+                                task_id_by_slug=task_id_by_slug,
+                                completed_steps=completed_steps,
+                                step_outcomes=step_outcomes,
+                                task_outcomes=task_outcomes,
+                            ), name=f"task-{step.task_id[:13]}")
             except TimeoutError:
                 # The mission ran past its wall-clock deadline. TaskGroup
                 # cancellation has already propagated to the worker(s) — their
@@ -394,68 +463,11 @@ class _MissionRunMixin(_HostBase):
                 step_outcomes=step_outcomes,
                 partial_artifacts=partial,
             )
-        # Execution/setup failures outrank review outcomes in a multi-task
-        # mission. Otherwise one review time guard can mask a real worker crash
-        # in another step and show the user the wrong terminal cause.
-        if _o.TaskOutcome.BUDGET_EXCEEDED in task_outcomes:
-            await self._fail_mission(
-                mission_id, "budget_exceeded", partial_artifacts=partial
-            )
-        elif _o.TaskOutcome.SETUP_FAILED in task_outcomes:
-            # Worktree-create failure (path cap / git index lock / missing git
-            # binary / no .git repo) — surface an actionable cause instead of
-            # the generic "worker aborted" (#8). AP-23 wave-2 finding 1: the
-            # classified reason (git_missing / source_checkout_unavailable)
-            # set by `_run_task_with_critic_loop`'s except clause takes
-            # priority over the pre-existing generic fallback.
-            setup_reason = self._setup_failure_reason.pop(
-                mission_id, "worktree_setup_failed"
-            )
-            await self._fail_mission(
-                mission_id, setup_reason, partial_artifacts=partial
-            )
-        elif _o.TaskOutcome.TIMED_OUT in task_outcomes:
-            # Final-attempt wall-clock timeout — honest "timeout" reason instead
-            # of the generic "worker aborted" (deep-dive 2026-06-07,
-            # mission 019ea1da). The WorkerKilled event already carries
-            # reason="timeout"; surface the same truth at the mission level so
-            # the voice layer never speaks the "worker aborted" phrase for a run
-            # that simply ran out of time.
-            # A worker timeout outranks review outcomes in another step because
-            # it is an execution failure and must remain visible. Budget remains
-            # the only higher-priority aggregate terminal cause.
-            await self._fail_mission(
-                mission_id, "attempts_timed_out", partial_artifacts=partial
-            )
-        elif _o.TaskOutcome.ERROR in task_outcomes:
-            await self._fail_mission(
-                mission_id, "task_error", partial_artifacts=partial
-            )
-        # CRITIC_UNAVAILABLE has priority over the other review outcomes: when
-        # the critic crashed before iter0's verdict, later empty-diff rounds do
-        # not turn that infrastructure failure into ordinary exhaustion.
-        elif _o.TaskOutcome.CRITIC_UNAVAILABLE in task_outcomes:
-            await self._fail_mission(
-                mission_id, "critic_unavailable", partial_artifacts=partial
-            )
-        elif _o.TaskOutcome.REJECTED in task_outcomes:
-            await self._fail_mission(
-                mission_id, "critic_rejected", partial_artifacts=partial
-            )
-        elif _o.TaskOutcome.TIME_BUDGET_EXHAUSTED in task_outcomes:
-            await self._fail_mission(
-                mission_id,
-                "review_time_budget_exhausted",
-                partial_artifacts=partial,
-            )
-        elif _o.TaskOutcome.EXHAUSTED in task_outcomes:
-            await self._fail_mission(
-                mission_id, "critic_loop_exhausted", partial_artifacts=partial
-            )
-        else:
-            await self._fail_mission(
-                mission_id, "task_error", partial_artifacts=partial
-            )
+        # Execution/setup failures outrank review outcomes in a multi-task mission.
+        await self._fail_mission(
+            mission_id, self._plan_failure_reason(mission_id, task_outcomes),
+            partial_artifacts=partial,
+        )
         return _o.MissionState.FAILED
 
     async def _run_task_with_critic_loop(

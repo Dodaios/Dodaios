@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, AsyncIterator, Iterable
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -31,7 +32,6 @@ from dodaios.missions.critic.verdict import (
 )
 from dodaios.missions.manager import MissionManager
 from dodaios.missions.state_machine import MissionState
-from dodaios.missions.workers.base import SpawnedWorker
 
 # --- Fakes ---
 
@@ -76,7 +76,7 @@ class FakeWorker:
             **kwargs,
         })
         # Write a few log lines for the critic
-        log_dir.mkdir(parents=True, exist_ok=True)
+        log_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 - test fake fixture
         (log_dir / "stream.jsonl").write_text(
             '{"type":"result","subtype":"success"}\n', encoding="utf-8"
         )
@@ -84,7 +84,11 @@ class FakeWorker:
         # would require worktree to be a git repo, which it is not in the test.
         # We rely on an empty diff (capture_diff returned "") — the
         # critic stub doesn't care.
-        yield _FakeWorkerEvent(cost_usd=self._cost, total_tokens=self._tokens, session_id=self._session)
+        yield _FakeWorkerEvent(
+            cost_usd=self._cost,
+            total_tokens=self._tokens,
+            session_id=self._session,
+        )
 
 
 class FakeCriticRunner:
@@ -108,7 +112,7 @@ class FakeCriticRunner:
 class FakeJobObject:
     """No-op async context manager for the job object."""
 
-    async def __aenter__(self) -> "FakeJobObject":
+    async def __aenter__(self) -> FakeJobObject:
         return self
 
     async def __aexit__(self, *args: Any) -> None:
@@ -716,7 +720,7 @@ class _ReadonlyAnswerWorker:
     ) -> AsyncIterator[Any]:
         import json as _json
 
-        log_dir.mkdir(parents=True, exist_ok=True)
+        log_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 - test fake fixture
         lines: list[dict[str, Any]] = []
         if self._with_tools:
             lines.append({"type": "assistant", "message": {"content": [
@@ -738,7 +742,8 @@ async def test_readonly_mission_speaks_worker_answer(
     """Empty diff + tool evidence + answer -> MissionApproved.summary_de IS the answer."""
     critic = FakeCriticRunner(_make_approve_verdict())
     worker = _ReadonlyAnswerWorker(
-        "Du hast 32 aktive Repositories (1 öffentlich, 31 privat)."  # i18n-allow: simulated German voice-readback answer (summary_de)
+        "Du hast 32 aktive Repositories (1 öffentlich, 31 privat)."
+        # i18n-allow: simulated German voice-readback answer (summary_de)
     )
     k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,
@@ -803,7 +808,7 @@ class _HangingWorker:
         log_dir: Path,
         **kwargs: Any,
     ) -> AsyncIterator[Any]:
-        log_dir.mkdir(parents=True, exist_ok=True)
+        log_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 - test fake fixture
         # Hang for 100 seconds — the deadline (0.3s in the test) must cut this.
         await asyncio.sleep(100)
         # This yield is unreachable under the deadline; it is here only so the
@@ -917,7 +922,7 @@ class _TimeoutThenOkWorker:
         worker_id: str, log_dir: Path, **kwargs: Any,
     ) -> AsyncIterator[Any]:
         self.spawn_calls.append(dict(kwargs))
-        log_dir.mkdir(parents=True, exist_ok=True)
+        log_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 - test fake fixture
         (log_dir / "stream.jsonl").write_text(
             '{"type":"result","subtype":"success"}\n', encoding="utf-8"
         )
@@ -1407,6 +1412,74 @@ async def test_worker_error_outranks_review_time_budget_in_multi_task_mission(
     ]
     assert len(failures) == 1
     assert failures[0].reason == "task_error"
+
+
+@pytest.mark.asyncio
+async def test_step_dependency_waits_and_blocks_after_failed_prerequisite(
+    manager: MissionManager,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = MissionPlan(steps=[
+        Step(slug="downstream", prompt="dependent", dependencies=("upstream",)),
+        Step(slug="upstream", prompt="source"),
+    ], n_workers=2)
+    controller = _make_controller(
+        manager=manager,
+        tmp_path=tmp_path,
+        critic=FakeCriticRunner(),
+        decomposer_plan=plan,
+    )
+    calls: list[str] = []
+
+    async def _run_step(**kwargs: Any) -> str:
+        slug = kwargs["step"].slug
+        calls.append(slug)
+        return TaskOutcome.ERROR if slug == "upstream" else TaskOutcome.APPROVED
+
+    monkeypatch.setattr(controller, "_run_task_with_critic_loop", _run_step)
+    mission_id = await manager.dispatch(prompt="respect prerequisites")
+
+    assert await controller.run_mission(mission_id) == MissionState.FAILED
+    assert calls == ["upstream"]
+
+
+@pytest.mark.asyncio
+async def test_ten_planned_steps_respect_controller_worker_cap(
+    manager: MissionManager,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = MissionPlan(
+        steps=[Step(slug=f"step-{index}", prompt=f"work {index}") for index in range(10)],
+        n_workers=10,
+    )
+    controller = _make_controller(
+        manager=manager,
+        tmp_path=tmp_path,
+        critic=FakeCriticRunner(),
+        decomposer_plan=plan,
+    )
+    active = 0
+    peak = 0
+    calls = 0
+
+    async def _run_step(**_kwargs: Any) -> str:
+        nonlocal active, peak, calls
+        async with _kwargs["sem"]:
+            active += 1
+            calls += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0)
+            active -= 1
+        return TaskOutcome.APPROVED
+
+    monkeypatch.setattr(controller, "_run_task_with_critic_loop", _run_step)
+    mission_id = await manager.dispatch(prompt="run ten independent tasks")
+
+    assert await controller.run_mission(mission_id) == MissionState.APPROVED
+    assert calls == 10
+    assert peak == MAX_WORKERS_PER_MISSION
 
 
 @pytest.mark.asyncio

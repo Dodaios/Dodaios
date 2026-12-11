@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 
 KINDS: Final[tuple[str, ...]] = (
     "mission",
+    "mission_task",
     "artifact",
     "society_assignment",
     "ide_submission",
@@ -120,6 +121,12 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_owner ON jobs(owner_session, updated_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_jobs_open ON jobs(state, updated_ms DESC);
+CREATE TABLE IF NOT EXISTS job_dependencies (
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    depends_on TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    PRIMARY KEY (job_id, depends_on),
+    CHECK (job_id != depends_on)
+);
 """
 
 #: Columns added after the first release; an older ``jobs.db`` gains them on open.
@@ -238,6 +245,7 @@ class JobLedger:
             Path(self._path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(self._path, check_same_thread=False)
+        self._conn.execute("PRAGMA foreign_keys=ON")
         with self._lock:
             if self._path != ":memory:":
                 self._conn.execute("PRAGMA journal_mode=WAL")
@@ -302,6 +310,36 @@ class JobLedger:
                 _SELECT_ONE, (job_id,)
             ).fetchone()
         return _job(row)
+
+    def add_dependency(self, job_id: str, depends_on: str) -> None:
+        """Persist an idempotent prerequisite edge between existing jobs."""
+        with self._lock:
+            if job_id == depends_on:
+                raise ValueError("dependency cycle: a job cannot depend on itself")
+            cycle = self._conn.execute(
+                "WITH RECURSIVE prerequisites(id) AS ("
+                "SELECT depends_on FROM job_dependencies WHERE job_id = ? "
+                "UNION SELECT edges.depends_on FROM job_dependencies edges "
+                "JOIN prerequisites ON edges.job_id = prerequisites.id) "
+                "SELECT 1 FROM prerequisites WHERE id = ? LIMIT 1",
+                (depends_on, job_id),
+            ).fetchone()
+            if cycle:
+                raise ValueError("dependency cycle")
+            self._conn.execute(
+                "INSERT OR IGNORE INTO job_dependencies(job_id, depends_on) VALUES (?, ?)",
+                (job_id, depends_on),
+            )
+            self._conn.commit()
+
+    def dependencies(self, job_id: str) -> list[str]:
+        """Return prerequisite job ids in stable insertion-independent order."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT depends_on FROM job_dependencies WHERE job_id = ? ORDER BY depends_on",
+                (job_id,),
+            ).fetchall()
+        return [str(row[0]) for row in rows]
 
     def update(
         self,

@@ -23,6 +23,49 @@ else:
 class _WorkerSpawnMixin(_HostBase):
     """Spawning one worker, collecting its stream and scanning what it wrote."""
 
+    @staticmethod
+    async def _required_capability_error(
+        requirements: tuple[str, ...], binding: Any,
+        mission_id: str, worker_id: str,
+    ) -> str | None:
+        from dodaios.orchestrator.agent_capabilities import missing_capabilities
+
+        missing = missing_capabilities(
+            requirements, tuple(getattr(binding, "tool_names", ())),
+        )
+        if not missing:
+            return None
+        try:
+            await binding.aclose()
+        except Exception:  # broad-except: failed preflight still reports honestly
+            _o.logger.exception(
+                "Mission %s worker %s: required-capability grant cleanup failed",
+                mission_id, worker_id,
+            )
+        return "Required worker capabilities are unavailable: " + ", ".join(missing)
+
+
+    @staticmethod
+    def _bind_worker_tools(worker: Any, timeout_s: float, mission_id: str, worker_id: str) -> Any:
+        from dodaios.missions.workers.worker_tool_broker import EmptyWorkerToolBrokerBinding
+
+        binding: Any = EmptyWorkerToolBrokerBinding()
+        inventory = getattr(worker, "capability_inventory", None)
+        bind_broker = getattr(inventory, "bind_broker", None)
+        if callable(bind_broker):
+            try:
+                issued = bind_broker(
+                    ttl_s=timeout_s + 60.0, mission_id=mission_id, worker_id=worker_id,
+                )
+                if issued is not None:
+                    binding = issued
+            except Exception:  # broad-except: unavailable tools degrade honestly
+                _o.logger.exception(
+                    "Mission %s worker %s: supervisor tool grant unavailable",
+                    mission_id, worker_id,
+                )
+        return binding
+
     async def _spawn_worker_collect(
         self,
         *,
@@ -57,28 +100,19 @@ class _WorkerSpawnMixin(_HostBase):
             if iteration == 0
             else _o._CORRECTION_WORKER_TIMEOUT_S
         )
-        from dodaios.missions.workers.worker_tool_broker import (
-            EmptyWorkerToolBrokerBinding,
-        )
+        broker_binding = self._bind_worker_tools(worker, worker_timeout_s, mission_id, worker_id)
 
-        broker_binding: Any = EmptyWorkerToolBrokerBinding()
-        inventory = getattr(worker, "capability_inventory", None)
-        bind_broker = getattr(inventory, "bind_broker", None)
-        if callable(bind_broker):
-            try:
-                issued_binding = bind_broker(
-                    ttl_s=worker_timeout_s + 60.0,
-                    mission_id=mission_id,
-                    worker_id=worker_id,
-                )
-                if issued_binding is not None:
-                    broker_binding = issued_binding
-            except Exception:  # broad-except: unavailable tools degrade honestly
-                _o.logger.exception(
-                    "Mission %s worker %s: supervisor tool grant unavailable",
-                    mission_id,
-                    worker_id,
-                )
+        missing_error = await self._required_capability_error(
+            step.capability_requirements, broker_binding, mission_id, worker_id,
+        )
+        if missing_error:
+            return _o.Controller._SpawnResult(
+                worker_id=worker_id,
+                cost_usd=0.0,
+                tokens_used=0,
+                session_id=session_id,
+                worker_error=missing_error,
+            )
 
         async with job:
             hb_stop = _o.asyncio.Event()

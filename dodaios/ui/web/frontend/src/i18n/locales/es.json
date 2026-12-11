@@ -1,4 +1,5 @@
 {
+  "task_activity": {"title":"Actividad de tareas","stale":"No se pudo actualizar la actividad","history_unavailable":"Historial de tareas no disponible","empty":"No hay tareas recientes","agent":"Agente","depends_on":"Depende de","dependency_unavailable":"Detalles de dependencia no disponibles","log":"Registro de ejecución","log_unavailable":"Registro de eventos no disponible","artifacts":"Artefactos","no_artifacts":"Enlaces de artefactos no disponibles","state":{"done":"Terminada","queued":"En cola","running":"En curso","blocked":"Bloqueada","failed":"Fallida","interrupted":"Interrumpida","cancelled":"Cancelada","completed":"Completada","unknown":"Desconocida"}},
   "google_live": {
     "save": "Guardar y usar Gemini Live",
     "selected": "Guardado y activo",

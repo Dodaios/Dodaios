@@ -174,9 +174,11 @@ describe("Agentic IDE project flow", () => {
     });
     render(<AgenticIdeView />);
     await screen.findByText("Choose a workspace");
+    expect(screen.queryByRole("button", { name: "Task activity" })).toBeNull();
     act(() => useIdeProjectsStore.getState().activateWorkspace("w1"));
     await waitFor(() => expect(api.restoreIdeWorkspace).toHaveBeenCalledWith("w1"));
     expect((await screen.findByTestId("live-grid")).textContent).toBe("w1");
+    expect(screen.getByRole("button", { name: "Task activity" })).toBeTruthy();
     expect(api.activateWorkspace).not.toHaveBeenCalled();
   });
 
