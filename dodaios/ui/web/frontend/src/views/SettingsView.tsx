@@ -4,6 +4,7 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { LanguagesGroup } from "@/views/settings/LanguagesGroup";
 import { AppSettingsGroup } from "@/views/settings/AppSettingsGroup";
+import { RemoteTunnelCard } from "@/views/settings/RemoteTunnelCard";
 import { VolumeGroup } from "@/views/settings/VolumeGroup";
 import { AudioDevicesGroup } from "@/views/settings/AudioDevicesGroup";
 import { SettingsGroupBoundary } from "@/views/settings/SettingsGroupBoundary";
@@ -141,7 +142,15 @@ function VoiceSettingsGroup() {
 /** The groups in page order. */
 const SECTIONS: readonly { id: string; render: () => React.ReactNode }[] = [
   { id: "languages", render: () => <LanguagesGroup /> },
-  { id: "app", render: () => <AppSettingsGroup /> },
+  {
+    id: "app",
+    render: () => (
+      <div className="space-y-6">
+        <AppSettingsGroup />
+        <RemoteTunnelCard />
+      </div>
+    ),
+  },
   { id: "voice", render: () => <VoiceSettingsGroup /> },
   { id: "wake-word", render: () => <WakeWordPanel /> },
 ];

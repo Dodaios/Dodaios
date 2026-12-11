@@ -3792,6 +3792,26 @@
       "enabled_toast": "Keep awake enabled — this computer will stay awake during active agent runs.",
       "disabled_toast": "Keep awake disabled.",
       "unsupported": "Keep awake is not available on this host."
+    },
+    "remote_tunnel": {
+      "title": "Remote access",
+      "description": "Expose this Dodaios instance over HTTPS using a local tunnel — no account lock-in.",
+      "provider_label": "Tunnel provider",
+      "provider_description": "Choose a locally installed tunnel CLI to start an encrypted HTTPS endpoint.",
+      "provider_cloudflared": "Cloudflare Tunnel",
+      "provider_tailscale": "Tailscale Funnel",
+      "badge_available": "Installed",
+      "badge_missing": "Not installed",
+      "status_running": "Running",
+      "status_stopped": "Stopped",
+      "start": "Start tunnel",
+      "stop": "Stop tunnel",
+      "copy": "Copy",
+      "copied": "Copied",
+      "started_toast": "Remote tunnel started.",
+      "stopped_toast": "Remote tunnel stopped.",
+      "copied_toast": "Tunnel URL copied to clipboard.",
+      "install_hint": "Install cloudflared (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) or Tailscale (https://tailscale.com/download) to enable zero-config remote access."
     }
   },
   "telephony_view": {

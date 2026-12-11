@@ -519,6 +519,11 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         ),
         on_load="board",
     ),
+    _GroupSpec(
+        "remote-tunnel",
+        ("/api/remote-tunnel",),
+        (("dodaios.ui.web.remote_tunnel_routes", "router"),),
+    ),
     _GroupSpec("review", ("/api/review",), (("dodaios.ui.web.review_routes", "router"),)),
     _GroupSpec(
         "screen-context",

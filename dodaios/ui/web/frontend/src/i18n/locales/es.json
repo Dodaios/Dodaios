@@ -3792,6 +3792,26 @@
       "enabled_toast": "Modo despierto activado — el equipo permanecerá despierto durante ejecuciones activas.",
       "disabled_toast": "Modo despierto desactivado.",
       "unsupported": "El modo despierto no está disponible en este host."
+    },
+    "remote_tunnel": {
+      "title": "Acceso remoto",
+      "description": "Expón esta instancia de Dodaios por HTTPS mediante un túnel local, sin dependencia de proveedor.",
+      "provider_label": "Proveedor de túnel",
+      "provider_description": "Elige una CLI de túnel instalada localmente para iniciar un punto de acceso HTTPS cifrado.",
+      "provider_cloudflared": "Cloudflare Tunnel",
+      "provider_tailscale": "Tailscale Funnel",
+      "badge_available": "Instalado",
+      "badge_missing": "No instalado",
+      "status_running": "Activo",
+      "status_stopped": "Detenido",
+      "start": "Iniciar túnel",
+      "stop": "Detener túnel",
+      "copy": "Copiar",
+      "copied": "Copiado",
+      "started_toast": "Túnel remoto iniciado.",
+      "stopped_toast": "Túnel remoto detenido.",
+      "copied_toast": "URL del túnel copiada al portapapeles.",
+      "install_hint": "Instala cloudflared (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) o Tailscale (https://tailscale.com/download) para activar el acceso remoto sin configuración."
     }
   },
   "telephony_view": {

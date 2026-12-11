@@ -3792,6 +3792,26 @@
       "enabled_toast": "Wachhalte-Modus aktiviert — dieser Rechner bleibt während aktiver Läufe wach.",
       "disabled_toast": "Wachhalte-Modus deaktiviert.",
       "unsupported": "Wachhalte-Modus wird auf diesem Host nicht unterstützt."
+    },
+    "remote_tunnel": {
+      "title": "Fernzugriff",
+      "description": "Diese Dodaios-Instanz über einen lokalen Tunnel per HTTPS erreichbar machen — ohne Anbieterbindung.",
+      "provider_label": "Tunnel-Anbieter",
+      "provider_description": "Wähle ein lokal installiertes Tunnel-CLI, um einen verschlüsselten HTTPS-Endpunkt zu starten.",
+      "provider_cloudflared": "Cloudflare Tunnel",
+      "provider_tailscale": "Tailscale Funnel",
+      "badge_available": "Installiert",
+      "badge_missing": "Nicht installiert",
+      "status_running": "Aktiv",
+      "status_stopped": "Gestoppt",
+      "start": "Tunnel starten",
+      "stop": "Tunnel stoppen",
+      "copy": "Kopieren",
+      "copied": "Kopiert",
+      "started_toast": "Fernzugriff-Tunnel gestartet.",
+      "stopped_toast": "Fernzugriff-Tunnel gestoppt.",
+      "copied_toast": "Tunnel-URL in die Zwischenablage kopiert.",
+      "install_hint": "Installiere cloudflared (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) oder Tailscale (https://tailscale.com/download), um den Zero-Config-Fernzugriff zu nutzen."
     }
   },
   "telephony_view": {

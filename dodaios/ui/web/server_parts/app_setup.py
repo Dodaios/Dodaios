@@ -163,6 +163,7 @@ class AppSetupMixin(_HostBase):
         from ..profile_routes import router as profile_router
         from ..project_routes import router as project_router
         from ..provider_routes import router as provider_router
+        from ..remote_tunnel_routes import router as remote_tunnel_router
         from ..review_routes import router as review_router
         from ..ritual_routes import router as ritual_router
         from ..routine_hooks_routes import router as routine_hooks_router
@@ -350,6 +351,7 @@ class AppSetupMixin(_HostBase):
         # Contacts section — user-curated address book (pure file store, no Brain dep).
         app.include_router(contacts_router)
         # Settings -> Computers: the user's own servers and local VMs over SSH.
+        app.include_router(remote_tunnel_router)
         app.include_router(server_pairing_router)
         app.include_router(computers_router)
         # Settings -> Phone: the paired phone's companion app and its pushes.

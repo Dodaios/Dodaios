@@ -3792,6 +3792,26 @@
       "enabled_toast": "Modo acordado ativado — este computador permanecerá acordado durante execuções ativas.",
       "disabled_toast": "Modo acordado desactivado.",
       "unsupported": "O modo acordado não está disponível neste host."
+    },
+    "remote_tunnel": {
+      "title": "Acesso remoto",
+      "description": "Exponha esta instância do Dodaios via HTTPS usando um túnel local, sem dependência de fornecedor.",
+      "provider_label": "Provedor de túnel",
+      "provider_description": "Escolha uma CLI de túnel instalada localmente para iniciar um endereço HTTPS criptografado.",
+      "provider_cloudflared": "Cloudflare Tunnel",
+      "provider_tailscale": "Tailscale Funnel",
+      "badge_available": "Instalado",
+      "badge_missing": "Não instalado",
+      "status_running": "Ativo",
+      "status_stopped": "Parado",
+      "start": "Iniciar túnel",
+      "stop": "Parar túnel",
+      "copy": "Copiar",
+      "copied": "Copiado",
+      "started_toast": "Túnel remoto iniciado.",
+      "stopped_toast": "Túnel remoto parado.",
+      "copied_toast": "URL do túnel copiada para a área de transferência.",
+      "install_hint": "Instale o cloudflared (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) ou o Tailscale (https://tailscale.com/download) para ativar o acesso remoto sem configuração."
     }
   },
   "telephony_view": {

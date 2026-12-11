@@ -3792,6 +3792,26 @@
       "enabled_toast": "已开启保持唤醒 — 代理运行期间电脑将保持唤醒。",
       "disabled_toast": "已关闭保持唤醒。",
       "unsupported": "此主机不支持保持唤醒功能。"
+    },
+    "remote_tunnel": {
+      "title": "远程访问",
+      "description": "通过本地隧道以 HTTPS 方式公开此 Dodaios 实例，无厂商锁定。",
+      "provider_label": "隧道提供方",
+      "provider_description": "选择本地已安装的隧道命令行工具以启动加密的 HTTPS 访问地址。",
+      "provider_cloudflared": "Cloudflare Tunnel",
+      "provider_tailscale": "Tailscale Funnel",
+      "badge_available": "已安装",
+      "badge_missing": "未安装",
+      "status_running": "运行中",
+      "status_stopped": "已停止",
+      "start": "启动隧道",
+      "stop": "停止隧道",
+      "copy": "复制",
+      "copied": "已复制",
+      "started_toast": "远程隧道已启动。",
+      "stopped_toast": "远程隧道已停止。",
+      "copied_toast": "隧道链接已复制到剪贴板。",
+      "install_hint": "请安装 cloudflared (https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) 或 Tailscale (https://tailscale.com/download) 以启用零配置远程访问。"
     }
   },
   "telephony_view": {
