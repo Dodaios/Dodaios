@@ -1,7 +1,7 @@
 import { memo, useContext, useEffect, useMemo, useState } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 
-import type { ReasoningBlock, ToolBlock, TurnBlock } from "@/components/agentchat/reduce";
+import type { ReasoningBlock, ToolBlock, TurnBlock, WaitingAgent } from "@/components/agentchat/reduce";
 import { PetMark } from "@/components/pets/PetMark";
 import { useWorkingAct, workCueForToolName, type WorkActivityCue } from "@/components/pets/petWorking";
 import { useActivePet } from "@/hooks/usePets";
@@ -483,9 +483,41 @@ function WorkingStatusPetWithActs({
   return <PetMark size={48} state={petState} act={act} onActComplete={onActComplete} />;
 }
 
+const MAX_WAITING_NAMES_CHARS = 96;
+const MAX_SINGLE_AGENT_NAME_CHARS = 48;
+
+/**
+ * Format the aggregated "Waiting for agents (N): ..." status line across all
+ * active waited-on agents (main turns, parked waits, and parallel side threads).
+ */
+export function formatWaitingForAgents(agents: readonly WaitingAgent[]): string {
+  const count = agents.length;
+  const names = agents.map((a) => a.name.trim()).filter(Boolean);
+  if (names.length === 0) {
+    return `Waiting for agents (${count})`;
+  }
+  if (names.length === 1) {
+    return `Waiting for agents (1): ${clipLabel(names[0], MAX_SINGLE_AGENT_NAME_CHARS)}`;
+  }
+  const shown: string[] = [];
+  let used = 0;
+  for (let i = 0; i < names.length; i += 1) {
+    const clipped = clipLabel(names[i], MAX_SINGLE_AGENT_NAME_CHARS);
+    const sep = shown.length > 0 ? 2 : 0;
+    if (shown.length > 0 && used + sep + clipped.length > MAX_WAITING_NAMES_CHARS) {
+      const remaining = names.length - shown.length;
+      return `Waiting for agents (${count}): ${shown.join(", ")} +${remaining} more`;
+    }
+    shown.push(clipped);
+    used += sep + clipped.length;
+  }
+  return `Waiting for agents (${count}): ${shown.join(", ")}`;
+}
 export interface DodaiosWorkingStatusProps {
   /** Ordered blocks of the currently running turn. */
   blocks?: readonly TurnBlock[];
+  /** Aggregated delegated agents currently being waited on across the chat. */
+  waitingAgents?: readonly WaitingAgent[];
   /** Explicit override label (e.g. while awaiting turn start). */
   label?: string;
   className?: string;
@@ -499,6 +531,7 @@ export interface DodaiosWorkingStatusProps {
  */
 export const DodaiosWorkingStatus = memo(function DodaiosWorkingStatus({
   blocks,
+  waitingAgents,
   label,
   className,
   testId = "dodaios-working-status",
@@ -511,8 +544,16 @@ export const DodaiosWorkingStatus = memo(function DodaiosWorkingStatus({
     if (label && label.trim()) {
       return { ...resolved, label: label.trim(), isGenericThinking: false };
     }
+    if (waitingAgents && waitingAgents.length > 0) {
+      return {
+        label: formatWaitingForAgents(waitingAgents),
+        petState: "thinking" as const,
+        motionKind: "thinking" as const,
+        isGenericThinking: false,
+      };
+    }
     return resolved;
-  }, [blocks, label, phaseIndex, t]);
+  }, [blocks, label, waitingAgents, phaseIndex, t]);
 
   const workCue = useMemo(
     () => resolveWorkCue(blocks, status.motionKind),

@@ -214,3 +214,84 @@ def test_the_timeline_knows_the_background_origin():
         _REPO / "dodaios/ui/web/frontend/src/components/agentchat/reduce.ts"
     ).read_text(encoding="utf-8")
     assert f'p.origin === "{BACKGROUND_ORIGIN}"' in reducer
+
+
+async def test_parked_wait_emits_background_wait_updates_as_delegates_complete(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(delegation_wait, "POLL_SECONDS", 0.005)
+    monkeypatch.setattr(parked_work, "_POLL_S", 0.005)
+    monkeypatch.setattr(send_queue, "_POLL_S", 0.005)
+    store = AgentChatStore(tmp_path / "chat.db")
+    svc = AgentChatService(store)
+    sid = store.create_session(
+        provider="openai", model="", effort="", surface="jarvis", cwd=str(tmp_path)
+    ).session_id
+    done = {"a": False, "b": False, "c": False}
+    turns: list[str] = []
+
+    async def model(handle, prompt, *args, **kwargs) -> None:
+        idx = len(turns)
+        turns.append(handle.turn_id)
+        if idx == 0:
+            for key, name in (("a", "Agent A"), ("b", "Agent B"), ("c", "Agent C")):
+
+                async def probe(k=key):
+                    return {"status": "completed", "report": f"{k} done"} if done[k] else None
+
+                assert register_delegated_work(DelegatedWork(f"coding-thread:{key}", name, probe))
+        await handle.emit(make_event("assistant_text", {"turn_id": handle.turn_id, "text": "ok"}))
+        await handle.emit(
+            make_event("turn_finished", {"turn_id": handle.turn_id, "status": "done", "usage": {}})
+        )
+
+    monkeypatch.setattr(service_mod, "run_brain_turn", model)
+    monkeypatch.setattr(service_mod, "resolve_runner", lambda *a, **kw: "brain")
+
+    try:
+        first_turn, _ = await send_or_queue(svc, sid, "Launch three agents.")
+        await _until(
+            lambda: any(
+                e["kind"] == "background_wait" and len(e["payload"].get("tasks") or []) == 3
+                for e in store.list_events(sid)
+            )
+        )
+        # Second message makes first turn yield its seat and park all 3 agents.
+        await send_or_queue(svc, sid, "Quick follow-up.")
+        await _until(lambda: not svc.is_running(sid))
+
+        finished = [
+            e["payload"]
+            for e in store.list_events(sid)
+            if e["kind"] == "turn_finished" and e["payload"]["turn_id"] == first_turn
+        ][0]
+        assert finished["background_agents"] == [
+            {"id": "coding-thread:a", "name": "Agent A"},
+            {"id": "coding-thread:b", "name": "Agent B"},
+            {"id": "coding-thread:c", "name": "Agent C"},
+        ]
+
+        # Complete parked agents one by one and verify live background_wait decrements.
+        done["a"] = True
+        await _until(
+            lambda: any(
+                e["kind"] == "background_wait"
+                and e["payload"].get("turn_id") == first_turn
+                and len(e["payload"].get("agents") or []) == 2
+                for e in store.list_events(sid)
+            )
+        )
+        done["b"] = True
+        done["c"] = True
+        await _until(
+            lambda: any(
+                e["kind"] == "background_wait"
+                and e["payload"].get("turn_id") == first_turn
+                and (e["payload"].get("agents") or []) == []
+                for e in store.list_events(sid)
+            )
+        )
+        await _until(lambda: len(turns) == 3 and not svc.is_running(sid))
+    finally:
+        svc.parked_work.stop(sid)
+        store.close()

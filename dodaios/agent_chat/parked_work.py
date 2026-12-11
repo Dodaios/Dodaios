@@ -172,6 +172,9 @@ class ParkedWorkBoard:
         self._parked.setdefault(session_id, []).append(parked)
         gate.detached = True
         gate.on_change = lambda: self._save_parked(session_id, parked)
+        gate.on_pending_change = (
+            lambda pending: self._emit_wait(session_id, parked.turn_id, pending)
+        )
         self._save_parked(session_id, parked)
         # Started from the turn's own task, so the trusted turn identity that
         # late delegate registrations are checked against travels with it.
@@ -363,6 +366,9 @@ class ParkedWorkBoard:
         )
         self._parked.setdefault(session_id, []).append(parked)
         gate.on_change = lambda: self._save_parked(session_id, parked)
+        gate.on_pending_change = (
+            lambda pending: self._emit_wait(session_id, parked.turn_id, pending)
+        )
         parked.task = asyncio.create_task(
             self._carry(session_id, parked), name=f"chat-parked-{turn_id[:8]}"
         )
@@ -419,6 +425,28 @@ class ParkedWorkBoard:
             "the person's message.\n" + "\n".join(lines) + "]"
         )
 
+    async def _emit_wait(
+        self, session_id: str, turn_id: str, pending: list[tuple[str, str]]
+    ) -> None:
+        """Broadcast updated remaining delegates for a parked turn."""
+        emit = getattr(self._service, "_emit", None)
+        if emit is None:
+            return
+        from .events import make_event
+
+        tasks = [name for _, name in pending]
+        agents = [{"id": key, "name": name} for key, name in pending]
+        try:
+            await emit(
+                session_id,
+                make_event(
+                    "background_wait",
+                    {"turn_id": turn_id, "tasks": tasks, "agents": agents},
+                ),
+            )
+        except Exception:  # broad-except: UI status update is best effort; wait continues
+            log.warning("agent chat %s: parked wait status not emitted", session_id, exc_info=True)
+
     async def _carry(self, session_id: str, parked: ParkedWork) -> None:
         try:
             if parked.reported:
@@ -434,9 +462,12 @@ class ParkedWorkBoard:
             else:
                 self._drop(session_id, parked.turn_id)
         except asyncio.CancelledError:
+            if parked.gate.stop.is_set():
+                await self._emit_wait(session_id, parked.turn_id, [])
             log.info("agent chat %s: background wait of %s stopped", session_id, parked.turn_id)
             raise
         except Exception:
+            await self._emit_wait(session_id, parked.turn_id, [])
             log.exception("agent chat %s: background wait of %s failed", session_id, parked.turn_id)
             await self._lost(session_id, parked)
         finally:

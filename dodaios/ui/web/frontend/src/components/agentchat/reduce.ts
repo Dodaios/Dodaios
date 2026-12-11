@@ -9,7 +9,7 @@ import { parseApprovalCard, parseSavedRule, type ApprovalCardInfo, type Approval
 import { draftBlockFrom, parseEdited, settleTimelineDraft, type DraftState } from "./reduceDraft";
 export type { DraftState };
 import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
-import { backgroundTasksFrom, type BackgroundTask } from "./backgroundWork";
+import { backgroundTasksFrom, waitingAgentsFrom, type BackgroundTask, type WaitingAgent } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
 
 export { userAttachments, type UserAttachment };
@@ -341,6 +341,8 @@ function teamEventOf(prompt: string): TeamEvent | undefined {
   return match ? TEAM_EVENTS[match[1]] : undefined;
 }
 
+export type { WaitingAgent };
+
 export interface TurnItem {
   type: "turn";
   id: string;
@@ -373,12 +375,16 @@ export interface TurnItem {
    * its seat to the next message and the result arrives in a turn of its own.
    */
   background?: string[];
+  /** Structured ids/names for `background` so parked waits can be deduplicated. */
+  backgroundAgents?: WaitingAgent[];
   /**
    * What a running turn waits on (`background_wait`): the agent ended its
    * message and the CLI wakes it again once its background tasks finish, or
    * the turn is held open until the agents it sent out report back.
    */
   waitingOn?: string[];
+  /** Structured ids/names for `waitingOn` so multi-turn waits can be deduplicated. */
+  waitingAgents?: WaitingAgent[];
   /** What runs beside the agent right now (`background_tasks`), also while it still writes. */
   backgroundTasks?: BackgroundTask[];
   /**
@@ -1458,7 +1464,15 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
 
     case "background_wait": {
       const tasks = Array.isArray(p.tasks) ? p.tasks.map((task) => str(task)).filter(Boolean) : [];
-      return updateTurn(base, turnId, (turn) => ({ ...turn, waitingOn: tasks }));
+      const agents = waitingAgentsFrom(p.agents);
+      return updateTurn(base, turnId, (turn) => ({
+        ...turn,
+        waitingOn: tasks,
+        waitingAgents: agents,
+        ...(turn.status !== "running" && turn.background !== undefined
+          ? { background: tasks, backgroundAgents: agents }
+          : {}),
+      }));
     }
 
     case "background_tasks":
@@ -1677,7 +1691,12 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         error: str(p.error, "") || turn.error || null,
         errorDetails: str(p.error_details, "") || (str(p.error, "") ? null : turn.errorDetails ?? null),
         ...(Array.isArray(p.background) && p.background.length > 0
-          ? { background: (p.background as unknown[]).map((name) => str(name)) }
+          ? {
+              background: (p.background as unknown[]).map((name) => str(name)),
+              ...(waitingAgentsFrom(p.background_agents)
+                ? { backgroundAgents: waitingAgentsFrom(p.background_agents) }
+                : {}),
+            }
           : {}),
         };
       });

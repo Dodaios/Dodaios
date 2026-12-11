@@ -6,7 +6,13 @@ import { withoutAnsweredResults } from "@/components/agentchat/agentResults";
 import { withoutBackgroundNotices } from "@/components/agentchat/backgroundNotices";
 import { chronological, typingRow, type ChatRow } from "@/components/agentchat/chronology";
 import { withOutbox } from "@/components/agentchat/outbox";
-import { sideThreadOf, type TurnBlock, type TurnItem } from "@/components/agentchat/reduce";
+import {
+  sideThreadOf,
+  waitsInBackground,
+  type TurnBlock,
+  type TurnItem,
+  type WaitingAgent,
+} from "@/components/agentchat/reduce";
 import { useSideThreadsLive } from "@/components/agentchat/useSideThreadsLive";
 import { Greeting } from "@/components/home/Greeting";
 import { VoiceThreadStage } from "@/components/home/VoiceThreadStage";
@@ -59,7 +65,57 @@ function CallSlot() {
 
 interface BottomWorkingStatus {
   blocks?: readonly TurnBlock[];
+  waitingAgents?: readonly WaitingAgent[];
   testId: string;
+}
+
+function pushTurnWaitingAgents(turn: TurnItem, seen: Map<string, WaitingAgent>): void {
+  const source: readonly WaitingAgent[] =
+    turn.status === "running"
+      ? turn.waitingAgents !== undefined
+        ? turn.waitingAgents
+        : (turn.waitingOn ?? []).map((name) => ({ id: `name:${name}`, name }))
+      : turn.backgroundAgents !== undefined
+        ? turn.backgroundAgents
+        : (turn.background ?? []).map((name) => ({ id: `name:${name}`, name }));
+
+  for (const agent of source) {
+    const id = agent.id.trim();
+    const name = agent.name.trim();
+    if (!id && !name) continue;
+    const key = id || `name:${name}`;
+    if (!seen.has(key)) {
+      seen.set(key, { id: key, name: name || key });
+    }
+  }
+}
+
+/**
+ * Collect all delegated agents currently being waited on across the entire
+ * chat — including running main turns, parked background waits, and running
+ * parallel side threads — deduplicated by job/agent ID.
+ */
+export function collectWaitingAgents(ordered: readonly ChatRow[]): WaitingAgent[] {
+  const seen = new Map<string, WaitingAgent>();
+  for (const row of ordered) {
+    if (row.kind === "item" && row.item.type === "turn") {
+      pushTurnWaitingAgents(row.item, seen);
+      continue;
+    }
+    if (
+      row.kind === "side_answer" &&
+      row.part.closing &&
+      row.item.resolved === "" &&
+      "live" in row.part
+    ) {
+      for (const entry of row.part.live) {
+        if (entry.type === "turn") {
+          pushTurnWaitingAgents(entry, seen);
+        }
+      }
+    }
+  }
+  return Array.from(seen.values());
 }
 
 /**
@@ -72,13 +128,16 @@ export function resolveBottomWorkingStatus(
   typingId: string | null,
   awaitingTurn: boolean,
 ): BottomWorkingStatus | null {
+  const waitingAgents = collectWaitingAgents(ordered);
+
   if (typingId !== null) {
     const active = ordered.find((row) => row.id === typingId);
     if (active?.kind === "item" && active.item.type === "turn" && active.item.status === "running") {
       if (hasOpenInteractiveTool(active.item.blocks)) return null;
-      return { blocks: active.item.blocks, testId: "dodaios-turn-thinking" };
-    }
-    if (active?.kind === "side_answer" && active.part.closing && active.item.resolved === "") {
+      if (!waitsInBackground(active.item)) {
+        return { blocks: active.item.blocks, testId: "dodaios-turn-thinking" };
+      }
+    } else if (active?.kind === "side_answer" && active.part.closing && active.item.resolved === "") {
       if ("live" in active.part) {
         let runningTurn: TurnItem | null = null;
         for (let i = active.part.live.length - 1; i >= 0; i -= 1) {
@@ -90,11 +149,19 @@ export function resolveBottomWorkingStatus(
         }
         if (runningTurn) {
           if (hasOpenInteractiveTool(runningTurn.blocks)) return null;
-          return { blocks: runningTurn.blocks, testId: "dodaios-side-thinking" };
+          if (!waitsInBackground(runningTurn)) {
+            return { blocks: runningTurn.blocks, testId: "dodaios-side-thinking" };
+          }
+        } else {
+          return { testId: "dodaios-side-thinking" };
         }
+      } else {
+        return { testId: "dodaios-side-thinking" };
       }
-      return { testId: "dodaios-side-thinking" };
     }
+  }
+  if (waitingAgents.length > 0) {
+    return { waitingAgents, testId: "dodaios-turn-thinking" };
   }
   if (awaitingTurn) {
     return { testId: "dodaios-awaiting-turn" };
@@ -259,7 +326,11 @@ function DodaiosChatContent() {
             );
           })}
           {bottomStatus && (
-            <DodaiosWorkingStatus blocks={bottomStatus.blocks} testId={bottomStatus.testId} />
+            <DodaiosWorkingStatus
+              blocks={bottomStatus.blocks}
+              waitingAgents={bottomStatus.waitingAgents}
+              testId={bottomStatus.testId}
+            />
           )}
         </div>
       </ScrollArea>

@@ -5,19 +5,23 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ASIDE_ASKED,
   SIDE_THREAD_STARTED,
+  EMPTY_TIMELINE,
+  reduceEvent,
   type NoticeItem,
   type TimelineItem,
+  type TurnItem,
 } from "@/components/agentchat/reduce";
 import { chronological, typingRow } from "@/components/agentchat/chronology";
 import { SidebarHead } from "@/components/layout/SidebarHead";
 import { newestSent } from "@/hooks/useChatScrollFollow";
-import { resolveBottomWorkingStatus } from "./DodaiosChatView";
+import { collectWaitingAgents, resolveBottomWorkingStatus } from "./DodaiosChatView";
 import {
   DodaiosMessageRow,
   DodaiosSideAnswerRow,
   DodaiosSideMessageRow,
   DodaiosTurnPartRow,
 } from "./DodaiosMessageRow";
+import { DodaiosWorkingStatus } from "./DodaiosWorkingStatus";
 
 afterEach(cleanup);
 
@@ -417,6 +421,211 @@ describe("DodaiosMessageRow", () => {
       "Checking the five agents now.",
       "All five agents are back online.",
     ]);
+  });
+
+  it("aggregates 3 main-turn agents + 1 parallel side-thread agent into Waiting for agents (4) and decrements as they finish", () => {
+    const makeTurn = (
+      id: string,
+      waitingAgents: { id: string; name: string }[],
+      reasoningText: string,
+    ): TurnItem => ({
+      type: "turn",
+      id,
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      effort: "medium",
+      runner: "agy-cli",
+      status: "running",
+      startedMs: 1_000,
+      durationMs: null,
+      usage: null,
+      liveUsage: null,
+      costUsd: null,
+      error: null,
+      waitingOn: waitingAgents.map((a) => a.name),
+      waitingAgents,
+      blocks: [
+        { kind: "text", id: `${id}-text`, text: "Agents launched.", tsMs: 1_200 },
+        {
+          kind: "reasoning",
+          id: `${id}-wait`,
+          text: reasoningText,
+          durationMs: null,
+          live: false,
+          startedMs: 1_300,
+        },
+      ],
+    });
+
+    const sideNotice: NoticeItem = {
+      type: "notice",
+      id: "side-pet",
+      kind: SIDE_THREAD_STARTED,
+      text: "Spawn a new Neon agent for Pet animations.",
+      agentName: "",
+      agentId: "",
+      status: "",
+      tsMs: 2_000,
+      data: { side_id: "s-pet" },
+      resolved: "",
+    };
+
+    const mainAgents = [
+      { id: "coding-thread:job-1", name: "Fix Missed Spawns" },
+      { id: "coding-thread:job-2", name: "Compact Screenshots" },
+      { id: "coding-thread:job-3", name: "Side Thread Media" },
+    ];
+    const sideAgent = { id: "coding-thread:job-4", name: "Dodaios Pet Working Animations" };
+
+    // 1. All 4 agents running (3 on main turn + 1 on parallel side thread).
+    const mainTurn4 = makeTurn(
+      "turn-main",
+      mainAgents,
+      "Waiting for agents (3): Fix Missed Spawns, Compact Screenshots, Side Thread Media.\n",
+    );
+    const sideTurn1 = makeTurn(
+      "turn-side",
+      [sideAgent],
+      "Waiting for agents (1): Dodaios Pet Working Animations.\n",
+    );
+    const ordered4 = chronological([mainTurn4, sideNotice], new Map([["s-pet", [sideTurn1]]]));
+    const status4 = resolveBottomWorkingStatus(ordered4, typingRow(ordered4), false);
+    expect(status4?.waitingAgents).toHaveLength(4);
+
+    const { rerender } = render(
+      <DodaiosWorkingStatus
+        blocks={status4?.blocks}
+        waitingAgents={status4?.waitingAgents}
+        testId={status4?.testId}
+      />,
+    );
+    expect(screen.getByTestId("dodaios-working-label").textContent).toContain(
+      "Waiting for agents (4):",
+    );
+
+    // 2. One main-turn agent finishes -> count decrements to 3.
+    const mainTurn3 = makeTurn(
+      "turn-main",
+      mainAgents.slice(1),
+      "Waiting for agents (2): Compact Screenshots, Side Thread Media.\n",
+    );
+    const ordered3 = chronological([mainTurn3, sideNotice], new Map([["s-pet", [sideTurn1]]]));
+    const status3 = resolveBottomWorkingStatus(ordered3, typingRow(ordered3), false);
+    expect(status3?.waitingAgents).toHaveLength(3);
+    rerender(
+      <DodaiosWorkingStatus
+        blocks={status3?.blocks}
+        waitingAgents={status3?.waitingAgents}
+        testId={status3?.testId}
+      />,
+    );
+    expect(screen.getByTestId("dodaios-working-label").textContent).toContain(
+      "Waiting for agents (3):",
+    );
+
+    // 3. Side-thread agent finishes and side thread resolves -> main turn's 2 agents remain shown.
+    const finishedSide: NoticeItem = {
+      ...sideNotice,
+      resolved: "done",
+      data: { side_id: "s-pet", messages: ["Pet animations are done."] },
+    };
+    const ordered2 = chronological([mainTurn3, finishedSide]);
+    const status2 = resolveBottomWorkingStatus(ordered2, typingRow(ordered2), false);
+    expect(status2?.waitingAgents).toHaveLength(2);
+    rerender(
+      <DodaiosWorkingStatus
+        blocks={status2?.blocks}
+        waitingAgents={status2?.waitingAgents}
+        testId={status2?.testId}
+      />,
+    );
+    expect(screen.getByTestId("dodaios-working-label").textContent).toContain(
+      "Waiting for agents (2): Compact Screenshots, Side Thread Media",
+    );
+
+    // 4. All remaining agents finish -> bottom waiting status clears.
+    const mainTurnDone: TurnItem = {
+      ...mainTurn3,
+      status: "done",
+      durationMs: 5_000,
+      waitingOn: [],
+      waitingAgents: [],
+    };
+    const ordered0 = chronological([mainTurnDone, finishedSide]);
+    expect(resolveBottomWorkingStatus(ordered0, typingRow(ordered0), false)).toBeNull();
+  });
+
+  it("deduplicates waited-on agents by job/agent ID across parked turns and running turns, and updates parked turns via background_wait", () => {
+    let tl = EMPTY_TIMELINE;
+    tl = reduceEvent(tl, {
+      seq: 1,
+      ts_ms: 1_000,
+      kind: "turn_started",
+      payload: { turn_id: "t-parked", provider: "antigravity", model: "gemini-4-neon", effort: "medium", runner: "agy-cli" },
+    });
+    tl = reduceEvent(tl, {
+      seq: 2,
+      ts_ms: 1_500,
+      kind: "turn_finished",
+      payload: {
+        turn_id: "t-parked",
+        status: "done",
+        background: ["Agent Alpha", "Agent Beta", "Agent Gamma"],
+        background_agents: [
+          { id: "coding-thread:a", name: "Agent Alpha" },
+          { id: "coding-thread:b", name: "Agent Beta" },
+          { id: "coding-thread:c", name: "Agent Gamma" },
+        ],
+      },
+    });
+    tl = reduceEvent(tl, {
+      seq: 3,
+      ts_ms: 2_000,
+      kind: "turn_started",
+      payload: { turn_id: "t-live", provider: "antigravity", model: "gemini-4-neon", effort: "medium", runner: "agy-cli" },
+    });
+    // Live turn references one duplicate ID (`coding-thread:a`) plus a new 4th agent (`coding-thread:d`).
+    tl = reduceEvent(tl, {
+      seq: 4,
+      ts_ms: 2_200,
+      kind: "background_wait",
+      payload: {
+        turn_id: "t-live",
+        tasks: ["Agent Alpha", "Dodaios Pet Working Animations"],
+        agents: [
+          { id: "coding-thread:a", name: "Agent Alpha" },
+          { id: "coding-thread:d", name: "Dodaios Pet Working Animations" },
+        ],
+      },
+    });
+
+    const orderedBefore = chronological(tl.items);
+    const aggregated = collectWaitingAgents(orderedBefore);
+    expect(aggregated.map((a) => a.id)).toEqual([
+      "coding-thread:a",
+      "coding-thread:b",
+      "coding-thread:c",
+      "coding-thread:d",
+    ]);
+
+    // Parked agent Beta completes -> backend emits background_wait for t-parked.
+    tl = reduceEvent(tl, {
+      seq: 5,
+      ts_ms: 3_000,
+      kind: "background_wait",
+      payload: {
+        turn_id: "t-parked",
+        tasks: ["Agent Alpha", "Agent Gamma"],
+        agents: [
+          { id: "coding-thread:a", name: "Agent Alpha" },
+          { id: "coding-thread:c", name: "Agent Gamma" },
+        ],
+      },
+    });
+
+    const orderedAfter = chronological(tl.items);
+    const afterIds = collectWaitingAgents(orderedAfter).map((a) => a.id);
+    expect(afterIds).toEqual(["coding-thread:a", "coding-thread:c", "coding-thread:d"]);
   });
 });
 

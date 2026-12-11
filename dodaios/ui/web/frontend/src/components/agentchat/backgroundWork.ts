@@ -43,6 +43,24 @@ export function backgroundTasksFrom(raw: unknown, tsMs: number, before: readonly
   return out;
 }
 
+export interface WaitingAgent {
+  id: string;
+  name: string;
+}
+
+export function waitingAgentsFrom(raw: unknown): WaitingAgent[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: WaitingAgent[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as Record<string, unknown>;
+    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    const name = typeof rec.name === "string" ? rec.name.trim() : "";
+    if (id || name) out.push({ id: id || `name:${name}`, name: name || id });
+  }
+  return out;
+}
+
 /**
  * The turn is open but nobody is writing: it has said what it had to say and
  * only waits for work it started elsewhere (background tasks, agents it sent
