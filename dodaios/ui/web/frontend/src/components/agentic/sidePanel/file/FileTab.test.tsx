@@ -147,10 +147,11 @@ describe("the side panel's File tab", () => {
     act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "", diff }));
     render(<FileTab />);
     expect(screen.getByTestId("side-file-body").getAttribute("data-view")).toBe("change");
-    // Once the file is read, the added line carries its number in the file.
-    await waitFor(() => expect(screen.getByText("@@ -2,0 +2,1 @@")).toBeTruthy());
+    // Once the file is read, the whole file renders continuously with the added line numbered.
+    await waitFor(() => expect(screen.getByText("import os")).toBeTruthy());
     const row = screen.getByText("print('new')").closest("[data-kind]");
     expect(row?.getAttribute("data-kind")).toBe("add");
+    expect(row?.getAttribute("data-first-change")).toBe("true");
     expect(row?.textContent).toContain("2");
     // A long changed line wraps in the panel, like the file does, instead of scrolling sideways.
     expect(screen.getByText("print('new')").className).toContain("whitespace-pre-wrap");
@@ -290,9 +291,46 @@ describe("the side panel's File tab", () => {
       .mockResolvedValueOnce(answer(textFile("top\nfirst_new\nmid\nsecond_new\n")));
     act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "", diff: multi }));
     render(<FileTab />);
-    await waitFor(() => expect(screen.getByText("@@ -2,0 +2,1 @@")).toBeTruthy());
-    expect(screen.getByText("@@ -4,0 +4,1 @@")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("top")).toBeTruthy());
+    expect(screen.getByText("mid")).toBeTruthy();
+    expect(screen.getByText("first_new").closest("[data-kind]")?.getAttribute("data-new-line")).toBe("2");
+    expect(screen.getByText("second_new").closest("[data-kind]")?.getAttribute("data-new-line")).toBe("4");
     expect(screen.queryByText("C:/demo/app.py")).toBeNull();
+  });
+
+  it("shows the complete file in Change view for a git diff and scrolls to the first changed line", async () => {
+    const fileLines = Array.from({ length: 40 }, (_, i) => (i === 24 ? "CHANGED_25" : `line_${i + 1}`)).join("\n") + "\n";
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith("/outside-files")) return answer({ workspace_id: "w1", path: "src/app.py", kind: "file" });
+      if (url.includes("/text-file?")) return answer(textFile(fileLines, { path: "src/app.py" }));
+      if (url.includes("/diff?")) {
+        return answer({
+          workspace_id: "w1",
+          path: "src/app.py",
+          status: "modified",
+          binary: false,
+          added: 1,
+          removed: 1,
+          truncated: false,
+          hunks: [{
+            header: "@@ -24,3 +24,3 @@",
+            lines: [
+              { kind: "ctx", text: "line_24", old_no: 24, new_no: 24 },
+              { kind: "del", text: "line_25", old_no: 25, new_no: null },
+              { kind: "add", text: "CHANGED_25", old_no: null, new_no: 25 },
+              { kind: "ctx", text: "line_26", old_no: 26, new_no: 26 },
+            ],
+          }],
+        });
+      }
+      return answer({}, 404);
+    });
+    act(() => openPathBeside("src/app.py", "C:/Repo"));
+    render(<FileTab />);
+    await waitFor(() => expect(screen.getByText("line_1")).toBeTruthy());
+    expect(screen.getByText("line_40")).toBeTruthy();
+    const firstChanged = screen.getByText("line_25").closest("[data-kind]");
+    expect(firstChanged?.getAttribute("data-first-change")).toBe("true");
   });
 
   it("prefers git diff over fallback tool diff when preferGitDiff is set, and falls back when git is unchanged", async () => {

@@ -8,23 +8,31 @@ import type { DiffHunk } from "./explorerApi";
  * sideways, so a narrow panel still shows every line whole.
  */
 export function DiffView({ hunks }: { hunks: DiffHunk[] }) {
+  let markedFirstChange = false;
   return (
     <div data-testid="explorer-diff" className="font-mono text-[12px] leading-[1.55]">
       {hunks.map((hunk, index) => (
         <div key={`${hunk.header}-${index}`}>
-          <div className="sticky top-0 z-[1] border-y border-border/60 bg-muted/80 px-3 py-1 text-[11px] text-muted-foreground backdrop-blur-sm">
-            {hunk.header}
-          </div>
-          {hunk.lines.map((line, row) => (
-            <div
-              key={row}
-              data-kind={line.kind}
-              className={cn(
-                "flex",
-                line.kind === "add" && "bg-success/10",
-                line.kind === "del" && "bg-destructive/10",
-              )}
-            >
+          {hunk.header && (
+            <div className="sticky top-0 z-[1] border-y border-border/60 bg-muted/80 px-3 py-1 text-[11px] text-muted-foreground backdrop-blur-sm">
+              {hunk.header}
+            </div>
+          )}
+          {hunk.lines.map((line, row) => {
+            const isFirstChange = !markedFirstChange && (line.kind === "add" || line.kind === "del");
+            if (isFirstChange) markedFirstChange = true;
+            return (
+              <div
+                key={row}
+                data-kind={line.kind}
+                data-new-line={line.new_no ?? undefined}
+                data-first-change={isFirstChange ? "true" : undefined}
+                className={cn(
+                  "flex",
+                  line.kind === "add" && "bg-success/10",
+                  line.kind === "del" && "bg-destructive/10",
+                )}
+              >
               <span className="w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/70">
                 {line.old_no ?? ""}
               </span>
@@ -52,7 +60,8 @@ export function DiffView({ hunks }: { hunks: DiffHunk[] }) {
                 {line.text || " "}
               </span>
             </div>
-          ))}
+            );
+          })}
         </div>
       ))}
     </div>

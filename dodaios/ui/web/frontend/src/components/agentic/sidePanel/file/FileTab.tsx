@@ -1,5 +1,5 @@
 import { usePanelWorkspace } from "@/store/ideChat";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, FileCode2, FolderOpen, Loader2, RefreshCw } from "lucide-react";
 
 import { CodeBlock } from "@/components/docs/CodeBlock";
@@ -16,7 +16,7 @@ import { openLocalPath } from "@/lib/openLocalPath";
 import { cn } from "@/lib/utils";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { absoluteFilePath, useSideFileStore, type SideFile } from "@/store/sideFile";
-import { editHunks } from "./editHunks";
+import { editHunks, expandFullFileHunks } from "./editHunks";
 import { discardDraft } from "./fileDrafts";
 import type { SavedFile } from "./FileEditor";
 
@@ -107,6 +107,8 @@ export function FileTab() {
   const workspaceId = chatWorkspace ?? activeWorkspace;
   const [manualView, setManualView] = useState<{ nonce: number; view: "file" | "change" } | null>(null);
   const [reload, setReload] = useState(0);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const scrolledKeyRef = useRef<string | null>(null);
 
   const requested = file ? absoluteFilePath(file.path, file.folder) : "";
   const loadKey = JSON.stringify([nonce, workspaceId, reload]);
@@ -164,6 +166,43 @@ export function FileTab() {
     setReload((value) => value + 1);
   };
 
+  const hasToolDiff = Boolean(file?.diff?.length);
+  const hasGitDiff = Boolean(gitDiff?.hunks.length);
+  const useGitDiff = hasGitDiff && (Boolean(file?.preferGitDiff) || !hasToolDiff);
+  const hasChange = hasToolDiff || hasGitDiff;
+  const changes = useMemo(() => file?.diff ?? [], [file?.diff]);
+  const sameFile = new Set(changes.map((change) => change.path.trim().replace(/\\/g, "/").toLowerCase())).size <= 1;
+  const chosenView = manualView?.nonce === nonce ? manualView.view : hasChange ? "change" : "file";
+  const shown = chosenView === "change" && hasChange ? "change" : "file";
+  const readyText = loaded.state === "ready" ? loaded.text : null;
+  const gitDisplayHunks = useMemo(
+    () => (useGitDiff && gitDiff ? (readyText !== null ? expandFullFileHunks(gitDiff.hunks, readyText) : gitDiff.hunks) : null),
+    [useGitDiff, gitDiff, readyText],
+  );
+  const toolFullHunks = useMemo(
+    () => (!useGitDiff && sameFile && readyText !== null && changes.length
+      ? expandFullFileHunks(changes.flatMap((change) => editHunks(change, readyText)), readyText)
+      : null),
+    [useGitDiff, sameFile, readyText, changes],
+  );
+  const toolExpanded = Boolean(toolFullHunks && toolFullHunks.length === 1 && toolFullHunks[0].header === "");
+  const changeScrollKey = JSON.stringify([loadKey, readyText !== null, useGitDiff, file?.line ?? null]);
+
+  useLayoutEffect(() => {
+    if (shown !== "change") {
+      scrolledKeyRef.current = null;
+      return;
+    }
+    const body = bodyRef.current;
+    if (!body || scrolledKeyRef.current === changeScrollKey) return;
+    const target = (file?.line ? body.querySelector<HTMLElement>(`[data-new-line="${file.line}"]`) : null)
+      ?? body.querySelector<HTMLElement>('[data-first-change="true"]');
+    if (!target) return;
+    scrolledKeyRef.current = changeScrollKey;
+    const offset = target.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+    body.scrollTop = Math.max(0, offset - Math.round(body.clientHeight * 0.25));
+  }, [shown, changeScrollKey, file?.line, gitDisplayHunks, toolFullHunks]);
+
   if (!file) {
     return <div data-testid="side-file-tab" className="h-full">
       <Notice message={t("ide_side_panel.file.empty")} />
@@ -176,16 +215,8 @@ export function FileTab() {
   const cut = clean.lastIndexOf("/");
   const name = clean.slice(cut + 1) || clean;
   const folder = cut < 0 ? "" : clean.slice(0, cut + 1);
-  const hasToolDiff = Boolean(file.diff?.length);
-  const hasGitDiff = Boolean(gitDiff?.hunks.length);
-  const useGitDiff = hasGitDiff && (Boolean(file.preferGitDiff) || !hasToolDiff);
-  const hasChange = hasToolDiff || hasGitDiff;
-  const changes = file.diff ?? [];
-  const sameFile = new Set(changes.map((change) => change.path.trim().replace(/\\/g, "/").toLowerCase())).size <= 1;
   const added = useGitDiff ? (gitDiff?.added ?? 0) : hasToolDiff ? changes.reduce((sum, change) => sum + change.added, 0) : 0;
   const removed = useGitDiff ? (gitDiff?.removed ?? 0) : hasToolDiff ? changes.reduce((sum, change) => sum + change.removed, 0) : 0;
-  const chosenView = manualView?.nonce === nonce ? manualView.view : hasChange ? "change" : "file";
-  const shown = chosenView === "change" && hasChange ? "change" : "file";
   const setView = (next: "file" | "change") => setManualView({ nonce, view: next });
   const language = loaded.state === "ready" && loaded.text.length <= HIGHLIGHT_MAX_CHARS ? fileLanguage(name) : "";
   const tabButton = (id: "file" | "change", label: string) => <button type="button" role="tab" aria-selected={shown === id}
@@ -220,24 +251,31 @@ export function FileTab() {
         <RefreshCw aria-hidden className="h-3.5 w-3.5" />
       </button>
     </header>
-    <div className="min-h-0 flex-1 overflow-auto scrollbar-jarvis" data-testid="side-file-body" data-view={shown}>
+    <div ref={bodyRef} className="min-h-0 flex-1 overflow-auto scrollbar-jarvis" data-testid="side-file-body" data-view={shown}>
       {shown === "change"
         ? <div data-testid="side-file-change">
-          {useGitDiff && gitDiff
+          {useGitDiff && gitDiff && gitDisplayHunks
             ? <>
-              <DiffView hunks={gitDiff.hunks} />
+              <DiffView hunks={gitDisplayHunks} />
               {gitDiff.truncated && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
                 {t("ide_side_panel.explorer.truncated")}
               </p>}
             </>
-            : changes.map((change, index) => <div key={`${change.path}:${index}`}>
-              {/* One edit names one file; a patch over several names each above its lines. */}
-              {!sameFile && <div className="border-b border-border px-3 py-1.5 font-mono text-xs text-muted-foreground">{change.path}</div>}
-              <DiffView hunks={editHunks(change, sameFile && loaded.state === "ready" ? loaded.text : null)} />
-              {change.truncated > 0 && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
-                {fill(t("ide_side_panel.file.change_truncated"), { count: String(change.truncated) })}
-              </p>}
-            </div>)}
+            : toolExpanded && toolFullHunks
+              ? <>
+                <DiffView hunks={toolFullHunks} />
+                {changes.some((change) => change.truncated > 0) && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+                  {fill(t("ide_side_panel.file.change_truncated"), { count: String(changes.reduce((sum, change) => sum + change.truncated, 0)) })}
+                </p>}
+              </>
+              : changes.map((change, index) => <div key={`${change.path}:${index}`}>
+                {/* One edit names one file; a patch over several names each above its lines. */}
+                {!sameFile && <div className="border-b border-border px-3 py-1.5 font-mono text-xs text-muted-foreground">{change.path}</div>}
+                <DiffView hunks={editHunks(change, sameFile && loaded.state === "ready" ? loaded.text : null)} />
+                {change.truncated > 0 && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
+                  {fill(t("ide_side_panel.file.change_truncated"), { count: String(change.truncated) })}
+                </p>}
+              </div>)}
         </div>
         : loaded.state === "loading"
           ? <div className="flex h-full items-center justify-center"><Loader2 aria-label={t("ide_side_panel.file.loading")} className="h-5 w-5 animate-spin text-muted-foreground" /></div>
