@@ -7,14 +7,7 @@ import { isRemoteMedia, MediaViewerContent, PictureLayoutContext, type GalleryIm
 import { MediaImageStrip } from "@/components/agentchat/MediaImageStrip";
 import { standaloneImageOf } from "@/components/agentchat/mediaStrips";
 import * as Dialog from "@radix-ui/react-dialog";
-import {
-  ChatFileIcon,
-  ChatFileStat,
-  ChatPathDrag,
-  ChatPathOpener,
-  isAbsoluteChatPath,
-  type ChatDragInfo,
-} from "@/components/agentchat/chatPaths";
+import { ChatFileIcon, ChatFileStat, ChatPathDrag, ChatPathOpener } from "@/components/agentchat/chatPaths";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
@@ -37,8 +30,8 @@ import { flattenMarks } from "@/lib/plainMarks";
 import { SubagentRun } from "./ThreadSubagents";
 import { listSubagents } from "./subagents";
 import { turnErrorText } from "@/components/agentchat/turnError";
-import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
-import { collectThreadChanges, collectTurnChanges, matchEditedFile, matchesTouchedPath, mergeCommits } from "./chatFileDiff";
+import { useSideFileStore } from "@/store/sideFile";
+import { openThreadChatPath, resolveThreadChatDrag } from "./chatPathDrag";
 import { useTurnFileStat } from "./useChatFileStats";
 import { DiffStat, DiffView } from "./ThreadDiff";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
@@ -893,46 +886,16 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const getThreadItems = useContext(ThreadItemsGetter);
   const turnRef = useRef(turn);
   turnRef.current = turn;
-  const openTurnPath = useCallback((path: string, line?: number, folders?: string[]) => {
-    const current = turnRef.current;
-    const turnChanges = collectTurnChanges(current.blocks, current.startedMs);
-    const threadChanges = getThreadItems ? collectThreadChanges(getThreadItems()) : null;
-    const turnDiff = matchEditedFile(path, folder, folders ?? [], turnChanges.edits);
-    const diff = turnDiff
-      ?? (threadChanges ? matchEditedFile(path, folder, folders ?? [], threadChanges.edits) : null);
-    const commits = mergeCommits(turnChanges.commits, threadChanges?.commits ?? []);
-    const sinceMs = turnDiff ? undefined
-      : matchesTouchedPath(path, folder, folders ?? [], turnChanges.touched) ? turnChanges.sinceMs
-        : threadChanges && matchesTouchedPath(path, folder, folders ?? [], threadChanges.touched) ? threadChanges.sinceMs
-          : undefined;
-    const preferGitDiff = current.status !== "running" && (!turnDiff || turnDiff.length > 1 || commits.length > 0);
-    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders, { diff, commits, sinceMs, preferGitDiff }));
-  }, [folder, getThreadItems]);
-  const resolveTurnDrag = useCallback((path: string, folders?: string[]): ChatDragInfo | null => {
-    const trimmed = path.trim();
-    if (!trimmed) return null;
-    const current = turnRef.current;
-    const turnChanges = collectTurnChanges(current.blocks, current.startedMs);
-    const threadChanges = getThreadItems ? collectThreadChanges(getThreadItems()) : null;
-    const matched = matchEditedFile(trimmed, folder, folders ?? [], turnChanges.edits)
-      ?? (threadChanges ? matchEditedFile(trimmed, folder, folders ?? [], threadChanges.edits) : null);
-    if (matched?.[0]?.path) {
-      return { path: absoluteFilePath(matched[0].path, folder) };
-    }
-    const candidate = absoluteFilePath(trimmed, folder);
-    if (!candidate) return null;
-    if (!isAbsoluteChatPath(trimmed) && folder) {
-      return {
-        path: candidate,
-        chatRef: {
-          rawPath: trimmed,
-          folder,
-          ...(folders?.length ? { answerFolders: folders } : {}),
-        },
-      };
-    }
-    return { path: candidate };
-  }, [folder, getThreadItems]);
+  const openTurnPath = useCallback(
+    (path: string, line?: number, folders?: string[]) =>
+      openThreadChatPath(path, folder, line, folders, turnRef.current, getThreadItems?.() ?? null),
+    [folder, getThreadItems],
+  );
+  const resolveTurnDrag = useCallback(
+    (path: string, folders?: string[]) =>
+      resolveThreadChatDrag(path, folder, folders, turnRef.current, getThreadItems?.() ?? null),
+    [folder, getThreadItems],
+  );
   const turnOpener = parentOpener ? openTurnPath : null;
   const turnDrag = parentOpener ? resolveTurnDrag : null;
   const turnFileStat = useTurnFileStat(turn, folder, getThreadItems, Boolean(parentOpener));
@@ -1250,35 +1213,16 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
   const getThreadItems = useCallback(() => itemsRef.current, []);
 
   // A file or folder the answers name opens beside the conversation, showing its changes when edited.
-  const openPath = useCallback((path: string, line?: number, folders?: string[]) => {
-    const threadChanges = collectThreadChanges(itemsRef.current);
-    const diff = matchEditedFile(path, folder, folders ?? [], threadChanges.edits);
-    const sinceMs = !diff && matchesTouchedPath(path, folder, folders ?? [], threadChanges.touched) ? threadChanges.sinceMs : undefined;
-    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders, { diff, commits: threadChanges.commits, sinceMs, preferGitDiff: true }));
-  }, [folder]);
-
-  const resolveThreadDrag = useCallback((path: string, folders?: string[]): ChatDragInfo | null => {
-    const trimmed = path.trim();
-    if (!trimmed) return null;
-    const threadChanges = collectThreadChanges(itemsRef.current);
-    const matched = matchEditedFile(trimmed, folder, folders ?? [], threadChanges.edits);
-    if (matched?.[0]?.path) {
-      return { path: absoluteFilePath(matched[0].path, folder) };
-    }
-    const candidate = absoluteFilePath(trimmed, folder);
-    if (!candidate) return null;
-    if (!isAbsoluteChatPath(trimmed) && folder) {
-      return {
-        path: candidate,
-        chatRef: {
-          rawPath: trimmed,
-          folder,
-          ...(folders?.length ? { answerFolders: folders } : {}),
-        },
-      };
-    }
-    return { path: candidate };
-  }, [folder]);
+  const openPath = useCallback(
+    (path: string, line?: number, folders?: string[]) =>
+      openThreadChatPath(path, folder, line, folders, null, itemsRef.current),
+    [folder],
+  );
+  const resolveThreadDrag = useCallback(
+    (path: string, folders?: string[]) =>
+      resolveThreadChatDrag(path, folder, folders, null, itemsRef.current),
+    [folder],
+  );
 
   return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatPathDrag.Provider value={resolveThreadDrag}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
     <div ref={scroller} data-testid="thread-timeline"
