@@ -31,6 +31,7 @@ import { SubagentRun } from "./ThreadSubagents";
 import { listSubagents } from "./subagents";
 import { turnErrorText } from "@/components/agentchat/turnError";
 import { useSideFileStore } from "@/store/sideFile";
+import { collectThreadChanges } from "./chatFileDiff";
 import { openThreadChatPath, resolveThreadChatDrag } from "./chatPathDrag";
 import { useTurnFileStat } from "./useChatFileStats";
 import { DiffStat, DiffView } from "./ThreadDiff";
