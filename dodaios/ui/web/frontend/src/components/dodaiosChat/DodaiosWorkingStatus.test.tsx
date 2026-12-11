@@ -2,7 +2,11 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { TurnBlock } from "@/components/agentchat/reduce";
-import { DodaiosWorkingStatus, resolveLiveStatusLabel } from "./DodaiosWorkingStatus";
+import {
+  DodaiosWorkingStatus,
+  resolveLiveStatus,
+  resolveLiveStatusLabel,
+} from "./DodaiosWorkingStatus";
 
 afterEach(cleanup);
 
@@ -10,6 +14,7 @@ const mockT = (key: string): string => {
   const dict: Record<string, string> = {
     "work_trace.thinking": "Thinking…",
     "work_trace.working": "Working…",
+    "agent_chat.live_reply": "Writing…",
     "work_trace.live_activity_search": "Searching files",
     "work_trace.live_activity_read": "Reading files",
     "work_trace.live_activity_edit": "Editing files",
@@ -23,13 +28,17 @@ const mockT = (key: string): string => {
   return dict[key] ?? key;
 };
 
-describe("resolveLiveStatusLabel", () => {
-  it("falls back to thinking when no blocks exist yet", () => {
-    expect(resolveLiveStatusLabel([], mockT)).toBe("Thinking…");
+describe("resolveLiveStatus", () => {
+  it("falls back to thinking state when no blocks exist yet", () => {
+    expect(resolveLiveStatus([], mockT)).toEqual({
+      label: "Thinking…",
+      petState: "thinking",
+      motionKind: "thinking",
+    });
     expect(resolveLiveStatusLabel(undefined, mockT)).toBe("Thinking…");
   });
 
-  it("maps running tool blocks to concise localized activity phrases", () => {
+  it("uses searching animation for search and listing tools", () => {
     const blocks: TurnBlock[] = [
       {
         kind: "tool",
@@ -43,7 +52,47 @@ describe("resolveLiveStatusLabel", () => {
         startedMs: 1_000,
       },
     ];
-    expect(resolveLiveStatusLabel(blocks, mockT)).toBe("Searching files");
+    expect(resolveLiveStatus(blocks, mockT)).toEqual({
+      label: "Searching files",
+      petState: "searching",
+      motionKind: "searching",
+    });
+  });
+
+  it("uses talking animation while streaming an assistant reply", () => {
+    const blocks: TurnBlock[] = [
+      {
+        kind: "text",
+        id: "x-1",
+        text: "Drafting the response",
+      },
+    ];
+    expect(resolveLiveStatus(blocks, mockT)).toEqual({
+      label: "Writing…",
+      petState: "talking",
+      motionKind: "talking",
+    });
+  });
+
+  it("uses error animation when recovering from a failed tool call", () => {
+    const blocks: TurnBlock[] = [
+      {
+        kind: "tool",
+        callId: "c-err",
+        name: "run_command",
+        input: {},
+        output: "Permission denied",
+        isError: true,
+        durationMs: 120,
+        approval: null,
+        startedMs: 1_000,
+      },
+    ];
+    expect(resolveLiveStatus(blocks, mockT)).toEqual({
+      label: "Working…",
+      petState: "error",
+      motionKind: "error",
+    });
   });
 
   it("uses subagent activity or description when a subagent is running", () => {
@@ -78,7 +127,11 @@ describe("resolveLiveStatusLabel", () => {
         },
       },
     ];
-    expect(resolveLiveStatusLabel(blocks, mockT)).toBe("Downloading posts");
+    expect(resolveLiveStatus(blocks, mockT)).toEqual({
+      label: "Downloading posts",
+      petState: "working",
+      motionKind: "working",
+    });
   });
 
   it("formats service-prefixed integration tools cleanly", () => {
@@ -95,7 +148,11 @@ describe("resolveLiveStatusLabel", () => {
         startedMs: 1_000,
       },
     ];
-    expect(resolveLiveStatusLabel(blocks, mockT)).toBe("Using Gmail");
+    expect(resolveLiveStatus(blocks, mockT)).toEqual({
+      label: "Using Gmail",
+      petState: "working",
+      motionKind: "working",
+    });
   });
 
   it("never leaks raw reasoning text into the status line", () => {
@@ -109,17 +166,39 @@ describe("resolveLiveStatusLabel", () => {
         startedMs: 1_000,
       },
     ];
-    expect(resolveLiveStatusLabel(blocks, mockT)).toBe("Thinking…");
+    expect(resolveLiveStatus(blocks, mockT)).toEqual({
+      label: "Thinking…",
+      petState: "thinking",
+      motionKind: "thinking",
+    });
   });
 });
 
 describe("DodaiosWorkingStatus", () => {
-  it("renders the Dodaios PetMark with a shimmering status label", () => {
-    render(<DodaiosWorkingStatus label="Loading posts" />);
+  it("renders a larger bare Dodaios PetMark with activity-driven animation and shimmering label", () => {
+    const blocks: TurnBlock[] = [
+      {
+        kind: "tool",
+        callId: "c-search",
+        name: "search_files",
+        input: {},
+        output: null,
+        isError: false,
+        durationMs: null,
+        approval: null,
+        startedMs: 1_000,
+      },
+    ];
+    render(<DodaiosWorkingStatus blocks={blocks} label="Loading posts" />);
 
     const status = screen.getByTestId("dodaios-working-status");
     expect(status.getAttribute("role")).toBe("status");
-    expect(screen.getByTestId("pet-mark")).toBeTruthy();
+    expect(status.getAttribute("data-activity-kind")).toBe("searching");
+
+    const petMark = screen.getByTestId("pet-mark");
+    expect(petMark).toBeTruthy();
+    expect(petMark.style.width).toBe("36px");
+    expect(petMark.style.height).toBe("36px");
 
     const label = screen.getByTestId("dodaios-working-label");
     expect(label.textContent).toBe("Loading posts");
