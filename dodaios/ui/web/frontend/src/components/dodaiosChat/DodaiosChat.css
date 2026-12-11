@@ -137,6 +137,7 @@
   gap: 0.75rem;
   padding: 0.375rem 0.125rem;
   user-select: none;
+  max-width: 100%;
 }
 
 .dodaios-working-pet {
@@ -148,46 +149,111 @@
   flex-shrink: 0;
 }
 
+.dodaios-status-label-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+/* Smooth left-to-right specular shimmer over muted text with a brief rest beat. */
 @keyframes dodaios-status-shimmer {
   0% {
-    background-position: -6rem 0, 0 0;
+    background-position: 100% 0;
+  }
+  72% {
+    background-position: 0% 0;
   }
   100% {
-    background-position: calc(100% + 6rem) 0, 0 0;
+    background-position: 0% 0;
+  }
+}
+
+@keyframes dodaios-status-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dodaios-status-exit {
+  0% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-2px);
   }
 }
 
 .dodaios-status-shimmer {
+  --dodaios-shimmer-base: hsl(var(--foreground) / 0.44);
+  --dodaios-shimmer-peak: hsl(var(--foreground-strong, var(--foreground)));
+  display: inline-block;
   font-size: 0.9375rem;
   line-height: 1.4;
   font-weight: 450;
-  color: hsl(var(--muted-foreground));
+  color: var(--dodaios-shimmer-base);
   letter-spacing: -0.005em;
+}
+
+.dodaios-status-exit {
+  position: absolute;
+  inset-inline-start: 0;
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .dodaios-status-shimmer {
     color: transparent;
-    background-image:
-      linear-gradient(
-        100deg,
-        transparent 0%,
-        hsl(var(--foreground)) 46%,
-        hsl(var(--foreground)) 54%,
-        transparent 100%
-      ),
-      linear-gradient(hsl(var(--muted-foreground)), hsl(var(--muted-foreground)));
-    background-size: 5.5rem 100%, 100% 100%;
+    -webkit-text-fill-color: transparent;
+    background-image: linear-gradient(
+      100deg,
+      var(--dodaios-shimmer-base) 0%,
+      var(--dodaios-shimmer-base) 38%,
+      var(--dodaios-shimmer-peak) 50%,
+      var(--dodaios-shimmer-base) 62%,
+      var(--dodaios-shimmer-base) 100%
+    );
+    background-size: 280% 100%;
     background-repeat: no-repeat;
     -webkit-background-clip: text;
     background-clip: text;
-    animation: dodaios-status-shimmer 2s linear infinite;
+    animation: dodaios-status-shimmer 2.4s ease-in-out infinite;
+  }
+
+  .dodaios-status-enter {
+    animation:
+      dodaios-status-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both,
+      dodaios-status-shimmer 2.4s ease-in-out infinite;
+  }
+
+  .dodaios-status-exit {
+    color: var(--dodaios-shimmer-base);
+    -webkit-text-fill-color: currentColor;
+    background-image: none;
+    animation: dodaios-status-exit 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dodaios-status-shimmer {
+  .dodaios-status-shimmer,
+  .dodaios-status-enter,
+  .dodaios-status-exit {
     animation: none;
+    background-image: none;
+    color: var(--dodaios-shimmer-base);
+    -webkit-text-fill-color: currentColor;
+  }
+
+  .dodaios-status-exit {
+    display: none;
   }
 }
 
