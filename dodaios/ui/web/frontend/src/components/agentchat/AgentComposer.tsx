@@ -46,7 +46,17 @@ import {
 import type { ToolChoice } from "@/components/agentchat/toolChoices";
 import { NodeRequestChip, nodeRequestMessage } from "@/components/nodes/NodeRequestChip";
 import type { NodeType } from "@/components/nodes/nodeModel";
-import { captureComposerDraftTarget, readComposerDraft, useComposerDraft, writeComposerDraft, type MessageDraft } from "./composerDrafts";
+import { ComposerReplyBanner } from "./ComposerReplyBanner";
+import {
+  captureComposerDraftTarget,
+  onComposerFocusRequest,
+  readComposerDraft,
+  setComposerReplyTo,
+  useComposerDraft,
+  writeComposerDraft,
+  type MessageDraft,
+} from "./composerDrafts";
+import { composeReplyMessage } from "./replyQuote";
 import { useAppshotClaim } from "@/components/agentchat/useAppshotClaim";
 import { PetMark } from "@/components/pets/PetMark";
 import { ComposerModelDisplay } from "./ComposerModelDisplay";
@@ -121,9 +131,14 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
   const store = useAgentChatApi();
   const activeSessionId = useAgentChat((s) => s.activeSessionId);
   const messageDraft = useComposerDraft(store, activeSessionId);
-  const { text: value, choices: selectedTools, nodeType } = messageDraft;
+  const { text: value, choices: selectedTools, nodeType, replyTo } = messageDraft;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fieldRef = useRef<ComposerChipFieldHandle>(null);
+  useEffect(() => onComposerFocusRequest(store, () => fieldRef.current?.focus()), [store]);
+  const clearReplyTo = useCallback(() => {
+    setComposerReplyTo(store, activeSessionId, undefined);
+    fieldRef.current?.focus();
+  }, [store, activeSessionId]);
   const setSelectedTools = useCallback((choices: ToolChoice[]) => {
     writeComposerDraft(store, activeSessionId, { ...readComposerDraft(store, activeSessionId), choices });
   }, [store, activeSessionId]);
@@ -301,7 +316,9 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     const submitted = fieldRef.current?.getDraft() ?? readComposerDraft(store, sessionAtSend);
     const content = submitted.text.trim();
     // A node asked for from the chat needs the words that say what it is about.
-    const askedType = readComposerDraft(store, sessionAtSend).nodeType;
+    const currentDraft = readComposerDraft(store, sessionAtSend);
+    const askedType = currentDraft.nodeType;
+    const pinnedReply = currentDraft.replyTo;
     if (askedType && !content) return;
     // A message may be files alone: dropping a screenshot and pressing Enter
     // is a complete gesture, and refusing it would be the composer insisting
@@ -318,7 +335,8 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
     fieldRef.current?.clear();
     setAttachError("");
     // The chip goes out as the message's first line; the bubble draws it again.
-    const message = askedType ? nodeRequestMessage(askedType, content) : content;
+    const baseMessage = askedType ? nodeRequestMessage(askedType, content) : content;
+    const message = pinnedReply ? composeReplyMessage(pinnedReply, baseMessage) : baseMessage;
     const result = selected.length ? await send(
         message,
         held.attachments,
@@ -336,7 +354,12 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         choices: [...selected, ...current.choices.filter((row) => !selected.some((sent) => sent.id === row.id))],
       };
       const chip = askedType ?? current.nodeType;
-      writeComposerDraft(store, draftTarget.sessionId, chip ? { ...restored, nodeType: chip } : restored);
+      const restoredReply = pinnedReply ?? current.replyTo;
+      writeComposerDraft(store, draftTarget.sessionId, {
+        ...restored,
+        ...(chip ? { nodeType: chip } : {}),
+        ...(restoredReply ? { replyTo: restoredReply } : {}),
+      });
       restoreHeldFiles(store, draftTarget.sessionId ?? "", held);
     } else {
       releaseHeldFiles(held);
@@ -707,6 +730,11 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         if (commands.onKeyDown(ev)) return true;
         pasteRescue.onKeyDown(ev);
         if (typeahead.onKeyDown(ev)) return true;
+        if (replyTo && ev.key === "Escape") {
+          ev.preventDefault();
+          clearReplyTo();
+          return true;
+        }
         return false;
       }}
       onPasteFiles={(e) => {
@@ -827,6 +855,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         </div>
       )}
       <ChatCommandPanel control={commands} anchorRef={cardRef} />
+      {!minimal && replyTo && <ComposerReplyBanner replyTo={replyTo} onClear={clearReplyTo} />}
       {!minimal && (
         <ChatAttachmentStrip
           attachments={files.attachments}
@@ -857,6 +886,11 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         // "+" and the model/effort pickers on the left, and the labelled
         // permission stance, dictation and round voice/send action on the right.
         <div className="composer-chat-card">
+          {replyTo && (
+            <div className="composer-chat-reply">
+              <ComposerReplyBanner replyTo={replyTo} onClear={clearReplyTo} />
+            </div>
+          )}
           {hasAttachments && (
             <div className="composer-chat-attachments">
               <ChatAttachmentStrip

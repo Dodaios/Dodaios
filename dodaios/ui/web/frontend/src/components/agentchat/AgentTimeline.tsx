@@ -290,7 +290,7 @@ export const AgentTimeline = memo(function AgentTimeline({
 
   /** A row the conversation look placed by its time: a turn's earlier messages, a side thread's halves. */
   function renderRow(row: Exclude<ChatRow, { kind: "item" }>) {
-    if (row.kind === "turn_part") return <TurnPartMessages key={row.id} part={row.part} />;
+    if (row.kind === "turn_part") return <TurnPartMessages key={row.id} part={row.part} author={assistantName} />;
     if (row.kind === "side_message") return <SideThreadMessage key={row.id} item={row.item} receipt />;
     return <SideThreadAnswer key={row.id} rowId={row.id} item={row.item} part={row.part}
       store={sideLive.get(String(row.item.data.side_id ?? ""))?.store} renderTimeline={renderSide}
@@ -487,13 +487,15 @@ type DrawnRow =
   | { id: string; row: Exclude<ChatRow, { kind: "item" }>; item?: undefined };
 
 /** A turn's earlier messages, standing where they were written; the turn's closing part is further down. */
-const TurnPartMessages = memo(function TurnPartMessages({ part }: { part: TurnPart }) {
+const TurnPartMessages = memo(function TurnPartMessages({ part, author }: { part: TurnPart; author?: string }) {
   return (
     <div className="lead-turn" data-testid="agent-turn-part" data-look="lead" data-message-id={part.id}>
       <div className="lead-face-lane" aria-hidden />
       <div className="lead-turn-body">
         {part.blocks.map((block) => (
-          <div key={block.id} className="min-w-0" data-trace-reply><LeadReply text={block.text} live={false} /></div>
+          <div key={block.id} className="min-w-0" data-trace-reply>
+            <LeadReply text={block.text} live={false} messageId={block.id} author={author} />
+          </div>
         ))}
       </div>
     </div>
@@ -615,7 +617,6 @@ const UserMessageRow = memo(function UserMessageRow({
 const NO_MESSAGES = new Map<string, TraceMessage[]>();
 
 const renderProse = (text: string, id: string) => <Prose block={{ kind: "text", text, id }} />;
-const renderLeadAnswer = (text: string, _id: string, live: boolean) => <LeadReply text={text} live={live} />;
 
 /** A picture the person sent that the turn draws: an image with a url to fetch it from. */
 function isDrawnPicture(file: UserAttachment): boolean {
@@ -641,6 +642,12 @@ const Turn = memo(function Turn({ turn, assistantName, providerLabel, modelName,
     [messages],
   );
   const texts = useMemo(() => turnTexts(turn), [turn]);
+  const renderLeadAnswer = useCallback(
+    (text: string, id: string, live: boolean) => (
+      <LeadReply text={text} live={live} messageId={id || turn.id} author={assistantName} />
+    ),
+    [assistantName, turn.id],
+  );
   const skipOffscreen = deferPaint && !latest && turn.status !== "running";
   if (bubbles) {
     // The pet plays what the assistant is doing while the turn runs and

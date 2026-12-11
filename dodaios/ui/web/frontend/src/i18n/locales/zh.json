@@ -1112,6 +1112,14 @@
     "voice_stop": "停止"
   },
   "agent_chat": {
+    "message_reply": "回复",
+    "message_more": "更多操作",
+    "message_copy": "复制",
+    "message_copied": "已复制",
+    "message_copy_id": "复制 ID",
+    "replying_to": "回复消息",
+    "replying_to_author": "回复 {author}",
+    "reply_cancel": "取消回复",
     "pair_open": "打开智能体对话",
     "pair_close": "关闭对话",
     "pair_read_only": "此对话为只读，只有智能体可以在这里发言。",

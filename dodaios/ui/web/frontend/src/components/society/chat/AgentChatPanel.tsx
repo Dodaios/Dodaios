@@ -50,7 +50,16 @@ import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip"
 import { ScrollToEndButton } from "@/components/ui/scroll-to-end-button";
 import { useStickToBottom } from "@/hooks/useStickToBottom";
 import { ComposerChipField, type ComposerChipFieldHandle, type ComposerDraft } from "@/components/agentchat/ComposerChipField";
-import { captureComposerDraftTarget, readComposerDraft, useComposerDraft, writeComposerDraft } from "@/components/agentchat/composerDrafts";
+import { ComposerReplyBanner } from "@/components/agentchat/ComposerReplyBanner";
+import {
+  captureComposerDraftTarget,
+  onComposerFocusRequest,
+  readComposerDraft,
+  setComposerReplyTo,
+  useComposerDraft,
+  writeComposerDraft,
+} from "@/components/agentchat/composerDrafts";
+import { composeReplyMessage } from "@/components/agentchat/replyQuote";
 import { MessageWithChips } from "@/components/agentchat/ToolChoiceChips";
 import { choiceToken } from "@/components/agentchat/composerChips";
 import { releaseHeldFiles, restoreHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
@@ -1294,9 +1303,11 @@ function TurnBubble({
   // and while it works its face with a word for what it is doing.
   // The face stays a face: the effect beside it says what it is doing, so
   // the swatch's own "working" dots would only repeat it.
+  const assistantName = useEventStore((state) => state.assistantName);
+  const agentName = societyDisplayName(agent, assistantName);
   return <>
     <MessengerTurn turn={item} avatar={face} color={agentColor(agent)} onDecide={onDecide} memoryLinks={memoryLinks}
-      nameOf={nameOf} peerFace={peerFace} onShowWork={showWork} workOpen={workOpen} onRetry={onRetry} />
+      nameOf={nameOf} peerFace={peerFace} onShowWork={showWork} workOpen={workOpen} onRetry={onRetry} author={agentName} />
     {opened && <MemoryNoticeViewer item={opened} onClose={() => setOpenId(null)} />}
   </>;
 }
@@ -1367,15 +1378,21 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
   const modelSaving = ownModelSaving || Boolean(headerModel?.saving);
   const messageDraft = useComposerDraft(chatStore, sessionId);
   const value = messageDraft.text;
+  const replyTo = messageDraft.replyTo;
   const setValue = (text: string) => writeComposerDraft(chatStore, sessionId, {
     ...readComposerDraft(chatStore, sessionId), text,
   });
+  const clearReplyTo = useCallback(() => {
+    setComposerReplyTo(chatStore, sessionId, undefined);
+    fieldRef.current?.focus();
+  }, [chatStore, sessionId]);
   const [plusOpen, setPlusOpen] = useState(false);
   const plusRef = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [mention, setMention] = useState<{ query: string; start: number } | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const fieldRef = useRef<ComposerChipFieldHandle>(null);
+  useEffect(() => onComposerFocusRequest(chatStore, () => fieldRef.current?.focus()), [chatStore]);
   const composerRef = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const attachments = useChatAttachments({ sessionId, cwd, provider, surface }, (message) => setProblem(message),
@@ -1450,7 +1467,11 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
   }, [matches.length, activeIndex]);
 
   const onDraftChange = (draft: ComposerDraft) => {
-    writeComposerDraft(chatStore, sessionId, { text: draft.text, choices: draft.choices });
+    writeComposerDraft(chatStore, sessionId, {
+      ...readComposerDraft(chatStore, sessionId),
+      text: draft.text,
+      choices: draft.choices,
+    });
     setMention(mentionToken(draft.text, draft.caret));
   };
 
@@ -1523,13 +1544,15 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
     const held = attachments.take();
     if (!text && held.attachments.length === 0) return;
     const draftTarget = captureComposerDraftTarget(chatStore, sessionId);
-    const sentDraft = { text: fullDraft, choices: draft?.choices ?? messageDraft.choices };
+    const pinnedReply = readComposerDraft(chatStore, sessionId).replyTo;
+    const sentDraft = { text: fullDraft, choices: draft?.choices ?? messageDraft.choices, replyTo: pinnedReply };
     writeComposerDraft(chatStore, sessionId, { text: "", choices: [] });
     fieldRef.current?.clear();
     setMention(null);
     setCodingFolder("");
+    const bodyWithReply = pinnedReply ? composeReplyMessage(pinnedReply, text) : text;
     try {
-      const result = await onSend(hint ? `${text}\n\n${hint}` : text, held.attachments);
+      const result = await onSend(hint ? `${bodyWithReply}\n\n${hint}` : bodyWithReply, held.attachments);
       const sendError = chatStore.getState().lastError;
       if (result === "failed" || result === undefined && sendError) throw new Error(sendError ?? t("common.error_generic"));
       releaseHeldFiles(held);
@@ -1542,9 +1565,11 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
       // Restore only this submission's draft, even after changing agents.
       // Preserve anything typed while the HTTP request was pending.
       const current = readComposerDraft(chatStore, draftTarget.sessionId);
+      const restoredReply = sentDraft.replyTo ?? current.replyTo;
       writeComposerDraft(chatStore, draftTarget.sessionId, {
         text: [sentDraft.text, current.text].filter(Boolean).join("\n"),
         choices: [...sentDraft.choices, ...current.choices.filter((row) => !sentDraft.choices.some((sent) => sent.id === row.id))],
+        ...(restoredReply ? { replyTo: restoredReply } : {}),
       });
       restoreHeldFiles(chatStore, draftTarget.sessionId ?? "", held);
       setCodingFolder(submittedFolder);
@@ -1576,6 +1601,7 @@ export function Composer({ agent, mentionable, busy, sessionId, cwd, provider, s
       {mentionOpen && codingError ? <button type="button" className="mb-1 text-xs text-destructive underline" onClick={() => setCodingRetry((n) => n + 1)}>{t("society.chat.coding_retry")}</button> : null}
       {mentionOpen && capabilities.inventoryError ? <button type="button" className="mb-1 text-xs text-destructive underline" onClick={capabilities.retryInventory}>{t("common.retry")}</button> : null}
       <div className={CHAT_MEASURE}>
+        {replyTo ? <ComposerReplyBanner replyTo={replyTo} onClear={clearReplyTo} className="mb-1.5" /> : null}
         <ChatAttachmentStrip attachments={attachments.attachments} analyzing={attachments.analyzing} onRemove={attachments.remove} />
       </div>
       <MentionPicker

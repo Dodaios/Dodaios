@@ -94,7 +94,11 @@ describe("the front page's conversation look", () => {
     // no failed step, no number of steps, no time and no usage.
     expect(within(turn).queryByTestId("trace-failed-count")).toBeNull();
     expect(within(turn).getByRole("status").className).toBe("sr-only");
-    expect(within(turn).queryByRole("button")).toBeNull();
+    expect(
+      within(turn)
+        .queryAllByRole("button")
+        .filter((btn) => !btn.closest('[data-testid="message-hover-actions"]')),
+    ).toEqual([]);
     expect(turn.textContent).not.toMatch(/did not work|1m 33s|5k|\dsteps?/);
   });
 

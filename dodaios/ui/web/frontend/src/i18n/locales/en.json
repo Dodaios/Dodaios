@@ -1112,6 +1112,14 @@
     "voice_stop": "Stop"
   },
   "agent_chat": {
+    "message_reply": "Reply",
+    "message_more": "More actions",
+    "message_copy": "Copy",
+    "message_copied": "Copied",
+    "message_copy_id": "Copy ID",
+    "replying_to": "Replying to message",
+    "replying_to_author": "Replying to {author}",
+    "reply_cancel": "Cancel reply",
     "pair_open": "Open agent conversation",
     "pair_close": "Close chat",
     "pair_read_only": "This chat is read-only. Only the agents can write here.",

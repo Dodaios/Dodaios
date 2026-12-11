@@ -1112,6 +1112,14 @@
     "voice_stop": "Detener"
   },
   "agent_chat": {
+    "message_reply": "Responder",
+    "message_more": "Más acciones",
+    "message_copy": "Copiar",
+    "message_copied": "Copiado",
+    "message_copy_id": "Copiar ID",
+    "replying_to": "Respondiendo al mensaje",
+    "replying_to_author": "Respondiendo a {author}",
+    "reply_cancel": "Cancelar respuesta",
     "pair_open": "Abrir conversación entre agentes",
     "pair_close": "Cerrar chat",
     "pair_read_only": "Este chat es de solo lectura. Solo los agentes pueden escribir aquí.",

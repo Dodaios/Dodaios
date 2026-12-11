@@ -4,6 +4,7 @@ import { visualFenceLanguage } from "@/lib/visualFence";
 import { cn } from "@/lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { linkBareThreadCodes } from "./chatLinks";
+import { MessageHoverActions } from "./MessageHoverActions";
 import "./leadConversation.css";
 
 /**
@@ -136,26 +137,54 @@ export function splitReply(markdown: string): ReplyPart[] {
  * right now: only then does a new bubble ease in, so a finished conversation
  * loads still.
  */
-export function LeadReply({ text, live = false }: { text: string; live?: boolean }) {
+export function LeadReply({
+  text,
+  live = false,
+  messageId,
+  author,
+}: {
+  text: string;
+  live?: boolean;
+  messageId?: string;
+  author?: string;
+}) {
   // A coding agent's code in the words ("#bddece") opens its thread.
   const parts = useMemo(() => splitReply(linkBareThreadCodes(text)), [text]);
   if (!parts.length) return null;
   return (
     <div data-testid="agent-text" className="lead-bubbles" data-live={live ? "" : undefined}>
-      {parts.map((part, index) => (
-        <div
-          key={index}
-          data-testid="lead-bubble"
-          data-note={part.note ? "" : undefined}
-          data-chart={part.chart ? "" : undefined}
-          // A message is a grey bubble; a document stays a card with an edge; a chart brings its own card.
-          className={cn("lead-bubble", part.chart ? "" : part.note ? "border border-border bg-card shadow-rim" : "jarvis-chat-in")}
-        >
-          <div className={REPLY_PROSE}>
-            <ChatMarkdown text={part.text} />
+      {parts.map((part, index) => {
+        const bubble = (
+          <div
+            data-testid="lead-bubble"
+            data-note={part.note ? "" : undefined}
+            data-chart={part.chart ? "" : undefined}
+            // A message is a grey bubble; a document stays a card with an edge; a chart brings its own card.
+            className={cn("lead-bubble", part.chart ? "" : part.note ? "border border-border bg-card shadow-rim" : "jarvis-chat-in")}
+          >
+            <div className={REPLY_PROSE}>
+              <ChatMarkdown text={part.text} />
+            </div>
           </div>
-        </div>
-      ))}
+        );
+        if (part.chart) return <div key={index} className="lead-bubble-row">{bubble}</div>;
+        return (
+          <div
+            key={index}
+            data-note-row={part.note ? "" : undefined}
+            className="lead-bubble-row group/bubble"
+          >
+            {bubble}
+            {!live ? (
+              <MessageHoverActions
+                text={part.text}
+                messageId={messageId}
+                author={author}
+              />
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
 }
