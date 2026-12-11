@@ -28,11 +28,14 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Code2, Copy, Eye, Maximize2, Play, X } from "lucide-react";
+import { Check, Code2, Copy, Eye, Globe, Loader2, Maximize2, Play, ShieldAlert, ShieldCheck, ShieldX, X } from "lucide-react";
 
 import { robustCopy } from "@/lib/clipboard";
+import { cn } from "@/lib/utils";
 import { useT } from "@/i18n";
 import { useThemeValue, type Theme } from "@/hooks/useTheme";
+import { useIdeBrowserLinkStore } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
+import { useIdeSidePanelStore } from "@/store/ideSidePanel";
 import { CodeBlock } from "@/components/docs/CodeBlock";
 
 export type FenceLanguage = "html" | "svg";
@@ -336,6 +339,12 @@ export function RenderedFencePending() {
   );
 }
 
+interface VisualVerifyResult {
+  ok: boolean;
+  warnings: string[];
+  issues: string[];
+}
+
 export function RenderedFence({
   language,
   code,
@@ -357,15 +366,22 @@ export function RenderedFence({
   action?: ReactNode;
 }) {
   const t = useT();
+  const theme = useThemeValue();
   const [mode, setMode] = useState<"rendered" | "source">("rendered");
   const [copied, setCopied] = useState(false);
   const [scripts, setScripts] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyResult, setVerifyResult] = useState<VisualVerifyResult | null>(null);
   const written = source ?? code;
   const caption = title ?? visualTitle(code);
   const name = caption || t("outputs_view.visual_name");
   const runnable = language === "html" && hasScripts(code);
   const offersRun = runnable && !scripts && mode === "rendered";
+
+  useEffect(() => {
+    setVerifyResult(null);
+  }, [code]);
 
   const copy = () => {
     void robustCopy(written).then((ok) => {
@@ -375,11 +391,112 @@ export function RenderedFence({
     });
   };
 
+  const verifyVisual = async () => {
+    if (verifying) return;
+    setVerifying(true);
+    try {
+      const response = await fetch("/api/agentic-ide/control-plane/verify-visual", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ html: code }),
+      });
+      if (!response.ok) {
+        setVerifyResult({ ok: false, warnings: [], issues: [`HTTP ${response.status}`] });
+        return;
+      }
+      const data = (await response.json()) as Partial<VisualVerifyResult>;
+      setVerifyResult({
+        ok: Boolean(data.ok),
+        warnings: Array.isArray(data.warnings) ? data.warnings.map(String) : [],
+        issues: Array.isArray(data.issues) ? data.issues.map(String) : [],
+      });
+    } catch {
+      setVerifyResult({ ok: false, warnings: [], issues: [t("outputs_view.visual_verify")] });
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const openInIdeBrowser = () => {
+    const doc = visualDocument(code, {
+      language,
+      theme,
+      token: "ide-preview",
+      nonce: makeNonce(),
+      scripts,
+      themed,
+      fill: true,
+    });
+    const url = `data:text/html;charset=utf-8,${encodeURIComponent(doc)}`;
+    useIdeBrowserLinkStore.getState().request(url);
+    useIdeSidePanelStore.getState().openTab("browser");
+  };
+
+  const verifyStatus = !verifyResult
+    ? "idle"
+    : !verifyResult.ok
+      ? "error"
+      : verifyResult.warnings.length > 0
+        ? "warning"
+        : "verified";
+  const verifyTooltip = !verifyResult
+    ? t("outputs_view.visual_verify")
+    : [...verifyResult.issues, ...verifyResult.warnings].join("\n") || t("outputs_view.visual_verified");
+  const verifyLabel = verifying
+    ? t("outputs_view.visual_verifying")
+    : verifyStatus === "verified"
+      ? t("outputs_view.visual_verified")
+      : verifyStatus === "warning"
+        ? t("outputs_view.visual_verify_warnings").replace("{count}", String(verifyResult?.warnings.length ?? 0))
+        : verifyStatus === "error"
+          ? t("outputs_view.visual_verify_issues").replace("{count}", String(verifyResult?.issues.length ?? 0))
+          : "";
+
   return (
     <Dialog.Root open={expanded} onOpenChange={setExpanded}>
       <figure className={FIGURE} data-testid="rendered-fence" data-language={sourceLanguage ?? language} data-mode={mode}>
         {/* The tools stay out of the picture until the reader points at it; a touch screen always shows them. */}
-        <div className="absolute right-2 top-2 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 opacity-0 shadow-sm transition-opacity focus-within:opacity-100 group-hover/visual:opacity-100 [@media(hover:none)]:opacity-100">
+        <div className={cn(
+          "absolute right-2 top-2 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-popover p-0.5 shadow-sm transition-opacity focus-within:opacity-100 group-hover/visual:opacity-100 [@media(hover:none)]:opacity-100",
+          verifyResult || verifying ? "opacity-100" : "opacity-0",
+        )}>
+          <button
+            type="button"
+            data-testid="visual-verify-badge"
+            data-status={verifyStatus}
+            disabled={verifying}
+            onClick={() => void verifyVisual()}
+            title={verifyTooltip}
+            aria-label={verifyLabel || t("outputs_view.visual_verify")}
+            className={cn(
+              "inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              verifyStatus === "verified" && "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+              verifyStatus === "warning" && "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+              verifyStatus === "error" && "bg-destructive/15 text-destructive",
+              verifyStatus === "idle" && "text-muted-foreground hover:bg-secondary hover:text-foreground",
+            )}
+          >
+            {verifying ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+            ) : verifyStatus === "error" ? (
+              <ShieldX className="h-3.5 w-3.5" aria-hidden />
+            ) : verifyStatus === "warning" ? (
+              <ShieldAlert className="h-3.5 w-3.5" aria-hidden />
+            ) : (
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
+            )}
+            {verifyLabel ? <span>{verifyLabel}</span> : null}
+          </button>
+          <button
+            type="button"
+            data-testid="visual-open-ide-browser"
+            className={TOOL}
+            onClick={openInIdeBrowser}
+            title={t("outputs_view.visual_open_ide_browser")}
+            aria-label={t("outputs_view.visual_open_ide_browser")}
+          >
+            <Globe className="h-3.5 w-3.5" aria-hidden />
+          </button>
           <button type="button" className={TOOL} onClick={() => setMode(mode === "rendered" ? "source" : "rendered")}
             aria-label={t(mode === "rendered" ? "outputs_view.fence_source" : "outputs_view.fence_rendered")}
             title={t(mode === "rendered" ? "outputs_view.fence_source" : "outputs_view.fence_rendered")}>

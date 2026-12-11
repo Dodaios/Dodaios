@@ -4,9 +4,10 @@
  * model, never in the app's origin, with none of its own scripts running
  * until the reader asks.
  */
-import { afterEach, describe, expect, it } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
+import { useIdeBrowserLinkStore } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { MarkdownProse } from "@/components/outputs/MarkdownProse";
 import {
   INLINE_HTML_CSP,
@@ -247,5 +248,33 @@ describe("MarkdownProse fences", () => {
     render(<MarkdownProse slug="r" path="r.md" files={[]} text={"```python\nprint(1)\n```\n"} />);
     expect(screen.queryByTestId("rendered-fence")).toBeNull();
     expect(screen.getByText("print(1)")).toBeDefined();
+  });
+
+  it("verifies inline visual markup via the control-plane API and opens in IDE Browser", async () => {
+    useIdeBrowserLinkStore.setState({ pending: null });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true, warnings: [], issues: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    try {
+      render(<MarkdownProse slug="r" path="r.md" files={[]} text={'```html\n<div style="color:var(--fg)">Hi</div>\n```\n'} />);
+      const badge = screen.getByTestId("visual-verify-badge");
+      expect(badge.getAttribute("data-status")).toBe("idle");
+
+      fireEvent.click(badge);
+      await waitFor(() => expect(badge.getAttribute("data-status")).toBe("verified"));
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "/api/agentic-ide/control-plane/verify-visual",
+        expect.objectContaining({ method: "POST" }),
+      );
+
+      fireEvent.click(screen.getByTestId("visual-open-ide-browser"));
+      expect(useIdeBrowserLinkStore.getState().pending?.url).toMatch(/^data:text\/html;charset=utf-8,/);
+    } finally {
+      fetchSpy.mockRestore();
+      useIdeBrowserLinkStore.setState({ pending: null });
+    }
   });
 });

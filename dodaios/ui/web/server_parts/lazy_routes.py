@@ -421,6 +421,11 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         (("dodaios.ui.web.browser_import_routes", "router"),),
     ),
     _GroupSpec(
+        "agentic-ide-control-plane",
+        ("/api/agentic-ide/control-plane",),
+        (("dodaios.ui.web.control_plane_mcp_routes", "router"),),
+    ),
+    _GroupSpec(
         "agentic-ide-git",
         ("/api/agentic-ide/git",),
         (

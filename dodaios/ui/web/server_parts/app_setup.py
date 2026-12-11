@@ -104,6 +104,7 @@ class AppSetupMixin(_HostBase):
         from ..computer_use_routes import router as computer_use_router
         from ..computers_routes import router as computers_router
         from ..contacts_routes import router as contacts_router
+        from ..control_plane_mcp_routes import router as control_plane_mcp_router
         from ..control_routes import router as control_router
         from ..costs_routes import router as costs_router
         from ..custom_api_routes import router as custom_api_router
@@ -321,8 +322,9 @@ class AppSetupMixin(_HostBase):
         # doing?") and promptable from Jarvis. Reuses the same PTY stack as the
         # workspace above; adds the folder picker, call-signs, transcripts, and
         # the focused coding mode.
-        # Before the IDE router, so its /{…} paths never shadow /browser/… or /git/….
+        # Before the IDE router, so its /{…} paths never shadow /browser/…, /control-plane/… or /git/….
         app.include_router(browser_import_router)
+        app.include_router(control_plane_mcp_router)
         app.include_router(agentic_ide_scm_router)
         app.include_router(agentic_ide_git_router)
         app.include_router(agentic_ide_resources_router)
