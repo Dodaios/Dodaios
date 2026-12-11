@@ -11265,16 +11265,6 @@
       "show_quote": "Mostrar citação completa",
       "hide_quote": "Recolher citação",
       "quoted_label": "Texto citado"
-    },
-    "environments": {
-      "label": "Ambientes",
-      "all": "Todos",
-      "local": "Este PC",
-      "online": "Online",
-      "offline": "Offline",
-      "probe": "Verificar ambientes",
-      "probing": "Verificando ambientes…",
-      "latency": "{ms}ms"
     }
   },
   "plan_review": {
