@@ -110,7 +110,7 @@ def open_for_branch(
     if cred is None or not repo:
         if wanted and wanted != info.branch:
             raise GitError("Connect GitHub to open this pull request.", code="not_connected")
-        return git_ops.create_pull_request(path, title=title, draft=draft)
+        return git_ops.create_pull_request(path, title=title, body=body, draft=draft)
     head_branch = wanted or info.branch
     if not info.is_repo or not head_branch:
         raise GitError("Check out a branch before opening a pull request.", code="detached")

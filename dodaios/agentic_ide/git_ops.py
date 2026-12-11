@@ -1074,7 +1074,9 @@ def fetch(folder: str | Path) -> None:
     _ok(["fetch", "--all", "--prune"], root, timeout=_NETWORK_TIMEOUT_S, what="fetch")
 
 
-def create_pull_request(folder: str | Path, *, title: str = "", draft: bool = False) -> str:
+def create_pull_request(
+    folder: str | Path, *, title: str = "", body: str = "", draft: bool = False
+) -> str:
     """Push if needed, then open a PR with the GitHub CLI. Returns its URL."""
     if not gh_available():
         raise GitError(
@@ -1091,7 +1093,14 @@ def create_pull_request(folder: str | Path, *, title: str = "", draft: bool = Fa
     if not info.upstream or info.ahead:
         push(path)
     args = ["pr", "create", "--base", info.default_branch, "--head", info.branch]
-    args += ["--title", title.strip(), "--body", ""] if title.strip() else ["--fill"]
+    clean_title = title.strip()
+    clean_body = body.strip()
+    if clean_title:
+        args += ["--title", clean_title, "--body", clean_body]
+    elif clean_body:
+        args += ["--fill", "--body", clean_body]
+    else:
+        args += ["--fill"]
     if draft:
         args.append("--draft")
     result = _run(args, Path(info.root), timeout=_NETWORK_TIMEOUT_S, program="gh")

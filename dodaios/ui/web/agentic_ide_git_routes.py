@@ -131,6 +131,7 @@ class CommitRequest(FolderRequest):
 
 class PullRequestRequest(FolderRequest):
     title: str = Field("", max_length=300)
+    body: str = Field("", max_length=20000)
     draft: bool = False
 
 
@@ -159,6 +160,7 @@ class DeleteBranchRequest(BranchRequest):
 class BranchPullRequestRequest(WorkspaceRequest):
     branch: str = Field("", max_length=300, description="Branch to open it from; current if empty")
     title: str = Field("", max_length=300)
+    body: str = Field("", max_length=20000)
     draft: bool = False
 
 
@@ -703,7 +705,9 @@ def fetch_remotes(req: FolderRequest) -> dict:
 @router.post("/pull-request", summary="Open a pull request for the current branch")
 def open_pull_request(req: PullRequestRequest) -> dict:
     try:
-        url = git_ops.create_pull_request(req.folder, title=req.title, draft=req.draft)
+        url = git_ops.create_pull_request(
+            req.folder, title=req.title, body=req.body, draft=req.draft
+        )
     except GitError as exc:
         raise _fail(exc) from exc
     return {"ok": True, "url": url}
@@ -814,7 +818,7 @@ def delete_branch(req: DeleteBranchRequest, request: Request = None) -> dict:  #
 def _create_pull_request(folder: Path, req: BranchPullRequestRequest) -> str:
     """Push the branch if needed and open its pull request. Returns the URL."""
     return github_pulls.open_for_branch(
-        folder, branch=req.branch, title=req.title, draft=req.draft
+        folder, branch=req.branch, title=req.title, body=req.body, draft=req.draft
     )
 
 

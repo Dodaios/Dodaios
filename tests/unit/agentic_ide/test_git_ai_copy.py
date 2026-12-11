@@ -94,3 +94,118 @@ async def test_generate_pr_copy_parses_title_and_body(tmp_path: Path) -> None:
     assert pr.used_ai is True
     assert pr.title == "Update x value"
     assert "Set x to 4" in pr.body
+
+
+def test_pull_request_routes_forward_body(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from dodaios.agentic_ide import git_ops, github_pulls
+    from dodaios.ui.web import agentic_ide_git_routes as routes
+
+    captured_ops: dict[str, object] = {}
+
+    def _fake_create_pr(folder, *, title="", body="", draft=False):
+        captured_ops.update(folder=folder, title=title, body=body, draft=draft)
+        return "https://example.invalid/pr/10"
+
+    monkeypatch.setattr(git_ops, "create_pull_request", _fake_create_pr)
+    res = routes.open_pull_request(
+        routes.PullRequestRequest(
+            folder=str(tmp_path),
+            title="feat: ai pr",
+            body="## Summary\n- Generated",
+            draft=True,
+        )
+    )
+    assert res == {"ok": True, "url": "https://example.invalid/pr/10"}
+    assert captured_ops["title"] == "feat: ai pr"
+    assert captured_ops["body"] == "## Summary\n- Generated"
+    assert captured_ops["draft"] is True
+
+    captured_branch: dict[str, object] = {}
+
+    def _fake_open_for_branch(folder, *, branch="", title="", body="", draft=False):
+        captured_branch.update(
+            folder=folder, branch=branch, title=title, body=body, draft=draft
+        )
+        return "https://example.invalid/pr/11"
+
+    monkeypatch.setattr(routes, "_workspace_folder", lambda _ws: tmp_path)
+    monkeypatch.setattr(github_pulls, "open_for_branch", _fake_open_for_branch)
+    monkeypatch.setattr(routes.git_overview, "clear_github", lambda _folder: None)
+    branch_res = routes.open_branch_pull_request(
+        routes.BranchPullRequestRequest(
+            workspace_id="ws-1",
+            branch="feat/demo",
+            title="feat: branch pr",
+            body="## Summary\n- Branch body",
+            draft=False,
+        )
+    )
+    assert branch_res == {"ok": True, "url": "https://example.invalid/pr/11"}
+    assert captured_branch["branch"] == "feat/demo"
+    assert captured_branch["title"] == "feat: branch pr"
+    assert captured_branch["body"] == "## Summary\n- Branch body"
+
+
+def test_create_pull_request_passes_body_to_gh_and_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from dodaios.agentic_ide import git_ops, github_link, github_pulls
+
+    repo = _init_repo(tmp_path)
+    _git(["checkout", "-b", "feat/body"], repo)
+
+    recorded_args: list[list[str]] = []
+    real_run = git_ops._run
+
+    def _fake_run(args, cwd, *, timeout=60, program="git", extra_env=None):
+        if program == "gh":
+            recorded_args.append(list(args))
+            return subprocess.CompletedProcess(
+                args=["gh", *args],
+                returncode=0,
+                stdout="https://example.invalid/pr/42\n",
+                stderr="",
+            )
+        return real_run(args, cwd, timeout=timeout, program=program, extra_env=extra_env)
+
+    monkeypatch.setattr(git_ops, "gh_available", lambda: True)
+    monkeypatch.setattr(git_ops, "push", lambda _path: "origin/feat/body")
+    monkeypatch.setattr(git_ops, "_run", _fake_run)
+
+    url = git_ops.create_pull_request(
+        repo, title="feat: add body", body="## Summary\n- Works", draft=False
+    )
+    assert url == "https://example.invalid/pr/42"
+    assert recorded_args[-1] == [
+        "pr",
+        "create",
+        "--base",
+        "main",
+        "--head",
+        "feat/body",
+        "--title",
+        "feat: add body",
+        "--body",
+        "## Summary\n- Works",
+    ]
+
+    # Body-only without title uses --fill + --body
+    git_ops.create_pull_request(repo, body="Only body")
+    assert recorded_args[-1] == [
+        "pr",
+        "create",
+        "--base",
+        "main",
+        "--head",
+        "feat/body",
+        "--fill",
+        "--body",
+        "Only body",
+    ]
+
+    # github_pulls.open_for_branch forwards body when falling back to gh CLI
+    monkeypatch.setattr(github_link, "credential", lambda: None)
+    monkeypatch.setattr(github_link, "bound_repository", lambda _path: "")
+    github_pulls.open_for_branch(repo, title="Fallback", body="Fallback body")
+    assert "--body" in recorded_args[-1]
+    assert "Fallback body" in recorded_args[-1]
