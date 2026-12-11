@@ -11293,6 +11293,24 @@
       "show_quote": "Show full quote",
       "hide_quote": "Collapse quote",
       "quoted_label": "Quoted text"
+    },
+    "environments": {
+      "label": "Environments",
+      "all": "All",
+      "local": "This PC",
+      "online": "Online",
+      "offline": "Offline",
+      "probe": "Check environments",
+      "probing": "Checking environments…",
+      "latency": "{ms}ms",
+      "loading_overview": "Loading host overview…",
+      "projects_count": "{count} projects",
+      "open_remote_ui": "Open Remote UI",
+      "new_remote_thread": "New remote thread",
+      "creating_thread": "Starting…",
+      "thread_created": "Remote thread started",
+      "thread_failed": "Could not start remote thread",
+      "unreachable": "Host unreachable"
     }
   },
   "plan_review": {

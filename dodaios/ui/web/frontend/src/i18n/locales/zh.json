@@ -11293,6 +11293,24 @@
       "show_quote": "展开完整引用",
       "hide_quote": "收起引用",
       "quoted_label": "引用文本"
+    },
+    "environments": {
+      "label": "环境",
+      "all": "全部",
+      "local": "本机",
+      "online": "在线",
+      "offline": "离线",
+      "probe": "检测环境",
+      "probing": "正在检测环境…",
+      "latency": "{ms}ms",
+      "loading_overview": "正在加载主机概览…",
+      "projects_count": "{count} 个项目",
+      "open_remote_ui": "打开远程界面",
+      "new_remote_thread": "新建远程线程",
+      "creating_thread": "正在启动…",
+      "thread_created": "远程线程已启动",
+      "thread_failed": "无法启动远程线程",
+      "unreachable": "主机无法访问"
     }
   },
   "plan_review": {

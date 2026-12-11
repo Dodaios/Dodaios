@@ -11293,6 +11293,24 @@
       "show_quote": "Mostrar cita completa",
       "hide_quote": "Contraer cita",
       "quoted_label": "Texto citado"
+    },
+    "environments": {
+      "label": "Entornos",
+      "all": "Todos",
+      "local": "Este PC",
+      "online": "En línea",
+      "offline": "Sin conexión",
+      "probe": "Comprobar entornos",
+      "probing": "Comprobando entornos…",
+      "latency": "{ms}ms",
+      "loading_overview": "Cargando resumen del host…",
+      "projects_count": "{count} proyectos",
+      "open_remote_ui": "Abrir UI remota",
+      "new_remote_thread": "Nuevo hilo remoto",
+      "creating_thread": "Iniciando…",
+      "thread_created": "Hilo remoto iniciado",
+      "thread_failed": "No se pudo iniciar el hilo remoto",
+      "unreachable": "Host inaccesible"
     }
   },
   "plan_review": {
