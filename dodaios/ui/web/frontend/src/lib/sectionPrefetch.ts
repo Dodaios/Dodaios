@@ -66,7 +66,9 @@ const SECTION_LOCALE_PARTITIONS: Partial<Record<SectionId, readonly DeferredLoca
 
 async function fetchJson(url: string): Promise<unknown> {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+  }
   return res.json();
 }
 
@@ -124,6 +126,7 @@ const SECTION_DATA_WARMERS: Partial<Record<SectionId, DataWarmer>> = {
       queryKey: ["profile"],
       queryFn: () => fetchJson("/api/profile"),
       staleTime: 60_000,
+      retry: false,
     }),
   sessions: (client) =>
     client.prefetchQuery({

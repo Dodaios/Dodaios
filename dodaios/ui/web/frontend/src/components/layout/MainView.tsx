@@ -437,8 +437,7 @@ export function MainView() {
       data-testid={tiled ? "tiling-stage" : undefined}
     >
       <div
-        className={cn("absolute inset-0", pluginOpen && !solo && "hidden")}
-        aria-hidden={pluginOpen && !solo ? true : undefined}
+        className="absolute inset-0"
         style={tiled ? { padding: TILE_GAP / 2 } : undefined}
       >
         <div className="relative h-full w-full">

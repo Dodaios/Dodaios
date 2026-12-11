@@ -43,6 +43,7 @@ export const SEARCH_PAGES = [
   { id: "notifications", keys: ["notify"] },
   { id: "trust", keys: ["trust", "settings_view.approvals"] },
   { id: "costs", keys: ["costs_view"] },
+  { id: "plugins", keys: ["plugins_view", "skills_view", "mcps_view"] },
 ] as const;
 
 export type SettingsGroupId = (typeof SEARCH_GROUPS)[number]["id"];

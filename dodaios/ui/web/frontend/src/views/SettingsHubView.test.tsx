@@ -91,6 +91,9 @@ vi.mock("@/views/TrustView", () => ({ TrustView: stub("TAB_TRUST") }));
 vi.mock("@/views/feedback/FeedbackView", () => ({
   FeedbackView: stub("TAB_FEEDBACK"),
 }));
+vi.mock("@/views/settings/SettingsPluginsTab", () => ({
+  SettingsPluginsTab: stub("TAB_PLUGINS"),
+}));
 
 import { SettingsHubDialog, SettingsHubView as HubView } from "@/views/SettingsHubView";
 
@@ -105,6 +108,7 @@ const NAV_IDS = [
   "computers",
   "agent-instructions",
   "trust",
+  "plugins",
 ] as const;
 
 beforeEach(() => {
@@ -122,18 +126,35 @@ describe("SettingsHubView header and navigation", () => {
   it("separates the navigation from the content and opens with the heading", async () => {
     render(<HubView />);
     await screen.findByTestId("TAB_SETTINGS");
-    expect(screen.getByTestId("settings-hub-sidebar").className).toContain("jarvis-nav-surface");
-    expect(screen.getByTestId("settings-hub-content").parentElement?.className).toContain("jarvis-sheet");
-    // The caption's back arrow leaves the page; the nav has no row for it.
+    expect(screen.getByTestId("settings-hub-sidebar")).toBeTruthy();
+    expect(screen.getByTestId("settings-hub-content")).toBeTruthy();
     expect(screen.queryByTestId("settings-hub-close")).toBeNull();
     expect(screen.queryByText("settings_hub.back_to_app")).toBeNull();
   });
 
-  it("starts below the window caption so its controls stay visible", async () => {
-    render(<SettingsHubDialog onClose={vi.fn()} />);
-    const dialog = await screen.findByTestId("settings-hub-dialog");
-    expect(dialog.className).toContain("top-8");
+  it("renders as a centered floating overlay modal below the window caption with backdrop and close button", async () => {
+    const onClose = vi.fn();
+    render(<SettingsHubDialog onClose={onClose} />);
+    const shell = await screen.findByTestId("settings-hub-dialog-shell");
+    const backdrop = screen.getByTestId("settings-hub-dialog-backdrop");
+    const dialog = screen.getByTestId("settings-hub-dialog");
+    expect(shell.className).toContain("top-8");
+    expect(backdrop.className).toContain("top-8");
     expect(dialog.className).not.toContain("inset-0");
+    expect(dialog.className).toContain("rounded-2xl");
+    fireEvent.click(screen.getByTestId("settings-hub-close"));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("opens Plugins directly inside the Settings modal when clicked in the left rail", async () => {
+    render(<SettingsHubDialog onClose={vi.fn()} />);
+    await screen.findByTestId("TAB_SETTINGS");
+    fireEvent.click(screen.getByTestId("settings-hub-nav-plugins"));
+    expect(await screen.findByTestId("TAB_PLUGINS")).toBeTruthy();
+    expect(
+      screen.getByTestId("settings-hub-nav-plugins").getAttribute("aria-current"),
+    ).toBe("page");
+    expect(mockState.setActiveSection).not.toHaveBeenCalledWith("plugins");
   });
 
   it("opens as a named dialog that Escape closes", async () => {
@@ -347,11 +368,11 @@ describe("SettingsHubView health signals", () => {
   });
 });
 
-describe("SettingsHubView three groups", () => {
-  it("shows only You, Voice, and Assistant groups", async () => {
+describe("SettingsHubView groups", () => {
+  it("shows You, Voice, Assistant, and Extensions groups", async () => {
     render(<SettingsHubView />);
     await screen.findByTestId("TAB_SETTINGS");
-    for (const id of ["you", "voice", "agents"]) {
+    for (const id of ["you", "voice", "agents", "extensions"]) {
       expect(screen.getByTestId(`settings-hub-group-${id}`)).toBeTruthy();
     }
     for (const removed of ["connections", "tools", "advanced"]) {

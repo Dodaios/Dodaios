@@ -36,7 +36,8 @@ export type HubTabId =
   | "apikeys"
   | "computers"
   | "costs"
-  | "feedback";
+  | "feedback"
+  | "plugins";
 
 export type HubEntry =
   | { kind: "tab"; id: HubTabId }
@@ -112,6 +113,13 @@ export const HUB_GROUPS: readonly { id: string; labelKey: string; entries: reado
       { kind: "tab", id: "trust" },
     ],
   },
+  {
+    id: "extensions",
+    labelKey: "nav.extensions",
+    entries: [
+      { kind: "tab", id: "plugins" },
+    ],
+  },
 ];
 
 /** Each page slice's own nav entry, for its label as the page title. */
@@ -163,7 +171,11 @@ export function resolveHubTab(
     case "costs":
     case "feedback":
     case "apikeys":
+    case "plugins":
       return { content: active, highlight: active, page: null };
+    case "mcps":
+    case "skills":
+      return { content: "plugins", highlight: "plugins", page: null };
     case "voice-shortcuts":
       return { content: "shortcuts", highlight: "shortcuts", page: null };
     case "telephony":

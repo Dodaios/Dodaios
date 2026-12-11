@@ -25,14 +25,14 @@ vi.mock("@/views/McpsView", () => ({ McpsView: () => <div>MCP content</div> }));
 beforeEach(() => { useEventStore.setState({ activeSection: "chats", solo: false }); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-it("opens in-stage beside the rail while preserving the current draft and restores that view on close", async () => {
+it("opens as a centered modal over the dimmed stage while preserving the current draft and restores that view on close", async () => {
   render(<MainView />);
   const draft = screen.getByLabelText("Unsent message");
   fireEvent.change(draft, { target: { value: "Keep this draft" } });
   act(() => useEventStore.getState().setActiveSection("plugins"));
   const surface = await screen.findByTestId("plugin-catalog-dialog");
-  expect(surface.getAttribute("role")).toBe("region");
-  expect(surface.getAttribute("aria-label")).toBe("Plugins");
+  expect(surface.getAttribute("role")).toBe("dialog");
+  expect(screen.getByTestId("plugin-catalog-dialog-backdrop")).toBeTruthy();
   expect(screen.getByText("Catalog")).toBeDefined();
   expect(screen.getByLabelText("Unsent message")).toBe(draft);
   fireEvent.click(screen.getByRole("button", { name: "Close" }));

@@ -17,6 +17,7 @@ const LISTED_TABS = [
   "computers",
   "agent-instructions",
   "trust",
+  "plugins",
 ];
 
 /** Hub ids that still answer deep links or voice commands without crowding the sidebar. */
@@ -38,9 +39,9 @@ const GENERAL_SECTIONS = [
 
 const entries = HUB_GROUPS.flatMap((group) => group.entries);
 
-describe("the Settings hub's three groups", () => {
-  it("are You, Voice, Assistant — in that order", () => {
-    expect(HUB_GROUPS.map((group) => group.id)).toEqual(["you", "voice", "agents"]);
+describe("the Settings hub's four groups", () => {
+  it("are You, Voice, Assistant, and Extensions — in that order", () => {
+    expect(HUB_GROUPS.map((group) => group.id)).toEqual(["you", "voice", "agents", "extensions"]);
   });
 
   it("list only the essential tabs, no whole General page, and Memory right under Nova", () => {
