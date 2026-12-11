@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowUp, AudioLines, Plus, Square } from "lucide-react";
+import { ArrowUp, AudioLines, Plus } from "lucide-react";
 
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { useAgentChat, useAgentChatApi } from "@/components/agentchat/AgentChatStoreContext";
@@ -12,7 +12,6 @@ import {
 import { DictationButton } from "@/components/agentchat/DictationButton";
 import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { effortLabel } from "@/components/agentchat/AgentComposer";
-import { runningTurn } from "@/components/agentchat/reduce";
 import { releaseHeldFiles, restoreHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
 import { useComposerEffort } from "@/components/agentchat/useComposerEffort";
@@ -42,7 +41,7 @@ export interface DodaiosComposerProps {
  *  - Voice Call button (full Voice mode & live CallWindow)
  *  - All models selector (ComposerBrainPicker)
  *  - Reasoning effort selector
- *  - Send / Stop button
+ *  - Send button
  */
 export function DodaiosComposer({ autoFocus = false, className }: DodaiosComposerProps) {
   const t = useT();
@@ -55,7 +54,6 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
   const connections = useAgentChat((s) => s.connections);
   const liveModels = useAgentChat((s) => s.liveModels);
   const draft = useAgentChat((s) => s.draft);
-  const timeline = useAgentChat((s) => s.timeline);
   const busy = useAgentChat((s) => s.busy);
   const lastError = useAgentChat((s) => s.lastError);
   const locks = useAgentChat((s) => s.locks);
@@ -63,7 +61,6 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
   const loadModels = useAgentChat((s) => s.loadModels);
   const loadCatalog = useAgentChat((s) => s.loadCatalog);
   const send = useAgentChat((s) => s.send);
-  const cancel = useAgentChat((s) => s.cancel);
 
   const savedHidden = useSavedHiddenModels((s) => s.hidden);
   const connected = useEventStore((s) => s.connected);
@@ -114,9 +111,6 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
     onAttachProblem,
     { owner: store, key: activeSessionId ?? "" },
   );
-
-  const running = runningTurn(timeline) !== null;
-  const live = running || busy;
 
   const onSend = useCallback(async () => {
     const content = value.trim();
@@ -363,7 +357,7 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
           )}
         </div>
 
-        {/* Right controls: model picker, reasoning effort, send/stop */}
+        {/* Right controls: model picker, reasoning effort, send */}
         <div className="flex min-w-0 items-center gap-1.5">
           <ComposerBrainPicker
             value={brainValue(draft.provider, draft.model)}
@@ -400,41 +394,28 @@ export function DodaiosComposer({ autoFocus = false, className }: DodaiosCompose
             </span>
           )}
 
-          {live && !hasDraft ? (
-            <button
-              type="button"
-              onClick={() => void cancel("stop_button")}
-              aria-label="Stop"
-              title="Stop"
-              data-testid="dodaios-composer-stop"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85"
-            >
-              <Square className="h-3.5 w-3.5 fill-current" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                if (dictation.awaitingText) dictation.stopAndSend();
-                else {
-                  if (dictation.dictating) dictation.stop();
-                  void onSend();
-                }
-              }}
-              disabled={!canSend}
-              aria-label={t("agent_chat.send") || "Send"}
-              title="Send"
-              data-testid="dodaios-composer-send"
-              className={cn(
-                "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors",
-                canSend
-                  ? "bg-foreground text-background hover:opacity-90"
-                  : "bg-secondary text-muted-foreground/60",
-              )}
-            >
-              <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (dictation.awaitingText) dictation.stopAndSend();
+              else {
+                if (dictation.dictating) dictation.stop();
+                void onSend();
+              }
+            }}
+            disabled={!canSend}
+            aria-label={t("agent_chat.send") || "Send"}
+            title="Send"
+            data-testid="dodaios-composer-send"
+            className={cn(
+              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors",
+              canSend
+                ? "bg-foreground text-background hover:opacity-90"
+                : "bg-secondary text-muted-foreground/60",
+            )}
+          >
+            <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
+          </button>
         </div>
       </div>
 
