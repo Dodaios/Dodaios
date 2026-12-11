@@ -100,6 +100,34 @@ describe("PetSprite", () => {
     render(<PetSprite pet={PET} state="idle" scale={1} />);
     expect(screen.getByTestId("pet-sprite").getAttribute("aria-hidden")).toBe("true");
   });
+
+  it("plays a one-shot act from acts_sheet_url and notifies onActComplete", () => {
+    const onActComplete = vi.fn();
+    const petWithActs = {
+      ...PET,
+      acts_sheet_url: "/api/pets/dodaios/acts.png",
+      acts: {
+        work_turbo: { row: 2, frames: 3, fps: 10, loop: false },
+      },
+    };
+    render(<PetSprite pet={petWithActs} state="working" act="work_turbo" onActComplete={onActComplete} scale={1} />);
+    expect(screen.getByTestId("pet-sprite").dataset.act).toBe("work_turbo");
+    expect(cell().style.backgroundImage).toContain("/api/pets/dodaios/acts.png");
+    expect(cell().style.backgroundPosition).toBe("0px -96px");
+
+    act(() => vi.advanceTimersByTime(100));
+    expect(cell().style.transform).toBe("scale(1) translate3d(-48px, 0px, 0)");
+    expect(onActComplete).not.toHaveBeenCalled();
+
+    act(() => vi.advanceTimersByTime(200));
+    expect(onActComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back cleanly to the base state sheet when act is unknown or acts_sheet_url is absent", () => {
+    render(<PetSprite pet={PET} state="idle" act="work_turbo" scale={1} />);
+    expect(screen.getByTestId("pet-sprite").dataset.act).toBeUndefined();
+    expect(cell().style.backgroundImage).toContain("/api/pets/gigi/sheet.png");
+  });
 });
 
 describe("integerScaleFor", () => {

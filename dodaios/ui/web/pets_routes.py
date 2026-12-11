@@ -10,6 +10,7 @@ Endpoints (mounted by the WebServer in ``_build_app()``):
                                          with ``active`` and ``active_id``.
     GET    /api/pets/template.png      → the blank sprite-sheet template.
     GET    /api/pets/{id}/sheet.png    → the official ``dodaios`` sprite sheet.
+    GET    /api/pets/{id}/acts.png     → the official ``dodaios`` acts sprite sheet.
     PUT    /api/pets/active            → confirm/map active pet to ``dodaios``.
     POST   /api/pets/active            → alias for PUT ``/api/pets/active``.
     POST   /api/pets                   → 405 (single official pet only).
@@ -180,7 +181,7 @@ def _pet_json(manifest: Any) -> dict[str, Any]:
             "accent_frames": int(getattr(spec, "accent_frames", 0)),
             "accent_every": int(getattr(spec, "accent_every", 1)),
         }
-    return {
+    payload: dict[str, Any] = {
         "id": manifest.id,
         "name": manifest.name,
         "description": manifest.description,
@@ -189,6 +190,18 @@ def _pet_json(manifest: Any) -> dict[str, Any]:
         "animations": animations,
         "sheet_url": f"/api/pets/{manifest.id}/sheet.png",
     }
+    if manifest.acts and manifest.acts_sheet:
+        payload["acts"] = {
+            act_name: {
+                "row": spec.row,
+                "frames": spec.frames,
+                "fps": spec.fps,
+                "loop": spec.loop,
+            }
+            for act_name, spec in manifest.acts.items()
+        }
+        payload["acts_sheet_url"] = f"/api/pets/{manifest.id}/acts.png"
+    return payload
 
 
 async def _publish_changed(request: Request, pet_id: str, *, source: str) -> None:
@@ -267,6 +280,25 @@ def pet_sheet(pet_id: str) -> FileResponse:
     manifest, folder = _load_official_pet()
     return FileResponse(
         str(folder / manifest.sheet),
+        media_type="image/png",
+        headers={**_NOSNIFF, **_REVALIDATE_CACHE},
+    )
+
+
+@router.get("/{pet_id}/acts.png", response_model=None)
+def pet_acts_sheet(pet_id: str) -> FileResponse:
+    """Serve the official Dodaios pet acts sprite sheet."""
+    normalized = normalize_pet_id(pet_id)
+    if normalized != DEFAULT_PET_ID:
+        raise HTTPException(status_code=404, detail="Unknown pet.")
+    manifest, folder = _load_official_pet()
+    if not manifest.acts or not manifest.acts_sheet:
+        raise HTTPException(status_code=404, detail="This pet has no acts sheet.")
+    acts_path = folder / manifest.acts_sheet
+    if not acts_path.is_file():
+        raise HTTPException(status_code=404, detail="This pet has no acts sheet.")
+    return FileResponse(
+        str(acts_path),
         media_type="image/png",
         headers={**_NOSNIFF, **_REVALIDATE_CACHE},
     )

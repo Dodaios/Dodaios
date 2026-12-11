@@ -109,13 +109,19 @@ function registerSpriteTicker(intervalMs: number, tick: () => boolean): () => vo
 export function PetSprite({
   pet,
   state,
+  act,
+  onActComplete,
   scale = 1,
   px,
   label,
   className,
 }: {
-  pet: Pick<Pet, "sheet_url" | "frame_size" | "animations">;
+  pet: Pick<Pet, "sheet_url" | "frame_size" | "animations" | "acts" | "acts_sheet_url">;
   state: PetState;
+  /** Optional one-shot act name from `pet.acts` (played from `pet.acts_sheet_url`). */
+  act?: string | null;
+  /** Called once a one-shot `act` finishes playing its last frame. */
+  onActComplete?: () => void;
   /** Display factor; rounded to a whole number so pixels stay square. */
   scale?: number;
   /** Exact edge length in CSS pixels; overrides `scale`. */
@@ -126,6 +132,8 @@ export function PetSprite({
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const cellRef = useRef<HTMLDivElement>(null);
+  const onActCompleteRef = useRef(onActComplete);
+  onActCompleteRef.current = onActComplete;
   const reduced = usePrefersReducedMotion();
   const windowActive = useWindowActive();
   const onScreen = useOnScreen(boxRef);
@@ -133,14 +141,17 @@ export function PetSprite({
   const size = pet.frame_size;
   const factor = px !== undefined && px > 0 ? px / size : Math.max(1, Math.round(scale));
   const crisp = Number.isInteger(factor);
-  const animation = resolvePetAnimation(pet.animations, state);
+  const actSpec = act && pet.acts_sheet_url ? pet.acts?.[act] ?? null : null;
+  const activeAct = actSpec ? act ?? null : null;
+  const animation = actSpec ?? resolvePetAnimation(pet.animations, state);
+  const sheetUrl = actSpec && pet.acts_sheet_url ? pet.acts_sheet_url : pet.sheet_url;
   const row = animation?.row ?? 0;
   const frames = animation?.frames ?? 1;
   const fps = animation?.fps ?? 1;
   const loop = animation?.loop ?? true;
   const accentFrames = animation?.accent_frames ?? 0;
   const accentEvery = animation?.accent_every ?? 1;
-  const swing = state === "talking";
+  const swing = !activeAct && state === "talking";
   const drawable = animation !== null;
 
   useEffect(() => {
@@ -158,6 +169,9 @@ export function PetSprite({
     return registerSpriteTicker(1000 / Math.max(1, fps), () => {
       step += 1;
       if (!loop && !swing && step >= frames) {
+        if (activeAct) {
+          onActCompleteRef.current?.();
+        }
         return false;
       }
       place(spriteFrameAt(step, frames, { loop, accentFrames, accentEvery, swing }));
@@ -167,6 +181,7 @@ export function PetSprite({
     // depending on it would restart the row each time a parent repaints.
   }, [
     drawable,
+    activeAct,
     row,
     frames,
     fps,
@@ -179,7 +194,7 @@ export function PetSprite({
     reduced,
     onScreen,
     windowActive,
-    pet.sheet_url,
+    sheetUrl,
   ]);
 
   return (
@@ -190,6 +205,7 @@ export function PetSprite({
       aria-hidden={label ? undefined : true}
       data-testid="pet-sprite"
       data-state={state}
+      data-act={activeAct ?? undefined}
       className={cn("relative shrink-0 overflow-hidden", className)}
       style={{ width: size * factor, height: size * factor }}
     >
@@ -201,7 +217,7 @@ export function PetSprite({
           style={{
             width: size * Math.max(1, frames),
             height: size,
-            backgroundImage: `url("${pet.sheet_url.replace(/"/g, "%22")}")`,
+            backgroundImage: `url("${sheetUrl.replace(/"/g, "%22")}")`,
             backgroundPosition: `0px ${-row * size}px`,
             transform: `scale(${factor}) translate3d(0px, 0px, 0)`,
             transformOrigin: "0 0",

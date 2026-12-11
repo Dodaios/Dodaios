@@ -1,15 +1,23 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TurnBlock } from "@/components/agentchat/reduce";
+import { WORK_ACT_INTERVAL_MS } from "@/components/pets/petWorking";
+import { petKeys } from "@/hooks/usePets";
+import type { PetsState } from "@/lib/petsApi";
 import {
   DodaiosWorkingStatus,
   extractReasoningHeadline,
   resolveLiveStatus,
   resolveLiveStatusLabel,
+  resolveWorkCue,
 } from "./DodaiosWorkingStatus";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const mockT = (key: string): string => {
   const dict: Record<string, string> = {
@@ -274,11 +282,79 @@ describe("DodaiosWorkingStatus", () => {
 
     const petMark = screen.getByTestId("pet-mark");
     expect(petMark).toBeTruthy();
-    expect(petMark.style.width).toBe("40px");
-    expect(petMark.style.height).toBe("40px");
+    expect(petMark.style.width).toBe("48px");
+    expect(petMark.style.height).toBe("48px");
 
     const label = screen.getByTestId("dodaios-working-label");
     expect(label.textContent).toBe("Searching videos");
     expect(label.className).toContain("dodaios-status-shimmer");
+  });
+
+  it("maps running tools to matching working-act cues and triggers periodic working acts", () => {
+    vi.useFakeTimers();
+    const readBlocks: TurnBlock[] = [
+      {
+        kind: "tool",
+        callId: "c-read",
+        name: "read_file",
+        input: { file_path: "src/PetSprite.tsx" },
+        output: null,
+        isError: false,
+        durationMs: null,
+        approval: null,
+        startedMs: 1_000,
+      },
+    ];
+    expect(resolveWorkCue(readBlocks, "working")).toBe("reading");
+
+    const petsState: PetsState = {
+      active: "dodaios",
+      pets: [
+        {
+          id: "dodaios",
+          name: "Dodaios",
+          description: "Official Dodaios pet.",
+          builtin: true,
+          frame_size: 48,
+          sheet_url: "/api/pets/dodaios/sheet.png",
+          acts_sheet_url: "/api/pets/dodaios/acts.png",
+          animations: {
+            idle: { row: 0, frames: 8, fps: 6, loop: true },
+            working: { row: 7, frames: 8, fps: 10, loop: true },
+            searching: { row: 8, frames: 8, fps: 9, loop: true },
+          },
+          acts: {
+            work_read: { row: 7, frames: 4, fps: 8, loop: false },
+            work_eureka: { row: 8, frames: 4, fps: 9, loop: false },
+          },
+        },
+      ],
+    };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(petKeys.all, petsState);
+
+    render(
+      <QueryClientProvider client={client}>
+        <DodaiosWorkingStatus blocks={readBlocks} />
+      </QueryClientProvider>,
+    );
+
+    const sprite = screen.getByTestId("pet-sprite");
+    expect(sprite.dataset.state).toBe("working");
+    expect(sprite.dataset.act).toBeUndefined();
+
+    // After the cadence delay, plays the context-matched reading scroll act.
+    act(() => vi.advanceTimersByTime(WORK_ACT_INTERVAL_MS));
+    expect(screen.getByTestId("pet-sprite").dataset.act).toBe("work_read");
+    expect(screen.getByTestId("pet-sprite-cell").style.backgroundImage).toContain(
+      "/api/pets/dodaios/acts.png",
+    );
+
+    // Once the 4-frame act finishes at 8 fps (500ms), returns smoothly to the base working loop.
+    act(() => vi.advanceTimersByTime(600));
+    expect(screen.getByTestId("pet-sprite").dataset.act).toBeUndefined();
+    expect(screen.getByTestId("pet-sprite-cell").style.backgroundImage).toContain(
+      "/api/pets/dodaios/sheet.png",
+    );
   });
 });

@@ -168,6 +168,39 @@ def test_unknown_or_malformed_sheet_ids_are_404(env, pet_id: str) -> None:
     assert env.client.get(f"/api/pets/{pet_id}/sheet.png").status_code == 404
 
 
+def test_acts_sheet_is_404_when_pet_has_no_acts(env) -> None:
+    assert env.client.get(f"/api/pets/{DEFAULT_PET_ID}/acts.png").status_code == 404
+    assert env.client.get("/api/pets/nope/acts.png").status_code == 404
+
+
+def test_acts_metadata_and_sheet_are_served_when_present(env) -> None:
+    folder = env.builtin / DEFAULT_PET_ID
+    (folder / "acts.png").write_bytes(_sheet_png(rows=2, cols=4))
+    manifest_path = folder / "pet.json"
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    data["acts_sheet"] = "acts.png"
+    data["acts"] = {
+        "work_turbo": {"row": 0, "frames": 4, "fps": 10, "loop": False},
+        "work_sip": {"row": 1, "frames": 4, "fps": 7, "loop": False},
+    }
+    manifest_path.write_text(json.dumps(data), encoding="utf-8")
+
+    body = env.client.get("/api/pets").json()
+    dodaios_pet = body["pets"][0]
+    assert dodaios_pet["acts_sheet_url"] == f"/api/pets/{DEFAULT_PET_ID}/acts.png"
+    assert dodaios_pet["acts"] == {
+        "work_turbo": {"row": 0, "frames": 4, "fps": 10, "loop": False},
+        "work_sip": {"row": 1, "frames": 4, "fps": 7, "loop": False},
+    }
+
+    r = env.client.get(f"/api/pets/{DEFAULT_PET_ID}/acts.png")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/png"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "no-cache"
+    assert r.content == (folder / "acts.png").read_bytes()
+
+
 # ---------------------------------------------------------------------------
 # PUT /active
 # ---------------------------------------------------------------------------

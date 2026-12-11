@@ -1,7 +1,10 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useContext, useEffect, useMemo, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 
 import type { ReasoningBlock, ToolBlock, TurnBlock } from "@/components/agentchat/reduce";
 import { PetMark } from "@/components/pets/PetMark";
+import { useWorkingAct, workCueForToolName, type WorkActivityCue } from "@/components/pets/petWorking";
+import { useActivePet } from "@/hooks/usePets";
 import { useT } from "@/i18n";
 import type { PetState } from "@/lib/petStates";
 import { cn } from "@/lib/utils";
@@ -433,6 +436,53 @@ export function resolveLiveStatusLabel(
   return resolveLiveStatus(blocks, t, phaseIndex).label;
 }
 
+/** Resolve the working-act choreography cue for the currently active turn blocks. */
+export function resolveWorkCue(
+  blocks: readonly TurnBlock[] | undefined,
+  motionKind: ActivityMotionKind,
+): WorkActivityCue {
+  if (motionKind === "talking") return "talking";
+  if (motionKind === "error") return "error";
+  if (blocks) {
+    for (let i = blocks.length - 1; i >= 0; i -= 1) {
+      const block = blocks[i];
+      if (block.kind === "tool" && isToolRunning(block)) {
+        return workCueForToolName(block.name || "");
+      }
+    }
+  }
+  if (motionKind === "searching") return "searching";
+  if (motionKind === "thinking") return "thinking";
+  return "coding";
+}
+
+function WorkingStatusPet({
+  petState,
+  workCue,
+}: {
+  petState: PetState;
+  workCue: WorkActivityCue;
+}) {
+  const client = useContext(QueryClientContext);
+  if (!client) {
+    return <PetMark size={48} state={petState} />;
+  }
+  return <WorkingStatusPetWithActs petState={petState} workCue={workCue} />;
+}
+
+function WorkingStatusPetWithActs({
+  petState,
+  workCue,
+}: {
+  petState: PetState;
+  workCue: WorkActivityCue;
+}) {
+  const pet = useActivePet();
+  const active = petState === "working" || petState === "thinking" || petState === "searching";
+  const { act, onActComplete } = useWorkingAct(pet, active, workCue);
+  return <PetMark size={48} state={petState} act={act} onActComplete={onActComplete} />;
+}
+
 export interface DodaiosWorkingStatusProps {
   /** Ordered blocks of the currently running turn. */
   blocks?: readonly TurnBlock[];
@@ -444,7 +494,7 @@ export interface DodaiosWorkingStatusProps {
 
 /**
  * Single-line live working indicator for Dodaios Chat:
- * bare, larger animated Dodaios Pet on the left (no circular frame) +
+ * bare, pixel-crisp 48px animated Dodaios Pet on the left (no circular frame) +
  * smooth shimmering, topic-aware activity label on the right.
  */
 export const DodaiosWorkingStatus = memo(function DodaiosWorkingStatus({
@@ -463,6 +513,11 @@ export const DodaiosWorkingStatus = memo(function DodaiosWorkingStatus({
     }
     return resolved;
   }, [blocks, label, phaseIndex, t]);
+
+  const workCue = useMemo(
+    () => resolveWorkCue(blocks, status.motionKind),
+    [blocks, status.motionKind],
+  );
 
   useEffect(() => {
     if (!status.isGenericThinking) return;
@@ -485,7 +540,7 @@ export const DodaiosWorkingStatus = memo(function DodaiosWorkingStatus({
         data-activity-kind={status.motionKind}
         aria-hidden
       >
-        <PetMark size={40} state={status.petState} />
+        <WorkingStatusPet petState={status.petState} workCue={workCue} />
       </span>
       <span className="dodaios-status-shimmer" data-testid="dodaios-working-label">
         {status.label}
