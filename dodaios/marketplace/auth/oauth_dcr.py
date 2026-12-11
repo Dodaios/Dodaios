@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -205,6 +206,25 @@ def _validate_oauth_url(url: object, *, label: str, allow_loopback_http: bool) -
     raise RuntimeError(f"OAuth {label} must use https:// (got {parts.scheme!r})")
 
 
+_DISCOVERY_CACHE_TTL_SECONDS = 24 * 3600
+
+
+@dataclass(frozen=True)
+class _CachedDiscovery:
+    meta: dict[str, object]
+    resource: str | None
+    resource_scopes: tuple[str, ...] | None
+    expires_at: float
+
+
+_DISCOVERY_CACHE: dict[str, _CachedDiscovery] = {}
+
+
+def clear_discovery_cache() -> None:
+    """Clear cached RFC 9728 / RFC 8414 discovery metadata."""
+    _DISCOVERY_CACHE.clear()
+
+
 class HostedMcpDcrHandler:
     """One handler instance per plugin (Notion, Supabase). The instance is
     cheap; recreate per-flow if you prefer — just don't share the
@@ -216,8 +236,8 @@ class HostedMcpDcrHandler:
         self._pending: dict[str, _PendingFlow] = {}
 
     # ------------------------------------------------------------------
-    # Discovery — cacheable per-plugin (24h) but not implemented as cache
-    # yet; first-class concern for after the spike.
+    # Discovery — cached per discovery_url (24h TTL) for real HTTP
+    # transports so repeat connects skip two remote HTTPS roundtrips.
     # ------------------------------------------------------------------
 
     async def _discover(self, client: httpx.AsyncClient) -> dict:
@@ -230,6 +250,34 @@ class HostedMcpDcrHandler:
         dashboard (no consent) when it is missing."""
         self._discovered_resource: str | None = None
         self._resource_scopes: list[str] | None = None
+        use_cache = isinstance(
+            getattr(client, "_transport", None), httpx.AsyncHTTPTransport
+        )
+        if use_cache:
+            cached = _DISCOVERY_CACHE.get(self._config.discovery_url)
+            if cached is not None and cached.expires_at > time.monotonic():
+                self._discovered_resource = cached.resource
+                self._resource_scopes = (
+                    list(cached.resource_scopes)
+                    if cached.resource_scopes is not None
+                    else None
+                )
+                return dict(cached.meta)
+
+        def _store_cache(meta: dict) -> dict:
+            if use_cache:
+                _DISCOVERY_CACHE[self._config.discovery_url] = _CachedDiscovery(
+                    meta=dict(meta),
+                    resource=self._discovered_resource,
+                    resource_scopes=(
+                        tuple(self._resource_scopes)
+                        if self._resource_scopes is not None
+                        else None
+                    ),
+                    expires_at=time.monotonic() + _DISCOVERY_CACHE_TTL_SECONDS,
+                )
+            return meta
+
         # Step 1: protected-resource → tells us which auth server to ask.
         try:
             r = await client.get(self._config.discovery_url)
@@ -254,7 +302,7 @@ class HostedMcpDcrHandler:
             # Servers on the 2025-03-26 MCP auth spec (Atlassian) publish no
             # protected-resource document; their catalog entry points the
             # discovery URL straight at the RFC 8414 auth-server metadata.
-            return pr_meta
+            return _store_cache(pr_meta)
         if not auth_servers:
             raise RuntimeError(
                 "protected-resource has no authorization_servers "
@@ -284,7 +332,7 @@ class HostedMcpDcrHandler:
                     last_status = r2.status_code
                     continue
                 if "authorization_endpoint" in cand and "token_endpoint" in cand:
-                    return cand
+                    return _store_cache(cand)
             last_status = r2.status_code
         raise RuntimeError(
             f"auth-server metadata discovery failed for {auth_servers[0]!r} "

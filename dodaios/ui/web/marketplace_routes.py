@@ -804,6 +804,134 @@ async def _persist_grant_then_check(plugin_id: str, spec: Any, granted: Tokens) 
     )
 
 
+_PREPARED_DCR_TTL_SECONDS = 90.0
+_MAX_PREPARED_DCR_FLOWS = 4
+
+
+class _PreparedDcrEntry:
+    __slots__ = ("expires_at", "handler", "session", "spec")
+
+    def __init__(
+        self, spec: Any, handler: HostedMcpDcrHandler, session: Any, expires_at: float
+    ) -> None:
+        self.spec = spec
+        self.handler = handler
+        self.session = session
+        self.expires_at = expires_at
+
+
+_PREPARED_DCR: dict[str, _PreparedDcrEntry] = {}
+_PREPARING_DCR_TASKS: dict[str, asyncio.Task[_PreparedDcrEntry | None]] = {}
+
+
+async def _cancel_prepared_entry(entry: _PreparedDcrEntry) -> None:
+    try:
+        await entry.handler.cancel(entry.session)
+    except Exception as exc:  # noqa: BLE001  # broad-except: best-effort cleanup of speculative callback server
+        log.debug("prepared DCR cleanup failed (%s)", type(exc).__name__)
+
+
+async def _prune_prepared_dcr() -> None:
+    now = time.monotonic()
+    stale = [pid for pid, entry in _PREPARED_DCR.items() if entry.expires_at <= now]
+    for pid in stale:
+        entry = _PREPARED_DCR.pop(pid, None)
+        if entry is not None:
+            await _cancel_prepared_entry(entry)
+    while len(_PREPARED_DCR) > _MAX_PREPARED_DCR_FLOWS:
+        oldest_pid = next(iter(_PREPARED_DCR))
+        entry = _PREPARED_DCR.pop(oldest_pid, None)
+        if entry is not None:
+            await _cancel_prepared_entry(entry)
+
+
+async def clear_prepared_dcr_flows() -> None:
+    """Cancel and clear all speculatively prepared DCR flows."""
+    tasks = list(_PREPARING_DCR_TASKS.values())
+    _PREPARING_DCR_TASKS.clear()
+    for task in tasks:
+        task.cancel()
+    entries = list(_PREPARED_DCR.values())
+    _PREPARED_DCR.clear()
+    for entry in entries:
+        await _cancel_prepared_entry(entry)
+
+
+async def _take_prepared_dcr(plugin_id: str) -> tuple[Any, HostedMcpDcrHandler, Any] | None:
+    now = time.monotonic()
+    entry = _PREPARED_DCR.pop(plugin_id, None)
+    if entry is not None:
+        if entry.expires_at > now:
+            return entry.spec, entry.handler, entry.session
+        await _cancel_prepared_entry(entry)
+    inflight = _PREPARING_DCR_TASKS.get(plugin_id)
+    if inflight is not None:
+        try:
+            await inflight
+        except asyncio.CancelledError:
+            return None
+        except Exception as exc:  # noqa: BLE001  # broad-except: fall back to fresh start if speculative prepare failed
+            log.debug("in-flight DCR prepare for %s failed (%s)", plugin_id, type(exc).__name__)
+            return None
+        entry = _PREPARED_DCR.pop(plugin_id, None)
+        if entry is not None:
+            if entry.expires_at > time.monotonic():
+                return entry.spec, entry.handler, entry.session
+            await _cancel_prepared_entry(entry)
+    return None
+
+
+@router.post("/plugins/{plugin_id}/connect/prepare")
+async def connect_prepare(plugin_id: str) -> dict[str, Any]:
+    """Speculatively prepare a DCR OAuth session before the user clicks Connect.
+
+    Called on pointer-enter / focus of a plugin row or detail page so discovery
+    and Dynamic Client Registration finish before the click, letting
+    ``/connect/start`` return ``open_url`` in a few milliseconds.
+    """
+    await _prune_prepared_dcr()
+    existing = _PREPARED_DCR.get(plugin_id)
+    if existing is not None and existing.expires_at > time.monotonic():
+        return {"ok": True, "prepared": True}
+    if plugin_id in _PREPARING_DCR_TASKS:
+        return {"ok": True, "prepared": True}
+
+    catalog = load_catalog()
+    spec = catalog.by_id(plugin_id)
+    if spec is None or not isinstance(spec.auth, HostedMcpOAuthDcrAuth):
+        return {"ok": True, "prepared": False}
+
+    dcr_auth = spec.auth
+
+    async def _run() -> _PreparedDcrEntry | None:
+        handler = _build_dcr_handler(plugin_id, dcr_auth)
+        try:
+            session = await handler.start(spec)
+        except Exception as exc:  # noqa: BLE001  # broad-except: speculative hover pre-warm must not fail the UI
+            log.debug("plugin %s connect/prepare skipped (%s)", plugin_id, type(exc).__name__)
+            return None
+        entry = _PreparedDcrEntry(
+            spec=spec,
+            handler=handler,
+            session=session,
+            expires_at=time.monotonic() + _PREPARED_DCR_TTL_SECONDS,
+        )
+        old = _PREPARED_DCR.pop(plugin_id, None)
+        if old is not None:
+            await _cancel_prepared_entry(old)
+        _PREPARED_DCR[plugin_id] = entry
+        await _prune_prepared_dcr()
+        return entry
+
+    def _on_prepare_done(_task: asyncio.Task[_PreparedDcrEntry | None]) -> None:
+        _PREPARING_DCR_TASKS.pop(plugin_id, None)
+
+    task = asyncio.create_task(_run(), name=f"oauth-prepare:{plugin_id}")
+    _PREPARING_DCR_TASKS[plugin_id] = task
+    task.add_done_callback(_on_prepare_done)
+    return {"ok": True, "prepared": True}
+
+
 @router.post("/plugins/{plugin_id}/connect/start")
 async def connect_start(
     plugin_id: str,
@@ -815,134 +943,141 @@ async def connect_start(
     The handler runs `await_completion()` in a background task — the UI
     long-polls `/connect/poll/{flow_id}` until tokens are ready.
     """
-    catalog = load_catalog()
-    spec = catalog.by_id(plugin_id)
-    if spec is None:
-        raise HTTPException(status_code=404, detail=f"plugin {plugin_id!r} not in catalog")
+    prepared_triple: tuple[Any, Any, Any] | None = None
+    if body is None:
+        prepared_triple = await _take_prepared_dcr(plugin_id)
 
-    if isinstance(spec.auth, InstanceBrowserAuth):
-        from dodaios.marketplace.auth.home_assistant import HomeAssistantHandler
+    if prepared_triple is not None:
+        spec, handler, session = prepared_triple
+    else:
+        catalog = load_catalog()
+        spec = catalog.by_id(plugin_id)
+        if spec is None:
+            raise HTTPException(status_code=404, detail=f"plugin {plugin_id!r} not in catalog")
 
-        if not isinstance(body, BrowserConnectBody) or not body.instance_url:
-            raise HTTPException(status_code=400, detail="Enter your Home Assistant address.")
-        try:
-            handler = HomeAssistantHandler(body.instance_url)
-        except InstanceUrlError:
+        if isinstance(spec.auth, InstanceBrowserAuth):
+            from dodaios.marketplace.auth.home_assistant import HomeAssistantHandler
+
+            if not isinstance(body, BrowserConnectBody) or not body.instance_url:
+                raise HTTPException(status_code=400, detail="Enter your Home Assistant address.")
+            try:
+                handler = HomeAssistantHandler(body.instance_url)
+            except InstanceUrlError:
+                raise HTTPException(
+                    status_code=400, detail="Enter a valid Home Assistant address."
+                ) from None
+        elif isinstance(spec.auth, HostedMcpOAuthDcrAuth):
+            handler = _build_dcr_handler(plugin_id, spec.auth)
+        elif spec.auth.mode == "local":
+            if plugin_id != "amd_gpu" or spec.source != "seed":
+                raise HTTPException(status_code=400, detail="Unknown local connector")
+            from dodaios.marketplace.amd_mcp import read_amd_status
+
+            try:
+                await asyncio.to_thread(read_amd_status)
+            except RuntimeError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            TokenStore().save(plugin_id, Tokens(access="local-enabled"))
+            _refresh_plugin_in_live_registry(plugin_id)
+            return {"kind": "local", "plugin_id": plugin_id, "state": "connected"}
+        elif isinstance(spec.auth, HostedMcpOpenAuth):
+            # No sign-in to run: one answered handshake is the whole connect, so
+            # "Connected" is never shown for a server that is down or now wants
+            # credentials it did not want when it was added.
+            from dodaios.marketplace.custom_connector import ConnectorError, probe_connector
+
+            try:
+                probe = await probe_connector(spec.auth.mcp_url)
+            except ConnectorError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            if probe.auth != "none":
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"{spec.display_name} now asks for sign-in. Remove it and add it "
+                        "again so the new sign-in is detected."
+                    ),
+                )
+            TokenStore().save(plugin_id, Tokens(access="open"))
+            _refresh_plugin_in_live_registry(plugin_id)
+            return {"kind": "local", "plugin_id": plugin_id, "state": "connected"}
+        elif isinstance(spec.auth, OAuthDeviceFlowAuth):
+            from dodaios.marketplace.connect_helpers import is_placeholder_client_id
+            from dodaios.marketplace.publisher_clients import resolve_publisher_client
+
+            device_client_id, _, _ = resolve_publisher_client(plugin_id, spec.auth.client_id, None)
+            if is_placeholder_client_id(device_client_id):
+                detail = (
+                    f"oauth client not configured for plugin {plugin_id!r}: no "
+                    "publisher-provisioned shared client is installed yet and "
+                    "the shipped catalog carries only a placeholder client_id. "
+                    "This is a provisioning task for the project, not setup "
+                    "work for you — see the plugin's audit entry."
+                )
+                if isinstance(getattr(spec, "fallback_auth", None), PatPasteAuth):
+                    detail += (
+                        " Meanwhile you can connect with a provider-issued token "
+                        "via the dialog's token fallback."
+                    )
+                raise HTTPException(status_code=409, detail=detail)
+            handler = DeviceFlowHandler(
+                DeviceFlowConfig(
+                    plugin_id=plugin_id,
+                    device_url=spec.auth.device_url,
+                    verify_url=spec.auth.verify_url,
+                    token_url=spec.auth.token_url,
+                    client_id=device_client_id,
+                    scopes=list(spec.auth.scopes),
+                )
+            )
+        elif isinstance(spec.auth, OAuthPkceLoopbackAuth):
+            # Resolve the effective client from secrets so a reconnect uses the
+            # operator's real Google client, not the catalog placeholder (the same
+            # resolution the refresh scheduler uses — connect/refresh stay in sync).
+            # The shared builder also routes a shipped client's token exchange
+            # through its broker when the provider demands a secret.
+            from dodaios.marketplace.connect_helpers import (
+                build_pkce_config,
+                is_placeholder_client_id,
+            )
+
+            pkce_config = build_pkce_config(plugin_id, spec.auth)
+            if is_placeholder_client_id(pkce_config.client_id):
+                detail = (
+                    f"oauth client not configured for plugin {plugin_id!r}: no "
+                    "publisher-provisioned shared client is installed yet and "
+                    "the shipped catalog carries only a placeholder client_id. "
+                    "This is a provisioning task for the project, not setup "
+                    "work for you — see the plugin's audit entry. Experts can "
+                    "still use the dialog's 'Use your own OAuth client' "
+                    "section with a self-registered app, then retry."
+                )
+                if isinstance(getattr(spec, "fallback_auth", None), PatPasteAuth):
+                    detail += (
+                        " Meanwhile you can connect with a provider-issued token "
+                        "via the dialog's token fallback."
+                    )
+                raise HTTPException(status_code=409, detail=detail)
+            handler = PkceLoopbackHandler(pkce_config)
+        else:
             raise HTTPException(
-                status_code=400, detail="Enter a valid Home Assistant address."
-            ) from None
-    elif isinstance(spec.auth, HostedMcpOAuthDcrAuth):
-        handler = _build_dcr_handler(plugin_id, spec.auth)
-    elif spec.auth.mode == "local":
-        if plugin_id != "amd_gpu" or spec.source != "seed":
-            raise HTTPException(status_code=400, detail="Unknown local connector")
-        from dodaios.marketplace.amd_mcp import read_amd_status
-
-        try:
-            await asyncio.to_thread(read_amd_status)
-        except RuntimeError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        TokenStore().save(plugin_id, Tokens(access="local-enabled"))
-        _refresh_plugin_in_live_registry(plugin_id)
-        return {"kind": "local", "plugin_id": plugin_id, "state": "connected"}
-    elif isinstance(spec.auth, HostedMcpOpenAuth):
-        # No sign-in to run: one answered handshake is the whole connect, so
-        # "Connected" is never shown for a server that is down or now wants
-        # credentials it did not want when it was added.
-        from dodaios.marketplace.custom_connector import ConnectorError, probe_connector
-
-        try:
-            probe = await probe_connector(spec.auth.mcp_url)
-        except ConnectorError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        if probe.auth != "none":
-            raise HTTPException(
-                status_code=409,
+                status_code=400,
                 detail=(
-                    f"{spec.display_name} now asks for sign-in. Remove it and add it "
-                    "again so the new sign-in is detected."
+                    f"plugin {plugin_id!r} uses auth mode {spec.auth.mode!r} "
+                    "which is not yet wired to /connect/start. Supported: "
+                    "hosted_mcp_oauth_dcr, hosted_mcp_open, oauth_device_flow, "
+                    "oauth_pkce_loopback."
                 ),
             )
-        TokenStore().save(plugin_id, Tokens(access="open"))
-        _refresh_plugin_in_live_registry(plugin_id)
-        return {"kind": "local", "plugin_id": plugin_id, "state": "connected"}
-    elif isinstance(spec.auth, OAuthDeviceFlowAuth):
-        from dodaios.marketplace.connect_helpers import is_placeholder_client_id
-        from dodaios.marketplace.publisher_clients import resolve_publisher_client
 
-        device_client_id, _, _ = resolve_publisher_client(plugin_id, spec.auth.client_id, None)
-        if is_placeholder_client_id(device_client_id):
-            detail = (
-                f"oauth client not configured for plugin {plugin_id!r}: no "
-                "publisher-provisioned shared client is installed yet and "
-                "the shipped catalog carries only a placeholder client_id. "
-                "This is a provisioning task for the project, not setup "
-                "work for you — see the plugin's audit entry."
-            )
-            if isinstance(getattr(spec, "fallback_auth", None), PatPasteAuth):
-                detail += (
-                    " Meanwhile you can connect with a provider-issued token "
-                    "via the dialog's token fallback."
-                )
-            raise HTTPException(status_code=409, detail=detail)
-        handler = DeviceFlowHandler(
-            DeviceFlowConfig(
-                plugin_id=plugin_id,
-                device_url=spec.auth.device_url,
-                verify_url=spec.auth.verify_url,
-                token_url=spec.auth.token_url,
-                client_id=device_client_id,
-                scopes=list(spec.auth.scopes),
-            )
-        )
-    elif isinstance(spec.auth, OAuthPkceLoopbackAuth):
-        # Resolve the effective client from secrets so a reconnect uses the
-        # operator's real Google client, not the catalog placeholder (the same
-        # resolution the refresh scheduler uses — connect/refresh stay in sync).
-        # The shared builder also routes a shipped client's token exchange
-        # through its broker when the provider demands a secret.
-        from dodaios.marketplace.connect_helpers import (
-            build_pkce_config,
-            is_placeholder_client_id,
-        )
-
-        pkce_config = build_pkce_config(plugin_id, spec.auth)
-        if is_placeholder_client_id(pkce_config.client_id):
-            detail = (
-                f"oauth client not configured for plugin {plugin_id!r}: no "
-                "publisher-provisioned shared client is installed yet and "
-                "the shipped catalog carries only a placeholder client_id. "
-                "This is a provisioning task for the project, not setup "
-                "work for you — see the plugin's audit entry. Experts can "
-                "still use the dialog's 'Use your own OAuth client' "
-                "section with a self-registered app, then retry."
-            )
-            if isinstance(getattr(spec, "fallback_auth", None), PatPasteAuth):
-                detail += (
-                    " Meanwhile you can connect with a provider-issued token "
-                    "via the dialog's token fallback."
-                )
-            raise HTTPException(status_code=409, detail=detail)
-        handler = PkceLoopbackHandler(pkce_config)
-    else:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"plugin {plugin_id!r} uses auth mode {spec.auth.mode!r} "
-                "which is not yet wired to /connect/start. Supported: "
-                "hosted_mcp_oauth_dcr, hosted_mcp_open, oauth_device_flow, "
-                "oauth_pkce_loopback."
-            ),
-        )
-
-    try:
-        session = await handler.start(spec)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("plugin %s connect/start failed (%s)", plugin_id, type(exc).__name__)
-        raise HTTPException(
-            status_code=502,
-            detail=sanitize_provider_error(str(exc)),
-        ) from exc
+        try:
+            session = await handler.start(spec)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("plugin %s connect/start failed (%s)", plugin_id, type(exc).__name__)
+            raise HTTPException(
+                status_code=502,
+                detail=sanitize_provider_error(str(exc)),
+            ) from exc
 
     registry = get_registry()
     registry.put(handler, session)

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEventStore } from "@/store/events";
 import { CommunityTab } from "@/views/PluginsCommunity";
@@ -238,6 +238,107 @@ export function PluginsView({
     redirectUri: string | null;
   } | null>(null);
 
+  const [pendingBrowserIds, setPendingBrowserIds] = useState<Set<string>>(() => new Set());
+  const pollTimersRef = useRef<Map<string, number>>(new Map());
+  const preparedAtRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const timers = pollTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  const stopBackgroundOAuthFlow = useCallback((pluginId: string) => {
+    const timer = pollTimersRef.current.get(pluginId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      pollTimersRef.current.delete(pluginId);
+    }
+    setPendingBrowserIds((prev) => {
+      if (!prev.has(pluginId)) return prev;
+      const next = new Set(prev);
+      next.delete(pluginId);
+      return next;
+    });
+  }, []);
+
+  const startBackgroundOAuthFlow = useCallback(
+    ({ flowId, pluginId, pluginName }: { flowId: string; pluginId: string; pluginName: string }) => {
+      stopBackgroundOAuthFlow(pluginId);
+      setPendingBrowserIds((prev) => {
+        const next = new Set(prev);
+        next.add(pluginId);
+        return next;
+      });
+      const startedAt = Date.now();
+      const pollOnce = async () => {
+        try {
+          const res = await fetch(
+            `/api/marketplace/plugins/${encodeURIComponent(pluginId)}/connect/poll/${encodeURIComponent(flowId)}`,
+            { cache: "no-store" },
+          );
+          if (res.status === 404) {
+            stopBackgroundOAuthFlow(pluginId);
+            return;
+          }
+          if (res.ok) {
+            const data = (await res.json()) as {
+              state?: "pending" | "connected" | "error";
+              error?: string;
+            };
+            if (data.state === "connected") {
+              stopBackgroundOAuthFlow(pluginId);
+              cachePluginStatus(qc, pluginId, "connected");
+              void qc.refetchQueries({ queryKey: ["marketplace-plugins"] });
+              pushToast(
+                "success",
+                fill(translate("plugins_view.plugin_connected"), { plugin: pluginName }),
+              );
+              return;
+            }
+            if (data.state === "error") {
+              stopBackgroundOAuthFlow(pluginId);
+              setConnectFailure(data.error ?? translate("plugins_view.unknown_error"));
+              return;
+            }
+          }
+        } catch {
+          // Transient poll error; retry on the next tick.
+        }
+        if (Date.now() - startedAt > 15 * 60_000) {
+          stopBackgroundOAuthFlow(pluginId);
+          return;
+        }
+        const nextTimer = window.setTimeout(() => void pollOnce(), 1000);
+        pollTimersRef.current.set(pluginId, nextTimer);
+      };
+      const initialTimer = window.setTimeout(() => void pollOnce(), 0);
+      pollTimersRef.current.set(pluginId, initialTimer);
+    },
+    [pushToast, qc, stopBackgroundOAuthFlow],
+  );
+
+  const prepareConnect = useCallback((p: Plugin) => {
+    if (
+      p.authMode !== "hosted_mcp_oauth_dcr" ||
+      p.status === "connected" ||
+      Boolean(p.unavailableReason)
+    ) {
+      return;
+    }
+    const now = Date.now();
+    const last = preparedAtRef.current.get(p.id) ?? 0;
+    if (now - last < 60_000) return;
+    preparedAtRef.current.set(p.id, now);
+    void fetch(`/api/marketplace/plugins/${encodeURIComponent(p.id)}/connect/prepare`, {
+      method: "POST",
+    }).catch(() => undefined);
+  }, []);
+
   const [deviceSession, setDeviceSession] = useState<{
     flowId: string;
     pluginId: string;
@@ -294,18 +395,27 @@ export function PluginsView({
         setConnectFailure(translate("plugins_view.err_signin_page_unavailable"));
         return false;
       }
-      // Awaited: the bridge must dispatch before the pending dialog paints.
-      // When neither the bridge nor a fallback tab reaches a browser (popup
-      // blocker, headless host), the dialog keeps an explicit retry + a
-      // copyable link instead of claiming a tab opened.
-      await openExternalUrl(r.open_url);
-      setOauthSession({
-        flowId: r.flow_id,
-        pluginId: r.plugin_id,
-        pluginName: p.name,
-        openUrl: r.open_url,
-        redirectUri: r.redirect_uri ?? null,
-      });
+      // Open the provider sign-in page straight in the browser with no
+      // intermediate modal popup. Poll in the background and flip the plugin to
+      // Connected as soon as the callback lands. Only show OAuthRedirectDialog
+      // when the browser could not be launched (headless host / blocked popup)
+      // so the user still gets a copyable link and manual retry button.
+      const opened = await openExternalUrl(r.open_url);
+      if (opened) {
+        startBackgroundOAuthFlow({
+          flowId: r.flow_id,
+          pluginId: r.plugin_id,
+          pluginName: p.name,
+        });
+      } else {
+        setOauthSession({
+          flowId: r.flow_id,
+          pluginId: r.plugin_id,
+          pluginName: p.name,
+          openUrl: r.open_url,
+          redirectUri: r.redirect_uri ?? null,
+        });
+      }
       return true;
     } catch (e) {
       const code = e instanceof Error ? e.message : "connect_failed";
@@ -650,6 +760,8 @@ export function PluginsView({
             readOnlyMutation.mutate({ pluginId: plugin.id, readOnly })
           }
           readOnlyBusy={readOnlyMutation.isPending}
+          onPrepareConnect={prepareConnect}
+          connecting={pendingBrowserIds.has(selectedPlugin.id)}
         />
       ) : (
         <>
@@ -705,6 +817,8 @@ export function PluginsView({
       onConnect={handleConnect}
       onDisconnect={handleDisconnect}
       onRemove={setRemovingPlugin}
+      onPrepareConnect={prepareConnect}
+      connectingPluginIds={pendingBrowserIds}
       banner={
         <AttentionBanner
           plugins={attentionPlugins}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -90,6 +90,8 @@ export function PluginDetail({
   onOwnClient,
   onToggleReadOnly,
   readOnlyBusy = false,
+  onPrepareConnect,
+  connecting = false,
 }: {
   plugin: Plugin;
   onBack: () => void;
@@ -97,8 +99,16 @@ export function PluginDetail({
   onOwnClient?: (plugin: Plugin) => void;
   onToggleReadOnly?: (plugin: Plugin, readOnly: boolean) => void | Promise<void>;
   readOnlyBusy?: boolean;
+  onPrepareConnect?: (plugin: Plugin) => void;
+  connecting?: boolean;
 } & ConnectHandlers) {
   const { busy, run } = useConnectLock(() => onConnect(plugin));
+  const isBusy = busy || connecting;
+  useEffect(() => {
+    if (plugin.status !== "connected") {
+      onPrepareConnect?.(plugin);
+    }
+  }, [onPrepareConnect, plugin]);
   // Sign-in mode, OAuth client and the plugin's files stay folded away: they
   // matter to somebody checking a plugin, not to somebody connecting one.
   const [technicalOpen, setTechnicalOpen] = useState(false);
@@ -277,9 +287,9 @@ export function PluginDetail({
                   primary
                   className="min-w-28 justify-center"
                   onClick={() => void run()}
-                  disabled={busy || unavailable}
+                  disabled={isBusy || unavailable}
                 >
-                  {busy && <Loader2 className="animate-spin" />}
+                  {isBusy && <Loader2 className="animate-spin" />}
                   {needsReconnect ? translate("plugins_view.reconnect") : translate("plugins_view.connect")}
                 </SoftButton>
               )}
