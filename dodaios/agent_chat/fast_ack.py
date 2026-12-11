@@ -265,25 +265,19 @@ def _brain_fast_model(brain: Any, provider: str) -> str | None:
         return None
 
 
-def _fast_brain_candidates(brain: Any) -> list[tuple[str, str | None]]:
-    """Ordered ``(provider, model)`` candidates for a fast non-reasoning AI call."""
-    if not callable(getattr(brain, "_get_brain", None)):
-        return []
-    cfg = getattr(brain, "_config", None)
-    brain_cfg = getattr(cfg, "brain", None)
-    ack_cfg = getattr(cfg, "ack_brain", None)
-    auth_modes = _provider_auth_modes()
-
+def _available_provider_names(brain: Any) -> list[str]:
     avail_fn = getattr(brain, "available_providers", None)
-    available_list: list[str] = []
-    if callable(avail_fn):
-        try:
-            available_list = [str(p) for p in avail_fn() if p]
-        except Exception:  # broad-except: unavailable registry must not break ack
-            log.debug("fast_ack: available_providers() failed", exc_info=True)
-    available_set = set(available_list)
+    if not callable(avail_fn):
+        return []
+    try:
+        return [str(p) for p in avail_fn() if p]
+    except Exception:  # broad-except: unavailable registry must not break ack
+        log.debug("fast_ack: available_providers() failed", exc_info=True)
+        return []
 
-    raw_order: list[str] = []
+
+def _candidate_provider_order(brain_cfg: Any, ack_cfg: Any, available_list: list[str]) -> list[str]:
+    ordered: list[str] = []
     for name in (
         getattr(getattr(brain_cfg, "router", None), "provider", None),
         getattr(ack_cfg, "provider", None),
@@ -292,33 +286,45 @@ def _fast_brain_candidates(brain: Any) -> list[tuple[str, str | None]]:
         *available_list,
     ):
         clean = str(name or "").strip()
-        if not clean or clean in ("auto", "follow_brain") or clean in raw_order:
-            continue
-        raw_order.append(clean)
+        if clean and clean not in ("auto", "follow_brain") and clean not in ordered:
+            ordered.append(clean)
+    return ordered
 
+
+def _voice_key_checker() -> Callable[[Any, str | None], bool] | None:
+    try:
+        from dodaios.brain.voice_key import bills_voice_key as _bills_voice_key
+
+        return _bills_voice_key
+    except ImportError:
+        log.debug("fast_ack: voice_key check unavailable", exc_info=True)
+        return None
+
+
+def _fast_brain_candidates(brain: Any) -> list[tuple[str, str | None]]:
+    """Ordered ``(provider, model)`` candidates for a fast non-reasoning AI call."""
+    if not callable(getattr(brain, "_get_brain", None)):
+        return []
+    cfg = getattr(brain, "_config", None)
+    brain_cfg = getattr(cfg, "brain", None)
+    ack_cfg = getattr(cfg, "ack_brain", None)
+    auth_modes = _provider_auth_modes()
+    available_list = _available_provider_names(brain)
+    available_set = set(available_list)
     dead_providers = set(getattr(brain, "_dead_providers", ()) or ())
     dead_models = set(getattr(brain, "_dead_provider_models", ()) or ())
     rate_tracker = getattr(brain, "_rate_tracker", None)
-
+    bills_voice_key = _voice_key_checker()
     explicit_top = {
         str(getattr(getattr(brain_cfg, "router", None), "provider", "") or "").strip(),
         str(getattr(brain_cfg, "primary", "") or "").strip(),
     }
 
-    bills_voice_key: Callable[[Any, str | None], bool] | None
-    try:
-        from dodaios.brain.voice_key import bills_voice_key as _bills_voice_key
-
-        bills_voice_key = _bills_voice_key
-    except ImportError:
-        log.debug("fast_ack: voice_key check unavailable", exc_info=True)
-        bills_voice_key = None
-
     preferred: list[tuple[str, str | None]] = []
     deferred_voice: list[tuple[str, str | None]] = []
     local_tail: list[tuple[str, str | None]] = []
 
-    for provider in raw_order:
+    for provider in _candidate_provider_order(brain_cfg, ack_cfg, available_list):
         if available_set and provider not in available_set:
             continue
         if provider in dead_providers or not _is_fast_transport(provider, auth_modes):
