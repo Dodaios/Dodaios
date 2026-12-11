@@ -2703,24 +2703,24 @@ textarea:not(:focus)::selection {
   }
 }
 
-/* Coding thread title: quiet horizontal sheen while waiting for the coding CLI
+/* Coding thread title: sleek skeleton bar while waiting for the coding CLI
    to generate its native title, and a slim fading caret during the hand-typed
    title reveal. */
-.thread-title-pending {
+.thread-title-skeleton {
+  display: block;
+  width: min(62%, 152px);
+  min-width: 88px;
+  height: 10px;
+  border-radius: 9999px;
   background-image: linear-gradient(
     90deg,
-    hsl(var(--muted-foreground) / 0.65) 0%,
-    hsl(var(--muted-foreground) / 0.65) 36%,
-    hsl(var(--foreground) / 0.92) 50%,
-    hsl(var(--muted-foreground) / 0.65) 64%,
-    hsl(var(--muted-foreground) / 0.65) 100%
+    hsl(var(--foreground) / 0.08) 0%,
+    hsl(var(--foreground) / 0.18) 50%,
+    hsl(var(--foreground) / 0.08) 100%
   );
   background-size: 220% 100%;
   background-position: 100% 0;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: thread-title-shimmer 1.9s ease-in-out infinite;
+  animation: thread-title-shimmer 1.6s ease-in-out infinite;
 }
 
 @keyframes thread-title-shimmer {
@@ -2749,11 +2749,9 @@ textarea:not(:focus)::selection {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .thread-title-pending {
+  .thread-title-skeleton {
     background-image: none;
-    -webkit-background-clip: border-box;
-    background-clip: border-box;
-    -webkit-text-fill-color: currentColor;
+    background-color: hsl(var(--foreground) / 0.11);
     animation: none;
   }
 }

@@ -26,8 +26,8 @@ export interface ThreadTitleTextProps {
 
 /**
  * Renders a coding thread's title across all coding agents:
- * - While waiting for the agent's native title, shows the provisional prompt
- *   preview with a quiet horizontal shimmer sweep.
+ * - While waiting for the agent's native title, shows a sleek rounded skeleton
+ *   bar instead of raw prompt text.
  * - The moment the native `cli_title` arrives, reveals it once with a brisk,
  *   understated hand-typed effect and a slim fading caret.
  */
@@ -93,10 +93,11 @@ export function ThreadTitleText({ session, className, testId }: ThreadTitleTextP
       <span
         data-testid={testId}
         title={fullTitle}
+        aria-label={fullTitle}
         data-title-state="pending"
-        className={cn("truncate text-muted-foreground/75", className)}
+        className={cn("inline-flex min-w-0 items-center", className)}
       >
-        <span className="thread-title-pending">{fullTitle}</span>
+        <span aria-hidden="true" className="thread-title-skeleton" />
       </span>
     );
   }

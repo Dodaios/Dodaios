@@ -43,7 +43,7 @@ describe("ThreadTitleText and threadTitleReveal", () => {
     resetThreadTitleRevealsForTests();
   });
 
-  it("shows a subtle pending shimmer while waiting for any coding agent's native title", () => {
+  it("shows a sleek skeleton bar instead of raw prompt text while waiting for any coding agent's native title", () => {
     const providers = [
       "claude-api",
       "openai-codex",
@@ -70,9 +70,9 @@ describe("ThreadTitleText and threadTitleReveal", () => {
       );
       const outer = container.querySelector('[data-title-state="pending"]');
       expect(outer).not.toBeNull();
-      expect(outer?.querySelector(".thread-title-pending")?.textContent).toBe(
-        "First words of user prompt",
-      );
+      expect(outer?.querySelector(".thread-title-skeleton")).not.toBeNull();
+      expect(outer?.textContent).toBe("");
+      expect(outer?.getAttribute("aria-label")).toBe("First words of user prompt");
       unmount();
     }
   });
