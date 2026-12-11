@@ -28,3 +28,7 @@ scripts/bench/data/*.wav
 
 # Shared offline CC0 cue used by the native desktop player and WebView (NOTICE).
 dodaios/assets/audio/outgoing-ringback.wav
+
+# Deterministic 2017x2017 16-bit native Unreal Landscape heightfield (7.8 MB)
+# authored by make_relief.py for the 16.1x16.1 km war-industry open world.
+unreal/FjordWorks/SourceArt/Terrain/FjordBasin.r16

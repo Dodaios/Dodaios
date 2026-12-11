@@ -10,6 +10,7 @@
 #include "LandscapeProxy.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/SpringArmComponent.h"
 #include "Components/ActorComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
@@ -35,6 +36,7 @@ void SendPacket(UActorComponent* Input, const TSharedRef<FJsonObject>& Reply)
     FJsonSerializer::Serialize(Reply, TJsonWriterFactory<>::Create(&Encoded));
     Input->ProcessEvent(Send, &Encoded);
 }
+
 void Respond(UActorComponent* Input, const FString& Key, const FString& Value, const FString& RequestId)
 {
     TSharedRef<FJsonObject> Reply = MakeShared<FJsonObject>();
@@ -58,13 +60,27 @@ void ASurveyPawn::BeginPlay()
             break;
         }
     }
-    FVector Summit;
-    if (SiteLocation(TEXT("summit-0"), Summit))
+    // Cache all strategic sector TargetPoints dynamically (Fjord.<sector_id>)
+    SectorAnchors.Reset();
+    for (TActorIterator<ATargetPoint> It(GetWorld()); It; ++It)
     {
-        SetActorLocationAndRotation(Summit + FVector(350, 400, 180), FRotator(0, 110, 0));
+        for (const FName& TagName : It->Tags)
+        {
+            const FString Str = TagName.ToString();
+            if (Str.StartsWith(TEXT("Fjord.")) && Str != TEXT("Fjord.Generated"))
+            {
+                const FString SectorKey = Str.Mid(6).ToLower();
+                SectorAnchors.Add(SectorKey, It->GetActorLocation());
+            }
+        }
     }
-    // The engine exposes this component through Blueprint reflection. Its C++
-    // implementation is internal to the Pixel Streaming 2 plugin.
+    SpawnConvoys();
+
+    FVector StartSite;
+    if (SiteLocation(TEXT("summit-0"), StartSite) || SiteLocation(TEXT("foundry-0"), StartSite))
+    {
+        SetActorLocationAndRotation(StartSite + FVector(350, 900, 220), FRotator(0, 115, 0));
+    }
     UClass* InputClass = LoadClass<UActorComponent>(nullptr, TEXT("/Script/PixelStreaming2.PixelStreaming2Input"));
     if (ensure(InputClass))
     {
@@ -85,31 +101,78 @@ void ASurveyPawn::BeginPlay()
     }
 }
 
+void ASurveyPawn::SpawnConvoys()
+{
+    auto* CarrierMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Fjord/Industry/SM_FjordCarrier.SM_FjordCarrier"));
+    if (!CarrierMesh) return;
+    static const TPair<const TCHAR*, const TCHAR*> PatrolPairs[] = {
+        { TEXT("summit"), TEXT("foundry") },
+        { TEXT("foundry"), TEXT("valley") },
+        { TEXT("valley"), TEXT("harbor") },
+        { TEXT("bastion"), TEXT("proving") },
+        { TEXT("proving"), TEXT("depot") },
+        { TEXT("foundry"), TEXT("arsenal") },
+        { TEXT("arsenal"), TEXT("refinery") },
+        { TEXT("refinery"), TEXT("shipyard") },
+    };
+    int32 Index = 0;
+    for (const auto& Pair : PatrolPairs)
+    {
+        const FVector* A = SectorAnchors.Find(Pair.Key);
+        const FVector* B = SectorAnchors.Find(Pair.Value);
+        if (!A || !B) continue;
+        auto* Unit = GetWorld()->SpawnActor<AStaticMeshActor>(*A, FRotator::ZeroRotator);
+        if (!Unit) continue;
+        Unit->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
+        Unit->GetStaticMeshComponent()->SetStaticMesh(CarrierMesh);
+        Unit->SetActorScale3D(FVector(2.2, 2.2, 2.2));
+        FConvoyUnit Entry;
+        Entry.Actor = Unit;
+        Entry.Start = *A + FVector(0, 2600, 140);
+        Entry.End = *B + FVector(0, 2600, 140);
+        Entry.Speed = 0.012 + (Index % 3) * 0.004;
+        Entry.Phase = Index * 0.27;
+        Convoys.Add(Entry);
+        ++Index;
+    }
+}
+
 bool ASurveyPawn::SiteLocation(const FString& Plot, FVector& Out) const
 {
     FString District, Side;
     if (!Plot.Split(TEXT("-"), &District, &Side) || (Side != TEXT("0") && Side != TEXT("1"))) return false;
-    if (District != TEXT("summit") && District != TEXT("valley") && District != TEXT("harbor")) return false;
-    const FName Tag(*(TEXT("Fjord.") + District));
-    for (TActorIterator<ATargetPoint> It(GetWorld()); It; ++It)
-    {
-        if (!It->ActorHasTag(Tag)) continue;
-        Out = It->GetActorLocation();
-        Out.X += Side == TEXT("1") ? 1450.0 : -1450.0;
-        return true;
-    }
-    return false;
+    const FVector* Found = SectorAnchors.Find(District.ToLower());
+    if (!Found) return false;
+    Out = *Found;
+    Out.X += Side == TEXT("1") ? 1450.0 : -1450.0;
+    return true;
 }
 
 void ASurveyPawn::ReceiveWorld(const FString& Descriptor)
 {
-    if (Descriptor.Len() > 32768) return;
+    if (Descriptor.Len() > 65536) return;
     TSharedPtr<FJsonObject> Packet;
     if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Descriptor), Packet) ||
         Field(Packet, TEXT("protocol")) != TEXT("fjord/1")) return;
     FVector Anchor;
     const FString Focus = Field(Packet, TEXT("focus"));
-    if (SiteLocation(Focus == TEXT("overview") ? TEXT("summit-0") : Focus, Anchor)) FocusSite(Focus, Anchor);
+    if (!Focus.IsEmpty())
+    {
+        const FString TargetPlot = Focus == TEXT("overview")
+            ? (SectorAnchors.Contains(TEXT("foundry")) ? TEXT("foundry-0") : TEXT("summit-0"))
+            : Focus;
+        if (SiteLocation(TargetPlot, Anchor)) FocusSite(Focus, Anchor);
+    }
+    const TSharedPtr<FJsonObject>* Jump = nullptr;
+    if (Packet->TryGetObjectField(TEXT("jump"), Jump))
+    {
+        double Jx = 0.0, Jy = 0.0;
+        if ((*Jump)->TryGetNumberField(TEXT("x"), Jx) && (*Jump)->TryGetNumberField(TEXT("y"), Jy))
+        {
+            JumpToWorld(Jx, Jy);
+        }
+        return;
+    }
     const TSharedPtr<FJsonObject>* Pick = nullptr;
     if (Packet->TryGetObjectField(TEXT("pick"), Pick))
     {
@@ -122,7 +185,7 @@ void ASurveyPawn::ReceiveWorld(const FString& Descriptor)
         return;
     }
     const TArray<TSharedPtr<FJsonValue>>* Sites = nullptr;
-    if (!Packet->TryGetArrayField(TEXT("sites"), Sites) || Sites->Num() > 6) return;
+    if (!Packet->TryGetArrayField(TEXT("sites"), Sites) || Sites->Num() > 32) return;
     LeadingPieces.Reset();
     LastMarkers = TEXT("new state");
     TSet<FString> LivePlots, LivePieces, LiveCarriers;
@@ -218,7 +281,7 @@ void ASurveyPawn::InspectFrame(double U, double V, const FString& RequestId)
     if (Width <= 0 || Height <= 0 ||
         !Player->DeprojectScreenPositionToWorld(U * Width, V * Height, RayStart, RayDirection)) return;
     FHitResult Hit;
-    if (GetWorld()->LineTraceSingleByChannel(Hit, RayStart, RayStart + RayDirection * 600000.0, ECC_Visibility,
+    if (GetWorld()->LineTraceSingleByChannel(Hit, RayStart, RayStart + RayDirection * 2400000.0, ECC_Visibility,
         FCollisionQueryParams(SCENE_QUERY_STAT(FjordPick), false, this))) ReportHit(Hit, RequestId);
 }
 
@@ -254,6 +317,29 @@ void ASurveyPawn::PublishMarkers()
     LastMarkers = Signature;
     auto Packet = MakeShared<FJsonObject>();
     Packet->SetArrayField(TEXT("markers"), Markers);
+    SendPacket(StreamInput, Packet);
+}
+
+void ASurveyPawn::PublishCamera()
+{
+    if (!StreamInput) return;
+    const FVector Loc = GetActorLocation();
+    const double Yaw = GetActorRotation().Yaw;
+    const FString Sig = FString::Printf(TEXT("%d,%d,%d,%d"),
+        FMath::RoundToInt32(Loc.X / 500.0),
+        FMath::RoundToInt32(Loc.Y / 500.0),
+        FMath::RoundToInt32(Yaw),
+        FMath::RoundToInt32(Arm->TargetArmLength / 500.0));
+    if (Sig == LastCamera) return;
+    LastCamera = Sig;
+    auto Cam = MakeShared<FJsonObject>();
+    Cam->SetNumberField(TEXT("x"), Loc.X);
+    Cam->SetNumberField(TEXT("y"), Loc.Y);
+    Cam->SetNumberField(TEXT("z"), Loc.Z);
+    Cam->SetNumberField(TEXT("yaw"), Yaw);
+    Cam->SetNumberField(TEXT("distance"), Arm->TargetArmLength);
+    auto Packet = MakeShared<FJsonObject>();
+    Packet->SetObjectField(TEXT("camera"), Cam);
     SendPacket(StreamInput, Packet);
 }
 

@@ -5,10 +5,20 @@ import type { Say } from "../factory/line/plateArt";
 import { listenForFramePick } from "./streamPick";
 import { WorldTag, resolveMarkers, type WorldMarker } from "./WorldTag";
 
+export interface CameraTelemetry {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  distance: number;
+}
+
 interface Props {
   sites: WorldSite[];
   selectedPlotId: string;
   focus: { id: string; sequence: number } | null;
+  jump?: { x: number; y: number; sequence: number } | null;
+  onCamera?: (camera: CameraTelemetry) => void;
   select: (id: string) => void;
   openPiece: (id: string, output: string) => void;
   say: Say;
@@ -54,6 +64,14 @@ export function UnrealWorld(props: Props) {
           if (value?.protocol !== "fjord/1") return;
           if (Array.isArray(value.markers)) {
             setMarkers(resolveMarkers(value.markers, handles.current));
+            return;
+          }
+          if (value.camera && typeof value.camera === "object") {
+            const { x, y, z, yaw, distance } = value.camera as Record<string, unknown>;
+            if (typeof x === "number" && typeof y === "number" && typeof z === "number" &&
+                typeof yaw === "number" && typeof distance === "number") {
+              latest.current.onCamera?.({ x, y, z, yaw, distance });
+            }
             return;
           }
           if (!pendingPick.current || value.requestId !== pendingPick.current) return;
@@ -102,6 +120,9 @@ export function UnrealWorld(props: Props) {
   useEffect(() => {
     if (connected && props.focus) stream.current?.emitUIInteraction({ protocol: "fjord/1", focus: props.focus.id });
   }, [connected, props.focus]);
+  useEffect(() => {
+    if (connected && props.jump) stream.current?.emitUIInteraction({ protocol: "fjord/1", jump: { x: props.jump.x, y: props.jump.y } });
+  }, [connected, props.jump]);
   const piece = props.sites.find(site => site.plotId === props.selectedPlotId)?.pieces[0];
   const marker = markers.find(item => item.plotId === props.selectedPlotId && item.id === piece?.id);
   return <><div className="alpine-canvas" ref={host} data-testid="alpine-world" data-own-wheel-zoom />

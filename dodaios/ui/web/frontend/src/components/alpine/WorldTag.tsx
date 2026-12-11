@@ -12,7 +12,7 @@ export interface WorldMarker {
  * is the projection of opaque handles that this connection has already sent. */
 export function resolveMarkers(markers: unknown[], handles: ReadonlyMap<string, { plotId: string; id: string }>) {
   const resolved: WorldMarker[] = [];
-  for (const raw of markers.slice(0, 6)) {
+  for (const raw of markers.slice(0, 24)) {
     if (!raw || typeof raw !== "object") continue;
     const { handle, x, y } = raw as Record<string, unknown>;
     const piece = typeof handle === "string" && handles.get(handle);

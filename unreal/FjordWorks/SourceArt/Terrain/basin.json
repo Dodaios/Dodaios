@@ -1,29 +1,163 @@
 {
-  "samples": 1009,
-  "xy_scale_cm": 300,
-  "z_scale": 300,
-  "origin_cm": -151200,
+  "samples": 2017,
+  "xy_scale_cm": 800,
+  "z_scale": 600,
+  "origin_cm": -806400,
+  "size_cm": 1612800,
   "sites_cm": {
-    "Summit": [
-      -15000,
-      -13000,
-      41777
+    "bastion": [
+      -520000,
+      -540000,
+      82518
     ],
-    "Valley": [
-      -27500,
-      21000,
-      21170
+    "summit": [
+      -120000,
+      -580000,
+      69825
     ],
-    "Harbor": [
-      -35000,
-      46000,
-      320
+    "reactor": [
+      380000,
+      -520000,
+      64452
+    ],
+    "proving": [
+      -580000,
+      -160000,
+      49341
+    ],
+    "foundry": [
+      -140000,
+      -200000,
+      50233
+    ],
+    "arsenal": [
+      360000,
+      -180000,
+      47461
+    ],
+    "archive": [
+      620000,
+      -60000,
+      41993
+    ],
+    "depot": [
+      -520000,
+      220000,
+      18420
+    ],
+    "valley": [
+      -60000,
+      160000,
+      14802
+    ],
+    "refinery": [
+      340000,
+      200000,
+      21832
+    ],
+    "harbor": [
+      -380000,
+      540000,
+      1106
+    ],
+    "shipyard": [
+      260000,
+      520000,
+      1500
     ]
   },
-  "lake_cm": [
-    -6300,
-    -21800,
-    32100
+  "sector_roles": {
+    "bastion": "fortress",
+    "summit": "citadel",
+    "reactor": "reactor",
+    "proving": "proving",
+    "foundry": "foundry",
+    "arsenal": "arsenal",
+    "archive": "archive",
+    "depot": "depot",
+    "valley": "logistics",
+    "refinery": "refinery",
+    "harbor": "harbor",
+    "shipyard": "shipyard"
+  },
+  "routes": [
+    [
+      "bastion",
+      "summit"
+    ],
+    [
+      "summit",
+      "reactor"
+    ],
+    [
+      "bastion",
+      "proving"
+    ],
+    [
+      "proving",
+      "depot"
+    ],
+    [
+      "depot",
+      "harbor"
+    ],
+    [
+      "summit",
+      "foundry"
+    ],
+    [
+      "foundry",
+      "valley"
+    ],
+    [
+      "valley",
+      "harbor"
+    ],
+    [
+      "foundry",
+      "proving"
+    ],
+    [
+      "foundry",
+      "arsenal"
+    ],
+    [
+      "arsenal",
+      "reactor"
+    ],
+    [
+      "arsenal",
+      "archive"
+    ],
+    [
+      "arsenal",
+      "refinery"
+    ],
+    [
+      "refinery",
+      "shipyard"
+    ],
+    [
+      "shipyard",
+      "harbor"
+    ],
+    [
+      "valley",
+      "depot"
+    ],
+    [
+      "valley",
+      "refinery"
+    ],
+    [
+      "valley",
+      "shipyard"
+    ]
   ],
-  "height_sha256": "c079b10f6e9483aef1a1e288f823ddffe266a649422fb987eb18da2e9f3d7ca9"
+  "lake_cm": [
+    135000,
+    -370000,
+    46400
+  ],
+  "height_sha256": "89ba5f0e14ec01836882fab179d13db5dad7c6044aa7cd4eb3f0de17ac149be8"
 }

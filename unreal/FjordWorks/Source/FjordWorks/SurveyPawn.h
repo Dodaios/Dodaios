@@ -9,6 +9,17 @@ class UActorComponent;
 class AStaticMeshActor;
 class ALandscapeProxy;
 
+USTRUCT()
+struct FConvoyUnit
+{
+    GENERATED_BODY()
+    UPROPERTY() TObjectPtr<AStaticMeshActor> Actor = nullptr;
+    FVector Start = FVector::ZeroVector;
+    FVector End = FVector::ZeroVector;
+    double Speed = 0.015;
+    double Phase = 0.0;
+};
+
 UCLASS()
 class ASurveyPawn : public APawn
 {
@@ -24,8 +35,11 @@ private:
     UPROPERTY() TObjectPtr<UActorComponent> StreamInput;
     UPROPERTY() TMap<FString, TObjectPtr<AStaticMeshActor>> Facilities;
     UPROPERTY() TMap<FString, TObjectPtr<AStaticMeshActor>> Workpieces;
+    UPROPERTY() TArray<FConvoyUnit> Convoys;
+    TMap<FString, FVector> SectorAnchors;
     TArray<FString> LeadingPieces;
     FString LastMarkers;
+    FString LastCamera;
     double NextMarkersAt = 0;
     TWeakObjectPtr<ALandscapeProxy> Landscape;
     TOptional<FVector> TarnCenter;
@@ -33,20 +47,23 @@ private:
     TMap<FString, FVector> CarrierTracks;
     TOptional<FVector> Destination;
     FRotator ArrivalHeading = FRotator::ZeroRotator;
-    float ArrivalTilt = -38.0f;
+    float ArrivalTilt = -34.0f;
     float ProfileStopTime = -1.0f;
     bool bRideCapture = false;
     UFUNCTION() void ReceiveWorld(const FString& Descriptor);
     bool SiteLocation(const FString& Plot, FVector& Out) const;
+    void SpawnConvoys();
     void Inspect();
     void FocusSite(const FString& Plot, const FVector& Anchor);
+    void JumpToWorld(double WorldX, double WorldY);
     void InspectFrame(double U, double V, const FString& RequestId);
     void ReportHit(const FHitResult& Hit, const FString& RequestId);
     void PublishMarkers();
+    void PublishCamera();
     void ClearSurveyBoom(float DeltaSeconds);
     FVector2D Movement = FVector2D::ZeroVector;
     float OrbitInput = 0.0f;
-    float Distance = 22000.0f;
+    float Distance = 32000.0f;
     void Forward(float Value);
     void Right(float Value);
     void Orbit(float Value);
