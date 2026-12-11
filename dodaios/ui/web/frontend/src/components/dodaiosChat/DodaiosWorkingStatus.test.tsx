@@ -274,8 +274,8 @@ describe("DodaiosWorkingStatus", () => {
 
     const petMark = screen.getByTestId("pet-mark");
     expect(petMark).toBeTruthy();
-    expect(petMark.style.width).toBe("36px");
-    expect(petMark.style.height).toBe("36px");
+    expect(petMark.style.width).toBe("40px");
+    expect(petMark.style.height).toBe("40px");
 
     const label = screen.getByTestId("dodaios-working-label");
     expect(label.textContent).toBe("Searching videos");

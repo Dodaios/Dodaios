@@ -350,12 +350,20 @@ function presentationForRunningTool(tool: ToolBlock, t: Translator): LiveStatusP
   };
 }
 
+const THINK_PHASE_STATES: readonly ActivityMotionKind[] = [
+  "thinking",
+  "searching",
+  "working",
+  "working",
+] as const;
+
 function thinkingPhase(t: Translator, phaseIndex: number): LiveStatusPresentation {
   const idx = ((phaseIndex % THINK_PHASE_KEYS.length) + THINK_PHASE_KEYS.length) % THINK_PHASE_KEYS.length;
+  const state = THINK_PHASE_STATES[idx];
   return {
     label: translateOr(t, THINK_PHASE_KEYS[idx], THINK_PHASE_FALLBACKS[idx]),
-    petState: "thinking",
-    motionKind: "thinking",
+    petState: state,
+    motionKind: state,
     isGenericThinking: true,
   };
 }
@@ -477,7 +485,7 @@ export const DodaiosWorkingStatus = memo(function DodaiosWorkingStatus({
         data-activity-kind={status.motionKind}
         aria-hidden
       >
-        <PetMark size={36} state={status.petState} />
+        <PetMark size={40} state={status.petState} />
       </span>
       <span className="dodaios-status-shimmer" data-testid="dodaios-working-label">
         {status.label}

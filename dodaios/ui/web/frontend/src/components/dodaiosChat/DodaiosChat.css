@@ -130,7 +130,7 @@
   border-radius: 0.875rem;
 }
 
-/* Live working indicator — bare, larger animated Dodaios Pet + smooth shimmering status text */
+/* Live working indicator — bare Dodaios Pet playing its native sprite-sheet animations (zero CSS bob/bounce) */
 .dodaios-working-status {
   display: inline-flex;
   align-items: center;
@@ -143,92 +143,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
+  width: 2.5rem;
+  height: 2.5rem;
   flex-shrink: 0;
-  transform-origin: center bottom;
-}
-
-/* Thinking: calm curious float + subtle head tilt */
-@keyframes dodaios-pet-think {
-  0%,
-  100% {
-    transform: translateY(0) rotate(0deg);
-  }
-  30% {
-    transform: translateY(-2.5px) rotate(-4deg);
-  }
-  70% {
-    transform: translateY(-1px) rotate(4deg);
-  }
-}
-
-/* Searching: lively left-right scan with slight lean */
-@keyframes dodaios-pet-search {
-  0%,
-  100% {
-    transform: translateX(0) rotate(0deg);
-  }
-  25% {
-    transform: translateX(-3px) rotate(-7deg);
-  }
-  50% {
-    transform: translateX(0) translateY(-2px) rotate(0deg);
-  }
-  75% {
-    transform: translateX(3px) rotate(7deg);
-  }
-}
-
-/* Working: energetic rhythmic double-hop */
-@keyframes dodaios-pet-work {
-  0%,
-  100% {
-    transform: translateY(0) scale(1, 1);
-  }
-  20% {
-    transform: translateY(-4px) scale(0.97, 1.04);
-  }
-  40% {
-    transform: translateY(0) scale(1.03, 0.96);
-  }
-  60% {
-    transform: translateY(-2.5px) scale(0.98, 1.02);
-  }
-  80% {
-    transform: translateY(0) scale(1, 1);
-  }
-}
-
-/* Talking / streaming reply: soft rhythmic bob */
-@keyframes dodaios-pet-talk {
-  0%,
-  100% {
-    transform: translateY(0) scale(1);
-  }
-  50% {
-    transform: translateY(-2px) scale(1.03);
-  }
-}
-
-/* Error / retry: brief gentle recovery wobble */
-@keyframes dodaios-pet-error {
-  0%,
-  100% {
-    transform: translateX(0) rotate(0deg);
-  }
-  20% {
-    transform: translateX(-2.5px) rotate(-6deg);
-  }
-  40% {
-    transform: translateX(2.5px) rotate(6deg);
-  }
-  60% {
-    transform: translateX(-1.5px) rotate(-3deg);
-  }
-  80% {
-    transform: translateX(1.5px) rotate(3deg);
-  }
 }
 
 @keyframes dodaios-status-shimmer {
@@ -246,24 +163,6 @@
   font-weight: 450;
   color: hsl(var(--muted-foreground));
   letter-spacing: -0.005em;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .dodaios-working-pet[data-activity-kind="thinking"] {
-    animation: dodaios-pet-think 2.2s ease-in-out infinite;
-  }
-  .dodaios-working-pet[data-activity-kind="searching"] {
-    animation: dodaios-pet-search 1.5s ease-in-out infinite;
-  }
-  .dodaios-working-pet[data-activity-kind="working"] {
-    animation: dodaios-pet-work 1.15s ease-in-out infinite;
-  }
-  .dodaios-working-pet[data-activity-kind="talking"] {
-    animation: dodaios-pet-talk 0.9s ease-in-out infinite;
-  }
-  .dodaios-working-pet[data-activity-kind="error"] {
-    animation: dodaios-pet-error 1.4s ease-in-out infinite;
-  }
 }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
@@ -287,7 +186,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dodaios-working-pet,
   .dodaios-status-shimmer {
     animation: none;
   }
