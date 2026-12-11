@@ -618,6 +618,13 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         (("dodaios.ui.web.slack_channel_routes", "router"),),
     ),
     _GroupSpec("trust", ("/api/trust",), (("dodaios.ui.web.trust_routes", "router"),)),
+    _GroupSpec(
+        "api-v1",
+        ("/api/v1",),
+        (("dodaios.api_v1.routes", "router"),),
+        on_load="api_v1",
+        priority=2,
+    ),
 )
 
 
@@ -721,6 +728,10 @@ def _run_group_hook(name: str, server: Any, app: FastAPI) -> None:
         server._ensure_cli_registry(app)
     elif name == "marketplace":
         server._ensure_plugin_registry(app)
+    elif name == "api_v1":
+        from dodaios.api_v1 import bind_app as _bind_api_v1_app
+
+        _bind_api_v1_app(app)
 
 
 def _seed_app_state_defaults(server: Any, app: FastAPI) -> None:

@@ -460,6 +460,12 @@ class AppSetupMixin(_HostBase):
         app.include_router(slack_channel_router)
         # Trust & privacy: standing rules, undo, the "what it knows" overview.
         app.include_router(trust_router)
+        # Canonical /api/v1/* facade for external callers & Dodaios CLI/tools.
+        from dodaios.api_v1 import bind_app as _bind_api_v1_app
+        from dodaios.api_v1.routes import router as _api_v1_router
+
+        app.include_router(_api_v1_router)
+        _bind_api_v1_app(app)
         # ConnectionManager singleton for the global event stream. Attached
         # to MissionBus.subscribe_all() in start().
         app.state.missions_ws_manager = _MissionsConnMgr()

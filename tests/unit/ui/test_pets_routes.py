@@ -25,8 +25,6 @@ from dodaios.core.config import UIConfig
 from dodaios.core.events import PetChanged
 from dodaios.core.pet_defaults import DEFAULT_PET_ID
 from dodaios.ui.pets import loader
-from dodaios.ui.pets import store as store_module
-from dodaios.ui.pets.manifest import MAX_SHEET_BYTES
 from dodaios.ui.pets.states import PET_STATES
 from dodaios.ui.web.pets_routes import MAX_REQUEST_BYTES, router
 
@@ -119,19 +117,19 @@ def _upload(env: SimpleNamespace, **fields: str) -> Any:
 
 def test_list_returns_the_active_pet_and_every_pet(env) -> None:
     body = env.client.get("/api/pets").json()
-    assert set(body) == {"active", "pets"}  # no desktop settings any more
+    assert set(body) == {"active", "active_id", "pets"}  # no desktop settings any more
     assert body["active"] == DEFAULT_PET_ID
+    assert body["active_id"] == DEFAULT_PET_ID
     ids = [p["id"] for p in body["pets"]]
-    assert ids[0] == DEFAULT_PET_ID  # the default pet leads
-    assert "miso" in ids
-    gigi = body["pets"][0]
-    assert gigi["builtin"] is True
-    assert gigi["frame_size"] == FRAME
-    assert gigi["sheet_url"] == f"/api/pets/{DEFAULT_PET_ID}/sheet.png"
+    assert ids == [DEFAULT_PET_ID]  # single official Dodaios pet
+    dodaios_pet = body["pets"][0]
+    assert dodaios_pet["builtin"] is True
+    assert dodaios_pet["frame_size"] == FRAME
+    assert dodaios_pet["sheet_url"] == f"/api/pets/{DEFAULT_PET_ID}/sheet.png"
     # Every state is resolved, so no client repeats the fallback table.
-    assert set(gigi["animations"]) == set(PET_STATES)
-    assert gigi["animations"]["sleeping"] == gigi["animations"]["idle"]
-    assert set(gigi) == {
+    assert set(dodaios_pet["animations"]) == set(PET_STATES)
+    assert dodaios_pet["animations"]["sleeping"] == dodaios_pet["animations"]["idle"]
+    assert set(dodaios_pet) == {
         "id", "name", "description", "builtin", "frame_size", "animations", "sheet_url"
     }
 
@@ -178,29 +176,40 @@ def test_unknown_or_malformed_sheet_ids_are_404(env, pet_id: str) -> None:
 def test_put_active_saves_and_announces(env) -> None:
     r = env.client.put("/api/pets/active", json={"pet_id": "Miso"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"ok": True, "active": "miso", "persisted": True}
-    assert _toml_ui(env)["pet_id"] == "miso"
+    assert r.json() == {
+        "ok": True,
+        "active": DEFAULT_PET_ID,
+        "active_id": DEFAULT_PET_ID,
+        "persisted": True,
+    }
+    assert _toml_ui(env)["pet_id"] == DEFAULT_PET_ID
     assert _toml_ui(env)["orb_style"] == "jarvis_bar"
-    assert env.app.state.config.ui.pet_id == "miso"
+    assert env.app.state.config.ui.pet_id == DEFAULT_PET_ID
     (event,) = env.app.state.bus.events
     assert isinstance(event, PetChanged)
-    assert (event.pet_id, event.source) == ("miso", "settings")
+    assert (event.pet_id, event.source) == (DEFAULT_PET_ID, "settings")
 
 
-def test_put_active_refuses_none(env) -> None:
+def test_put_active_maps_legacy_none_to_official_pet(env) -> None:
     r = env.client.put("/api/pets/active", json={"pet_id": "none"})
+    assert r.status_code == 200
+    assert r.json()["active"] == DEFAULT_PET_ID
+    assert _toml_ui(env)["pet_id"] == DEFAULT_PET_ID
+
+
+def test_put_active_refuses_malformed_id(env) -> None:
+    r = env.client.put("/api/pets/active", json={"pet_id": "../x"})
     assert r.status_code == 400
     assert "pet_id" not in _toml_ui(env)
-
-
-@pytest.mark.parametrize(
-    "pet_id,status", [("does-not-exist", 404), ("../x", 400), ("u0123456789abcdef", 404)]
-)
-def test_put_active_refuses_what_is_not_a_pet(env, pet_id: str, status: int) -> None:
-    r = env.client.put("/api/pets/active", json={"pet_id": pet_id})
-    assert r.status_code == status
-    assert "pet_id" not in _toml_ui(env)
     assert env.app.state.bus.events == []
+
+
+@pytest.mark.parametrize("pet_id", ["does-not-exist", "u0123456789abcdef"])
+def test_put_active_maps_legacy_ids_to_official_pet(env, pet_id: str) -> None:
+    r = env.client.put("/api/pets/active", json={"pet_id": pet_id})
+    assert r.status_code == 200
+    assert r.json()["active"] == DEFAULT_PET_ID
+    assert _toml_ui(env)["pet_id"] == DEFAULT_PET_ID
 
 
 def test_a_dev_instance_does_not_change_the_shared_pet(env, monkeypatch) -> None:
@@ -227,56 +236,15 @@ def test_the_desktop_settings_and_visibility_endpoints_are_gone(env) -> None:
 
 
 # ---------------------------------------------------------------------------
-# POST (create) and DELETE
+# POST (create) and DELETE — disabled under single official pet contract
 # ---------------------------------------------------------------------------
 
 
-def test_upload_creates_a_pet_that_lists_and_serves(env) -> None:
+def test_upload_is_disabled_with_405(env) -> None:
     r = _upload(env)
-    assert r.status_code == 201, r.text
-    pet = r.json()
-    assert pet["id"].startswith("u") and len(pet["id"]) == 17
-    assert pet["name"] == "Pixel"
-    assert pet["builtin"] is False
-    assert pet["sheet_url"] == f"/api/pets/{pet['id']}/sheet.png"
-
-    ids = [p["id"] for p in env.client.get("/api/pets").json()["pets"]]
-    assert pet["id"] in ids
-    sheet = env.client.get(pet["sheet_url"])
-    assert sheet.status_code == 200
-    assert "immutable" in sheet.headers["cache-control"]
-
-
-def test_upload_with_a_manifest_and_frame_size(env) -> None:
-    manifest = json.dumps(
-        {"animations": {"idle": {"row": 0, "frames": 2, "fps": 6, "loop": True}}}
-    )
-    r = _upload(env, manifest=manifest, frame_size="32")
-    assert r.status_code == 201, r.text
-    assert r.json()["animations"]["idle"]["fps"] == 6
-
-
-@pytest.mark.parametrize(
-    "sheet",
-    [b"", b"GIF89a not a png", b"\x89PNG\r\n\x1a\n" + b"x" * (MAX_SHEET_BYTES + 10)],
-    # Explicit ids: the default id of a 2 MB bytes value is the value itself,
-    # and pytest plugins put the test id into an environment variable, which
-    # Windows caps at 32 767 characters.
-    ids=["empty", "not-a-png", "oversize"],
-)
-def test_upload_refusals_are_400_with_a_sentence(env, sheet: bytes) -> None:
-    r = env.client.post(
-        "/api/pets",
-        files={"sheet": ("sheet.png", sheet, "image/png")},
-        data={"name": "Pixel", "description": ""},
-    )
-    assert r.status_code == 400
-    assert isinstance(r.json()["detail"], str) and r.json()["detail"]
+    assert r.status_code == 405, r.text
+    assert "single official pet" in r.json()["detail"]
     assert not any(env.data.glob("pets/u*"))
-
-
-def test_upload_rejects_a_frame_size_that_is_not_a_number(env) -> None:
-    assert _upload(env, frame_size="big").status_code == 400
 
 
 def test_a_body_declared_too_large_is_refused_before_parsing(env) -> None:
@@ -290,68 +258,11 @@ def test_a_body_declared_too_large_is_refused_before_parsing(env) -> None:
     assert not any(env.data.glob("pets/u*"))
 
 
-def test_a_chunked_body_is_cut_off_at_the_ceiling(env) -> None:
-    chunk = b"y" * (64 * 1024)
-    chunks = (MAX_REQUEST_BYTES // len(chunk)) + 4
-
-    def _stream():
-        for _ in range(chunks):
-            yield chunk
-
-    r = env.client.post(
-        "/api/pets",
-        content=_stream(),
-        headers={"content-type": "multipart/form-data; boundary=pets"},
-    )
-    assert r.status_code == 413
-    assert not any(env.data.glob("pets/u*"))
-
-
-def test_the_pet_cap_is_a_400_with_a_sentence(env, monkeypatch) -> None:
-    monkeypatch.setattr(store_module, "MAX_USER_PETS", 1)
-    assert _upload(env).status_code == 201
-    r = _upload(env)
-    assert r.status_code == 400
-    assert "already have 1 pets" in r.json()["detail"]
-
-
-def test_upload_rejects_a_manifest_that_is_not_json(env) -> None:
-    r = _upload(env, manifest="{not json")
-    assert r.status_code == 400
-    assert "JSON" in r.json()["detail"]
-
-
-def test_delete_removes_a_user_pet(env) -> None:
-    pet_id = _upload(env).json()["id"]
+@pytest.mark.parametrize("pet_id", [DEFAULT_PET_ID, "u0123456789abcdef", "..", "none"])
+def test_delete_is_disabled_with_405(env, pet_id: str) -> None:
     r = env.client.delete(f"/api/pets/{pet_id}")
-    assert r.status_code == 200
-    assert r.json() == {"ok": True, "deleted": pet_id, "active": DEFAULT_PET_ID}
-    assert env.client.get(f"/api/pets/{pet_id}/sheet.png").status_code == 404
-    assert env.app.state.bus.events == []  # the active pet did not change
-
-
-def test_deleting_the_active_pet_falls_back_to_the_default(env) -> None:
-    pet_id = _upload(env).json()["id"]
-    env.client.put("/api/pets/active", json={"pet_id": pet_id})
-    env.app.state.bus.events.clear()
-
-    r = env.client.delete(f"/api/pets/{pet_id}")
-    assert r.status_code == 200
-    assert r.json()["active"] == DEFAULT_PET_ID
-    assert _toml_ui(env)["pet_id"] == DEFAULT_PET_ID
-    (event,) = env.app.state.bus.events
-    assert (event.pet_id, event.source) == (DEFAULT_PET_ID, "pet_deleted")
-
-
-def test_built_in_pets_cannot_be_deleted(env) -> None:
-    r = env.client.delete(f"/api/pets/{DEFAULT_PET_ID}")
-    assert r.status_code == 400
+    assert r.status_code in (404, 405)
     assert (env.builtin / DEFAULT_PET_ID / "pet.json").is_file()
-
-
-@pytest.mark.parametrize("pet_id", ["u0123456789abcdef", "..", "none"])
-def test_deleting_something_that_is_not_a_user_pet_changes_nothing(env, pet_id: str) -> None:
-    assert env.client.delete(f"/api/pets/{pet_id}").status_code in (400, 404)
 
 
 def test_delete_is_flagged_dangerous_for_the_cli(env) -> None:

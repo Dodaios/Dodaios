@@ -13,6 +13,8 @@ from typing import Any
 
 #: The single, fixed assistant display name.
 FIXED_ASSISTANT_NAME: str = "Dodaios"
+#: Backward-compatibility alias for callers importing the legacy default name.
+DEFAULT_ASSISTANT_NAME: str = FIXED_ASSISTANT_NAME
 
 
 def agent_brand_from_name(assistant_name: str = "") -> str:
