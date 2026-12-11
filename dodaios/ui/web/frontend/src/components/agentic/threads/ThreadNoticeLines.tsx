@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { ArrowLeftRight, MoveRight, RotateCcw } from "lucide-react";
 import { contextHandoverText, isContextHandover } from "@/components/agentchat/contextHandover";
 import { isModelFallback, MODEL_FALLBACK_EXHAUSTED_KIND, modelFallbackText } from "@/components/agentchat/modelFallback";
-import { RUNNER_SWITCHED, type NoticeItem } from "@/components/agentchat/reduce";
+import { RUNNER_SWITCHED, type NoticeItem, type TimelineItem } from "@/components/agentchat/reduce";
 import { useRunLocale } from "@/components/runs/format";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
@@ -49,6 +49,14 @@ export function ClearedLine() {
 export const THREAD_MOVED_KIND = "thread_moved";
 
 export const CHECKPOINT_REVERTED_KIND = "checkpoint_reverted";
+
+/**
+ * Drop notices that belong outside the thread transcript.
+ * Queued follow-ups live exclusively in the composer's QueuedMessages tray.
+ */
+export function filterThreadTimelineItems(items: TimelineItem[]): TimelineItem[] {
+  return items.filter((item) => !(item.type === "notice" && item.kind === "message_queued"));
+}
 
 /** The one-line rendering of a notice about the thread itself (model, context, machine, checkpoint), or null. */
 export function quietNoticeLine(item: NoticeItem): ReactElement | null {

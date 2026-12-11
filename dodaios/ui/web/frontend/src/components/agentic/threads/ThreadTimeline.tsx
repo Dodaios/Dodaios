@@ -14,7 +14,7 @@ import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { OutboundDraftCard } from "@/components/agentchat/actionCard/OutboundDraftCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
-import { ClearedLine, quietNoticeLine } from "./ThreadNoticeLines";
+import { ClearedLine, filterThreadTimelineItems, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
 import { fill, useI18nStore, useT } from "@/i18n";
@@ -1225,7 +1225,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
   const resetAway = useCallback(() => setAway(false), []);
   const plans = usePlanViews(items);
   const { shown, hiddenCount, expandEarlier, deferThreshold } = useThreadTimelineWindow({
-    items,
+    items: useMemo(() => filterThreadTimelineItems(items), [items]),
     sessionId,
     scroller,
     pinned,

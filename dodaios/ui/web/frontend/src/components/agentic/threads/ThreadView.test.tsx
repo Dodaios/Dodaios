@@ -473,6 +473,8 @@ describe("ThreadView", () => {
       store.ingest({ seq: 3, ts_ms: 1000, kind: "notice", payload: { kind: "message_queued", queue_id: "q1", text: "then update the docs" } });
     });
     expect((await screen.findByTestId("thread-queue")).textContent).toContain("1 queued");
+    // Queued follow-ups stay in the queue tray above the composer, never as a notice inside the transcript.
+    expect(screen.getByTestId("thread-timeline").textContent).not.toContain("then update the docs");
     fireEvent.click(screen.getByTestId("thread-queue-open"));
     const editor = screen.getByTestId("thread-queue-edit") as HTMLTextAreaElement;
     expect(editor.value).toBe("then update the docs");
