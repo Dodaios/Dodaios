@@ -68,7 +68,30 @@ interface BottomWorkingStatus {
   blocks?: readonly TurnBlock[];
   waitingAgents?: readonly WaitingAgent[];
   turn?: TurnItem;
+  promptHint?: string;
   testId: string;
+}
+
+function userPromptCue(text: string, hasImage = false): string {
+  const clean = text.trim();
+  if (!clean) return hasImage ? "screenshot" : "";
+  return hasImage ? `${clean} [screenshot]` : clean;
+}
+
+function latestUserPromptBefore(ordered: readonly ChatRow[], beforeIndex: number): string {
+  const limit = beforeIndex >= 0 ? beforeIndex : ordered.length;
+  for (let i = limit - 1; i >= 0; i -= 1) {
+    const row = ordered[i];
+    if (row.kind === "item" && row.item.type === "user") {
+      if (row.item.origin === "control" || row.item.origin === "background") continue;
+      const hasImage = row.item.attachments.some((a) => a.kind === "image");
+      return userPromptCue(row.item.text, hasImage);
+    }
+    if (row.kind === "side_message") {
+      return userPromptCue(row.item.text);
+    }
+  }
+  return "";
 }
 
 function pushTurnWaitingAgents(turn: TurnItem, seen: Map<string, WaitingAgent>): void {
@@ -135,13 +158,21 @@ export function resolveBottomWorkingStatus(
   const waitingAgents = collectWaitingAgents(ordered);
 
   if (typingId !== null) {
-    const active = ordered.find((row) => row.id === typingId);
+    const activeIdx = ordered.findIndex((row) => row.id === typingId);
+    const active = activeIdx >= 0 ? ordered[activeIdx] : undefined;
     if (active?.kind === "item" && active.item.type === "turn" && active.item.status === "running") {
       if (hasOpenInteractiveTool(active.item.blocks)) return null;
       if (!waitsInBackground(active.item)) {
-        return { blocks: active.item.blocks, turn: active.item, testId: "dodaios-turn-thinking" };
+        const promptHint = latestUserPromptBefore(ordered, activeIdx);
+        return {
+          blocks: active.item.blocks,
+          turn: active.item,
+          ...(promptHint ? { promptHint } : {}),
+          testId: "dodaios-turn-thinking",
+        };
       }
     } else if (active?.kind === "side_answer" && active.part.closing && active.item.resolved === "") {
+      const sideHint = userPromptCue(active.item.text);
       if ("live" in active.part) {
         let runningTurn: TurnItem | null = null;
         for (let i = active.part.live.length - 1; i >= 0; i -= 1) {
@@ -154,13 +185,24 @@ export function resolveBottomWorkingStatus(
         if (runningTurn) {
           if (hasOpenInteractiveTool(runningTurn.blocks)) return null;
           if (!waitsInBackground(runningTurn)) {
-            return { blocks: runningTurn.blocks, turn: runningTurn, testId: "dodaios-side-thinking" };
+            return {
+              blocks: runningTurn.blocks,
+              turn: runningTurn,
+              ...(sideHint ? { promptHint: sideHint } : {}),
+              testId: "dodaios-side-thinking",
+            };
           }
         } else {
-          return { testId: "dodaios-side-thinking" };
+          return {
+            ...(sideHint ? { promptHint: sideHint } : {}),
+            testId: "dodaios-side-thinking",
+          };
         }
       } else {
-        return { testId: "dodaios-side-thinking" };
+        return {
+          ...(sideHint ? { promptHint: sideHint } : {}),
+          testId: "dodaios-side-thinking",
+        };
       }
     }
   }
@@ -168,7 +210,11 @@ export function resolveBottomWorkingStatus(
     return { waitingAgents, testId: "dodaios-turn-thinking" };
   }
   if (awaitingTurn) {
-    return { testId: "dodaios-awaiting-turn" };
+    const promptHint = latestUserPromptBefore(ordered, ordered.length);
+    return {
+      ...(promptHint ? { promptHint } : {}),
+      testId: "dodaios-awaiting-turn",
+    };
   }
   return null;
 }
@@ -335,6 +381,7 @@ function DodaiosChatContent() {
               blocks={bottomStatus.blocks}
               waitingAgents={bottomStatus.waitingAgents}
               turn={bottomStatus.turn}
+              promptHint={bottomStatus.promptHint}
               testId={bottomStatus.testId}
             />
           )}
