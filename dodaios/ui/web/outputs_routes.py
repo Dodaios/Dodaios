@@ -1568,6 +1568,32 @@ def _available_openers() -> list[dict[str, str]]:
     return out
 
 
+_FEATURED_EDITORS: tuple[str, ...] = ("code", "cursor")
+
+
+def featured_editor_launchers() -> list[dict[str, Any]]:
+    """Featured code editors (VS Code, Cursor) with install status.
+
+    Another installed editor only stands in when neither featured editor is on
+    this computer.
+    """
+    labels = dict(_OPENER_EDITORS)
+    installed = [
+        entry["id"] for entry in _available_openers() if entry["id"] in labels
+    ]
+    editors: list[dict[str, Any]] = [
+        {"id": oid, "label": labels[oid], "installed": oid in installed}
+        for oid in _FEATURED_EDITORS
+    ]
+    if not any(editor["installed"] for editor in editors):
+        editors += [
+            {"id": oid, "label": labels[oid], "installed": True}
+            for oid in installed
+            if oid not in _FEATURED_EDITORS
+        ][:2]
+    return editors
+
+
 class OpenWithBody(BaseModel):
     opener: str
 

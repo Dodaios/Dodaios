@@ -197,7 +197,10 @@ const MARKDOWN_COMPONENTS: Components = {
     const t = useT();
     const openBeside = useContext(ChatPathOpener);
     const local = localPathFromChatHref(src);
-    if (local) return <a href={src} title={local} onClick={event => openLocal(event, src, alt || local, openBeside)}>{alt || local}</a>;
+    if (local) {
+      const localPath = splitLocation(local).path;
+      return <a href={src} title={local} data-file-path={localPath} data-open-in-editor={openBeside ? "" : undefined} onClick={event => openLocal(event, src, alt || local, openBeside)}>{alt || local}</a>;
+    }
     return <MediaPreview src={src} label={alt || t("chat_media.image_fallback")} kind={mediaKind(src) ?? "image"} />;
   },
   a: function MediaLink({ href = "", children }) {
@@ -232,7 +235,8 @@ const MARKDOWN_COMPONENTS: Components = {
       const open = () => (fileRef.line ? openBeside(fileRef.path, fileRef.line) : openBeside(fileRef.path));
       return <FileRefChip fileRef={fileRef} written={local} stat={fileStat?.(fileRef.path)} onOpen={open} />;
     }
-    return <a href={href} title={local || undefined} onClick={event => openLocal(event, href, label, openBeside)}>{children}</a>;
+    const localPath = local ? splitLocation(local).path : undefined;
+    return <a href={href} title={local || undefined} data-file-path={localPath} data-open-in-editor={local && openBeside ? "" : undefined} onClick={event => openLocal(event, href, label, openBeside)}>{children}</a>;
   },
   // A file or folder the answer names in code (`todo.md`, `C:\…\clip.mp4`)
   // opens beside the conversation, where a thread offers that.

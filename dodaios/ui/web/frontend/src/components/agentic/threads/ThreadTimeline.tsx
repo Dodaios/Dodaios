@@ -1224,7 +1224,7 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
     void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders, { diff, commits: threadChanges.commits, sinceMs, preferGitDiff: true }));
   }, [folder]);
 
-  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1">
+  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
     <div ref={scroller} data-testid="thread-timeline"
       onScroll={(event) => {
         const box = event.currentTarget;

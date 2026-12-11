@@ -39,6 +39,7 @@ export function FileRefChip({ fileRef, written, suffix, stat, onOpen }: {
   const showStat = !folder && Boolean(stat && (stat.added > 0 || stat.removed > 0));
   return <QuickTooltip side="top" className="inline" content={<span className="font-mono text-xs [overflow-wrap:anywhere]">{written}</span>}>
     <a href={`#jarvis-local=${encodeURIComponent(fileRef.path)}`} data-testid="chat-path-link" data-file-ref={folder ? "folder" : "file"}
+      data-file-path={fileRef.path} data-open-in-editor=""
       className={`not-prose group cursor-pointer rounded-sm font-medium text-accent no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${label.length <= NOWRAP_MAX ? "whitespace-nowrap" : ""}`}
       onClick={(event) => { event.preventDefault(); onOpen(); }}>
       {folder

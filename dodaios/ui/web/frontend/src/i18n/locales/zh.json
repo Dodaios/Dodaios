@@ -5532,6 +5532,9 @@
     "paste_failed": "无法粘贴到这里。",
     "open_link": "打开链接",
     "copy_link": "复制链接地址",
+    "open_in_editor": "在编辑器中打开",
+    "open_file": "打开",
+    "copy_path": "复制路径",
     "clear_terminal": "清空终端",
     "action_failed": "操作失败。"
   },

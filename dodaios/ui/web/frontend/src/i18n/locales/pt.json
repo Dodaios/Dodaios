@@ -5532,6 +5532,9 @@
     "paste_failed": "Não é possível colar aqui.",
     "open_link": "Abrir link",
     "copy_link": "Copiar endereço do link",
+    "open_in_editor": "Abrir no editor",
+    "open_file": "Abrir",
+    "copy_path": "Copiar caminho",
     "clear_terminal": "Limpar terminal",
     "action_failed": "Não funcionou."
   },

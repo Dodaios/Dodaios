@@ -5532,6 +5532,9 @@
     "paste_failed": "Hier kann nicht eingefügt werden.",
     "open_link": "Link öffnen",
     "copy_link": "Linkadresse kopieren",
+    "open_in_editor": "Im Editor öffnen",
+    "open_file": "Öffnen",
+    "copy_path": "Pfad kopieren",
     "clear_terminal": "Terminal leeren",
     "action_failed": "Das hat nicht geklappt."
   },
