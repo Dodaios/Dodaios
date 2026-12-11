@@ -221,18 +221,32 @@ const TurnView = memo(function TurnView({
   }
 
   return (
-    <div className="flex w-full flex-col gap-2" data-testid="dodaios-turn" data-status={turn.status}>
-      {segments.map((seg) => {
+    <div className="flex w-full flex-col gap-1.5" data-testid="dodaios-turn" data-status={turn.status}>
+      {segments.map((seg, idx) => {
         if (seg.kind === "steer") {
           return (
-            <div key={seg.key} className="my-1.5">
+            <div key={seg.key} className="my-2.5">
               <UserBubble text={seg.block.text} attachments={seg.block.attachments} />
             </div>
           );
         }
+        const prevIsText = idx > 0 && segments[idx - 1].kind === "text";
+        const nextIsText = idx < segments.length - 1 && segments[idx + 1].kind === "text";
+        const groupPos =
+          prevIsText && nextIsText
+            ? "middle"
+            : prevIsText
+              ? "last"
+              : nextIsText
+                ? "first"
+                : "single";
         return (
           <div key={seg.key} className="flex w-full justify-start" data-testid="dodaios-assistant-message">
-            <div className="dodaios-assistant-bubble dodaios-prose" data-testid="dodaios-assistant-prose">
+            <div
+              className="dodaios-assistant-bubble dodaios-prose"
+              data-group-pos={groupPos}
+              data-testid="dodaios-assistant-prose"
+            >
               <ChatMarkdown text={seg.block.text} />
             </div>
           </div>

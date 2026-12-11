@@ -158,7 +158,7 @@ function DodaiosChatContent() {
         <div
           ref={columnRef}
           data-select-all
-          className="dodaios-chat-column flex flex-col gap-3.5 px-6 pb-8 pt-8"
+          className="dodaios-chat-column flex flex-col gap-4 px-6 pb-8 pt-8"
         >
           {items.map((item) => (
             <DodaiosMessageRow key={item.id} item={item} onDecide={onDecide} />

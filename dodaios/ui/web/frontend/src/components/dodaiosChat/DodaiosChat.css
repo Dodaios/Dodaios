@@ -1,5 +1,7 @@
 /*
  * Dodaios Chat — calm, conversational single-column chat surface.
+ * Proportions follow a wide centered chat column (~860px) with compact,
+ * borderless left/right chat bubbles so turns have airy messenger rhythm.
  * Uses only semantic theme tokens so light and dark modes stay balanced.
  */
 
@@ -10,22 +12,23 @@
 
 .dodaios-chat-column {
   width: 100%;
-  max-width: 720px;
+  max-width: 860px;
   margin-left: auto;
   margin-right: auto;
 }
 
-/* User message bubble — right-aligned, subtle muted surface, calm proportions */
+/* User message bubble — right-aligned, borderless lifted neutral fill */
 .dodaios-user-bubble {
   width: fit-content;
-  max-width: 74%;
-  border-radius: 1.125rem;
-  background-color: hsl(var(--secondary) / 0.88);
-  border: 1px solid hsl(var(--border) / 0.55);
+  max-width: min(68%, 540px);
+  border-radius: 1.25rem;
+  background-color: hsl(var(--secondary));
+  background-color: color-mix(in srgb, hsl(var(--secondary)) 80%, hsl(var(--foreground)) 14%);
+  border: 0;
   color: hsl(var(--foreground));
-  padding: 0.6875rem 0.9375rem;
-  font-size: 0.9375rem;
-  line-height: 1.52;
+  padding: 0.625rem 1.05rem;
+  font-size: 0.96875rem;
+  line-height: 1.48;
   overflow-wrap: anywhere;
 }
 
@@ -38,27 +41,40 @@
   -webkit-mask-image: linear-gradient(to bottom, #000 62%, transparent 100%);
 }
 
-/* Assistant message bubble — left-aligned elevated surface, clean conversational proportions */
+/* Assistant message bubble — left-aligned, borderless soft surface, grouped corners */
 .dodaios-assistant-bubble {
   width: fit-content;
-  max-width: 82%;
-  border-radius: 1.125rem;
-  background-color: hsl(var(--card));
-  border: 1px solid hsl(var(--border) / 0.5);
+  max-width: min(72%, 580px);
+  border-radius: 1.25rem;
+  background-color: hsl(var(--secondary) / 0.82);
+  border: 0;
   color: hsl(var(--foreground));
-  padding: 0.6875rem 0.9375rem;
+  padding: 0.625rem 1.05rem;
   overflow-wrap: anywhere;
+}
+
+.dodaios-assistant-bubble[data-group-pos="first"] {
+  border-bottom-left-radius: 0.45rem;
+}
+
+.dodaios-assistant-bubble[data-group-pos="middle"] {
+  border-top-left-radius: 0.45rem;
+  border-bottom-left-radius: 0.45rem;
+}
+
+.dodaios-assistant-bubble[data-group-pos="last"] {
+  border-top-left-radius: 0.45rem;
 }
 
 .dodaios-prose {
   color: hsl(var(--foreground));
-  font-size: 0.9375rem;
-  line-height: 1.55;
+  font-size: 0.96875rem;
+  line-height: 1.48;
 }
 
 .dodaios-prose p {
-  margin-top: 0.55rem;
-  margin-bottom: 0.55rem;
+  margin-top: 0.65rem;
+  margin-bottom: 0.65rem;
 }
 
 .dodaios-prose p:first-child {
@@ -75,8 +91,8 @@
 .dodaios-prose h4 {
   color: hsl(var(--foreground-strong, var(--foreground)));
   font-weight: 600;
-  margin-top: 1rem;
-  margin-bottom: 0.4rem;
+  margin-top: 0.95rem;
+  margin-bottom: 0.35rem;
   line-height: 1.35;
 }
 
@@ -111,7 +127,7 @@
 
 .dodaios-prose img,
 .dodaios-prose video {
-  border-radius: 0.75rem;
+  border-radius: 0.875rem;
 }
 
 /* Live working indicator — animated Dodaios mascot + smooth shimmering status text */
