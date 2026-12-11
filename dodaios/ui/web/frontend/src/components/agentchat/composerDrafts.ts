@@ -1,3 +1,4 @@
+import { useCallback, useEffect } from "react";
 import { createStore, useStore } from "zustand";
 
 import type { AgentChatStoreHook } from "@/store/agentChat";
@@ -128,6 +129,38 @@ export function writeComposerDraft(chat: AgentChatStoreHook, sessionId: string |
   });
 }
 
+/** Merge a failed submission back into whatever the user typed since sending. */
+export function restoreComposerDraft(
+  chat: AgentChatStoreHook,
+  sessionId: string | null,
+  sent: MessageDraft,
+): void {
+  const current = readComposerDraft(chat, sessionId);
+  const nodeType = sent.nodeType ?? current.nodeType;
+  const replyTo = sent.replyTo ?? current.replyTo;
+  writeComposerDraft(chat, sessionId, {
+    text: [sent.text, current.text].filter(Boolean).join("\n"),
+    choices: [...sent.choices, ...current.choices.filter((row) => !sent.choices.some((item) => item.id === row.id))],
+    ...(nodeType ? { nodeType } : {}),
+    ...(replyTo ? { replyTo } : {}),
+  });
+}
+
 export function useComposerDraft(chat: AgentChatStoreHook, sessionId: string | null): MessageDraft {
   return useStore(composerDraftsFor(chat), (state) => state.drafts.get(sessionId) ?? EMPTY_DRAFT);
+}
+
+/** Subscribe a composer to pinned reply state and focus requests for its chat store. */
+export function useComposerReply(
+  chat: AgentChatStoreHook,
+  sessionId: string | null,
+  focus: () => void,
+): { replyTo: ReplyTarget | undefined; clearReplyTo: () => void } {
+  const replyTo = useStore(composerDraftsFor(chat), (state) => state.drafts.get(sessionId)?.replyTo);
+  useEffect(() => onComposerFocusRequest(chat, focus), [chat, focus]);
+  const clearReplyTo = useCallback(() => {
+    setComposerReplyTo(chat, sessionId, undefined);
+    focus();
+  }, [chat, sessionId, focus]);
+  return { replyTo, clearReplyTo };
 }
