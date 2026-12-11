@@ -410,6 +410,18 @@ ACTING_PREAMBLE: Final[str] = (
     "is a node with keep_current: read the items first."
 )
 
+#: Auto-delegation boundary for the lead assistant's chat: software/UI/bugfix
+#: requests for the person's project go straight to a coding agent without
+#: waiting for "spawn an agent", while non-implementation turns and sensitive
+#: external actions stay inline or gated.
+AUTO_DELEGATION_GUIDANCE: Final[str] = (
+    "Coding and UI requests: when the person asks for a clear code, UI, bugfix, or "
+    "feature change in their project (including annotated bug/UI screenshots), delegate "
+    "it directly to a coding agent without waiting for 'spawn an agent' or only offering "
+    "first. Do not auto-spawn for pure questions, small talk, explicit thinking out loud, "
+    "or sensitive external actions (sending emails/messages, spending money, deleting data)."
+)
+
 #: The closing block of the assistant's own chat (the Jarvis surface). The
 #: assistant is the lead: work that fits an agent's hands goes out through the
 #: Dodaios tools (the same set on every seat), never through the vendor CLI's
@@ -418,6 +430,8 @@ SYSTEM_PREAMBLE: Final[str] = (
     _SHARED_PREAMBLE
     + "\n\n"
     + ACTING_PREAMBLE
+    + "\n\n"
+    + AUTO_DELEGATION_GUIDANCE
     + " Delegate through the Dodaios tools; do not use your vendor's own sub-agent tool."
 )
 
@@ -1314,6 +1328,7 @@ async def build_identity(
 
 __all__ = [
     "ACTING_PREAMBLE",
+    "AUTO_DELEGATION_GUIDANCE",
     "CHAT_MESSAGES",
     "BRIEF_LINE",
     "BRIEF_LINE_NO_LOOK",

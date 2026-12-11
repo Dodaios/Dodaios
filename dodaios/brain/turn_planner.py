@@ -394,6 +394,8 @@ _ACTION_FALLBACK_RE = re.compile(
     r"paus\w*|resume|remember|notes?|schedule|remind\w*|cancel\w*|"
     r"update\w*|rename|enable|disable|mute|record|activ\w*|deactiv\w*|"
     r"use|test\w*|speak|louder|quieter|"
+    r"fix\w*|implement\w*|refactor\w*|improve\w*|adjust\w*|resize\w*|"
+    r"replace\w*|remove\w*|tweak\w*|redesign\w*|"
     r"oeffn\w*|schliess\w*|start\w*|stopp\w*|erstell\w*|schreib\w*|"
     r"speicher\w*|aender\w*|installier\w*|verbind\w*|loesch\w*|"
     r"verschieb\w*|schick\w*|send\w*|fuehr\w*|bau\w*|ruf\w*|klick\w*|"
@@ -401,6 +403,8 @@ _ACTION_FALLBACK_RE = re.compile(
     r"stell\w*|spiel\w*|merk(?!wuerdig)\w*|notier\w*|trag(?!isch|oedi)\w*|"
     r"leg(?:e|st|t|en)?\b|anleg\w*|setz\w*|pausier\w*|aktivier\w*|deaktivier\w*|"
     r"erinner\w*|dreh\w*|mach\w*|nutz\w*|benutz\w*|verwend\w*|"
+    r"beheb\w*|reparier\w*|implementier\w*|verbesser\w*|anpass\w*|"
+    r"ersetz\w*|entfern\w*|verkleiner\w*|vergroesser\w*|"
     # German prefixed verbs ("anmachen", "einschalten", "ausstellen",
     # "aufdrehen"): the bare stems above never see them, because the prefix
     # sits before the stem inside one word.  # i18n-allow: names the German verb forms
@@ -410,6 +414,7 @@ _ACTION_FALLBACK_RE = re.compile(
     r"cambia\w*|instala\w*|conecta\w*|elimina\w*|envia\w*|"
     r"ejecuta\w*|llama\w*|haz\w*|recuerd\w*|anot\w*|apunt\w*|pon\w*|"
     r"reproduc\w*|reanud\w*|apag\w*|enciend\w*|agend\w*|"
+    r"arregl\w*|corrig\w*|implementa\w*|mejora\w*|ajusta\w*|"
     r"reserv\w*|usa\w*|habla\w*|prueba\w*)\b"  # i18n-allow: multilingual speech-input matching data
 )
 # --- Conversational-turn suppressors (live forensic 2026-07-17 08:36/08:47) --

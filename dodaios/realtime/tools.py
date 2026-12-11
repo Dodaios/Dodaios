@@ -395,6 +395,78 @@ def _targets_named_agent(
     return False
 
 
+_EXPLICIT_THINKING_OUT_LOUD_RE = re.compile(
+    r"\b(?:"
+    r"(?:just|only)\s+(?:thinking\s+out\s+loud|brainstorming|musing|wondering)"
+    r"|don'?t\s+(?:build|implement|code|change|do|start|spawn)\s+(?:it|this|that|anything)(?:\s+yet)?"
+    r"|nur\s+laut\s+(?:nach\s*)?(?:denken|nachdenken|gedacht)"  # i18n-allow: voice guard
+    r"|denke\s+nur\s+laut\s+nach"  # i18n-allow: voice guard
+    r"|noch\s+nichts\s+(?:bauen|implementieren|machen|starten|spawnen)"  # i18n-allow: voice guard
+    r"|erstmal\s+nur\s+(?:brainstorm\w*|nachdenken|besprechen|reden)"  # i18n-allow: voice guard
+    r")\b",
+    re.IGNORECASE,
+)
+_IMPLICIT_CODING_CHANGE_RE = re.compile(
+    r"\b(?:"
+    r"make\s+(?!sense\b|sure\b|up\b|it\s+through\b)[\w\s'-]{1,40}\b"
+    r"(?:smaller|bigger|larger|shorter|wider|narrower|faster|slower|cleaner|simpler|"
+    r"darker|lighter|brighter|smoother|equal|identical|consistent|responsive|compact|"
+    r"visible|hidden|clickable|work|match)"
+    r"|(?:it\s+would|would)\s+be\s+(?:cool|nice|great|awesome|helpful|better)\s+if\b"
+    r"|(?:es\s+)?w[äa]re\s+(?:cool|nice|sch[öo]n|super|gut|besser|hilfreich)"  # i18n-allow
+    r",?\s+wenn\b"
+    r"|ich\s+(?:m[öo]chte|h[äa]tte\s+gern\w*|will),?\s+dass\b"  # i18n-allow
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _is_coding_agent_create(name: str, arguments: dict[str, Any] | None) -> bool:
+    """True when the call spawns a new coding agent via workspace-orchestrate or delegate."""
+    if not isinstance(arguments, dict):
+        return False
+    canonical = str(name or "").strip().lower().replace("-", "_")
+    if canonical == "workspace_orchestrate":
+        return str(arguments.get("action") or "").strip().lower() == "create"
+    if canonical == "delegate":
+        target = str(arguments.get("target") or "").strip().lower().partition(":")[0]
+        return target.replace("-", "_") == "coding_agent"
+    return False
+
+
+def _is_implicit_coding_change_request(
+    arguments: dict[str, Any] | None,
+    text: str,
+    *,
+    language: str = "",
+) -> bool:
+    """True for natural code/UI/bugfix wishes (incl. annotated screenshots) without 'spawn'."""
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return False
+    if (
+        _GREETING_OR_FAREWELL_RE.fullmatch(cleaned)
+        or _is_cancellation_or_veto(cleaned, language=language)
+        or is_spawn_decline_or_feature_talk(cleaned)
+        or _is_instructional_question(cleaned)
+        or _is_self_identification(cleaned)
+        or is_coding_agent_inspection(cleaned)
+        or _EXPLICIT_THINKING_OUT_LOUD_RE.search(cleaned)
+    ):
+        return False
+    if cleaned.endswith("?") and not is_assistant_tasking(cleaned):
+        return False
+    if _IMPLICIT_CODING_CHANGE_RE.search(cleaned):
+        return True
+    if isinstance(arguments, dict):
+        refs = arguments.get("image_refs")
+        has_images = isinstance(refs, list) and any(str(item or "").strip() for item in refs)
+        has_brief = bool(str(arguments.get("prompt") or arguments.get("task") or "").strip())
+        if has_images and has_brief:
+            return True
+    return False
+
+
 def _orders_tool_action(
     name: str,
     arguments: dict[str, Any] | None,
@@ -402,10 +474,15 @@ def _orders_tool_action(
     *,
     language: str = "",
 ) -> bool:
-    """True when ``text`` orders this tool (action verb or explicit agent handoff)."""
+    """True when ``text`` orders this tool (action verb, coding change, or agent handoff)."""
     if _is_cancelled_workspace_create(name, arguments, text, language=language):
         return False
+    coding_create = _is_coding_agent_create(name, arguments)
+    if coding_create and _EXPLICIT_THINKING_OUT_LOUD_RE.search(text):
+        return False
     if is_action_order(text):
+        return True
+    if coding_create and _is_implicit_coding_change_request(arguments, text, language=language):
         return True
     return (
         is_agent_orchestration_tool(name)
