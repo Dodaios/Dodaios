@@ -361,7 +361,7 @@ const TurnView = memo(function TurnView({
       ))}
 
       {showWorkingStatus && (
-        <DodaiosWorkingStatus blocks={turn.blocks} testId="dodaios-turn-thinking" />
+        <DodaiosWorkingStatus blocks={turn.blocks} turn={turn} testId="dodaios-turn-thinking" />
       )}
 
       {turn.error && (

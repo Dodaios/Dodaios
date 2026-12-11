@@ -96,6 +96,36 @@ describe("PetSprite", () => {
     expect(cell().style.transform).toBe("scale(1) translate3d(0px, 0px, 0)");
   });
 
+  it("synchronizes looping frames across sprites mounted at different times", () => {
+    const { rerender } = render(<PetSprite pet={PET} state="idle" scale={1} />);
+    expect(screen.getByTestId("pet-sprite-cell").style.transform).toBe(
+      "scale(1) translate3d(0px, 0px, 0)",
+    );
+
+    // Advance by 2 frames (500ms at 4 fps) before mounting a second sprite.
+    act(() => vi.advanceTimersByTime(500));
+    expect(screen.getByTestId("pet-sprite-cell").style.transform).toBe(
+      "scale(1) translate3d(-96px, 0px, 0)",
+    );
+
+    rerender(
+      <>
+        <PetSprite pet={PET} state="idle" scale={1} />
+        <PetSprite pet={PET} state="idle" scale={1} />
+      </>,
+    );
+
+    const cells = screen.getAllByTestId("pet-sprite-cell");
+    expect(cells).toHaveLength(2);
+    expect(cells[0].style.transform).toBe("scale(1) translate3d(-96px, 0px, 0)");
+    expect(cells[1].style.transform).toBe("scale(1) translate3d(-96px, 0px, 0)");
+
+    // Next tick moves both sprites to frame 3 in lockstep.
+    act(() => vi.advanceTimersByTime(250));
+    expect(cells[0].style.transform).toBe("scale(1) translate3d(-144px, 0px, 0)");
+    expect(cells[1].style.transform).toBe("scale(1) translate3d(-144px, 0px, 0)");
+  });
+
   it("is decorative without a label", () => {
     render(<PetSprite pet={PET} state="idle" scale={1} />);
     expect(screen.getByTestId("pet-sprite").getAttribute("aria-hidden")).toBe("true");

@@ -19,13 +19,25 @@ import {
 interface SpriteTickerEntry {
   intervalMs: number;
   lastStepAt: number;
-  tick: () => boolean;
+  tick: (now: number) => boolean;
 }
 
 const spriteTickers = new Set<SpriteTickerEntry>();
 let sharedClockTimer: number | null = null;
 let sharedClockPeriodMs = 0;
+let sharedClockEpoch: number | null = null;
 let windowUnsubscribe: (() => void) | null = null;
+
+function getSharedClockEpoch(now: number): number {
+  if (sharedClockEpoch === null) {
+    sharedClockEpoch = now;
+  }
+  return sharedClockEpoch;
+}
+
+function synchronizedStepAt(now: number, epoch: number, intervalMs: number): number {
+  return Math.max(0, Math.floor((now - epoch + 1e-6) / intervalMs));
+}
 
 function stopSharedClock(): void {
   if (sharedClockTimer !== null) {
@@ -48,7 +60,7 @@ function stepSharedClock(): void {
     const steps = Math.max(1, Math.floor((now - entry.lastStepAt + 1) / entry.intervalMs));
     entry.lastStepAt += steps * entry.intervalMs;
     for (let i = 0; i < steps; i += 1) {
-      if (!entry.tick()) {
+      if (!entry.tick(now)) {
         spriteTickers.delete(entry);
         removed = true;
         break;
@@ -62,9 +74,12 @@ function syncSharedClock(): void {
   if (typeof window === "undefined") return;
   if (spriteTickers.size === 0 || isWindowPaused()) {
     stopSharedClock();
-    if (spriteTickers.size === 0 && windowUnsubscribe) {
-      windowUnsubscribe();
-      windowUnsubscribe = null;
+    if (spriteTickers.size === 0) {
+      sharedClockEpoch = null;
+      if (windowUnsubscribe) {
+        windowUnsubscribe();
+        windowUnsubscribe = null;
+      }
     }
     return;
   }
@@ -82,10 +97,16 @@ function syncSharedClock(): void {
   sharedClockTimer = window.setInterval(stepSharedClock, desired);
 }
 
-function registerSpriteTicker(intervalMs: number, tick: () => boolean): () => void {
+function registerSpriteTicker(
+  intervalMs: number,
+  tick: (now: number) => boolean,
+  initialLastStepAt?: number,
+): () => void {
+  const safeInterval = Math.max(16, intervalMs);
+  const now = Date.now();
   const entry: SpriteTickerEntry = {
-    intervalMs: Math.max(16, intervalMs),
-    lastStepAt: Date.now(),
+    intervalMs: safeInterval,
+    lastStepAt: initialLastStepAt ?? now,
     tick,
   };
   spriteTickers.add(entry);
@@ -163,12 +184,35 @@ export function PetSprite({
       currentFrame = frame;
       cell.style.transform = `scale(${factor}) translate3d(${-frame * size}px, 0px, 0)`;
     };
+    if (frames <= 1 || reduced || !onScreen || !windowActive) {
+      place(0);
+      return;
+    }
+    const intervalMs = 1000 / Math.max(1, fps);
+    if (loop || swing) {
+      // Lock all looping/swinging sprites to the shared clock epoch so two
+      // mounted PetMarks playing the same state always render the exact same
+      // frame in lockstep, regardless of when each instance mounted.
+      const now = Date.now();
+      const epoch = getSharedClockEpoch(now);
+      const initialStep = synchronizedStepAt(now, epoch, intervalMs);
+      place(spriteFrameAt(initialStep, frames, { loop, accentFrames, accentEvery, swing }));
+      const alignedLastStepAt = epoch + initialStep * intervalMs;
+      return registerSpriteTicker(
+        intervalMs,
+        (tickNow) => {
+          const step = synchronizedStepAt(tickNow, epoch, intervalMs);
+          place(spriteFrameAt(step, frames, { loop, accentFrames, accentEvery, swing }));
+          return true;
+        },
+        alignedLastStepAt,
+      );
+    }
     place(0);
-    if (frames <= 1 || reduced || !onScreen || !windowActive) return;
     let step = 0;
-    return registerSpriteTicker(1000 / Math.max(1, fps), () => {
+    return registerSpriteTicker(intervalMs, () => {
       step += 1;
-      if (!loop && !swing && step >= frames) {
+      if (step >= frames) {
         if (activeAct) {
           onActCompleteRef.current?.();
         }

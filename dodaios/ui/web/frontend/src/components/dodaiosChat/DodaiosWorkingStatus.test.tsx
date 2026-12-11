@@ -98,8 +98,8 @@ describe("resolveLiveStatus", () => {
     ];
     expect(resolveLiveStatus(blocks, mockT)).toEqual({
       label: "Reading DodaiosChatView.tsx",
-      petState: "working",
-      motionKind: "working",
+      petState: "searching",
+      motionKind: "searching",
     });
   });
 
@@ -239,6 +239,28 @@ describe("resolveLiveStatus", () => {
     });
   });
 
+  it("uses working animation when waiting for background agents (reasoning line or waitingOn)", () => {
+    const blocks: TurnBlock[] = [
+      {
+        kind: "reasoning",
+        id: "r-wait",
+        text: "Waiting for agents (1): Dodaios Pet Working Animations",
+        durationMs: null,
+        live: true,
+        startedMs: 1_000,
+      },
+    ];
+    expect(resolveLiveStatus(blocks, mockT)).toEqual({
+      label: "Waiting for agents (1): Dodaios Pet Working Animations",
+      petState: "working",
+      motionKind: "working",
+    });
+
+    expect(
+      resolveLiveStatus([], mockT, 0, { waitingOn: ["Dodaios Pet Working Animations"] }).petState,
+    ).toBe("working");
+  });
+
   it("falls back cleanly when reasoning has long unstructured prose without a bold heading", () => {
     const blocks: TurnBlock[] = [
       {
@@ -340,7 +362,7 @@ describe("DodaiosWorkingStatus", () => {
     );
 
     const sprite = screen.getByTestId("pet-sprite");
-    expect(sprite.dataset.state).toBe("working");
+    expect(sprite.dataset.state).toBe("searching");
     expect(sprite.dataset.act).toBeUndefined();
 
     // After the cadence delay, plays the context-matched reading scroll act.

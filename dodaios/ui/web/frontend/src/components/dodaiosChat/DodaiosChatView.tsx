@@ -67,6 +67,7 @@ function CallSlot() {
 interface BottomWorkingStatus {
   blocks?: readonly TurnBlock[];
   waitingAgents?: readonly WaitingAgent[];
+  turn?: TurnItem;
   testId: string;
 }
 
@@ -136,7 +137,7 @@ export function resolveBottomWorkingStatus(
     if (active?.kind === "item" && active.item.type === "turn" && active.item.status === "running") {
       if (hasOpenInteractiveTool(active.item.blocks)) return null;
       if (!waitsInBackground(active.item)) {
-        return { blocks: active.item.blocks, testId: "dodaios-turn-thinking" };
+        return { blocks: active.item.blocks, turn: active.item, testId: "dodaios-turn-thinking" };
       }
     } else if (active?.kind === "side_answer" && active.part.closing && active.item.resolved === "") {
       if ("live" in active.part) {
@@ -151,7 +152,7 @@ export function resolveBottomWorkingStatus(
         if (runningTurn) {
           if (hasOpenInteractiveTool(runningTurn.blocks)) return null;
           if (!waitsInBackground(runningTurn)) {
-            return { blocks: runningTurn.blocks, testId: "dodaios-side-thinking" };
+            return { blocks: runningTurn.blocks, turn: runningTurn, testId: "dodaios-side-thinking" };
           }
         } else {
           return { testId: "dodaios-side-thinking" };
@@ -331,6 +332,7 @@ function DodaiosChatContent() {
             <DodaiosWorkingStatus
               blocks={bottomStatus.blocks}
               waitingAgents={bottomStatus.waitingAgents}
+              turn={bottomStatus.turn}
               testId={bottomStatus.testId}
             />
           )}

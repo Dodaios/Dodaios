@@ -1,8 +1,15 @@
 import { memo, useContext, useEffect, useMemo, useState } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 
-import type { ReasoningBlock, ToolBlock, TurnBlock, WaitingAgent } from "@/components/agentchat/reduce";
+import { activityOf, type Activity } from "@/components/agentchat/activity/activityModel";
+import { usePacedActivity } from "@/components/agentchat/activity/usePacedActivity";
+import type { ReasoningBlock, ToolBlock, TurnBlock, TurnItem, WaitingAgent } from "@/components/agentchat/reduce";
 import { PetMark } from "@/components/pets/PetMark";
+import {
+  isWaitingForAgentsText,
+  petStateForBlocks,
+  petStateForTurn,
+} from "@/components/pets/dodaiosPetState";
 import { useWorkingAct, workCueForToolName, type WorkActivityCue } from "@/components/pets/petWorking";
 import { useActivePet } from "@/hooks/usePets";
 import { useT } from "@/i18n";
@@ -11,7 +18,16 @@ import { cn } from "@/lib/utils";
 
 type Translator = (key: string) => string;
 
-export type ActivityMotionKind = "thinking" | "searching" | "working" | "talking" | "error";
+export type ActivityMotionKind = PetState;
+
+export interface ResolveLiveStatusOptions {
+  /** Full turn item when available, so waitingOn / background state matches the side panel. */
+  turn?: TurnItem;
+  /** Optional explicit background wait targets when no TurnItem is provided. */
+  waitingOn?: readonly string[];
+  /** Paced activity matching `usePacedActivity(activityOf(turn))` in the side panel. */
+  pacedActivity?: Activity | null;
+}
 
 export interface LiveStatusPresentation {
   label: string;
@@ -161,24 +177,12 @@ function headlineFromReasoningBlock(block: ReasoningBlock): string | null {
   return null;
 }
 
-function motionForPhrase(phrase: string): Pick<LiveStatusPresentation, "petState" | "motionKind"> {
-  if (/search|find|scan|browse|list|grep|glob|such|durchsuch|ermittel/i.test(phrase)) {
-    return { petState: "searching", motionKind: "searching" };
-  }
-  if (/write|draft|reply|schreib|formulier|antwort/i.test(phrase)) {
-    return { petState: "talking", motionKind: "talking" };
-  }
-  return { petState: "working", motionKind: "working" };
-}
-
-function presentationForRunningTool(tool: ToolBlock, t: Translator): LiveStatusPresentation {
+function labelForRunningTool(tool: ToolBlock, t: Translator): string {
   if (tool.subagent?.activity?.trim()) {
-    const label = clipLabel(tool.subagent.activity);
-    return { label, ...motionForPhrase(label) };
+    return clipLabel(tool.subagent.activity);
   }
   if (tool.subagent?.description?.trim()) {
-    const label = clipLabel(tool.subagent.description);
-    return { label, ...motionForPhrase(label) };
+    return clipLabel(tool.subagent.description);
   }
 
   const input = asRecord(tool.input);
@@ -191,225 +195,150 @@ function presentationForRunningTool(tool: ToolBlock, t: Translator): LiveStatusP
   // Explicit human-written summary fields win right away (e.g. toolSummary, description, title).
   const explicitSummary = firstString(input, ["toolSummary", "summary", "description", "title", "subject"]);
   if (explicitSummary && isCleanShortSummary(explicitSummary)) {
-    const label = clipLabel(explicitSummary);
-    return { label, ...motionForPhrase(label) };
+    return clipLabel(explicitSummary);
   }
 
   if (/search|grep|find|glob|web|lookup/.test(lower)) {
     const query = firstString(input, ["query", "pattern", "q", "term", "regex"]);
     if (query) {
-      return {
-        label: formatTemplate(t, "work_trace.status_searching_target", "Searching {target}", clipLabel(query, 32)),
-        petState: "searching",
-        motionKind: "searching",
-      };
+      return formatTemplate(t, "work_trace.status_searching_target", "Searching {target}", clipLabel(query, 32));
     }
-    return {
-      label: translateOr(t, "work_trace.live_activity_search", "Searching…"),
-      petState: "searching",
-      motionKind: "searching",
-    };
+    return translateOr(t, "work_trace.live_activity_search", "Searching…");
   }
 
   if (/list|ls|dir|tree/.test(lower)) {
     const dir = firstString(input, ["path", "directory", "dir", "folder"]);
     if (dir) {
-      return {
-        label: formatTemplate(t, "work_trace.status_browsing_target", "Scanning {target}", clipLabel(basenameOf(dir), 32)),
-        petState: "searching",
-        motionKind: "searching",
-      };
+      return formatTemplate(t, "work_trace.status_browsing_target", "Scanning {target}", clipLabel(basenameOf(dir), 32));
     }
-    return {
-      label: translateOr(t, "work_trace.live_activity_list", "Listing files…"),
-      petState: "searching",
-      motionKind: "searching",
-    };
+    return translateOr(t, "work_trace.live_activity_list", "Listing files…");
   }
 
   if (/read|view|open|cat|get_file/.test(lower)) {
     const file = firstString(input, ["file_path", "path", "filename", "file"]);
     if (file) {
-      return {
-        label: formatTemplate(t, "work_trace.status_reading_target", "Reading {target}", clipLabel(basenameOf(file), 32)),
-        petState: "working",
-        motionKind: "working",
-      };
+      return formatTemplate(t, "work_trace.status_reading_target", "Reading {target}", clipLabel(basenameOf(file), 32));
     }
-    return {
-      label: translateOr(t, "work_trace.live_activity_read", "Reading…"),
-      petState: "working",
-      motionKind: "working",
-    };
+    return translateOr(t, "work_trace.live_activity_read", "Reading…");
   }
 
   if (/edit|patch|update_file|replace/.test(lower)) {
     const file = firstString(input, ["file_path", "path", "filename", "file"]);
     if (file) {
-      return {
-        label: formatTemplate(t, "work_trace.status_editing_target", "Editing {target}", clipLabel(basenameOf(file), 32)),
-        petState: "working",
-        motionKind: "working",
-      };
+      return formatTemplate(t, "work_trace.status_editing_target", "Editing {target}", clipLabel(basenameOf(file), 32));
     }
-    return {
-      label: translateOr(t, "work_trace.live_activity_edit", "Editing…"),
-      petState: "working",
-      motionKind: "working",
-    };
+    return translateOr(t, "work_trace.live_activity_edit", "Editing…");
   }
 
   if (/write|create_file|save/.test(lower)) {
     const file = firstString(input, ["file_path", "path", "filename", "file"]);
     if (file) {
-      return {
-        label: formatTemplate(t, "work_trace.status_creating_target", "Creating {target}", clipLabel(basenameOf(file), 32)),
-        petState: "working",
-        motionKind: "working",
-      };
+      return formatTemplate(t, "work_trace.status_creating_target", "Creating {target}", clipLabel(basenameOf(file), 32));
     }
-    return {
-      label: translateOr(t, "work_trace.live_activity_write", "Creating files…"),
-      petState: "working",
-      motionKind: "working",
-    };
+    return translateOr(t, "work_trace.live_activity_write", "Creating files…");
   }
 
   if (/fetch|download|browse|navigate|url/.test(lower)) {
     const url = firstString(input, ["url", "href", "uri"]);
     if (url) {
-      return {
-        label: formatTemplate(t, "work_trace.status_checking_target", "Checking {target}", hostOf(url)),
-        petState: "searching",
-        motionKind: "searching",
-      };
+      return formatTemplate(t, "work_trace.status_checking_target", "Checking {target}", hostOf(url));
     }
-    return {
-      label: translateOr(t, "work_trace.live_activity_read", "Reading…"),
-      petState: "searching",
-      motionKind: "searching",
-    };
+    return translateOr(t, "work_trace.live_activity_read", "Reading…");
   }
 
   if (/bash|shell|exec|run_command|terminal|powershell|cmd/.test(lower)) {
     const cmd = firstString(input, ["command", "CommandLine", "cmd", "script"]);
     if (cmd) {
-      return {
-        label: formatTemplate(t, "work_trace.status_running_target", "Running {target}", conciseCommand(cmd)),
-        petState: "working",
-        motionKind: "working",
-      };
+      return formatTemplate(t, "work_trace.status_running_target", "Running {target}", conciseCommand(cmd));
     }
-    return {
-      label: translateOr(t, "work_trace.live_activity_command", "Running command…"),
-      petState: "working",
-      motionKind: "working",
-    };
+    return translateOr(t, "work_trace.live_activity_command", "Running command…");
   }
 
   if (/dodaios_api/.test(lower)) {
     const endpoint = firstString(input, ["endpoint", "path", "action", "operation", "route"]);
     if (endpoint) {
-      return {
-        label: formatTemplate(t, "work_trace.status_checking_target", "Checking {target}", conciseEndpoint(endpoint)),
-        petState: "working",
-        motionKind: "working",
-      };
+      return formatTemplate(t, "work_trace.status_checking_target", "Checking {target}", conciseEndpoint(endpoint));
     }
   }
 
   if (/spawn|delegate|agent|worker/.test(lower)) {
     const role = firstString(input, ["role", "agent", "task", "goal", "name"]);
     if (role && isCleanShortSummary(role)) {
-      return {
-        label: formatTemplate(t, "work_trace.status_agent_target", "Working on {target}", clipLabel(role, 32)),
-        petState: "working",
-        motionKind: "working",
-      };
+      return formatTemplate(t, "work_trace.status_agent_target", "Working on {target}", clipLabel(role, 32));
     }
   }
 
   if (/memory|remember|recall|dodaios_doc|soul|note/.test(lower)) {
-    return {
-      label: translateOr(t, "work_trace.live_activity_memory", "Updating memory…"),
-      petState: "thinking",
-      motionKind: "thinking",
-    };
+    return translateOr(t, "work_trace.live_activity_memory", "Updating memory…");
   }
 
   if (servicePrefix && servicePrefix.toLowerCase() !== "dodaios" && servicePrefix.toLowerCase() !== "mcp") {
     const template = translateOr(t, "work_trace.live_integration_used", "Using {service}");
-    return {
-      label: template.replace("{service}", formatServiceName(servicePrefix)),
-      petState: "working",
-      motionKind: "working",
-    };
+    return template.replace("{service}", formatServiceName(servicePrefix));
   }
 
-  return {
-    label: translateOr(t, "work_trace.live_activity_tools", "Working…"),
-    petState: "working",
-    motionKind: "working",
-  };
+  return translateOr(t, "work_trace.live_activity_tools", "Working…");
 }
 
-const THINK_PHASE_STATES: readonly ActivityMotionKind[] = [
-  "thinking",
-  "searching",
-  "working",
-  "working",
-] as const;
-
-function thinkingPhase(t: Translator, phaseIndex: number): LiveStatusPresentation {
+function thinkingPhase(t: Translator, phaseIndex: number, petState: PetState): LiveStatusPresentation {
   const idx = ((phaseIndex % THINK_PHASE_KEYS.length) + THINK_PHASE_KEYS.length) % THINK_PHASE_KEYS.length;
-  const state = THINK_PHASE_STATES[idx];
   return {
     label: translateOr(t, THINK_PHASE_KEYS[idx], THINK_PHASE_FALLBACKS[idx]),
-    petState: state,
-    motionKind: state,
+    petState,
+    motionKind: petState,
     isGenericThinking: true,
   };
 }
 
 /**
- * Derive both the calm localized status line and the matching Dodaios Pet
+ * Derive both the calm localized status line and the unified Dodaios Pet
  * animation state from the currently running turn's blocks.
  */
 export function resolveLiveStatus(
   blocks: readonly TurnBlock[] | undefined,
   t: Translator,
   phaseIndex = 0,
+  options?: ResolveLiveStatusOptions,
 ): LiveStatusPresentation {
-  if (!blocks || blocks.length === 0) {
-    return thinkingPhase(t, phaseIndex);
+  const effectiveBlocks = blocks ?? options?.turn?.blocks;
+  const petState = options?.turn
+    ? petStateForTurn(options.turn, options.pacedActivity)
+    : petStateForBlocks(effectiveBlocks, options?.waitingOn);
+
+  if (!effectiveBlocks || effectiveBlocks.length === 0) {
+    return thinkingPhase(t, phaseIndex, petState);
   }
 
   // 1. Active running tool with concrete topic/target wins.
-  for (let i = blocks.length - 1; i >= 0; i -= 1) {
-    const block = blocks[i];
+  for (let i = effectiveBlocks.length - 1; i >= 0; i -= 1) {
+    const block = effectiveBlocks[i];
     if (block.kind === "tool" && isToolRunning(block)) {
-      return presentationForRunningTool(block, t);
+      return {
+        label: labelForRunningTool(block, t),
+        petState,
+        motionKind: petState,
+      };
     }
   }
 
-  const last = blocks[blocks.length - 1];
+  const last = effectiveBlocks[effectiveBlocks.length - 1];
 
-  // 2. Actively streaming text into a bubble -> talking animation.
+  // 2. Actively streaming text into a bubble.
   if (last.kind === "text" && last.text.trim().length > 0) {
     return {
       label: translateOr(t, "agent_chat.live_reply", "Writing…"),
-      petState: "talking",
-      motionKind: "talking",
+      petState,
+      motionKind: petState,
     };
   }
 
   // 3. Concise streamed reasoning headline (e.g. "**Checking installed agents**").
-  const headline = extractReasoningHeadline(blocks);
+  const headline = extractReasoningHeadline(effectiveBlocks);
   if (headline) {
     return {
       label: headline,
-      petState: "thinking",
-      motionKind: "thinking",
+      petState,
+      motionKind: petState,
     };
   }
 
@@ -417,14 +346,14 @@ export function resolveLiveStatus(
   if (last.kind === "tool" && last.isError) {
     return {
       label: translateOr(t, "work_trace.working", "Working…"),
-      petState: "error",
-      motionKind: "error",
+      petState,
+      motionKind: petState,
     };
   }
 
   // 5. Fallback: rotate calmly through natural localized thinking phrases so
   //    the status never stays frozen on a single generic word.
-  return thinkingPhase(t, phaseIndex);
+  return thinkingPhase(t, phaseIndex, petState);
 }
 
 /** Convenience wrapper returning just the localized status string. */
@@ -518,6 +447,8 @@ export interface DodaiosWorkingStatusProps {
   blocks?: readonly TurnBlock[];
   /** Aggregated delegated agents currently being waited on across the chat. */
   waitingAgents?: readonly WaitingAgent[];
+  /** Full turn item when available, for exact parity with the side-panel header pet. */
+  turn?: TurnItem;
   /** Explicit override label (e.g. while awaiting turn start). */
   label?: string;
   className?: string;
@@ -532,28 +463,46 @@ export interface DodaiosWorkingStatusProps {
 export const DodaiosWorkingStatus = memo(function DodaiosWorkingStatus({
   blocks,
   waitingAgents,
+  turn,
   label,
   className,
   testId = "dodaios-working-status",
 }: DodaiosWorkingStatusProps) {
   const t = useT();
   const [phaseIndex, setPhaseIndex] = useState(0);
+  const rawActivity = useMemo(
+    () => (turn && turn.status === "running" ? activityOf(turn) : null),
+    [turn],
+  );
+  const pacedActivity = usePacedActivity(rawActivity);
 
   const status = useMemo(() => {
-    const resolved = resolveLiveStatus(blocks, t, phaseIndex);
+    const resolved = resolveLiveStatus(blocks, t, phaseIndex, {
+      turn,
+      pacedActivity: turn ? pacedActivity : undefined,
+    });
     if (label && label.trim()) {
-      return { ...resolved, label: label.trim(), isGenericThinking: false };
+      const trimmed = label.trim();
+      const petState =
+        resolved.petState === "thinking" && isWaitingForAgentsText(trimmed)
+          ? "working"
+          : resolved.petState;
+      return { ...resolved, label: trimmed, petState, motionKind: petState, isGenericThinking: false };
     }
     if (waitingAgents && waitingAgents.length > 0) {
+      const waitingPet = petStateForBlocks(
+        blocks,
+        waitingAgents.map((a) => a.name || a.id),
+      );
       return {
         label: formatWaitingForAgents(waitingAgents),
-        petState: "thinking" as const,
-        motionKind: "thinking" as const,
+        petState: waitingPet,
+        motionKind: waitingPet,
         isGenericThinking: false,
       };
     }
     return resolved;
-  }, [blocks, label, waitingAgents, phaseIndex, t]);
+  }, [blocks, label, waitingAgents, pacedActivity, phaseIndex, t, turn]);
 
   const workCue = useMemo(
     () => resolveWorkCue(blocks, status.motionKind),
