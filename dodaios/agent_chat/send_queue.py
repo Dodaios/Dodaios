@@ -49,6 +49,7 @@ __all__ = [
     "STALE_AFTER_S",
     "clear",
     "close_orphans",
+    "detach_all",
     "discard",
     "edit_waiting",
     "enqueue_delivery",
@@ -111,6 +112,8 @@ class _ChatQueue:
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     #: Entry currently mid-delivery so ``clear`` does not double-settle it.
     delivering: _Queued | None = None
+    #: App shutdown: stop the drain loop without forgetting persisted items.
+    detaching: bool = False
 
 
 def _display_text(text: str, attachments: list[dict[str, Any]] | None) -> str:
@@ -290,6 +293,38 @@ async def clear(svc: Any, session_id: str, *, reason: str = "removed") -> int:
                 {"kind": "message_dequeued", "queue_id": item.queue_id, "status": "removed"},
             )
     return len(dropped)
+
+
+async def detach_all(svc: Any) -> int:
+    """App shutdown: stop drain tasks while preserving persisted queued messages.
+
+    Unlike :func:`clear` (which deletes a session's queue when a chat is
+    deleted), shutdown keeps persisted items in SQLite and leaves their
+    ``message_queued`` notices open so :func:`recover_waiting` resumes them
+    in order after the app restarts (including behind a reattached turn).
+    Non-persisted in-process deliveries still receive their drop callback.
+    """
+    queues = getattr(svc, "_society_send_queues", None)
+    if not isinstance(queues, dict):
+        return 0
+    kept = 0
+    for session_id, pending in list(queues.items()):
+        pending.detaching = True
+        pending.wake.set()
+        drain = pending.drain
+        pending.drain = None
+        if drain is not None and not drain.done() and drain is not asyncio.current_task():
+            drain.cancel()
+            await asyncio.gather(drain, return_exceptions=True)
+        for item in list(pending.items):
+            if item.persist:
+                kept += 1
+            else:
+                _notify_drop(item, "closed")
+        pending.items.clear()
+        if queues.get(session_id) is pending:
+            queues.pop(session_id, None)
+    return kept
 
 
 async def enqueue_delivery(
@@ -606,10 +641,11 @@ async def _drain(svc: Any, session_id: str, pending: _ChatQueue) -> None:
     try:
         await _drain_loop(svc, session_id, pending)
     except asyncio.CancelledError:
-        for item in list(pending.items):
-            _forget(svc, item.queue_id)
-            _notify_drop(item, "cancelled")
-        pending.items.clear()
+        if not pending.detaching:
+            for item in list(pending.items):
+                _forget(svc, item.queue_id)
+                _notify_drop(item, "cancelled")
+            pending.items.clear()
         raise
     finally:
         queues = _queues(svc)

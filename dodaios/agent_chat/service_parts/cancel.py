@@ -82,8 +82,9 @@ class CancelMixin(_HostBase):
             await self._controls.close()
         from dodaios.agent_chat import send_queue, turn_host_client
 
-        for sid in list(getattr(self, "_society_send_queues", ())):
-            await send_queue.clear(self, sid, reason="closed")
+        # Stop queue drain tasks without dropping persisted waiting messages:
+        # they resume in order after the restart (behind any reattached turn).
+        await send_queue.detach_all(self)
         await self._stop_reattach()
         hosted = turn_host_client.live_turn_ids()
         detached: list[asyncio.Task[None]] = []

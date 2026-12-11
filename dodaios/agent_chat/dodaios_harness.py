@@ -39,7 +39,9 @@ import logging
 import os
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -466,11 +468,37 @@ TRANSCRIPT_MAX_CHARS: Final[int] = 20_000
 COMPACT_MAX_CHARS: Final[int] = 16_000
 
 
-def endpoint() -> str | None:
-    """This app's own MCP URL, or ``None`` before the web server bound."""
+#: Optional loopback base URL override (e.g. ``turn_host``'s resilient MCP
+#: proxy) used while planning a hosted CLI turn so MCP calls survive brief
+#: Dodaios Desktop App restarts.
+_MCP_BASE_OVERRIDE: ContextVar[str | None] = ContextVar(
+    "dodaios.harness.mcp_base_override", default=None
+)
+
+
+def direct_base_url() -> str | None:
+    """This app's own HTTP API base URL, or ``None`` before the web server bound."""
     from dodaios.core import runtime_refs
 
-    base = runtime_refs.get_api_base_url()
+    return runtime_refs.get_api_base_url()
+
+
+@contextmanager
+def use_mcp_base(base_url: str | None) -> Iterator[None]:
+    """Temporarily point :func:`endpoint` at ``base_url`` (e.g. turn_host MCP proxy)."""
+    if not base_url:
+        yield
+        return
+    token = _MCP_BASE_OVERRIDE.set(base_url)
+    try:
+        yield
+    finally:
+        _MCP_BASE_OVERRIDE.reset(token)
+
+
+def endpoint() -> str | None:
+    """This app's own MCP URL (or its turn-host proxy), or ``None`` before bind."""
+    base = _MCP_BASE_OVERRIDE.get() or direct_base_url()
     return f"{base.rstrip('/')}{_MCP_PATH}" if base else None
 
 
@@ -1360,7 +1388,9 @@ __all__ = [
     "codex_config_args",
     "compact_identity",
     "control_key",
+    "direct_base_url",
     "endpoint",
+    "use_mcp_base",
     "identity_dir",
     "identity_prompt",
     "grok_mcp_server_entry",

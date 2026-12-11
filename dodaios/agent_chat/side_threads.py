@@ -57,6 +57,7 @@ __all__ = [
     "conversation_of",
     "is_side_thread",
     "move_to_main",
+    "on_turn_ended",
     "parent_of",
     "recover",
     "replay",
@@ -263,11 +264,21 @@ async def _watch(svc: Any, side_id: str, turn_id: str) -> None:
         task = getattr(run, "task", None)
         if task is not None and getattr(run, "turn_id", turn_id) == turn_id:
             await asyncio.wait({task})
+        if run is not None and getattr(run, "detached", False):
+            # App shutdown while the side thread's CLI keeps running in the
+            # turn host: leave the row open for the restarted app to close.
+            _live(svc).pop(side_id, None)
+            return
         await _close(svc, side_id)
     except asyncio.CancelledError:
         raise
     except Exception:  # noqa: BLE001 - the side thread's own events stay readable
         log.warning("side thread %s: closing notice failed", side_id, exc_info=True)
+
+
+async def on_turn_ended(svc: Any, side_id: str) -> bool:
+    """Close a reattached side thread once its hosted turn ends (idempotent)."""
+    return await _close(svc, side_id)
 
 
 def _outcome(events: list[dict[str, Any]]) -> tuple[str, str, str, list[str], list[int]]:
@@ -300,9 +311,14 @@ def _outcome(events: list[dict[str, Any]]) -> tuple[str, str, str, list[str], li
                 said.append(text)
                 times.append(int(event.get("ts_ms") or 0))
         elif kind == "turn_finished":
+            from dodaios.agent_chat.turn_errors import APP_RESTARTED
+
             raw = str(payload.get("status") or "")
-            status = {"done": "done", "cancelled": "stopped"}.get(raw, "failed")
             error = str(payload.get("error") or "")
+            if raw == "error" and error == APP_RESTARTED:
+                status = "interrupted"
+            else:
+                status = {"done": "done", "cancelled": "stopped"}.get(raw, "failed")
     answer = "\n\n".join(closing or said)
     return status, answer, error, said, times
 
@@ -460,7 +476,17 @@ async def move_to_main(svc: Any, parent_id: str, side_id: str) -> str:
 
 
 async def recover(svc: Any) -> int:
-    """After a restart: close every side thread whose turn went with the old process."""
+    """After a restart: close every side thread whose turn went with the old process.
+
+    Hosted side threads that survived in the turn host stay running and close
+    automatically when their reattached turn ends (:func:`on_turn_ended`).
+    """
+    wait_reattached = getattr(svc, "wait_reattached", None)
+    if callable(wait_reattached) and getattr(svc, "_reattach_task", None) is not None:
+        try:
+            await wait_reattached()
+        except (RuntimeError, OSError, ValueError):
+            log.debug("side threads: wait_reattached failed before recovery", exc_info=True)
     read = getattr(getattr(svc, "store", None), "side_threads", None)
     if not callable(read):
         return 0

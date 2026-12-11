@@ -401,10 +401,22 @@ async def _run_cli_once(
             "your workspace on the main computer.\n</jarvis_remote_context>\n\n" + user_text
         )
 
+    mcp_proxy_base: str | None = None
+    if placement is None and _survives_restart(handle, identity):
+        from dodaios.agent_chat import turn_host_client
+
+        mcp_proxy_base = await turn_host_client.ensure_mcp_proxy(
+            dodaios_harness.direct_base_url()
+        )
+
     try:
-        with cli_catalog_scope(
-            cwd=cwd,
-            ignore_user_config=identity is not None or bool(getattr(handle, "gateway_only", False)),
+        with (
+            dodaios_harness.use_mcp_base(mcp_proxy_base),
+            cli_catalog_scope(
+                cwd=cwd,
+                ignore_user_config=identity is not None
+                or bool(getattr(handle, "gateway_only", False)),
+            ),
         ):
             model_ladder = await _turn_model_ladder(runner, session, placement, handle)
             plan: CliPlan
@@ -560,7 +572,7 @@ async def _run_cli_once(
                 env=plan.env,
                 stdin=hosted_stdin,
                 keep_stdin=plan.keep_stdin,
-                meta=hosted_turn_meta(handle, runner, plan, cwd, started_at),
+                meta=hosted_turn_meta(handle, runner, plan, cwd, started_at, identity=identity),
                 close_stdin_on=close_on,
             )
         if hosted is not None:
@@ -601,16 +613,22 @@ async def _run_cli_once(
 def _survives_restart(handle: TurnHandle, identity: Any) -> bool:
     """Whether this turn's CLI runs in the turn host and outlives an app restart.
 
-    Threads in the Agentic IDE (surface ``agent``) only: their CLI is a plain
-    coding agent whose whole turn is its own process. A turn running AS
-    Jarvis (``identity``), a goal or a tool-less helper turn depends on state
-    that lives in this process (MCP tool context, approval bridge, goal
-    control) and would lose it across a restart, so it stays a child here.
+    Coding threads (surface ``agent``, no assistant identity) and lead-assistant
+    CLI turns (surface ``jarvis``, including side threads) run in the turn host
+    so an app restart carries them on instead of aborting them. Native goal
+    turns, tool-less helper turns, and gateway-only task turns still run as
+    children of this process.
     """
     session = handle.session
+    surface = getattr(session, "surface", "")
+    if surface == "agent":
+        surface_ok = identity is None
+    elif surface == "jarvis":
+        surface_ok = True
+    else:
+        surface_ok = False
     return (
-        getattr(session, "surface", "") == "agent"
-        and identity is None
+        surface_ok
         and not getattr(handle, "goal_turn", False)
         and not getattr(handle, "tools_disabled", False)
         and not getattr(handle, "gateway_only", False)
@@ -1499,37 +1517,17 @@ async def _drive_cli(
             grace_kill.cancel()
         title_tracker.cancel()
 
-        def _cleanup() -> None:
-            if tracker is not None:
-                tracker.close()
-            if tree is not None:
-                tree.close()
-            _release_plan(plan)
-
-        detached = bool(getattr(proc, "detached", False))
-        reap_later = (
-            ended_on_answer
-            and proc.returncode is None
-            and not detached
-            # Another app process carries a handed-over turn on: never reap it.
-            and not getattr(proc, "handed_over", False)
+        reap_later = await _finalize_cli_proc(
+            proc,
+            session_id=session.session_id,
+            turn_id=handle.turn_id,
+            runner=runner,
+            hosted=hosted,
+            ended_on_answer=ended_on_answer,
+            plan=plan,
+            tracker=tracker,
+            tree=tree,
         )
-        if reap_later:
-            # The answer is in: the turn ends now, the CLI finishes its own
-            # shutdown (or is killed after a grace) behind it.
-            _linger(
-                session.session_id,
-                lambda hurry: _reap_after_answer(
-                    hurry, proc, handle.turn_id, runner, hosted, _cleanup
-                ),
-            )
-        else:
-            if proc.returncode is None and not detached:
-                _kill(proc)
-                if not await _exited_within(proc, _KILL_WAIT_S):
-                    log.warning("Agent CLI did not reap after cancellation")
-            _cleanup()
-            _close_pipes(proc)
 
     if hosted and getattr(proc, "handed_over", False):
         from dodaios.agent_chat.turn_host_client import TurnHandedOver
@@ -1638,6 +1636,51 @@ async def _drive_cli(
         signal if isinstance(signal, LimitSignal) and signal.hit else None,
         tool_error=bool(error_text) and error_text in not_the_cli,
     )
+
+
+async def _finalize_cli_proc(
+    proc: Any,
+    *,
+    session_id: str,
+    turn_id: str,
+    runner: str,
+    hosted: bool,
+    ended_on_answer: bool,
+    plan: CliPlan,
+    tracker: Any,
+    tree: Any,
+) -> bool:
+    """Reap, detach, or linger the CLI process after its stream ends; return ``reap_later``."""
+
+    def _cleanup() -> None:
+        if tracker is not None:
+            tracker.close()
+        if tree is not None:
+            tree.close()
+        _release_plan(plan)
+
+    detached = bool(getattr(proc, "detached", False))
+    handed_over = bool(getattr(proc, "handed_over", False))
+    reap_later = ended_on_answer and proc.returncode is None and not detached and not handed_over
+    if reap_later:
+        _linger(
+            session_id,
+            lambda hurry: _reap_after_answer(hurry, proc, turn_id, runner, hosted, _cleanup),
+        )
+        return True
+    if proc.returncode is None and not detached and not handed_over:
+        _kill(proc)
+        if not await _exited_within(proc, _KILL_WAIT_S):
+            log.warning("Agent CLI did not reap after cancellation")
+    if detached or handed_over:
+        if tracker is not None:
+            tracker.close()
+        if tree is not None:
+            tree.close()
+    else:
+        _cleanup()
+    _close_pipes(proc)
+    return False
 
 
 async def _emit_fallback_text(

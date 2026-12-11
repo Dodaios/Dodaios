@@ -91,7 +91,7 @@ class AgentChatHostState:
     async def _language_of_the_person(self, session_id: str, author: dict[str, str]) -> str:
         raise NotImplementedError
 
-    def _may_be_hosted(self, session_id: str) -> bool:
+    def _may_be_hosted(self, session_id: str, turn_id: str = "") -> bool:
         raise NotImplementedError
 
     def _note_remote_turn(
