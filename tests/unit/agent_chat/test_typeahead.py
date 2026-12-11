@@ -502,3 +502,79 @@ def test_a_society_lookup_without_a_runtime_is_empty_not_an_error(tmp_path, monk
 
     monkeypatch.setattr(ta, "_society_runtime", boom)
     assert ta.teammates("x") == [] and ta.connected_capabilities() == []
+
+
+def test_nonblocking_claude_probe_returns_disk_fallback_immediately(
+    account: Path, folder: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """HTTP typeahead must never block on a cold CLI probe; disk fallback answers at once."""
+    import threading
+
+    gate = threading.Event()
+    started = threading.Event()
+
+    def _slow_ask(runner: str, cwd: Path | None):
+        started.set()
+        gate.wait(timeout=2.0)
+        typeahead.remember_cli_commands(
+            runner, cwd, [{"name": "goal", "description": "Set a goal"}], from_probe=True
+        )
+
+    _skill(folder / ".claude" / "skills", "deploy", "Ship it")
+    monkeypatch.setattr(typeahead, "_ask_cli", _slow_ask)
+    try:
+        res = typeahead.suggest(
+            runner="claude-cli", cwd=folder, trigger="/", surface="agent", nonblocking=True
+        )
+        values = [item["value"] for item in res["items"]]
+        assert "deploy" in values
+        assert started.wait(timeout=1.0)
+    finally:
+        gate.set()
+
+
+def test_nonblocking_stale_walk_returns_immediately_without_blocking(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """After the fresh walk TTL expires, nonblocking @ serves stale entries immediately."""
+    (folder / "alpha.py").write_text("x", encoding="utf-8")
+    clock = {"now": 100.0}
+    monkeypatch.setattr(typeahead.time, "monotonic", lambda: clock["now"])
+    first = typeahead.file_suggestions(folder, "", nonblocking=True)
+    assert [i.value for i in first] == ["alpha.py"]
+
+    # Advance past fresh TTL but inside stale-while-revalidate window.
+    clock["now"] += typeahead._WALK_TTL_S + 5.0
+    scheduled: list[Path] = []
+    monkeypatch.setattr(
+        typeahead, "_schedule_folder_refresh", lambda f, k: scheduled.append(f)
+    )
+    second = typeahead.file_suggestions(folder, "", nonblocking=True)
+    assert [i.value for i in second] == ["alpha.py"]
+    assert scheduled == [folder]
+
+
+def test_definition_cache_avoids_repeated_disk_scans(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Disk skill/command definitions are cached so repeated / lookups hit RAM."""
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    _skill(folder / ".agents" / "skills", "fast-skill", "Fast")
+
+    calls = {"n": 0}
+    real_skill_dirs = typeahead._skill_dirs
+
+    def _counting_skill_dirs(base: Path, *, depth: int = 2):
+        calls["n"] += 1
+        return real_skill_dirs(base, depth=depth)
+
+    monkeypatch.setattr(typeahead, "_skill_dirs", _counting_skill_dirs)
+    first = typeahead.suggest(runner="kimi-cli", cwd=folder, trigger="/", surface="agent")
+    first_calls = calls["n"]
+    assert first_calls > 0
+    assert any(r["value"] == "fast-skill" for r in first["items"])
+
+    second = typeahead.suggest(runner="kimi-cli", cwd=folder, trigger="/", surface="agent")
+    assert calls["n"] == first_calls
+    assert any(r["value"] == "fast-skill" for r in second["items"])

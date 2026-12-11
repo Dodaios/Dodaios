@@ -44,6 +44,7 @@ vi.mock("@/lib/chatLibraryApi", async (importOriginal) => ({
 }));
 
 import { ThreadView } from "./ThreadView";
+import { resetTypeaheadCache } from "@/components/agentchat/useComposerTypeahead";
 import { ThreadTree } from "./ThreadTree";
 import { setDraggedThread, useThreadChatStore } from "./threadModel";
 
@@ -79,6 +80,7 @@ function sessionRow(extra: Partial<AgentChatSession> = {}): AgentChatSession {
 }
 
 beforeEach(() => {
+  resetTypeaheadCache();
   localStorage.clear();
   vi.stubGlobal("WebSocket", FakeSocket);
   // The thread search's list (cmdk) measures itself; jsdom has no ResizeObserver.

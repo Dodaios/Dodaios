@@ -48,6 +48,7 @@ import subprocess
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
@@ -98,7 +99,11 @@ _MAX_WALK_ENTRIES: Final[int] = 25000
 _MAX_WALK_DEPTH: Final[int] = 12
 _MAX_WALK_SECONDS: Final[float] = 2.5
 _IGNORED_SEARCH_SECONDS: Final[float] = 2.0
-_WALK_TTL_S: Final[float] = 20.0
+_WALK_TTL_S: Final[float] = 60.0
+_WALK_STALE_TTL_S: Final[float] = 600.0
+_DEF_TTL_S: Final[float] = 60.0
+_DEF_STALE_TTL_S: Final[float] = 600.0
+_MAX_CACHED_DEFS: Final[int] = 64
 _GIT_TIMEOUT_S: Final[float] = 5.0
 #: Heavy dependency, VCS, cache and OS directories skipped even when resolving
 #: a clicked chat file that lives inside a gitignored build/output directory.
@@ -193,12 +198,17 @@ def suggest(
     surface: str = "",
     agent_id: str = "",
     include_ignored: bool = False,
+    nonblocking: bool = False,
 ) -> dict[str, Any]:
     """The list for one trigger on one seat, filtered by ``query``.
 
     Returns ``{"trigger", "items", "truncated"}``; a trigger the seat does not
     honour yields an empty list rather than an error, so a stale picker on a
     changed seat degrades to "nothing here".
+
+    When ``nonblocking=True`` (the HTTP route), stale caches return immediately
+    while refreshing in a background thread, and cold CLI probes run in the
+    background while fast disk definitions answer right away.
     """
     if trigger not in triggers_for(runner, surface):
         return {"trigger": trigger, "items": [], "truncated": False}
@@ -210,7 +220,11 @@ def suggest(
         if runner == "brain":
             rows = jarvis_skills()
         elif runner in _CLAUDE_SHAPED:
-            rows = cli_commands(runner, folder)
+            rows = (
+                cli_commands(runner, folder, nonblocking=True)
+                if nonblocking
+                else cli_commands(runner, folder)
+            )
             if surface == "agent":
                 # Print mode has no ``/btw``; Dodaios answers it (``aside``).
                 # ``/clear`` and ``/handover`` are thread-owned across all CLIs.
@@ -227,14 +241,14 @@ def suggest(
                     *[r for r in rows if r.value not in {aside.COMMAND, handover_row.value}],
                 ]
         else:
-            rows = _provider_slash(runner, folder, surface=surface)
+            rows = _provider_slash(runner, folder, surface=surface, nonblocking=nonblocking)
         if society:
             # The agent's OWN learned skills come first: they are the ones it
             # can run with society_run_skill.
             rows = learned_skills(agent_id) + rows
         rows = _filter_definitions(rows, q)
     elif trigger == SKILL_REF:
-        rows = _filter_definitions(codex_skills(folder), q)
+        rows = _filter_definitions(codex_skills(folder, nonblocking=nonblocking), q)
     elif society:
         # Teammates and connected capabilities — never the folder's files: an
         # agent works in its own workspace and reaches tools by name.
@@ -246,14 +260,14 @@ def suggest(
         rows = _filter_definitions(teammates(_LEAD_AGENT_ID), q)
     else:
         if runner in _CLAUDE_SHAPED:
-            rows = claude_agents(folder)
+            rows = claude_agents(folder, nonblocking=nonblocking)
         elif runner == "grok-cli":
-            rows = grok_agents(folder)
+            rows = grok_agents(folder, nonblocking=nonblocking)
         else:
             rows = []
         rows = _filter_definitions(rows, q) if q else rows
         rows = rows + file_suggestions(
-            folder, q, limit=limit, include_ignored=include_ignored
+            folder, q, limit=limit, include_ignored=include_ignored, nonblocking=nonblocking
         )
     truncated = len(rows) > limit
     return {
@@ -596,7 +610,12 @@ _CLI_REPORTED: dict[tuple[str, str], dict[str, _CliCommand]] = {}
 #: (runner, folder) -> when the CLI last answered (or failed to), monotonic.
 _CLI_ASKED: dict[tuple[str, str], float] = {}
 _CLI_ASK_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_CLI_ASK_INFLIGHT: set[tuple[str, str]] = set()
 _CLI_ASK_GUARD: Final[threading.Lock] = threading.Lock()
+#: Bounded SWR cache for disk-scanned definitions (skills, commands, agents).
+_DEF_CACHE: dict[str, tuple[float, list[Suggestion]]] = {}
+_DEF_REFRESHING: set[str] = set()
+_DEF_GUARD: Final[threading.Lock] = threading.Lock()
 #: A reported list stands this long before the CLI is asked again.
 _CLI_LIST_TTL_S: Final[float] = 300.0
 #: A CLI that did not answer is left alone this long, so a keystroke never waits twice.
@@ -677,6 +696,58 @@ def forget_cli_commands() -> None:
     _CLI_ASKED.clear()
     _GROK_INSPECT.clear()
     _GROK_INSPECT_ASKED.clear()
+    with _DEF_GUARD:
+        _DEF_CACHE.clear()
+        _DEF_REFRESHING.clear()
+
+
+def _cached_defs(
+    cache_key: str,
+    builder: Callable[[], list[Suggestion]],
+    *,
+    nonblocking: bool = False,
+) -> list[Suggestion]:
+    """Bounded stale-while-revalidate cache for disk-scanned definitions."""
+    now = time.monotonic()
+    with _DEF_GUARD:
+        cached = _DEF_CACHE.get(cache_key)
+    if cached is not None:
+        age = now - cached[0]
+        if age < _DEF_TTL_S:
+            return list(cached[1])
+        if nonblocking and age < _DEF_STALE_TTL_S:
+            _schedule_def_refresh(cache_key, builder)
+            return list(cached[1])
+    rows = builder()
+    _store_def_cache(cache_key, rows)
+    return list(rows)
+
+
+def _store_def_cache(cache_key: str, rows: list[Suggestion]) -> None:
+    now = time.monotonic()
+    with _DEF_GUARD:
+        if cache_key not in _DEF_CACHE and len(_DEF_CACHE) >= _MAX_CACHED_DEFS:
+            oldest = min(_DEF_CACHE, key=lambda k: _DEF_CACHE[k][0])
+            _DEF_CACHE.pop(oldest, None)
+        _DEF_CACHE[cache_key] = (now, list(rows))
+
+
+def _schedule_def_refresh(cache_key: str, builder: Callable[[], list[Suggestion]]) -> None:
+    with _DEF_GUARD:
+        if cache_key in _DEF_REFRESHING:
+            return
+        _DEF_REFRESHING.add(cache_key)
+
+    def _run() -> None:
+        try:
+            _store_def_cache(cache_key, builder())
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            log.debug("typeahead: background def refresh failed for %s", cache_key, exc_info=True)
+        finally:
+            with _DEF_GUARD:
+                _DEF_REFRESHING.discard(cache_key)
+
+    threading.Thread(target=_run, name="typeahead-def-refresh", daemon=True).start()
 
 
 def _ask_cli(runner: str, folder: Path | None) -> None:
@@ -688,7 +759,9 @@ def _ask_cli(runner: str, folder: Path | None) -> None:
         remember_cli_commands(runner, folder, reported, from_probe=True)
 
 
-def _reported_commands(runner: str, folder: Path | None) -> dict[str, _CliCommand] | None:
+def _reported_commands(
+    runner: str, folder: Path | None, *, nonblocking: bool = False
+) -> dict[str, _CliCommand] | None:
     """The CLI's current list for this seat and folder, asking it when the list is old."""
     key = (runner, _folder_key(folder))
 
@@ -699,10 +772,9 @@ def _reported_commands(runner: str, folder: Path | None) -> dict[str, _CliComman
         limit = _CLI_LIST_TTL_S if key in _CLI_REPORTED else _CLI_RETRY_S
         return time.monotonic() - asked < limit
 
-    if not fresh():
+    def _probe_locked() -> None:
         with _CLI_ASK_GUARD:
             lock = _CLI_ASK_LOCKS.setdefault(key, threading.Lock())
-        # Two lists opened at once (two panes of one folder) ask the CLI once.
         with lock:
             if not fresh():
                 try:
@@ -711,19 +783,39 @@ def _reported_commands(runner: str, folder: Path | None) -> dict[str, _CliComman
                     log.debug("typeahead: %s did not report its commands", runner, exc_info=True)
                 # Answered or not, the CLI was asked just now.
                 _CLI_ASKED[key] = time.monotonic()
+
+    if not fresh():
+        if nonblocking:
+            with _CLI_ASK_GUARD:
+                if key not in _CLI_ASK_INFLIGHT:
+                    _CLI_ASK_INFLIGHT.add(key)
+
+                    def _bg() -> None:
+                        try:
+                            _probe_locked()
+                        finally:
+                            with _CLI_ASK_GUARD:
+                                _CLI_ASK_INFLIGHT.discard(key)
+
+                    threading.Thread(target=_bg, name="typeahead-cli-probe", daemon=True).start()
+            return _CLI_REPORTED.get(key) or None
+        # Two lists opened at once (two panes of one folder) ask the CLI once.
+        _probe_locked()
     return _CLI_REPORTED.get(key) or None
 
 
-def cli_commands(runner: str, folder: Path | None) -> list[Suggestion]:
+def cli_commands(
+    runner: str, folder: Path | None, *, nonblocking: bool = False
+) -> list[Suggestion]:
     """A Claude Code seat's "/" list: the commands the CLI itself reports, by name.
 
     The CLI's terminal lists them alphabetically, and so does this. While the
     CLI cannot answer (not installed, too old for the probe) the list is what
     the disk shows: the folder's and the account's skills and commands.
     """
-    reported = _reported_commands(runner, folder)
+    reported = _reported_commands(runner, folder, nonblocking=nonblocking)
     if reported is None:
-        return claude_slash(folder)
+        return claude_slash(folder, nonblocking=nonblocking)
     rows = [
         Suggestion(
             value=row.name,
@@ -741,93 +833,109 @@ def cli_commands(runner: str, folder: Path | None) -> list[Suggestion]:
     return rows
 
 
-def claude_slash(folder: Path | None) -> list[Suggestion]:
+def claude_slash(folder: Path | None, *, nonblocking: bool = False) -> list[Suggestion]:
     """Claude Code's ``/`` list for this folder and this seat.
 
     Project skills and commands first (they shadow the account's), then the
     account's own, then every enabled plugin's as ``plugin:name`` — the
     spelling Claude Code itself lists them under.
     """
-    seen: set[str] = set()
-    rows: list[Suggestion] = []
-    for root in _project_roots(folder):
-        rows += _definition_rows(
-            _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
-        )
-        rows += _definition_rows(
-            _command_files(root / "commands"), kind="command", group=GROUP_PROJECT, seen=seen
-        )
     account = claude_config_dir()
-    rows += _definition_rows(
-        _skill_dirs(account / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
-    )
-    rows += _definition_rows(
-        _command_files(account / "commands"), kind="command", group=GROUP_ACCOUNT, seen=seen
-    )
-    for plugin, install in _installed_plugins(account):
+    key = f"claude_slash|{_folder_key(folder)}|{_folder_key(account)}"
+
+    def _build() -> list[Suggestion]:
+        seen: set[str] = set()
+        rows: list[Suggestion] = []
+        for root in _project_roots(folder):
+            rows += _definition_rows(
+                _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
+            )
+            rows += _definition_rows(
+                _command_files(root / "commands"), kind="command", group=GROUP_PROJECT, seen=seen
+            )
         rows += _definition_rows(
-            _skill_dirs(install / "skills"),
-            kind="skill",
-            group=GROUP_PLUGINS,
-            prefix=f"{plugin}:",
-            seen=seen,
+            _skill_dirs(account / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
         )
         rows += _definition_rows(
-            _command_files(install / "commands"),
-            kind="command",
-            group=GROUP_PLUGINS,
-            prefix=f"{plugin}:",
-            seen=seen,
+            _command_files(account / "commands"), kind="command", group=GROUP_ACCOUNT, seen=seen
         )
-    return rows
+        for plugin, install in _installed_plugins(account):
+            rows += _definition_rows(
+                _skill_dirs(install / "skills"),
+                kind="skill",
+                group=GROUP_PLUGINS,
+                prefix=f"{plugin}:",
+                seen=seen,
+            )
+            rows += _definition_rows(
+                _command_files(install / "commands"),
+                kind="command",
+                group=GROUP_PLUGINS,
+                prefix=f"{plugin}:",
+                seen=seen,
+            )
+        return rows
+
+    return _cached_defs(key, _build, nonblocking=nonblocking)
 
 
-def claude_agents(folder: Path | None) -> list[Suggestion]:
+def claude_agents(folder: Path | None, *, nonblocking: bool = False) -> list[Suggestion]:
     """Claude Code's subagents — project, account, plugins — for ``@name``."""
-    seen: set[str] = set()
-    rows: list[Suggestion] = []
-    for root in _project_roots(folder):
-        rows += _definition_rows(
-            [(n, p) for n, p in _command_files(root / "agents") if n != "INDEX"],
-            kind="agent",
-            group=GROUP_AGENTS,
-            seen=seen,
-        )
     account = claude_config_dir()
-    rows += _definition_rows(
-        [(n, p) for n, p in _command_files(account / "agents") if n != "INDEX"],
-        kind="agent",
-        group=GROUP_AGENTS,
-        seen=seen,
-    )
-    for plugin, install in _installed_plugins(account):
+    key = f"claude_agents|{_folder_key(folder)}|{_folder_key(account)}"
+
+    def _build() -> list[Suggestion]:
+        seen: set[str] = set()
+        rows: list[Suggestion] = []
+        for root in _project_roots(folder):
+            rows += _definition_rows(
+                [(n, p) for n, p in _command_files(root / "agents") if n != "INDEX"],
+                kind="agent",
+                group=GROUP_AGENTS,
+                seen=seen,
+            )
         rows += _definition_rows(
-            _command_files(install / "agents"),
+            [(n, p) for n, p in _command_files(account / "agents") if n != "INDEX"],
             kind="agent",
             group=GROUP_AGENTS,
-            prefix=f"{plugin}:",
             seen=seen,
         )
-    return rows
+        for plugin, install in _installed_plugins(account):
+            rows += _definition_rows(
+                _command_files(install / "agents"),
+                kind="agent",
+                group=GROUP_AGENTS,
+                prefix=f"{plugin}:",
+                seen=seen,
+            )
+        return rows
+
+    return _cached_defs(key, _build, nonblocking=nonblocking)
 
 
-def codex_skills(folder: Path | None) -> list[Suggestion]:
+def codex_skills(folder: Path | None, *, nonblocking: bool = False) -> list[Suggestion]:
     """Codex's ``$`` list.
 
     The folder's ``.agents/skills`` (and its ``.claude`` twin) first, then the
     account's ``CODEX_HOME/skills``.
     """
-    seen: set[str] = set()
-    rows: list[Suggestion] = []
-    if folder is not None:
-        for root in (folder / ".agents", folder / ".claude"):
-            rows += _definition_rows(
-                _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
-            )
-    rows += _definition_rows(
-        _skill_dirs(codex_home() / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
-    )
-    return rows
+    home = codex_home()
+    key = f"codex_skills|{_folder_key(folder)}|{_folder_key(home)}"
+
+    def _build() -> list[Suggestion]:
+        seen: set[str] = set()
+        rows: list[Suggestion] = []
+        if folder is not None:
+            for root in (folder / ".agents", folder / ".claude"):
+                rows += _definition_rows(
+                    _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
+                )
+        rows += _definition_rows(
+            _skill_dirs(home / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
+        )
+        return rows
+
+    return _cached_defs(key, _build, nonblocking=nonblocking)
 
 
 # ---------------------------------------------- per-provider slash discovery
@@ -836,6 +944,7 @@ def codex_skills(folder: Path | None) -> list[Suggestion]:
 _GROK_INSPECT: dict[str, tuple[list[Suggestion], list[Suggestion]]] = {}
 _GROK_INSPECT_ASKED: dict[str, float] = {}
 _GROK_INSPECT_LOCKS: dict[str, threading.Lock] = {}
+_GROK_INSPECT_INFLIGHT: set[str] = set()
 _GROK_INSPECT_GUARD: Final[threading.Lock] = threading.Lock()
 
 
@@ -869,7 +978,9 @@ def _dsh_home() -> Path:
     return Path(raw).expanduser() if raw else Path.home() / ".dsh"
 
 
-def _grok_inspect_cached(folder: Path | None) -> tuple[list[Suggestion], list[Suggestion]] | None:
+def _grok_inspect_cached(
+    folder: Path | None, *, nonblocking: bool = False
+) -> tuple[list[Suggestion], list[Suggestion]] | None:
     """Cached ``grok inspect --json`` result for ``folder``, or ``None`` on failure."""
     key = _folder_key(folder)
 
@@ -880,7 +991,7 @@ def _grok_inspect_cached(folder: Path | None) -> tuple[list[Suggestion], list[Su
         limit = _CLI_LIST_TTL_S if key in _GROK_INSPECT else _CLI_RETRY_S
         return time.monotonic() - asked < limit
 
-    if not fresh():
+    def _probe_locked() -> None:
         with _GROK_INSPECT_GUARD:
             lock = _GROK_INSPECT_LOCKS.setdefault(key, threading.Lock())
         with lock:
@@ -916,197 +1027,184 @@ def _grok_inspect_cached(folder: Path | None) -> tuple[list[Suggestion], list[Su
                     ]
                     _GROK_INSPECT[key] = (skills, agents)
                 _GROK_INSPECT_ASKED[key] = time.monotonic()
+
+    if not fresh():
+        if nonblocking:
+            with _GROK_INSPECT_GUARD:
+                if key not in _GROK_INSPECT_INFLIGHT:
+                    _GROK_INSPECT_INFLIGHT.add(key)
+
+                    def _bg() -> None:
+                        try:
+                            _probe_locked()
+                        finally:
+                            with _GROK_INSPECT_GUARD:
+                                _GROK_INSPECT_INFLIGHT.discard(key)
+
+                    threading.Thread(target=_bg, name="typeahead-grok-probe", daemon=True).start()
+            return _GROK_INSPECT.get(key)
+        _probe_locked()
     return _GROK_INSPECT.get(key)
 
 
-def grok_agents(folder: Path | None) -> list[Suggestion]:
+def grok_agents(folder: Path | None, *, nonblocking: bool = False) -> list[Suggestion]:
     """Grok Build's subagents for ``@name`` from ``grok inspect --json``."""
-    inspected = _grok_inspect_cached(folder)
+    inspected = _grok_inspect_cached(folder, nonblocking=nonblocking)
     return list(inspected[1]) if inspected is not None else []
 
 
-def grok_slash(folder: Path | None) -> list[Suggestion]:
+def grok_slash(folder: Path | None, *, nonblocking: bool = False) -> list[Suggestion]:
     """Grok Build's ``/`` list: user-invocable skills from ``grok inspect --json`` or disk."""
-    inspected = _grok_inspect_cached(folder)
+    inspected = _grok_inspect_cached(folder, nonblocking=nonblocking)
     if inspected is not None:
         return list(inspected[0])
-    seen: set[str] = set()
-    rows: list[Suggestion] = []
-    if folder is not None:
-        for root in (folder / ".grok", folder / ".agents", folder / ".claude", folder / ".cursor"):
-            rows += _definition_rows(
-                _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
-            )
     home = Path.home()
-    for root in (_grok_home(), home / ".agents", home / ".claude", home / ".cursor"):
-        rows += _definition_rows(
-            _skill_dirs(root / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
-        )
-    return rows
+    grok_dir = _grok_home()
+    key = f"grok_slash|{_folder_key(folder)}|{_folder_key(home)}|{_folder_key(grok_dir)}"
+
+    def _build() -> list[Suggestion]:
+        seen: set[str] = set()
+        rows: list[Suggestion] = []
+        if folder is not None:
+            for root in (
+                folder / ".grok",
+                folder / ".agents",
+                folder / ".claude",
+                folder / ".cursor",
+            ):
+                rows += _definition_rows(
+                    _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
+                )
+        for root in (grok_dir, home / ".agents", home / ".claude", home / ".cursor"):
+            rows += _definition_rows(
+                _skill_dirs(root / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
+            )
+        return rows
+
+    return _cached_defs(key, _build, nonblocking=nonblocking)
 
 
-def agy_slash(folder: Path | None) -> list[Suggestion]:
+def agy_slash(folder: Path | None, *, nonblocking: bool = False) -> list[Suggestion]:
     """Antigravity's ``/`` list: native print-mode agentic commands and disk skills."""
-    builtins: list[Suggestion] = [
-        Suggestion(
-            value="compact",
-            label="compact",
-            hint="Summarize conversation to free context window",
-            kind="command",
-            group=GROUP_CLI,
-            argument_hint="[message]",
-        ),
-        Suggestion(
-            value="goal",
-            label="goal",
-            hint="Run autonomously until the goal is verified complete",
-            kind="command",
-            group=GROUP_CLI,
-            argument_hint="<objective>",
-        ),
-        Suggestion(
-            value="plan",
-            label="plan",
-            hint="Explore the codebase and draft a reviewable implementation plan",
-            kind="command",
-            group=GROUP_CLI,
-            argument_hint="[task]",
-        ),
-        Suggestion(
-            value="boost",
-            label="boost",
-            hint="Run multi-agent deep reasoning loops on a complex task",
-            kind="command",
-            group=GROUP_CLI,
-            argument_hint="<task>",
-        ),
-        Suggestion(
-            value="browser",
-            label="browser",
-            hint="Delegate web browsing and UI verification to the browser subagent",
-            kind="command",
-            group=GROUP_CLI,
-            argument_hint="<task>",
-        ),
-        Suggestion(
-            value="grill-me",
-            label="grill-me",
-            hint="Align on a plan through an interactive Q&A interview",
-            kind="command",
-            group=GROUP_CLI,
-            argument_hint="[task]",
-        ),
-        Suggestion(
-            value="learn",
-            label="learn",
-            hint="Capture session corrections as persistent rules or skills",
-            kind="command",
-            group=GROUP_CLI,
-            argument_hint="[instruction]",
-        ),
-        Suggestion(
-            value="swarm",
-            label="swarm",
-            hint="Run a swarm of named workers on a shared message board",
-            kind="command",
-            group=GROUP_CLI,
-            argument_hint="<task>",
-        ),
-        Suggestion(
-            value="teamwork",
-            label="teamwork",
-            hint="Launch a collaborative multi-agent team",
-            kind="command",
-            group=GROUP_CLI,
-            argument_hint="<task>",
-        ),
-        Suggestion(
-            value="schedule",
-            label="schedule",
-            hint="Set a one-shot timer or recurring schedule",
-            kind="command",
-            group=GROUP_CLI,
-            argument_hint="<when> <task>",
-        ),
-    ]
-    seen: set[str] = {r.value for r in builtins}
-    rows: list[Suggestion] = []
-    if folder is not None:
-        for root in (folder / ".agents", folder / ".agent"):
-            rows += _definition_rows(
-                _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
-            )
-    gemini_dir = Path.home() / ".gemini"
-    for base in (
-        gemini_dir / "config" / "skills",
-        gemini_dir / "antigravity-cli" / "skills",
-        gemini_dir / "skills",
-        gemini_dir / "antigravity-cli" / "builtin" / "skills",
-    ):
-        rows += _definition_rows(
-            _skill_dirs(base), kind="skill", group=GROUP_ACCOUNT, seen=seen
+    home = Path.home()
+    key = f"agy_slash|{_folder_key(folder)}|{_folder_key(home)}"
+
+    def _build() -> list[Suggestion]:
+        specs: tuple[tuple[str, str, str], ...] = (
+            ("compact", "Summarize conversation to free context window", "[message]"),
+            ("goal", "Run autonomously until the goal is verified complete", "<objective>"),
+            ("plan", "Explore the codebase and draft a reviewable implementation plan", "[task]"),
+            ("boost", "Run multi-agent deep reasoning loops on a complex task", "<task>"),
+            (
+                "browser",
+                "Delegate web browsing and UI verification to the browser subagent",
+                "<task>",
+            ),
+            ("grill-me", "Align on a plan through an interactive Q&A interview", "[task]"),
+            ("learn", "Capture session corrections as persistent rules or skills", "[instruction]"),
+            ("swarm", "Run a swarm of named workers on a shared message board", "<task>"),
+            ("teamwork", "Launch a collaborative multi-agent team", "<task>"),
+            ("schedule", "Set a one-shot timer or recurring schedule", "<when> <task>"),
         )
-    plugins_dir = gemini_dir / "config" / "plugins"
-    if plugins_dir.is_dir():
-        try:
-            plugin_entries = sorted(os.scandir(plugins_dir), key=lambda e: e.name.lower())
-        except OSError as exc:
-            log.debug("typeahead: could not scan %s: %s", plugins_dir, exc)
-            plugin_entries = []
-        for entry in plugin_entries:
-            if _hidden(entry.name):
-                continue
-            try:
-                if not entry.is_dir(follow_symlinks=True):
-                    continue
-            except OSError as exc:
-                log.debug("typeahead: skipping unreadable plugin entry %s: %s", entry.name, exc)
-                continue
-            rows += _definition_rows(
-                _skill_dirs(Path(entry.path) / "skills"),
-                kind="skill",
-                group=GROUP_PLUGINS,
-                seen=seen,
+        builtins: list[Suggestion] = [
+            Suggestion(
+                value=name,
+                label=name,
+                hint=hint,
+                kind="command",
+                group=GROUP_CLI,
+                argument_hint=arg,
             )
-    return builtins + rows
+            for name, hint, arg in specs
+        ]
+        seen: set[str] = {r.value for r in builtins}
+        rows: list[Suggestion] = []
+        if folder is not None:
+            for root in (folder / ".agents", folder / ".agent"):
+                rows += _definition_rows(
+                    _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
+                )
+        gemini_dir = home / ".gemini"
+        for base in (
+            gemini_dir / "config" / "skills",
+            gemini_dir / "antigravity-cli" / "skills",
+            gemini_dir / "skills",
+            gemini_dir / "antigravity-cli" / "builtin" / "skills",
+        ):
+            rows += _definition_rows(
+                _skill_dirs(base), kind="skill", group=GROUP_ACCOUNT, seen=seen
+            )
+        plugins_dir = gemini_dir / "config" / "plugins"
+        if plugins_dir.is_dir():
+            try:
+                plugin_entries = sorted(os.scandir(plugins_dir), key=lambda e: e.name.lower())
+            except OSError as exc:
+                log.debug("typeahead: could not scan %s: %s", plugins_dir, exc)
+                plugin_entries = []
+            for entry in plugin_entries:
+                if _hidden(entry.name):
+                    continue
+                try:
+                    if not entry.is_dir(follow_symlinks=True):
+                        continue
+                except OSError as exc:
+                    log.debug(
+                        "typeahead: skipping unreadable plugin entry %s: %s", entry.name, exc
+                    )
+                    continue
+                rows += _definition_rows(
+                    _skill_dirs(Path(entry.path) / "skills"),
+                    kind="skill",
+                    group=GROUP_PLUGINS,
+                    seen=seen,
+                )
+        return builtins + rows
+
+    return _cached_defs(key, _build, nonblocking=nonblocking)
 
 
-def codex_slash(folder: Path | None) -> list[Suggestion]:
+def codex_slash(folder: Path | None, *, nonblocking: bool = False) -> list[Suggestion]:
     """Codex's ``/`` list: Codex-executed commands and legacy ``$CODEX_HOME/prompts``."""
     del folder
-    builtins: list[Suggestion] = [
-        Suggestion(
-            value="compact",
-            label="compact",
-            hint="Compact conversation context via Codex app-server",
+    home = codex_home()
+    key = f"codex_slash|{_folder_key(home)}"
+
+    def _build() -> list[Suggestion]:
+        builtins: list[Suggestion] = [
+            Suggestion(
+                value="compact",
+                label="compact",
+                hint="Compact conversation context via Codex app-server",
+                kind="command",
+                group=GROUP_CLI,
+            ),
+            Suggestion(
+                value="review",
+                label="review",
+                hint="Review uncommitted changes, a branch, or custom instructions",
+                kind="command",
+                group=GROUP_CLI,
+                argument_hint="[--base <branch>|--commit <sha>|instructions]",
+            ),
+            Suggestion(
+                value="init",
+                label="init",
+                hint="Create or update AGENTS.md with repository instructions",
+                kind="command",
+                group=GROUP_CLI,
+            ),
+        ]
+        seen: set[str] = {r.value for r in builtins}
+        prompts = _definition_rows(
+            _command_files(home / "prompts"),
             kind="command",
-            group=GROUP_CLI,
-        ),
-        Suggestion(
-            value="review",
-            label="review",
-            hint="Review uncommitted changes, a branch, or custom instructions",
-            kind="command",
-            group=GROUP_CLI,
-            argument_hint="[--base <branch>|--commit <sha>|instructions]",
-        ),
-        Suggestion(
-            value="init",
-            label="init",
-            hint="Create or update AGENTS.md with repository instructions",
-            kind="command",
-            group=GROUP_CLI,
-        ),
-    ]
-    seen: set[str] = {r.value for r in builtins}
-    prompts = _definition_rows(
-        _command_files(codex_home() / "prompts"),
-        kind="command",
-        group=GROUP_ACCOUNT,
-        prefix="prompts:",
-        seen=seen,
-    )
-    return builtins + prompts
+            group=GROUP_ACCOUNT,
+            prefix="prompts:",
+            seen=seen,
+        )
+        return builtins + prompts
+
+    return _cached_defs(key, _build, nonblocking=nonblocking)
 
 
 def _opencode_json_commands(folder: Path | None) -> list[Suggestion]:
@@ -1167,113 +1265,129 @@ def opencode_command_names(folder: Path | None) -> set[str]:
     return names
 
 
-def opencode_slash(folder: Path | None) -> list[Suggestion]:
+def opencode_slash(folder: Path | None, *, nonblocking: bool = False) -> list[Suggestion]:
     """OpenCode's ``/`` list: ``--command`` built-ins, custom commands, and skills."""
-    builtins: list[Suggestion] = [
-        Suggestion(
-            value="init",
-            label="init",
-            hint="Analyze repository and create or update AGENTS.md",
-            kind="command",
-            group=GROUP_CLI,
-        ),
-        Suggestion(
-            value="review",
-            label="review",
-            hint="Review uncommitted changes, a commit, branch, or pull request",
-            kind="command",
-            group=GROUP_CLI,
-            argument_hint="[commit|branch|pr]",
-        ),
-    ]
-    seen: set[str] = {r.value for r in builtins}
-    rows: list[Suggestion] = []
-    if folder is not None:
+    home = Path.home()
+    key = f"opencode_slash|{_folder_key(folder)}|{_folder_key(home)}"
+
+    def _build() -> list[Suggestion]:
+        builtins: list[Suggestion] = [
+            Suggestion(
+                value="init",
+                label="init",
+                hint="Analyze repository and create or update AGENTS.md",
+                kind="command",
+                group=GROUP_CLI,
+            ),
+            Suggestion(
+                value="review",
+                label="review",
+                hint="Review uncommitted changes, a commit, branch, or pull request",
+                kind="command",
+                group=GROUP_CLI,
+                argument_hint="[commit|branch|pr]",
+            ),
+        ]
+        seen: set[str] = {r.value for r in builtins}
+        rows: list[Suggestion] = []
+        if folder is not None:
+            for sub in ("command", "commands"):
+                rows += _definition_rows(
+                    _command_files(folder / ".opencode" / sub),
+                    kind="command",
+                    group=GROUP_PROJECT,
+                    seen=seen,
+                )
+            for root in (folder / ".opencode", folder / ".agents"):
+                for sub in ("skill", "skills"):
+                    rows += _definition_rows(
+                        _skill_dirs(root / sub), kind="skill", group=GROUP_PROJECT, seen=seen
+                    )
+        user_root = home / ".config" / "opencode"
         for sub in ("command", "commands"):
             rows += _definition_rows(
-                _command_files(folder / ".opencode" / sub),
+                _command_files(user_root / sub), kind="command", group=GROUP_ACCOUNT, seen=seen
+            )
+        for sub in ("skill", "skills"):
+            rows += _definition_rows(
+                _skill_dirs(user_root / sub), kind="skill", group=GROUP_ACCOUNT, seen=seen
+            )
+        for row in _opencode_json_commands(folder):
+            if row.value not in seen:
+                seen.add(row.value)
+                rows.append(row)
+        return builtins + rows
+
+    return _cached_defs(key, _build, nonblocking=nonblocking)
+
+
+def kimi_slash(folder: Path | None, *, nonblocking: bool = False) -> list[Suggestion]:
+    """Kimi Code's ``/`` list: native headless ``/goal`` and disk skills."""
+    home = Path.home()
+    key = f"kimi_slash|{_folder_key(folder)}|{_folder_key(home)}"
+
+    def _build() -> list[Suggestion]:
+        builtins: list[Suggestion] = [
+            Suggestion(
+                value="goal",
+                label="goal",
+                hint="Start an autonomous goal run until verified complete",
+                kind="command",
+                group=GROUP_CLI,
+                argument_hint="<objective>",
+            ),
+        ]
+        seen: set[str] = {r.value for r in builtins}
+        rows: list[Suggestion] = []
+        if folder is not None:
+            for root in (folder / ".kimi-code", folder / ".agents"):
+                rows += _definition_rows(
+                    _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
+                )
+        for root in (home / ".kimi-code", home / ".agents"):
+            rows += _definition_rows(
+                _skill_dirs(root / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
+            )
+        return builtins + rows
+
+    return _cached_defs(key, _build, nonblocking=nonblocking)
+
+
+def cursor_slash(folder: Path | None, *, nonblocking: bool = False) -> list[Suggestion]:
+    """Cursor CLI's ``/`` list: custom commands and skills on disk."""
+    home = Path.home()
+    key = f"cursor_slash|{_folder_key(folder)}|{_folder_key(home)}"
+
+    def _build() -> list[Suggestion]:
+        seen: set[str] = set()
+        rows: list[Suggestion] = []
+        if folder is not None:
+            rows += _definition_rows(
+                _command_files(folder / ".cursor" / "commands"),
                 kind="command",
                 group=GROUP_PROJECT,
                 seen=seen,
             )
-        for root in (folder / ".opencode", folder / ".agents"):
-            for sub in ("skill", "skills"):
+            for root in (folder / ".cursor", folder / ".agents"):
                 rows += _definition_rows(
-                    _skill_dirs(root / sub), kind="skill", group=GROUP_PROJECT, seen=seen
+                    _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
                 )
-    user_root = Path.home() / ".config" / "opencode"
-    for sub in ("command", "commands"):
         rows += _definition_rows(
-            _command_files(user_root / sub), kind="command", group=GROUP_ACCOUNT, seen=seen
-        )
-    for sub in ("skill", "skills"):
-        rows += _definition_rows(
-            _skill_dirs(user_root / sub), kind="skill", group=GROUP_ACCOUNT, seen=seen
-        )
-    for row in _opencode_json_commands(folder):
-        if row.value not in seen:
-            seen.add(row.value)
-            rows.append(row)
-    return builtins + rows
-
-
-def kimi_slash(folder: Path | None) -> list[Suggestion]:
-    """Kimi Code's ``/`` list: native headless ``/goal`` and disk skills."""
-    builtins: list[Suggestion] = [
-        Suggestion(
-            value="goal",
-            label="goal",
-            hint="Start an autonomous goal run until verified complete",
+            _command_files(home / ".cursor" / "commands"),
             kind="command",
-            group=GROUP_CLI,
-            argument_hint="<objective>",
-        ),
-    ]
-    seen: set[str] = {r.value for r in builtins}
-    rows: list[Suggestion] = []
-    if folder is not None:
-        for root in (folder / ".kimi-code", folder / ".agents"):
-            rows += _definition_rows(
-                _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
-            )
-    home = Path.home()
-    for root in (home / ".kimi-code", home / ".agents"):
-        rows += _definition_rows(
-            _skill_dirs(root / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
-        )
-    return builtins + rows
-
-
-def cursor_slash(folder: Path | None) -> list[Suggestion]:
-    """Cursor CLI's ``/`` list: custom commands and skills on disk."""
-    seen: set[str] = set()
-    rows: list[Suggestion] = []
-    if folder is not None:
-        rows += _definition_rows(
-            _command_files(folder / ".cursor" / "commands"),
-            kind="command",
-            group=GROUP_PROJECT,
+            group=GROUP_ACCOUNT,
             seen=seen,
         )
-        for root in (folder / ".cursor", folder / ".agents"):
+        for root in (home / ".cursor", home / ".agents"):
             rows += _definition_rows(
-                _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
+                _skill_dirs(root / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
             )
-    home = Path.home()
-    rows += _definition_rows(
-        _command_files(home / ".cursor" / "commands"),
-        kind="command",
-        group=GROUP_ACCOUNT,
-        seen=seen,
-    )
-    for root in (home / ".cursor", home / ".agents"):
-        rows += _definition_rows(
-            _skill_dirs(root / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
-        )
-    return rows
+        return rows
+
+    return _cached_defs(key, _build, nonblocking=nonblocking)
 
 
-def devin_slash(folder: Path | None) -> list[Suggestion]:
+def devin_slash(folder: Path | None, *, nonblocking: bool = False) -> list[Suggestion]:
     """Devin's ``/`` list: ACP-reported commands when available, plus project/user skills."""
     rows: list[Suggestion] = []
     seen: set[str] = set()
@@ -1295,59 +1409,80 @@ def devin_slash(folder: Path | None) -> list[Suggestion]:
                     aliases=row.aliases,
                 )
             )
-    if folder is not None:
-        rows += _definition_rows(
-            _skill_dirs(folder / ".agents" / "skills"),
-            kind="skill",
-            group=GROUP_PROJECT,
-            seen=seen,
-        )
-    rows += _definition_rows(
-        _skill_dirs(Path.home() / ".agents" / "skills"),
-        kind="skill",
-        group=GROUP_ACCOUNT,
-        seen=seen,
-    )
-    return rows
+    home = Path.home()
+    disk_key = f"devin_disk_skills|{_folder_key(folder)}|{_folder_key(home)}"
 
-
-def dsh_slash(folder: Path | None) -> list[Suggestion]:
-    """DeepSeek Harness's ``/`` list: skills natively resolved by ``dsh-tool-skill``."""
-    seen: set[str] = set()
-    rows: list[Suggestion] = []
-    if folder is not None:
-        for root in (folder / ".dsh", folder / ".agents"):
-            rows += _definition_rows(
-                _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
+    def _build_disk() -> list[Suggestion]:
+        disk_seen: set[str] = set()
+        disk_rows: list[Suggestion] = []
+        if folder is not None:
+            disk_rows += _definition_rows(
+                _skill_dirs(folder / ".agents" / "skills"),
+                kind="skill",
+                group=GROUP_PROJECT,
+                seen=disk_seen,
             )
-    for root in (_dsh_home(), Path.home() / ".agents"):
-        rows += _definition_rows(
-            _skill_dirs(root / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
+        disk_rows += _definition_rows(
+            _skill_dirs(home / ".agents" / "skills"),
+            kind="skill",
+            group=GROUP_ACCOUNT,
+            seen=disk_seen,
         )
+        return disk_rows
+
+    for disk_row in _cached_defs(disk_key, _build_disk, nonblocking=nonblocking):
+        if disk_row.value not in seen:
+            seen.add(disk_row.value)
+            rows.append(disk_row)
     return rows
 
 
-def _provider_slash(runner: str, folder: Path | None, *, surface: str) -> list[Suggestion]:
+def dsh_slash(folder: Path | None, *, nonblocking: bool = False) -> list[Suggestion]:
+    """DeepSeek Harness's ``/`` list: skills natively resolved by ``dsh-tool-skill``."""
+    home = Path.home()
+    dsh_dir = _dsh_home()
+    key = f"dsh_slash|{_folder_key(folder)}|{_folder_key(home)}|{_folder_key(dsh_dir)}"
+
+    def _build() -> list[Suggestion]:
+        seen: set[str] = set()
+        rows: list[Suggestion] = []
+        if folder is not None:
+            for root in (folder / ".dsh", folder / ".agents"):
+                rows += _definition_rows(
+                    _skill_dirs(root / "skills"), kind="skill", group=GROUP_PROJECT, seen=seen
+                )
+        for root in (dsh_dir, home / ".agents"):
+            rows += _definition_rows(
+                _skill_dirs(root / "skills"), kind="skill", group=GROUP_ACCOUNT, seen=seen
+            )
+        return rows
+
+    return _cached_defs(key, _build, nonblocking=nonblocking)
+
+
+def _provider_slash(
+    runner: str, folder: Path | None, *, surface: str, nonblocking: bool = False
+) -> list[Suggestion]:
     """Combine thread-owned slash commands with provider-specific commands/skills."""
     provider_rows: list[Suggestion]
     if runner == "agy-cli":
-        provider_rows = agy_slash(folder)
+        provider_rows = agy_slash(folder, nonblocking=nonblocking)
     elif runner == "codex-cli":
-        provider_rows = codex_slash(folder)
+        provider_rows = codex_slash(folder, nonblocking=nonblocking)
     elif runner == "grok-cli":
-        provider_rows = grok_slash(folder)
+        provider_rows = grok_slash(folder, nonblocking=nonblocking)
     elif runner == "opencode-cli":
-        provider_rows = opencode_slash(folder)
+        provider_rows = opencode_slash(folder, nonblocking=nonblocking)
     elif runner == "kimi-cli":
-        provider_rows = kimi_slash(folder)
+        provider_rows = kimi_slash(folder, nonblocking=nonblocking)
     elif runner == "cursor-cli":
-        provider_rows = cursor_slash(folder)
+        provider_rows = cursor_slash(folder, nonblocking=nonblocking)
     elif runner == "devin-cli":
-        provider_rows = devin_slash(folder)
+        provider_rows = devin_slash(folder, nonblocking=nonblocking)
     elif runner == "dsh-cli":
-        provider_rows = dsh_slash(folder)
+        provider_rows = dsh_slash(folder, nonblocking=nonblocking)
     else:
-        provider_rows = claude_slash(folder)
+        provider_rows = claude_slash(folder, nonblocking=nonblocking)
     if surface == "agent":
         from dodaios.agent_chat import thread_commands
 
@@ -1434,10 +1569,29 @@ class _FileEntry:
     name: str
     is_dir: bool
     depth: int
+    name_lower: str = ""
+    path_lower: str = ""
+    parent_hint: str = ""
+
+
+def _make_file_entry(path: str, name: str, is_dir: bool, depth: int) -> _FileEntry:
+    parent_hint = str(PurePosixPath(path).parent) if depth > 0 else ""
+    return _FileEntry(
+        path=path,
+        name=name,
+        is_dir=is_dir,
+        depth=depth,
+        name_lower=name.lower(),
+        path_lower=path.lower(),
+        parent_hint=parent_hint,
+    )
 
 
 #: folder -> (walked_at, entries, truncated)
 _walk_cache: dict[str, tuple[float, list[_FileEntry], bool]] = {}
+_walk_locks: dict[str, threading.Lock] = {}
+_walk_refreshing: set[str] = set()
+_walk_guard: Final[threading.Lock] = threading.Lock()
 
 
 def _skip_dir(name: str) -> bool:
@@ -1498,17 +1652,17 @@ def _git_entries(folder: Path) -> tuple[list[_FileEntry], bool] | None:
         if rel.endswith("/"):
             # An untracked nested checkout shows as its directory alone.
             rel = rel[:-1]
-            entry = _FileEntry(rel + "/", rel.rsplit("/", 1)[-1], True, rel.count("/"))
+            entry = _make_file_entry(rel + "/", rel.rsplit("/", 1)[-1], True, rel.count("/"))
             folders.setdefault(entry.path, entry)
             continue
         parts = rel.split("/")
-        files.append(_FileEntry(rel, parts[-1], False, len(parts) - 1))
+        files.append(_make_file_entry(rel, parts[-1], False, len(parts) - 1))
         for i in range(1, len(parts)):
             key = "/".join(parts[:i]) + "/"
             if key not in folders:
-                folders[key] = _FileEntry(key, parts[i - 1], True, i - 1)
+                folders[key] = _make_file_entry(key, parts[i - 1], True, i - 1)
     entries = list(folders.values()) + files
-    entries.sort(key=lambda e: (e.depth, not e.is_dir, e.path.lower()))
+    entries.sort(key=lambda e: (e.depth, not e.is_dir, e.path_lower))
     return entries, truncated
 
 
@@ -1542,11 +1696,11 @@ def _walk(folder: Path) -> tuple[list[_FileEntry], bool]:
                 continue
             child_rel = f"{rel}{entry.name}"
             if is_dir:
-                entries.append(_FileEntry(child_rel + "/", entry.name, True, depth))
+                entries.append(_make_file_entry(child_rel + "/", entry.name, True, depth))
                 if depth + 1 < _MAX_WALK_DEPTH:
                     queue.append((Path(entry.path), child_rel + "/", depth + 1))
             else:
-                entries.append(_FileEntry(child_rel, entry.name, False, depth))
+                entries.append(_make_file_entry(child_rel, entry.name, False, depth))
     return entries, truncated
 
 
@@ -1557,27 +1711,75 @@ def _safe_is_dir(entry: os.DirEntry[str]) -> bool:
         return False
 
 
-def _entries_for(folder: Path) -> tuple[list[_FileEntry], bool]:
+def _scan_and_store_folder(folder: Path, key: str) -> tuple[list[_FileEntry], bool]:
+    with _walk_guard:
+        lock = _walk_locks.setdefault(key, threading.Lock())
+    with lock:
+        now = time.monotonic()
+        cached = _walk_cache.get(key)
+        if cached and now - cached[0] < _WALK_TTL_S:
+            return cached[1], cached[2]
+        listed = _git_entries(folder)
+        entries, truncated = listed if listed is not None else _walk(folder)
+        done_at = time.monotonic()
+        with _walk_guard:
+            if key not in _walk_cache and len(_walk_cache) >= _MAX_CACHED_FOLDERS:
+                oldest = min(_walk_cache, key=lambda k: _walk_cache[k][0])
+                _walk_cache.pop(oldest, None)
+            _walk_cache[key] = (done_at, entries, truncated)
+        return entries, truncated
+
+
+def _schedule_folder_refresh(folder: Path, key: str) -> None:
+    with _walk_guard:
+        if key in _walk_refreshing:
+            return
+        _walk_refreshing.add(key)
+
+    def _run() -> None:
+        try:
+            _scan_and_store_folder(folder, key)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            log.debug("typeahead: background folder refresh failed for %s", folder, exc_info=True)
+        finally:
+            with _walk_guard:
+                _walk_refreshing.discard(key)
+
+    threading.Thread(target=_run, name="typeahead-walk-refresh", daemon=True).start()
+
+
+def _entries_for(folder: Path, *, nonblocking: bool = False) -> tuple[list[_FileEntry], bool]:
     key = str(folder)
     now = time.monotonic()
     cached = _walk_cache.get(key)
-    if cached and now - cached[0] < _WALK_TTL_S:
-        return cached[1], cached[2]
-    listed = _git_entries(folder)
-    entries, truncated = listed if listed is not None else _walk(folder)
-    if len(_walk_cache) >= _MAX_CACHED_FOLDERS:
-        oldest = min(_walk_cache, key=lambda k: _walk_cache[k][0])
-        _walk_cache.pop(oldest, None)
-    _walk_cache[key] = (now, entries, truncated)
-    return entries, truncated
+    if cached:
+        age = now - cached[0]
+        if age < _WALK_TTL_S:
+            return cached[1], cached[2]
+        if nonblocking and age < _WALK_STALE_TTL_S:
+            _schedule_folder_refresh(folder, key)
+            return cached[1], cached[2]
+    return _scan_and_store_folder(folder, key)
 
 
 def forget_folder(folder: str | Path | None = None) -> None:
     """Drop the cached walk (all folders when none is named) — tests and file changes."""
-    if folder is None:
-        _walk_cache.clear()
-    else:
-        _walk_cache.pop(str(Path(folder).expanduser()), None)
+    with _walk_guard:
+        if folder is None:
+            _walk_cache.clear()
+            _walk_refreshing.clear()
+        else:
+            key = str(Path(folder).expanduser())
+            _walk_cache.pop(key, None)
+            _walk_refreshing.discard(key)
+    with _DEF_GUARD:
+        if folder is None:
+            _DEF_CACHE.clear()
+            _DEF_REFRESHING.clear()
+        else:
+            needle = _folder_key(Path(folder).expanduser())
+            for cache_key in [k for k in _DEF_CACHE if needle and needle in k]:
+                _DEF_CACHE.pop(cache_key, None)
 
 
 def _subsequence(needle: str, haystack: str) -> bool:
@@ -1623,47 +1825,70 @@ def _walk_ignored_matches(folder: Path, query_lower: str, *, limit: int) -> list
                 if entry.path in guarded:
                     continue
                 if name_lower == query_lower:
-                    hits.append(_FileEntry(child_rel + "/", entry.name, True, depth))
+                    hits.append(_make_file_entry(child_rel + "/", entry.name, True, depth))
                     if len(hits) >= limit:
                         break
                 if depth + 1 < _MAX_WALK_DEPTH:
                     queue.append((Path(entry.path), child_rel + "/", depth + 1))
             elif name_lower == query_lower:
-                hits.append(_FileEntry(child_rel, entry.name, False, depth))
+                hits.append(_make_file_entry(child_rel, entry.name, False, depth))
                 if len(hits) >= limit:
                     break
-    hits.sort(key=lambda e: (e.depth, not e.is_dir, e.path.lower()))
+    hits.sort(key=lambda e: (e.depth, not e.is_dir, e.path_lower or e.path.lower()))
     return hits[:limit]
+
+
+def _subsequence_matches(
+    entries: list[_FileEntry], q: str, seen_direct: set[int]
+) -> list[_FileEntry]:
+    q0 = q[0]
+    q_len = len(q)
+    out: list[_FileEntry] = []
+    for e in entries:
+        if id(e) in seen_direct:
+            continue
+        name = e.name_lower or e.name.lower()
+        if len(name) >= q_len and q0 in name and _subsequence(q, name):
+            out.append(e)
+    return out
 
 
 def _rank_file_entries(entries: list[_FileEntry], q: str, limit: int) -> list[_FileEntry]:
     """Rank cached project entries against a lowercased query."""
     if not q:
         return entries[:limit]
-    ranked: list[tuple[int, int, str, _FileEntry]] = []
+    b0: list[_FileEntry] = []
+    b1: list[_FileEntry] = []
+    b2: list[_FileEntry] = []
     for e in entries:
-        name = e.name.lower()
-        path = e.path.lower()
+        name = e.name_lower or e.name.lower()
+        path = e.path_lower or e.path.lower()
         if name.startswith(q):
-            score = 0
+            b0.append(e)
         elif q in name:
-            score = 1
+            b1.append(e)
         elif q in path:
-            score = 2
-        elif len(q) >= 3 and _subsequence(q, name):
-            score = 3
-        else:
+            b2.append(e)
+    buckets = [b0, b1, b2]
+    if len(q) >= 3 and len(b0) + len(b1) + len(b2) < limit:
+        seen_direct = {id(e) for b in buckets for e in b}
+        buckets.append(_subsequence_matches(entries, q, seen_direct))
+    picked: list[_FileEntry] = []
+    for bucket in buckets:
+        if not bucket:
             continue
-        ranked.append((score, e.depth, path, e))
-    ranked.sort(key=lambda t: (t[0], t[1], t[2]))
-    return [e for _, _, _, e in ranked[:limit]]
+        bucket.sort(key=lambda e: (e.depth, e.path_lower or e.path.lower()))
+        picked.extend(bucket[: limit - len(picked)])
+        if len(picked) >= limit:
+            break
+    return picked
 
 
 def _merge_ignored_matches(
     folder: Path, q: str, picked: list[_FileEntry], limit: int
 ) -> list[_FileEntry]:
     """Add exact-name matches from gitignored/build directories when none were found."""
-    if not q or any(e.name.lower() == q for e in picked):
+    if not q or any((e.name_lower or e.name.lower()) == q for e in picked):
         return picked
     extra = _walk_ignored_matches(folder, q, limit=limit)
     if not extra:
@@ -1678,6 +1903,7 @@ def file_suggestions(
     *,
     limit: int = 40,
     include_ignored: bool = False,
+    nonblocking: bool = False,
 ) -> list[Suggestion]:
     """Files and folders under ``folder`` matching ``query``, nearest and best first.
 
@@ -1699,7 +1925,7 @@ def file_suggestions(
             return []
     except OSError:  # an unreadable folder has no files to offer
         return []
-    entries, _ = _entries_for(folder)
+    entries, _ = _entries_for(folder, nonblocking=nonblocking)
     q = query.strip().lower().replace("\\", "/")
     picked = _rank_file_entries(entries, q, limit)
     if include_ignored:
@@ -1708,7 +1934,7 @@ def file_suggestions(
         Suggestion(
             value=e.path,
             label=e.name + ("/" if e.is_dir else ""),
-            hint=str(PurePosixPath(e.path).parent) if e.depth > 0 else "",
+            hint=e.parent_hint or (str(PurePosixPath(e.path).parent) if e.depth > 0 else ""),
             kind="folder" if e.is_dir else "file",
             group=GROUP_FILES,
         )

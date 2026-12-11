@@ -384,6 +384,7 @@ async def get_typeahead(
         surface=surface,
         agent_id=agent_id,
         include_ignored=include_ignored,
+        nonblocking=True,
     )
 
 

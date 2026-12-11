@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AgentComposer } from "@/components/agentchat/AgentComposer";
 import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
+import { resetTypeaheadCache } from "@/components/agentchat/useComposerTypeahead";
 import { EMPTY_TIMELINE } from "@/components/agentchat/reduce";
 import { useAgentSessionStore as useAgentChatStore, useAgentChatStore as useJarvisChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
@@ -113,6 +114,7 @@ describe("composer typeahead", () => {
   let sent: string[];
 
   beforeEach(() => {
+    resetTypeaheadCache();
     window.localStorage.clear();
     useEventStore.setState({ connected: true, wsWarming: false, assistantName: "Jarvis" });
     sent = [];
@@ -354,6 +356,45 @@ describe("composer typeahead", () => {
     await waitFor(() => expect(screen.getByTestId("node-request-chip").textContent).toBe("Dodaios Slides"));
     expect(box().textContent).toBe("");
     expect(box().getAttribute("data-placeholder")).toBe("What should this presentation be about?");
+  });
+
+  it("prefetches / and @ on idle so subsequent keystrokes open synchronously without Looking...", async () => {
+    seed(catalog(["/", "@"]));
+    composer();
+    // Wait for idle prefetch (180ms) to populate module-level caches.
+    await waitFor(
+      () => {
+        const triggers = fetchMock.mock.calls
+          .filter((c) => String(c[0]).includes("/api/agent-chat/typeahead"))
+          .map((c) => new URL(String(c[0]), "http://x").searchParams.get("trigger"));
+        expect(triggers).toContain("/");
+        expect(triggers).toContain("@");
+      },
+      { timeout: 1000 },
+    );
+    const callsBeforeType = fetchMock.mock.calls.length;
+
+    // Typing "@" now renders items synchronously without any "Looking…" placeholder or new fetch.
+    type("@");
+    expect(screen.queryByTestId("composer-typeahead-empty")).toBeNull();
+    expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual([
+      "@src/",
+      "@src/app.py",
+    ]);
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeType);
+
+    // Typing "@app" filters locally in RAM (truncated: false) with zero extra requests.
+    type("@app");
+    expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual([
+      "@src/app.py",
+    ]);
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeType);
+
+    // Typing "/" also renders synchronously from the prefetched cache.
+    type("/");
+    expect(screen.queryByTestId("composer-typeahead-empty")).toBeNull();
+    expect(screen.getAllByTestId("composer-typeahead-item")).toHaveLength(3);
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeType);
   });
 });
 
