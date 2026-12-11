@@ -4,6 +4,7 @@ import { FileText, ImageIcon } from "lucide-react";
 import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
 import { AnswerCodingAgents } from "@/components/agentchat/AnswerCodingAgents";
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
+import { PictureDisplayContext, PictureLayoutContext, type GalleryImage } from "@/components/agentchat/MediaPreview";
 import { sentPreviewFor } from "@/components/agentchat/sentPreviews";
 import { ApprovalRequestCard } from "@/components/agentchat/ApprovalRequestCard";
 import { CallRecap } from "@/components/agentchat/CallRecap";
@@ -55,35 +56,72 @@ export function isLongUserMessage(text: string): boolean {
   return false;
 }
 
+const CHAT_SCREENSHOT_THUMB_CLASS =
+  "h-24 w-36 rounded-xl border-border/50 bg-muted/20 transition-opacity hover:opacity-95";
+
 function AttachmentList({ attachments }: { attachments: readonly UserAttachment[] }) {
   if (!attachments.length) return null;
+  const images: { att: UserAttachment; src: string; label: string; key: string }[] = [];
+  const others: { att: UserAttachment; kind: ReturnType<typeof mediaKind>; key: string }[] = [];
+  attachments.forEach((att, idx) => {
+    const kind = att.url ? mediaKind(att.url) : null;
+    if (att.url && (att.kind === "image" || kind === "image")) {
+      const displaySrc = sentPreviewFor(att.name, att.url) ?? att.url;
+      images.push({ att, src: displaySrc, label: att.name || "image", key: `${att.name}-${idx}` });
+    } else {
+      others.push({ att, kind, key: `${att.name}-${idx}` });
+    }
+  });
+  const gallery: GalleryImage[] | undefined =
+    images.length > 1 ? images.map((img) => ({ src: img.src, label: img.label })) : undefined;
+
   return (
-    <div className="mb-2 flex flex-wrap justify-end gap-2">
-      {attachments.map((att, idx) => {
-        const kind = att.url ? mediaKind(att.url) : null;
-        if (att.url && (att.kind === "image" || kind === "image")) {
-          const displaySrc = sentPreviewFor(att.name, att.url) ?? att.url;
-          return (
-            <div key={`${att.name}-${idx}`} className="overflow-hidden rounded-2xl border border-border/60">
-              <MediaPreview src={displaySrc} label={att.name || "image"} kind="image" eager />
-            </div>
-          );
-        }
-        return (
+    <>
+      {images.length > 0 && (
+        <PictureDisplayContext.Provider value="shown">
           <div
-            key={`${att.name}-${idx}`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-card/70 px-2.5 py-1 text-xs text-muted-foreground"
+            data-testid="dodaios-user-screenshots"
+            className="mb-1.5 flex max-w-[min(68%,540px)] flex-wrap justify-end gap-1.5"
           >
-            {kind === "image" ? (
-              <ImageIcon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            ) : (
-              <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            )}
-            <span className="max-w-[200px] truncate">{att.name || "Attachment"}</span>
+            {images.map((img) => (
+              <span
+                key={img.key}
+                data-testid="dodaios-user-screenshot"
+                className="min-w-0 max-w-full shrink-0"
+              >
+                <MediaPreview
+                  src={img.src}
+                  label={img.label}
+                  kind="image"
+                  bare
+                  thumb
+                  eager
+                  gallery={gallery}
+                  thumbClassName={CHAT_SCREENSHOT_THUMB_CLASS}
+                />
+              </span>
+            ))}
           </div>
-        );
-      })}
-    </div>
+        </PictureDisplayContext.Provider>
+      )}
+      {others.length > 0 && (
+        <div className="mb-1.5 flex max-w-[min(68%,540px)] flex-wrap justify-end gap-1.5">
+          {others.map(({ att, kind, key }) => (
+            <div
+              key={key}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-card/70 px-2.5 py-1 text-xs text-muted-foreground"
+            >
+              {kind === "image" ? (
+                <ImageIcon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              ) : (
+                <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              )}
+              <span className="max-w-[200px] truncate">{att.name || "Attachment"}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -219,7 +257,9 @@ const AssistantBubbles = memo(function AssistantBubbles({
               data-group-pos={groupPos}
               data-testid="dodaios-assistant-prose"
             >
-              <ChatMarkdown text={msg.text} />
+              <PictureLayoutContext.Provider value="compact">
+                <ChatMarkdown text={msg.text} />
+              </PictureLayoutContext.Provider>
             </div>
           </div>
         );
@@ -300,7 +340,9 @@ const TurnView = memo(function TurnView({
               data-group-pos={groupPos}
               data-testid="dodaios-assistant-prose"
             >
-              <ChatMarkdown text={seg.block.text} />
+              <PictureLayoutContext.Provider value="compact">
+                <ChatMarkdown text={seg.block.text} />
+              </PictureLayoutContext.Provider>
             </div>
           </div>
         );

@@ -407,6 +407,7 @@ export function MediaPreview({
   thumb = false,
   eager = false,
   gallery,
+  thumbClassName,
 }: {
   src: string;
   label: string;
@@ -416,6 +417,8 @@ export function MediaPreview({
   /** Prioritize immediate paint (e.g. user-attached prompt images) over lazy offscreen deferral. */
   eager?: boolean;
   gallery?: readonly GalleryImage[];
+  /** Optional class override for thumbnail tiles (e.g. smaller subtle chat screenshots). */
+  thumbClassName?: string;
 }) {
   const t = useT();
   const display = useContext(PictureDisplayContext);
@@ -510,7 +513,10 @@ export function MediaPreview({
             role="status"
             title={`${label}: ${unavailable}`}
             // A picture that will not load keeps its tile, so the row stays a row.
-            className="flex h-32 w-44 max-w-full flex-col items-center justify-center gap-1.5 rounded-lg border border-border/60 bg-muted/30 px-2 text-center text-xs text-muted-foreground"
+            className={cn(
+              "flex h-32 w-44 max-w-full flex-col items-center justify-center gap-1.5 rounded-lg border border-border/60 bg-muted/30 px-2 text-center text-xs text-muted-foreground",
+              thumbClassName,
+            )}
           >
             <AlertCircle aria-hidden className="h-4 w-4 shrink-0" />
             <span className="sr-only">{unavailable}</span>
@@ -529,7 +535,10 @@ export function MediaPreview({
               aria-label={fill(t("chat_media.expand"), { file: label })}
               // A thumbnail is a fixed tile, so the row never moves while the
               // picture loads, however wide or tall the picture is.
-              className="group relative block h-32 w-44 max-w-full overflow-hidden rounded-lg border border-border/60 bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className={cn(
+                "group relative block h-32 w-44 max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-border/60 bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                thumbClassName,
+              )}
             >
               <img
                 key={revision}

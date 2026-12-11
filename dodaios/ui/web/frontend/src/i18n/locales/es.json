@@ -10994,7 +10994,12 @@
     },
     "agent_link": {
       "open": "Abrir {thread} ({agent}) en el Agentic IDE",
-      "agent": "agente de código"
+      "agent": "agente de código",
+      "status_starting": "Iniciando",
+      "status_busy": "Trabajando",
+      "status_idle": "Inactivo",
+      "status_needs_input": "Esperando respuesta",
+      "status_needs_attention": "Requiere atención"
     },
     "code": {
       "copy": "Copiar el código para Dodaios",

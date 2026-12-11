@@ -10994,7 +10994,12 @@
     },
     "agent_link": {
       "open": "在 Agentic IDE 中打开 {thread}（{agent}）",
-      "agent": "编程智能体"
+      "agent": "编程智能体",
+      "status_starting": "正在启动",
+      "status_busy": "运行中",
+      "status_idle": "空闲",
+      "status_needs_input": "等待输入",
+      "status_needs_attention": "需要关注"
     },
     "code": {
       "copy": "复制给 Dodaios 的代码",

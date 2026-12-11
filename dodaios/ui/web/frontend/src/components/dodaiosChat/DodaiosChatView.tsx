@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAgentChat } from "@/components/agentchat/AgentChatStoreContext";
+import { PictureLayoutContext } from "@/components/agentchat/MediaPreview";
 import { PairConversationBoundary } from "@/components/agentchat/PairConversation";
 import { withoutAnsweredResults } from "@/components/agentchat/agentResults";
 import { withoutBackgroundNotices } from "@/components/agentchat/backgroundNotices";
@@ -292,6 +293,7 @@ function DodaiosChatContent() {
       data-empty="false"
     >
       <ScrollArea ref={setRoot} className="min-h-0 w-full flex-1">
+        <PictureLayoutContext.Provider value="compact">
         <div
           ref={columnRef}
           data-select-all
@@ -333,6 +335,7 @@ function DodaiosChatContent() {
             />
           )}
         </div>
+        </PictureLayoutContext.Provider>
       </ScrollArea>
 
       <div className="dodaios-chat-column relative px-6 pb-5 pt-2">

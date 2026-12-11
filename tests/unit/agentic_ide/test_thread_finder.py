@@ -198,8 +198,18 @@ def test_the_session_list_carries_the_code_and_a_link_resolves(tmp_path: Path) -
         assert by_id["found"] is True and by_id["session_id"] == A
         assert by_id["title"] == "Fix the login" and by_id["code"] == "3f9a2c"
         assert by_id["agent"] == "claude" and by_id["agent_label"]
+        assert by_id["state"] == "idle"
         by_code = client.get("/api/agent-chat/thread-links/3f9a2c").json()
         assert by_code["session_id"] == A
+        assert by_code["state"] == "idle"
+
+        # A failed turn reports needs_attention on the thread-link endpoint.
+        store.append_event(
+            A,
+            make_event("turn_finished", {"turn_id": "t1", "status": "error", "error": "boom"}),
+        )
+        failed = client.get(f"/api/agent-chat/thread-links/{A}").json()
+        assert failed["state"] == "needs_attention"
 
         # A front-page chat is not a coding thread, and a code nobody carries names none.
         assert client.get("/api/agent-chat/thread-links/aaaa11").json()["found"] is False

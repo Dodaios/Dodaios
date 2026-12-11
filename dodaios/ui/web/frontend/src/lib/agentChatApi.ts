@@ -400,6 +400,9 @@ export interface LeadThread {
   waiting: boolean;
 }
 
+/** Live status of a coding thread shown on inline thread chips. */
+export type ThreadLinkState = "starting" | "busy" | "idle" | "needs_input" | "needs_attention";
+
 /** The coding thread a chat link names (`GET /thread-links/{ref}`). */
 export interface ThreadLinkInfo {
   /** False when no thread answers to the reference (any more). */
@@ -415,6 +418,12 @@ export interface ThreadLinkInfo {
   /** The thread's provider id: names the logo of a thread that runs on an API model. */
   provider?: string;
   running?: boolean;
+  /** Current thread state when reported by the backend. */
+  state?: ThreadLinkState;
+  needs?: AgentChatSession["needs"];
+  outcome?: string;
+  pending_approvals?: string[];
+  pending_questions?: string[];
 }
 
 /** Title and coding agent of the thread a session id or a thread code names. */

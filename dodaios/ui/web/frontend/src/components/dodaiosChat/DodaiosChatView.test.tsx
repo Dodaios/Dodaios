@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -12,8 +12,12 @@ import {
   type TurnItem,
 } from "@/components/agentchat/reduce";
 import { chronological, typingRow } from "@/components/agentchat/chronology";
+import { resetThreadLinksForTests } from "@/components/agentic/threads/CodingAgentLink";
+import { useThreadChatStore } from "@/components/agentic/threads/threadModel";
 import { SidebarHead } from "@/components/layout/SidebarHead";
+import { useStatusLightStore } from "@/components/layout/statusLightStore";
 import { newestSent } from "@/hooks/useChatScrollFollow";
+import type { AgentChatSession } from "@/lib/agentChatApi";
 import { collectWaitingAgents, resolveBottomWorkingStatus } from "./DodaiosChatView";
 import {
   DodaiosMessageRow,
@@ -23,7 +27,13 @@ import {
 } from "./DodaiosMessageRow";
 import { DodaiosWorkingStatus } from "./DodaiosWorkingStatus";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetThreadLinksForTests();
+  useThreadChatStore.setState({ sessions: [], activeSession: null });
+  useStatusLightStore.setState({ light: null, error: false });
+  vi.unstubAllGlobals();
+});
 
 describe("DodaiosMessageRow", () => {
   it("shows 'Show more' toggle on long user prompts and expands/collapses on click", () => {
@@ -626,6 +636,160 @@ describe("DodaiosMessageRow", () => {
     const orderedAfter = chronological(tl.items);
     const afterIds = collectWaitingAgents(orderedAfter).map((a) => a.id);
     expect(afterIds).toEqual(["coding-thread:a", "coding-thread:c", "coding-thread:d"]);
+  });
+
+  it("renders live-updating status indicators on inline thread:<id> chips in assistant replies", async () => {
+    const threadId = "9f8e7d6c5b4a39281716151413121110";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          found: true,
+          session_id: threadId,
+          code: "9f8e7d",
+          title: "Fix chat screenshots",
+          agent: "claude",
+          agent_label: "Claude Code",
+          state: "idle",
+        }),
+      })),
+    );
+    const makeSession = (overrides: Partial<AgentChatSession>): AgentChatSession => ({
+      session_id: threadId,
+      code: "9f8e7d",
+      title: "Fix chat screenshots",
+      provider: "claude",
+      model: "opus",
+      effort: "high",
+      cwd: "/repo",
+      permission_mode: "auto",
+      vendor_session: null,
+      created_ms: 1_000,
+      updated_ms: 2_000,
+      message_count: 2,
+      preview: "",
+      running: false,
+      ...overrides,
+    });
+    useThreadChatStore.setState({ sessions: [makeSession({ running: true, message_count: 0 })] });
+
+    const item: TimelineItem = {
+      type: "turn",
+      id: "turn-thread-chip",
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      effort: "high",
+      runner: "agy-cli",
+      status: "done",
+      startedMs: 1_000,
+      durationMs: 2_000,
+      usage: null,
+      liveUsage: null,
+      costUsd: null,
+      error: null,
+      blocks: [
+        {
+          kind: "text",
+          id: "x-chip",
+          text: `Working on [Fix chat screenshots](thread:${threadId}).`,
+        },
+      ],
+    };
+
+    render(<DodaiosMessageRow item={item} onDecide={vi.fn()} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("coding-agent-link-status").getAttribute("data-status")).toBe("starting"),
+    );
+
+    const transitions: Array<[Partial<AgentChatSession>, string]> = [
+      [{ running: true, message_count: 2 }, "busy"],
+      [{ running: true, pending_questions: ["q1"] }, "needs_input"],
+      [{ running: false, outcome: "error" }, "needs_attention"],
+      [{ running: false, outcome: "done" }, "idle"],
+    ];
+    for (const [patch, expected] of transitions) {
+      act(() => {
+        useThreadChatStore.setState({ sessions: [makeSession(patch)] });
+      });
+      expect(screen.getByTestId("coding-agent-link-status").getAttribute("data-status")).toBe(expected);
+    }
+  });
+
+  it("renders user-attached screenshots as compact thumbnails that open full-size in the lightbox", () => {
+    const item: TimelineItem = {
+      type: "user",
+      id: "u-shots",
+      text: "Please check these two screenshots.",
+      attachments: [
+        { name: "shot-1.png", kind: "image", describedBy: "vision", url: "/api/outputs/shot-1.png" },
+        { name: "shot-2.png", kind: "image", describedBy: "vision", url: "/api/outputs/shot-2.png" },
+        { name: "notes.txt", kind: "file", describedBy: "text" },
+      ],
+      tsMs: 1_000,
+    };
+
+    render(<DodaiosMessageRow item={item} onDecide={vi.fn()} />);
+
+    const strip = screen.getByTestId("dodaios-user-screenshots");
+    expect(strip.className).toContain("flex-wrap");
+    expect(strip.className).toContain("justify-end");
+    expect(strip.className).toContain("max-w-[min(68%,540px)]");
+
+    const tiles = within(strip).getAllByTestId("dodaios-user-screenshot");
+    expect(tiles).toHaveLength(2);
+    for (const tile of tiles) {
+      const btn = within(tile).getByRole("button");
+      expect(btn.className).toContain("h-24");
+      expect(btn.className).toContain("w-36");
+      expect(btn.className).not.toContain("max-h-[520px]");
+      const img = within(tile).getByRole("img");
+      expect(img.className).toContain("object-cover");
+    }
+
+    // Clicking a thumbnail opens the full-size lightbox with gallery controls.
+    fireEvent.click(within(tiles[0]).getByRole("button"));
+    const viewer = screen.getByTestId("chat-media-viewer");
+    expect(within(viewer).getByRole("img", { name: "shot-1.png" }).className).toContain("object-contain");
+    expect(within(viewer).getByTestId("chat-media-gallery-count").textContent).toBe("1 of 2");
+  });
+
+  it("renders assistant markdown screenshots in compact layout with full-size lightbox on click", () => {
+    const item: TimelineItem = {
+      type: "turn",
+      id: "turn-shot",
+      provider: "anthropic",
+      model: "opus",
+      effort: "medium",
+      runner: "api",
+      status: "done",
+      startedMs: 1_000,
+      durationMs: 1_500,
+      usage: null,
+      liveUsage: null,
+      costUsd: null,
+      error: null,
+      blocks: [
+        {
+          kind: "text",
+          id: "x-shot",
+          text: "Here is the preview:\n\n![Captured UI](/api/outputs/captured.png)",
+        },
+      ],
+    };
+
+    render(<DodaiosMessageRow item={item} onDecide={vi.fn()} />);
+    const media = screen.getByTestId("chat-media");
+    expect(media.getAttribute("data-layout")).toBe("compact");
+    const img = screen.getByRole("img", { name: "Captured UI" });
+    expect(img.className).toContain("max-h-[200px]");
+    expect(img.className).not.toContain("max-h-[520px]");
+
+    fireEvent.click(screen.getByRole("button", { name: /Captured UI/ }));
+    const viewer = screen.getByTestId("chat-media-viewer");
+    expect(within(viewer).getByRole("img", { name: "Captured UI" }).getAttribute("src")).toBe(
+      "/api/outputs/captured.png",
+    );
   });
 });
 

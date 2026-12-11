@@ -1,11 +1,14 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
 import { chatUrlTransform, threadRefFromChatHref, threadRefFromMarkdownUrl } from "@/components/agentchat/chatLinks";
+import { useStatusLightStore } from "@/components/layout/statusLightStore";
+import type { AgentChatSession } from "@/lib/agentChatApi";
 import { useEventStore } from "@/store/events";
 import { useIdeThreadsStore } from "@/store/ideThreads";
-import { resetThreadLinksForTests } from "./CodingAgentLink";
+import { resetThreadLinksForTests, resolveCodingThreadChipStatus } from "./CodingAgentLink";
 import { copyThreadCode, shownThreadCode } from "./threadCode";
+import { useThreadChatStore } from "./threadModel";
 
 const ID = "3f9a2c41d0aa4b7e9c1f2a3b4c5d6e7f";
 
@@ -15,12 +18,36 @@ function answerWith(info: Record<string, unknown>) {
   return fetchMock;
 }
 
+function threadSession(overrides: Partial<AgentChatSession> = {}): AgentChatSession {
+  return {
+    session_id: ID,
+    code: "3f9a2c",
+    title: "Login page",
+    provider: "claude",
+    model: "opus",
+    effort: "medium",
+    cwd: "/repo",
+    permission_mode: "auto",
+    vendor_session: null,
+    created_ms: 1_000,
+    updated_ms: 2_000,
+    message_count: 2,
+    preview: "",
+    running: false,
+    ...overrides,
+  };
+}
+
 beforeEach(() => {
   resetThreadLinksForTests();
+  useThreadChatStore.setState({ sessions: [], activeSession: null });
+  useStatusLightStore.setState({ light: null, error: false });
   useEventStore.setState({ activeSection: "chats" });
 });
 afterEach(() => {
   cleanup();
+  useThreadChatStore.setState({ sessions: [], activeSession: null });
+  useStatusLightStore.setState({ light: null, error: false });
   vi.unstubAllGlobals();
 });
 
@@ -92,6 +119,118 @@ describe("a coding agent linked in a chat answer", () => {
     render(<ChatMarkdown text={`[#3f9a2c](thread:${ID}) and again [thread:${ID}](thread:${ID})`} />);
     await waitFor(() => expect(screen.getAllByTestId("coding-agent-link")[1].textContent).toContain("Login page"));
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows live status indicators for starting, busy, idle, needs_input, and needs_attention without extra polling", async () => {
+    const fetchMock = answerWith({ found: true, session_id: ID, code: "3f9a2c", title: "Login page", agent: "claude", agent_label: "Claude Code" });
+    useThreadChatStore.setState({
+      sessions: [threadSession({ running: true, message_count: 0 })],
+    });
+
+    render(<ChatMarkdown text={`See [Login page](thread:${ID}).`} />);
+    await waitFor(() => expect(screen.getByTestId("coding-agent-link").getAttribute("title")).toContain("Claude Code"));
+
+    // 1. starting (animated pulsing beacon)
+    let dot = screen.getByTestId("coding-agent-link-status");
+    expect(dot.getAttribute("data-status")).toBe("starting");
+    expect(dot.innerHTML).toContain("animate-ping");
+    expect(dot.innerHTML).toContain("bg-accent");
+    expect(screen.getByTestId("coding-agent-link").getAttribute("data-thread-status")).toBe("starting");
+
+    // 2. busy (animated pulsing beacon)
+    act(() => {
+      useThreadChatStore.setState({
+        sessions: [threadSession({ running: true, message_count: 3 })],
+      });
+    });
+    dot = screen.getByTestId("coding-agent-link-status");
+    expect(dot.getAttribute("data-status")).toBe("busy");
+    expect(dot.innerHTML).toContain("animate-ping");
+    expect(dot.innerHTML).toContain("bg-accent");
+
+    // 3. needs_input (amber/yellow warning dot)
+    act(() => {
+      useThreadChatStore.setState({
+        sessions: [threadSession({ running: true, pending_questions: ["q-1"] })],
+      });
+    });
+    dot = screen.getByTestId("coding-agent-link-status");
+    expect(dot.getAttribute("data-status")).toBe("needs_input");
+    expect(dot.className).toContain("bg-warning");
+
+    // 4. idle (green success dot)
+    act(() => {
+      useThreadChatStore.setState({
+        sessions: [threadSession({ running: false, outcome: "done" })],
+      });
+    });
+    dot = screen.getByTestId("coding-agent-link-status");
+    expect(dot.getAttribute("data-status")).toBe("idle");
+    expect(dot.className).toContain("bg-success");
+
+    // 5. needs_attention (red destructive dot on error or cancelled/stopped)
+    act(() => {
+      useThreadChatStore.setState({
+        sessions: [threadSession({ running: false, outcome: "error" })],
+      });
+    });
+    dot = screen.getByTestId("coding-agent-link-status");
+    expect(dot.getAttribute("data-status")).toBe("needs_attention");
+    expect(dot.className).toContain("bg-destructive");
+
+    act(() => {
+      useThreadChatStore.setState({
+        sessions: [threadSession({ running: false, outcome: "cancelled" })],
+      });
+    });
+    dot = screen.getByTestId("coding-agent-link-status");
+    expect(dot.getAttribute("data-status")).toBe("needs_attention");
+    expect(dot.className).toContain("bg-destructive");
+
+    // All live transitions came from the existing store with zero extra fetches.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("matches live store updates by short thread code and falls back to statusLight / link info", async () => {
+    answerWith({
+      found: true,
+      session_id: ID,
+      code: "3f9a2c",
+      title: "Login page",
+      agent: "codex",
+      agent_label: "Codex",
+      state: "busy",
+    });
+    render(<ChatMarkdown text="[Login page](thread:3f9a2c)" />);
+    await waitFor(() => expect(screen.getByTestId("coding-agent-link-status").getAttribute("data-status")).toBe("busy"));
+
+    // Status light push takes over when thread is not in the sessions list yet.
+    act(() => {
+      useStatusLightStore.setState({
+        light: {
+          counts: { running: 0, needs_you: 1 },
+          running: [],
+          needs_you: [{ kind: "thread", id: `thread:${ID}`, title: "Login page", state: "needs_input", link: { session_id: ID } }],
+          trouble: [],
+          findings: [],
+          tone: "warn",
+        },
+        error: false,
+      });
+    });
+    expect(screen.getByTestId("coding-agent-link-status").getAttribute("data-status")).toBe("needs_input");
+
+    // Pure resolver sanity checks for pending approvals and failed needs.
+    expect(
+      resolveCodingThreadChipStatus({
+        session: threadSession({ running: true, pending_approvals: ["a-1"] }),
+      }),
+    ).toBe("needs_input");
+    expect(
+      resolveCodingThreadChipStatus({
+        session: threadSession({ running: false, needs: "failed" }),
+      }),
+    ).toBe("needs_attention");
   });
 });
 
