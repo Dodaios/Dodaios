@@ -122,9 +122,10 @@ export interface AgentChatSession {
   /**
    * The name the coding CLI gave this conversation itself (Claude Code's
    * session title, Codex's thread name) — set on the IDE's own sessions while
-   * the stored title is still the first message's; absent otherwise.
+   * the stored title is still the first message's; `title_pending` is true
+   * while the CLI is still generating it.
    */
-  cli_title?: string;
+  cli_title?: string; title_pending?: boolean;
   /**
    * The thread's code: what the person gives Dodaios to name this coding
    * agent ("look at #3f9a2c"). Set on the IDE's own sessions.

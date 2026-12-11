@@ -32,6 +32,7 @@ import { showCodingGrid, showCodingThreads } from "./openCodingThread";
 import { useIdeProjectsFeed } from "./useIdeProjectsFeed";
 import { DayLine, FOCUS_RING, HOVER_ACTION, PROJECT_ACTIONS_SHOWN, ROW, ROW_HOVER_HIDDEN, ROW_HOVER_SHOWN, SectionLabel, StatusMark, TITLE_INSET, dropAbove } from "./threadTreeParts";
 import { TeamThreadIcon } from "./ThreadStartIcons";
+import { ThreadTitleText } from "./ThreadTitleText";
 import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, projectIdFor, setDraggedThread, shortAge, threadDayBreak, threadOrderMs, threadStatus, threadTitle, threadWorktree, threadsByProject, useThreadChatStore } from "./threadModel";
 
 /**
@@ -539,7 +540,7 @@ export function ThreadTree() {
         </span>
         {/* The full name shows over the name only: on the whole row it came
             up over the pull request card as well. */}
-        <span title={threadTitle(session)} className="min-w-0 flex-1 truncate">{threadTitle(session)}</span>
+        <ThreadTitleText session={session} className="min-w-0 flex-1" />
         {/* Marks on the right, one column each: its flag, its pull requests, where it works (worktree, cloud), what it is doing. */}
         <ThreadFlagMark sessionId={session.session_id} />
         <ThreadPullRequests

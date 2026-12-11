@@ -2702,3 +2702,58 @@ textarea:not(:focus)::selection {
     transform: scaleY(1);
   }
 }
+
+/* Coding thread title: quiet horizontal sheen while waiting for the coding CLI
+   to generate its native title, and a slim fading caret during the hand-typed
+   title reveal. */
+.thread-title-pending {
+  background-image: linear-gradient(
+    90deg,
+    hsl(var(--muted-foreground) / 0.65) 0%,
+    hsl(var(--muted-foreground) / 0.65) 36%,
+    hsl(var(--foreground) / 0.92) 50%,
+    hsl(var(--muted-foreground) / 0.65) 64%,
+    hsl(var(--muted-foreground) / 0.65) 100%
+  );
+  background-size: 220% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: thread-title-shimmer 1.9s ease-in-out infinite;
+}
+
+@keyframes thread-title-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+.thread-title-caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 0.95em;
+  margin-left: 1px;
+  vertical-align: -0.12em;
+  border-radius: 1px;
+  background-color: currentColor;
+  opacity: 0.65;
+  transition: opacity 180ms ease-out;
+}
+
+.thread-title-caret-done {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-title-pending {
+    background-image: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    -webkit-text-fill-color: currentColor;
+    animation: none;
+  }
+}

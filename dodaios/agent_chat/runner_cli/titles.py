@@ -38,6 +38,26 @@ _LATE_TITLE_RECHECK_S: Final[float] = 2.5
 #: Strong references to in-flight delayed disk-title / native-title tasks.
 _LATE_TITLE_TASKS: set[asyncio.Task[None]] = set()
 
+#: In-flight background native-title / late-disk-recheck refcounts per session.
+_PENDING_TITLE_COUNTS: dict[str, int] = {}
+
+
+def is_title_pending(session_id: str) -> bool:
+    """Return True while an async native-title or late disk-recheck task is in flight."""
+    return _PENDING_TITLE_COUNTS.get(session_id, 0) > 0
+
+
+def _mark_title_pending(session_id: str) -> None:
+    _PENDING_TITLE_COUNTS[session_id] = _PENDING_TITLE_COUNTS.get(session_id, 0) + 1
+
+
+def _clear_title_pending(session_id: str) -> None:
+    remaining = _PENDING_TITLE_COUNTS.get(session_id, 0) - 1
+    if remaining <= 0:
+        _PENDING_TITLE_COUNTS.pop(session_id, None)
+    else:
+        _PENDING_TITLE_COUNTS[session_id] = remaining
+
 
 def _opening_title_prompt(handle: TurnHandle, session: Any, fallback: str) -> str:
     """Resolve the topic prompt for naming an unnamed coding thread.
@@ -177,13 +197,17 @@ class _CliTitleTracker:
         native_fn = self.native_fn
         prompt = self.desc
 
+        session_id = str(self.session.session_id)
+
         async def _run() -> None:
+            found = False
             try:
                 title = clean_native_title(await asyncio.to_thread(native_fn, prompt))
                 if not title:
                     return
                 self.generated_title = title
                 await _sync_cli_title(self.handle, self.session, self.kept, title)
+                found = bool(self.kept[0])
                 await self.record_if_ready(self.vendor_session)
             except asyncio.CancelledError:
                 raise
@@ -191,6 +215,17 @@ class _CliTitleTracker:
                 log.debug(
                     "agent chat %s: native CLI title failed: %s", self.session.session_id, exc
                 )
+            finally:
+                _clear_title_pending(session_id)
+                if not found and not self.kept[0] and not is_title_pending(session_id):
+                    try:
+                        await self.handle.emit(
+                            make_event("session_updated", {"title_pending": False})
+                        )
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        log.debug(
+                            "agent chat %s: title_pending clear failed: %s", session_id, exc
+                        )
 
         try:
             loop = asyncio.get_running_loop()
@@ -199,6 +234,7 @@ class _CliTitleTracker:
                 "agent chat %s: native title skipped (no loop: %s)", self.session.session_id, exc
             )
             return
+        _mark_title_pending(session_id)
         task = loop.create_task(_run())
         _LATE_TITLE_TASKS.add(task)
         task.add_done_callback(_LATE_TITLE_TASKS.discard)
@@ -279,7 +315,7 @@ async def _sync_cli_title(
     if callable(set_cli) and not set_cli(session.session_id, named):
         return
     kept_title[0] = named
-    await handle.emit(make_event("session_updated", {"cli_title": named}))
+    await handle.emit(make_event("session_updated", {"cli_title": named, "title_pending": False}))
 
 
 def _schedule_late_cli_title(
@@ -301,6 +337,7 @@ def _schedule_late_cli_title(
         return
 
     async def _recheck() -> None:
+        updated = False
         try:
             await asyncio.sleep(_rc._LATE_TITLE_RECHECK_S)
             from dodaios.agentic_ide import cli_title as _cli_title
@@ -308,15 +345,25 @@ def _schedule_late_cli_title(
             title = await asyncio.to_thread(
                 _cli_title.read_session_title_now, agent, vendor_session, account_id
             )
-            if not title:
-                return
-            if store.set_cli_title(session_id, title):
-                await emit(session_id, make_event("session_updated", {"cli_title": title}))
+            if title and store.set_cli_title(session_id, title):
+                updated = True
+                await emit(
+                    session_id,
+                    make_event("session_updated", {"cli_title": title, "title_pending": False}),
+                )
         except asyncio.CancelledError:
             raise
         except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
             log.debug("agent chat %s: late CLI title check failed: %s", session_id, exc)
+        finally:
+            _clear_title_pending(session_id)
+            if not updated and not is_title_pending(session_id):
+                try:
+                    await emit(session_id, make_event("session_updated", {"title_pending": False}))
+                except (OSError, RuntimeError, ValueError) as exc:
+                    log.debug("agent chat %s: title_pending clear failed: %s", session_id, exc)
 
+    _mark_title_pending(session_id)
     task = loop.create_task(_recheck())
     _LATE_TITLE_TASKS.add(task)
     task.add_done_callback(_LATE_TITLE_TASKS.discard)

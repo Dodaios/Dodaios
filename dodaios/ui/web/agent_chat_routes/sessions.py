@@ -69,7 +69,11 @@ def list_sessions(
             d["pending_questions"] = svc.pending_questions(s.session_id)
             # What the agent waits for, what it needs the person for, how it ended.
             d.update(states[s.session_id].to_dict())
-            d["cli_title"] = _r._cli_title(svc, s)
+            cli_title = _r._cli_title(svc, s)
+            d["cli_title"] = cli_title
+            d["title_pending"] = _title_pending(
+                svc, s, cli_title=cli_title, running=running_map[s.session_id]
+            )
             # What the person gives Dodaios to name this thread (``thread_finder``).
             d["code"] = thread_finder.thread_code(s.session_id)
             # A member of a team thread is listed under its team, not as a thread.
@@ -118,8 +122,22 @@ def _cli_title(svc: Any, session: Any) -> str:
 _CLI_TITLE_IMPL = _cli_title
 
 
+def _title_pending(svc: Any, session: Any, *, cli_title: str, running: bool) -> bool:
+    """Whether a coding thread is still waiting for its coding CLI to generate a title."""
+    if session.surface != "agent" or cli_title:
+        return False
+    if int(getattr(session, "message_count", 0) or 0) <= 0:
+        return False
+    from dodaios.agent_chat.runner_cli import titles as _cli_titles
+
+    if not running and not _cli_titles.is_title_pending(session.session_id):
+        return False
+    is_auto = getattr(svc.store, "title_is_automatic", None)
+    return not callable(is_auto) or bool(is_auto(session))
+
+
 def _decorate_session_title(svc: Any, session: Any, row: dict[str, Any]) -> None:
-    """Give a single-session response the same ``cli_title`` and ``code`` as the session list.
+    """Give a single-session reply the same title fields and ``code`` as the session list.
 
     Coding threads (``surface == "agent"``) only take native titles written by
     the coding CLI itself — never Dodaios's own chat titler. Without the same
@@ -129,9 +147,16 @@ def _decorate_session_title(svc: Any, session: Any, row: dict[str, Any]) -> None
     if session.surface != "agent":
         return
     if _r._cli_title is _CLI_TITLE_IMPL:
-        row["cli_title"] = thread_finder.cli_title_of(svc.store, session, sync=True)
+        cli_title = thread_finder.cli_title_of(svc.store, session, sync=True)
     else:
-        row["cli_title"] = _r._cli_title(svc, session)
+        cli_title = _r._cli_title(svc, session)
+    row["cli_title"] = cli_title
+    row["title_pending"] = _title_pending(
+        svc,
+        session,
+        cli_title=cli_title,
+        running=bool(row.get("running", False)),
+    )
     row["code"] = thread_finder.thread_code(session.session_id)
 
 

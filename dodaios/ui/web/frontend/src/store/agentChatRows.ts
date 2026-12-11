@@ -20,12 +20,17 @@ export function mergeSessionRow(
   const cleared = Boolean(incoming.cleared_seq && incoming.cleared_seq > (existing.cleared_seq ?? 0));
   if (cleared) {
     if (incoming.cli_title === undefined) merged.cli_title = "";
+    if (incoming.title_pending === undefined) merged.title_pending = false;
     return merged;
   }
   if (incoming.cli_title === undefined) {
     if (existing.title && incoming.title) merged.title = existing.title;
     if (existing.vendor_session && !incoming.vendor_session) merged.cli_title = "";
     else if (existing.cli_title !== undefined) merged.cli_title = existing.cli_title;
+  }
+  if (incoming.title_pending === undefined) {
+    if (merged.cli_title?.trim()) merged.title_pending = false;
+    else if (existing.title_pending !== undefined) merged.title_pending = existing.title_pending;
   }
   return merged;
 }
@@ -35,11 +40,15 @@ export function applySessionPatch(row: AgentChatSession, patch: Record<string, u
   const updated = { ...row, ...patch } as AgentChatSession;
   if (("title" in patch || patch.vendor_session === "") && patch.cli_title === undefined) {
     updated.cli_title = "";
+    if (patch.title_pending === undefined) updated.title_pending = false;
+  }
+  if (typeof patch.cli_title === "string" && patch.cli_title.trim() && patch.title_pending === undefined) {
+    updated.title_pending = false;
   }
   return updated;
 }
 
-/** True when a `session_updated` patch changed the session's shown title (`cli_title` or `title`). */
+/** True when a `session_updated` patch changed the session's shown title (`cli_title`, `title`, or `title_pending`). */
 export function isTitlePatch(kind: string, patch: Record<string, unknown> | null): boolean {
-  return kind === "session_updated" && Boolean(patch && ("cli_title" in patch || "title" in patch));
+  return kind === "session_updated" && Boolean(patch && ("cli_title" in patch || "title" in patch || "title_pending" in patch));
 }
