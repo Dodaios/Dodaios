@@ -318,6 +318,7 @@ async def get_typeahead(
     q: str = Query("", max_length=200),
     limit: int = Query(40, ge=1, le=1000),
     session_id: str = "",
+    include_ignored: bool = False,
 ) -> dict[str, Any]:
     """What the composer lists after ``/``, ``@`` or ``$`` on one seat.
 
@@ -348,6 +349,7 @@ async def get_typeahead(
         limit=limit,
         surface=surface,
         agent_id=agent_id,
+        include_ignored=include_ignored,
     )
 
 

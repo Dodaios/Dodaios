@@ -27,7 +27,15 @@ async function findInProject(path: string, folder: string): Promise<string | nul
   const name = target.slice(target.lastIndexOf("/") + 1);
   if (!name) return null;
   try {
-    const found = await fetchTypeahead({ surface: "agent", provider: "", cwd: folder, trigger: "@", q: name, limit: LOOKUP_LIMIT });
+    const found = await fetchTypeahead({
+      surface: "agent",
+      provider: "",
+      cwd: folder,
+      trigger: "@",
+      q: name,
+      limit: LOOKUP_LIMIT,
+      includeIgnored: true,
+    });
     // Folders come back as `path/`, which is how the match tells them from files.
     const entries = found.items.filter((item) => item.kind === "file" || item.kind === "folder").map((item) => item.value);
     const match = matchProjectPath(path, folder, entries);

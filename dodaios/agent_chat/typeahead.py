@@ -97,8 +97,28 @@ _VISIBLE_DOT_DIRS: Final[frozenset[str]] = frozenset({".claude", ".agents", ".co
 _MAX_WALK_ENTRIES: Final[int] = 25000
 _MAX_WALK_DEPTH: Final[int] = 12
 _MAX_WALK_SECONDS: Final[float] = 2.5
+_IGNORED_SEARCH_SECONDS: Final[float] = 2.0
 _WALK_TTL_S: Final[float] = 20.0
 _GIT_TIMEOUT_S: Final[float] = 5.0
+#: Heavy dependency, VCS, cache and OS directories skipped even when resolving
+#: a clicked chat file that lives inside a gitignored build/output directory.
+_IGNORED_SEARCH_SKIP_DIRS: Final[frozenset[str]] = frozenset(
+    {
+        "node_modules",
+        "__pycache__",
+        ".git",
+        ".venv",
+        "venv",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".idea",
+        ".vscode-test",
+        "$RECYCLE.BIN",
+        "System Volume Information",
+        "site-packages",
+    }
+)
 #: Inside a visible dot dir, the sub-trees that are caches or other checkouts,
 #: never something to mention (``.claude/worktrees`` holds whole repos).
 _SKIP_UNDER_DOT_DIRS: Final[frozenset[str]] = frozenset(
@@ -172,6 +192,7 @@ def suggest(
     limit: int = 40,
     surface: str = "",
     agent_id: str = "",
+    include_ignored: bool = False,
 ) -> dict[str, Any]:
     """The list for one trigger on one seat, filtered by ``query``.
 
@@ -231,7 +252,9 @@ def suggest(
         else:
             rows = []
         rows = _filter_definitions(rows, q) if q else rows
-        rows = rows + file_suggestions(folder, q, limit=limit)
+        rows = rows + file_suggestions(
+            folder, q, limit=limit, include_ignored=include_ignored
+        )
     truncated = len(rows) > limit
     return {
         "trigger": trigger,
@@ -1562,7 +1585,100 @@ def _subsequence(needle: str, haystack: str) -> bool:
     return all(ch in it for ch in needle)
 
 
-def file_suggestions(folder: Path | None, query: str, *, limit: int = 40) -> list[Suggestion]:
+def _walk_ignored_matches(folder: Path, query_lower: str, *, limit: int) -> list[_FileEntry]:
+    """Bounded breadth-first search for exact-name hits in gitignored/build dirs.
+
+    Used only when resolving a clicked chat path that did not appear in the
+    regular git/project index (for example a built asset under ``dist/``).
+    Still skips VCS, dependency, cache and OS-guarded trees so it stays fast.
+    """
+    from dodaios.agentic_ide.folders import consent_guarded_dirs
+
+    guarded = consent_guarded_dirs(folder)
+    if str(folder) in guarded:
+        return []
+    hits: list[_FileEntry] = []
+    started = time.monotonic()
+    queue: deque[tuple[Path, str, int]] = deque([(folder, "", 0)])
+    while queue and len(hits) < limit:
+        if time.monotonic() - started > _IGNORED_SEARCH_SECONDS:
+            break
+        current, rel, depth = queue.popleft()
+        try:
+            with os.scandir(current) as it:
+                listed = sorted(it, key=lambda e: (not _safe_is_dir(e), e.name.lower()))
+        except OSError:  # unreadable directory is skipped; sibling branches still search
+            continue
+        for entry in listed:
+            is_dir = _safe_is_dir(entry)
+            name_lower = entry.name.lower()
+            child_rel = f"{rel}{entry.name}"
+            if is_dir:
+                if entry.name in _IGNORED_SEARCH_SKIP_DIRS:
+                    continue
+                if entry.name.startswith(".") and entry.name not in _VISIBLE_DOT_DIRS:
+                    continue
+                if rel.startswith(".") and entry.name in _SKIP_UNDER_DOT_DIRS:
+                    continue
+                if entry.path in guarded:
+                    continue
+                if name_lower == query_lower:
+                    hits.append(_FileEntry(child_rel + "/", entry.name, True, depth))
+                    if len(hits) >= limit:
+                        break
+                if depth + 1 < _MAX_WALK_DEPTH:
+                    queue.append((Path(entry.path), child_rel + "/", depth + 1))
+            elif name_lower == query_lower:
+                hits.append(_FileEntry(child_rel, entry.name, False, depth))
+                if len(hits) >= limit:
+                    break
+    hits.sort(key=lambda e: (e.depth, not e.is_dir, e.path.lower()))
+    return hits[:limit]
+
+
+def _rank_file_entries(entries: list[_FileEntry], q: str, limit: int) -> list[_FileEntry]:
+    """Rank cached project entries against a lowercased query."""
+    if not q:
+        return entries[:limit]
+    ranked: list[tuple[int, int, str, _FileEntry]] = []
+    for e in entries:
+        name = e.name.lower()
+        path = e.path.lower()
+        if name.startswith(q):
+            score = 0
+        elif q in name:
+            score = 1
+        elif q in path:
+            score = 2
+        elif len(q) >= 3 and _subsequence(q, name):
+            score = 3
+        else:
+            continue
+        ranked.append((score, e.depth, path, e))
+    ranked.sort(key=lambda t: (t[0], t[1], t[2]))
+    return [e for _, _, _, e in ranked[:limit]]
+
+
+def _merge_ignored_matches(
+    folder: Path, q: str, picked: list[_FileEntry], limit: int
+) -> list[_FileEntry]:
+    """Add exact-name matches from gitignored/build directories when none were found."""
+    if not q or any(e.name.lower() == q for e in picked):
+        return picked
+    extra = _walk_ignored_matches(folder, q, limit=limit)
+    if not extra:
+        return picked
+    seen = {e.path for e in extra}
+    return (extra + [e for e in picked if e.path not in seen])[:limit]
+
+
+def file_suggestions(
+    folder: Path | None,
+    query: str,
+    *,
+    limit: int = 40,
+    include_ignored: bool = False,
+) -> list[Suggestion]:
     """Files and folders under ``folder`` matching ``query``, nearest and best first.
 
     Empty query: the top of the tree in walk order. Otherwise ranked — a name
@@ -1571,6 +1687,10 @@ def file_suggestions(folder: Path | None, query: str, *, limit: int = 40) -> lis
     rank the shallower path wins, so ``src/app.py`` beats ``vendor/x/app.py``.
     The letters-in-order match is on the name alone and from three letters
     up: on a whole path almost any word matches, which is noise, not help.
+    When ``include_ignored`` is True and the regular index has no exact name
+    match for ``query``, falls back to a bounded search that enters build and
+    gitignored output directories (still skipping ``node_modules``, ``.git``,
+    virtualenvs and caches).
     """
     if folder is None:
         return []
@@ -1581,27 +1701,9 @@ def file_suggestions(folder: Path | None, query: str, *, limit: int = 40) -> lis
         return []
     entries, _ = _entries_for(folder)
     q = query.strip().lower().replace("\\", "/")
-    picked: list[_FileEntry]
-    if not q:
-        picked = entries[:limit]
-    else:
-        ranked: list[tuple[int, int, str, _FileEntry]] = []
-        for e in entries:
-            name = e.name.lower()
-            path = e.path.lower()
-            if name.startswith(q):
-                score = 0
-            elif q in name:
-                score = 1
-            elif q in path:
-                score = 2
-            elif len(q) >= 3 and _subsequence(q, name):
-                score = 3
-            else:
-                continue
-            ranked.append((score, e.depth, path, e))
-        ranked.sort(key=lambda t: (t[0], t[1], t[2]))
-        picked = [e for _, _, _, e in ranked[:limit]]
+    picked = _rank_file_entries(entries, q, limit)
+    if include_ignored:
+        picked = _merge_ignored_matches(folder, q, picked, limit)
     return [
         Suggestion(
             value=e.path,

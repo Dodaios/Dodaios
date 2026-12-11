@@ -62,6 +62,17 @@ describe("a path an answer names", () => {
     expect(resolved.absolute).toBe("/Users/me/Dodaios/dodaios/core/config.py");
   });
 
+  it("asks the project lookup to include gitignored build outputs for bare names", async () => {
+    fetchMock
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(listing(["dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js"]))
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js", kind: "file" }));
+    const resolved = await resolveChatPath("w1", "ThreadTree-wQvvjHd6.js", "C:/Repo");
+    const searchUrl = new URL(String(fetchMock.mock.calls[1][0]), "http://x");
+    expect(searchUrl.searchParams.get("include_ignored")).toBe("true");
+    expect(resolved.absolute).toBe("C:/Repo/dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js");
+  });
+
   it("finds a project folder an answer named from inside a package", async () => {
     const path = "/Users/me/Dodaios/web/src/components/arcade";
     fetchMock

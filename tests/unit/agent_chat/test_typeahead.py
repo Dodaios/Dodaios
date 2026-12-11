@@ -268,6 +268,52 @@ def test_a_checkout_lists_what_git_would_show(folder: Path):
     assert paths.index("src/") < paths.index("src/main.py")
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+def test_include_ignored_finds_built_assets_without_polluting_default_typeahead(folder: Path):
+    """Clicked chat paths can resolve files under gitignored build/dist dirs."""
+    subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
+    (folder / ".gitignore").write_text("dodaios/ui/web/dist/\nnode_modules/\n", encoding="utf-8")
+    asset = folder / "dodaios" / "ui" / "web" / "dist" / "assets" / "ThreadTree-wQvvjHd6.js"
+    asset.parent.mkdir(parents=True)
+    asset.write_text("console.log(1)", encoding="utf-8")
+    dep = folder / "node_modules" / "pkg" / "ThreadTree-wQvvjHd6.js"
+    dep.parent.mkdir(parents=True)
+    dep.write_text("ignored dep", encoding="utf-8")
+    (folder / "src").mkdir()
+    (folder / "src" / "main.py").write_text("x", encoding="utf-8")
+    subprocess.run(["git", "add", "src"], cwd=folder, check=True)
+
+    # Composer '@' typeahead keeps build outputs hidden by default.
+    assert typeahead.file_suggestions(folder, "ThreadTree-wQvvjHd6.js") == []
+
+    # Clicked chat file resolution opts into ignored build outputs, still skipping node_modules.
+    found = typeahead.file_suggestions(folder, "ThreadTree-wQvvjHd6.js", include_ignored=True)
+    assert [row.value for row in found] == ["dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js"]
+
+    via_suggest = typeahead.suggest(
+        runner="api",
+        cwd=folder,
+        trigger="@",
+        query="ThreadTree-wQvvjHd6.js",
+        surface="agent",
+        include_ignored=True,
+    )
+    assert [row["value"] for row in via_suggest["items"]] == [
+        "dodaios/ui/web/dist/assets/ThreadTree-wQvvjHd6.js"
+    ]
+
+
+def test_include_ignored_finds_dist_in_non_git_folder(folder: Path):
+    """In a non-git folder, include_ignored still enters dist/ and build/."""
+    bundle = folder / "dist" / "assets" / "app-abc123.js"
+    bundle.parent.mkdir(parents=True)
+    bundle.write_text("export {}", encoding="utf-8")
+
+    assert typeahead.file_suggestions(folder, "app-abc123.js") == []
+    found = typeahead.file_suggestions(folder, "app-abc123.js", include_ignored=True)
+    assert [row.value for row in found] == ["dist/assets/app-abc123.js"]
+
+
 def test_the_walk_is_cached_per_folder(folder: Path, monkeypatch: pytest.MonkeyPatch):
     (folder / "a.txt").write_text("x", encoding="utf-8")
     assert [i.value for i in typeahead.file_suggestions(folder, "")] == ["a.txt"]
