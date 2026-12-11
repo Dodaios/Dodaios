@@ -1,29 +1,32 @@
-// Shoreline coverage follows the same unskewed polar angle as the elevation source.
+// Seamless Norwegian fjord ocean and glacial tarn shader (zero out-of-bounds depth wrap).
 float2 p = PositionCm.xy * .01;
 float t = Seconds;
 bool tarn = PositionCm.z > 15000.;
-float2 dp = (p-float2(-63.,-218.))/float2(42.,72.);
-float angle = atan2(dp.y,dp.x);
-dp.x += .23*dp.y;
-float radius = length(dp)*(1.+.10*cos(3.*angle)+.05*sin(5.*angle));
-Coverage = tarn ? step(radius,1.07) : 1.;
+float2 dp = (p - float2(-63., -218.)) / float2(42., 72.);
+float angle = atan2(dp.y, dp.x);
+dp.x += .23 * dp.y;
+float radius = length(dp) * (1. + .10 * cos(3. * angle) + .05 * sin(5. * angle));
+Coverage = tarn ? step(radius, 1.07) : 1.;
 
-float depth = Texture2DSample(DepthMap,DepthMapSampler,(p+1512.)/3024.).r * 45.;
-float shallows = exp(-depth*.17);
-// Long swells and fine wind ripples travel in the same prevailing direction.
-// Phase modulation prevents the intersecting waves from forming a lattice.
-float2 wind = float2(.94,.341);
-float2 across = float2(-wind.y,wind.x);
-float u = dot(p,wind), v = dot(p,across);
-float shelter = .62 + .18*sin(v*.036 + sin(u*.017)) + .15*cos(u*.023-v*.011);
-float swell = cos(u*.19 + .51*sin(v*.093) - t*.46);
-float chop = cos(u*.78 + v*.23 + .95*sin(u*.057+v*.12) - t*.86);
-float ripple = cos(u*2.7-v*.62+1.35*sin(u*.13+v*.074)-t*1.52);
-float detail = 1. - smoothstep(.14,1.2,max(length(ddx(p)),length(ddy(p))));
-float2 slope = wind*(.042*swell+.041*chop+.032*ripple*detail) + across*(.013*chop-.011*ripple*detail);
-SurfaceNormal = normalize(float3(slope*shelter*(tarn?.50:1.),1.));
-float foam = (1.-smoothstep(.15,1.2,depth)) * smoothstep(.54,.91,chop+swell*.26);
-MicroRoughness = lerp(.19 + .12 * shelter, .67, foam);
-float3 deep = tarn ? float3(.045,.15,.17) : float3(.026,.10,.135);
-float3 water = lerp(deep, float3(.10,.29,.26), shallows);
-return lerp(water,float3(.62,.67,.64),foam*.55);
+// Clamp bathymetry lookup strictly inside the 3024 m terrain bounds; open sea beyond is deep.
+float2 bUV = (p + 1512.) / 3024.;
+float inBounds = step(0.003, bUV.x) * step(bUV.x, 0.997) * step(0.003, bUV.y) * step(bUV.y, 0.997);
+float depth = lerp(45.0, Texture2DSample(DepthMap, DepthMapSampler, saturate(bUV)).r * 45.0, inBounds);
+float shallows = exp(-depth * .19) * inBounds;
+
+float2 wind = float2(.94, .341);
+float2 across = float2(-wind.y, wind.x);
+float u = dot(p, wind), v = dot(p, across);
+float shelter = .60 + .20 * sin(v * .031 + sin(u * .014)) + .14 * cos(u * .019 - v * .011);
+float swell = cos(u * .16 + .55 * sin(v * .082) - t * .42);
+float chop = cos(u * .71 + v * .26 + .92 * sin(u * .053 + v * .11) - t * .82);
+float ripple = cos(u * 2.5 - v * .58 + 1.3 * sin(u * .12 + v * .071) - t * 1.45);
+float detail = 1. - smoothstep(.16, 1.8, max(length(ddx(p)), length(ddy(p))));
+float2 slope = wind * (.038 * swell + .036 * chop + .028 * ripple * detail) + across * (.012 * chop - .010 * ripple * detail);
+SurfaceNormal = normalize(float3(slope * shelter * (tarn ? .45 : 1.), 1.));
+
+float foam = inBounds * (1. - smoothstep(.18, 1.35, depth)) * smoothstep(.52, .90, chop + swell * .28);
+MicroRoughness = lerp(.14 + .12 * shelter, .65, foam);
+float3 deep = tarn ? float3(.036, .14, .17) : float3(.018, .072, .112);
+float3 water = lerp(deep, float3(.07, .26, .25), shallows);
+return lerp(water, float3(.72, .78, .79), foam * .58);

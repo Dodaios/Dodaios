@@ -28,6 +28,19 @@ TERRAIN = ROOT / "SourceArt" / "Terrain"
 ACTORS = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 LEVELS = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 
+NATURE_SPECIES = (
+    "fir_sapling",
+    "pine_sapling_small",
+    "shrub_02",
+    "fern_02",
+    "grass_medium_01",
+    "rock_face_01",
+    "rock_face_02",
+    "boulder_01",
+    "rock_moss_set_01",
+    "dead_tree_trunk",
+)
+
 
 def tag(actor, label, folder, extra=None):
     if not actor:
@@ -44,8 +57,6 @@ def spawn(cls, label, group, at=(0, 0, 0), rot=None):
 
 
 def new_mesh(source, directory, name):
-    # Interchange may use glTF node names instead of destination_name. Resolve
-    # the actual imported mesh then put it at the runtime's fixed content path.
     package = directory + "/" + name
     meshes = [
         a for a in import_content(source, directory, name) if isinstance(a, unreal.StaticMesh)
@@ -73,6 +84,12 @@ def mesh_actor(mesh, label, folder, at, scale=(1.0, 1.0, 1.0), rot=None, materia
 
 def sky():
     spawn(unreal.SkyAtmosphere, "Maritime atmosphere", "Fjord/Lighting")
+    clouds = spawn(unreal.VolumetricCloud, "Nordic clouds", "Fjord/Lighting")
+    if clouds is not None:
+        comp = clouds.get_component_by_class(unreal.VolumetricCloudComponent)
+        if comp is not None:
+            comp.set_editor_property("layer_bottom_altitude", 2.4)
+            comp.set_editor_property("layer_height", 3.6)
     sun = spawn(unreal.DirectionalLight, "Late winter sun", "Fjord/Lighting")
     light = sun.light_component
     light.set_mobility(unreal.ComponentMobility.MOVABLE)
@@ -80,17 +97,17 @@ def sky():
     fill = spawn(unreal.SkyLight, "Fjord skylight", "Fjord/Lighting").light_component
     fill.set_mobility(unreal.ComponentMobility.MOVABLE)
     fog = spawn(
-        unreal.ExponentialHeightFog, "Maritime haze", "Fjord/Lighting", (0, 0, 3500)
+        unreal.ExponentialHeightFog, "Maritime haze", "Fjord/Lighting", (0, 0, 4200)
     ).component
-    fog.set_editor_property("fog_density", 0.019)
-    fog.set_editor_property("fog_height_falloff", 0.13)
-    fog.set_editor_property("start_distance", 2600.0)
-    fog.set_editor_property("enable_volumetric_fog", True)
+    fog.set_editor_property("fog_density", 0.0085)
+    fog.set_editor_property("fog_height_falloff", 0.15)
+    fog.set_editor_property("start_distance", 5500.0)
+    fog.set_editor_property("enable_volumetric_fog", False)
     apply_daylight(ACTORS.get_all_level_actors())
 
 
 def scatter(model, decoded, nature):
-    rng = random.Random(127)  # noqa: S311 - fixed forest seed rebuilds identical clusters.
+    rng = random.Random(127)  # noqa: S311 - fixed alpine ecology seed rebuilds identical clusters.
     side = model["samples"]
     grid = model["xy_scale_cm"]
     origin = model["origin_cm"]
@@ -107,12 +124,44 @@ def scatter(model, decoded, nature):
         return (h - 32768) * model["z_scale"] / 128
 
     batches = {key: [] for key in nature}
-    for _ in range(16500):
+
+    def add_instance(kind, x, y, z, desired_cm, yaw, pitch=0.0, roll=0.0, sink_ratio=0.14):
+        if kind not in nature:
+            return
+        bounds = nature[kind].get_bounding_box()
+        scale = desired_cm / max(1.0, bounds.max.z - bounds.min.z)
+        sink = desired_cm * sink_ratio
+        height_scale = scale * rng.uniform(0.90, 1.14)
+        transform = unreal.Transform()
+        transform.translation = unreal.Vector(x, y, z - bounds.min.z * height_scale - sink)
+        transform.rotation = unreal.Rotator(pitch=pitch, yaw=yaw, roll=roll).quaternion()
+        transform.scale3d = unreal.Vector(scale, scale, height_scale)
+        batches[kind].append(transform)
+
+    # 1. Monumental photogrammetry cliff outcrops embedded into steep mountain ridges & faces
+    for _ in range(9500):
+        x, y = rng.uniform(-147000, 147000), rng.uniform(-147000, 147000)
+        z = z_at(x, y)
+        if z < 300 or any(abs(x - px) < 6400 and abs(y - py) < 4200 for px, py, _ in sites):
+            continue
+        if abs(x - lx) < 7600 and abs(y - ly) < 11000 and z < lz + 400:
+            continue
+        dx = (z_at(x + grid, y) - z_at(x - grid, y)) / (2 * grid)
+        dy = (z_at(x, y + grid) - z_at(x, y - grid)) / (2 * grid)
+        grade = math.hypot(dx, dy)
+        if grade > 0.42 and rng.random() < 0.28:
+            kind = "rock_face_02" if rng.random() < 0.52 else "rock_face_01"
+            desired_cm = rng.uniform(950.0, 2900.0) * (0.85 + min(0.55, grade * 0.4))
+            yaw = math.degrees(math.atan2(-dy, -dx)) + rng.uniform(-24.0, 24.0)
+            add_instance(kind, x, y, z, desired_cm, yaw, pitch=rng.uniform(-8, 8), sink_ratio=0.28)
+
+    # 2. Dense Nordic conifer forests, mossy boulders, alpine tundra shrubs, ferns & grass
+    for _ in range(36000):
         x, y = rng.uniform(-147500, 147500), rng.uniform(-147500, 147500)
         z = z_at(x, y)
-        if z < 40 or any(abs(x - px) < 5700 and abs(y - py) < 3600 for px, py, _ in sites):
+        if z < 45 or any(abs(x - px) < 5700 and abs(y - py) < 3600 for px, py, _ in sites):
             continue
-        if abs(x - lx) < 7400 and abs(y - ly) < 10800 and z < lz + 200:
+        if abs(x - lx) < 7400 and abs(y - ly) < 10800 and z < lz + 220:
             continue
         dx = (z_at(x + grid, y) - z_at(x - grid, y)) / (2 * grid)
         dy = (z_at(x, y + grid) - z_at(x, y - grid)) / (2 * grid)
@@ -120,32 +169,44 @@ def scatter(model, decoded, nature):
         cloud = math.sin(x / 3700 + math.sin(y / 4900)) + 0.7 * math.sin(
             y / 2300 - 0.5 * math.cos(x / 2900)
         )
-        if z < 22700 + cloud * 4800 and grade < 0.95 and cloud > -0.28:
-            kind = "fir_sapling"
-            desired_cm = rng.uniform(270.0, 850.0) * min(
-                1.0, (24500 + cloud * 4800 - z) / 7500 + 0.48
-            )
-        elif grade > 0.48 and rng.random() < 0.12:
-            kind = "rock_face_01"
-            desired_cm = rng.uniform(240.0, 890.0)
-        elif rng.random() < 0.14:
-            kind = "boulder_01"
-            desired_cm = rng.uniform(80.0, 440.0)
-        else:
-            continue
-        bounds = nature[kind].get_bounding_box()
-        scale = desired_cm / max(1.0, bounds.max.z - bounds.min.z)
-        sink = desired_cm * (0.17 if kind != "fir_sapling" else 0.035)
-        yaw = (
-            rng.uniform(-180, 180) if kind != "rock_face_01" else math.degrees(math.atan2(-dy, -dx))
-        )
-        transform = unreal.Transform()
-        height_scale = scale * rng.uniform(0.94, 1.08)
-        transform.translation = unreal.Vector(x, y, z - bounds.min.z * height_scale - sink)
-        transform.rotation = unreal.Rotator(pitch=0, yaw=yaw, roll=0).quaternion()
-        transform.scale3d = unreal.Vector(scale, scale, height_scale)
-        batches[kind].append(transform)
+        # Mature Nordic pine & fir forest belt (up to ~235 m)
+        if z < 22000 + cloud * 4600 and grade < 0.88 and cloud > -0.34:
+            r = rng.random()
+            if r < 0.44:
+                kind = "fir_sapling"
+                desired_cm = rng.uniform(550.0, 1650.0) * min(
+                    1.0, (24000 + cloud * 4600 - z) / 8500 + 0.45
+                )
+                add_instance(kind, x, y, z, desired_cm, rng.uniform(-180, 180), sink_ratio=0.05)
+            elif r < 0.74:
+                kind = "pine_sapling_small"
+                desired_cm = rng.uniform(620.0, 1850.0) * min(
+                    1.0, (24000 + cloud * 4600 - z) / 8500 + 0.45
+                )
+                add_instance(kind, x, y, z, desired_cm, rng.uniform(-180, 180), sink_ratio=0.05)
+            elif r < 0.84 and grade < 0.65:
+                add_instance("shrub_02", x, y, z, rng.uniform(140.0, 340.0), rng.uniform(-180, 180), sink_ratio=0.08)
+            elif r < 0.91 and z < 16500 and grade < 0.58:
+                add_instance("fern_02", x, y, z, rng.uniform(80.0, 190.0), rng.uniform(-180, 180), sink_ratio=0.06)
+            elif r < 0.96 and z < 18500 and grade < 0.55:
+                add_instance("grass_medium_01", x, y, z, rng.uniform(65.0, 155.0), rng.uniform(-180, 180), sink_ratio=0.05)
+            elif z < 16000 and grade < 0.45 and rng.random() < 0.25:
+                add_instance("dead_tree_trunk", x, y, z, rng.uniform(90.0, 210.0), rng.uniform(-180, 180), sink_ratio=0.14)
+        # Alpine treeline tundra shrubs & mossy scree (200 m .. 295 m)
+        elif z < 29500 and grade < 0.72 and rng.random() < 0.14:
+            if rng.random() < 0.55:
+                add_instance("shrub_02", x, y, z, rng.uniform(110.0, 260.0), rng.uniform(-180, 180), sink_ratio=0.10)
+            else:
+                add_instance("rock_moss_set_01", x, y, z, rng.uniform(130.0, 420.0), rng.uniform(-180, 180), sink_ratio=0.18)
+        # Shoreline & high-altitude alpine boulders / talus
+        elif rng.random() < 0.16:
+            kind = "rock_moss_set_01" if (z < 19000 and rng.random() < 0.5) else "boulder_01"
+            desired_cm = rng.uniform(120.0, 560.0)
+            add_instance(kind, x, y, z, desired_cm, rng.uniform(-180, 180), sink_ratio=0.20)
+
     for kind, instances in batches.items():
+        if not instances:
+            continue
         tag(
             unreal.FjordLandscapeAuthoring.place_instances(nature[kind], instances),
             kind,
@@ -173,12 +234,11 @@ def author():
         )
         if name == "SM_FjordTransfer":
             station = mesh
-    nature = {
-        key: new_mesh(
-            TERRAIN / "Scans" / key / ("SM_" + key + ".gltf"), "/Game/Fjord/Nature", "SM_" + key
-        )
-        for key in ("fir_sapling", "rock_face_01", "boulder_01")
-    }
+    nature = {}
+    for key in NATURE_SPECIES:
+        gltf_path = TERRAIN / "Scans" / key / ("SM_" + key + ".gltf")
+        if gltf_path.is_file():
+            nature[key] = new_mesh(gltf_path, "/Game/Fjord/Nature", "SM_" + key)
     if ASSETS.does_asset_exist(MAP):
         if not LEVELS.load_level(MAP):
             raise RuntimeError("Could not open the existing FjordBasin map")
@@ -234,7 +294,6 @@ def author():
         (x - 3400, y + 1300, z),
         rot=unreal.Rotator(pitch=0, yaw=106, roll=0),
     )
-    # PlayerStart locates the survey pawn's ground pivot; its camera is already on a boom.
     pivot = (x - 1100, y + 400, z + 180)
     yaw = math.degrees(math.atan2(vy - y, vx - x))
     spawn(
