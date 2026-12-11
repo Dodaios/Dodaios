@@ -264,3 +264,18 @@ class OAuthCallbackServer:
         ).encode("ascii")
         writer.write(headers if head else headers + body_bytes)
         await writer.drain()
+
+    def _build_app(self) -> object:
+        """Lazy ASGI app adapter delegating to ``_process_callback`` (used by ASGI tests)."""
+        from fastapi import FastAPI
+        from fastapi.responses import HTMLResponse
+
+        app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+        route_path = self._path or "/"
+
+        @app.get(route_path, response_model=None)
+        async def callback(code: str = "", state: str = "", error: str = "") -> HTMLResponse:
+            status, body = self._process_callback(error=error, state=state, code=code)
+            return HTMLResponse(body, status_code=status)
+
+        return app
