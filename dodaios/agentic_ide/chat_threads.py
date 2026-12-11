@@ -371,6 +371,61 @@ class ChatThreads:
             system_channel=bool(session.started_by) or not messages,
         )
 
+    @staticmethod
+    def _busy_refusal(can_steer: bool, *, interrupted: bool = False) -> dict[str, Any]:
+        return {
+            "status": "not_accepted",
+            "reason": "The thread is in a turn; nothing was sent.",
+            "busy": True,
+            **({"interrupted": True} if interrupted else {}),
+            "input_written": False,
+            "completed": False,
+            "while_busy_options": {"steer": can_steer, "interrupt": True, "queue": True},
+            "next": (
+                "Only when the USER is correcting or redirecting this running "
+                "work, resend with while_busy='interrupt' (stops the turn, keeps "
+                "the thread, then delivers)"
+                + (" or while_busy='steer' (reaches the running turn)" if can_steer else "")
+                + ". while_busy='queue' delivers it when the turn ends. "
+                "A new or unrelated task waits or goes to another agent."
+            ),
+        }
+
+    async def _handle_busy(
+        self,
+        service: Any,
+        session_id: str,
+        prompt: str,
+        images: tuple[Any, ...],
+        when_busy: str,
+        from_queue: bool,
+    ) -> dict[str, Any] | None:
+        """Resolve busy/waiting state before sending; ``None`` means proceed now."""
+        from dodaios.agent_chat import send_queue
+
+        running = service.is_running(session_id)
+        waiting = not from_queue and send_queue.has_waiting(service, session_id)
+        if not (running or waiting):
+            return None
+        can_steer = bool(service.can_steer(session_id)) if running else False
+        if when_busy == "steer" and running and can_steer and not images and not waiting:
+            if await service.steer(session_id, prompt):
+                return {
+                    "status": "accepted", "submitted": True, "input_written": True,
+                    "completed": False, "mid_turn": True,
+                    "note": "Handed to the running turn; the agent takes it at its next step.",
+                }
+        if when_busy == "interrupt":
+            await send_queue.clear(service, session_id, reason="interrupted")
+            if service.is_running(session_id):
+                if not await service.cancel(session_id):
+                    await service.seal_stopped_turn(session_id)
+            running = service.is_running(session_id)
+            waiting = False
+        if running or waiting:
+            return self._busy_refusal(can_steer, interrupted=when_busy == "interrupt")
+        return None
+
     async def send(
         self,
         session_id: str,
@@ -381,12 +436,14 @@ class ChatThreads:
         images: tuple[Any, ...] = (),
         when_busy: str = "refuse",
         brief: Any = None,
+        _from_queue: bool = False,
     ) -> dict[str, Any]:
         """Submit a turn in a thread; the receipt acknowledges delivery.
 
         A thread in a turn takes nothing unless ``when_busy`` says how: ``steer``
         hands the message to the running turn (the CLIs that read input
-        mid-turn), ``interrupt`` stops the turn and then sends.
+        mid-turn), ``interrupt`` stops the turn and then sends, and ``queue``
+        is handled by the orchestrator when this method reports ``busy=True``.
 
         ``brief`` is the order's delivery when it passed the shared check
         (``dodaios.briefs.handoff.Delivery``): the agent reads its assembled
@@ -404,34 +461,11 @@ class ChatThreads:
                 "reason": "That chat thread no longer exists; read status for the open ones.",
                 "input_written": False,
             }
-        if service.is_running(session_id):
-            can_steer = bool(service.can_steer(session_id))
-            if when_busy == "steer" and can_steer and not images:
-                if await service.steer(session_id, prompt):
-                    return {
-                        "status": "accepted", "submitted": True, "input_written": True,
-                        "completed": False, "mid_turn": True,
-                        "note": "Handed to the running turn; the agent takes it at its next "
-                                "step.",
-                    }
-            if when_busy == "interrupt":
-                if not await service.cancel(session_id):
-                    await service.seal_stopped_turn(session_id)
-            if service.is_running(session_id):
-                return {
-                    "status": "not_accepted",
-                    "reason": "The thread is in a turn; nothing was sent.",
-                    "busy": True,
-                    "input_written": False,
-                    "completed": False,
-                    "while_busy_options": {"steer": can_steer, "interrupt": True, "queue": False},
-                    "next": "Only when the USER is correcting or redirecting this running "
-                            "work, resend with while_busy='interrupt' (stops the turn, keeps "
-                            "the thread, then delivers)"
-                            + (" or while_busy='steer' (reaches the running turn)."
-                               if can_steer else ".")
-                            + " A new or unrelated task waits or goes to another agent.",
-                }
+        busy_reply = await self._handle_busy(
+            service, session_id, prompt, images, when_busy, _from_queue
+        )
+        if busy_reply is not None:
+            return busy_reply
         if service.pending_questions(session_id):
             return {
                 "status": "not_accepted",
@@ -494,7 +528,12 @@ class ChatThreads:
                     if pictures or block or sent_text != prompt else {}
                 ),
             )
-        except (NoSuchSession, SessionBusy, ValueError) as exc:
+        except SessionBusy:
+            # Another turn claimed the seat while this send prepared: report busy
+            # so a caller with while_busy="queue" can hold it cleanly.
+            self._tracked.pop(session_id, None)
+            return self._busy_refusal(bool(service.can_steer(session_id)))
+        except (NoSuchSession, ValueError) as exc:
             # Refused before anything was written to the thread.
             self._tracked.pop(session_id, None)
             return {
@@ -1345,20 +1384,27 @@ class ChatThreads:
         }
 
     async def interrupt(self, session_id: str) -> dict[str, Any]:
-        """Stop the thread's running turn; the conversation stays."""
+        """Stop the thread's running turn and drop queued follow-ups; the conversation stays."""
+        from dodaios.agent_chat import send_queue
+
         service = self._chat()
         if service.store.get_session(session_id) is None:
             return {
                 "status": "stale_target",
                 "reason": "That chat thread no longer exists; read status for the open ones.",
             }
+        # Clear waiting follow-ups before cancelling the active turn so the
+        # queue drain cannot wake on turn completion and run a dropped prompt.
+        dropped = await send_queue.clear(service, session_id, reason="interrupted")
         stopped = await service.cancel(session_id)
         if not stopped:
             stopped = await service.seal_stopped_turn(session_id)
+        interrupted = bool(stopped) or dropped > 0
         return {
-            "status": "interrupted" if stopped else "not_accepted",
+            "status": "interrupted" if interrupted else "not_accepted",
             "stopped": bool(stopped),
-            **({} if stopped else {"reason": "The thread is not in a turn."}),
+            **({"dropped_queued": dropped} if dropped else {}),
+            **({} if interrupted else {"reason": "The thread is not in a turn."}),
         }
 
     def watch(self, session_id: str, origin: dict[str, str] | None) -> dict[str, Any]:

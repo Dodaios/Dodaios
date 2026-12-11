@@ -1467,3 +1467,6 @@ class SendMixin(_HostBase):
             await self._controls.turn_completed(
                 session_id, turn_id, origin.user_text, origin.direct_user, st.read_only
             )
+        from dodaios.agent_chat import send_queue
+
+        send_queue.wake(self, session_id)

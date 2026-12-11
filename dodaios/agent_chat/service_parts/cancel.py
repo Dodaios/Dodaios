@@ -80,8 +80,10 @@ class CancelMixin(_HostBase):
         """
         if hasattr(self, "_controls"):
             await self._controls.close()
-        from dodaios.agent_chat import turn_host_client
+        from dodaios.agent_chat import send_queue, turn_host_client
 
+        for sid in list(getattr(self, "_society_send_queues", ())):
+            await send_queue.clear(self, sid, reason="closed")
         await self._stop_reattach()
         hosted = turn_host_client.live_turn_ids()
         detached: list[asyncio.Task[None]] = []

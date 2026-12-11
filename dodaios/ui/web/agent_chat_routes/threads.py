@@ -701,6 +701,10 @@ async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(
             status_code=409, detail="The main Dodaios conversation cannot be deleted"
         )
+    from dodaios.agent_chat import send_queue
+
+    # Drop queued follow-ups before stopping the turn so cancellation never wakes them.
+    await send_queue.clear(svc, session_id, reason="closed")
     await svc.controls.pause(session_id, "Session deleted")
     # No request of a deleted chat may come back as a turn.
     svc.parked_work.stop(session_id)

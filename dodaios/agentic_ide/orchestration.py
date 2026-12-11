@@ -280,6 +280,9 @@ class WorkspaceOrchestrator:
         self._queued: dict[str, asyncio.Task] = {}
         # receipt_id -> its pane, in the order the messages were queued.
         self._queued_for: dict[str, str] = {}
+        # receipt_id -> (session_id, queue_id) for messages queued on a chat
+        # thread via ``dodaios.agent_chat.send_queue``.
+        self._queued_threads: dict[str, tuple[str, str]] = {}
         # Announces new panes to the open UI; set by the runtime that owns a bus.
         self.publish: Callable[[Any], Awaitable[Any]] | None = None
 
@@ -1275,7 +1278,6 @@ class WorkspaceOrchestrator:
     async def _thread_action(self, args: dict[str, Any], *, trace_id: str) -> dict[str, Any]:
         """One action on a chat thread, addressed by ``terminal_id`` ``thread:<id>``."""
         from dodaios.core.delegation import current_delegation_origin
-        from dodaios.core.image_references import get_store
 
         action = str(args.get("action"))
         terminal_id = str(args["terminal_id"]).strip()
@@ -1335,59 +1337,48 @@ class WorkspaceOrchestrator:
                 **self.threads.watch(session_id, current_delegation_origin.get()),
                 "target": target,
             }
-        prompt = str(args.get("prompt") or "").strip()
-        if not prompt:
-            raise ValueError("Sending requires a prompt.")
-        while_busy = str(args.get("while_busy") or "refuse").strip().casefold()
-        if while_busy not in _WHILE_BUSY:
-            raise ValueError(f"while_busy must be one of {', '.join(_WHILE_BUSY)}.")
-        refs = args.get("image_refs", [])
-        image_scope = str(args.get("_image_scope") or "")
-        _, request_id = self._reconcile(args, action)
-        if not _is_request_id(request_id):
-            seed = f"{terminal_id}\n{prompt}\n{refs}\n{int(time.time() // _RETRY_WINDOW_S)}"
-            request_id = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
-        self._mark_sent(request_id, _assignment(args))
-        claimed = {**target, "prompt": prompt, "image_refs": refs,
-                   **({"image_scope": image_scope} if refs else {})}
+        from .thread_queue import send_thread
+
+        return await send_thread(
+            self,
+            args,
+            session_id,
+            target,
+            trace_id=trace_id,
+            while_busy_choices=_WHILE_BUSY,
+            retry_window_s=_RETRY_WINDOW_S,
+            is_request_id=_is_request_id,
+            assignment_fn=_assignment,
+        )
+
+    async def _claim_send_slot(
+        self, request_id: str, claimed: dict[str, Any]
+    ) -> tuple[str, dict[str, Any] | None]:
+        """Claim a send receipt slot, expiring orphaned queued rows from earlier app runs."""
         receipt_id, previous = request_id, None
         for attempt in range(_REFUSED_ATTEMPTS):
-            # A receipt proving nothing was written does not spend the request.
             receipt_id = request_id if not attempt else f"{request_id}~{attempt}"
             previous = await asyncio.to_thread(
                 self.ledger.claim, "workspace-orchestration", receipt_id, "send",
                 claimed, 0, deduplicate_unconfirmed=True,
             )
+            if (
+                previous is not None
+                and previous.get("status") == "queued"
+                and receipt_id not in self._queued
+                and receipt_id not in self._queued_threads
+            ):
+                previous = {
+                    **previous, "status": "expired", "success": False, "input_written": False,
+                    "reason": "The app stopped before the queued message was delivered; "
+                              "nothing was typed.",
+                }
+                await asyncio.to_thread(
+                    self.ledger.finish, "workspace-orchestration", receipt_id, previous
+                )
             if previous is None or not _never_delivered(previous):
                 break
-        if previous is not None:
-            return {"target": target, "request_id": request_id, **previous}
-        decision, brief = args.get("_brief"), None
-        if decision is not None:
-            from dodaios.briefs import handoff
-
-            known = decision.order.recipient
-            brief = handoff.delivery_for(
-                decision,
-                cli=known.cli,
-                model=known.model,
-                # A thread the person opened has no other way to the standing rules.
-                rules_in_message=known.first_order and not known.system_channel,
-            )
-        result = {
-            **await self.threads.send(
-                session_id, prompt, origin=current_delegation_origin.get(),
-                images=get_store().resolve(image_scope, refs),
-                when_busy="refuse" if while_busy == "queue" else while_busy,
-                brief=brief,
-            ),
-            "target": target, "request_id": request_id, "trace_id": trace_id,
-            **({"brief": handoff.receipt(decision)} if decision is not None else {}),
-        }
-        await asyncio.to_thread(
-            self.ledger.finish, "workspace-orchestration", receipt_id, result
-        )
-        return result
+        return receipt_id, previous
 
     async def _announce(self, event_factory: Callable[[], Any]) -> None:
         """Tell the open UI about a change; the change stands either way (AP-18)."""
@@ -2271,30 +2262,7 @@ class WorkspaceOrchestrator:
             # takes the next attempt slot. Anything else, including an
             # unconfirmed write, stays the answer (live 2026-10-07: an approved
             # brief refused as "busy" could never be retried once idle).
-            for attempt in range(_REFUSED_ATTEMPTS):
-                receipt_id = request_id if not attempt else f"{request_id}~{attempt}"
-                previous = await asyncio.to_thread(
-                    self.ledger.claim, "workspace-orchestration", receipt_id, "send",
-                    claimed, 0, deduplicate_unconfirmed=True,
-                )
-                if (
-                    previous is not None
-                    and previous.get("status") == "queued"
-                    and receipt_id not in self._queued
-                ):
-                    # Queued by an earlier run of the app, which stopped before
-                    # the turn ended: nothing was typed, so the slot is free.
-                    previous = {
-                        **previous, "status": "expired", "success": False,
-                        "input_written": False,
-                        "reason": "The app stopped before the queued message was delivered; "
-                                  "nothing was typed.",
-                    }
-                    await asyncio.to_thread(
-                        self.ledger.finish, "workspace-orchestration", receipt_id, previous
-                    )
-                if previous is None or not _never_delivered(previous):
-                    break
+            receipt_id, previous = await self._claim_send_slot(request_id, claimed)
             if previous is not None:
                 return {"target": target, "request_id": request_id, **previous}
         delivery = {
