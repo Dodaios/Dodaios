@@ -5,6 +5,7 @@ import { ExtensionsIcon, NodesIcon, SpeechIcon } from "@/components/icons/sectio
 import { useSectionPrefetch } from "@/hooks/useSectionPrefetch";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { SETTINGS_HUB_IDS } from "@/components/layout/navGroups";
 import { useEventStore, type SectionId } from "@/store/events";
 import { useIdeThreadsStore } from "@/store/ideThreads";
 import { useThreadSearchStore } from "@/store/threadSearch";
@@ -107,10 +108,12 @@ export function SidebarHead() {
     }
   };
 
+  const settingsOverlayOpen = (SETTINGS_HUB_IDS as readonly string[]).includes(active);
+
   return (
     <div data-testid="sidebar-head" className="shrink-0 select-none px-2.5">
       {/* Compact mode switch pill aligned in the top caption row beside the back/forward buttons */}
-      <div className="relative z-[130] mb-2.5 flex h-7 items-center justify-end">
+      <div className={cn("relative mb-2.5 flex h-7 items-center justify-end", !settingsOverlayOpen && "z-[130]")}>
         <div
           role="group"
           aria-label={t("ide_threads.layout_aria")}
