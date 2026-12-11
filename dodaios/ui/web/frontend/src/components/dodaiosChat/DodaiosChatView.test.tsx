@@ -51,7 +51,7 @@ describe("DodaiosMessageRow", () => {
     expect(screen.queryByTestId("dodaios-user-expand")).toBeNull();
   });
 
-  it("renders assistant turn with reasoning trace, activity trace, and prose without bubble", () => {
+  it("renders assistant replies as separate chat bubbles with zero reasoning or activity traces", () => {
     const item: TimelineItem = {
       type: "turn",
       id: "turn-1",
@@ -76,6 +76,11 @@ describe("DodaiosMessageRow", () => {
           startedMs: 1_000,
         },
         {
+          kind: "text",
+          id: "x-1",
+          text: "Sure, checking the files now.",
+        },
+        {
           kind: "tool",
           callId: "c-1",
           name: "read_file",
@@ -88,18 +93,67 @@ describe("DodaiosMessageRow", () => {
         },
         {
           kind: "text",
-          id: "x-1",
+          id: "x-2",
           text: "Everything is ready to proceed.",
         },
       ],
     };
 
     render(<DodaiosMessageRow item={item} onDecide={vi.fn()} />);
-    expect(screen.getByTestId("dodaios-reasoning-trace")).toBeTruthy();
-    expect(screen.getByTestId("dodaios-activity-trace")).toBeTruthy();
+    expect(screen.queryByTestId("dodaios-reasoning-trace")).toBeNull();
+    expect(screen.queryByTestId("dodaios-activity-trace")).toBeNull();
+    expect(screen.queryByTestId("dodaios-turn-thinking")).toBeNull();
+
+    const bubbles = screen.getAllByTestId("dodaios-assistant-prose");
+    expect(bubbles).toHaveLength(2);
+    expect(bubbles[0].className).toContain("dodaios-assistant-bubble");
+    expect(bubbles[0].textContent).toContain("Sure, checking the files now.");
+    expect(bubbles[1].className).toContain("dodaios-assistant-bubble");
+    expect(bubbles[1].textContent).toContain("Everything is ready to proceed.");
+  });
+
+  it("shows live animated Dodaios working status below interim bubbles while a turn is running", () => {
+    const item: TimelineItem = {
+      type: "turn",
+      id: "turn-live",
+      provider: "anthropic",
+      model: "opus",
+      effort: "medium",
+      runner: "api",
+      status: "running",
+      startedMs: 1_000,
+      durationMs: null,
+      usage: null,
+      liveUsage: null,
+      costUsd: null,
+      error: null,
+      blocks: [
+        {
+          kind: "text",
+          id: "x-1",
+          text: "On it, copying the videos to your machine.",
+        },
+        {
+          kind: "tool",
+          callId: "c-live",
+          name: "search_files",
+          input: { query: "videos" },
+          output: null,
+          isError: false,
+          durationMs: null,
+          approval: null,
+          startedMs: 1_500,
+        },
+      ],
+    };
+
+    render(<DodaiosMessageRow item={item} onDecide={vi.fn()} />);
     expect(screen.getByTestId("dodaios-assistant-prose").textContent).toContain(
-      "Everything is ready to proceed.",
+      "On it, copying the videos to your machine.",
     );
+    expect(screen.getByTestId("dodaios-turn-thinking")).toBeTruthy();
+    expect(screen.getByTestId("pet-mark")).toBeTruthy();
+    expect(screen.getByTestId("dodaios-working-label").className).toContain("dodaios-status-shimmer");
   });
 });
 

@@ -1,5 +1,4 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
 
 import { useAgentChat } from "@/components/agentchat/AgentChatStoreContext";
 import { PairConversationBoundary } from "@/components/agentchat/PairConversation";
@@ -20,6 +19,7 @@ import { useHomeStore } from "@/store/home";
 import "./DodaiosChat.css";
 import { DodaiosComposer } from "./DodaiosComposer";
 import { DodaiosMessageRow } from "./DodaiosMessageRow";
+import { DodaiosWorkingStatus } from "./DodaiosWorkingStatus";
 
 const CallWindow = lazy(() =>
   import("@/components/home/CallWindow").then((module) => ({ default: module.CallWindow })),
@@ -158,20 +158,12 @@ function DodaiosChatContent() {
         <div
           ref={columnRef}
           data-select-all
-          className="dodaios-chat-column flex flex-col gap-6 px-6 pb-8 pt-10"
+          className="dodaios-chat-column flex flex-col gap-3.5 px-6 pb-8 pt-8"
         >
           {items.map((item) => (
             <DodaiosMessageRow key={item.id} item={item} onDecide={onDecide} />
           ))}
-          {awaitingTurn && (
-            <div
-              className="inline-flex items-center gap-2 py-1 text-xs text-muted-foreground"
-              data-testid="dodaios-awaiting-turn"
-            >
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-              <span>Thinking…</span>
-            </div>
-          )}
+          {awaitingTurn && <DodaiosWorkingStatus testId="dodaios-awaiting-turn" />}
         </div>
       </ScrollArea>
 

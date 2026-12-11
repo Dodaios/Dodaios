@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from "react";
-import { FileText, ImageIcon, Loader2 } from "lucide-react";
+import { FileText, ImageIcon } from "lucide-react";
 
 import { ChatMarkdown, MediaPreview, mediaKind } from "@/components/agentchat/ChatMarkdown";
 import { ApprovalRequestCard } from "@/components/agentchat/ApprovalRequestCard";
@@ -10,7 +10,6 @@ import {
   STEER_PREFIX,
   type ErrorItem,
   type NoticeItem,
-  type ReasoningBlock,
   type TextBlock,
   type TimelineItem,
   type ToolBlock,
@@ -21,8 +20,7 @@ import {
 } from "@/components/agentchat/reduce";
 import type { ApprovalDecision, ApprovalRuleChoice, PlanReviewPayload } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
-import { DodaiosActivityTrace } from "./DodaiosActivityTrace";
-import { DodaiosReasoningTrace } from "./DodaiosReasoningTrace";
+import { DodaiosWorkingStatus } from "./DodaiosWorkingStatus";
 
 export type DodaiosDecide = (
   approvalId: string,
@@ -39,10 +37,10 @@ export function isLongUserMessage(text: string): boolean {
   if (!trimmed) return false;
   const lines = trimmed.split(/\r?\n/);
   if (lines.length > 5) return true;
-  // Approximate wrapped line count at ~68 chars per line inside max-w-[78%] bubble.
+  // Approximate wrapped line count at ~64 chars per line inside max-w-[74%] bubble.
   let estimatedLines = 0;
   for (const line of lines) {
-    estimatedLines += Math.max(1, Math.ceil(line.length / 68));
+    estimatedLines += Math.max(1, Math.ceil(line.length / 64));
     if (estimatedLines > 5) return true;
   }
   return false;
@@ -56,7 +54,7 @@ function AttachmentList({ attachments }: { attachments: readonly UserAttachment[
         const kind = att.url ? mediaKind(att.url) : null;
         if (att.url && kind === "image") {
           return (
-            <div key={`${att.name}-${idx}`} className="overflow-hidden rounded-xl border border-border/60">
+            <div key={`${att.name}-${idx}`} className="overflow-hidden rounded-2xl border border-border/60">
               <MediaPreview src={att.url} label={att.name || "image"} kind="image" />
             </div>
           );
@@ -79,7 +77,7 @@ function AttachmentList({ attachments }: { attachments: readonly UserAttachment[
   );
 }
 
-/** Right-aligned subtle muted surface bubble with automatic Show more / Show less. */
+/** Right-aligned muted chat bubble with automatic Show more / Show less. */
 const UserBubble = memo(function UserBubble({
   text,
   attachments,
@@ -120,36 +118,24 @@ const UserBubble = memo(function UserBubble({
   );
 });
 
-type TurnSegment =
-  | { kind: "reasoning"; key: string; blocks: ReasoningBlock[] }
-  | { kind: "activity"; key: string; tools: ToolBlock[] }
+type ChatSegment =
   | { kind: "text"; key: string; block: TextBlock }
   | { kind: "steer"; key: string; block: TextBlock };
 
-function segmentTurnBlocks(blocks: readonly TurnBlock[]): TurnSegment[] {
-  const segments: TurnSegment[] = [];
+/**
+ * Extract only conversational messages from a turn.
+ * Reasoning and tool blocks are intentionally omitted from the chat transcript
+ * so each interim update or reply appears as its own clean chat bubble.
+ */
+function extractChatSegments(blocks: readonly TurnBlock[]): ChatSegment[] {
+  const segments: ChatSegment[] = [];
   for (let i = 0; i < blocks.length; i += 1) {
     const block = blocks[i];
-    if (block.kind === "reasoning") {
-      const prev = segments[segments.length - 1];
-      if (prev && prev.kind === "reasoning") {
-        prev.blocks.push(block);
-      } else {
-        segments.push({ kind: "reasoning", key: `r-${block.id}-${i}`, blocks: [block] });
-      }
-    } else if (block.kind === "tool") {
-      const prev = segments[segments.length - 1];
-      if (prev && prev.kind === "activity") {
-        prev.tools.push(block);
-      } else {
-        segments.push({ kind: "activity", key: `t-${block.callId}-${i}`, tools: [block] });
-      }
-    } else if (block.kind === "text") {
-      if (block.id.startsWith(STEER_PREFIX)) {
-        segments.push({ kind: "steer", key: `s-${block.id}-${i}`, block });
-      } else if (block.text.trim()) {
-        segments.push({ kind: "text", key: `x-${block.id}-${i}`, block });
-      }
+    if (block.kind !== "text") continue;
+    if (block.id.startsWith(STEER_PREFIX)) {
+      segments.push({ kind: "steer", key: `s-${block.id}-${i}`, block });
+    } else if (block.text.trim()) {
+      segments.push({ kind: "text", key: `x-${block.id}-${i}`, block });
     }
   }
   return segments;
@@ -178,7 +164,7 @@ function InlineApprovalCard({
 
   return (
     <div
-      className="my-2 rounded-xl border border-border/75 bg-card/80 px-4 py-3 text-sm"
+      className="my-1.5 max-w-[82%] rounded-2xl border border-border/75 bg-card/85 px-4 py-3 text-sm"
       data-testid={`dodaios-approval-${approval.approvalId}`}
     >
       <div className="font-medium text-foreground">{approval.summary || tool.name}</div>
@@ -211,7 +197,7 @@ const TurnView = memo(function TurnView({
   turn: TurnItem;
   onDecide: DodaiosDecide;
 }) {
-  const segments = useMemo(() => segmentTurnBlocks(turn.blocks), [turn.blocks]);
+  const segments = useMemo(() => extractChatSegments(turn.blocks), [turn.blocks]);
   const live = turn.status === "running";
 
   const interactiveTools = useMemo(
@@ -228,31 +214,27 @@ const TurnView = memo(function TurnView({
     [turn.blocks],
   );
 
+  const showWorkingStatus = live && interactiveTools.length === 0;
+
+  if (!showWorkingStatus && segments.length === 0 && interactiveTools.length === 0 && !turn.error) {
+    return null;
+  }
+
   return (
     <div className="flex w-full flex-col gap-2" data-testid="dodaios-turn" data-status={turn.status}>
       {segments.map((seg) => {
-        if (seg.kind === "reasoning") {
-          return (
-            <DodaiosReasoningTrace
-              key={seg.key}
-              blocks={seg.blocks}
-              live={live && seg.blocks.some((b) => b.live)}
-            />
-          );
-        }
-        if (seg.kind === "activity") {
-          return <DodaiosActivityTrace key={seg.key} tools={seg.tools} live={live} />;
-        }
         if (seg.kind === "steer") {
           return (
-            <div key={seg.key} className="my-2">
+            <div key={seg.key} className="my-1.5">
               <UserBubble text={seg.block.text} attachments={seg.block.attachments} />
             </div>
           );
         }
         return (
-          <div key={seg.key} className="dodaios-prose" data-testid="dodaios-assistant-prose">
-            <ChatMarkdown text={seg.block.text} />
+          <div key={seg.key} className="flex w-full justify-start" data-testid="dodaios-assistant-message">
+            <div className="dodaios-assistant-bubble dodaios-prose" data-testid="dodaios-assistant-prose">
+              <ChatMarkdown text={seg.block.text} />
+            </div>
           </div>
         );
       })}
@@ -269,20 +251,14 @@ const TurnView = memo(function TurnView({
         </div>
       ))}
 
-      {live && segments.length === 0 && (
-        <div
-          className="inline-flex items-center gap-2 py-1 text-xs text-muted-foreground"
-          data-testid="dodaios-turn-thinking"
-        >
-          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-          <span>Thinking…</span>
-        </div>
+      {showWorkingStatus && (
+        <DodaiosWorkingStatus blocks={turn.blocks} testId="dodaios-turn-thinking" />
       )}
 
       {turn.error && (
         <div
           role="alert"
-          className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          className="max-w-[82%] rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
           data-testid="dodaios-turn-error"
         >
           {turn.error}
@@ -311,7 +287,7 @@ function ErrorRow({ item }: { item: ErrorItem }) {
   return (
     <div
       role="alert"
-      className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+      className="max-w-[82%] rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
       data-testid="dodaios-error-item"
     >
       {item.text}
