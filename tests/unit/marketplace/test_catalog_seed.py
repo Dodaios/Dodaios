@@ -285,42 +285,55 @@ def test_default_override_migrates_only_exact_obsolete_mcp_launchers(
     clear_cache()
 
 
-def test_default_override_migrates_only_exact_obsolete_oauth_discovery(
+def test_retired_seed_plugins_are_dropped_from_stale_overrides(
     monkeypatch, tmp_path
 ) -> None:
     clear_cache()
-    seed = json.loads(catalog_data._PACKAGE_SEED_PATH.read_text(encoding="utf-8"))
-    clickup = next(item for item in seed["plugins"] if item["id"] == "clickup")
-    canva = next(item for item in seed["plugins"] if item["id"] == "canva")
-    clickup["auth"]["discovery_url"] = (
-        "https://mcp.clickup.com/.well-known/oauth-authorization-server"
-    )
-    custom = "https://oauth.example.test/custom-protected-resource"
-    canva["auth"]["discovery_url"] = custom
+    retired = {
+        "id": "gmail",
+        "display_name": "Gmail",
+        "description": "Retired built-in entry",
+        "category": "Calendar & Mail",
+        "logo_slug": "gmail",
+        "auth": {"mode": "local"},
+    }
+    custom_local = {
+        "id": "gmail",
+        "display_name": "Custom Local Mail",
+        "description": "User-authored local connector",
+        "category": "Calendar & Mail",
+        "source": "local",
+        "logo_slug": "gmail",
+        "auth": {"mode": "local"},
+    }
     override = tmp_path / "plugin_catalog.json"
     override.write_text(
-        json.dumps({"version": 1, "schema_version": "old", "plugins": [clickup, canva]}),
+        json.dumps({"version": 1, "schema_version": "old", "plugins": [retired]}),
         encoding="utf-8",
     )
     monkeypatch.setattr(catalog_data, "_DEFAULT_CATALOG_PATH", override)
 
-    catalog = load_catalog()
+    assert load_catalog().by_id("gmail") is None
+    clear_cache()
 
-    assert catalog.by_id("clickup").auth.discovery_url == (
-        "https://mcp.clickup.com/.well-known/oauth-protected-resource"
+    override.write_text(
+        json.dumps({"version": 1, "schema_version": "old", "plugins": [custom_local]}),
+        encoding="utf-8",
     )
-    assert catalog.by_id("canva").auth.discovery_url == custom
+    assert load_catalog().by_id("gmail") is not None
     clear_cache()
 
 
 def test_seed_dcr_connectors_begin_at_protected_resource_metadata() -> None:
     catalog = _seed()
     expected = {
-        "clickup": "https://mcp.clickup.com/.well-known/oauth-protected-resource",
-        "canva": "https://mcp.canva.com/.well-known/oauth-protected-resource",
-        "airtable": "https://mcp.airtable.com/.well-known/oauth-protected-resource",
-        "cal_com": "https://mcp.cal.com/.well-known/oauth-protected-resource",
-        "higgsfield": "https://mcp.higgsfield.ai/.well-known/oauth-protected-resource/mcp",
+        "vercel": "https://mcp.vercel.com/.well-known/oauth-protected-resource",
+        "supabase": "https://mcp.supabase.com/.well-known/oauth-protected-resource/mcp",
+        "notion": "https://mcp.notion.com/.well-known/oauth-protected-resource",
+        "linear": "https://mcp.linear.app/.well-known/oauth-protected-resource",
+        "stripe": "https://mcp.stripe.com/.well-known/oauth-protected-resource",
+        "cloudflare": "https://observability.mcp.cloudflare.com/.well-known/oauth-protected-resource/mcp",
+        "aws": "https://aws-mcp.eu-central-1.api.aws/.well-known/oauth-protected-resource",
     }
     assert {
         plugin_id: catalog.by_id(plugin_id).auth.discovery_url for plugin_id in expected
@@ -461,119 +474,24 @@ def test_telegram_is_pat_telegram_path_no_mcp() -> None:
     assert spec.mcp_server is None
 
 
-def test_asana_is_pkce_loopback_with_resource_and_http_mcp() -> None:
-    spec = _seed().by_id("asana")
-    assert spec is not None
-    assert spec.display_name == "Asana"
-    assert spec.auth.mode == "oauth_pkce_loopback"
-    assert spec.auth.resource == "https://mcp.asana.com/v2"
-    assert spec.mcp_server["url"] == "https://mcp.asana.com/v2/mcp"
-
-
-def test_google_drive_uses_full_drive_scope_via_native_tool() -> None:
-    # 2026-07-23: Drive moved off Google's hosted Drive MCP (a Workspace
-    # Developer-Preview endpoint that 403s consumer @gmail.com accounts on every
-    # data-plane call) onto a native REST tool. The catalog therefore carries a
-    # native_tool + NO mcp_server, and the full 'drive' scope (all files, per the
-    # "voller Zugriff" mandate) rather than the app-scoped drive.file.
-    spec = _seed().by_id("google_drive")
-    assert spec is not None
-    assert spec.display_name == "Google Drive"
-    assert spec.auth.mode == "oauth_pkce_loopback"
-    assert spec.auth.scopes == ["https://www.googleapis.com/auth/drive"]
-    assert spec.native_tool == "google_drive"
-    assert spec.mcp_server is None
-    assert spec.auth.scope_separator == "space"
-    assert spec.auth.callback_path == ""
-    assert spec.auth.offline_access is True
-
-
-def test_gmail_pkce_loopback_full_mail_scope() -> None:
-    # 2026-07-23: Gmail widened to the full mail.google.com scope (read + send +
-    # organize + delete) so the native tool's modify/trash/delete actions have
-    # the grant they need ("voller Zugriff" mandate).
-    spec = _seed().by_id("gmail")
-    assert spec is not None
-    assert spec.display_name == "Gmail"
-    assert spec.auth.mode == "oauth_pkce_loopback"
-    assert "https://mail.google.com/" in spec.auth.scopes
-    assert spec.auth.scope_separator == "space"
-    assert spec.auth.callback_path == ""
-    assert spec.auth.offline_access is True
-    assert spec.native_tool == "gmail"
-
-
-def test_higgsfield_is_dcr_one_click_with_http_mcp() -> None:
-    spec = _seed().by_id("higgsfield")
-    assert spec is not None
-    assert spec.display_name == "Higgsfield"
-    assert spec.category == "Media & Creativity"
-    assert spec.auth.mode == "hosted_mcp_oauth_dcr"
-    assert spec.auth.mcp_url == "https://mcp.higgsfield.ai/mcp"
-    assert spec.auth.refresh_supported is True
-    assert spec.mcp_server is not None
-    assert spec.mcp_server["transport"] == "http"
-    assert spec.mcp_server["url"] == "https://mcp.higgsfield.ai/mcp"
-    assert spec.native_tool is None
-
-
-def test_unlisted_shopify_manifest_keeps_its_pkce_configuration() -> None:
-    # 2026-09-21: Shopify publishes no DCR registration_endpoint, so the
-    # first (DCR) attempt failed at connect with "provider request failed".
-    # The plugin uses Authorization Code + PKCE loopback against the
-    # publisher-shared app, with the RFC 8707 resource indicator the MCP
-    # server requires.
-    from dodaios.marketplace.catalog import PluginSpec
-
-    assert _seed().by_id("shopify") is None
-    manifest_path = (
-        Path(__file__).resolve().parents[3]
-        / "dodaios/marketplace/drafts/shopify/plugin.json"
-    )
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    spec = PluginSpec.model_validate({
-        "id": manifest["name"],
-        "description": manifest["description"],
-        **manifest["extensions"]["io.github.personaljarvis"],
-    })
-    assert spec.display_name == "Shopify"
-    assert spec.category == "Knowledge & Reading"
-    assert spec.oauth_client_family == "shopify"
-    assert spec.auth.mode == "oauth_pkce_loopback"
-    assert spec.auth.authorization_url == "https://setup.shopify.com/oauth/authorize"
-    assert spec.auth.token_url == "https://setup.shopify.com/oauth/token"  # noqa: S105 - URL, not a credential
-    assert spec.auth.callback_port == 3130
-    assert spec.auth.scopes == [
-        "read_products",
-        "read_orders",
-        "read_customers",
-        "read_discounts",
-    ]
-    assert spec.auth.resource == "https://setup.shopify.com/mcp"
-    assert spec.auth.refresh_supported is True
-    assert spec.fallback_auth is None
-    assert spec.mcp_server is not None
-    assert spec.mcp_server["transport"] == "http"
-    assert spec.mcp_server["url"] == "https://setup.shopify.com/mcp"
-    assert spec.native_tool is None
-
-
-def test_youtube_music_joins_the_google_client_family_as_native_tool() -> None:
-    # 2026-08-18: Google publishes no YouTube Music API, so the plugin rides the
-    # official YouTube Data API v3 through the SHARED Google OAuth client (one
-    # Cloud project covers Gmail, Drive, Calendar and YouTube Music) — a native
-    # tool, no MCP server, and its own loopback port so a connect never collides
-    # with a sibling Google plugin's listener.
-    spec = _seed().by_id("youtube_music")
-    assert spec is not None
-    assert spec.display_name == "YouTube Music"
-    assert spec.oauth_client_family == "google"
-    assert spec.auth.mode == "oauth_pkce_loopback"
-    assert spec.auth.scopes == ["https://www.googleapis.com/auth/youtube"]
-    assert spec.auth.client_id == "REPLACE_WITH_JARVIS_GOOGLE_CLIENT_ID"
-    assert spec.auth.offline_access is True
-    assert spec.native_tool == "youtube_music"
-    assert spec.mcp_server is None
-    assert spec.longevity == "provider_limited"
-    ports = [p.auth.callback_port for p in _seed().plugins if getattr(p.auth, "callback_port", 0)]
-    assert ports.count(spec.auth.callback_port) == 1
+def test_seed_contains_only_developer_and_dev_adjacent_plugins() -> None:
+    ids = {p.id for p in _seed().plugins}
+    assert ids == {
+        "amd_gpu",
+        "atlassian",
+        "aws",
+        "azure",
+        "cloudflare",
+        "discord",
+        "figma",
+        "github",
+        "gitlab",
+        "google_cloud",
+        "linear",
+        "notion",
+        "slack",
+        "stripe",
+        "supabase",
+        "telegram",
+        "vercel",
+    }

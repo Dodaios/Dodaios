@@ -55,26 +55,39 @@ def test_supported_plugins_and_scope_classification() -> None:
 def test_build_pkce_config_switches_scopes_when_read_only_enabled(
     tmp_path: Path, monkeypatch
 ) -> None:
+    from dodaios.marketplace.catalog import OAuthPkceLoopbackAuth
+
     toml = tmp_path / "jarvis.toml"
     monkeypatch.setenv("JARVIS_CONFIG", str(toml))
-    seed = load_seed_catalog()
+    default_scopes = {
+        "gmail": ["https://mail.google.com/"],
+        "google_calendar": ["https://www.googleapis.com/auth/calendar"],
+        "google_drive": ["https://www.googleapis.com/auth/drive"],
+    }
 
     for plugin_id, expected_ro in READ_ONLY_SCOPES.items():
-        spec = seed.by_id(plugin_id)
-        assert spec is not None
-        default_cfg = build_pkce_config(plugin_id, spec.auth)
-        assert default_cfg.scopes == list(spec.auth.scopes)
+        auth = OAuthPkceLoopbackAuth(
+            mode="oauth_pkce_loopback",
+            authorization_url="https://accounts.google.com/o/oauth2/v2/auth",
+            token_url="https://oauth2.googleapis.com/token",  # noqa: S106
+            client_id="REPLACE_WITH_JARVIS_GOOGLE_CLIENT_ID",
+            scopes=default_scopes[plugin_id],
+            scope_separator="space",
+            offline_access=True,
+        )
+        default_cfg = build_pkce_config(plugin_id, auth)
+        assert default_cfg.scopes == list(auth.scopes)
 
         set_plugin_read_only(plugin_id, True, path=toml)
         assert is_plugin_read_only(plugin_id)
-        ro_cfg = build_pkce_config(plugin_id, spec.auth)
+        ro_cfg = build_pkce_config(plugin_id, auth)
         assert ro_cfg.scopes == list(expected_ro)
-        assert effective_oauth_scopes(plugin_id, list(spec.auth.scopes)) == list(expected_ro)
+        assert effective_oauth_scopes(plugin_id, list(auth.scopes)) == list(expected_ro)
 
         set_plugin_read_only(plugin_id, False, path=toml)
         assert not is_plugin_read_only(plugin_id)
-        restored_cfg = build_pkce_config(plugin_id, spec.auth)
-        assert restored_cfg.scopes == list(spec.auth.scopes)
+        restored_cfg = build_pkce_config(plugin_id, auth)
+        assert restored_cfg.scopes == list(auth.scopes)
 
 
 @pytest.mark.asyncio
@@ -149,13 +162,29 @@ async def test_google_tools_block_writes_and_allow_reads_in_read_only_mode(
 def test_marketplace_read_only_route_persists_and_surfaces_in_list(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from dodaios.ui.web.marketplace_routes import router
+    from dodaios.marketplace.catalog import PluginCatalog
+    from dodaios.ui.web import marketplace_routes
+
+    seed = load_seed_catalog()
+    gcloud = seed.by_id("google_cloud")
+    slack = seed.by_id("slack")
+    assert gcloud is not None and slack is not None
+    synthetic = PluginCatalog(
+        version=seed.version,
+        schema_version=seed.schema_version,
+        plugins=[
+            gcloud.model_copy(update={"id": "gmail"}),
+            gcloud.model_copy(update={"id": "google_calendar"}),
+            slack,
+        ],
+    )
+    monkeypatch.setattr(marketplace_routes, "load_catalog", lambda: synthetic)
 
     toml = tmp_path / "jarvis.toml"
     monkeypatch.setenv("JARVIS_CONFIG", str(toml))
     marketplace_cfg = SimpleNamespace(read_only_plugins=[])
     app = FastAPI()
-    app.include_router(router)
+    app.include_router(marketplace_routes.router)
     app.state.config = SimpleNamespace(marketplace=marketplace_cfg)
 
     with TestClient(app) as client:

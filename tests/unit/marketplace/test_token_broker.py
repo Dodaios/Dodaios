@@ -44,14 +44,7 @@ SLACK_TOKEN_URL = "https://slack.com/api/oauth.v2.access"  # noqa: S105 - endpoi
 PLACEHOLDER = "REPLACE_WITH_JARVIS_GOOGLE_CLIENT_ID"
 EXPERT_SECRET = "expert-secret-value"  # noqa: S105 - test value
 PUBLISHER_SECRET = "publisher-secret-value"  # noqa: S105 - test value
-GOOGLE_PLUGINS = (
-    "gmail",
-    "google_drive",
-    "google_calendar",
-    "youtube_music",
-    "youtube_studio",
-    "google_cloud",
-)
+GOOGLE_PLUGINS = ("google_cloud",)
 
 
 def _secrets(monkeypatch: pytest.MonkeyPatch, values: dict[str, str]) -> None:
@@ -121,14 +114,14 @@ def test_expert_override_wins_and_talks_to_google_directly(
             "publisher_google_oauth_client_secret": PUBLISHER_SECRET,
         },
     )
-    resolved = resolve_client("gmail", PLACEHOLDER, None)
+    resolved = resolve_client("google_cloud", PLACEHOLDER, None)
     assert (resolved.client_id, resolved.client_secret, resolved.source) == (
         "own.apps.googleusercontent.com",
         EXPERT_SECRET,
         "own",
     )
     assert resolved.token_broker is None
-    assert build_pkce_config("gmail", _google_auth()).token_broker is None
+    assert build_pkce_config("google_cloud", _google_auth()).token_broker is None
 
 
 def test_publisher_secret_beats_shipped_client_without_broker(
@@ -141,14 +134,14 @@ def test_publisher_secret_beats_shipped_client_without_broker(
             "publisher_google_oauth_client_secret": PUBLISHER_SECRET,
         },
     )
-    resolved = resolve_client("gmail", PLACEHOLDER, None)
+    resolved = resolve_client("google_cloud", PLACEHOLDER, None)
     assert (resolved.client_id, resolved.client_secret, resolved.source) == (
         "pub.apps.googleusercontent.com",
         PUBLISHER_SECRET,
         "publisher",
     )
     assert resolved.token_broker is None
-    assert build_pkce_config("gmail", _google_auth()).token_broker is None
+    assert build_pkce_config("google_cloud", _google_auth()).token_broker is None
 
 
 @pytest.mark.parametrize("plugin_id", GOOGLE_PLUGINS)
@@ -198,6 +191,10 @@ def test_shipped_x_client_uses_its_broker_without_secret(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _secrets(monkeypatch, {})
+    monkeypatch.setattr(
+        "dodaios.marketplace.connect_helpers.oauth_client_family",
+        lambda pid: "x" if pid == "x" else None,
+    )
     placeholder = "REPLACE_WITH_YOUR_CLIENT_ID"
     resolved = resolve_client("x", placeholder, None)
     assert resolved.client_id == SHIPPED_PUBLIC_CLIENT_IDS["x"]
@@ -216,6 +213,10 @@ async def test_shipped_x_exchange_and_refresh_route_through_broker(
     )
     recorder.install(monkeypatch)
     _secrets(monkeypatch, {})
+    monkeypatch.setattr(
+        "dodaios.marketplace.connect_helpers.oauth_client_family",
+        lambda pid: "x" if pid == "x" else None,
+    )
     x_auth = OAuthPkceLoopbackAuth(
         mode="oauth_pkce_loopback",
         authorization_url="https://x.com/i/oauth2/authorize",
