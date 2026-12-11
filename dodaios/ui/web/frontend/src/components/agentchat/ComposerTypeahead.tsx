@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { Bot, FileText, Folder, Plug, Sparkles, Terminal } from "lucide-react";
 
 import { groupRuns, type TypeaheadItem } from "@/components/agentchat/typeahead";
 import { ToolChoiceIcon } from "@/components/agentchat/ToolChoiceChips";
@@ -19,12 +20,13 @@ const VIEWPORT_MARGIN = 8;
 /**
  * The list over the composer: what `/`, `@` or `$` offers on this seat.
  *
- * It reads like the list a coding CLI shows in its terminal, because for a
- * coding thread it IS that list: one line per entry, the name in a fixed
- * column of monospace type, the description beside it, nothing else. No icon
- * per kind and, in a coding thread, no headings. A file shows its whole path
- * with the folder part held back. The highlighted entry takes the command
- * colour, and the line under the list says what it takes after its name.
+ * One compact line per entry: a quiet kind icon and the monospace name on the
+ * left, the description in the middle, and an understated right-aligned kind
+ * label (Skill, Command, Folder, File, Subagent, Plugin) so categories are
+ * scannable at a glance without adding boxes or headings in coding threads.
+ * A file shows its whole path with the folder part held back. The highlighted
+ * entry takes the command colour, and the line under the list says what it
+ * takes after its name.
  *
  * The assistant's and the agents' own chats (`grouped`) keep their headings
  * and the faces of the things they name: an agent's swatch, a plugin's mark.
@@ -121,13 +123,13 @@ export function ComposerTypeahead({
         id={listId}
         aria-label={t("agent_chat.typeahead_label")}
         ref={listRef}
-        // One grid for the whole list, so every description starts at the
-        // same column (each row is a subgrid of it). The names take the room
-        // the longest one needs, up to two fifths of the list.
-        className="grid min-h-0 flex-1 grid-cols-[fit-content(40%)_minmax(0,1fr)] content-start gap-x-4 overflow-y-auto p-1"
+        // One grid for the whole list, so every description and category label
+        // lines up across rows (each row is a subgrid of it). The names take
+        // the room the longest one needs, up to 45% of the list.
+        className="grid min-h-0 flex-1 grid-cols-[fit-content(45%)_minmax(0,1fr)_auto] content-start gap-x-3 overflow-y-auto p-1"
       >
         {items.length === 0 ? (
-          <div className="col-span-2 px-2 py-1.5 text-xs text-muted-foreground" data-testid="composer-typeahead-empty">
+          <div className="col-span-3 px-2 py-1.5 text-xs text-muted-foreground" data-testid="composer-typeahead-empty">
             {loading ? t("agent_chat.typeahead_loading") : t("agent_chat.typeahead_empty")}
           </div>
         ) : (
@@ -136,10 +138,10 @@ export function ComposerTypeahead({
               key={`${run.group}-${runIndex}`}
               role="group"
               aria-label={grouped ? groupLabel(run.group, t) : undefined}
-              className="col-span-2 grid grid-cols-subgrid"
+              className="col-span-3 grid grid-cols-subgrid"
             >
               {grouped && (
-                <div className="col-span-2 px-2 pb-0.5 pt-1.5 text-micro font-semibold text-muted-foreground">
+                <div className="col-span-3 px-2 pb-0.5 pt-1.5 text-micro font-semibold text-muted-foreground">
                   {groupLabel(run.group, t)}
                 </div>
               )}
@@ -158,11 +160,11 @@ export function ComposerTypeahead({
                     onMouseEnter={() => onHover(index)}
                     onClick={() => onPick(item)}
                     className={cn(
-                      "col-span-2 grid cursor-pointer grid-cols-subgrid items-baseline rounded-md px-2 py-1",
+                      "col-span-3 grid cursor-pointer grid-cols-subgrid items-center rounded-md px-2 py-1",
                       active && "bg-secondary",
                     )}
                   >
-                    <Row item={item} trigger={trigger} active={active} />
+                    <Row item={item} trigger={trigger} active={active} t={t} />
                   </div>
                 );
               })}
@@ -187,14 +189,24 @@ export function ComposerTypeahead({
   );
 }
 
-/** The two cells of one row: the name column, then what there is to say about it. */
-function Row({ item, trigger, active }: { item: TypeaheadItem; trigger: string; active: boolean }) {
+/** The cells of one row: the icon and name, the description, and the quiet category label. */
+function Row({
+  item,
+  trigger,
+  active,
+  t,
+}: {
+  item: TypeaheadItem;
+  trigger: string;
+  active: boolean;
+  t: (key: string) => string;
+}) {
   // A plugin or tool of the assistant's catalog, or one of the user's agents:
   // a named thing, shown with its own face and read by its name first.
   const teammate = item.group === "teammates";
   if (item.nodeType) {
     return (
-      <span className="col-span-2 flex min-w-0 items-center gap-2" style={nodeHueStyle(item.nodeType)}>
+      <span className="col-span-3 flex min-w-0 items-center gap-2" style={nodeHueStyle(item.nodeType)}>
         <span className="inline-flex shrink-0 text-[hsl(var(--node-hue))]" aria-hidden>
           <NodeTypeIcon type={item.nodeType} className="h-4 w-4" />
         </span>
@@ -205,7 +217,7 @@ function Row({ item, trigger, active }: { item: TypeaheadItem; trigger: string; 
   }
   if (item.choice || teammate) {
     return (
-      <span className="col-span-2 flex min-w-0 items-center gap-2">
+      <span className="col-span-3 flex min-w-0 items-center gap-2">
         {teammate ? (
           <Suspense
             fallback={<span className="inline-block h-[22px] w-[22px] shrink-0 rounded-md bg-secondary" aria-hidden />}
@@ -225,27 +237,90 @@ function Row({ item, trigger, active }: { item: TypeaheadItem; trigger: string; 
       </span>
     );
   }
+  const kindText = kindLabel(item.kind, t);
   if (item.kind === "file" || item.kind === "folder") {
     // The whole path on one line; when it is too long the folder part gives
     // way and the file's own name stays readable.
     const path = item.value;
     const cut = path.replace(/\/$/, "").lastIndexOf("/") + 1;
     return (
-      <span className="col-span-2 flex min-w-0 font-mono text-meta">
-        <span className={cn("shrink-0", active ? "text-info" : "text-muted-foreground")}>{trigger}</span>
-        <span className="min-w-0 truncate text-muted-foreground">{path.slice(0, cut)}</span>
-        <span className={cn("shrink-0", active && "text-info")}>{path.slice(cut)}</span>
-      </span>
+      <>
+        <span className="col-span-2 flex min-w-0 items-center gap-2 font-mono text-meta">
+          <KindIcon kind={item.kind} active={active} />
+          <span className="flex min-w-0">
+            <span className={cn("shrink-0", active ? "text-info" : "text-muted-foreground")}>{trigger}</span>
+            <span className="min-w-0 truncate text-muted-foreground">{path.slice(0, cut)}</span>
+            <span className={cn("shrink-0", active && "text-info")}>{path.slice(cut)}</span>
+          </span>
+        </span>
+        {kindText ? (
+          <span data-testid="composer-typeahead-kind" className="shrink-0 justify-self-end text-micro text-muted-foreground/75">
+            {kindText}
+          </span>
+        ) : (
+          <span />
+        )}
+      </>
     );
   }
   return (
     <>
-      <Name trigger={trigger} active={active} className="min-w-0 truncate text-meta">
-        {item.value}
-      </Name>
+      <span className="flex min-w-0 items-center gap-2">
+        <KindIcon kind={item.kind} active={active} />
+        <Name trigger={trigger} active={active} className="min-w-0 truncate text-meta">
+          {item.value}
+        </Name>
+      </span>
       <span className="min-w-0 truncate text-xs text-muted-foreground">{item.hint}</span>
+      {kindText ? (
+        <span data-testid="composer-typeahead-kind" className="shrink-0 justify-self-end text-micro text-muted-foreground/75">
+          {kindText}
+        </span>
+      ) : (
+        <span />
+      )}
     </>
   );
+}
+
+/** A quiet monochrome icon so each category reads before the eye hits the text. */
+function KindIcon({ kind, active }: { kind: string; active: boolean }) {
+  const cls = cn("h-3.5 w-3.5 shrink-0", active ? "text-info" : "text-muted-foreground");
+  switch (kind) {
+    case "skill":
+      return <Sparkles className={cls} aria-hidden />;
+    case "command":
+      return <Terminal className={cls} aria-hidden />;
+    case "agent":
+      return <Bot className={cls} aria-hidden />;
+    case "folder":
+      return <Folder className={cls} aria-hidden />;
+    case "file":
+      return <FileText className={cls} aria-hidden />;
+    case "capability":
+      return <Plug className={cls} aria-hidden />;
+    default:
+      return null;
+  }
+}
+
+function kindLabel(kind: string, t: (key: string) => string): string {
+  switch (kind) {
+    case "skill":
+      return t("agent_chat.typeahead_kind_skill");
+    case "command":
+      return t("agent_chat.typeahead_kind_command");
+    case "agent":
+      return t("agent_chat.typeahead_kind_agent");
+    case "folder":
+      return t("agent_chat.typeahead_kind_folder");
+    case "file":
+      return t("agent_chat.typeahead_kind_file");
+    case "capability":
+      return t("agent_chat.typeahead_kind_capability");
+    default:
+      return "";
+  }
 }
 
 /** `/goal`, `@reviewer`, `$deploy`: the word as it will stand in the message. */

@@ -143,7 +143,7 @@ describe("composer typeahead", () => {
     vi.restoreAllMocks();
   });
 
-  it("opens the slash list with what the backend read, plain like a CLI's, and picks with Enter without sending", async () => {
+  it("opens the slash list with what the backend read, marks each kind subtly without headings, and picks with Enter without sending", async () => {
     seed(catalog(["/", "@"]));
     composer();
     type("/");
@@ -151,13 +151,18 @@ describe("composer typeahead", () => {
     await waitFor(() => expect(screen.getByTestId("composer-typeahead")).toBeTruthy());
     const rows = screen.getAllByTestId("composer-typeahead-item");
     expect(rows.map((r) => r.textContent)).toEqual([
-      "/commitCommit the work",
-      "/reviewReview the diff",
-      "/github:issueOpen an issue",
+      "/commitCommit the workSkill",
+      "/reviewReview the diffCommand",
+      "/github:issueOpen an issueSkill",
     ]);
-    // A coding thread's list is the CLI's own: no heading per source, no icon per kind.
+    // A coding thread's list keeps no section headings, while each row shows its kind icon and quiet label.
     expect(screen.getByTestId("composer-typeahead").textContent).not.toContain("Plugins");
-    expect(screen.getByTestId("composer-typeahead").querySelector("svg")).toBeNull();
+    expect(screen.getAllByTestId("composer-typeahead-kind").map((el) => el.textContent)).toEqual([
+      "Skill",
+      "Command",
+      "Skill",
+    ]);
+    expect(rows.every((r) => r.querySelector("svg") !== null)).toBe(true);
     // The first entry takes no arguments, so no usage line; the second one does.
     expect(screen.queryByTestId("composer-typeahead-usage")).toBeNull();
     fireEvent.keyDown(box(), { key: "ArrowDown" });
@@ -186,12 +191,16 @@ describe("composer typeahead", () => {
     expect(screen.queryByTestId("composer-typeahead")).toBeNull();
   });
 
-  it("shows a file as its whole path", async () => {
+  it("shows a file as its whole path with a quiet folder or file category label", async () => {
     seed(catalog(["/", "@"]));
     composer();
     type("see @ap");
     await waitFor(() => expect(screen.getAllByTestId("composer-typeahead-item")).toHaveLength(2));
-    expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual(["@src/", "@src/app.py"]);
+    expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual([
+      "@src/Folder",
+      "@src/app.pyFile",
+    ]);
+    expect(screen.getAllByTestId("composer-typeahead-kind").map((el) => el.textContent)).toEqual(["Folder", "File"]);
   });
 
   it("paints a known command and a picked file in the box, and leaves a typo plain", async () => {
