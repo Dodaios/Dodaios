@@ -2,7 +2,6 @@ import { useEventStore } from "@/store/events";
 import { CodingModeBadge } from "@/components/layout/CodingModeBadge";
 import { ReadAloudBadge } from "@/components/layout/ReadAloudBadge";
 import { SectionNavButtons } from "@/components/layout/SectionNavButtons";
-import { LayoutMenuButton } from "@/components/layout/tiling/LayoutMenuButton";
 import { AssistantPanelToggle } from "@/components/home/AssistantPanelToggle";
 import { IDE_SECTIONS } from "@/lib/ideSections";
 import { IdeSidePanelToggle } from "@/components/agentic/sidePanel/IdeSidePanelToggle";
@@ -35,8 +34,6 @@ export function TopBar() {
         <WindowControls controls={controls} maximized={chrome.maximized} onCommand={chrome.command} />
       )}
       <SectionNavButtons />
-      {/* Arrange sections side by side; tool windows show one view only. */}
-      {!solo && <LayoutMenuButton />}
       <div
         className="pywebview-drag-region min-w-0 flex-1"
         onDoubleClick={() => {

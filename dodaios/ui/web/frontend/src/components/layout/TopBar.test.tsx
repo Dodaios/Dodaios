@@ -34,11 +34,11 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("TopBar caption buttons", () => {
-  it("offers the layout menu without theme or restart controls", () => {
+  it("stays minimal without layout menu, theme, or restart controls", () => {
     useEventStore.setState({ activeSection: "agents" });
     render(<TopBar />);
     expect(screen.queryByTestId("theme-toggle")).toBeNull();
-    expect(screen.getByTestId("layout-menu-button")).toBeTruthy();
+    expect(screen.queryByTestId("layout-menu-button")).toBeNull();
     expect(screen.queryByTestId("section-nav-sidebar")).toBeNull();
     expect(screen.queryByRole("button", { name: /restart/i })).toBeNull();
   });

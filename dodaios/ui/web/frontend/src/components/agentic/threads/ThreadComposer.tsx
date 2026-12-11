@@ -22,7 +22,6 @@ import { QueuedMessages } from "./QueuedMessages";
 import { MAGIC_WORD_RUNNERS, hasMagicWord } from "@/lib/magicWords";
 import { isClearCommand } from "@/lib/threadClear";
 import { composerPlaceholder } from "./composerPlaceholder";
-import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 import { THREAD_DRAG_MIME, rememberSeat, rememberedSeat, threadAgents, threadTitle, useDraggedThread, useThreadChat, useThreadChatStore } from "./threadModel";
 import {
   caretRectInMirror, insertMention, linksToMentions, mentionLabel, mentionSpans, mentionsToLinks, offsetInMirror, outsideMentions,
@@ -872,8 +871,7 @@ export function ThreadComposer({
     <QueuedMessages sessionId={activeSessionId} entries={queue} paused={paused} running={running} steers={steers}
       onPausedChange={setPaused} onProblem={setProblem} onGiveBack={giveBackHere} />
     <div className="relative rounded-[20px]">
-      <WinterComposerHat />
-      <div ref={cardRef} data-thread-mention-drop="" data-winter-composer="true"
+      <div ref={cardRef} data-thread-mention-drop=""
         onDragEnter={(event) => (carriesThread(event) ? mentionDragHandlers.onDragEnter(event) : files.dragHandlers.onDragEnter(event))}
         onDragOver={(event) => (carriesThread(event) ? mentionDragHandlers.onDragOver(event) : files.dragHandlers.onDragOver(event))}
         onDragLeave={(event) => { mentionDragHandlers.onDragLeave(event); files.dragHandlers.onDragLeave(event); }}

@@ -26,7 +26,7 @@ const PRIMARY_SECTIONS: readonly {
 }[] = [
   {
     id: "dictation",
-    labelKey: "nav.dictation",
+    labelKey: "nav.voice_short",
     fallback: "Voice",
     Icon: SpeechIcon,
     also: ["dictionary", "voice-language", "voice-api-keys"],
@@ -109,8 +109,8 @@ export function SidebarHead() {
 
   return (
     <div data-testid="sidebar-head" className="shrink-0 select-none px-2.5">
-      {/* Compact mode switch pill (Chat/Threads vs Code/Grid) */}
-      <div className="mb-2.5 flex items-center justify-end">
+      {/* Compact mode switch pill aligned in the top caption row beside the back/forward buttons */}
+      <div className="relative z-[130] mb-2.5 flex h-7 items-center justify-end">
         <div
           role="group"
           aria-label={t("ide_threads.layout_aria")}

@@ -54,7 +54,6 @@ import { fill, useT } from "@/i18n";
 import { attachFilePasteBridge } from "@/lib/editActions";
 import { cn } from "@/lib/utils";
 import { warmVoiceCall } from "@/lib/voiceApi";
-import { WinterComposerHat } from "@/components/designs/WinterComposerHat";
 import { brainValue, shortModelLabel, splitBrainValue } from "./brainValue";
 import { ComposerPick as Pick } from "./ComposerPick";
 import "./composerPill.css";
@@ -837,7 +836,6 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         files.dragging && "border-primary/60",
       )}
     >
-      <WinterComposerHat />
       {files.dragging && (
         <div
           data-testid="composer-drop-overlay"
