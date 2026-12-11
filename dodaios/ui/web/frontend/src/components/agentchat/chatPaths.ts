@@ -1,4 +1,5 @@
-import { createContext, type ComponentType } from "react";
+import { createContext, type ComponentType, type DragEvent } from "react";
+import { setWorkspaceDragPaths, type ChatDragRef } from "@/components/agentic/paneDrop";
 
 /**
  * Opens a file or folder an answer names, beside the conversation, at `line`
@@ -11,6 +12,36 @@ import { createContext, type ComponentType } from "react";
  * linked paths keep opening on the computer.
  */
 export const ChatPathOpener = createContext<((path: string, line?: number, folders?: string[]) => void) | null>(null);
+
+/** Drag payload for a file or folder reference inside a chat answer. */
+export interface ChatDragInfo {
+  /** Best-known filesystem path written into the workspace drag receipt. */
+  path: string;
+  /** Optional unresolved reference when `path` may need project lookup on drop. */
+  chatRef?: ChatDragRef;
+}
+
+/**
+ * Resolves a file reference inside a thread's answer into a draggable workspace
+ * path, so dragging a file chip or local link out of chat output attaches it to
+ * a composer or terminal pane.
+ */
+export const ChatPathDrag = createContext<((path: string, folders?: string[]) => ChatDragInfo | null) | null>(null);
+
+/** Start a workspace file drag for a file link inside chat output. */
+export function startChatPathDrag(event: DragEvent, info: ChatDragInfo): void {
+  if (!setWorkspaceDragPaths(event.dataTransfer, [info.path], info.chatRef)) {
+    event.preventDefault();
+    return;
+  }
+  event.dataTransfer.setData("text/plain", info.path);
+  event.dataTransfer.effectAllowed = "copy";
+}
+
+/** True when `path` is already rooted (drive letter, leading slash, or `~`). */
+export function isAbsoluteChatPath(path: string): boolean {
+  return /^(?:[a-z]:[\\/]|[\\/]|~(?:[\\/]|$))/i.test(path.trim());
+}
 
 /**
  * The coloured file-type glyph a thread draws in front of a file an answer

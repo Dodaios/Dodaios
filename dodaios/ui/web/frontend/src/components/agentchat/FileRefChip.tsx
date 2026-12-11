@@ -2,7 +2,13 @@ import { useContext } from "react";
 import { File, Folder } from "lucide-react";
 
 import { QuickTooltip } from "@/components/ui/tooltip";
-import { ChatFileIcon, type FileChangeStat, type FileRef } from "./chatPaths";
+import {
+  ChatFileIcon,
+  startChatPathDrag,
+  type ChatDragInfo,
+  type FileChangeStat,
+  type FileRef,
+} from "./chatPaths";
 import { fileRefLabel } from "./fileRefs";
 
 /** Past this many characters a label may wrap, so a very long name cannot push the column sideways. */
@@ -22,7 +28,7 @@ const NOWRAP_MAX = 48;
  * and an inline box instead of an inline-flex chip, so punctuation after it
  * never wraps onto its own line.
  */
-export function FileRefChip({ fileRef, written, suffix, stat, onOpen }: {
+export function FileRefChip({ fileRef, written, suffix, stat, dragInfo, onOpen }: {
   fileRef: FileRef;
   /** The reference as the answer wrote it (`core/config.py:3134`). */
   written: string;
@@ -30,6 +36,8 @@ export function FileRefChip({ fileRef, written, suffix, stat, onOpen }: {
   suffix?: string;
   /** Added/removed line counts when this file changed; omitted when unchanged. */
   stat?: FileChangeStat | null;
+  /** Drag payload when dragging this chip into a composer or terminal attaches the file. */
+  dragInfo?: ChatDragInfo | null;
   onOpen: () => void;
 }) {
   const Icon = useContext(ChatFileIcon);
@@ -40,6 +48,8 @@ export function FileRefChip({ fileRef, written, suffix, stat, onOpen }: {
   return <QuickTooltip side="top" className="inline" content={<span className="font-mono text-xs [overflow-wrap:anywhere]">{written}</span>}>
     <a href={`#jarvis-local=${encodeURIComponent(fileRef.path)}`} data-testid="chat-path-link" data-file-ref={folder ? "folder" : "file"}
       data-file-path={fileRef.path} data-open-in-editor=""
+      draggable={Boolean(dragInfo)}
+      onDragStart={dragInfo ? (event) => startChatPathDrag(event, dragInfo) : undefined}
       className={`not-prose group cursor-pointer rounded-sm font-medium text-accent no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${label.length <= NOWRAP_MAX ? "whitespace-nowrap" : ""}`}
       onClick={(event) => { event.preventDefault(); onOpen(); }}>
       {folder

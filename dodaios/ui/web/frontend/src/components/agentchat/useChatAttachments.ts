@@ -141,9 +141,15 @@ export function useChatAttachments(
       setAnalyzing((n) => n + 1);
       if (silent) setSilentAnalyzing((n) => n + 1);
       try {
+        let paths = payload.paths;
+        if (payload.chatRef && paths.length === 1) {
+          const { resolveDroppedChatPath } = await import("@/components/agentic/threads/openPathBeside");
+          const resolved = await resolveDroppedChatPath(payload.chatRef, cwd);
+          if (resolved) paths = [resolved];
+        }
         const { attachments: found, cwd: folder } = await attachChatFilesIn({
           files: payload.files,
-          paths: payload.paths,
+          paths,
           sessionId,
           voiceSessionId,
           cwd,

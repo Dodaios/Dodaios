@@ -5,7 +5,8 @@ import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { plural } from "@/components/agentchat/traceEntries";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { useSideFileStore } from "@/store/sideFile";
+import { startChatPathDrag } from "@/components/agentchat/chatPaths";
+import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
 import { DiffView } from "./ThreadDiff";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { projectPath, splitPath } from "./threadPaths";
@@ -83,8 +84,12 @@ export function ChangedFiles({ turn }: { turn: TurnItem }) {
         const { folder, name } = named[index];
         const twin = (nameCount.get(name.toLowerCase()) ?? 0) > 1;
         const open = openPaths.has(row.path);
+        const dragPath = absoluteFilePath(row.path, root);
         return <li key={row.path}>
-          <div className="group/file relative flex items-center gap-2 px-4 py-1.5 hover:bg-secondary/60">
+          <div
+            draggable={Boolean(dragPath)}
+            onDragStart={dragPath ? (event) => startChatPathDrag(event, { path: dragPath }) : undefined}
+            className="group/file relative flex items-center gap-2 px-4 py-1.5 hover:bg-secondary/60">
             {/* The whole row toggles the diff; only the side-panel button sits above it. */}
             <button type="button" aria-expanded={open} onClick={() => togglePath(row.path)} title={row.path}
               className="flex min-w-0 flex-1 items-center gap-2.5 text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring">

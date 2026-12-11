@@ -1,5 +1,6 @@
 import type { DiffFile } from "@/components/agentchat/toolDiff";
 import { openOutsideFile, type OpenedPath } from "@/components/agentic/editor/editorApi";
+import type { ChatDragRef } from "@/components/agentic/paneDrop";
 import { fetchTypeahead } from "@/lib/agentChatApi";
 import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
 import { matchProjectPath } from "./projectPathMatch";
@@ -83,6 +84,26 @@ export async function resolveChatPath(
     }
   }
   return open(`~/${path.trim().replace(/^\.[\\/]/, "").replace(/\\/g, "/")}`);
+}
+
+/**
+ * Resolve a file reference dragged out of a chat answer into its concrete
+ * filesystem path before attaching it to a composer. Bare names and shortened
+ * package paths are matched against the thread's project index (including
+ * gitignored build outputs).
+ */
+export async function resolveDroppedChatPath(
+  ref: ChatDragRef,
+  fallbackFolder = "",
+): Promise<string> {
+  const baseFolder = ref.folder || fallbackFolder;
+  const raw = ref.rawPath.trim();
+  if (!raw) return "";
+  if (!isRelative(raw) || !baseFolder) return absoluteFilePath(raw, baseFolder);
+  const inProject = await findInProject(raw, baseFolder);
+  if (inProject) return inProject;
+  if (ref.answerFolders?.length) return absoluteFilePath(raw, ref.answerFolders[0]);
+  return absoluteFilePath(raw, baseFolder);
 }
 
 export interface BesideDiffContext {

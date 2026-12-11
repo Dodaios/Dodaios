@@ -7,7 +7,14 @@ import { isRemoteMedia, MediaViewerContent, PictureLayoutContext, type GalleryIm
 import { MediaImageStrip } from "@/components/agentchat/MediaImageStrip";
 import { standaloneImageOf } from "@/components/agentchat/mediaStrips";
 import * as Dialog from "@radix-ui/react-dialog";
-import { ChatFileIcon, ChatFileStat, ChatPathOpener } from "@/components/agentchat/chatPaths";
+import {
+  ChatFileIcon,
+  ChatFileStat,
+  ChatPathDrag,
+  ChatPathOpener,
+  isAbsoluteChatPath,
+  type ChatDragInfo,
+} from "@/components/agentchat/chatPaths";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
@@ -30,7 +37,7 @@ import { flattenMarks } from "@/lib/plainMarks";
 import { SubagentRun } from "./ThreadSubagents";
 import { listSubagents } from "./subagents";
 import { turnErrorText } from "@/components/agentchat/turnError";
-import { useSideFileStore } from "@/store/sideFile";
+import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
 import { collectThreadChanges, collectTurnChanges, matchEditedFile, matchesTouchedPath, mergeCommits } from "./chatFileDiff";
 import { useTurnFileStat } from "./useChatFileStats";
 import { DiffStat, DiffView } from "./ThreadDiff";
@@ -901,7 +908,33 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     const preferGitDiff = current.status !== "running" && (!turnDiff || turnDiff.length > 1 || commits.length > 0);
     void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders, { diff, commits, sinceMs, preferGitDiff }));
   }, [folder, getThreadItems]);
+  const resolveTurnDrag = useCallback((path: string, folders?: string[]): ChatDragInfo | null => {
+    const trimmed = path.trim();
+    if (!trimmed) return null;
+    const current = turnRef.current;
+    const turnChanges = collectTurnChanges(current.blocks, current.startedMs);
+    const threadChanges = getThreadItems ? collectThreadChanges(getThreadItems()) : null;
+    const matched = matchEditedFile(trimmed, folder, folders ?? [], turnChanges.edits)
+      ?? (threadChanges ? matchEditedFile(trimmed, folder, folders ?? [], threadChanges.edits) : null);
+    if (matched?.[0]?.path) {
+      return { path: absoluteFilePath(matched[0].path, folder) };
+    }
+    const candidate = absoluteFilePath(trimmed, folder);
+    if (!candidate) return null;
+    if (!isAbsoluteChatPath(trimmed) && folder) {
+      return {
+        path: candidate,
+        chatRef: {
+          rawPath: trimmed,
+          folder,
+          ...(folders?.length ? { answerFolders: folders } : {}),
+        },
+      };
+    }
+    return { path: candidate };
+  }, [folder, getThreadItems]);
   const turnOpener = parentOpener ? openTurnPath : null;
+  const turnDrag = parentOpener ? resolveTurnDrag : null;
   const turnFileStat = useTurnFileStat(turn, folder, getThreadItems, Boolean(parentOpener));
   const running = turn.status === "running";
   const inline = prompts === "inline";
@@ -1011,7 +1044,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     const ending = turn.status === "cancelled" ? timed("stopped")
       : turn.status === "error" ? timed("failed")
         : !answer ? timed("no_answer") : "";
-    return <ChatPathOpener.Provider value={turnOpener}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
+    return <ChatPathOpener.Provider value={turnOpener}><ChatPathDrag.Provider value={turnDrag}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
       <ChatThought turn={turn} answering={textRows.length > 0} />
       {textRows.map(renderRow)}
       {drafts.map((block) => <OutboundDraftCard key={block.draft!.draftId} standalone={block.draft!} />)}
@@ -1031,7 +1064,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           )}
         </div>
       </>}
-    </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathOpener.Provider>;
+    </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathOpener.Provider>;
   }
   const extraNodes = extraRows.map((extra) => <div key={`extra:${extra.key}`} className="min-w-0">{extra.node}</div>);
   // A running turn's streaming answer is its tail; extra steps go above it.
@@ -1040,7 +1073,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   if (!folded) while (extraAt > 0 && shown[extraAt - 1].kind === "text") extraAt--;
   // One 20 px gap between every block of the turn: a paragraph, a line of
   // work, a card. Lines of work give some of it back (WorkRow).
-  return <ChatPathOpener.Provider value={turnOpener}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
+  return <ChatPathOpener.Provider value={turnOpener}><ChatPathDrag.Provider value={turnDrag}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
     {folded && <div>
       <button type="button" aria-expanded={workOpen} onClick={() => setWorkOpen((value) => !value)} data-testid="thread-worked-for"
         className="-my-1.5 flex items-center gap-1 rounded-lg py-[3.5px] text-[15px] leading-[21px] text-muted-foreground transition-colors duration-100 hover:text-foreground-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -1089,7 +1122,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
           )}
         </div>
       </>}
-  </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathOpener.Provider>;
+  </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathOpener.Provider>;
 });
 
 function ErrorLine({ text }: { text: string }) {
@@ -1224,7 +1257,30 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
     void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders, { diff, commits: threadChanges.commits, sinceMs, preferGitDiff: true }));
   }, [folder]);
 
-  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
+  const resolveThreadDrag = useCallback((path: string, folders?: string[]): ChatDragInfo | null => {
+    const trimmed = path.trim();
+    if (!trimmed) return null;
+    const threadChanges = collectThreadChanges(itemsRef.current);
+    const matched = matchEditedFile(trimmed, folder, folders ?? [], threadChanges.edits);
+    if (matched?.[0]?.path) {
+      return { path: absoluteFilePath(matched[0].path, folder) };
+    }
+    const candidate = absoluteFilePath(trimmed, folder);
+    if (!candidate) return null;
+    if (!isAbsoluteChatPath(trimmed) && folder) {
+      return {
+        path: candidate,
+        chatRef: {
+          rawPath: trimmed,
+          folder,
+          ...(folders?.length ? { answerFolders: folders } : {}),
+        },
+      };
+    }
+    return { path: candidate };
+  }, [folder]);
+
+  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatPathDrag.Provider value={resolveThreadDrag}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
     <div ref={scroller} data-testid="thread-timeline"
       onScroll={(event) => {
         const box = event.currentTarget;
@@ -1262,5 +1318,5 @@ export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, b
       className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground shadow-float hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <ArrowDown className="h-4 w-4" />
     </button>}
-  </div></ChatFileIcon.Provider></ChatPathOpener.Provider></ThreadItemsGetter.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
+  </div></ChatFileIcon.Provider></ChatPathDrag.Provider></ChatPathOpener.Provider></ThreadItemsGetter.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
 });
