@@ -1,50 +1,28 @@
-.alpine-base{position:absolute;inset:0;overflow:hidden;background:#0d1216;color:#eceef0;font:14px/1.4 "Inter Variable",system-ui,sans-serif;isolation:isolate}
+.alpine-base{position:absolute;inset:0;overflow:hidden;background:#293f49;color:#f1f6f7;font:14px/1.4 "Inter Variable",system-ui,sans-serif;isolation:isolate}
 .alpine-canvas,.alpine-canvas canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 .alpine-base button,.alpine-base select,.alpine-return{font:inherit;color:inherit;cursor:pointer}
-.alpine-base button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:3px;padding:7px 10px;background:#1b232a;color:#e6eaed;border:1px solid #3c495280}
-.alpine-base button:hover,.alpine-base button:focus-visible{background:#2a3640;border-color:#e09a4a99}
-.alpine-base button:disabled{opacity:.5;cursor:default}
-.alpine-mast,.alpine-inspector,.alpine-minimap,.alpine-controls,.alpine-return{border:1px solid #4e5d688a;background:rgba(13,18,22,.92);box-shadow:0 8px 26px rgba(0,0,0,.55);backdrop-filter:blur(6px)}
-.alpine-mast{position:absolute;top:14px;left:14px;display:flex;align-items:center;gap:16px;border-radius:4px;padding:6px 8px 6px 14px}
-.alpine-wordmark{display:flex;align-items:center;gap:8px;border:none;background:transparent;padding:2px 4px}.alpine-mast h1{font-size:17px;font-weight:700;letter-spacing:.02em;text-transform:uppercase}
-.alpine-wordmark svg,.alpine-location{color:#eb9e47}
-.alpine-inspector{position:absolute;right:14px;bottom:14px;width:min(278px,42%);max-height:calc(100% - 86px);overflow:auto;border-radius:4px;padding:14px}
-.alpine-location{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.alpine-base button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:4px;padding:7px 10px;background:#22383e;color:#edf5f5}
+.alpine-base button:hover,.alpine-base button:focus-visible{background:#38585d}
+.alpine-base button:disabled{opacity:.52;cursor:default}
+.alpine-mast,.alpine-inspector,.alpine-regions,.alpine-controls,.alpine-return{border:1px solid #6c85887a;background:rgba(15,35,41,.94);box-shadow:0 6px 22px #12262d30}
+.alpine-mast{position:absolute;top:16px;left:16px;display:flex;align-items:center;gap:18px;border-radius:6px;padding:6px 8px 6px 14px}
+.alpine-wordmark{display:flex;align-items:center;gap:8px}.alpine-mast h1{font-size:18px;font-weight:650;letter-spacing:-.04em}
+.alpine-wordmark svg,.alpine-location{color:#f5be7f}
+.alpine-inspector{position:absolute;right:16px;bottom:18px;width:min(270px,42%);max-height:calc(100% - 86px);overflow:auto;border-radius:6px;padding:14px}
+.alpine-location{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:650}
 .alpine-location div{display:flex;gap:3px}.alpine-location button{padding:3px}
-.alpine-inspector h2{font-size:20px;font-weight:650;line-height:1.15;overflow-wrap:anywhere;margin:8px 0 3px}
-.alpine-meta,.alpine-controls,.alpine-list small{font-size:11px;color:#9eb0bc}
-.alpine-inspector label{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#b4c3cd;margin:12px 0 4px}
-.alpine-inspector select{border:1px solid #465560;border-radius:3px;padding:6px;background:#141b21;width:100%}
-.alpine-base .alpine-primary{background:#e5943c;color:#12171b;font-weight:700;margin-top:8px;width:100%;border-color:#f4b86a}
-.alpine-base .alpine-primary:hover{background:#f0a34c}
+.alpine-inspector h2{font-size:21px;font-weight:620;line-height:1.15;overflow-wrap:anywhere;margin:8px 0 3px}
+.alpine-meta,.alpine-controls,.alpine-list small{font-size:11px;color:#c0cfd1}
+.alpine-inspector label{display:block;font-size:12px;color:#cbd9da;margin:12px 0 4px}
+.alpine-inspector select{border:1px solid #52666d;border-radius:3px;padding:6px;background:#1a3037;width:100%}
+.alpine-base .alpine-primary{background:#e8bc83;color:#1b2929;font-weight:650;margin-top:8px;width:100%}
 .alpine-list{max-height:130px;overflow:auto;display:grid;gap:3px}.alpine-list button{justify-content:space-between;text-align:left;overflow-wrap:anywhere;font-size:12px}.alpine-list small{flex-shrink:0;max-width:45%;overflow:hidden;text-overflow:ellipsis}
-.alpine-minimap{position:absolute;left:14px;bottom:14px;width:236px;border-radius:4px;padding:7px;display:grid;gap:6px}
-.alpine-minimap-head{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#d6dde2}
-.alpine-minimap-head button{padding:2px 7px;font-size:10px;text-transform:uppercase;letter-spacing:.04em}
-.alpine-minimap-map{position:relative;width:100%;aspect-ratio:1/1;border-radius:3px;overflow:hidden;border:1px solid #43525d;background:#0a0f13;cursor:crosshair}
-.alpine-minimap-bg,.alpine-minimap-svg{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
-.alpine-minimap-bg{object-fit:cover;opacity:.86}
-.alpine-minimap-grid line{stroke:rgba(154,178,196,.18);stroke-width:.45}
-.alpine-minimap-routes line{stroke:rgba(235,158,71,.42);stroke-width:.65;stroke-dasharray:1.6 1.2}
-.alpine-minimap-cam polygon{fill:rgba(245,190,115,.26);stroke:rgba(245,190,115,.72);stroke-width:.45}
-.alpine-minimap-cam circle{fill:#ffcf7d;stroke:#12171b;stroke-width:.55}
-.alpine-sector-pin{position:absolute;transform:translate(-50%,-50%);padding:0 !important;border:none !important;background:transparent !important;gap:0 !important;z-index:2}
-.alpine-sector-dot{width:9px;height:9px;border-radius:2px;transform:rotate(45deg);border:1.5px solid #9bb0be;background:#1a242c;box-shadow:0 0 6px rgba(0,0,0,.85);transition:transform .12s ease,background .12s ease}
-.alpine-sector-pin:hover .alpine-sector-dot{transform:rotate(45deg) scale(1.28);border-color:#ffcb7d}
-.alpine-sector-pin.is-active .alpine-sector-dot{background:#eb9436;border-color:#ffd79c;box-shadow:0 0 8px #eb9436}
-.alpine-sector-pin.is-review .alpine-sector-dot{background:#f0c44d;border-color:#fff2bd}
-.alpine-sector-pin.is-complete .alpine-sector-dot{background:#47b89c;border-color:#b6f2e2}
-.alpine-sector-pin.is-selected .alpine-sector-dot{transform:rotate(45deg) scale(1.38);border-color:#ffffff;box-shadow:0 0 0 2px #eb9e47,0 0 10px #eb9e47}
-.alpine-sector-name{position:absolute;top:11px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:9.5px;font-weight:700;letter-spacing:.03em;color:#ffd28e;background:rgba(13,18,22,.92);border:1px solid #eb9e4788;border-radius:3px;padding:1px 5px;box-shadow:0 2px 6px rgba(0,0,0,.75);pointer-events:none;opacity:0;transition:opacity .12s ease;z-index:5}
-.alpine-sector-pin.is-left .alpine-sector-name{left:0;transform:none}
-.alpine-sector-pin.is-right .alpine-sector-name{left:auto;right:0;transform:none}
-.alpine-sector-pin.is-bottom .alpine-sector-name{top:auto;bottom:13px}
-.alpine-sector-pin.is-selected .alpine-sector-name,.alpine-sector-pin:hover .alpine-sector-name{opacity:1}
-.alpine-controls{position:absolute;left:262px;bottom:14px;padding:4px 8px;border-radius:3px;pointer-events:none}
+.alpine-regions{position:absolute;bottom:18px;left:16px;display:flex;gap:4px;padding:4px;border-radius:6px}
+.alpine-regions button[aria-current]{background:#e6bc86;color:#1e3032}
+.alpine-controls{position:absolute;left:16px;bottom:66px;padding:3px 7px;border-radius:4px;pointer-events:none}
 .alpine-return{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:6;border-radius:4px;padding:6px 12px;color:white}
-@media(max-width:960px){.alpine-controls{display:none}}
-@media(max-width:700px){.alpine-inspector{right:7px;bottom:7px;width:min(210px,50%);max-height:calc(100% - 80px)}.alpine-minimap{left:7px;bottom:7px;width:168px}.alpine-mast{left:7px;top:7px}}
+@media(max-width:700px){.alpine-inspector{right:7px;bottom:63px;width:min(220px,54%);max-height:calc(100% - 123px)}.alpine-regions,.alpine-mast{left:7px}.alpine-controls{display:none}.alpine-regions{bottom:8px}}
 .alpine-canvas video{width:100%;height:100%;object-fit:contain}
 .alpine-tag-frame{position:absolute;overflow:hidden;pointer-events:none}
-.alpine-world-tag{position:absolute;transform:translate(-50%,calc(-100% - 5px));max-width:min(23ch,80%);padding:3px 7px;border-radius:3px;border:1px solid #eb9e4799;background:#12191fed;color:#f5faf9;box-shadow:0 2px 8px rgba(0,0,0,.6);font:600 12px/1.35 "Inter Variable",system-ui,sans-serif;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:none}
+.alpine-world-tag{position:absolute;transform:translate(-50%,calc(-100% - 5px));max-width:min(23ch,80%);padding:3px 7px;border-radius:3px;border:1px solid #9faeaf;background:#172b30ed;color:#f5faf9;box-shadow:0 1px 5px #10212766;font:600 12px/1.35 "Inter Variable",system-ui,sans-serif;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:none}
 .alpine-stream-status{position:absolute;inset:30% auto auto 6%;max-width:45%;display:grid;gap:12px}

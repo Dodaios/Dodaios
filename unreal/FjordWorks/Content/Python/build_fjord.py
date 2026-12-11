@@ -1,4 +1,4 @@
-"""Produce or rebuild /Game/Fjord/Maps/FjordBasin as a 16.1x16.1 km war-industry open world.
+"""Produce or rebuild /Game/Fjord/Maps/FjordBasin in the Unreal project.
 
 Pass this file to UnrealEditor-Cmd -run=pythonscript -script=<absolute path>.
 Build the project's editor target first. All source data is local and versioned.
@@ -44,6 +44,8 @@ def spawn(cls, label, group, at=(0, 0, 0), rot=None):
 
 
 def new_mesh(source, directory, name):
+    # Interchange may use glTF node names instead of destination_name. Resolve
+    # the actual imported mesh then put it at the runtime's fixed content path.
     package = directory + "/" + name
     meshes = [
         a for a in import_content(source, directory, name) if isinstance(a, unreal.StaticMesh)
@@ -78,28 +80,25 @@ def sky():
     fill = spawn(unreal.SkyLight, "Fjord skylight", "Fjord/Lighting").light_component
     fill.set_mobility(unreal.ComponentMobility.MOVABLE)
     fog = spawn(
-        unreal.ExponentialHeightFog, "Maritime haze", "Fjord/Lighting", (0, 0, 18000)
+        unreal.ExponentialHeightFog, "Maritime haze", "Fjord/Lighting", (0, 0, 3500)
     ).component
-    fog.set_editor_property("fog_density", 0.0055)
-    fog.set_editor_property("fog_height_falloff", 0.065)
-    fog.set_editor_property("start_distance", 16000.0)
-    fog.set_editor_property("enable_volumetric_fog", False)
+    fog.set_editor_property("fog_density", 0.019)
+    fog.set_editor_property("fog_height_falloff", 0.13)
+    fog.set_editor_property("start_distance", 2600.0)
+    fog.set_editor_property("enable_volumetric_fog", True)
     apply_daylight(ACTORS.get_all_level_actors())
 
 
 def scatter(model, decoded, nature):
-    rng = random.Random(127)  # noqa: S311 - fixed world seed rebuilds identical geology clusters.
+    rng = random.Random(127)  # noqa: S311 - fixed forest seed rebuilds identical clusters.
     side = model["samples"]
     grid = model["xy_scale_cm"]
     origin = model["origin_cm"]
-    max_coord = origin + (side - 2) * grid
     sites = list(model["sites_cm"].values())
     lx, ly, lz = model["lake_cm"]
 
     def z_at(x, y):
-        cx = max(origin + grid, min(max_coord - grid, x))
-        cy = max(origin + grid, min(max_coord - grid, y))
-        col, row = (cx - origin) / grid, (cy - origin) / grid
+        col, row = (x - origin) / grid, (y - origin) / grid
         ix, iy = int(col), int(row)
         fx, fy = col - ix, row - iy
         a, b = decoded[iy * side + ix : iy * side + ix + 2]
@@ -108,46 +107,45 @@ def scatter(model, decoded, nature):
         return (h - 32768) * model["z_scale"] / 128
 
     batches = {key: [] for key in nature}
-    span = abs(origin) - 25000
-    for _ in range(28000):
-        x, y = rng.uniform(-span, span), rng.uniform(-span, span)
+    for _ in range(16500):
+        x, y = rng.uniform(-147500, 147500), rng.uniform(-147500, 147500)
         z = z_at(x, y)
-        if z < 250 or any(abs(x - px) < 16500 and abs(y - py) < 12500 for px, py, _ in sites):
+        if z < 40 or any(abs(x - px) < 5700 and abs(y - py) < 3600 for px, py, _ in sites):
             continue
-        if abs(x - lx) < 52000 and abs(y - ly) < 40000 and z < lz + 400:
+        if abs(x - lx) < 7400 and abs(y - ly) < 10800 and z < lz + 200:
             continue
         dx = (z_at(x + grid, y) - z_at(x - grid, y)) / (2 * grid)
         dy = (z_at(x, y + grid) - z_at(x, y - grid)) / (2 * grid)
         grade = math.hypot(dx, dy)
-        cloud = math.sin(x / 18000 + math.sin(y / 22000)) + 0.7 * math.sin(
-            y / 14000 - 0.5 * math.cos(x / 16000)
+        cloud = math.sin(x / 3700 + math.sin(y / 4900)) + 0.7 * math.sin(
+            y / 2300 - 0.5 * math.cos(x / 2900)
         )
-        if grade > 0.38 and rng.random() < 0.24:
-            kind = "rock_face_01"
-            desired_cm = rng.uniform(750.0, 2600.0)
-        elif z < 34000 + cloud * 9000 and grade < 0.65 and cloud > 0.15 and rng.random() < 0.35:
+        if z < 22700 + cloud * 4800 and grade < 0.95 and cloud > -0.28:
             kind = "fir_sapling"
-            desired_cm = rng.uniform(450.0, 1250.0)
-        elif rng.random() < 0.22:
+            desired_cm = rng.uniform(270.0, 850.0) * min(
+                1.0, (24500 + cloud * 4800 - z) / 7500 + 0.48
+            )
+        elif grade > 0.48 and rng.random() < 0.12:
+            kind = "rock_face_01"
+            desired_cm = rng.uniform(240.0, 890.0)
+        elif rng.random() < 0.14:
             kind = "boulder_01"
-            desired_cm = rng.uniform(220.0, 1150.0)
+            desired_cm = rng.uniform(80.0, 440.0)
         else:
             continue
         bounds = nature[kind].get_bounding_box()
         scale = desired_cm / max(1.0, bounds.max.z - bounds.min.z)
-        sink = desired_cm * (0.20 if kind != "fir_sapling" else 0.04)
+        sink = desired_cm * (0.17 if kind != "fir_sapling" else 0.035)
         yaw = (
             rng.uniform(-180, 180) if kind != "rock_face_01" else math.degrees(math.atan2(-dy, -dx))
         )
         transform = unreal.Transform()
-        height_scale = scale * rng.uniform(0.92, 1.12)
+        height_scale = scale * rng.uniform(0.94, 1.08)
         transform.translation = unreal.Vector(x, y, z - bounds.min.z * height_scale - sink)
         transform.rotation = unreal.Rotator(pitch=0, yaw=yaw, roll=0).quaternion()
         transform.scale3d = unreal.Vector(scale, scale, height_scale)
         batches[kind].append(transform)
     for kind, instances in batches.items():
-        if not instances:
-            continue
         tag(
             unreal.FjordLandscapeAuthoring.place_instances(nature[kind], instances),
             kind,
@@ -169,31 +167,12 @@ def author():
         decoded.byteswap()
     land_mat, water_mat = surfaces(TERRAIN)
     station = None
-    frame_mesh = None
-    found_mesh = None
     for name in ("SM_FjordTransfer", "SM_FjordFrame", "SM_FjordFoundations", "SM_FjordCarrier"):
         mesh = new_mesh(
             ROOT / "SourceArt" / "Station" / (name + ".gltf"), "/Game/Fjord/Industry", name
         )
         if name == "SM_FjordTransfer":
             station = mesh
-        elif name == "SM_FjordFrame":
-            frame_mesh = mesh
-        elif name == "SM_FjordFoundations":
-            found_mesh = mesh
-    war_meshes = {}
-    for name in (
-        "SM_WarBastionWall",
-        "SM_WarWatchtower",
-        "SM_WarCitadelSpire",
-        "SM_WarBlastFurnace",
-        "SM_WarGantryCrane",
-        "SM_WarPowerPylon",
-        "SM_WarArmoredHauler",
-    ):
-        war_meshes[name] = new_mesh(
-            ROOT / "SourceArt" / "Station" / (name + ".gltf"), "/Game/Fjord/Industry", name
-        )
     nature = {
         key: new_mesh(
             TERRAIN / "Scans" / key / ("SM_" + key + ".gltf"), "/Game/Fjord/Nature", "SM_" + key
@@ -218,13 +197,13 @@ def author():
         unreal.Vector(model["xy_scale_cm"], model["xy_scale_cm"], model["z_scale"]),
         land_mat,
     )
-    tag(actor, "Iron Bastion 16km Continent", "Fjord/Geology and forest")
+    tag(actor, "Lofoten watershed", "Fjord/Geology and forest")
     sky()
     z_at = scatter(model, decoded, nature)
     plane = ASSETS.load_asset("/Engine/BasicShapes/Plane")
     for label, point, size in (
-        ("Tidal fjord", (0, 0, 0), 22000.0),
-        ("Glacial tarn", model["lake_cm"], 1100.0),
+        ("Tidal fjord", (0, 0, 0), 5400.0),
+        ("Glacial tarn", model["lake_cm"], 230.0),
     ):
         water = mesh_actor(
             plane, label, "Fjord/Water", point, (size, size, 1.0), material=water_mat
@@ -232,65 +211,41 @@ def author():
         water.static_mesh_component.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
         water.static_mesh_component.set_cast_shadow(False)
     sites = model["sites_cm"]
-    infrastructure(
-        sites,
-        z_at,
-        tag,
-        sector_roles=model.get("sector_roles", {}),
-        routes=model.get("routes", []),
-        root_dir=ROOT,
-        war_meshes=war_meshes,
-    )
-    for coastal in ("harbor", "shipyard"):
-        if coastal in sites:
-            place_quay_crane(sites[coastal], tag)
+    infrastructure(sites, z_at, tag)
+    place_quay_crane(sites["Harbor"], tag)
     for district, at in sites.items():
         marker = spawn(
             unreal.TargetPoint, district + " construction bench", "Fjord/Construction", at
         )
         marker.set_editor_property("tags", [TAG, "Fjord." + district])
-        # Populate every strategic sector with real authored glTF industrial complexes
-        hx, hy, hz = at
-        mesh_actor(
-            station,
-            f"{district} primary complex",
-            "Fjord/Infrastructure",
-            (hx - 4300, hy - 2300, hz),
-            scale=(1.35, 1.35, 1.35),
-            rot=unreal.Rotator(pitch=0, yaw=0, roll=0),
-        )
-        if frame_mesh is not None:
-            mesh_actor(
-                frame_mesh,
-                f"{district} assembly frame",
-                "Fjord/Infrastructure",
-                (hx + 4300, hy - 2100, hz),
-                scale=(1.25, 1.25, 1.25),
-                rot=unreal.Rotator(pitch=0, yaw=180, roll=0),
-            )
-        if found_mesh is not None:
-            mesh_actor(
-                found_mesh,
-                f"{district} staging deck",
-                "Fjord/Infrastructure",
-                (hx, hy - 2600, hz),
-                scale=(1.2, 1.2, 1.2),
-                rot=unreal.Rotator(pitch=0, yaw=0, roll=0),
-            )
-    # PlayerStart at Command Citadel (summit) looking south-east across the 16 km continent
-    sx, sy, sz = sites["summit"]
-    fx, fy, fz = sites["foundry"]
-    pivot = (sx, sy, sz + 260)
-    yaw = math.degrees(math.atan2(fy - sy, fx - sx))
+    x, y, z = sites["Summit"]
+    vx, vy, vz = sites["Valley"]
+    mesh_actor(
+        station,
+        "Valley receiving terminal",
+        "Fjord/Infrastructure",
+        (vx - 3500, vy + 1700, vz),
+        rot=unreal.Rotator(pitch=0, yaw=-74, roll=0),
+    )
+    mesh_actor(
+        station,
+        "Summit transfer terminal",
+        "Fjord/Infrastructure",
+        (x - 3400, y + 1300, z),
+        rot=unreal.Rotator(pitch=0, yaw=106, roll=0),
+    )
+    # PlayerStart locates the survey pawn's ground pivot; its camera is already on a boom.
+    pivot = (x - 1100, y + 400, z + 180)
+    yaw = math.degrees(math.atan2(vy - y, vx - x))
     spawn(
         unreal.PlayerStart,
-        "Citadel continent overlook",
+        "Summit overlook",
         "Fjord/Camera",
         pivot,
         unreal.Rotator(pitch=0, yaw=yaw, roll=0),
     )
-    look = unreal.Rotator(pitch=-24, yaw=yaw, roll=0)
-    eye = unreal.Vector(*pivot) - unreal.MathLibrary.get_forward_vector(look) * 24000
+    look = unreal.Rotator(pitch=-38, yaw=yaw, roll=0)
+    eye = unreal.Vector(*pivot) - unreal.MathLibrary.get_forward_vector(look) * 11000
     unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).set_level_viewport_camera_info(
         eye, look
     )

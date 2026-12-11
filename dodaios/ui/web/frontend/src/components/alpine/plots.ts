@@ -1,66 +1,7 @@
 import type { OutputKind } from "./evidence";
 
-export type District =
-  | "summit"
-  | "valley"
-  | "harbor"
-  | "bastion"
-  | "reactor"
-  | "proving"
-  | "foundry"
-  | "arsenal"
-  | "archive"
-  | "depot"
-  | "refinery"
-  | "shipyard";
-
+export type District = "summit" | "valley" | "harbor";
 export type Stage = "planned" | "active" | "review" | "complete";
-
-export const WORLD_ORIGIN_CM = -806400;
-export const WORLD_SIZE_CM = 1612800;
-
-export interface SectorMeta {
-  id: District;
-  xCm: number;
-  yCm: number;
-  role: string;
-}
-
-export const sectors: readonly SectorMeta[] = [
-  { id: "summit", xCm: -120000, yCm: -580000, role: "citadel" },
-  { id: "valley", xCm: -60000, yCm: 160000, role: "logistics" },
-  { id: "harbor", xCm: -380000, yCm: 540000, role: "harbor" },
-  { id: "bastion", xCm: -520000, yCm: -540000, role: "fortress" },
-  { id: "reactor", xCm: 380000, yCm: -520000, role: "reactor" },
-  { id: "proving", xCm: -580000, yCm: -160000, role: "proving" },
-  { id: "foundry", xCm: -140000, yCm: -200000, role: "foundry" },
-  { id: "arsenal", xCm: 360000, yCm: -180000, role: "arsenal" },
-  { id: "archive", xCm: 620000, yCm: -60000, role: "archive" },
-  { id: "depot", xCm: -520000, yCm: 220000, role: "depot" },
-  { id: "refinery", xCm: 340000, yCm: 200000, role: "refinery" },
-  { id: "shipyard", xCm: 260000, yCm: 520000, role: "shipyard" },
-];
-
-export const sectorRoutes: readonly (readonly [District, District])[] = [
-  ["bastion", "summit"],
-  ["summit", "reactor"],
-  ["bastion", "proving"],
-  ["proving", "depot"],
-  ["depot", "harbor"],
-  ["summit", "foundry"],
-  ["foundry", "valley"],
-  ["valley", "harbor"],
-  ["foundry", "proving"],
-  ["foundry", "arsenal"],
-  ["arsenal", "reactor"],
-  ["arsenal", "archive"],
-  ["arsenal", "refinery"],
-  ["refinery", "shipyard"],
-  ["shipyard", "harbor"],
-  ["valley", "depot"],
-  ["valley", "refinery"],
-  ["valley", "shipyard"],
-];
 
 export interface Plot {
   id: string;
@@ -69,12 +10,9 @@ export interface Plot {
   z: number;
 }
 
-export const plots: Plot[] = sectors.flatMap(sector =>
-  [-1, 1].map((sign, side) => ({
-    id: `${sector.id}-${side}`,
-    district: sector.id,
-    x: sector.xCm / 100 + sign * 14.5,
-    z: sector.yCm / 100,
+export const plots: Plot[] = (["summit", "valley", "harbor"] as const).flatMap((district, index) =>
+  [-11, 11].map((x, side) => ({
+    id: district + "-" + side, district, x, z: [-48, 0, 50][index],
   })),
 );
 

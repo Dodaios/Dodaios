@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, ClipboardList, Compass, Layers3 } from "lucide-react";
+import { Anchor, ChevronLeft, ChevronRight, ClipboardList, Layers3, Mountain, MountainSnow } from "lucide-react";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import type { Say } from "@/components/factory/line/plateArt";
 import { ReceiptViewer } from "./ReceiptViewer";
@@ -9,9 +9,10 @@ import { commissioningOutput, worldWorkpieces } from "./workpieceSelection";
 import { stageForProject, useAlpineProjects } from "./project";
 import { plots, placeProject, commissionSite, readPlacements, watchPlacements, type District, type Stage } from "./plots";
 import type { WorldSite } from "./worldSite";
-import { TacticalMinimap } from "./TacticalMinimap";
-import { UnrealWorld, type CameraTelemetry } from "./UnrealWorld";
+import { UnrealWorld } from "./UnrealWorld";
 import "./alpine.css";
+
+const regions = { summit: MountainSnow, valley: Mountain, harbor: Anchor };
 
 export function AlpineBase({ say, onOrders, supported }: { say: Say; supported: boolean; onOrders: () => void }) {
   const [placements, setPlacements] = useState(readPlacements);
@@ -21,8 +22,6 @@ export function AlpineBase({ say, onOrders, supported }: { say: Say; supported: 
   const placedIds = useMemo(() => placements.map(site => site.projectId), [placements]);
   const { projects, status } = useAlpineProjects(placedIds, session || placement?.milestone?.sessionId || "");
   const [focus, setFocus] = useState<{ id: string; sequence: number } | null>(null);
-  const [jump, setJump] = useState<{ x: number; y: number; sequence: number } | null>(null);
-  const [camera, setCamera] = useState<CameraTelemetry | null>(null);
   const [candidate, setCandidate] = useState("");
   const [limit, setLimit] = useState(12);
   const [storageFailed, setStorageFailed] = useState(false);
@@ -35,6 +34,7 @@ export function AlpineBase({ say, onOrders, supported }: { say: Say; supported: 
       const data = projects.find(p => p.id === site.projectId);
       if (!data) continue;
       const previous = data.outputs.find(output => output.id === site.milestone?.outputId);
+      // Revalidate legacy references from their source before preserving or replacing them.
       if (site.milestone && !previous) continue;
       const result = previous && !isOpaqueDocument(previous) && previous.kind !== "check"
         ? previous : commissioningOutput(data);
@@ -68,14 +68,6 @@ export function AlpineBase({ say, onOrders, supported }: { say: Say; supported: 
     setSelected(id); setOpened(null); setStorageFailed(false); setSession(""); setLimit(12);
     if (fly) setFocus(previous => ({ id, sequence: (previous?.sequence ?? 0) + 1 }));
   };
-  const selectSector = (district: District) => {
-    const target = plots.find(p => p.district === district);
-    if (target) pick(target.id, true);
-  };
-  const jumpWorld = (x: number, y: number) => {
-    setJump(previous => ({ x, y, sequence: (previous?.sequence ?? 0) + 1 }));
-  };
-  const triggerOverview = () => setFocus(previous => ({ id: "overview", sequence: (previous?.sequence ?? 0) + 1 }));
   const build = async () => {
     if (!choice || placement) return;
     try {
@@ -85,8 +77,7 @@ export function AlpineBase({ say, onOrders, supported }: { say: Say; supported: 
   };
   const step = (direction: number) => pick(plots[(plots.indexOf(plot) + direction + plots.length) % plots.length].id, true);
   return <section className="alpine-base" data-testid="alpine-base">
-    {supported && <UnrealWorld sites={sites} selectedPlotId={selected} say={say} focus={focus} jump={jump} onCamera={setCamera}
-      select={id => pick(id, false)}
+    {supported && <UnrealWorld sites={sites} selectedPlotId={selected} say={say} focus={focus} select={id => pick(id, false)}
       openPiece={(id, item) => {
         const placed = placements.find(p => p.plotId === id);
         if (!placed) return;
@@ -100,8 +91,8 @@ export function AlpineBase({ say, onOrders, supported }: { say: Say; supported: 
         }
       }} />}
     <header className="alpine-mast"><h1><button className="alpine-wordmark" title={say("alpine.overview")}
-      onClick={triggerOverview}>
-      <Compass size={22} />{say("alpine.title")}</button></h1>
+      onClick={() => setFocus(previous => ({ id: "overview", sequence: (previous?.sequence ?? 0) + 1 }))}>
+      <MountainSnow size={25} />{say("alpine.title")}</button></h1>
       <button onClick={onOrders}><ClipboardList size={16} />{say("alpine.workbench")}</button></header>
     <aside className="alpine-inspector" aria-label={say("alpine.lots")}>
       <div className="alpine-location"><span>{say("alpine."+plot.district)}</span><div>
@@ -147,15 +138,11 @@ export function AlpineBase({ say, onOrders, supported }: { say: Say; supported: 
         {project.updatedMs > 0 && <p className="alpine-meta">{say("alpine.recent")} · {new Date(project.updatedMs).toLocaleString(document.documentElement.lang || undefined)}</p>}
       </>}
     </aside>
-    <TacticalMinimap
-      activeDistrict={plot.district}
-      sites={sites}
-      camera={camera}
-      onSelectSector={selectSector}
-      onJumpWorld={jumpWorld}
-      onOverview={triggerOverview}
-      say={say}
-    />
+    <nav className="alpine-regions" aria-label={say("alpine.lots")}>{(Object.keys(regions) as District[]).map(d => {
+      const Icon = regions[d];
+      return <button key={d} data-testid={"alpine-region-"+d} aria-current={plot.district === d ? "location" : undefined}
+        onClick={() => pick(plots.find(p => p.district === d)!.id, true)}><Icon size={18}/>{say("alpine."+d)}</button>;
+    })}</nav>
     {supported && <p className="alpine-controls">{say("alpine.camera")}</p>}
     {opened && <ReceiptViewer key={JSON.stringify([opened.projectId, opened.sessionId, opened.outputId])}
       receipt={opened} onClose={() => setOpened(null)} say={say} onVerified={output => {
