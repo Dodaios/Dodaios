@@ -1147,7 +1147,7 @@ class SendMixin(_HostBase):
 
         guard = FastAckGuard(
             text=sample,
-            language=st.output_language or "en",
+            language=st.output_language or "",
             emit_ack=_emit_ack,
             cancel_event=st.run.cancel,
             brain=brain_manager(),
