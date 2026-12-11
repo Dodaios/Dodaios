@@ -12,7 +12,9 @@ import { MarkdownProse } from "@/components/outputs/MarkdownProse";
 import {
   INLINE_HTML_CSP,
   INLINE_HTML_SIZE_MESSAGE,
+  RenderedFence,
   VISUAL_TOKENS,
+  clearVisualVerifyCache,
   hasScripts,
   isThemeAware,
   pinColourScheme,
@@ -21,7 +23,10 @@ import {
   visualTitle,
 } from "@/components/outputs/RenderedFence";
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  clearVisualVerifyCache();
+});
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>';
 const OPTIONS = { theme: "dark", token: "tok", nonce: "n0nce" } as const;
@@ -250,7 +255,7 @@ describe("MarkdownProse fences", () => {
     expect(screen.getByText("print(1)")).toBeDefined();
   });
 
-  it("verifies inline visual markup via the control-plane API and opens in IDE Browser", async () => {
+  it("auto-verifies inline visual markup on mount via the control-plane API and opens in IDE Browser", async () => {
     useIdeBrowserLinkStore.setState({ pending: null });
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(JSON.stringify({ ok: true, warnings: [], issues: [] }), {
@@ -261,10 +266,9 @@ describe("MarkdownProse fences", () => {
     try {
       render(<MarkdownProse slug="r" path="r.md" files={[]} text={'```html\n<div style="color:var(--fg)">Hi</div>\n```\n'} />);
       const badge = screen.getByTestId("visual-verify-badge");
-      expect(badge.getAttribute("data-status")).toBe("idle");
 
-      fireEvent.click(badge);
       await waitFor(() => expect(badge.getAttribute("data-status")).toBe("verified"));
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
       expect(fetchSpy).toHaveBeenCalledWith(
         "/api/agentic-ide/control-plane/verify-visual",
         expect.objectContaining({ method: "POST" }),
@@ -275,6 +279,111 @@ describe("MarkdownProse fences", () => {
     } finally {
       fetchSpy.mockRestore();
       useIdeBrowserLinkStore.setState({ pending: null });
+    }
+  });
+
+  it("caches auto-verification per unique (language, code) across re-renders and remounts", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ ok: true, warnings: [], issues: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    try {
+      const html = '<div style="color:var(--fg)">Cached card</div>';
+      const first = render(<RenderedFence language="html" code={html} />);
+      await waitFor(() => expect(screen.getByTestId("visual-verify-badge").getAttribute("data-status")).toBe("verified"));
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      first.rerender(<RenderedFence language="html" code={html} title="Updated caption" />);
+      expect(screen.getByTestId("visual-verify-badge").getAttribute("data-status")).toBe("verified");
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      first.unmount();
+
+      render(<RenderedFence language="html" code={html} />);
+      expect(screen.getByTestId("visual-verify-badge").getAttribute("data-status")).toBe("verified");
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // Different language or markup triggers a fresh verification.
+      cleanup();
+      render(<RenderedFence language="svg" code={SVG} />);
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(screen.getByTestId("visual-verify-badge").getAttribute("data-status")).toBe("verified"));
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("displays warning and issue details when the badge is clicked and supports manual re-run", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: false,
+            warnings: ["No theme CSS variables detected."],
+            issues: ["Unclosed tag <div>."],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ok: true,
+            warnings: ["Inline <script> detected."],
+            issues: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    try {
+      render(<RenderedFence language="html" code="<div>broken" />);
+      const badge = screen.getByTestId("visual-verify-badge");
+
+      await waitFor(() => expect(badge.getAttribute("data-status")).toBe("error"));
+      expect(screen.queryByTestId("visual-verify-details")).toBeNull();
+
+      // Clicking the badge toggles the inline details strip with exact issues & warnings.
+      fireEvent.click(badge);
+      const details = screen.getByTestId("visual-verify-details");
+      expect(within(details).getByText("Unclosed tag <div>.")).toBeDefined();
+      expect(within(details).getByText("No theme CSS variables detected.")).toBeDefined();
+
+      // Clicking re-run forces a fresh verification and updates status & details.
+      fireEvent.click(within(details).getByTestId("visual-verify-rerun"));
+      await waitFor(() => expect(badge.getAttribute("data-status")).toBe("warning"));
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(within(screen.getByTestId("visual-verify-details")).getByText("Inline <script> detected.")).toBeDefined();
+
+      // Clicking the badge again collapses the details strip.
+      fireEvent.click(badge);
+      expect(screen.queryByTestId("visual-verify-details")).toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("holds off on auto-verification while streaming or when markup is empty", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true, warnings: [], issues: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    try {
+      const { rerender } = render(<RenderedFence language="html" code="<div>partial" streaming />);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(screen.getByTestId("visual-verify-badge").getAttribute("data-status")).toBe("idle");
+
+      rerender(<RenderedFence language="html" code="   " />);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      rerender(<RenderedFence language="html" code='<div style="color:var(--fg)">done</div>' streaming={false} />);
+      await waitFor(() => expect(screen.getByTestId("visual-verify-badge").getAttribute("data-status")).toBe("verified"));
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
     }
   });
 });
