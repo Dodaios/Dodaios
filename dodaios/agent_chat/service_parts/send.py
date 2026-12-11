@@ -1336,6 +1336,33 @@ class SendMixin(_HostBase):
         except Exception:  # noqa: BLE001  # broad-except: the move waits on; the next send makes it
             _s.log.exception("agent chat: waiting move of %s failed", session_id)
 
+    async def _capture_turn_checkpoint(self, st: _SendState, cwd: str) -> None:
+        """Best-effort per-turn git checkpoint on coding threads with a local cwd."""
+        if st.session.surface != "agent" or not cwd or st.run.detached:
+            return
+        try:
+            from dodaios.agentic_ide.turn_checkpoints import capture_turn_checkpoint
+
+            checkpoint = await asyncio.to_thread(
+                capture_turn_checkpoint, cwd, st.session_id, st.turn_id
+            )
+            if checkpoint is None:
+                return
+            await self._emit(
+                st.session_id,
+                _s.make_event(
+                    "checkpoint_created",
+                    {
+                        "turn_id": checkpoint.turn_id,
+                        "ref": checkpoint.ref,
+                        "commit": checkpoint.commit,
+                        "files_changed": checkpoint.files_changed,
+                    },
+                ),
+            )
+        except Exception:  # noqa: BLE001 — checkpoint failure must never break turn cleanup
+            _s.log.exception("agent chat: turn checkpoint failed for %s", st.turn_id)
+
     async def _send_turn_cleanup(
         self, st: _SendState, origin: _s.ChatTurn, origin_token: Token[_s.ChatTurn | None]
     ) -> None:
@@ -1353,6 +1380,8 @@ class SendMixin(_HostBase):
         release_turn_awake(turn_id)
         await self._make_waiting_move(session_id)
         stored_session = self.store.get_session(session_id)
+        checkpoint_cwd = (stored_session.cwd if stored_session else st.session.cwd) or ""
+        await self._capture_turn_checkpoint(st, checkpoint_cwd)
         st.set_chat_read_only(
             session_id,
             bool(stored_session and stored_session.permission_mode in ("plan", "read-only")),

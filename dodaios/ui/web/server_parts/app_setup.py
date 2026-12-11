@@ -93,6 +93,7 @@ class AppSetupMixin(_HostBase):
         from ..browser_profile_routes import router as browser_profile_router
         from ..chat_library_routes import router as chat_library_router
         from ..chats_routes import router as chats_router
+        from ..checkpoint_routes import router as checkpoint_router
         from ..claude_routes import router as claude_router
         from ..cli_routes import router as cli_router
         from ..clip_routes import router as clip_router
@@ -392,6 +393,7 @@ class AppSetupMixin(_HostBase):
         # brain + speech_pipeline from app.state (graceful 503s when absent).
         app.include_router(chats_router)
         self._configure_agent_chat(app, attention_router, status_light_router, agent_chat_router)
+        app.include_router(checkpoint_router)
         # What a short phrase starts ("good morning"): the lead's rituals.
         app.include_router(ritual_router)
         from ..agent_server_routes import router as agent_server_router

@@ -397,6 +397,8 @@ export interface TurnItem {
    * the assistant wrote that link into its words.
    */
   codingThreads?: CodingThreadRef[];
+  /** Per-turn git checkpoint saved when this turn finished (`checkpoint_created`). */
+  checkpoint?: { ref: string; commit: string; filesChanged: number };
 }
 
 /** A coding agent a turn started: its thread, and what the notice called it. */
@@ -1869,6 +1871,33 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
         }
       }
       return appendChatNotice(base, ev);
+    }
+
+    case "checkpoint_created": {
+      const ref = str(p.ref);
+      if (!turnId || !ref) return base;
+      return updateTurn(base, turnId, (turn) => ({
+        ...turn,
+        checkpoint: { ref, commit: str(p.commit), filesChanged: num(p.files_changed) ?? 0 },
+      }));
+    }
+
+    case "checkpoint_reverted": {
+      const idx = turnId ? findTurn(base.items, turnId) : -1;
+      const kept = idx >= 0 ? base.items.slice(0, idx + 1) : base.items;
+      const notice: NoticeItem = {
+        type: "notice",
+        id: `n-${seq || ev.ts_ms}`,
+        kind: "checkpoint_reverted",
+        text: "",
+        agentName: "",
+        agentId: "",
+        status: "done",
+        tsMs: ev.ts_ms,
+        data: p as Record<string, unknown>,
+        resolved: "done",
+      };
+      return { ...base, items: [...kept, notice] };
     }
 
     default:

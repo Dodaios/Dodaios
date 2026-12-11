@@ -284,6 +284,7 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         ("/api/agent-chat",),
         (
             ("dodaios.ui.web.agent_chat_routes", "router"),
+            ("dodaios.ui.web.checkpoint_routes", "router"),
             ("dodaios.ui.web.ritual_routes", "router"),
         ),
         on_load="agent_chat",

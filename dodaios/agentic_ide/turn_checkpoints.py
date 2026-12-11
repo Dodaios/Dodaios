@@ -1,0 +1,389 @@
+"""Per-turn git checkpoints and safe revert for coding threads.
+
+Each finished coding turn can snapshot the workspace's tracked and untracked
+(non-ignored) files into a hidden git commit under
+``refs/dodaios/checkpoints/<safe_session_id>/turn-<safe_turn_id>`` using a
+private temporary ``GIT_INDEX_FILE`` so the user's staging area and branches
+are never touched.
+
+Restoring a checkpoint always saves a safety snapshot under
+``refs/dodaios/checkpoints/<safe_session_id>/pre-revert-<ts>`` first, so a
+revert can itself be undone.
+
+Adapted from pingdotgg/t3code (MIT License — ``third_party/t3code/LICENSE``).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import tempfile
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from loguru import logger
+
+from . import git_ops
+from .git_ops import GitError
+
+#: Hidden ref namespace outside ``refs/heads`` so checkpoints never pollute branches.
+CHECKPOINT_REF_PREFIX = "refs/dodaios/checkpoints/"
+_SUBJECT_MARK = "turn-checkpoint "
+_SAFETY_SUBJECT_MARK = "pre-revert-checkpoint "
+# Checkpoints are created by the app, also on a machine with no git identity set.
+_SNAPSHOT_IDENTITY = {
+    "GIT_AUTHOR_NAME": "Dodaios",
+    "GIT_AUTHOR_EMAIL": "turn-checkpoints@dodaios.invalid",
+    "GIT_COMMITTER_NAME": "Dodaios",
+    "GIT_COMMITTER_EMAIL": "turn-checkpoints@dodaios.invalid",
+}
+
+
+@dataclass(slots=True)
+class TurnCheckpoint:
+    """One per-turn workspace snapshot stored under ``refs/dodaios/checkpoints/``."""
+
+    session_id: str
+    turn_id: str
+    ref: str
+    commit: str
+    head: str
+    created_at: int
+    files_changed: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(slots=True)
+class RestoreResult:
+    """Outcome of restoring a workspace to a saved turn checkpoint."""
+
+    ref: str
+    safety_ref: str | None
+    files_restored: list[str]
+    restored_count: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _git(
+    args: list[str],
+    cwd: Path,
+    *,
+    what: str = "",
+    env: dict[str, str] | None = None,
+) -> str:
+    """Run git like :func:`git_ops._ok`, optionally with extra environment."""
+    return git_ops._ok(args, cwd, what=what, extra_env=env)
+
+
+def safe_ref_segment(text: str, fallback: str = "item") -> str:
+    """A git-ref-safe path segment: no ``..``, no slashes, no trailing dot or ``.lock``."""
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "-", str(text or "")).strip("-")
+    return cleaned or fallback
+
+
+def checkpoint_ref_for(session_id: str, turn_id: str) -> str:
+    """Return the hidden git ref path for a session turn checkpoint."""
+    safe_session = safe_ref_segment(session_id, "session")
+    safe_turn = safe_ref_segment(turn_id, "turn")
+    return f"{CHECKPOINT_REF_PREFIX}{safe_session}/turn-{safe_turn}"
+
+
+def _repo_root(folder: str | Path) -> Path | None:
+    """Return the git repository top-level for ``folder``, or ``None`` for non-git folders."""
+    if not folder or not git_ops.git_available():
+        return None
+    path = Path(folder).expanduser()
+    if not path.is_dir():
+        return None
+    probe = git_ops._run(["rev-parse", "--show-toplevel"], path)
+    if probe.returncode != 0:
+        return None
+    top = probe.stdout.strip()
+    return Path(top) if top else None
+
+
+def _head_commit(repo_root: Path) -> str:
+    """Return the current HEAD commit SHA, or ``""`` on an unborn repository."""
+    probe = git_ops._run(["rev-parse", "--verify", "HEAD"], repo_root)
+    return probe.stdout.strip() if probe.returncode == 0 else ""
+
+
+def _snapshot_tree(repo_root: Path, head: str) -> str:
+    """Write the current working tree (tracked + untracked non-ignored) via a temp index."""
+    with tempfile.TemporaryDirectory(prefix="turn-checkpoint-") as scratch:
+        index_env = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
+        if head:
+            _git(["read-tree", head], repo_root, env=index_env, what="read HEAD into temp index")
+        _git(["add", "--all"], repo_root, env=index_env, what="stage files into temp index")
+        return _git(["write-tree"], repo_root, env=index_env, what="write checkpoint tree").strip()
+
+
+def _diff_trees(repo_root: Path, left_tree: str, right_tree: str) -> list[str]:
+    """Return sorted relative file paths differing between two git trees."""
+    out = _git(
+        ["diff-tree", "--no-commit-id", "--name-only", "-r", left_tree, right_tree],
+        repo_root,
+        what="diff checkpoint trees",
+    )
+    return sorted(line for line in out.splitlines() if line.strip())
+
+
+def _files_in_tree(repo_root: Path, tree: str) -> list[str]:
+    """Return sorted relative file paths stored in ``tree``."""
+    out = _git(
+        ["ls-tree", "-r", "--name-only", tree],
+        repo_root,
+        what="list checkpoint tree files",
+    )
+    return sorted(line for line in out.splitlines() if line.strip())
+
+
+def _commit_tree(repo_root: Path, tree: str, head: str, subject: str) -> str:
+    """Create a commit object from ``tree`` with optional parent ``head``."""
+    args = ["commit-tree", tree]
+    if head:
+        args.extend(["-p", head])
+    args.extend(["-m", subject])
+    return _git(
+        args,
+        repo_root,
+        env=_SNAPSHOT_IDENTITY,
+        what="commit checkpoint tree",
+    ).strip()
+
+
+def capture_turn_checkpoint(
+    folder: str | Path,
+    session_id: str,
+    turn_id: str,
+) -> TurnCheckpoint | None:
+    """Snapshot ``folder`` after a finished coding turn; returns ``None`` for non-git folders."""
+    repo_root = _repo_root(folder)
+    if repo_root is None:
+        return None
+    head = _head_commit(repo_root)
+    saved_tree = _snapshot_tree(repo_root, head)
+    if head:
+        head_tree = _git(["rev-parse", f"{head}^{{tree}}"], repo_root).strip()
+        files_changed = len(_diff_trees(repo_root, head_tree, saved_tree))
+    else:
+        files_changed = len(_files_in_tree(repo_root, saved_tree))
+    subject = _SUBJECT_MARK + json.dumps(
+        {
+            "session_id": session_id,
+            "turn_id": turn_id,
+            "files_changed": files_changed,
+        },
+        ensure_ascii=True,
+    )
+    commit = _commit_tree(repo_root, saved_tree, head, subject)
+    written = _git(["show", "-s", "--format=%ct", commit], repo_root).strip()
+    created_at = int(written) if written.isdigit() else int(time.time())
+    ref = checkpoint_ref_for(session_id, turn_id)
+    _git(["update-ref", ref, commit], repo_root, what="save checkpoint ref")
+    return TurnCheckpoint(
+        session_id=session_id,
+        turn_id=turn_id,
+        ref=ref,
+        commit=commit,
+        head=head,
+        created_at=created_at,
+        files_changed=files_changed,
+    )
+
+
+def list_checkpoints(folder: str | Path, session_id: str) -> list[TurnCheckpoint]:
+    """List saved turn checkpoints for ``session_id`` in ``folder``, newest first."""
+    repo_root = _repo_root(folder)
+    if repo_root is None:
+        return []
+    safe_session = safe_ref_segment(session_id, "session")
+    session_prefix = f"{CHECKPOINT_REF_PREFIX}{safe_session}/"
+    turn_prefix = f"{session_prefix}turn-"
+    listing = git_ops._run(
+        [
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname)%09%(objectname)%09%(parent)%09%(committerdate:unix)%09%(contents:subject)",
+            session_prefix,
+        ],
+        repo_root,
+    )
+    if listing.returncode != 0:
+        logger.warning(
+            "Turn checkpoints for {} could not be listed: {}",
+            repo_root,
+            git_ops._reason(listing),
+        )
+        return []
+    entries: list[TurnCheckpoint] = []
+    for line in listing.stdout.splitlines():
+        ref, commit, parent, stamp, subject = ([*line.split("\t", 4), "", "", "", ""])[:5]
+        if not ref.startswith(turn_prefix) or not subject.startswith(_SUBJECT_MARK):
+            continue
+        try:
+            meta = json.loads(subject[len(_SUBJECT_MARK) :])
+        except ValueError:  # a ref written outside this module
+            continue
+        entries.append(
+            TurnCheckpoint(
+                session_id=str(meta.get("session_id") or session_id),
+                turn_id=str(meta.get("turn_id") or ref[len(turn_prefix) :]),
+                ref=ref,
+                commit=commit,
+                head=parent.split(" ")[0] if parent else "",
+                created_at=int(stamp) if stamp.isdigit() else 0,
+                files_changed=int(meta.get("files_changed") or 0),
+            )
+        )
+    return entries
+
+
+def _resolve_checkpoint_tree(repo_root: Path, ref: str) -> str:
+    """Validate ``ref`` belongs to our checkpoint namespace and return its tree SHA."""
+    if not ref.startswith(CHECKPOINT_REF_PREFIX):
+        raise GitError(f"Ref {ref!r} is not a Dodaios checkpoint ref.", code="invalid")
+    probe = git_ops._run(["rev-parse", "--verify", f"{ref}^{{tree}}"], repo_root)
+    if probe.returncode != 0:
+        raise GitError(f"Checkpoint {ref!r} was not found.", code="not_found")
+    return probe.stdout.strip()
+
+
+def diff_checkpoint_to_head(folder: str | Path, ref: str) -> list[str]:
+    """Return files in ``folder`` that would change when restoring ``ref``."""
+    repo_root = _repo_root(folder)
+    if repo_root is None or not ref.startswith(CHECKPOINT_REF_PREFIX):
+        return []
+    probe = git_ops._run(["rev-parse", "--verify", f"{ref}^{{tree}}"], repo_root)
+    if probe.returncode != 0:
+        return []
+    target_tree = probe.stdout.strip()
+    head = _head_commit(repo_root)
+    current_tree = _snapshot_tree(repo_root, head)
+    return _diff_trees(repo_root, current_tree, target_tree)
+
+
+def _session_segment_from_ref(ref: str) -> str:
+    rest = ref[len(CHECKPOINT_REF_PREFIX) :]
+    segment = rest.split("/", 1)[0]
+    return safe_ref_segment(segment, "session")
+
+
+def _create_safety_snapshot(
+    repo_root: Path, session_segment: str, current_tree: str, head: str
+) -> str:
+    """Save current workspace state under ``pre-revert-<ts>`` before restoring."""
+    ts = int(time.time())
+    safety_ref = f"{CHECKPOINT_REF_PREFIX}{session_segment}/pre-revert-{ts}"
+    exists = git_ops._run(["rev-parse", "--verify", safety_ref], repo_root)
+    if exists.returncode == 0:
+        safety_ref = f"{safety_ref}-{secrets.token_hex(2)}"
+    subject = _SAFETY_SUBJECT_MARK + json.dumps({"ts": ts}, ensure_ascii=True)
+    commit = _commit_tree(repo_root, current_tree, head, subject)
+    _git(["update-ref", safety_ref, commit], repo_root, what="save pre-revert safety snapshot")
+    return safety_ref
+
+
+def _remove_extra_files(repo_root: Path, rel_paths: list[str]) -> None:
+    """Delete files present now but absent from the checkpoint tree, pruning empty dirs."""
+    resolved_root = repo_root.resolve()
+    for rel in rel_paths:
+        target = (repo_root / rel).resolve()
+        try:
+            target.relative_to(resolved_root)
+        except ValueError:  # path traversal guard
+            continue
+        if target.is_file() or target.is_symlink():
+            target.unlink(missing_ok=True)
+            parent = target.parent
+            while parent != resolved_root:
+                try:
+                    parent.rmdir()
+                except OSError:  # directory is non-empty or busy
+                    break
+                parent = parent.parent
+
+
+def restore_checkpoint(
+    folder: str | Path,
+    ref: str,
+    *,
+    create_safety_ref: bool = True,
+) -> RestoreResult:
+    """Restore tracked and untracked files in ``folder`` to the checkpoint ``ref``."""
+    repo_root = _repo_root(folder)
+    if repo_root is None:
+        raise GitError("Folder is not a git repository.", code="not_repo")
+    target_tree = _resolve_checkpoint_tree(repo_root, ref)
+    head = _head_commit(repo_root)
+    current_tree = _snapshot_tree(repo_root, head)
+    changed_files = _diff_trees(repo_root, current_tree, target_tree)
+
+    safety_ref: str | None = None
+    if create_safety_ref:
+        safety_ref = _create_safety_snapshot(
+            repo_root,
+            _session_segment_from_ref(ref),
+            current_tree,
+            head,
+        )
+
+    # Files present in current working tree that do not exist in target checkpoint.
+    extra_out = _git(
+        [
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "--diff-filter=D",
+            "-r",
+            current_tree,
+            target_tree,
+        ],
+        repo_root,
+        what="find files to remove on restore",
+    )
+    extra_files = [line for line in extra_out.splitlines() if line.strip()]
+
+    # Restore checkpoint files into the working tree without touching index or HEAD.
+    if _files_in_tree(repo_root, target_tree):
+        _git(
+            ["restore", f"--source={ref}", "--worktree", "--", "."],
+            repo_root,
+            what="restore checkpoint files",
+        )
+    if extra_files:
+        _remove_extra_files(repo_root, extra_files)
+
+    logger.info(
+        "Turn checkpoint: restored {} to {} ({} files changed, safety_ref={})",
+        repo_root,
+        ref,
+        len(changed_files),
+        safety_ref,
+    )
+    return RestoreResult(
+        ref=ref,
+        safety_ref=safety_ref,
+        files_restored=changed_files,
+        restored_count=len(changed_files),
+    )
+
+
+__all__ = [
+    "CHECKPOINT_REF_PREFIX",
+    "RestoreResult",
+    "TurnCheckpoint",
+    "capture_turn_checkpoint",
+    "checkpoint_ref_for",
+    "diff_checkpoint_to_head",
+    "list_checkpoints",
+    "restore_checkpoint",
+    "safe_ref_segment",
+]

@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { ArrowLeftRight, MoveRight } from "lucide-react";
+import { ArrowLeftRight, MoveRight, RotateCcw } from "lucide-react";
 import { contextHandoverText, isContextHandover } from "@/components/agentchat/contextHandover";
 import { isModelFallback, MODEL_FALLBACK_EXHAUSTED_KIND, modelFallbackText } from "@/components/agentchat/modelFallback";
 import type { NoticeItem } from "@/components/agentchat/reduce";
@@ -48,12 +48,37 @@ export function ClearedLine() {
 /** The `notice.kind` a move of the thread to another machine leaves (`thread_moves.py`). */
 export const THREAD_MOVED_KIND = "thread_moved";
 
-/** The one-line rendering of a notice about the thread itself (model, context, machine), or null. */
+export const CHECKPOINT_REVERTED_KIND = "checkpoint_reverted";
+
+/** The one-line rendering of a notice about the thread itself (model, context, machine, checkpoint), or null. */
 export function quietNoticeLine(item: NoticeItem): ReactElement | null {
   if (isModelFallback(item)) return <ModelFallbackLine item={item} />;
   if (isContextHandover(item)) return <ContextHandoverLine item={item} />;
   if (item.kind === THREAD_MOVED_KIND) return <ThreadMovedLine item={item} />;
+  if (item.kind === CHECKPOINT_REVERTED_KIND) return <CheckpointRevertedLine item={item} />;
   return null;
+}
+
+/** Quiet divider line showing that the conversation (and optionally files) reverted to a checkpoint. */
+export function CheckpointRevertedLine({ item }: { item: NoticeItem }) {
+  const t = useT();
+  const restoreCode = Boolean(item.data?.restore_code);
+  const count = typeof item.data?.restored_count === "number" ? item.data.restored_count : 0;
+  const label = restoreCode
+    ? count > 0
+      ? fill(t("thread_turn.reverted_with_files"), { count: String(count) })
+      : t("thread_turn.reverted_code_unchanged")
+    : t("thread_turn.reverted_chat_only");
+  return (
+    <div data-testid="checkpoint-reverted-notice" role="note" className="flex items-center gap-3 py-1 text-xs text-muted-foreground">
+      <span aria-hidden className="h-px flex-1 bg-border/80" />
+      <span className="inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-border bg-secondary/40 px-3 py-1 text-center text-xs text-muted-foreground">
+        <RotateCcw aria-hidden className="h-3 w-3 shrink-0 text-accent" />
+        <span className="truncate">{label}</span>
+      </span>
+      <span aria-hidden className="h-px flex-1 bg-border/80" />
+    </div>
+  );
 }
 
 const word = (value: unknown): string => (typeof value === "string" ? value : "");
