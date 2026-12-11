@@ -79,7 +79,7 @@ void ASurveyPawn::BeginPlay()
     FVector StartSite;
     if (SiteLocation(TEXT("summit-0"), StartSite) || SiteLocation(TEXT("foundry-0"), StartSite))
     {
-        SetActorLocationAndRotation(StartSite + FVector(350, 900, 220), FRotator(0, 115, 0));
+        SetActorLocationAndRotation(StartSite + FVector(0, -600, 260), FRotator(0, 86, 0));
     }
     UClass* InputClass = LoadClass<UActorComponent>(nullptr, TEXT("/Script/PixelStreaming2.PixelStreaming2Input"));
     if (ensure(InputClass))

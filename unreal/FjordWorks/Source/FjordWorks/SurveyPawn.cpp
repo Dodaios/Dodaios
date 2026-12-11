@@ -15,13 +15,13 @@ ASurveyPawn::ASurveyPawn()
     SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("SurveyAnchor")));
     Arm = CreateDefaultSubobject<USpringArmComponent>(TEXT("TerrainClearance"));
     Arm->SetupAttachment(RootComponent);
-    Arm->SetRelativeRotation(FRotator(-34.0, 0.0, 0.0));
+    Arm->SetRelativeRotation(FRotator(-24.0, 0.0, 0.0));
     Arm->TargetArmLength = Distance;
     Arm->ProbeSize = 45.0f;
     Arm->bDoCollisionTest = false;
     Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("SurveyLens"));
     Camera->SetupAttachment(Arm, USpringArmComponent::SocketName);
-    Camera->FieldOfView = 48.0f;
+    Camera->FieldOfView = 52.0f;
     auto& Lens = Camera->PostProcessSettings;
     Lens.bOverride_AutoExposureMethod = true;
     Lens.AutoExposureMethod = AEM_Manual;
@@ -32,7 +32,7 @@ ASurveyPawn::ASurveyPawn()
     Lens.bOverride_CameraISO = true;
     Lens.CameraISO = 100.0f;
     Lens.bOverride_CameraShutterSpeed = true;
-    Lens.CameraShutterSpeed = 80.0f;
+    Lens.CameraShutterSpeed = 50.0f;
     Lens.bOverride_DepthOfFieldFstop = true;
     Lens.DepthOfFieldFstop = 11.0f;
 }

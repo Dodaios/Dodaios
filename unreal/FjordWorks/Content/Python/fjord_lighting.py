@@ -1,4 +1,4 @@
-"""Calibrate dark sci-fi war-industry dusk daylight across the 16x16 km continent."""
+"""Calibrate dramatic war-industry daylight with clear 16 km horizon readability."""
 
 import unreal
 
@@ -7,24 +7,24 @@ def apply_daylight(actors):
     by_name = {actor.get_actor_label(): actor for actor in actors}
     sun = by_name["Late winter sun"]
     fill = by_name["Fjord skylight"].light_component
-    # Low-angle industrial amber sun carves deep tactical shadows across 16 km
-    # canyons, bastions and fortress towers while keeping every sector readable.
-    sun.set_actor_rotation(unreal.Rotator(pitch=-21.0, yaw=36.0, roll=0), False)
+    # Crisp 26-degree raking industrial sun carves relief across all 16 km ridges
+    # without plunging valleys and steelwork into unreadable black shadows.
+    sun.set_actor_rotation(unreal.Rotator(pitch=-26.0, yaw=44.0, roll=0), False)
     lamp = sun.light_component
-    lamp.set_intensity(44000.0)
+    lamp.set_intensity(72000.0)
     lamp.set_editor_property("use_temperature", True)
-    lamp.set_editor_property("temperature", 4400.0)
-    lamp.set_editor_property("light_source_angle", 1.35)
+    lamp.set_editor_property("temperature", 5100.0)
+    lamp.set_editor_property("light_source_angle", 1.25)
 
     fog_actor = by_name.get("Maritime haze")
     if fog_actor is not None:
         fog = fog_actor.component
-        fog.set_editor_property("fog_density", 0.0055)
-        fog.set_editor_property("fog_height_falloff", 0.065)
-        fog.set_editor_property("start_distance", 16000.0)
-        fog.set_editor_property("fog_max_opacity", 0.72)
+        fog.set_editor_property("fog_density", 0.0020)
+        fog.set_editor_property("fog_height_falloff", 0.055)
+        fog.set_editor_property("start_distance", 28000.0)
+        fog.set_editor_property("fog_max_opacity", 0.58)
         fog.set_editor_property(
-            "fog_inscattering_luminance", unreal.LinearColor(0.24, 0.22, 0.21, 1.0)
+            "fog_inscattering_luminance", unreal.LinearColor(0.32, 0.36, 0.42, 1.0)
         )
         fog.set_editor_property("enable_volumetric_fog", False)
 
@@ -36,13 +36,13 @@ def apply_daylight(actors):
             "Daylight cubemap unavailable; deriving industrial skylight from the atmosphere"
         )
         fill.set_editor_property("source_type", unreal.SkyLightSourceType.SLS_CAPTURED_SCENE)
-        fill.set_intensity(1.8)
+        fill.set_intensity(3.0)
         fill.set_editor_property("real_time_capture", True)
         return
     fill.set_editor_property("real_time_capture", False)
     fill.set_editor_property("source_type", unreal.SkyLightSourceType.SLS_SPECIFIED_CUBEMAP)
     fill.set_cubemap(probe)
-    # Cool gunmetal-steel fill contrasts against warm amber forge floodlights.
-    fill.set_light_color(unreal.LinearColor(0.46, 0.58, 0.74, 1.0))
-    fill.set_intensity(920.0)
+    # Cool steel-blue sky fill keeps dark armor, basalt and canyons crisp in shadow.
+    fill.set_light_color(unreal.LinearColor(0.60, 0.72, 0.88, 1.0))
+    fill.set_intensity(3200.0)
     fill.recapture_sky()

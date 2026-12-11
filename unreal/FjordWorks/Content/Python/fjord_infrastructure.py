@@ -1,11 +1,31 @@
-"""Author monumental war-industry sector bastions, landmarks and 16 km supply routes."""
+"""Author PBR-textured war-industry sector bastions, piers and 16 km power lines."""
 
 import math
+from pathlib import Path
 
 import unreal
+from fjord_materials import ASSETS, import_content
 
 
-def finish(name, rgb, roughness, metallic, emissive=None):
+def _load_station_tex(tex_dir, filename, dest_name, srgb=True):
+    pkg = "/Game/Fjord/Textures/" + dest_name
+    if ASSETS.does_asset_exist(pkg):
+        tex = ASSETS.load_asset(pkg)
+        if isinstance(tex, unreal.Texture2D):
+            return tex
+    imported = [
+        a for a in import_content(tex_dir / filename, "/Game/Fjord/Textures", dest_name)
+        if isinstance(a, unreal.Texture2D)
+    ]
+    if not imported:
+        return None
+    tex = imported[0]
+    tex.set_editor_property("srgb", srgb)
+    ASSETS.save_loaded_asset(tex, only_if_is_dirty=False)
+    return tex
+
+
+def finish_pbr(name, rgb, roughness, metallic, tex_dir=None, tex_prefix=None, tile=4.0, emissive=None):
     lib = unreal.EditorAssetLibrary
     path = "/Game/Fjord/Materials/" + name
     material = (
@@ -17,28 +37,67 @@ def finish(name, rgb, roughness, metallic, emissive=None):
     )
     edit = unreal.MaterialEditingLibrary
     edit.delete_all_material_expressions(material)
-    tint = edit.create_material_expression(material, unreal.MaterialExpressionConstant3Vector)
-    tint.set_editor_property("constant", unreal.LinearColor(*rgb, 1))
-    edit.connect_material_property(tint, "", unreal.MaterialProperty.MP_BASE_COLOR)
-    for value, prop in (
-        (roughness, unreal.MaterialProperty.MP_ROUGHNESS),
-        (metallic, unreal.MaterialProperty.MP_METALLIC),
-    ):
-        expr = edit.create_material_expression(material, unreal.MaterialExpressionConstant)
-        expr.set_editor_property("r", value)
-        edit.connect_material_property(expr, "", prop)
+
+    diff_tex = nor_tex = arm_tex = None
+    if tex_dir is not None and tex_prefix is not None:
+        diff_tex = _load_station_tex(tex_dir, f"{tex_prefix}-Diffuse.jpg", f"T_{tex_prefix}_Diff", True)
+        nor_tex = _load_station_tex(tex_dir, f"{tex_prefix}-nor_gl.jpg", f"T_{tex_prefix}_Nor", False)
+        arm_tex = _load_station_tex(tex_dir, f"{tex_prefix}-arm.jpg", f"T_{tex_prefix}_ARM", False)
+
+    if diff_tex is not None:
+        uv = edit.create_material_expression(material, unreal.MaterialExpressionTextureCoordinate)
+        uv.set_editor_property("u_tiling", tile)
+        uv.set_editor_property("v_tiling", tile)
+        diff = edit.create_material_expression(material, unreal.MaterialExpressionTextureSample)
+        diff.set_editor_property("texture", diff_tex)
+        edit.connect_material_expressions(uv, "", diff, "UVs")
+        tint = edit.create_material_expression(material, unreal.MaterialExpressionConstant3Vector)
+        tint.set_editor_property("constant", unreal.LinearColor(*rgb, 1))
+        mul = edit.create_material_expression(material, unreal.MaterialExpressionMultiply)
+        edit.connect_material_expressions(diff, "", mul, "A")
+        edit.connect_material_expressions(tint, "", mul, "B")
+        edit.connect_material_property(mul, "", unreal.MaterialProperty.MP_BASE_COLOR)
+        if nor_tex is not None:
+            nor = edit.create_material_expression(material, unreal.MaterialExpressionTextureSample)
+            nor.set_editor_property("texture", nor_tex)
+            nor.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+            edit.connect_material_expressions(uv, "", nor, "UVs")
+            edit.connect_material_property(nor, "", unreal.MaterialProperty.MP_NORMAL)
+        if arm_tex is not None:
+            arm = edit.create_material_expression(material, unreal.MaterialExpressionTextureSample)
+            arm.set_editor_property("texture", arm_tex)
+            arm.set_editor_property("sampler_type", unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+            edit.connect_material_expressions(uv, "", arm, "UVs")
+            edit.connect_material_property(arm, "G", unreal.MaterialProperty.MP_ROUGHNESS)
+            edit.connect_material_property(arm, "B", unreal.MaterialProperty.MP_METALLIC)
+        else:
+            for value, prop in ((roughness, unreal.MaterialProperty.MP_ROUGHNESS), (metallic, unreal.MaterialProperty.MP_METALLIC)):
+                expr = edit.create_material_expression(material, unreal.MaterialExpressionConstant)
+                expr.set_editor_property("r", value)
+                edit.connect_material_property(expr, "", prop)
+    else:
+        tint = edit.create_material_expression(material, unreal.MaterialExpressionConstant3Vector)
+        tint.set_editor_property("constant", unreal.LinearColor(*rgb, 1))
+        edit.connect_material_property(tint, "", unreal.MaterialProperty.MP_BASE_COLOR)
+        for value, prop in ((roughness, unreal.MaterialProperty.MP_ROUGHNESS), (metallic, unreal.MaterialProperty.MP_METALLIC)):
+            expr = edit.create_material_expression(material, unreal.MaterialExpressionConstant)
+            expr.set_editor_property("r", value)
+            edit.connect_material_property(expr, "", prop)
+
     if emissive is not None:
         glow = edit.create_material_expression(material, unreal.MaterialExpressionConstant3Vector)
         glow.set_editor_property("constant", unreal.LinearColor(*emissive, 1))
         edit.connect_material_property(glow, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+
     edit.recompile_material(material)
     lib.save_loaded_asset(material)
     return material
 
 
-def infrastructure(sites, height, tag, sector_roles=None, routes=None):
+def infrastructure(sites, height, tag, sector_roles=None, routes=None, root_dir=None):
     sector_roles = sector_roles or {}
     routes = routes or []
+    tex_dir = (Path(root_dir) / "SourceArt" / "Station" / "Textures") if root_dir else None
     batches = {
         "Wire": [],
         "Girder": [],
@@ -75,123 +134,98 @@ def infrastructure(sites, height, tag, sector_roles=None, routes=None):
 
     def build_sector_bastion(sector_id, pos, role):
         cx, cy, cz = pos
-        # 1. Fortified concrete deck & corner bastion watchtowers framing the two build pads
-        # Keep the two build pads at (cx +/- 1450, cy) and worker tracks (cy + 1200) clear!
-        element("Concrete", (cx, cy, cz - 75.0), (16500, 11500, 150))
-        # Perimeter blast walls (north, east, west; south stays open for convoys & camera)
-        element("Concrete", (cx, cy - 5500, cz + 420), (16200, 380, 840))
-        element("Armor", (cx, cy - 5500, cz + 880), (16400, 440, 140))
+        # 1. Grounded armored concrete apron & low perimeter retaining curbs (no giant boxy cubes!)
+        element("Concrete", (cx, cy, cz - 70.0), (15600, 10800, 140))
+        # Low sloped concrete blast parapet along north/east/west edges
+        element("Concrete", (cx, cy - 5200, cz + 220), (15400, 320, 440))
+        element("Armor", (cx, cy - 5200, cz + 460), (15600, 380, 90))
         for side in (-1, 1):
-            element("Concrete", (cx + side * 8100, cy - 1200, cz + 380), (380, 8800, 760))
-            element("Armor", (cx + side * 8100, cy - 1200, cz + 800), (440, 9000, 130))
-            # Corner armored watchtowers with amber beacon bands
-            for wy in (-5400, 3200):
-                tx, ty = cx + side * 7900, cy + wy
-                element("Concrete", (tx, ty, cz + 950), (1100, 1100, 1900))
-                element("Armor", (tx, ty, cz + 2100), (1320, 1320, 520))
-                element("Glow", (tx, ty, cz + 2420), (1160, 1160, 140))
-                element("Girder", (tx, ty, cz + 2850), (140, 140, 750))
-        # Hazard-ochre perimeter guide strips on the deck
-        for side in (-1, 1):
-            element("Stripe", (cx + side * 1450, cy + 2800, cz + 6), (2600, 160, 16))
-            element("Stripe", (cx + side * 1450, cy - 2600, cz + 6), (2600, 160, 16))
+            element("Concrete", (cx + side * 7600, cy - 1100, cz + 200), (320, 8200, 400))
+            element("Armor", (cx + side * 7600, cy - 1100, cz + 420), (380, 8400, 85))
+            # Corner floodlight masts with glowing amber beacons
+            for wy in (-5100, 3100):
+                tx, ty = cx + side * 7450, cy + wy
+                element("Concrete", (tx, ty, cz + 420), (720, 720, 840))
+                element("Girder", (tx, ty, cz + 1450), (220, 220, 1800))
+                element("Armor", (tx, ty, cz + 2400), (620, 620, 240))
+                element("Glow", (tx, ty, cz + 2580), (520, 520, 140))
 
-        # 2. Monumental role-specific Dawn-of-War industrial landmark on the northern citadel terrace
-        by = cy - 3900
-        if role in ("citadel", "fortress"):
-            # Twin stepped armored command spires + skybridge + comms array
+        # Landing pad & build-lot guide markings
+        for side in (-1, 1):
+            element("Stripe", (cx + side * 1450, cy + 2600, cz + 8), (2400, 140, 16))
+            element("Stripe", (cx + side * 1450, cy - 2200, cz + 8), (2400, 140, 16))
+
+        # 2. Compact role-specific industrial gantry / spire accents behind the glTF complex
+        by = cy - 4200
+        if role in ("citadel", "fortress", "archive"):
             for side in (-1, 1):
-                sx = cx + side * 2600
-                element("Concrete", (sx, by, cz + 1800), (2400, 2200, 3600))
-                element("Armor", (sx, by, cz + 4600), (1850, 1750, 2400))
-                element("Armor", (sx, by, cz + 6800), (1200, 1200, 2200))
-                element("Glow", (sx, by + 620, cz + 5400), (1300, 140, 240))
-                element("Glow", (sx, by + 620, cz + 7200), (850, 140, 220))
-                element("Girder", (sx, by, cz + 9400), (160, 160, 3400))
-            element("Armor", (cx, by, cz + 4200), (4200, 900, 680))
-            element("Glow", (cx, by + 460, cz + 4200), (3400, 90, 160))
+                sx = cx + side * 3400
+                element("Concrete", (sx, by, cz + 850), (1500, 1400, 1700))
+                element("Armor", (sx, by, cz + 2150), (1250, 1150, 1100))
+                element("Glow", (sx, by + 600, cz + 2350), (960, 100, 180))
+                element("Girder", (sx, by, cz + 3800), (150, 150, 2400))
         elif role in ("foundry", "refinery", "reactor"):
-            # Quad/triple colossal blast-furnace smokestacks + glowing forge core
-            stack_xs = (-3600, -1200, 1200, 3600) if role == "foundry" else (-2800, 0, 2800)
-            element("Concrete", (cx, by, cz + 1200), (9600, 2600, 2400))
-            element("Armor", (cx, by, cz + 2700), (9200, 2200, 700))
-            element("Glow", (cx, by + 1150, cz + 1450), (7600, 180, 420))
-            for sx in stack_xs:
-                element("Armor", (cx + sx, by - 350, cz + 5600), (1050, 1050, 7400))
-                element("Stripe", (cx + sx, by - 350, cz + 8600), (1120, 1120, 320))
-                element("Glow", (cx + sx, by - 350, cz + 9350), (820, 820, 240))
-        elif role in ("arsenal", "proving"):
-            # Monumental twin gantry assembly frames & reinforced blast bunker
-            element("Concrete", (cx, by, cz + 1050), (7800, 2400, 2100))
-            element("Armor", (cx, by, cz + 2350), (8200, 2600, 520))
-            element("Glow", (cx, by + 1250, cz + 1350), (5400, 140, 280))
-            for gx in (-4400, 4400):
-                element("Girder", (cx + gx, by - 400, cz + 3100), (420, 420, 6200))
-                element("Girder", (cx + gx, by + 1600, cz + 3100), (420, 420, 6200))
-                element("Armor", (cx + gx, by + 600, cz + 6100), (520, 2600, 480))
-            element("Armor", (cx, by + 600, cz + 6150), (9400, 680, 540))
-            element("Stripe", (cx, by + 600, cz + 6480), (9400, 240, 140))
-        elif role == "archive":
-            # Towering stepped basalt-and-steel vault monolith
-            element("Concrete", (cx, by, cz + 2200), (4400, 3400, 4400))
-            element("Armor", (cx, by, cz + 5800), (3200, 2500, 3600))
-            element("Armor", (cx, by, cz + 9200), (2000, 1800, 3400))
-            element("Glow", (cx, by + 950, cz + 7800), (1600, 160, 2400))
-            element("Glow", (cx, by, cz + 11100), (1800, 1600, 420))
+            # Slender industrial exhaust chimneys with catwalk collars & glowing vents
+            for sx in (-3400, 0, 3400):
+                element("Concrete", (cx + sx, by, cz + 550), (1100, 1100, 1100))
+                element("Armor", (cx + sx, by, cz + 2800), (620, 620, 3600))
+                element("Stripe", (cx + sx, by, cz + 4200), (680, 680, 240))
+                element("Glow", (cx + sx, by, cz + 4680), (520, 520, 180))
         else:
-            # Logistics / depot / harbor / shipyard heavy freight terminal & overhead crane bridge
-            element("Concrete", (cx, by, cz + 950), (8800, 2100, 1900))
-            element("Armor", (cx, by, cz + 2150), (9200, 2300, 480))
-            element("Glow", (cx, by + 1100, cz + 1450), (6800, 120, 240))
-            for px in (-3800, 0, 3800):
-                element("Girder", (cx + px, by - 600, cz + 3600), (340, 340, 4800))
-            element("Stripe", (cx, by - 600, cz + 5900), (8600, 420, 360))
+            # Heavy overhead gantry crane frame
+            for gx in (-4200, 4200):
+                element("Girder", (cx + gx, by, cz + 1850), (320, 320, 3700))
+            element("Armor", (cx, by, cz + 3750), (8800, 480, 420))
+            element("Stripe", (cx, by, cz + 4020), (8800, 200, 120))
+            element("Glow", (cx, by + 260, cz + 3750), (6400, 90, 140))
 
-        # 3. Warm amber industrial floodlight beacon (non-shadowing for zero GPU hit)
+        # 3. Dynamic warm amber industrial floodlight illuminating the glTF facility & deck
         light_actor = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).spawn_actor_from_class(
-            unreal.PointLight, unreal.Vector(cx, by + 1800, cz + 3800), unreal.Rotator()
+            unreal.PointLight, unreal.Vector(cx, cy - 600, cz + 2600), unreal.Rotator()
         )
         if light_actor:
             tag(light_actor, f"{sector_id} forge beacon", "Fjord/Lighting")
             comp = light_actor.point_light_component
             comp.set_mobility(unreal.ComponentMobility.MOVABLE)
             comp.set_cast_shadows(False)
-            comp.set_intensity(140000.0)
-            comp.set_attenuation_radius(22000.0)
-            comp.set_light_color(unreal.LinearColor(1.0, 0.58, 0.22, 1.0))
+            comp.set_intensity(220000.0)
+            comp.set_attenuation_radius(24000.0)
+            comp.set_light_color(unreal.LinearColor(1.0, 0.62, 0.24, 1.0))
 
-    # Build all 12 fortified strategic sectors
     for sector_id, pos in sites.items():
         build_sector_bastion(sector_id, pos, sector_roles.get(sector_id, "logistics"))
 
-    # Build heavy continent-wide power pylons & elevated supply conduits along all routes
+    # Continent-wide power pylons starting cleanly OUTSIDE each sector's perimeter (11,500 cm offset)
     for src, dst in routes:
         if src not in sites or dst not in sites:
             continue
         ax, ay, az = sites[src]
         bx, by, bz = sites[dst]
-        dist = math.hypot(bx - ax, by - ay)
-        spans = max(3, min(14, int(dist / 52000.0)))
+        rdx, rdy = bx - ax, by - ay
+        rlen = max(1.0, math.hypot(rdx, rdy))
+        if rlen < 28000.0:
+            continue
+        ux, uy = rdx / rlen, rdy / rlen
+        sx, sy = ax + ux * 11500.0, ay + uy * 11500.0
+        ex, ey = bx - ux * 11500.0, by - uy * 11500.0
+        eff_len = max(1.0, math.hypot(ex - sx, ey - sy))
+        spans = max(2, min(12, int(eff_len / 55000.0)))
+        pylon_rot = unreal.Rotator(pitch=0.0, yaw=math.degrees(math.atan2(ux, -uy)), roll=0.0)
         heads = []
         for i in range(spans + 1):
             t = i / spans
-            px = ax + (bx - ax) * t
-            py = ay + (by - ay) * t
+            px = sx + (ex - sx) * t
+            py = sy + (ey - sy) * t
             gz = max(250.0, height(px, py))
             heads.append((px, py, gz + 2400.0))
-        # Place heavy armored lattice pylons at interior span nodes, rotated perpendicular to route
-        rdx, rdy = bx - ax, by - ay
-        rlen = max(1.0, math.hypot(rdx, rdy))
-        pylon_rot = unreal.Rotator(pitch=0.0, yaw=math.degrees(math.atan2(rdx / rlen, -rdy / rlen)), roll=0.0)
-        for px, py, head in heads[1:-1]:
+        for px, py, head in heads:
             gz = height(px, py)
             if gz < 50.0:
                 continue
-            element("Concrete", (px, py, gz + 160.0), (950, 950, 520), pylon_rot)
-            element("Armor", (px, py, gz + 1250.0), (360, 360, 2300), pylon_rot)
-            element("Stripe", (px, py, head - 120.0), (1450, 180, 160), pylon_rot)
-            element("Glow", (px, py, head + 40.0), (240, 240, 180), pylon_rot)
-        # Dual high-tension overhead cables between pylons
+            element("Concrete", (px, py, gz + 160.0), (880, 880, 480), pylon_rot)
+            element("Girder", (px, py, gz + 1250.0), (300, 300, 2300), pylon_rot)
+            element("Stripe", (px, py, head - 120.0), (1400, 160, 150), pylon_rot)
+            element("Glow", (px, py, head + 40.0), (220, 220, 160), pylon_rot)
         for p0, p1 in zip(heads[:-1], heads[1:], strict=True):
             if height(p0[0], p0[1]) < 50.0 or height(p1[0], p1[1]) < 50.0:
                 continue
@@ -202,25 +236,25 @@ def infrastructure(sites, height, tag, sector_roles=None, routes=None):
                 prev = (p0[0] + nx * side, p0[1] + ny * side, p0[2])
                 for s in range(1, 5):
                     t = s / 4.0
-                    sag = span * 0.032 * 4.0 * t * (1.0 - t)
+                    sag = span * 0.030 * 4.0 * t * (1.0 - t)
                     curr = (
                         p0[0] + dx * t + nx * side,
                         p0[1] + dy * t + ny * side,
                         p0[2] + (p1[2] - p0[2]) * t - sag,
                     )
-                    strut("Wire", prev, curr, 18.0)
+                    strut("Wire", prev, curr, 16.0)
                     prev = curr
 
-    # Deepwater industrial piers for both coastal sectors (harbor & shipyard)
+    # Deepwater industrial piers for harbor & shipyard
     for coastal in ("harbor", "shipyard"):
         if coastal not in sites:
             continue
         hx, hy, hz = sites[coastal]
         y = hy + 5800.0
         x0 = hx - 4800.0
-        for i in range(20):
-            x = x0 + 520.0 * i
-            element("Concrete", (x, y, hz - 40.0), (500, 1600, 160))
+        for i in range(18):
+            x = x0 + 540.0 * i
+            element("Concrete", (x, y, hz - 40.0), (520, 1600, 160))
             for side in (-1, 1):
                 py = y + side * 620.0
                 bottom = height(x, py) - 450.0
@@ -231,13 +265,13 @@ def infrastructure(sites, height, tag, sector_roles=None, routes=None):
                     element("Glow", (x, py + side * 120.0, hz + 95.0), (70, 70, 140))
 
     finishes = {
-        "Wire": ("Cable", (0.025, 0.030, 0.034), 0.45, 0.72, None),
-        "Girder": ("Zinc", (0.14, 0.16, 0.18), 0.58, 0.78, None),
-        "Concrete": ("Quay", (0.13, 0.14, 0.15), 0.88, 0.04, None),
-        "Stripe": ("SignalOchre", (0.72, 0.30, 0.045), 0.44, 0.35, None),
-        "Fender": ("Rubber", (0.018, 0.020, 0.024), 0.85, 0.03, None),
-        "Armor": ("ArmorPlate", (0.075, 0.085, 0.098), 0.46, 0.84, None),
-        "Glow": ("ForgeGlow", (0.95, 0.46, 0.08), 0.25, 0.10, (16.0, 6.2, 0.9)),
+        "Wire": ("Cable", (0.04, 0.045, 0.05), 0.45, 0.72, None, 1.0, None),
+        "Girder": ("Zinc", (0.42, 0.46, 0.50), 0.55, 0.80, "rusty_painted_metal", 3.0, None),
+        "Concrete": ("Quay", (0.48, 0.50, 0.53), 0.85, 0.04, "concrete_wall_006", 5.0, None),
+        "Stripe": ("SignalOchre", (0.82, 0.36, 0.06), 0.42, 0.35, None, 1.0, None),
+        "Fender": ("Rubber", (0.03, 0.035, 0.04), 0.85, 0.03, None, 1.0, None),
+        "Armor": ("ArmorPlate", (0.34, 0.38, 0.43), 0.48, 0.82, "corrugated_iron_02", 4.0, None),
+        "Glow": ("ForgeGlow", (1.0, 0.55, 0.12), 0.20, 0.05, None, 1.0, (42.0, 14.0, 1.8)),
     }
     for kind, transforms in batches.items():
         if not transforms:
@@ -250,6 +284,8 @@ def infrastructure(sites, height, tag, sector_roles=None, routes=None):
             continue
         tag(owner, "Continent war-industry · " + kind, "Fjord/Infrastructure")
         component = owner.get_component_by_class(unreal.HierarchicalInstancedStaticMeshComponent)
-        name, rgb, rough, metal, emissive = finishes[kind]
-        component.set_material(0, finish("M_Fjord" + name, rgb, rough, metal, emissive))
+        name, rgb, rough, metal, prefix, tile, emissive = finishes[kind]
+        component.set_material(
+            0, finish_pbr("M_Fjord" + name, rgb, rough, metal, tex_dir=tex_dir, tex_prefix=prefix, tile=tile, emissive=emissive)
+        )
         unreal.log(f"Fjord: placed {len(transforms)} instances of {kind}")

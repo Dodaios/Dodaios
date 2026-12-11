@@ -169,12 +169,18 @@ def author():
         decoded.byteswap()
     land_mat, water_mat = surfaces(TERRAIN)
     station = None
+    frame_mesh = None
+    found_mesh = None
     for name in ("SM_FjordTransfer", "SM_FjordFrame", "SM_FjordFoundations", "SM_FjordCarrier"):
         mesh = new_mesh(
             ROOT / "SourceArt" / "Station" / (name + ".gltf"), "/Game/Fjord/Industry", name
         )
         if name == "SM_FjordTransfer":
             station = mesh
+        elif name == "SM_FjordFrame":
+            frame_mesh = mesh
+        elif name == "SM_FjordFoundations":
+            found_mesh = mesh
     nature = {
         key: new_mesh(
             TERRAIN / "Scans" / key / ("SM_" + key + ".gltf"), "/Game/Fjord/Nature", "SM_" + key
@@ -219,6 +225,7 @@ def author():
         tag,
         sector_roles=model.get("sector_roles", {}),
         routes=model.get("routes", []),
+        root_dir=ROOT,
     )
     for coastal in ("harbor", "shipyard"):
         if coastal in sites:
@@ -228,31 +235,48 @@ def author():
             unreal.TargetPoint, district + " construction bench", "Fjord/Construction", at
         )
         marker.set_editor_property("tags", [TAG, "Fjord." + district])
-    for hub, yaw in (("summit", 106), ("foundry", -90), ("valley", -74), ("arsenal", 180)):
-        if hub in sites:
-            hx, hy, hz = sites[hub]
+        # Populate every strategic sector with real authored glTF industrial complexes
+        hx, hy, hz = at
+        mesh_actor(
+            station,
+            f"{district} primary complex",
+            "Fjord/Infrastructure",
+            (hx - 4300, hy - 2300, hz),
+            scale=(1.35, 1.35, 1.35),
+            rot=unreal.Rotator(pitch=0, yaw=0, roll=0),
+        )
+        if frame_mesh is not None:
             mesh_actor(
-                station,
-                f"{hub} command terminal",
+                frame_mesh,
+                f"{district} assembly frame",
                 "Fjord/Infrastructure",
-                (hx - 4800, hy + 1900, hz),
-                scale=(1.4, 1.4, 1.4),
-                rot=unreal.Rotator(pitch=0, yaw=yaw, roll=0),
+                (hx + 4300, hy - 2100, hz),
+                scale=(1.25, 1.25, 1.25),
+                rot=unreal.Rotator(pitch=0, yaw=180, roll=0),
             )
-    # PlayerStart overlooks the central Foundry -> Valley -> Harbor war-industry corridor
+        if found_mesh is not None:
+            mesh_actor(
+                found_mesh,
+                f"{district} staging deck",
+                "Fjord/Infrastructure",
+                (hx, hy - 2600, hz),
+                scale=(1.2, 1.2, 1.2),
+                rot=unreal.Rotator(pitch=0, yaw=0, roll=0),
+            )
+    # PlayerStart at Command Citadel (summit) looking south-east across the 16 km continent
+    sx, sy, sz = sites["summit"]
     fx, fy, fz = sites["foundry"]
-    vx, vy, vz = sites["valley"]
-    pivot = (fx, fy, fz + 400)
-    yaw = math.degrees(math.atan2(vy - fy, vx - fx))
+    pivot = (sx, sy, sz + 260)
+    yaw = math.degrees(math.atan2(fy - sy, fx - sx))
     spawn(
         unreal.PlayerStart,
-        "Foundry tactical overlook",
+        "Citadel continent overlook",
         "Fjord/Camera",
         pivot,
         unreal.Rotator(pitch=0, yaw=yaw, roll=0),
     )
-    look = unreal.Rotator(pitch=-34, yaw=yaw, roll=0)
-    eye = unreal.Vector(*pivot) - unreal.MathLibrary.get_forward_vector(look) * 28000
+    look = unreal.Rotator(pitch=-24, yaw=yaw, roll=0)
+    eye = unreal.Vector(*pivot) - unreal.MathLibrary.get_forward_vector(look) * 24000
     unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).set_level_viewport_camera_info(
         eye, look
     )
