@@ -47,7 +47,7 @@ beforeEach(() => {
   editorProps.mockClear();
   useSideFileStore.setState({ file: null, nonce: 0 });
   useFileCommentsStore.setState({ byTarget: {}, focusNonce: {} });
-  useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1", team: false } });
+  useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
   useIdeChatStore.setState({ workspace: { id: "w1", name: "Repo", path: "C:/Repo" } });
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
