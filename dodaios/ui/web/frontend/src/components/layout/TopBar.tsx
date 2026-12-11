@@ -22,7 +22,6 @@ import { useDesktopChrome, WindowControls } from "@/components/layout/WindowCont
  */
 export function TopBar() {
   const chrome = useDesktopChrome();
-  const solo = useEventStore((s) => s.solo);
   const controls = chrome.frameless ? chrome.controls : "none";
 
   return (
