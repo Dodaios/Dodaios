@@ -11265,6 +11265,16 @@
       "show_quote": "Show full quote",
       "hide_quote": "Collapse quote",
       "quoted_label": "Quoted text"
+    },
+    "environments": {
+      "label": "Environments",
+      "all": "All",
+      "local": "This PC",
+      "online": "Online",
+      "offline": "Offline",
+      "probe": "Check environments",
+      "probing": "Checking environments…",
+      "latency": "{ms}ms"
     }
   },
   "plan_review": {

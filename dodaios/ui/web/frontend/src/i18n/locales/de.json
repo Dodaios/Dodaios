@@ -11265,6 +11265,16 @@
       "show_quote": "Vollständiges Zitat anzeigen",
       "hide_quote": "Zitat einklappen",
       "quoted_label": "Zitierter Text"
+    },
+    "environments": {
+      "label": "Umgebungen",
+      "all": "Alle",
+      "local": "Dieser PC",
+      "online": "Online",
+      "offline": "Offline",
+      "probe": "Umgebungen prüfen",
+      "probing": "Umgebungen werden geprüft…",
+      "latency": "{ms}ms"
     }
   },
   "plan_review": {

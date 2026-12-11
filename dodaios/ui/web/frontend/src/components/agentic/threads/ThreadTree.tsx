@@ -26,6 +26,7 @@ import { ThreadPullRequests } from "./ThreadPullRequests";
 import { ThreadFlagMark } from "./ThreadFlags";
 import { useThreadFlagsStore } from "@/store/threadFlags";
 import { ThreadSearch } from "./ThreadSearch";
+import { EnvironmentStrip, type EnvironmentFilter } from "./EnvironmentStrip";
 import { CloudMark, ForkedBadge, StartedByBadge } from "./StartedByBadge";
 import { useThreadSearchStore } from "@/store/threadSearch";
 import { showCodingGrid, showCodingThreads } from "./openCodingThread";
@@ -179,6 +180,7 @@ export function ThreadTree() {
   const projectMenuAnchor = useRef<HTMLElement | null>(null);
   const [renamingProject, setRenamingProject] = useState<{ id: string; name: string } | null>(null);
   const [projectBusy, setProjectBusy] = useState<string | null>(null);
+  const [envFilter, setEnvFilter] = useState<EnvironmentFilter>("all");
 
   useEffect(() => {
     const store = useThreadChatStore.getState();
@@ -193,9 +195,15 @@ export function ThreadTree() {
 
   const visible = useMemo(() => projects.filter((project) => !project.archived && !project.scratch), [projects]);
   // A team thread's members are read inside their team, not as threads of their own.
+  const envSessions = useMemo(() => {
+    const base = sessions.filter((session) => !session.team_id);
+    if (envFilter === "all") return base;
+    if (envFilter === "local") return base.filter((session) => !session.computer_id);
+    return base.filter((session) => session.computer_id === envFilter);
+  }, [sessions, envFilter]);
   const grouped = useMemo(
-    () => threadsByProject(sessions.filter((session) => !session.team_id), visible, projectOf, threadOrder),
-    [sessions, visible, projectOf, threadOrder],
+    () => threadsByProject(envSessions, visible, projectOf, threadOrder),
+    [envSessions, visible, projectOf, threadOrder],
   );
   const teamsOf = useMemo(() => {
     const map = new Map<string, TeamThreadRow[]>();
@@ -793,6 +801,7 @@ export function ThreadTree() {
   return <div data-testid="ide-thread-tree" className="flex-1 select-none pb-3 pl-2">
     <ThreadSearch open={searchOpen} onClose={() => setSearchOpen(false)} projects={visible}
       onOpened={(projectId) => setProjectOpen(projectId, true)} />
+    <EnvironmentStrip selected={envFilter} onSelect={setEnvFilter} />
     {/* Both Chat threads and Grid workspaces stay mounted so switching between
         Chat and Grid is instantaneous with zero layout jump or lazy flash. */}
     <div data-testid="sidebar-chat-list" hidden={isGrid} className={cn(isGrid && "hidden")}>

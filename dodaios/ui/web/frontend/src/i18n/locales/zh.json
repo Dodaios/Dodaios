@@ -11265,6 +11265,16 @@
       "show_quote": "展开完整引用",
       "hide_quote": "收起引用",
       "quoted_label": "引用文本"
+    },
+    "environments": {
+      "label": "环境",
+      "all": "全部",
+      "local": "本机",
+      "online": "在线",
+      "offline": "离线",
+      "probe": "检测环境",
+      "probing": "正在检测环境…",
+      "latency": "{ms}ms"
     }
   },
   "plan_review": {

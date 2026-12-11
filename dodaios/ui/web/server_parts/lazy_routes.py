@@ -482,6 +482,11 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         (("dodaios.ui.web.server_pairing_routes", "router"),),
     ),
     _GroupSpec("computers", ("/api/computers",), (("dodaios.ui.web.computers_routes", "router"),)),
+    _GroupSpec(
+        "environments",
+        ("/api/environments",),
+        (("dodaios.ui.web.environments_routes", "router"),),
+    ),
     _GroupSpec("mobile", ("/api/mobile", "/m"), (("dodaios.ui.web.mobile_routes", "router"),)),
     _GroupSpec(
         "looks",

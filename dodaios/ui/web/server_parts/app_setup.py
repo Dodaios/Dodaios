@@ -119,6 +119,7 @@ class AppSetupMixin(_HostBase):
         from ..dodaiosx_routes import router as jarvisx_router
         from ..downloads_routes import router as downloads_router
         from ..drop_routes import router as drop_router
+        from ..environments_routes import router as environments_router
         from ..federation_proxy_routes import router as federation_proxy_router
         from ..feedback_routes import router as feedback_router
         from ..friends_routes import router as friends_router
@@ -354,6 +355,7 @@ class AppSetupMixin(_HostBase):
         app.include_router(remote_tunnel_router)
         app.include_router(server_pairing_router)
         app.include_router(computers_router)
+        app.include_router(environments_router)
         # Settings -> Phone: the paired phone's companion app and its pushes.
         app.include_router(mobile_router)
         # Desktop pets — the `pet` overlay style's pets, look and visibility.
