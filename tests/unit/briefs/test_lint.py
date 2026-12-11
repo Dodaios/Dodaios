@@ -146,6 +146,23 @@ def test_a_pointer_into_the_conversation_is_found():
     assert "conversation_pointer" in _codes(lint.check(_order(draft)))
 
 
+def test_chat_ui_phrases_are_not_flagged_as_conversation_pointers():
+    draft = BriefDraft(
+        task=(
+            "Add a compact status indicator inside each thread chip so the user can tell in the "
+            "chat message whether that coding agent is working, and shrink screenshots in the "
+            "chat timeline."
+        ),
+        criteria=GOOD.criteria,
+    )
+    assert "conversation_pointer" not in _codes(lint.check(_order(draft)))
+    real = BriefDraft(
+        task="Fix the problem mentioned in the chat earlier.",
+        criteria=GOOD.criteria,
+    )
+    assert "conversation_pointer" in _codes(lint.check(_order(real)))
+
+
 def test_a_follow_up_is_not_held_to_a_first_orders_rules(project):
     draft = BriefDraft(task="Thanks. As discussed, please also fix the typo in the label.")
     facts = repo_facts.lookup(project, draft.task)

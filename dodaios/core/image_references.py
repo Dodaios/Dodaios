@@ -16,13 +16,27 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import mimetypes
 import threading
 import time
+from collections.abc import Callable
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from uuid import uuid4
+
+log = logging.getLogger(__name__)
+
+#: Process-local cache mapping a side thread's session id to its parent
+#: conversation id, plus higher-layer store resolvers registered via
+#: :func:`register_chat_parent_resolver` (keeping ``dodaios.core`` free of
+#: upward imports into ``agent_chat`` or ``society``).
+_SIDE_PARENTS: dict[str, str] = {}
+_PARENT_RESOLVERS: list[Callable[[str], str]] = []
+_SIDE_PARENTS_LOCK = threading.Lock()
+_MAX_SIDE_PARENTS = 2048
+_MAX_PARENT_RESOLVERS = 16
 
 MAX_IMAGES = 20
 MAX_BYTES = 25 * 1024 * 1024
@@ -62,6 +76,50 @@ class ReferencedImage:
         return self.id + _EXTENSIONS[self.mime]
 
 
+def register_chat_parent(side_id: str, parent_id: str) -> None:
+    """Record that ``side_id`` is a side thread of ``parent_id`` for scope resolution."""
+    side = str(side_id or "").strip()
+    parent = str(parent_id or "").strip()
+    if not side or not parent or side == parent:
+        return
+    with _SIDE_PARENTS_LOCK:
+        if len(_SIDE_PARENTS) >= _MAX_SIDE_PARENTS and side not in _SIDE_PARENTS:
+            del _SIDE_PARENTS[next(iter(_SIDE_PARENTS))]
+        _SIDE_PARENTS[side] = parent
+
+
+def register_chat_parent_resolver(resolver: Callable[[str], str]) -> None:
+    """Register a higher-layer ``side_id -> parent_id`` lookup without inverting layers."""
+    with _SIDE_PARENTS_LOCK:
+        if resolver in _PARENT_RESOLVERS:
+            return
+        if len(_PARENT_RESOLVERS) >= _MAX_PARENT_RESOLVERS:
+            _PARENT_RESOLVERS.pop(0)
+        _PARENT_RESOLVERS.append(resolver)
+
+
+def chat_scope(session_id: str) -> str:
+    """Canonical conversation scope for a chat session and all of its side threads."""
+    sid = str(session_id or "").strip()
+    if not sid:
+        return ""
+    with _SIDE_PARENTS_LOCK:
+        parent = _SIDE_PARENTS.get(sid, "")
+        resolvers = list(reversed(_PARENT_RESOLVERS))
+    if not parent:
+        for resolver in resolvers:
+            try:
+                found = str(resolver(sid) or "").strip()
+            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
+                log.debug("image references: parent resolver skipped for %s", sid, exc_info=True)
+                continue
+            if found:
+                parent = found
+                register_chat_parent(sid, parent)
+                break
+    return "chat:" + (parent or sid)
+
+
 def scope_for(config: dict | None = None, trace_id: object = "") -> str:
     """Trusted conversation identity, never a model-supplied argument."""
     from dodaios.core.protocols import current_chat_turn
@@ -69,17 +127,36 @@ def scope_for(config: dict | None = None, trace_id: object = "") -> str:
 
     turn = current_chat_turn.get()
     if turn is not None:
-        return "chat:" + turn.session_id
+        return chat_scope(turn.session_id)
     config = config or {}
     if config.get("live_session_id"):
         return "live:" + str(config["live_session_id"])
     if call_id := voice_tool_session.get():
         return "live:" + call_id
     if config.get("approval_ref", "").startswith("agent-chat:"):
-        return "chat:" + config["approval_ref"].removeprefix("agent-chat:")
+        return chat_scope(config["approval_ref"].removeprefix("agent-chat:"))
     return str(
         config.get("image_reference_scope") or active_scope.get() or ("turn:" + str(trace_id))
     )
+
+
+def fresh_scope_for(config: dict | None = None, trace_id: object = "") -> str:
+    """Specific turn-owning chat scope for fresh-image selection prompts.
+
+    A side thread shares its parent's canonical conversation scope for resolving
+    ``image_refs``, but a fresh screenshot attached in one side thread should
+    not force an unrelated concurrent main-thread or sibling turn to answer an
+    ``image_selection_required`` prompt.
+    """
+    from dodaios.core.protocols import current_chat_turn
+
+    turn = current_chat_turn.get()
+    if turn is not None:
+        return "chat:" + turn.session_id
+    config = config or {}
+    if config.get("approval_ref", "").startswith("agent-chat:"):
+        return "chat:" + config["approval_ref"].removeprefix("agent-chat:")
+    return scope_for(config, trace_id)
 
 
 def ttl_for(scope: str, config: object = None) -> float:
@@ -111,10 +188,10 @@ def instruction(refs: list[str], *, lasting: bool = False) -> str:
     )
     return (
         "Visual reference IDs (same order as the attached images): " + ", ".join(refs) + ". "
-        "When handing a task based on these images to workspace-orchestrate create, "
-        "open_workspace or send, include the relevant IDs in image_refs. Select only "
-        "images used by that specific task; never substitute a description or unrelated "
-        "older screenshots. " + ending
+        "When handing a task based on these images to delegate (options.image_refs) or "
+        "workspace-orchestrate create, open_workspace or send (image_refs), include the "
+        "relevant IDs. Select only images used by that specific task; never substitute a "
+        "description or unrelated older screenshots. " + ending
     )
 
 
@@ -129,6 +206,10 @@ class _Entry:
     #: A chat upload's file; its bytes are dropped from RAM after the fresh
     #: window and read again (and checked against ``image.sha256``) on resolve.
     path: Path | None = None
+    #: Per-session freshness deadlines (``chat:<session_id>`` -> monotonic ts),
+    #: so a fresh screenshot in a side thread prompts only that side thread while
+    #: remaining resolvable across the whole parent + side-thread conversation.
+    fresh_scopes: dict[str, float] = field(default_factory=dict)
 
     def holds_bytes_past_fresh(self) -> bool:
         return self.path is not None and bool(self.image.data)
@@ -150,6 +231,10 @@ class ImageReferences:
         for entry in self._entries.values():
             if entry.holds_bytes_past_fresh() and entry.fresh_until <= now:
                 entry.image = replace(entry.image, data=b"")
+            if entry.fresh_scopes:
+                expired = [s for s, ts in entry.fresh_scopes.items() if ts <= now]
+                for s in expired:
+                    del entry.fresh_scopes[s]
 
     def _deadline(self) -> float:
         return min(
@@ -193,7 +278,14 @@ class ImageReferences:
         self._arm_expiry()
 
     def add(
-        self, scope: str, data: bytes, mime: str, *, source: str, ttl_s: float = TTL_SECONDS
+        self,
+        scope: str,
+        data: bytes,
+        mime: str,
+        *,
+        source: str,
+        ttl_s: float = TTL_SECONDS,
+        fresh_scope: str = "",
     ) -> str:
         if not scope or mime not in _EXTENSIONS or not data or len(data) > MAX_BYTES:
             raise ImageReferenceError(
@@ -204,7 +296,17 @@ class ImageReferences:
             key = "img_" + uuid4().hex
             image = ReferencedImage(key, data, mime, source, hashlib.sha256(data).hexdigest())
             until = self._clock() + max(0, ttl_s)
-            self._insert(key, _Entry(scope, until, image, fresh_until=until))
+            owner = fresh_scope or scope
+            self._insert(
+                key,
+                _Entry(
+                    scope,
+                    until,
+                    image,
+                    fresh_until=until,
+                    fresh_scopes={owner: until} if ttl_s > 0 else {},
+                ),
+            )
             return key
 
     def add_file(
@@ -215,6 +317,7 @@ class ImageReferences:
         source: str,
         fresh: bool = True,
         ttl_s: float = CHAT_TTL_SECONDS,
+        fresh_scope: str = "",
     ) -> str:
         """Reference a chat upload by its file, under an ID that stays the same.
 
@@ -227,6 +330,7 @@ class ImageReferences:
         inside the conversation's own folder.
         """
         key = "img_" + hashlib.sha256(f"{scope}\0{path}".encode()).hexdigest()[:32]
+        owner = fresh_scope or scope
         with self._lock:
             self._expire()
             now = self._clock()
@@ -234,7 +338,9 @@ class ImageReferences:
             if entry is not None and entry.scope == scope:
                 entry.until = max(entry.until, now + max(0, ttl_s))
                 if fresh:
-                    entry.fresh_until = max(entry.fresh_until, now + TTL_SECONDS)
+                    fresh_until = now + TTL_SECONDS
+                    entry.fresh_until = max(entry.fresh_until, fresh_until)
+                    entry.fresh_scopes[owner] = max(entry.fresh_scopes.get(owner, 0.0), fresh_until)
                 self._arm_expiry()
                 return key
         mime = mimetypes.guess_type(path.name)[0] or ""
@@ -251,10 +357,18 @@ class ImageReferences:
             now = self._clock()
             if not fresh:
                 image = replace(image, data=b"")  # An earlier picture is read when it is sent.
-            self._insert(key, _Entry(
-                scope, now + max(0, ttl_s), image,
-                fresh_until=now + TTL_SECONDS if fresh else now, path=path,
-            ))
+            fresh_until = now + TTL_SECONDS if fresh else now
+            self._insert(
+                key,
+                _Entry(
+                    scope,
+                    now + max(0, ttl_s),
+                    image,
+                    fresh_until=fresh_until,
+                    path=path,
+                    fresh_scopes={owner: fresh_until} if fresh else {},
+                ),
+            )
             return key
 
     def add_blocks(self, scope: str, images: tuple, *, source: str) -> list[str]:
@@ -296,16 +410,28 @@ class ImageReferences:
                 self._timer.cancel()
                 self._timer = None
 
-    def available(self, scope: str, *, fresh_only: bool = False) -> list[dict[str, str]]:
+    def available(
+        self, scope: str, *, fresh_only: bool = False, fresh_scope: str = ""
+    ) -> list[dict[str, str]]:
         """The images ``scope`` may hand off; ``fresh_only`` keeps the current message's."""
         with self._lock:
             self._expire()
             now = self._clock()
-            return [
-                {"id": entry.image.id, "source": entry.image.source}
-                for entry in self._entries.values()
-                if entry.scope == scope and (not fresh_only or entry.fresh_until > now)
-            ]
+            out: list[dict[str, str]] = []
+            for entry in self._entries.values():
+                if entry.scope != scope:
+                    continue
+                if fresh_only:
+                    if fresh_scope:
+                        if entry.fresh_scopes:
+                            if entry.fresh_scopes.get(fresh_scope, 0.0) <= now:
+                                continue
+                        elif entry.fresh_until <= now or entry.scope != fresh_scope:
+                            continue
+                    elif entry.fresh_until <= now:
+                        continue
+                out.append({"id": entry.image.id, "source": entry.image.source})
+            return out
 
 
 def _loaded(entry: _Entry) -> ReferencedImage:

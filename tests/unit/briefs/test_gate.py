@@ -115,6 +115,40 @@ def test_two_briefs_of_one_batch_are_each_checked_and_take_their_own_revisions(
     assert gate.review(_order(REVISED, str(project))).brief_id == one.brief_id
 
 
+def test_sibling_order_dispatched_before_revision_delay_does_not_steal_pending_slot(
+    briefs_on, project, monkeypatch
+):
+    """A sibling brief arriving right after a bounce must not steal its slot after a slow lookup."""
+    from dodaios.briefs import kit as kit_module
+
+    now = [100.0]
+    monkeypatch.setattr(gate.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(gate, "_REVISION_MIN_AGE_S", 3.0)
+    bounced = gate.review(_order(WEAK, str(project)))
+    assert bounced.send is False
+
+    real_build = kit_module.build
+
+    def slow_build(*args, **kwargs):
+        now[0] += 4.0
+        return real_build(*args, **kwargs)
+
+    monkeypatch.setattr(kit_module, "build", slow_build)
+    # Dispatched right after the bounce: its lookup takes > _REVISION_MIN_AGE_S,
+    # but it arrived immediately so it must NOT consume bounced's pending revision.
+    now[0] += 0.01
+    sibling = gate.review(_order(REVISED, str(project)))
+    assert sibling.send is True and sibling.revised is False
+
+    monkeypatch.setattr(kit_module, "build", real_build)
+    # Now the actual revision arrives after _REVISION_MIN_AGE_S and gets the exemption.
+    now[0] += 1.0
+    still_weak = BriefDraft(task=WEAK.task + " Revised.")
+    revised = gate.review(_order(still_weak, str(project)))
+    assert revised.send is True and revised.revised is True
+    assert revised.brief_id == bounced.brief_id
+
+
 def test_the_same_brief_again_gets_the_answer_it_got(briefs_on, project):
     first = gate.review(_order(REVISED, str(project)))
     again = gate.review(_order(REVISED, str(project)))

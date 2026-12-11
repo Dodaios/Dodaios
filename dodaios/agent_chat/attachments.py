@@ -82,18 +82,20 @@ def handoff_context(cwd: str, attachments: list[Any], *, session_id: str) -> str
     (:func:`refresh_handoffs`), so "yes, send an agent" a message after the
     screenshot still hands the screenshot over.
     """
-    from dodaios.core.image_references import get_store, instruction
+    from dodaios.core.image_references import chat_scope, get_store, instruction
 
     refs = []
     missing = []
     root = Path(cwd).expanduser().resolve()
+    scope = chat_scope(session_id)
+    fresh_scope = "chat:" + session_id
     for index, item in enumerate(attachments, 1):
         if item.kind != "image":
             continue
         try:
             refs.append(get_store().add_file(
-                "chat:" + session_id, _upload_path(root, item.reference),
-                source=f"upload #{index}",
+                scope, _upload_path(root, item.reference),
+                source=f"upload #{index}", fresh_scope=fresh_scope,
             ))
         except (OSError, ValueError):
             # No raw client paths in logs or error text; the ordinal identifies the chip.
@@ -127,9 +129,10 @@ def refresh_handoffs(
     """
     import time
 
-    from dodaios.core.image_references import get_store
+    from dodaios.core.image_references import chat_scope, get_store
 
     root = Path(cwd).expanduser().resolve()
+    scope = chat_scope(session_id)
     since = (now_ms if now_ms is not None else int(time.time() * 1000)) - _EARLIER_PICTURES_MS
     references: list[str] = []
     for event in reversed(events):
@@ -145,7 +148,7 @@ def refresh_handoffs(
     for reference in references[:_EARLIER_PICTURES_MAX]:
         try:
             refs.append(get_store().add_file(
-                "chat:" + session_id, _upload_path(root, reference),
+                scope, _upload_path(root, reference),
                 source="upload, earlier message", fresh=False,
             ))
         except (OSError, ValueError):  # deleted or moved since: that picture is just not offered
@@ -274,7 +277,11 @@ def _one_per_file(attached: list[tuple[str, str]], analysed: list[Any]) -> list[
         out.append(drop_analysis.DropAnalysis(
             name=name,
             reference=reference,
-            kind=drop_analysis.KIND_IMAGE if mime.startswith("image/") else drop_analysis.KIND_OTHER,
+            kind=(
+                drop_analysis.KIND_IMAGE
+                if mime.startswith("image/")
+                else drop_analysis.KIND_OTHER
+            ),
             note="Not read here (too large or not readable); it is attached as a file.",
         ))
     return out

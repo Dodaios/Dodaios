@@ -619,21 +619,27 @@ class SendMixin(_HostBase):
             st.images = tuple(str(path) for path in found)
             if st.images:
                 st.prompt += "\n\n" + plain_chat.IMAGES_NOTE
+        st.visual_references = []
         if st.session.surface == "jarvis":
+            from dodaios.agent_chat.side_threads import conversation_of
+            from dodaios.core.image_references import register_chat_parent
+
+            canonical_id = conversation_of(self, st.session_id)
+            if canonical_id != st.session_id:
+                register_chat_parent(st.session_id, canonical_id)
             # Pictures of earlier messages keep their IDs, so the task the
             # person confirms a message after the screenshot still carries it.
             await asyncio.to_thread(self._refresh_picture_handoffs, st.session)
-        st.visual_references = []
-        if st.attached and st.session.surface == "jarvis":
-            st.visual_references = _s.chat_attachments.handoff_references(st.attached)
-            image_context = await asyncio.to_thread(
-                _s.chat_attachments.handoff_context,
-                st.session.cwd,
-                st.attached,
-                session_id=st.session_id,
-            )
-            if image_context:
-                st.prompt += "\n\n" + image_context
+            if st.attached:
+                st.visual_references = _s.chat_attachments.handoff_references(st.attached)
+                image_context = await asyncio.to_thread(
+                    _s.chat_attachments.handoff_context,
+                    st.session.cwd,
+                    st.attached,
+                    session_id=st.session_id,
+                )
+                if image_context:
+                    st.prompt += "\n\n" + image_context
 
     async def _send_screen_reference(self, st: _SendState) -> None:
         """With Screen Context on, "this" in a typed lead message is what is on screen."""

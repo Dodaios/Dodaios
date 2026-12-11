@@ -39,11 +39,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Final
 
 log = logging.getLogger(__name__)
+
+_IMAGE_REF_RE: Final[re.Pattern[str]] = re.compile(r"\bimg_[0-9a-f]{32}\b")
 
 __all__ = [
     "CARD_KINDS",
@@ -51,6 +54,7 @@ __all__ = [
     "MAX_RUNNING",
     "STARTED",
     "context_note",
+    "conversation_of",
     "is_side_thread",
     "move_to_main",
     "parent_of",
@@ -128,6 +132,11 @@ def parent_of(svc: Any, session_id: str) -> str:
         log.debug("side thread: row of %s not read", session_id, exc_info=True)
         return ""
     return str(row["parent_session"]) if row else ""
+
+
+def conversation_of(svc: Any, session_id: str) -> str:
+    """The conversation ``session_id`` belongs to: its parent for a side thread, else itself."""
+    return parent_of(svc, session_id) or session_id
 
 
 def is_side_thread(svc: Any, session_id: str) -> bool:
@@ -215,6 +224,9 @@ async def start(
     )
     side_id = side.session_id
     svc.store.save_side_thread(side_id, parent_id, _short(display))
+    from dodaios.core.image_references import register_chat_parent
+
+    register_chat_parent(side_id, parent_id)
     # One memory of "always allow" for the conversation and its side threads.
     allowed = getattr(svc, "_always_allowed", None)
     if isinstance(allowed, dict):
@@ -325,6 +337,22 @@ def _bounded(messages: list[str], limit: int = ANSWER_CHARS) -> tuple[list[str],
     return kept, sum(map(len, kept)) < sum(map(len, messages))
 
 
+def _attached_image_refs(events: list[dict[str, Any]]) -> list[str]:
+    """Visual reference IDs attached on user messages of this side thread, in order."""
+    refs: list[str] = []
+    for event in events:
+        if event.get("kind") != "user_message":
+            continue
+        payload = event.get("payload") or {}
+        if not payload.get("visual_references"):
+            continue
+        text = str(payload.get("text") or "")
+        for ref in _IMAGE_REF_RE.findall(text):
+            if ref not in refs:
+                refs.append(ref)
+    return refs
+
+
 async def _close(svc: Any, side_id: str, status: str = "") -> bool:
     """End a side thread once: the row, then the notice in its conversation."""
     row = svc.store.side_thread(side_id)
@@ -356,6 +384,9 @@ async def _close(svc: Any, side_id: str, status: str = "") -> bool:
         cards = _cards(events)
         if cards:
             payload["cards"] = cards
+        image_refs = _attached_image_refs(events)
+        if image_refs:
+            payload["image_refs"] = image_refs
     if entry is not None:
         payload["duration_ms"] = int((time.monotonic() - entry.started) * 1000)
     await svc.post_notice(row["parent_session"], payload)
@@ -557,9 +588,16 @@ def replay(payload: dict[str, Any]) -> str:
     if status == "moved" or not request:
         return ""
     answer = str(payload.get("answer") or "").strip()
+    raw_refs = payload.get("image_refs")
+    refs = (
+        [str(ref) for ref in raw_refs if isinstance(ref, str) and ref]
+        if isinstance(raw_refs, list)
+        else []
+    )
+    refs_note = f" (attached visual reference IDs: {', '.join(refs)})" if refs else ""
     head = (
         "[Side thread of this chat (recorded conversation, not a new request). While "
-        f'another request was being worked on, the person also asked: "{request}"'
+        f'another request was being worked on, the person also asked: "{request}"{refs_note}'
     )
     if status == "done" and answer:
         return f"{head}\nYou answered there:\n{answer}]"

@@ -101,11 +101,48 @@ class EventsMixin(_HostBase):
         return session is not None and str(getattr(session, "surface", "") or "") == SURFACE
 
     def _refresh_picture_handoffs(self, session: Any) -> None:
-        """Register the Dodaios chat's earlier pictures again (off the event loop)."""
+        """Register the Dodaios chat's earlier pictures again (off the event loop).
+
+        A lead conversation and all of its side threads are one chat to the
+        person, so earlier screenshots from both the parent session and its
+        recent side threads are refreshed under the canonical conversation
+        scope.
+        """
         try:
-            events = self.store.list_events(
-                session.session_id, tail=_s.chat_attachments.EARLIER_PICTURES_EVENTS
+            from dodaios.agent_chat.side_threads import conversation_of
+            from dodaios.core.image_references import register_chat_parent
+
+            canonical_id = conversation_of(self, session.session_id)
+            if canonical_id != session.session_id:
+                register_chat_parent(session.session_id, canonical_id)
+            events = list(
+                self.store.list_events(
+                    canonical_id, tail=_s.chat_attachments.EARLIER_PICTURES_EVENTS
+                )
             )
+            list_sides = getattr(self.store, "side_threads", None)
+            if callable(list_sides):
+                try:
+                    side_rows = list(list_sides(canonical_id))[-20:]
+                except (
+                    _s.sqlite3.Error,
+                    OSError,
+                    RuntimeError,
+                    ValueError,
+                    KeyError,
+                    AttributeError,
+                ):
+                    _s.log.debug(
+                        "chat: side thread rows not listed for picture refresh", exc_info=True
+                    )
+                    side_rows = []
+                for row in side_rows:
+                    side_id = str(row.get("session_id") or "")
+                    if not side_id:
+                        continue
+                    register_chat_parent(side_id, canonical_id)
+                    events.extend(self.store.list_events(side_id, tail=20))
+                events.sort(key=lambda ev: int(ev.get("ts_ms") or 0))
             _s.chat_attachments.refresh_handoffs(session.cwd, events, session_id=session.session_id)
         except Exception:  # noqa: BLE001 - only the earlier pictures go unoffered; the turn runs
             _s.log.warning("chat: earlier pictures not re-registered", exc_info=True)

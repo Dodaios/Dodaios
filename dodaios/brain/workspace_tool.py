@@ -337,14 +337,17 @@ class WorkspaceOrchestrationTool:
 
     async def execute(self, args: dict, ctx: ExecutionContext) -> ToolResult:
         from dodaios.agentic_ide.dispatch_intent import dispatch_context
-        from dodaios.core.image_references import get_store, scope_for
+        from dodaios.core.image_references import fresh_scope_for, get_store, scope_for
 
         scope = scope_for(ctx.config, ctx.trace_id)
+        fresh_scope = fresh_scope_for(ctx.config, ctx.trace_id)
         if args.get("action") in {"send", "create", "open_workspace"} and args.get("prompt"):
             # Only pictures of the message being answered ask for a choice; an
             # earlier one of the chat stays selectable without blocking every
             # later work order for a day.
-            if "image_refs" not in args and get_store().available(scope, fresh_only=True):
+            if "image_refs" not in args and get_store().available(
+                scope, fresh_only=True, fresh_scope=fresh_scope
+            ):
                 return ToolResult(
                     False,
                     {

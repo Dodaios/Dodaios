@@ -105,6 +105,14 @@ _CODING_AGENT_OPTIONS: Final[tuple[str, ...]] = (
     "workspace", "workspace_id", "mode", "name", "image_refs",
 )
 
+
+def _coding_agent_options(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Extract forwarded ``coding_agent`` options while preserving explicit ``image_refs=[]``."""
+    out = {k: options[k] for k in _CODING_AGENT_OPTIONS if k != "image_refs" and options.get(k)}
+    if "image_refs" in options and options["image_refs"] is not None:
+        out["image_refs"] = options["image_refs"]
+    return out
+
 #: The tool that implements each kind (hyphen/underscore spellings both tried).
 _IMPLEMENTATION: Final[Mapping[str, tuple[str, ...]]] = {
     "agent": ("delegate_to_agent", "delegate-to-agent"),
@@ -467,7 +475,7 @@ class DelegateTool:
                 "prompt": _brief(task, context, criteria),
                 **_brief_extras(task, context, criteria, options),
                 **({"cli": ref} if ref else {}),
-                **{k: options[k] for k in _CODING_AGENT_OPTIONS if options.get(k)},
+                **_coding_agent_options(options),
             }
         elif kind == "pane":
             return await self._route_pane(ref, tool, task, criteria, context, options, ctx)

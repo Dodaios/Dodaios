@@ -45,7 +45,11 @@ _LONG_BRIEF_CHARS: Final[int] = 4_500
 
 _POINTER = re.compile(
     r"(?i)\b(?:as (?:we )?(?:discussed|agreed|talked about)|as (?:i|you) (?:said|mentioned|wrote)"
-    r"|as mentioned (?:earlier|before)|(?:see|from|in) (?:the|our) (?:chat|conversation|discussion)"
+    r"|as mentioned (?:earlier|before)"
+    r"|(?:see|from|in) (?:the|our) (?:chat(?!\s+(?:message|messages|view|ui|window|panel|timeline"
+    r"|bubble|bubbles|composer|input|box|screen|header|footer|sidebar|thread|threads|list|history"
+    r"|area|feed|stream|drawer|tab|mode|client|app|page|component|card|cards|bar|chip|chips"
+    r"|layout|viewport|screenshot|screenshots)\b)|conversation|discussion)"
     r"|like (?:yesterday|last time)|(?:same|other) (?:one|thing) as (?:before|yesterday)"
     r"|(?:the|that) (?:bug|issue|problem|thing|idea) (?:from (?:earlier|before|yesterday)"
     r"|we (?:talked|spoke) about)"

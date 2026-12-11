@@ -696,6 +696,7 @@ class AgentChatService(
         bus: Callable[[], Any | None] | None = None,
     ) -> None:
         self.store = store
+        self._register_image_parent_resolver()
         self._assistant_name = assistant_name or (lambda: DEFAULT_ASSISTANT_NAME)
         self._default_cwd = default_cwd or (lambda: str(Path.home()))
         # The app bus, resolved late (the server builds this service before
@@ -806,6 +807,24 @@ class AgentChatService(
         self._retire_cli_seats()
         self._seal_orphaned_turns()
         self._restart_recovery_task: Any = None
+
+    def _register_image_parent_resolver(self) -> None:
+        """Let ``dodaios.core.image_references`` resolve side threads without inverting layers."""
+        import weakref
+
+        from dodaios.core.image_references import register_chat_parent_resolver
+
+        svc_ref = weakref.ref(self)
+
+        def _resolve_parent(session_id: str) -> str:
+            live = svc_ref()
+            if live is None:
+                return ""
+            from dodaios.agent_chat.side_threads import parent_of
+
+            return parent_of(live, session_id)
+
+        register_chat_parent_resolver(_resolve_parent)
 
     def _load_approval_memory(self) -> None:
         """Read the saved "always" choices and narrow rules into their bags."""

@@ -182,6 +182,33 @@ async def test_coding_agent_target_creates_a_new_agent_with_the_model_asked_for(
     assert "mode" not in call
 
 
+async def test_coding_agent_target_preserves_explicit_empty_image_refs() -> None:
+    """Explicit options.image_refs=[] reaches workspace-orchestrate without being dropped."""
+    workspace = Fake(
+        "workspace-orchestrate",
+        ToolResult(
+            True,
+            {
+                "status": "created",
+                "mode": "chat",
+                "agents": [{"terminal_id": "thread:img0", "name": "Codex"}],
+                "deliveries": [{"status": "accepted", "job_id": "job_img0"}],
+            },
+        ),
+    )
+    result = await _tool(workspace).execute(
+        {
+            "target": "coding_agent:Codex",
+            "task": "Fix unrelated backend bug",
+            "options": {"image_refs": []},
+        },
+        _ctx(),
+    )
+    assert result.success and result.output["job_id"] == "job_img0"
+    assert "image_refs" in workspace.calls[0]
+    assert workspace.calls[0]["image_refs"] == []
+
+
 async def test_pane_target_resolves_then_sends_under_the_request_id() -> None:
     pane = Fake(
         "workspace-orchestrate",
