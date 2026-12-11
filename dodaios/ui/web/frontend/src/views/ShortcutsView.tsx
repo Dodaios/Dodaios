@@ -37,6 +37,7 @@ import { QuickSwitchKeybind } from "@/views/settings/QuickSwitchKeybind";
 import { AppZoomChordRow, AppZoomKeybinds, sameChord } from "@/views/settings/AppZoomKeybinds";
 import { CharacterChordRow } from "@/views/settings/CharacterChordRow";
 import { KeyCaps, NoKeys, ShortcutListRow } from "@/views/settings/ShortcutListRow";
+import { KeybindingsSettingsSection } from "@/views/settings/KeybindingsSettingsSection";
 import { AppshotShortcutField } from "@/views/AppshotShortcutField";
 import { DictationKeyNotices, dictationModeChanged } from "@/views/voice/shortcuts/DictationKeyNotices";
 import { appZoomIntentFor, type AppZoomComboProblem, type AppZoomIntent } from "@/lib/appZoom";
@@ -658,6 +659,7 @@ export function ShortcutsView() {
           <KeyTester config={keybinds.config} />
           <DictationKeyNotices />
           <ShortcutList keybinds={keybinds} />
+          <KeybindingsSettingsSection />
           <OptionsCard voiceConfig={keybinds.config} />
         </div>
       </div>

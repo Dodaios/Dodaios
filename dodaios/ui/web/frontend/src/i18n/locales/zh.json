@@ -12776,5 +12776,63 @@
       "superseded": "已更新",
       "open": "打开"
     }
+  },
+  "command_palette": {
+    "title": "命令面板",
+    "placeholder": "搜索线程、项目、视图，或输入 > 仅筛选命令…",
+    "command_mode_badge": "命令",
+    "empty": "没有匹配的命令、视图或线程。",
+    "hint_prefix": "输入 > 筛选命令",
+    "hint_navigate": "移动",
+    "hint_select": "选择",
+    "hint_close": "关闭",
+    "groups": {
+      "actions": "命令",
+      "threads": "已打开线程",
+      "projects": "项目",
+      "views": "视图"
+    },
+    "actions": {
+      "new_chat": "新建聊天",
+      "open_ide": "打开 Agentic IDE",
+      "open_settings": "打开设置",
+      "open_shortcuts": "配置快捷键",
+      "open_quick_switcher": "打开快速切换"
+    },
+    "views": {
+      "chat": "聊天",
+      "voice": "语音",
+      "agentic_ide": "Agentic IDE",
+      "memory": "记忆",
+      "settings": "设置"
+    }
+  },
+  "keybindings_settings": {
+    "title": "命令面板与界面快捷键",
+    "description": "自定义保存在 jarvis.toml 中的全局界面快捷键。",
+    "record": "录制",
+    "cancel": "取消",
+    "reset": "重置",
+    "reset_all": "全部重置",
+    "press_keys": "请按下快捷键…（Esc 取消）",
+    "custom_badge": "自定义",
+    "actions": {
+      "command_palette": {
+        "label": "打开命令面板",
+        "description": "在任意位置搜索命令、视图、项目和已打开的线程。"
+      },
+      "new_chat": {
+        "label": "新建聊天",
+        "description": "直接开始一段新的聊天对话。"
+      },
+      "open_agentic_ide": {
+        "label": "打开 Agentic IDE",
+        "description": "切换到 Agentic IDE 工作区。"
+      },
+      "open_settings": {
+        "label": "打开设置",
+        "description": "打开设置中心。"
+      }
+    }
   }
 }

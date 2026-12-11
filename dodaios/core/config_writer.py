@@ -1272,6 +1272,63 @@ def set_keep_awake(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
     _patch_table(path, "agentic_ide", "keep_awake", bool(enabled))
 
 
+def get_keybindings(*, path: Path = DEFAULT_CONFIG_FILE) -> dict[str, str]:
+    """Read user UI keybinding overrides from ``[ui.keybindings]`` in jarvis.toml."""
+    if path == DEFAULT_CONFIG_FILE:
+        from dodaios.core.config import resolve_config_path  # noqa: PLC0415
+
+        path = resolve_config_path()
+    if not path.exists():
+        return {}
+    raw = path.read_text(encoding="utf-8")
+    if raw.startswith(_BOM):
+        raw = raw[len(_BOM) :]
+    doc: TOMLDocument = tomlkit.parse(raw)
+    ui = doc.get("ui")
+    if not isinstance(ui, dict):
+        return {}
+    kb = ui.get("keybindings")
+    if not isinstance(kb, dict):
+        return {}
+    return {
+        str(k).strip(): str(v).strip()
+        for k, v in kb.items()
+        if str(k).strip() and str(v).strip()
+    }
+
+
+def set_keybindings(
+    overrides: dict[str, str], *, path: Path = DEFAULT_CONFIG_FILE
+) -> dict[str, str]:
+    """Persist ``[ui.keybindings]`` overrides atomically in jarvis.toml."""
+    cleaned = {
+        str(k).strip(): str(v).strip()
+        for k, v in overrides.items()
+        if str(k).strip() and str(v).strip()
+    }
+    path = _ensure_writable_config_path(path)
+    with _WRITE_LOCK:
+        raw = path.read_text(encoding="utf-8")
+        had_bom = raw.startswith(_BOM)
+        if had_bom:
+            raw = raw[len(_BOM) :]
+        doc: TOMLDocument = tomlkit.parse(raw)
+        ui = doc.get("ui")
+        if ui is None:
+            ui = tomlkit.table()
+            doc["ui"] = ui
+        kb = tomlkit.table()
+        for key, value in sorted(cleaned.items()):
+            kb[key] = value
+        ui["keybindings"] = kb
+        out = tomlkit.dumps(doc)
+        if had_bom:
+            out = _BOM + out
+        _atomic_write(path, out)
+    clear_config_cache()
+    return cleaned
+
+
 def set_agent_server(
     *, persistent: bool, server_url: str = "", path: Path = DEFAULT_CONFIG_FILE,
 ) -> None:

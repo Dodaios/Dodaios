@@ -25,6 +25,7 @@ import { VoiceWarmingBanner } from "@/components/layout/VoiceWarmingBanner";
 import { MainView } from "@/components/layout/MainView";
 import { ToastLayer } from "@/components/ToastLayer";
 import { AppshotEditorHost } from "@/components/appshot/AppshotEditorHost";
+import { GlobalCommandPalette } from "@/components/command/GlobalCommandPalette";
 import { useMacWindowCloseFallback } from "@/lib/macWindowClose";
 import {
   hydrateReplyLanguage,
@@ -352,6 +353,7 @@ export default function App() {
             <ShortcutOverlay open onOpenChange={setShortcutsOpen} />
           </Suspense>
         )}
+        <GlobalCommandPalette />
       </div>
     );
   }
@@ -454,6 +456,7 @@ export default function App() {
           <ShortcutOverlay open onOpenChange={setShortcutsOpen} />
         </Suspense>
       )}
+      <GlobalCommandPalette />
     </div>
   );
 }

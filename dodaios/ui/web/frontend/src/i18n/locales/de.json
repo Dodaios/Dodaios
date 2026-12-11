@@ -12776,5 +12776,63 @@
       "superseded": "Ersetzt",
       "open": "Öffnen"
     }
+  },
+  "command_palette": {
+    "title": "Befehlspalette",
+    "placeholder": "Threads, Projekte, Ansichten suchen oder > für Befehle eingeben…",
+    "command_mode_badge": "Befehle",
+    "empty": "Keine passenden Befehle, Ansichten oder Threads.",
+    "hint_prefix": "Tippe > um nur Befehle zu filtern",
+    "hint_navigate": "navigieren",
+    "hint_select": "auswählen",
+    "hint_close": "schließen",
+    "groups": {
+      "actions": "Befehle",
+      "threads": "Offene Threads",
+      "projects": "Projekte",
+      "views": "Ansichten"
+    },
+    "actions": {
+      "new_chat": "Neuer Chat",
+      "open_ide": "Agentic IDE öffnen",
+      "open_settings": "Einstellungen öffnen",
+      "open_shortcuts": "Tastenkürzel konfigurieren",
+      "open_quick_switcher": "Schnellwechsel öffnen"
+    },
+    "views": {
+      "chat": "Chat",
+      "voice": "Sprache",
+      "agentic_ide": "Agentic IDE",
+      "memory": "Gedächtnis",
+      "settings": "Einstellungen"
+    }
+  },
+  "keybindings_settings": {
+    "title": "Befehlspalette & UI-Tastenkürzel",
+    "description": "Globale UI-Tastenkürzel anpassen und in jarvis.toml speichern.",
+    "record": "Aufnehmen",
+    "cancel": "Abbrechen",
+    "reset": "Zurücksetzen",
+    "reset_all": "Alle zurücksetzen",
+    "press_keys": "Tasten drücken… (Esc zum Abbrechen)",
+    "custom_badge": "Angepasst",
+    "actions": {
+      "command_palette": {
+        "label": "Befehlspalette öffnen",
+        "description": "Befehle, Ansichten, Projekte und offene Threads überall durchsuchen."
+      },
+      "new_chat": {
+        "label": "Neuer Chat",
+        "description": "Direkt zu einer neuen Chat-Unterhaltung springen."
+      },
+      "open_agentic_ide": {
+        "label": "Agentic IDE öffnen",
+        "description": "Zum Agentic-IDE-Arbeitsbereich wechseln."
+      },
+      "open_settings": {
+        "label": "Einstellungen öffnen",
+        "description": "Einstellungen öffnen."
+      }
+    }
   }
 }

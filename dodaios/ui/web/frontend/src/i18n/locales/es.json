@@ -12776,5 +12776,63 @@
       "superseded": "Reemplazado",
       "open": "Abrir"
     }
+  },
+  "command_palette": {
+    "title": "Paleta de comandos",
+    "placeholder": "Buscar hilos, proyectos, vistas o escribir > para comandos…",
+    "command_mode_badge": "Comandos",
+    "empty": "No se encontraron comandos, vistas ni hilos.",
+    "hint_prefix": "Escribe > para filtrar comandos",
+    "hint_navigate": "navegar",
+    "hint_select": "seleccionar",
+    "hint_close": "cerrar",
+    "groups": {
+      "actions": "Comandos",
+      "threads": "Hilos abiertos",
+      "projects": "Proyectos",
+      "views": "Vistas"
+    },
+    "actions": {
+      "new_chat": "Nuevo chat",
+      "open_ide": "Abrir Agentic IDE",
+      "open_settings": "Abrir Configuración",
+      "open_shortcuts": "Configurar atajos",
+      "open_quick_switcher": "Abrir selector rápido"
+    },
+    "views": {
+      "chat": "Chat",
+      "voice": "Voz",
+      "agentic_ide": "Agentic IDE",
+      "memory": "Memoria",
+      "settings": "Configuración"
+    }
+  },
+  "keybindings_settings": {
+    "title": "Paleta de comandos y atajos de interfaz",
+    "description": "Personaliza los atajos globales guardados en jarvis.toml.",
+    "record": "Grabar",
+    "cancel": "Cancelar",
+    "reset": "Restablecer",
+    "reset_all": "Restablecer todo",
+    "press_keys": "Pulsa teclas… (Esc para cancelar)",
+    "custom_badge": "Personalizado",
+    "actions": {
+      "command_palette": {
+        "label": "Abrir paleta de comandos",
+        "description": "Busca comandos, vistas, proyectos e hilos abiertos desde cualquier lugar."
+      },
+      "new_chat": {
+        "label": "Nuevo chat",
+        "description": "Ir directamente a una nueva conversación."
+      },
+      "open_agentic_ide": {
+        "label": "Abrir Agentic IDE",
+        "description": "Cambiar al espacio de trabajo Agentic IDE."
+      },
+      "open_settings": {
+        "label": "Abrir Configuración",
+        "description": "Abrir el panel de configuración."
+      }
+    }
   }
 }

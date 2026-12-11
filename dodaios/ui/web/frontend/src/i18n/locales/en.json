@@ -12776,5 +12776,63 @@
       "superseded": "Replaced",
       "open": "Open"
     }
+  },
+  "command_palette": {
+    "title": "Command palette",
+    "placeholder": "Search threads, projects, views, or type > for commands…",
+    "command_mode_badge": "Commands",
+    "empty": "No matching commands, views, or threads.",
+    "hint_prefix": "Type > to filter commands",
+    "hint_navigate": "navigate",
+    "hint_select": "select",
+    "hint_close": "close",
+    "groups": {
+      "actions": "Commands",
+      "threads": "Open threads",
+      "projects": "Projects",
+      "views": "Views"
+    },
+    "actions": {
+      "new_chat": "New chat",
+      "open_ide": "Open Agentic IDE",
+      "open_settings": "Open Settings",
+      "open_shortcuts": "Configure keybindings",
+      "open_quick_switcher": "Open Quick Switcher"
+    },
+    "views": {
+      "chat": "Chat",
+      "voice": "Voice",
+      "agentic_ide": "Agentic IDE",
+      "memory": "Memory",
+      "settings": "Settings"
+    }
+  },
+  "keybindings_settings": {
+    "title": "Command palette & UI keybindings",
+    "description": "Customize global UI shortcuts saved to jarvis.toml.",
+    "record": "Record",
+    "cancel": "Cancel",
+    "reset": "Reset",
+    "reset_all": "Reset all",
+    "press_keys": "Press keys… (Esc to cancel)",
+    "custom_badge": "Custom",
+    "actions": {
+      "command_palette": {
+        "label": "Open command palette",
+        "description": "Search commands, views, projects, and open threads from anywhere."
+      },
+      "new_chat": {
+        "label": "New chat",
+        "description": "Jump straight to a fresh chat conversation."
+      },
+      "open_agentic_ide": {
+        "label": "Open Agentic IDE",
+        "description": "Switch to the Agentic IDE workspace."
+      },
+      "open_settings": {
+        "label": "Open Settings",
+        "description": "Open the Settings hub."
+      }
+    }
   }
 }

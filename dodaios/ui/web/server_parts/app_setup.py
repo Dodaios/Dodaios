@@ -124,6 +124,7 @@ class AppSetupMixin(_HostBase):
         from ..ide_browser_routes import router as ide_browser_router
         from ..ide_skills_routes import router as ide_skills_router
         from ..keep_awake_routes import router as keep_awake_router
+        from ..keybindings_routes import router as keybindings_router
         from ..link_icon_routes import router as link_icon_router
         from ..live_routes import router as live_router
         from ..living_pages_routes import router as living_pages_router
@@ -249,6 +250,7 @@ class AppSetupMixin(_HostBase):
         app.include_router(ide_browser_router)
         app.include_router(profile_router)
         app.include_router(keep_awake_router)
+        app.include_router(keybindings_router)
         app.include_router(settings_router)
         app.include_router(soul_router)
         app.include_router(permissions_router)
