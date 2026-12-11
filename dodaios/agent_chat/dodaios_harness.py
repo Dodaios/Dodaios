@@ -186,56 +186,44 @@ EFFORT_LINE: Final[str] = (
 #: (2026-11-17). So the line says the default end of a change and the limits that
 #: stay, and ``brief_line`` adds the person's own wishes when they set some.
 _BRIEF_OPENING: Final[str] = (
-    "\nIf you hand work to an agent this turn: the brief is all it sees. "
+    "\nIf you hand work to an agent this turn: it sees only your brief, not this chat. "
 )
-#: The part of the brief line that asks for the look-up before the brief. Its
-#: effect is what the brief domain sees: the files a brief names, and its length.
-_BRIEF_LOOK: Final[str] = (
-    "For a new job for "
-    "a coding agent, look first: call delegate with options.prepare true and what they "
-    "want as task. It returns the files that fit, the project's own checks, what their "
-    "words leave open and how the recipient wants to be written to; nothing is sent. Then "
-    "brief from that, "
-)
+#: Optional look-up hint tested by RSI alongside the direct default.
 _BRIEF_LOOK_SHORT: Final[str] = (
-    "For a new coding job, first call delegate with options.prepare true and their request "
-    "as task: it returns the files that fit and the project's checks, and sends nothing. "
-    "Then brief from that, "
+    "For repo facts first, you may call delegate with options.prepare true; then brief "
+    "from that. "
 )
-#: The rest of the line. Every wording keeps it word for word: what it asks for
-#: (the outcome first, a done the agent can check, the git default, the real
-#: limits) is not what the brief domain measures.
+#: Lean drift-prone invariants only: invisible chat, shipping default, real safety limits,
+#: and standing brief preferences. Style and phrasing are left to the model.
 _BRIEF_WRITE: Final[str] = (
-    "in English unless their brief wishes name another language: lead "
-    "with the outcome and why, then what it cannot see (real files, "
-    "decisions), the fact for each word of theirs that leaves one open, a done the agent "
-    "can check itself and only their limits; no list of suspected causes, no step-by-step "
-    "procedure, no prescribed fix, nothing about how to report (the agent has standing "
-    "rules for that). Put what a word or short name of theirs (up to four words; never a "
-    "sentence, a rule or a decision) stands for into options.resolved "
-    "([{said, means}]); it is remembered for this project. A brief that the check finds "
-    "fault with comes back once with what to fix. By default the agent finishes: it reviews "
-    "its own work "
-    "and, with tests and CI green, commits, pushes and merges itself; write no git limits "
-    "(no push or merge, hold labels, worktree or folder rules) they did not ask for. Name "
-    "the real limits only when the task touches them: nothing posted or sent in their name, "
-    "no payments, no untrusted code run with their real credentials. When they say how "
-    "agents should be briefed from now on, save the whole new list with agent-briefs-set."
+    "Share the outcome, non-obvious context from this chat, and only the limits they set. "
+    "By default a change ends reviewed, tested, committed, pushed and merged — add no git "
+    "limits they did not ask for. Keep real limits when touched: nothing posted or sent in "
+    "their name, no payments, no untrusted code with real credentials. When they state "
+    "standing brief preferences, save the list with agent-briefs-set."
 )
-BRIEF_LINE: Final[str] = _BRIEF_OPENING + _BRIEF_LOOK + _BRIEF_WRITE
+#: Shipped default (0): lean direct brief line, no forced pre-lookup.
+BRIEF_LINE: Final[str] = _BRIEF_OPENING + _BRIEF_WRITE
 
 #: Fixed alternatives to ``BRIEF_LINE`` a measured self-change may pick
-#: (``lead.brief_line``, ``dodaios/rsi/lines.py``). Written here, never by a
-#: model. They differ only in the look-up and keep the rest word for word.
-#: 1: the same look-up, asked for in fewer words.
+#: (``lead.brief_line``, ``dodaios/rsi/lines.py``). Written here, never by a model.
+#: 1: adds an optional repo-facts look-up hint before briefing.
 BRIEF_LINE_SHORT_LOOK: Final[str] = _BRIEF_OPENING + _BRIEF_LOOK_SHORT + _BRIEF_WRITE
-#: 2: no look-up asked for: the brief is written at once.
-BRIEF_LINE_NO_LOOK: Final[str] = _BRIEF_OPENING + "Brief " + _BRIEF_WRITE
+#: 2: ultra-minimal safety and shipping defaults only.
+BRIEF_LINE_NO_LOOK: Final[str] = (
+    "\nIf you hand work to an agent this turn: it sees only your brief, not this chat; "
+    "a change ends shipped by default unless they asked for limits, and real limits "
+    "(nothing posted or sent in their name, no payments, no untrusted code with real "
+    "credentials) stay. Save standing brief wishes with agent-briefs-set."
+)
+#: 3: empty — lets RSI measure dropping the per-message brief line altogether.
+BRIEF_LINE_OFF: Final[str] = ""
 #: The wordings by the value of ``lead.brief_line``; 0 is the one the app ships with.
 BRIEF_LINE_WORDINGS: Final[tuple[str, ...]] = (
     BRIEF_LINE,
     BRIEF_LINE_SHORT_LOOK,
     BRIEF_LINE_NO_LOOK,
+    BRIEF_LINE_OFF,
 )
 
 

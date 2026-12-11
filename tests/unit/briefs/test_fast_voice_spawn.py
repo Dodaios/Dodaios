@@ -97,13 +97,17 @@ async def test_voice_revision_not_bounced_twice_when_turn_id_changes(
     assert ctx1["_conversation_scope"] == ctx2["_conversation_scope"]
 
     first = await handoff.check(
-        {"prompt": "Make the app faster.", "_skip_repo_lookup": True, **ctx1},
+        {"prompt": "As discussed earlier, make the app faster.", "_skip_repo_lookup": True, **ctx1},
         [Recipient(cli="antigravity", folder=str(tmp_path))],
     )
     assert first.send is False
 
     second = await handoff.check(
-        {"prompt": "Make the app noticeably faster.", "_skip_repo_lookup": True, **ctx2},
+        {
+            "prompt": "As discussed earlier, make the app noticeably faster.",
+            "_skip_repo_lookup": True,
+            **ctx2,
+        },
         [Recipient(cli="antigravity", folder=str(tmp_path))],
     )
     assert second.send is True

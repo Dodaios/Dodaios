@@ -531,19 +531,19 @@ def _apply_standing(
 def _frame_coding_prompt(
     user_text: str, runner: str, handle: TurnHandle, *, new_conversation: bool
 ) -> str:
-    """Apply coding-thread prompt guides and standing rules around ``user_text``."""
+    """Apply coding-thread prompt guides and standing rules once per vendor conversation."""
     from dodaios.agent_chat.surface_kits import kit_for
     from dodaios.agent_chat.turn_prompts import ASK_PROTOCOL, PROGRESS_GUIDE
 
     framed = user_text
     if (
-        runner not in _CLAUDE_CODE_RUNNERS
+        new_conversation
+        and runner not in _CLAUDE_CODE_RUNNERS
         and kit_for(handle.session.surface).turn_prompts
         and not framed.lstrip().startswith("/")
     ):
-        # No mid-turn channel to ask on: the agent asks at the end of its turn
-        # and the chat shows the block as a question card (turn_prompts). The
-        # thread also draws pictures and outbound draft cards.
+        # Sent once per vendor conversation (first turn and after resume-loss), so
+        # resumed follow-up turns stay clean instead of re-prepending protocol text.
         from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
         from dodaios.agent_chat.thread_visuals import VISUALS_GUIDE
 

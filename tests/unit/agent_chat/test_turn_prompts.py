@@ -333,6 +333,38 @@ def test_claude_and_other_surfaces_keep_their_own_prompt(
     )
 
 
+def test_resumed_non_claude_turns_do_not_repeat_protocol_guides(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[str] = []
+
+    async def once(handle: Any, user_text: str, *_: Any, **__: Any) -> Any:
+        seen.append(user_text)
+        return rc._Outcome(
+            status="done", error=None, usage={}, cost_usd=None, vendor_session="v1"
+        )
+
+    monkeypatch.setattr(rc, "_run_cli_once", once)
+
+    async def emit(_ev: dict[str, Any]) -> None:
+        return None
+
+    async def ask(*_: object) -> str:
+        return "deny"
+
+    session = _session(tmp_path, "openai-codex", surface="agent")
+    session.vendor_session = "v1"
+    handle = TurnHandle(
+        session=session,
+        turn_id="t2",
+        emit=emit,
+        request_approval=ask,
+        cancel=asyncio.Event(),
+    )
+    asyncio.run(rc.run_cli_turn(handle, "now fix the test too", "codex-cli"))
+    assert seen == ["now fix the test too"]
+
+
 def _fake_claude(requests: list[dict[str, Any]], out: Path) -> list[str]:
     """A Claude Code stand-in: asks each control request, records the answers."""
     body = f"""
@@ -533,7 +565,9 @@ def test_claude_multi_select_becomes_a_multi_card_and_answers_with_commas(
 def test_a_skipped_claude_question_still_answers_in_words(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    async def ask_declined(self: Any, session_id: str, specs: Any, **_: Any) -> list[QuestionAnswer]:
+    async def ask_declined(
+        self: Any, session_id: str, specs: Any, **_: Any
+    ) -> list[QuestionAnswer]:
         self.asked.append(specs)
         return [QuestionAnswer("", None, "declined")]
 

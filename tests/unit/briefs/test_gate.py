@@ -17,6 +17,9 @@ from dodaios.briefs import (
 from dodaios.briefs import log as brief_log
 
 WEAK = BriefDraft(
+    task="As discussed, fix the upload in sync/clients.py. Do not merge.",
+)
+STYLE_ONLY = BriefDraft(
     task="The upload looks bad, clearly improve it.\n1. Open sync/client.py.\n2. Run `pytest`.\n"
          "3. Then commit.",
 )
@@ -39,15 +42,25 @@ def _order(draft: BriefDraft, folder: str, said: str = "fix the upload") -> Orde
     )
 
 
-def test_a_brief_with_faults_goes_back_once_with_the_kit(briefs_on, project):
+def test_a_brief_with_structural_faults_goes_back_once_with_the_kit(briefs_on, project):
     first = gate.review(_order(WEAK, str(project)))
     assert first.send is False
     reply = first.reply()
     assert reply["status"] == "needs_revision" and reply["success"] is False
-    assert {f["code"] for f in reply["fix"]} >= {"step_script", "left_open", "no_done"}
+    assert {f["code"] for f in reply["fix"]} >= {
+        "conversation_pointer",
+        "path_not_found",
+        "git_brake",
+    }
     kit = reply["brief_kit"]
     assert kit["project_checks"][0] == "python scripts/done_gate.py"
     assert any(p["path"] == "sync/client.py" for p in kit["starting_points"])
+
+
+def test_style_findings_are_noted_without_sending_the_brief_back(briefs_on, project):
+    decided = gate.review(_order(STYLE_ONLY, str(project)))
+    assert decided.send is True and decided.to_fix() == []
+    assert {f.code for f in decided.findings} >= {"step_script", "left_open", "no_done"}
 
 
 def test_the_revision_is_sent_as_it_is_and_shares_the_first_attempts_record(briefs_on, project):
@@ -57,7 +70,7 @@ def test_the_revision_is_sent_as_it_is_and_shares_the_first_attempts_record(brie
     assert second.brief_id == first.brief_id
     row = brief_log.get_log().brief(first.brief_id)
     assert row["sent_back"] == 1
-    assert "looks bad" in row["first_draft"] and "survive a slow connection" in row["brief_text"]
+    assert "As discussed" in row["first_draft"] and "survive a slow connection" in row["brief_text"]
 
 
 def test_a_second_attempt_is_never_sent_back_again(briefs_on, project):
@@ -90,7 +103,7 @@ def test_two_briefs_of_one_batch_are_each_checked_and_take_their_own_revisions(
     # Two agents briefed at once: the second brief is no revision of the first.
     monkeypatch.setattr(gate, "_REVISION_MIN_AGE_S", 30.0)
     one = gate.review(_order(WEAK, str(project)))
-    colours = BriefDraft(task="Make the colours of the stylesheet nicer somehow.")
+    colours = BriefDraft(task="As discussed earlier, fix the stylesheet colours. Do not push.")
     two = gate.review(_order(colours, str(project)))
     assert not one.send and not two.send
     monkeypatch.setattr(gate, "_REVISION_MIN_AGE_S", 0.0)
@@ -119,8 +132,12 @@ def test_prepare_returns_the_kit_and_sends_nothing(briefs_on, project):
     got = gate.prepare(order)
     assert got["status"] == "prepared" and got["nothing_sent"] is True
     kit = got["brief_kit"]
-    assert kit["open_points"][0]["open_point"].startswith("what should happen")
+    assert kit["project_checks"][0] == "python scripts/done_gate.py"
     assert kit["recipient"]["recipient"] == profiles.CLAUDE_FABLE.label
+    # Prescriptive checklists and standing-rule lectures are omitted from the wire kit.
+    assert "open_points" not in kit
+    assert "make_precise" not in kit
+    assert "agent_already_knows" not in kit
     assert brief_log.get_log().rows() == []
     after = gate.review(_order(REVISED, str(project)))
     assert brief_log.get_log().brief(after.brief_id)["prepared"] == 1
@@ -240,7 +257,7 @@ async def test_a_hand_off_does_not_wait_for_a_repository_that_cannot_be_read(
     # Checked on its wording alone, well before the slow read would have ended.
     assert slow_calls and time.monotonic() - started < 0.9
     assert decision.send is False
-    assert {f.code for f in decision.to_fix()} >= {"step_script", "left_open", "no_done"}
+    assert {f.code for f in decision.to_fix()} >= {"conversation_pointer", "git_brake"}
     # The slow pass ends later and leaves nothing behind: one order on record,
     # one brief waiting for its revision.
     await asyncio.sleep(1.2)
