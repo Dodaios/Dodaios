@@ -218,10 +218,24 @@ export interface ElectronBrowserBridge {
   onAnnotations?: (listener: (payload: ElectronBrowserAnnotationsEvent) => void) => () => void;
 }
 
+export interface ElectronWindowChromeSnapshot {
+  ok?: boolean;
+  frameless?: boolean;
+  platform?: string;
+  shell?: string;
+  controls?: "leading" | "trailing" | "none" | string;
+  maximized?: boolean;
+}
+
 export interface ElectronDesktopBridge {
   shell: "electron";
   startFileDrag: (filePath: string) => boolean;
-  windowCommand: (action: "minimize" | "maximize" | "close", view?: string | null) => Promise<unknown>;
+  windowCommand: (
+    action: "minimize" | "maximize" | "close",
+    view?: string | null,
+  ) => Promise<{ ok?: boolean; maximized?: boolean; reason?: string } | unknown>;
+  getWindowChrome?: () => Promise<ElectronWindowChromeSnapshot>;
+  onWindowChromeChange?: (listener: (chrome: ElectronWindowChromeSnapshot) => void) => () => void;
   setZoom: (factor: number, view?: string | null) => Promise<unknown>;
   openExternal: (url: string) => Promise<{ ok: boolean }>;
 }

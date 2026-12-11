@@ -171,6 +171,104 @@ describe("TopBar caption on every section", () => {
 
     delete (window as unknown as { pywebview?: unknown }).pywebview;
   });
+
+  it("uses direct Electron IPC for chrome and window commands without HTTP round-trips", async () => {
+    let onChromeListener: ((snap: Record<string, unknown>) => void) | null = null;
+    const windowCommand = vi.fn().mockImplementation(async (action: string) => {
+      if (action === "maximize") return { ok: true, maximized: true };
+      return { ok: true, maximized: true };
+    });
+    const getWindowChrome = vi.fn().mockResolvedValue({
+      ok: true,
+      frameless: true,
+      controls: "trailing",
+      platform: "windows",
+      maximized: false,
+    });
+    const onWindowChromeChange = vi.fn((listener: (snap: Record<string, unknown>) => void) => {
+      onChromeListener = listener;
+      return () => {
+        onChromeListener = null;
+      };
+    });
+    (window as unknown as { dodaiosDesktop?: unknown }).dodaiosDesktop = {
+      shell: "electron",
+      startFileDrag: () => true,
+      windowCommand,
+      getWindowChrome,
+      onWindowChromeChange,
+      setZoom: async () => ({ ok: true }),
+      openExternal: async () => ({ ok: true }),
+    };
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      await act(async () => {
+        render(<TopBar />);
+      });
+      expect(getWindowChrome).toHaveBeenCalledTimes(1);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      const minBtn = screen.getByTestId("window-minimize");
+      const maxBtn = screen.getByTestId("window-maximize");
+      const closeBtn = screen.getByTestId("window-close");
+      expect(minBtn).toBeTruthy();
+      expect(maxBtn).toBeTruthy();
+      expect(closeBtn).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.click(maxBtn);
+      });
+      expect(windowCommand).toHaveBeenCalledWith("maximize", null);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(minBtn);
+      });
+      expect(windowCommand).toHaveBeenCalledWith("minimize", null);
+
+      await act(async () => {
+        onChromeListener?.({ ok: true, frameless: true, controls: "trailing", maximized: false });
+      });
+      await act(async () => {
+        fireEvent.click(closeBtn);
+      });
+      expect(windowCommand).toHaveBeenCalledWith("close", null);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      delete (window as unknown as { dodaiosDesktop?: unknown }).dodaiosDesktop;
+    }
+  });
+
+  it("retries /api/window/chrome when the backend is briefly warming", async () => {
+    vi.useFakeTimers();
+    (window as unknown as { pywebview?: { api: object } }).pywebview = { api: {} };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ok: true, frameless: true, controls: "trailing", platform: "windows", maximized: false }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      await act(async () => {
+        render(<TopBar />);
+      });
+      expect(screen.queryByTestId("window-controls")).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(screen.getByTestId("window-minimize")).toBeTruthy();
+      expect(screen.getByTestId("window-maximize")).toBeTruthy();
+      expect(screen.getByTestId("window-close")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+      delete (window as unknown as { pywebview?: unknown }).pywebview;
+    }
+  });
 });
 
 describe("TopBar carries no place switch", () => {

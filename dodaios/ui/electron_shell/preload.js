@@ -59,6 +59,14 @@ contextBridge.exposeInMainWorld("dodaiosDesktop", {
   },
   windowCommand: (action, view = null) =>
     ipcRenderer.invoke("dodaios:desktop:window-command", { action, view }),
+  getWindowChrome: () =>
+    ipcRenderer.invoke("dodaios:desktop:get-window-chrome"),
+  onWindowChromeChange: (listener) => {
+    if (typeof listener !== "function") return () => {};
+    const wrapped = (_event, chrome) => listener(chrome);
+    ipcRenderer.on("dodaios:desktop:window-chrome", wrapped);
+    return () => ipcRenderer.removeListener("dodaios:desktop:window-chrome", wrapped);
+  },
   setZoom: (factor, view = null) =>
     ipcRenderer.invoke("dodaios:desktop:set-zoom", { factor, view }),
   openExternal: (url) =>

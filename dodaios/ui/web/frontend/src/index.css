@@ -81,7 +81,9 @@ label,
 [data-dodaios-shell="electron"] .pywebview-drag-region button,
 [data-dodaios-shell="electron"] .pywebview-drag-region a,
 [data-dodaios-shell="electron"] .pywebview-drag-region input,
-[data-dodaios-shell="electron"] .pywebview-drag-region [role="button"] {
+[data-dodaios-shell="electron"] .pywebview-drag-region [role="button"],
+[data-dodaios-shell="electron"] [data-testid="window-caption"] button,
+[data-dodaios-shell="electron"] [data-testid="window-controls"] {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }

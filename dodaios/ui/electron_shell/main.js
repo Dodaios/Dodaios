@@ -116,9 +116,9 @@ function isDragPathAllowed(filePath) {
   );
 }
 
-function chromeSnapshot(win) {
+function chromeSnapshot(win, framelessOverride = FRAMELESS) {
   const isMac = process.platform === "darwin";
-  const frameless = Boolean(FRAMELESS);
+  const frameless = Boolean(framelessOverride);
   const platformName = process.platform === "win32" ? "windows" : process.platform;
   return {
     ok: true,
@@ -126,8 +126,27 @@ function chromeSnapshot(win) {
     platform: platformName,
     shell: "electron",
     controls: frameless ? (isMac ? "none" : "trailing") : "none",
-    maximized: win && !win.isDestroyed() ? win.isMaximized() : false,
+    maximized: win && !win.isDestroyed() ? Boolean(win.isMaximized()) : false,
   };
+}
+
+function wireWindowChrome(win, getWebContents, framelessOverride = FRAMELESS) {
+  let lastKey = "";
+  const broadcast = (force = false) => {
+    const state = chromeSnapshot(win, framelessOverride);
+    const key = `${state.frameless ? 1 : 0}:${state.controls}:${state.maximized ? 1 : 0}`;
+    if (!force && key === lastKey) return state;
+    lastKey = key;
+    const wc = getWebContents();
+    if (wc && !wc.isDestroyed()) {
+      wc.send("dodaios:desktop:window-chrome", state);
+    }
+    return state;
+  };
+  for (const ev of ["maximize", "unmaximize", "restore", "enter-full-screen", "leave-full-screen"]) {
+    win.on(ev, () => broadcast(false));
+  }
+  return broadcast;
 }
 
 let mainWindow = null;
@@ -366,6 +385,11 @@ function createMainWindow() {
       }
     },
   );
+  const broadcastMainChrome = wireWindowChrome(
+    mainWindow,
+    () => (mainView && !mainView.webContents.isDestroyed() ? mainView.webContents : null),
+    FRAMELESS,
+  );
 
   // Never allow the host app frame to navigate to untrusted external URLs;
   // open external http(s) links in the OS browser instead.
@@ -418,6 +442,7 @@ function createMainWindow() {
     injectHostTokens(wc, first);
     revealMainWindow();
     broadcastMainActivity(true);
+    broadcastMainChrome(true);
   });
 
   surfaceManager = new BrowserSurfaceManager(mainWindow, mainView, {
@@ -484,16 +509,21 @@ function runWindowCommand(action, view = null) {
     return { ok: false, reason: "no_window" };
   }
   if (action === "minimize") {
+    const wasMaximized = Boolean(win.isMaximized());
     win.minimize();
-    return { ok: true, maximized: false };
+    return { ok: true, maximized: wasMaximized };
   }
   if (action === "maximize") {
+    if (typeof win.isFullScreen === "function" && win.isFullScreen()) {
+      win.setFullScreen(false);
+      return { ok: true, maximized: Boolean(win.isMaximized()) };
+    }
     if (win.isMaximized()) {
       win.unmaximize();
     } else {
       win.maximize();
     }
-    return { ok: true, maximized: win.isMaximized() };
+    return { ok: true, maximized: Boolean(win.isMaximized()) };
   }
   if (action === "close") {
     win.close();
@@ -604,6 +634,14 @@ function registerIpc() {
   ipcMain.handle("dodaios:desktop:window-command", (_e, { action, view }) =>
     runWindowCommand(action, view),
   );
+  ipcMain.handle("dodaios:desktop:get-window-chrome", (event) => {
+    for (const win of detachedWindows.values()) {
+      if (!win.isDestroyed() && win.webContents === event.sender) {
+        return chromeSnapshot(win, false);
+      }
+    }
+    return chromeSnapshot(mainWindow, FRAMELESS);
+  });
   // The page that asks is the one zoomed: a detached window zooms itself
   // without having to name its view.
   ipcMain.handle("dodaios:desktop:set-zoom", (event, { factor }) =>

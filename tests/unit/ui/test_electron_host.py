@@ -116,6 +116,31 @@ async def test_make_electron_surface_cdp_resolver_returns_target_pair() -> None:
     assert await eh.make_electron_surface_cdp_resolver(inactive)("agent:jarvis") is None
 
 
+def test_active_electron_host_resolves_prestarted_host_during_parallel_boot() -> None:
+    class FakePrestarted:
+        is_running = True
+
+        def window_chrome_snapshot(self) -> dict:
+            return {
+                "ok": True,
+                "frameless": True,
+                "platform": "windows",
+                "shell": "electron",
+                "controls": "trailing",
+                "maximized": False,
+            }
+
+    app = SimpleNamespace(
+        _electron_host=None,
+        _prestarted_electron_host=FakePrestarted(),
+        _window=None,
+    )
+    assert eh.active_electron_host(app) is app._prestarted_electron_host
+    chrome = eh.dispatch_window_chrome(app)
+    assert chrome["frameless"] is True
+    assert chrome["controls"] == "trailing"
+
+
 def test_try_run_electron_shell_returns_none_when_pywebview_selected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -536,12 +536,19 @@ class ElectronDesktopHost:
 
 
 def active_electron_host(desktop_app: Any) -> ElectronDesktopHost | None:
-    """Return the running Electron host attached to ``desktop_app``, or ``None``."""
-    host = getattr(desktop_app, "_electron_host", None)
-    if isinstance(host, ElectronDesktopHost) and host.is_running:
-        return host
-    if host is not None and getattr(host, "is_running", False):
-        return host
+    """Return the running Electron host attached to ``desktop_app``, or ``None``.
+
+    Also recognizes a running ``_prestarted_electron_host`` during parallel
+    boot before ``try_run_electron_shell`` hands ownership to ``_electron_host``,
+    so early ``/api/window/chrome`` and ``/api/window/command`` requests never
+    fall through to the inactive pywebview branch.
+    """
+    for attr in ("_electron_host", "_prestarted_electron_host"):
+        host = getattr(desktop_app, attr, None)
+        if isinstance(host, ElectronDesktopHost) and host.is_running:
+            return host
+        if host is not None and getattr(host, "is_running", False):
+            return host
     return None
 
 
