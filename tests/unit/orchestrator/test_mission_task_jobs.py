@@ -79,6 +79,27 @@ def test_mission_task_records_require_linked_parent(tmp_path):
         jobs.set_ledger(None)
 
 
+def test_ten_task_plan_keeps_parent_discoverable_for_cleanup(tmp_path):
+    ledger = jobs.JobLedger(tmp_path / "jobs.db")
+    jobs.set_ledger(ledger)
+    try:
+        ledger.create("mission", job_id="parent", ref="mission-1")
+        plan = MissionPlan(steps=[
+            Step(task_id=f"task-{i}", slug=f"step-{i}", prompt="work") for i in range(10)
+        ], n_workers=3)
+        mission_jobs.record_plan("mission-1", plan)
+        for step in plan.steps:
+            mission_jobs.record_task_started("mission-1", step.task_id)
+        mission_jobs.interrupt_unfinished_tasks("mission-1", "cancelled")
+        assert all(
+            ledger.get(jobs.job_id_for("mission_task", f"mission-1:{step.task_id}")).state
+            == "interrupted" for step in plan.steps
+        )
+    finally:
+        ledger.close()
+        jobs.set_ledger(None)
+
+
 def test_unsuccessful_prerequisite_marks_child_blocked(tmp_path):
     ledger = jobs.JobLedger(tmp_path / "jobs.db")
     jobs.set_ledger(ledger)

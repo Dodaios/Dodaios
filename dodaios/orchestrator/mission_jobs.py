@@ -129,7 +129,7 @@ def record_plan(mission_id: str, plan: MissionPlan) -> None:
                 "mission_task", job_id=by_slug[step.slug],
                 owner_session=parent.owner_session, owner_turn=parent.owner_turn,
                 target=mission_id, title=step.purpose or step.slug, state="queued",
-                ref=mission_id,
+                ref="",
                 meta={"mission_id": mission_id, "task_id": step.task_id, "slug": step.slug},
                 parent_span_id=parent.span_id, root_span_id=parent.root_span_id,
             )

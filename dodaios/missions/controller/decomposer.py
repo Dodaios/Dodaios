@@ -210,6 +210,8 @@ class MissionPlan(BaseModel):
         by_slug = {step.slug: step for step in self.steps}
         if len(by_slug) != len(self.steps):
             raise ValueError("step slugs must be unique")
+        if len({step.task_id for step in self.steps}) != len(self.steps):
+            raise ValueError("step task ids must be unique")
         graph: dict[str, tuple[str, ...]] = {}
         for step in self.steps:
             if len(set(step.dependencies)) != len(step.dependencies):

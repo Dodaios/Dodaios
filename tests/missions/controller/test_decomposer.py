@@ -629,3 +629,11 @@ async def test_llm_cannot_mark_source_task_as_lean() -> None:
 def test_old_step_payload_decodes_with_runner_neutral_requirements_default() -> None:
     step = Step.model_validate({"slug": "old", "prompt": "legacy"})
     assert step.capability_requirements == ()
+
+
+def test_duplicate_task_ids_are_rejected() -> None:
+    with pytest.raises(ValueError, match="task ids must be unique"):
+        MissionPlan(steps=[
+            Step(task_id="same", slug="first", prompt="one"),
+            Step(task_id="same", slug="second", prompt="two"),
+        ], n_workers=2)
