@@ -1045,6 +1045,15 @@ class SendMixin(_HostBase):
             if completion is not None
             else st.handle
         )
+        fast_ack = self._start_fast_ack(st)
+        if fast_ack is not None:
+            upstream_emit = run_handle.emit
+
+            async def _emit_with_fast_ack(event: dict[str, Any]) -> None:
+                fast_ack.on_event(event)
+                await upstream_emit(event)
+
+            run_handle = _s.replace(run_handle, emit=_emit_with_fast_ack)
 
         async def run_attempt(active_handle: TurnHandle, run_prompt: str) -> None:
             await self._send_attempt(st, active_handle, run_prompt)
@@ -1107,7 +1116,45 @@ class SendMixin(_HostBase):
                 ),
             )
         finally:
+            if fast_ack is not None:
+                await fast_ack.close()
             await self._send_turn_cleanup(st, origin, origin_token)
+
+    def _start_fast_ack(self, st: _SendState) -> Any:
+        """Start a fast confirmation bubble for direct Dodaios Chat turns."""
+        if not st.lead_contract or st.background_result:
+            return None
+        from dodaios.agent_chat.fast_ack import FastAckGuard, should_fast_ack
+
+        sample = st.display_text if st.display_text is not None else st.text
+        if not should_fast_ack(sample):
+            return None
+        from dodaios.agent_chat.runner_brain import brain_manager
+
+        async def _emit_ack(line: str) -> None:
+            await self._emit(
+                st.session_id,
+                _s.make_event(
+                    "assistant_text",
+                    {
+                        "turn_id": st.turn_id,
+                        "message_id": f"fast-ack-{st.turn_id[:12]}",
+                        "text": line,
+                        "fast_ack": True,
+                    },
+                ),
+            )
+
+        guard = FastAckGuard(
+            text=sample,
+            language=st.output_language or "en",
+            emit_ack=_emit_ack,
+            cancel_event=st.run.cancel,
+            brain=brain_manager(),
+            agent_brand=self._assistant_name(),
+        )
+        guard.start()
+        return guard
 
     def _send_turn_origin(self, st: _SendState) -> _s.ChatTurn:
         """Who or what caused this turn, as the trace and the completion hooks read it."""

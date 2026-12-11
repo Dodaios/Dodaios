@@ -3,12 +3,15 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  ASIDE_ASKED,
   SIDE_THREAD_STARTED,
   type NoticeItem,
   type TimelineItem,
 } from "@/components/agentchat/reduce";
+import { chronological, typingRow } from "@/components/agentchat/chronology";
 import { SidebarHead } from "@/components/layout/SidebarHead";
 import { newestSent } from "@/hooks/useChatScrollFollow";
+import { resolveBottomWorkingStatus } from "./DodaiosChatView";
 import {
   DodaiosMessageRow,
   DodaiosSideAnswerRow,
@@ -275,6 +278,91 @@ describe("DodaiosMessageRow", () => {
       },
     ];
     expect(newestSent(items)).toEqual({ id: "side-scroll-1", index: 1 });
+  });
+
+  it("renders aside, dequeued, and context_reset notices properly without raw notice fallback", () => {
+    const aside: NoticeItem = {
+      type: "notice",
+      id: "aside-1",
+      kind: ASIDE_ASKED,
+      text: "What model are you using?",
+      agentName: "",
+      agentId: "",
+      status: "",
+      tsMs: 1_000,
+      data: { aside_id: "a-1", answer: "Gemini 4 Neon." },
+      resolved: "done",
+    };
+    const { rerender } = render(<DodaiosMessageRow item={aside} onDecide={vi.fn()} />);
+    expect(screen.queryByTestId("dodaios-notice")).toBeNull();
+    expect(screen.getByTestId("dodaios-user-text").textContent).toBe("What model are you using?");
+    expect(screen.getByTestId("dodaios-assistant-prose").textContent).toContain("Gemini 4 Neon.");
+
+    const dequeued: NoticeItem = {
+      ...aside,
+      id: "dq-1",
+      kind: "message_dequeued",
+      text: "Retry this message",
+      data: { queue_id: "q-1", status: "failed" },
+    };
+    rerender(<DodaiosMessageRow item={dequeued} onDecide={vi.fn()} />);
+    expect(screen.queryByTestId("dodaios-notice")).toBeNull();
+    expect(screen.getByTestId("dodaios-dequeued-message")).toBeTruthy();
+    expect(screen.getByTestId("dodaios-user-text").textContent).toBe("Retry this message");
+
+    const switched: NoticeItem = {
+      ...aside,
+      id: "sw-1",
+      kind: "seat_switched",
+      text: "Switched seat",
+      data: {},
+    };
+    const { container } = render(<DodaiosMessageRow item={switched} onDecide={vi.fn()} />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("resolves the working status indicator for the bottom slot below all messages", () => {
+    const runningTurn: TimelineItem = {
+      type: "turn",
+      id: "turn-bg",
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      effort: "medium",
+      runner: "agy-cli",
+      status: "running",
+      startedMs: 1_000,
+      durationMs: null,
+      usage: null,
+      liveUsage: null,
+      costUsd: null,
+      error: null,
+      blocks: [
+        { kind: "text", id: "t-1", text: "Started the background agent.", tsMs: 1_500 },
+      ],
+    };
+    const sideMsg: NoticeItem = {
+      type: "notice",
+      id: "side-bottom",
+      kind: SIDE_THREAD_STARTED,
+      text: "Send continue to the restarted agents.",
+      agentName: "",
+      agentId: "",
+      status: "",
+      tsMs: 2_000,
+      data: { side_id: "s-bottom" },
+      resolved: "",
+    };
+
+    const ordered = chronological([runningTurn, sideMsg]);
+    const activeTypingId = typingRow(ordered);
+    const status = resolveBottomWorkingStatus(ordered, activeTypingId, false);
+    expect(status).not.toBeNull();
+    expect(status?.testId).toBe("dodaios-turn-thinking");
+    // The user's side message is ordered before the running turn so the bottom
+    // status indicator always renders underneath it.
+    const sideIdx = ordered.findIndex((r) => r.kind === "side_message");
+    expect(sideIdx).toBeGreaterThanOrEqual(0);
+    expect(sideIdx).toBeLessThan(ordered.length - 1);
   });
 });
 

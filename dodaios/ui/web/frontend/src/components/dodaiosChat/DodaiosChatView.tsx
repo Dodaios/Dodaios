@@ -4,9 +4,9 @@ import { useAgentChat } from "@/components/agentchat/AgentChatStoreContext";
 import { PairConversationBoundary } from "@/components/agentchat/PairConversation";
 import { withoutAnsweredResults } from "@/components/agentchat/agentResults";
 import { withoutBackgroundNotices } from "@/components/agentchat/backgroundNotices";
-import { chronological, typingRow } from "@/components/agentchat/chronology";
+import { chronological, typingRow, type ChatRow } from "@/components/agentchat/chronology";
 import { withOutbox } from "@/components/agentchat/outbox";
-import { sideThreadOf } from "@/components/agentchat/reduce";
+import { sideThreadOf, type TurnBlock, type TurnItem } from "@/components/agentchat/reduce";
 import { useSideThreadsLive } from "@/components/agentchat/useSideThreadsLive";
 import { Greeting } from "@/components/home/Greeting";
 import { VoiceThreadStage } from "@/components/home/VoiceThreadStage";
@@ -26,6 +26,7 @@ import {
   DodaiosSideAnswerRow,
   DodaiosSideMessageRow,
   DodaiosTurnPartRow,
+  hasOpenInteractiveTool,
 } from "./DodaiosMessageRow";
 import { DodaiosWorkingStatus } from "./DodaiosWorkingStatus";
 
@@ -54,6 +55,51 @@ function CallSlot() {
       <CallWindow />
     </Suspense>
   ) : null;
+}
+
+interface BottomWorkingStatus {
+  blocks?: readonly TurnBlock[];
+  testId: string;
+}
+
+/**
+ * Resolve the single live working indicator that always renders at the very
+ * bottom of the chat column — strictly below every message, side thread, and
+ * notice — so the Dodaios status indicator can never appear above a message.
+ */
+export function resolveBottomWorkingStatus(
+  ordered: readonly ChatRow[],
+  typingId: string | null,
+  awaitingTurn: boolean,
+): BottomWorkingStatus | null {
+  if (typingId !== null) {
+    const active = ordered.find((row) => row.id === typingId);
+    if (active?.kind === "item" && active.item.type === "turn" && active.item.status === "running") {
+      if (hasOpenInteractiveTool(active.item.blocks)) return null;
+      return { blocks: active.item.blocks, testId: "dodaios-turn-thinking" };
+    }
+    if (active?.kind === "side_answer" && active.part.closing && active.item.resolved === "") {
+      if ("live" in active.part) {
+        let runningTurn: TurnItem | null = null;
+        for (let i = active.part.live.length - 1; i >= 0; i -= 1) {
+          const entry = active.part.live[i];
+          if (entry.type === "turn" && entry.status === "running") {
+            runningTurn = entry;
+            break;
+          }
+        }
+        if (runningTurn) {
+          if (hasOpenInteractiveTool(runningTurn.blocks)) return null;
+          return { blocks: runningTurn.blocks, testId: "dodaios-side-thinking" };
+        }
+      }
+      return { testId: "dodaios-side-thinking" };
+    }
+  }
+  if (awaitingTurn) {
+    return { testId: "dodaios-awaiting-turn" };
+  }
+  return null;
 }
 
 /**
@@ -137,6 +183,11 @@ function DodaiosChatContent() {
     (sending || sessionRunning) &&
     typingId === null;
 
+  const bottomStatus = useMemo(
+    () => resolveBottomWorkingStatus(ordered, typingId, awaitingTurn),
+    [ordered, typingId, awaitingTurn],
+  );
+
   if (voiceThreadId && !activeSessionId) {
     return (
       <div className="dodaios-chat-root relative flex min-h-0 flex-1 flex-col">
@@ -194,7 +245,7 @@ function DodaiosChatContent() {
                   item={row.item}
                   part={row.part}
                   store={sideLive.get(sideId)?.store}
-                  showTyping={row.id === typingId}
+                  showTyping={false}
                 />
               );
             }
@@ -203,11 +254,13 @@ function DodaiosChatContent() {
                 key={row.id}
                 item={row.item}
                 onDecide={onDecide}
-                showTyping={row.id === typingId}
+                showTyping={false}
               />
             );
           })}
-          {awaitingTurn && <DodaiosWorkingStatus testId="dodaios-awaiting-turn" />}
+          {bottomStatus && (
+            <DodaiosWorkingStatus blocks={bottomStatus.blocks} testId={bottomStatus.testId} />
+          )}
         </div>
       </ScrollArea>
 

@@ -11,6 +11,7 @@ import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { sideThreadMessages } from "@/components/agentchat/SideThread";
 import type { SidePart, TurnPart } from "@/components/agentchat/chronology";
 import {
+  ASIDE_ASKED,
   SIDE_THREAD_STARTED,
   STEER_PREFIX,
   type ErrorItem,
@@ -224,6 +225,19 @@ const AssistantBubbles = memo(function AssistantBubbles({
     </div>
   );
 });
+
+/** True when any tool block in the turn currently shows an open interactive card. */
+export function hasOpenInteractiveTool(blocks: readonly TurnBlock[]): boolean {
+  return blocks.some(
+    (b): b is ToolBlock =>
+      b.kind === "tool" &&
+      Boolean(
+        (b.question && !b.question.closed) ||
+          (b.credential && b.credential.status === null) ||
+          (b.approval && b.approval.decision === null),
+      ),
+  );
+}
 
 const TurnView = memo(function TurnView({
   turn,
@@ -460,11 +474,70 @@ function NoticeRow({ item, showTyping = true }: { item: NoticeItem; showTyping?:
       </div>
     );
   }
+  if (item.kind === ASIDE_ASKED) {
+    const running = item.resolved === "";
+    const answer = typeof item.data.answer === "string" ? item.data.answer.trim() : "";
+    const error = typeof item.data.error === "string" ? item.data.error.trim() : "";
+    return (
+      <div className="flex w-full flex-col gap-3" data-testid="dodaios-aside">
+        <UserBubble text={item.text} />
+        {answer && <AssistantBubbles messages={[{ key: `${item.id}-a`, text: answer }]} />}
+        {running && showTyping && !answer && (
+          <DodaiosWorkingStatus testId="dodaios-side-thinking" />
+        )}
+        {item.resolved === "failed" && (
+          <div
+            role="alert"
+            className="max-w-[82%] rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+            data-testid="dodaios-side-error"
+          >
+            {error || "Could not finish answering this message."}
+          </div>
+        )}
+      </div>
+    );
+  }
   if (item.kind === "message_queued") {
     return (
       <div className="flex w-full flex-col items-end gap-1" data-testid="dodaios-queued-message">
         <UserBubble text={item.text} />
         <span className="px-1 text-[11px] text-muted-foreground">Queued</span>
+      </div>
+    );
+  }
+  if (item.kind === "message_dequeued") {
+    return (
+      <div className="flex w-full flex-col items-end gap-1" data-testid="dodaios-dequeued-message">
+        <UserBubble text={item.text} />
+        <span role="alert" className="px-1 text-[11px] text-destructive">
+          Not sent
+        </span>
+      </div>
+    );
+  }
+  if (item.kind === "seat_switched") {
+    return null;
+  }
+  if (item.kind === "context_reset") {
+    return (
+      <div
+        className="flex items-center gap-3 py-2 text-xs text-muted-foreground"
+        data-testid="dodaios-context-reset"
+      >
+        <span className="h-px flex-1 bg-border" aria-hidden />
+        <span>{item.text || "Fresh start"}</span>
+        <span className="h-px flex-1 bg-border" aria-hidden />
+      </div>
+    );
+  }
+  if (item.kind === "background_result_lost") {
+    return (
+      <div
+        role="alert"
+        className="max-w-[82%] rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+        data-testid="dodaios-background-lost"
+      >
+        {item.text}
       </div>
     );
   }

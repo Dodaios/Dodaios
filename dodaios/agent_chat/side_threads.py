@@ -282,7 +282,8 @@ def _outcome(events: list[dict[str, Any]]) -> tuple[str, str, str, list[str], li
         elif kind == "assistant_text":
             text = str(payload.get("text") or "").strip()
             if text:
-                closing.append(text)
+                if not payload.get("fast_ack"):
+                    closing.append(text)
                 said.append(text)
                 times.append(int(event.get("ts_ms") or 0))
         elif kind == "turn_finished":
