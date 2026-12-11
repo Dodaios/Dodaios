@@ -271,8 +271,9 @@ export function CodingAgentLink({ threadRef, label, words = "" }: { threadRef: s
     data-thread-status={status ?? undefined}
     className={cn(
       // A tint of the text colour, not a surface token: the link sits on a
-      // message bubble in one place and on the page in another.
-      "mx-0.5 inline-flex max-w-[min(100%,24rem)] items-center gap-1.5 rounded-md border border-foreground/15 bg-foreground/[0.06] px-1.5 py-px align-baseline text-[0.94em] font-medium leading-snug text-foreground transition-colors",
+      // message bubble in one place and on the page in another. No outer
+      // horizontal margin so wrapped chips stay flush with the left text edge.
+      "inline-flex max-w-[min(100%,24rem)] items-center gap-1.5 rounded-md border border-foreground/15 bg-foreground/[0.06] px-1.5 py-px align-baseline text-[0.94em] font-medium leading-snug text-foreground transition-colors",
       "hover:border-foreground/30 hover:bg-foreground/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
     )}>
     <span className="min-w-0 truncate">{shown}</span>

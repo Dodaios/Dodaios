@@ -77,6 +77,27 @@ describe("a coding agent linked in a chat answer", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
+  it("applies no left outer margin so wrapped chips align flush with the surrounding text edge", async () => {
+    answerWith({
+      found: true,
+      session_id: ID,
+      code: "3f9a2c",
+      title: "Survive App Restarts For Dodaios Lead Turns",
+      agent: "antigravity",
+      agent_label: "Antigravity",
+      state: "idle",
+    });
+    render(<ChatMarkdown text={`Across app restarts,\n[Survive App Restarts For Dodaios Lead Turns](thread:${ID}) reports success.`} />);
+    await waitFor(() => expect(screen.getByTestId("coding-agent-link-status").getAttribute("data-status")).toBe("idle"));
+
+    const chip = screen.getByTestId("coding-agent-link");
+    const classes = chip.className.split(/\s+/);
+    expect(classes.some((c) => /^m[xl]-/.test(c))).toBe(false);
+    expect(classes).toContain("inline-flex");
+    expect(classes).toContain("px-1.5");
+    expect(chip.querySelector("[data-testid='coding-agent-link-status']")).toBeTruthy();
+  });
+
   it("opens the thread in the Agentic IDE on a click", async () => {
     answerWith({ found: true, session_id: ID, code: "3f9a2c", title: "Login page", agent: "codex", agent_label: "Codex" });
     render(<ChatMarkdown text={`[Login page](thread:${ID})`} />);
