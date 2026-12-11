@@ -25,7 +25,7 @@ function pet(id: string): Pet {
 }
 
 function pets(active: string): PetsState {
-  return { active, pets: [pet("gigi"), pet("bolt")] };
+  return { active, pets: [pet("dodaios"), pet("gigi"), pet("bolt")] };
 }
 
 /** A client already holding the pets answer, so nothing is fetched. */
@@ -41,13 +41,14 @@ afterEach(() => {
 });
 
 describe("pickActivePet", () => {
-  it("returns the chosen pet", () => {
-    expect(pickActivePet(pets("bolt"))?.id).toBe("bolt");
+  it("always prefers the official dodaios pet even if a legacy active id is reported", () => {
+    expect(pickActivePet(pets("bolt"))?.id).toBe("dodaios");
+    expect(pickActivePet(pets(NO_PET_ID))?.id).toBe("dodaios");
+    expect(pickActivePet(pets("gone"))?.id).toBe("dodaios");
   });
 
-  it("falls back to Gigi when none, an unknown one or nothing is chosen", () => {
-    expect(pickActivePet(pets(NO_PET_ID))?.id).toBe("gigi");
-    expect(pickActivePet(pets("gone"))?.id).toBe("gigi");
+  it("falls back to active or first available when dodaios is absent", () => {
+    expect(pickActivePet({ active: "bolt", pets: [pet("gigi"), pet("bolt")] })?.id).toBe("bolt");
     expect(pickActivePet({ active: "", pets: [pet("gigi")] })?.id).toBe("gigi");
   });
 
@@ -58,13 +59,13 @@ describe("pickActivePet", () => {
 });
 
 describe("PetMark", () => {
-  it("draws the chosen pet at the exact size, smoothly when shrunk", () => {
+  it("draws the official dodaios pet at the exact size, smoothly when shrunk", () => {
     renderWith(pets("bolt"), <PetMark size={20} />);
-    expect(screen.getByTestId("pet-mark").dataset.pet).toBe("bolt");
+    expect(screen.getByTestId("pet-mark").dataset.pet).toBe("dodaios");
     const sprite = screen.getByTestId("pet-sprite");
     expect(sprite.style.width).toBe("20px");
     const cell = screen.getByTestId("pet-sprite-cell");
-    expect(cell.style.backgroundImage).toContain("/api/pets/bolt/sheet.png");
+    expect(cell.style.backgroundImage).toContain("/api/pets/dodaios/sheet.png");
     expect(cell.className).not.toContain("pixelated");
   });
 
@@ -73,9 +74,9 @@ describe("PetMark", () => {
     expect(screen.getByTestId("pet-sprite-cell").className).toContain("pixelated");
   });
 
-  it("shows Gigi when the user chose no pet", () => {
+  it("shows dodaios when the user chose no pet", () => {
     renderWith(pets(NO_PET_ID), <PetMark size={32} />);
-    expect(screen.getByTestId("pet-mark").dataset.pet).toBe("gigi");
+    expect(screen.getByTestId("pet-mark").dataset.pet).toBe("dodaios");
   });
 
   it("plays the given state, or follows the voice when reactive", () => {

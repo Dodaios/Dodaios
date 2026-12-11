@@ -40,7 +40,6 @@ export const SEARCH_PAGES = [
     ],
   },
   { id: "shortcuts", keys: ["shortcuts_view", "settings_view.keybinds", "settings_view.quick_switch"] },
-  { id: "pets", keys: ["pets"] },
   { id: "notifications", keys: ["notify"] },
   { id: "trust", keys: ["trust", "settings_view.approvals"] },
   { id: "costs", keys: ["costs_view"] },

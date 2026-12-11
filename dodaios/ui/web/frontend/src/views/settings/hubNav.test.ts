@@ -16,7 +16,6 @@ const LISTED_TABS = [
   "apikeys",
   "computers",
   "agent-instructions",
-  "pets",
   "trust",
 ];
 

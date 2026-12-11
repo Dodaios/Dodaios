@@ -93,9 +93,6 @@ const AppshotsTab = lazy(() =>
 const ShortcutsTab = lazy(() =>
   import("@/views/ShortcutsView").then((m) => ({ default: m.ShortcutsView })),
 );
-const PetsTab = lazy(() =>
-  import("@/views/PetsView").then((m) => ({ default: m.PetsView })),
-);
 const DesignsTab = lazy(() =>
   import("@/views/DesignsView").then((m) => ({ default: m.DesignsView })),
 );
@@ -128,7 +125,6 @@ const TAB_CONTENT: Record<HubContent, LazyExoticComponent<ComponentType>> = {
   phone: PhoneTab,
   appshots: AppshotsTab,
   shortcuts: ShortcutsTab,
-  pets: PetsTab,
   designs: DesignsTab,
   notifications: NotificationsTab,
   trust: TrustTab,

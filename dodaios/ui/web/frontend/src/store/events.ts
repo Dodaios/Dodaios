@@ -96,9 +96,6 @@ export type SectionId =
   // Call / Hang up, the dictation keys (listed) and a key tester. A
   // Settings-hub page.
   | "shortcuts"
-  // My Pets: which pet the app draws as the assistant, and custom pets from
-  // a sprite sheet (docs/pets.md). A Settings-hub page.
-  | "pets"
   // Designs: the person's own colours and moving backgrounds, made by
   // talking to Dodaios, and the way back to the standard look
   // (docs/designs.md). A Settings-hub page.
@@ -179,7 +176,6 @@ export const SECTION_IDS = [
   "agent-instructions",
   "appshots",
   "shortcuts",
-  "pets",
   "designs",
   "phone",
   "notifications",

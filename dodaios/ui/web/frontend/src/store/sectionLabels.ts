@@ -26,7 +26,6 @@ export const SECTION_LABELS: Record<SectionId, string> = {
   "agent-instructions": "Assistant",
   appshots: "Appshots",
   shortcuts: "Keyboard shortcuts",
-  pets: "My Pets",
   designs: "Designs",
   phone: "Phone",
   notifications: "Notifications",
