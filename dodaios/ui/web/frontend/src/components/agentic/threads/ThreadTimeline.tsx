@@ -1,6 +1,7 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ThreadTimelineShowEarlier, useThreadTimelineWindow } from "./ThreadTimelineWindow";
 import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
+import { SkillIcon } from "@/components/icons/sectionIcons";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
 import { ChatMarkdown, MediaPreview } from "@/components/agentchat/ChatMarkdown";
 import { isRemoteMedia, MediaViewerContent, PictureLayoutContext, type GalleryImage } from "@/components/agentchat/MediaPreview";
@@ -280,21 +281,15 @@ export const THREAD_MEDIA = "[&_[data-kind=image]:not([data-layout=strip])_img]:
  */
 export const THREAD_SHOWN = "[&_[data-kind=image]:not([data-layout=strip])_img]:max-h-[200px] [&_[data-kind=image]:not([data-layout=strip])_img]:max-w-[min(100%,320px)] [&_[data-kind=image]:not([data-layout=compact]):not([data-layout=strip])_img]:border [&_[data-kind=image]:not([data-layout=compact]):not([data-layout=strip])_img]:border-border";
 
+const STEP_ICONS: Partial<Record<Call["kind"], ReactNode>> = {
+  command: <SquareTerminal />, read: <FileText />, edit: <Pencil />, write: <FilePlus2 />,
+  list: <FolderOpen />, search: <Search />, image: <ImageIcon />, web: <Globe />, skill: <SkillIcon />,
+};
+
 /** The mark a step of an opened line wears: what kind of work it was. */
 function stepIcon(item: StretchItem): ReactNode {
   if (item.kind === "plan") return <ListTodo />;
-  if (item.kind !== "call") return <Lightbulb />;
-  switch (item.call.kind) {
-    case "command": return <SquareTerminal />;
-    case "read": return <FileText />;
-    case "edit": return <Pencil />;
-    case "write": return <FilePlus2 />;
-    case "list": return <FolderOpen />;
-    case "search": return <Search />;
-    case "image": return <ImageIcon />;
-    case "web": return <Globe />;
-    default: return <Wrench />;
-  }
+  return item.kind === "call" ? (STEP_ICONS[item.call.kind] ?? <Wrench />) : <Lightbulb />;
 }
 
 const STEP_ROW = "group/step flex w-full min-w-0 items-center gap-2 rounded-md py-[3px] text-left text-sm leading-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -352,9 +347,10 @@ function Target({ text, file = false, onOpen }: { text: string; file?: boolean; 
     className={cn(look, "cursor-pointer hover:text-foreground hover:decoration-foreground/60")}>{text}</span>;
 }
 
-/** The file a read, write or edit acted on, as the tool named it; "" for any other step. */
+/** The file a read, write, edit or skill load acted on, as the tool named it; "" for any other step. */
 export function callFilePath(call: Call): string {
-  if (call.kind !== "read" && call.kind !== "edit" && call.kind !== "write") return "";
+  if (call.filePath) return call.filePath;
+  if (call.kind !== "read" && call.kind !== "edit" && call.kind !== "write" && call.kind !== "skill") return "";
   const input = call.block.input;
   if (!input || typeof input !== "object" || Array.isArray(input)) return "";
   const record = input as Record<string, unknown>;
@@ -379,7 +375,7 @@ function callLine(call: Call, t: (key: string) => string, onOpenFile?: () => voi
   const target = call.target ?? "";
   const at = target ? call.text.indexOf(target) : -1;
   if (at >= 0) {
-    const file = call.kind === "read" || call.kind === "edit" || call.kind === "write" || call.kind === "list";
+    const file = call.kind === "read" || call.kind === "edit" || call.kind === "write" || call.kind === "list" || (call.kind === "skill" && Boolean(onOpenFile));
     return <>{call.text.slice(0, at)}<Target text={target} file={file} onOpen={file ? onOpenFile : undefined} />{call.text.slice(at + target.length)}</>;
   }
   const detail = call.detail || call.result;

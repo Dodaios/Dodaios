@@ -8245,6 +8245,9 @@
       "write_other": "created files",
       "image_one": "viewed an image",
       "image_other": "viewed images",
+      "skill_one": "loaded a skill",
+      "skill_other": "loaded skills",
+      "skill_named": "loaded skill {target}",
       "used": "used {what}",
       "lookup_one": "looked up tools",
       "lookup_other": "looked up tools",
@@ -8273,7 +8276,8 @@
       "list": "listed {count} folders",
       "edit": "edited {count} files",
       "write": "created {count} files",
-      "image": "viewed {count} images"
+      "image": "viewed {count} images",
+      "skill": "loaded {count} skills"
     },
     "call": {
       "tests": "Ran tests",
@@ -8286,6 +8290,7 @@
       "search_in": "Searched for {pattern} in {path}",
       "edit": "Edited {target}",
       "write": "Created {target}",
+      "skill": "Loaded skill {target}",
       "lookup": "Looked up tools",
       "asked": "Asked you"
     },

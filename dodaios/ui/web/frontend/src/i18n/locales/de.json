@@ -8245,6 +8245,9 @@
       "write_other": "Dateien erstellt",
       "image_one": "ein Bild angesehen",
       "image_other": "Bilder angesehen",
+      "skill_one": "einen Skill geladen",
+      "skill_other": "Skills geladen",
+      "skill_named": "Skill {target} geladen",
       "used": "{what} verwendet",
       "lookup_one": "Werkzeuge nachgeschlagen",
       "lookup_other": "Werkzeuge nachgeschlagen",
@@ -8273,7 +8276,8 @@
       "list": "{count} Ordner aufgelistet",
       "edit": "{count} Dateien bearbeitet",
       "write": "{count} Dateien erstellt",
-      "image": "{count} Bilder angesehen"
+      "image": "{count} Bilder angesehen",
+      "skill": "{count} Skills geladen"
     },
     "call": {
       "tests": "Tests ausgeführt",
@@ -8286,6 +8290,7 @@
       "search_in": "In {path} nach {pattern} gesucht",
       "edit": "{target} bearbeitet",
       "write": "{target} erstellt",
+      "skill": "Skill {target} geladen",
       "lookup": "Werkzeuge nachgeschlagen",
       "asked": "Dich gefragt"
     },

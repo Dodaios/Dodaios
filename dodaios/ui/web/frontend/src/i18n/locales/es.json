@@ -8245,6 +8245,9 @@
       "write_other": "creó archivos",
       "image_one": "vio una imagen",
       "image_other": "vio imágenes",
+      "skill_one": "cargó un skill",
+      "skill_other": "cargó skills",
+      "skill_named": "cargó el skill {target}",
       "used": "usó {what}",
       "lookup_one": "consultó herramientas",
       "lookup_other": "consultó herramientas",
@@ -8273,7 +8276,8 @@
       "list": "listó {count} carpetas",
       "edit": "editó {count} archivos",
       "write": "creó {count} archivos",
-      "image": "vio {count} imágenes"
+      "image": "vio {count} imágenes",
+      "skill": "cargó {count} skills"
     },
     "call": {
       "tests": "Ejecutó las pruebas",
@@ -8286,6 +8290,7 @@
       "search_in": "Buscó {pattern} en {path}",
       "edit": "Editó {target}",
       "write": "Creó {target}",
+      "skill": "Cargó el skill {target}",
       "lookup": "Consultó herramientas",
       "asked": "Te preguntó"
     },

@@ -8245,6 +8245,9 @@
       "write_other": "创建了多个文件",
       "image_one": "查看了一张图片",
       "image_other": "查看了多张图片",
+      "skill_one": "加载了一个技能",
+      "skill_other": "加载了多个技能",
+      "skill_named": "加载了技能 {target}",
       "used": "使用了 {what}",
       "lookup_one": "查找了工具",
       "lookup_other": "查找了工具",
@@ -8273,7 +8276,8 @@
       "list": "列出了 {count} 个文件夹",
       "edit": "编辑了 {count} 个文件",
       "write": "创建了 {count} 个文件",
-      "image": "查看了 {count} 张图片"
+      "image": "查看了 {count} 张图片",
+      "skill": "加载了 {count} 个技能"
     },
     "call": {
       "tests": "运行了测试",
@@ -8286,6 +8290,7 @@
       "search_in": "在 {path} 中搜索了 {pattern}",
       "edit": "编辑了 {target}",
       "write": "创建了 {target}",
+      "skill": "加载了技能 {target}",
       "lookup": "查找了工具",
       "asked": "向你提问"
     },

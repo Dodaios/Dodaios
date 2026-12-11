@@ -29,6 +29,7 @@ import { resolveToolBrand } from "@/lib/toolBrand";
 import { describeToolStep } from "@/lib/toolStepLabel";
 import { isPlanRead } from "./agentPlan";
 import { isCredentialTool, isQuestionTool, type ReasoningBlock, type TextBlock, type ToolBlock, type TurnBlock, type TurnStatus } from "./reduce";
+import { detectSkillLoad } from "./skillTrace";
 import { toolDiff } from "./toolDiff";
 import { traceToolIdentity, traceToolName } from "./traceActivity";
 
@@ -38,7 +39,7 @@ export type Translate = (key: string) => string;
 export type CallStatus = "running" | "done" | "failed" | "blocked" | "declined" | "interrupted";
 
 /** What a call is, for its icon and its words. */
-export type CallKind = "command" | "read" | "list" | "search" | "edit" | "write" | "image" | "web" | "family" | "service" | "tool";
+export type CallKind = "command" | "read" | "list" | "search" | "edit" | "write" | "image" | "web" | "skill" | "family" | "service" | "tool";
 
 export interface OutputPreview { lines: string[]; more: number }
 
@@ -60,6 +61,8 @@ export interface Call {
   result: string;
   /** What the call acted on, as its words name it ("src/app.ts", a search pattern); "" when none. */
   target?: string;
+  /** Disk path associated with the call when it cannot be read directly from `block.input`. */
+  filePath?: string;
   /** The stretch summary's bucket ("command", "family:wiki", "used:Linear"). */
   bucket: string;
   /** A brand to draw instead of a plain glyph: a plugin, an MCP server, a CLI vendor. */
@@ -547,6 +550,21 @@ export function callOf(block: ToolBlock, turn: TurnStatus, t: Translate, lang: s
     return { ...base, kind: "tool", text: tr(t, `call.${internal}`), detail, bucket: internal };
   }
 
+  // Skill loads across every runner: dedicated skill tools, SKILL.md reads, or read-only shell views.
+  const effectiveAction = action ?? (description.family === "shell" ? "command" : null);
+  const skill = detectSkillLoad(block, bareToolName(block.name), effectiveAction, record, description.detail);
+  if (skill) {
+    const text = skill.name ? tr(t, "call.skill", { target: skill.name }) : capitalize(tr(t, "act.skill_one"));
+    return {
+      ...base,
+      kind: "skill",
+      text,
+      target: skill.name,
+      ...(skill.path ? { filePath: skill.path } : {}),
+      bucket: "skill",
+    };
+  }
+
   // The app's CLI wrappers ("mcp__dodaios__cli_jarvisctl") run a command line.
   const wrapper = ownTool !== null && /^cli_/i.test(ownTool) && firstString(record, ACTION_KEYS.command);
   if (action === "command" || description.family === "shell" || wrapper) {
@@ -626,7 +644,7 @@ export function callOf(block: ToolBlock, turn: TurnStatus, t: Translate, lang: s
 }
 
 /** The kinds of call a counted summary numbers ("ran 6 commands"). */
-const COUNTED_KINDS: ReadonlySet<string> = new Set(["command", "read", "list", "edit", "write", "image"]);
+const COUNTED_KINDS: ReadonlySet<string> = new Set(["command", "read", "list", "edit", "write", "image", "skill"]);
 
 /**
  * "Ran commands, searched the web, used Linear" — a stretch in one line. With
@@ -637,16 +655,23 @@ const COUNTED_KINDS: ReadonlySet<string> = new Set(["command", "read", "list", "
 export function summarize(calls: Call[], t: Translate, lang: string, counted = false): string {
   if (calls.length === 1) return calls[0].text;
   const targets = new Map<string, Set<string>>();
+  const skillNames = new Set<string>();
   for (const call of calls) {
     const seen = targets.get(call.bucket) ?? new Set<string>();
-    seen.add(counted && FILE_BUCKETS.has(call.bucket) ? call.text : call.id);
+    if (call.bucket === "skill") {
+      seen.add(call.target || call.id);
+      if (call.target) skillNames.add(call.target);
+    } else {
+      seen.add(counted && FILE_BUCKETS.has(call.bucket) ? call.text : call.id);
+    }
     targets.set(call.bucket, seen);
   }
   const used: string[] = [];
   const parts: string[] = [];
   for (const [bucket, seen] of targets) {
     const n = seen.size;
-    if (bucket.startsWith("used:")) used.push(bucket.slice(5));
+    if (bucket === "skill" && n === 1 && skillNames.size === 1) parts.push(tr(t, "act.skill_named", { target: [...skillNames][0] }));
+    else if (bucket.startsWith("used:")) used.push(bucket.slice(5));
     else if (bucket.startsWith("agent:")) parts.push(bucket.slice(6));
     else if (bucket.startsWith("family:")) parts.push(tr(t, `family.${bucket.slice(7)}`));
     else if (counted && n > 1 && COUNTED_KINDS.has(bucket)) parts.push(tr(t, `act_n.${bucket}`, { count: n }));
