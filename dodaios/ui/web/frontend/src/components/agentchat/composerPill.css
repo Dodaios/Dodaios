@@ -1,6 +1,6 @@
 /* The Dodaios chat composer (surface === "jarvis"): a large, calm,
-   single-surface elevated card modeled on the warm charcoal orchestrator
-   workspace. Spacious full-width input on top; clean toolbar row underneath. */
+   single-surface elevated card. Spacious full-width input on top;
+   clean toolbar row underneath. */
 
 .composer-pill {
   container-type: inline-size;

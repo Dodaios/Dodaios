@@ -983,52 +983,52 @@ label,
 
        At base 4 and contrast 1 the ladder lands exactly on the values it had
        when it was hand-written, so nothing visibly moves. */
-    --theme-base: 13;
+    --theme-base: 9;
     --theme-contrast: 1;
 
-    /* --- The surface ladder (Warm Charcoal Orchestrator theme) ----------- */
-    --background: 40 3% calc(var(--theme-base) * 1%); /* #22211F — warm matte charcoal room */
-    --sidebar: 40 3% calc((var(--theme-base) - 2 * var(--theme-contrast)) * 1%); /* #1C1B19 — deeper charcoal sidebar */
-    --card: 40 3% calc((var(--theme-base) + 5 * var(--theme-contrast)) * 1%); /* #2F2E2B — elevated composer, card, panel */
-    --card-foreground: 40 14% 92%;
-    --secondary: 40 3% calc((var(--theme-base) + 8 * var(--theme-contrast)) * 1%); /* #373632 — hover, pill, selected row */
-    --secondary-foreground: 40 14% 94%;
+    /* --- The surface ladder (Deep Milky Charcoal + Dodaios Blue) --------- */
+    --background: 220 5% calc(var(--theme-base) * 1%); /* #161719 — deep milky matte charcoal room */
+    --sidebar: 220 5% calc((var(--theme-base) - 2 * var(--theme-contrast)) * 1%); /* #111214 — deeper matte sidebar */
+    --card: 220 5% calc((var(--theme-base) + 4 * var(--theme-contrast)) * 1%); /* #1F2125 — elevated milky composer, card, panel */
+    --card-foreground: 210 12% 94%;
+    --secondary: 220 5% calc((var(--theme-base) + 7 * var(--theme-contrast)) * 1%); /* #27292E — hover, pill, selected row */
+    --secondary-foreground: 210 15% 96%;
     --muted: var(--secondary); /* = --secondary: the ~65 hover:bg-muted sites read this */
     --input: var(--secondary); /* a field is a lift surface */
-    --popover: 40 3% calc((var(--theme-base) + 6 * var(--theme-contrast)) * 1%); /* #31302D — floating layer */
-    --popover-foreground: 40 14% 92%;
-    --user-bubble: 40 3% 21%; /* #373632 — quiet warm lift */
-    --user-bubble-foreground: 40 14% 94%;
-    --chat-bubble-out: 15 63% 56%;
+    --popover: 220 5% calc((var(--theme-base) + 5 * var(--theme-contrast)) * 1%); /* #222429 — floating layer */
+    --popover-foreground: 210 12% 94%;
+    --user-bubble: 220 5% 16%; /* #27292E — quiet milky lift */
+    --user-bubble-foreground: 210 15% 96%;
+    --chat-bubble-out: 212 100% 56%;
     --chat-bubble-out-foreground: 0 0% 100%;
-    --lead-bubble-out: 40 3% 23%; /* #3C3B37 — see :root */
-    --lead-bubble-out-foreground: 40 14% 94%;
-    --chat-bubble-in: 40 3% 18%; /* #2F2E2B — see :root */
-    --chat-bubble-in-foreground: 40 12% 91%;
+    --lead-bubble-out: 220 5% 18%; /* #2C2E35 — see :root */
+    --lead-bubble-out-foreground: 210 15% 96%;
+    --chat-bubble-in: 220 5% 13%; /* #1F2125 — see :root */
+    --chat-bubble-in-foreground: 210 10% 92%;
     --soul-from: 347 86% 56%;
     --soul-to: 14 94% 58%;
     --memory-from: 226 92% 60%;
     --memory-to: 194 96% 50%;
     --vivid-card-foreground: 0 0% 100%;
 
-    /* --- Rims. Crisp warm hairlines that separate sidebar and frame composer */
-    --surface-raised: 40 3% calc((var(--theme-base) + 11 * var(--theme-contrast)) * 1%); /* #3F3E3A — pressed/selected rows, code blocks */
-    --border: 40 3% calc((var(--theme-base) + 9 * var(--theme-contrast)) * 1%); /* #3A3935 — hairline visible on room, sidebar AND card */
-    --border-strong: 40 3% calc((var(--theme-base) + 16 * var(--theme-contrast)) * 1%); /* #4C4B46 — composer outline, focused card, float rim */
+    /* --- Rims. Soft cool-neutral hairlines that separate sidebar and frame composer */
+    --surface-raised: 220 5% calc((var(--theme-base) + 10 * var(--theme-contrast)) * 1%); /* #2E3138 — pressed/selected rows, code blocks */
+    --border: 220 5% calc((var(--theme-base) + 8 * var(--theme-contrast)) * 1%); /* #292C32 — hairline visible on room, sidebar AND card */
+    --border-strong: 220 5% calc((var(--theme-base) + 14 * var(--theme-contrast)) * 1%); /* #383B43 — composer outline, focused card, float rim */
 
-    /* --- Ink (warm off-white ladder; clears AA/AAA on #2F2E2B card) ------- */
-    --foreground-strong: 40 20% 97%; /* #F9F8F5 — headings, headline numbers */
-    --foreground: 40 14% 92%; /* #ECEAE5 — body, labels, running text */
-    --muted-foreground: 40 6% 74%; /* #C1BFB9 — labels, meta, table heads, icons */
-    --faint-foreground: 40 5% 60%; /* #9E9C96 — placeholder + disabled ONLY */
+    /* --- Ink (crisp cool-neutral ladder; clears AA/AAA on #1F2125 card) --- */
+    --foreground-strong: 210 15% 98%; /* #F9FAFB — headings, headline numbers */
+    --foreground: 210 12% 94%; /* #EDF0F2 — body, labels, running text */
+    --muted-foreground: 215 7% 70%; /* #AEB2B9 — labels, meta, table heads, icons */
+    --faint-foreground: 215 6% 56%; /* #898E96 — placeholder + disabled ONLY */
     --foreground-faint: var(--faint-foreground); /* the Tailwind name */
-    --foreground-secondary: 40 8% 82%; /* #D5D3CD — body on cards, descriptions */
+    --foreground-secondary: 215 8% 79%; /* #C6C9CE — body on cards, descriptions */
 
-    --primary: 40 16% 94%;
-    --primary-foreground: 40 4% 11%;
-    --accent: 15 63% 60%; /* #D97757 — warm ember accent for hero mark, send action & focus */
+    --primary: 210 15% 96%;
+    --primary-foreground: 220 5% 9%;
+    --accent: 212 100% 62%; /* #3D8BFF — Dodaios signal blue: links, focus, send action, active */
     --accent-foreground: 0 0% 100%;
-    --ring: 15 63% 60%;
+    --ring: 212 100% 62%;
     --success: 142 70% 45%; /* #22C35E — life: running, live, passed */
     --destructive: 0 72% 55%; /* #DF3A3A — fault: failed, blocked, error */
     --destructive-foreground: 0 0% 100%;
@@ -1044,12 +1044,12 @@ label,
     --diff-del-bg: 336 100% 36%; /* #B80049, read at 20 % */
     --gh-merged: 262 89% 72%; /* #A371F7 — GitHub dark; see :root */
 
-    --accent-rgb: 217 119 87;
+    --accent-rgb: 61 139 255;
     --scrim-rgb: 0 0 0;
     --sheen-rgb: 255 255 255;
-    --shell-rgb: 34 33 31; /* the room, as channels */
+    --shell-rgb: 22 23 25; /* the room, as channels */
 
-    --stage-bg: 40 3% 13%;
+    --stage-bg: 220 5% 9%;
     --stage-dot-rgb: 255 255 255;
     --stage-dot-strong: 0.5;
     --stage-dot-soft: 0.35;

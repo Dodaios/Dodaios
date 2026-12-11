@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
- * The design tokens the Warm Charcoal Orchestrator look rests on, read from
- * index.css: dark surfaces derive from a base and a contrast step, the quieter
- * inks clear AA on a card, motion and the reading column are variables, and the
+ * The design tokens the Dodaios dark look rests on, read from index.css:
+ * dark surfaces derive from a base and a contrast step, the quieter inks
+ * clear AA on a card, motion and the reading column are variables, and the
  * OS's reduced-transparency wish is honoured.
  */
 
@@ -46,24 +46,24 @@ describe("the dark theme is derived from base, contrast and accent", () => {
   const dark = darkBlock();
 
   it("declares the inputs", () => {
-    expect(token(dark, "--theme-base")).toBe("13");
+    expect(token(dark, "--theme-base")).toBe("9");
     expect(token(dark, "--theme-contrast")).toBe("1");
     expect(token(dark, "--accent")).toMatch(/^\d+ \d+% \d+%$/);
   });
 
-  it("lands every surface on the warm charcoal orchestrator ladder", () => {
+  it("lands every surface on the deep milky charcoal ladder", () => {
     const expected: Record<string, number> = {
-      "--sidebar": 11,
-      "--background": 13,
-      "--card": 18,
-      "--popover": 19,
-      "--secondary": 21,
-      "--border": 22,
-      "--surface-raised": 24,
-      "--border-strong": 29,
+      "--sidebar": 7,
+      "--background": 9,
+      "--card": 13,
+      "--popover": 14,
+      "--secondary": 16,
+      "--border": 17,
+      "--surface-raised": 19,
+      "--border-strong": 23,
     };
     for (const [name, value] of Object.entries(expected)) {
-      expect(lightness(token(dark, name), 13, 1), name).toBeCloseTo(value);
+      expect(lightness(token(dark, name), 9, 1), name).toBeCloseTo(value);
     }
     expect(token(dark, "--muted")).toBe("var(--secondary)");
     expect(token(dark, "--input")).toBe("var(--secondary)");
@@ -72,13 +72,13 @@ describe("the dark theme is derived from base, contrast and accent", () => {
   it("keeps the ladder in order at any contrast", () => {
     const order = ["--sidebar", "--background", "--card", "--popover", "--secondary", "--border", "--surface-raised", "--border-strong"];
     for (const step of [0.5, 1, 1.5]) {
-      const values = order.map((name) => lightness(token(dark, name), 13, step));
+      const values = order.map((name) => lightness(token(dark, name), 9, step));
       expect([...values].sort((a, b) => a - b)).toEqual(values);
     }
   });
 
   it("gives the quieter inks AA contrast on a card", () => {
-    const card = 18;
+    const card = 13;
     const ink = (name: string) => Number(token(dark, name).match(/(\d+)%$/)![1]);
     expect(contrast(ink("--muted-foreground"), card)).toBeGreaterThanOrEqual(7);
     expect(contrast(ink("--foreground-secondary"), card)).toBeGreaterThanOrEqual(7);
