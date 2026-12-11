@@ -235,6 +235,26 @@ def _catalog_rows(
                 d["models_source"] = "live"
                 # "Ultracode" is a Claude Code switch; the API has no such step.
                 d["effort_levels"] = [lvl for lvl in d["effort_levels"] if lvl != "ultracode"]
+        from dodaios.agent_chat.effort import default_effort_for_model
+
+        row_efforts = d.get("effort_levels") or []
+        enriched_models: list[dict[str, Any]] = []
+        for model in d.get("curated_models") or []:
+            if not isinstance(model, dict):
+                continue
+            model_id = str(model.get("id") or "")
+            ladder = model["efforts"] if "efforts" in model else row_efforts
+            resolved = default_effort_for_model(
+                row.id,
+                model_id,
+                ladder,
+                explicit=str(model.get("default_effort") or ""),
+            )
+            if resolved and model.get("default_effort") != resolved:
+                enriched_models.append({**model, "default_effort": resolved})
+            else:
+                enriched_models.append(model)
+        d["curated_models"] = enriched_models
         # The permission ladder is the RUNNER's (Claude Code's modes when the
         # CLI answers, the API runner's when only a key is there), so the
         # composer shows the words the thing that runs actually understands —

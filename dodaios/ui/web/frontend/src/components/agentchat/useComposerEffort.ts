@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 
 import type { ComboboxGroup } from "@/components/ui/combobox";
 import type { CuratedModel } from "@/lib/agentChatApi";
-import { effortLadder, snapEffort } from "@/lib/effortLadder";
+import { effortLadder, modelDefaultEffort, snapEffort } from "@/lib/effortLadder";
 import type { ProviderOption } from "@/store/agentChat";
 
 export function useComposerEffort({
@@ -27,11 +27,16 @@ export function useComposerEffort({
     [provider, modelList, draftModel],
   );
 
+  const defaultEffort = useMemo(
+    () => modelDefaultEffort(provider, modelList, draftModel),
+    [provider, modelList, draftModel],
+  );
+
   useEffect(() => {
     if (!provider || !effortLevels.some(Boolean)) return;
-    const next = snapEffort(draftEffort, effortLevels, provider.default_effort);
+    const next = snapEffort(draftEffort, effortLevels, defaultEffort);
     if (next !== draftEffort) void setDraft({ effort: next });
-  }, [provider, effortLevels, draftEffort, setDraft]);
+  }, [provider, effortLevels, draftEffort, defaultEffort, setDraft]);
 
   const showEffort = Boolean(provider) && effortLevels.length > 1;
 
@@ -43,11 +48,11 @@ export function useComposerEffort({
         options: effortLevels.map((lvl) => ({
           value: lvl,
           label: formatLabel(lvl, t),
-          badge: lvl === provider?.default_effort ? t("agent_chat.default_badge") : undefined,
+          badge: lvl === defaultEffort ? t("agent_chat.default_badge") : undefined,
         })),
       },
     ],
-    [effortLevels, provider, formatLabel, t],
+    [effortLevels, defaultEffort, formatLabel, t],
   );
 
   return { effortLevels, showEffort, effortMenuGroups };

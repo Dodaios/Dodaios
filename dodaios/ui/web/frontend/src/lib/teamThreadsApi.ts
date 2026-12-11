@@ -51,6 +51,8 @@ export interface TeamSeat {
   model_options: TeamModelOption[];
   /** The seat's effort levels; empty where it has none to pick. */
   efforts: string[];
+  /** The seat's default effort; "" for aggregators whose default varies by upstream model. */
+  default_effort?: string;
   ready: boolean;
   local: boolean;
 }
@@ -60,6 +62,8 @@ export interface TeamModelOption {
   label: string;
   /** Empty: the seat's own levels apply. */
   efforts: string[];
+  /** Resolved default effort for this model; "" when none applies. */
+  default_effort?: string;
 }
 
 export interface TeamSeatPick {

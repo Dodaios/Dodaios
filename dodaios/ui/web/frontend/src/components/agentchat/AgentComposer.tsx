@@ -50,6 +50,7 @@ import { useAppshotClaim } from "@/components/agentchat/useAppshotClaim";
 import { PetMark } from "@/components/pets/PetMark";
 import { ComposerModelDisplay } from "./ComposerModelDisplay";
 import { useVoiceModeSwitch } from "@/components/home/assistantStatus";
+import { effortLabel } from "@/lib/effortLadder";
 import { fill, useT } from "@/i18n";
 import { attachFilePasteBridge } from "@/lib/editActions";
 import { cn } from "@/lib/utils";
@@ -1337,29 +1338,4 @@ function liveHealthFor(
 const ROUND_ACTION_CLASS =
   "ml-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors";
 
-export function effortLabel(level: string, t: (key: string) => string): string {
-  switch (level) {
-    case "":
-      return t("agent_chat.effort_default");
-    case "none":
-      return t("agent_chat.effort_none");
-    case "minimal":
-      return t("agent_chat.effort_minimal");
-    case "low":
-      return t("agent_chat.effort_low");
-    case "medium":
-      return t("agent_chat.effort_medium");
-    case "high":
-      return t("agent_chat.effort_high");
-    case "xhigh":
-      return t("agent_chat.effort_xhigh");
-    case "max":
-      return t("agent_chat.effort_max");
-    case "ultra":
-      return t("agent_chat.effort_ultra");
-    case "ultracode":
-      return t("agent_chat.effort_ultracode");
-    default:
-      return level;
-  }
-}
+export { effortLabel };
