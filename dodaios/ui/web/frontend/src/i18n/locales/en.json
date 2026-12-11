@@ -9769,6 +9769,21 @@
       "overwrite": "Overwrite",
       "discard": "Discard my changes",
       "save_failed": "Could not save: {error}"
+    },
+    "file_comments": {
+      "add": "Add comment",
+      "add_line_aria": "Add inline comment on this line",
+      "add_line_title": "Add comment (drag or Shift+click for multiple lines)",
+      "clear_all": "Remove all file comments",
+      "collapse": "Collapse file comments",
+      "count_many": "{count} comments",
+      "count_one": "1 comment",
+      "edit": "Edit comment",
+      "expand": "Expand file comments",
+      "placeholder": "Add a comment for the agent… (Enter to attach)",
+      "remove": "Remove comment",
+      "strip_label": "Attached file comments",
+      "strip_title": "File comments"
     }
   },
   "appshots": {

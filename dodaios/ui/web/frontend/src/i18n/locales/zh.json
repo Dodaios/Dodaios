@@ -9769,6 +9769,21 @@
       "overwrite": "覆盖",
       "discard": "放弃我的更改",
       "save_failed": "无法保存：{error}"
+    },
+    "file_comments": {
+      "add": "添加评论",
+      "add_line_aria": "在此行添加行内评论",
+      "add_line_title": "添加评论（拖动或 Shift+点击以选择多行）",
+      "clear_all": "移除所有文件评论",
+      "collapse": "折叠文件评论",
+      "count_many": "{count} 条评论",
+      "count_one": "1 条评论",
+      "edit": "编辑评论",
+      "expand": "展开文件评论",
+      "placeholder": "为智能体添加评论…（按 Enter 附加）",
+      "remove": "移除评论",
+      "strip_label": "已附加的文件评论",
+      "strip_title": "文件评论"
     }
   },
   "appshots": {

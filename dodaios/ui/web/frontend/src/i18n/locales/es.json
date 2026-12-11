@@ -9769,6 +9769,21 @@
       "overwrite": "Sobrescribir",
       "discard": "Descartar mis cambios",
       "save_failed": "No se pudo guardar: {error}"
+    },
+    "file_comments": {
+      "add": "Añadir comentario",
+      "add_line_aria": "Añadir comentario en esta línea",
+      "add_line_title": "Añadir comentario (arrastra o Shift+clic para varias líneas)",
+      "clear_all": "Eliminar todos los comentarios de archivos",
+      "collapse": "Contraer comentarios de archivos",
+      "count_many": "{count} comentarios",
+      "count_one": "1 comentario",
+      "edit": "Editar comentario",
+      "expand": "Expandir comentarios de archivos",
+      "placeholder": "Escribe un comentario para el agente… (Enter para adjuntar)",
+      "remove": "Eliminar comentario",
+      "strip_label": "Comentarios de archivos adjuntos",
+      "strip_title": "Comentarios de archivos"
     }
   },
   "appshots": {

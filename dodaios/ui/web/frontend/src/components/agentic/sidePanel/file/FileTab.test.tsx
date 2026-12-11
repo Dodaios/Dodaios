@@ -6,7 +6,9 @@ import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
 import { ChatPathOpener } from "@/components/agentchat/chatPaths";
 import { openPathBeside } from "@/components/agentic/threads/openPathBeside";
 import { useIdeChatStore } from "@/store/ideChat";
+import { useIdeThreadsStore } from "@/store/ideThreads";
 import { absoluteFilePath, useSideFileStore } from "@/store/sideFile";
+import { useFileCommentsStore } from "./fileComments";
 import { getDraft, setDraft } from "./fileDrafts";
 import { FileTab, fileLanguage } from "./FileTab";
 
@@ -44,6 +46,8 @@ let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   editorProps.mockClear();
   useSideFileStore.setState({ file: null, nonce: 0 });
+  useFileCommentsStore.setState({ byTarget: {}, focusNonce: {} });
+  useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1", team: false } });
   useIdeChatStore.setState({ workspace: { id: "w1", name: "Repo", path: "C:/Repo" } });
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
@@ -331,6 +335,31 @@ describe("the side panel's File tab", () => {
     expect(screen.getByText("line_40")).toBeTruthy();
     const firstChanged = screen.getByText("line_25").closest("[data-kind]");
     expect(firstChanged?.getAttribute("data-first-change")).toBe("true");
+  });
+
+  it("lets the user add an inline line comment via the gutter + button and stages it for the composer", async () => {
+    fetchMock
+      .mockResolvedValueOnce(answer({ workspace_id: "w1", path: "C:/demo/app.py", kind: "file" }))
+      .mockResolvedValueOnce(answer(textFile("import os\nprint('new')\n")));
+    act(() => useSideFileStore.getState().show({ path: "C:/demo/app.py", folder: "C:/demo", diff }));
+    render(<FileTab />);
+    await waitFor(() => expect(screen.getByText("import os")).toBeTruthy());
+    const triggers = screen.getAllByTestId("diff-line-comment-trigger");
+    fireEvent.mouseDown(triggers[1], { button: 0 });
+    fireEvent.mouseUp(window);
+    const input = await screen.findByTestId("inline-comment-input");
+    fireEvent.change(input, { target: { value: "Use logger instead of print" } });
+    fireEvent.click(screen.getByTestId("inline-comment-submit"));
+    expect(await screen.findByTestId("inline-comment-card")).toBeTruthy();
+    expect(screen.getByText("Use logger instead of print")).toBeTruthy();
+    const staged = useFileCommentsStore.getState().byTarget.s1;
+    expect(staged).toHaveLength(1);
+    expect(staged[0]).toMatchObject({
+      displayPath: "app.py",
+      startLine: 2,
+      endLine: 2,
+      comment: "Use logger instead of print",
+    });
   });
 
   it("prefers git diff over fallback tool diff when preferGitDiff is set, and falls back when git is unchanged", async () => {

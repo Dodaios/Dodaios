@@ -1,13 +1,97 @@
+import { Fragment, useEffect, useRef, useState } from "react";
+import { Plus } from "lucide-react";
+
+import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import type { DiffHunk } from "./explorerApi";
+import type { DiffHunk, DiffLine } from "./explorerApi";
+import type { FileReviewComment } from "../file/fileComments";
+import { InlineCommentCard, InlineCommentComposer } from "../file/InlineCommentBox";
+
+export interface DiffReviewConfig {
+  displayPath: string;
+  comments: readonly FileReviewComment[];
+  onAddComment: (input: {
+    startLine: number;
+    endLine: number;
+    side: "new" | "old";
+    codeSnippet: string;
+    comment: string;
+  }) => void;
+  onUpdateComment: (commentId: string, comment: string) => void;
+  onRemoveComment: (commentId: string) => void;
+}
+
+interface RowMeta {
+  hunkIndex: number;
+  rowIndex: number;
+  line: DiffLine;
+  lineNo: number;
+  side: "new" | "old";
+}
+
+function lineIdentity(line: DiffLine): { lineNo: number; side: "new" | "old" } | null {
+  if (line.kind === "del") {
+    return line.old_no !== null ? { lineNo: line.old_no, side: "old" } : null;
+  }
+  return line.new_no !== null ? { lineNo: line.new_no, side: "new" } : null;
+}
+
+function buildSnippet(rows: readonly RowMeta[], startIdx: number, endIdx: number): string {
+  const lo = Math.min(startIdx, endIdx);
+  const hi = Math.max(startIdx, endIdx);
+  return rows
+    .slice(lo, hi + 1)
+    .slice(0, 12)
+    .map((entry) => `${entry.lineNo} | ${entry.line.text}`)
+    .join("\n");
+}
 
 /**
  * A unified diff, read top to bottom: removed lines red, added lines green,
  * unchanged context in the body ink, with both line numbers in the gutter.
  * A long line wraps beside its gutter instead of making the view scroll
  * sideways, so a narrow panel still shows every line whole.
+ *
+ * When `review` is supplied, hovering any numbered line reveals a blue "+"
+ * button in the gutter (click for one line, drag or Shift+click for a range)
+ * to leave inline comments that stage directly in the active thread composer.
  */
-export function DiffView({ hunks }: { hunks: DiffHunk[] }) {
+export function DiffView({ hunks, review }: { hunks: DiffHunk[]; review?: DiffReviewConfig }) {
+  const t = useT();
+  const [draftRange, setDraftRange] = useState<{ startIdx: number; endIdx: number } | null>(null);
+  const [dragging, setDragging] = useState<{ anchorIdx: number; currentIdx: number } | null>(null);
+  const lastClickedIdxRef = useRef<number | null>(null);
+
+  // Flatten numbered rows so drag/Shift-click range selection works seamlessly across lines.
+  const flatRows: RowMeta[] = [];
+  const rowIndexMap = new Map<string, number>();
+  hunks.forEach((hunk, hunkIndex) => {
+    hunk.lines.forEach((line, rowIndex) => {
+      const id = lineIdentity(line);
+      if (!id) return;
+      const flatIdx = flatRows.length;
+      flatRows.push({ hunkIndex, rowIndex, line, lineNo: id.lineNo, side: id.side });
+      rowIndexMap.set(`${hunkIndex}:${rowIndex}`, flatIdx);
+    });
+  });
+
+  useEffect(() => {
+    if (!dragging) return;
+    const finish = () => {
+      setDraftRange({
+        startIdx: Math.min(dragging.anchorIdx, dragging.currentIdx),
+        endIdx: Math.max(dragging.anchorIdx, dragging.currentIdx),
+      });
+      setDragging(null);
+    };
+    window.addEventListener("mouseup", finish);
+    return () => window.removeEventListener("mouseup", finish);
+  }, [dragging]);
+
+  const activeRange = dragging
+    ? { startIdx: Math.min(dragging.anchorIdx, dragging.currentIdx), endIdx: Math.max(dragging.anchorIdx, dragging.currentIdx) }
+    : draftRange;
+
   let markedFirstChange = false;
   return (
     <div data-testid="explorer-diff" className="font-mono text-[12px] leading-[1.55]">
@@ -21,45 +105,128 @@ export function DiffView({ hunks }: { hunks: DiffHunk[] }) {
           {hunk.lines.map((line, row) => {
             const isFirstChange = !markedFirstChange && (line.kind === "add" || line.kind === "del");
             if (isFirstChange) markedFirstChange = true;
+            const flatIdx = rowIndexMap.get(`${index}:${row}`);
+            const meta = flatIdx !== undefined ? flatRows[flatIdx] : undefined;
+            const selected = Boolean(
+              activeRange && flatIdx !== undefined && flatIdx >= activeRange.startIdx && flatIdx <= activeRange.endIdx,
+            );
+            const showComposerAfter = Boolean(review && draftRange && !dragging && flatIdx === draftRange.endIdx && meta);
+            const savedAfter = review && meta
+              ? review.comments.filter((item) => item.endLine === meta.lineNo && item.side === meta.side)
+              : [];
+
             return (
-              <div
-                key={row}
-                data-kind={line.kind}
-                data-new-line={line.new_no ?? undefined}
-                data-first-change={isFirstChange ? "true" : undefined}
-                className={cn(
-                  "flex",
-                  line.kind === "add" && "bg-success/10",
-                  line.kind === "del" && "bg-destructive/10",
-                )}
-              >
-              <span className="w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/70">
-                {line.old_no ?? ""}
-              </span>
-              <span className="w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/70">
-                {line.new_no ?? ""}
-              </span>
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "w-4 shrink-0 select-none text-center",
-                  line.kind === "add" && "text-success",
-                  line.kind === "del" && "text-destructive",
-                )}
-              >
-                {line.kind === "add" ? "+" : line.kind === "del" ? "−" : ""}
-              </span>
-              <span
-                className={cn(
-                  "min-w-0 flex-1 whitespace-pre-wrap pr-4 [overflow-wrap:anywhere]",
-                  line.kind === "add" && "text-success",
-                  line.kind === "del" && "text-destructive",
-                  line.kind === "ctx" && "text-foreground/80",
-                )}
-              >
-                {line.text || " "}
-              </span>
-            </div>
+              <Fragment key={row}>
+                <div
+                  data-kind={line.kind}
+                  data-new-line={line.new_no ?? undefined}
+                  data-first-change={isFirstChange ? "true" : undefined}
+                  data-comment-selected={selected ? "true" : undefined}
+                  onMouseEnter={() => {
+                    if (dragging && flatIdx !== undefined) {
+                      setDragging((prev) => (prev ? { ...prev, currentIdx: flatIdx } : null));
+                    }
+                  }}
+                  className={cn(
+                    "group relative flex",
+                    line.kind === "add" && "bg-success/10",
+                    line.kind === "del" && "bg-destructive/10",
+                    selected && "bg-blue-500/15",
+                  )}
+                >
+                  {review && (
+                    <span className="flex w-6 shrink-0 select-none items-center justify-center">
+                      {flatIdx !== undefined && meta && (
+                        <button
+                          type="button"
+                          data-testid="diff-line-comment-trigger"
+                          aria-label={t("ide_side_panel.file_comments.add_line_aria")}
+                          title={t("ide_side_panel.file_comments.add_line_title")}
+                          onMouseDown={(event) => {
+                            if (event.button !== 0) return;
+                            event.preventDefault();
+                            if (event.shiftKey && lastClickedIdxRef.current !== null) {
+                              const anchor = lastClickedIdxRef.current;
+                              setDraftRange({
+                                startIdx: Math.min(anchor, flatIdx),
+                                endIdx: Math.max(anchor, flatIdx),
+                              });
+                              return;
+                            }
+                            lastClickedIdxRef.current = flatIdx;
+                            setDragging({ anchorIdx: flatIdx, currentIdx: flatIdx });
+                          }}
+                          className={cn(
+                            "inline-flex h-[17px] w-[17px] items-center justify-center rounded-[4px] bg-blue-600 text-white shadow-sm transition-opacity hover:scale-105 hover:bg-blue-500 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400",
+                            selected ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+                          )}
+                        >
+                          <Plus className="h-3 w-3 stroke-[2.75]" aria-hidden />
+                        </button>
+                      )}
+                    </span>
+                  )}
+                  <span className="w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/70">
+                    {line.old_no ?? ""}
+                  </span>
+                  <span className="w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/70">
+                    {line.new_no ?? ""}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "w-4 shrink-0 select-none text-center",
+                      line.kind === "add" && "text-success",
+                      line.kind === "del" && "text-destructive",
+                    )}
+                  >
+                    {line.kind === "add" ? "+" : line.kind === "del" ? "−" : ""}
+                  </span>
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1 whitespace-pre-wrap pr-4 [overflow-wrap:anywhere]",
+                      line.kind === "add" && "text-success",
+                      line.kind === "del" && "text-destructive",
+                      line.kind === "ctx" && "text-foreground/80",
+                    )}
+                  >
+                    {line.text || " "}
+                  </span>
+                </div>
+
+                {savedAfter.map((item) => (
+                  <InlineCommentCard
+                    key={item.id}
+                    item={item}
+                    onUpdate={(next) => review!.onUpdateComment(item.id, next)}
+                    onRemove={() => review!.onRemoveComment(item.id)}
+                  />
+                ))}
+
+                {showComposerAfter && draftRange && review && meta && (() => {
+                  const startMeta = flatRows[draftRange.startIdx] ?? meta;
+                  const endMeta = flatRows[draftRange.endIdx] ?? meta;
+                  return (
+                    <InlineCommentComposer
+                      displayPath={review.displayPath}
+                      startLine={startMeta.lineNo}
+                      endLine={endMeta.lineNo}
+                      side={endMeta.side}
+                      onCancel={() => setDraftRange(null)}
+                      onSubmit={(comment) => {
+                        review.onAddComment({
+                          startLine: startMeta.lineNo,
+                          endLine: endMeta.lineNo,
+                          side: endMeta.side,
+                          codeSnippet: buildSnippet(flatRows, draftRange.startIdx, draftRange.endIdx),
+                          comment,
+                        });
+                        setDraftRange(null);
+                      }}
+                    />
+                  );
+                })()}
+              </Fragment>
             );
           })}
         </div>

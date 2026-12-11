@@ -6,7 +6,9 @@ import { CodeBlock } from "@/components/docs/CodeBlock";
 import { MediaViewer, Notice, OpenExternallyButton } from "@/components/agentic/editor/FileViewers";
 import { viewKindOf, type ViewKind } from "@/components/agentic/editor/fileKinds";
 import { loadTextFile, openOutsideFile, type LineEnding, type OpenedPath } from "@/components/agentic/editor/editorApi";
-import { DiffView } from "@/components/agentic/sidePanel/explorer/DiffView";
+import { DiffView, type DiffReviewConfig } from "@/components/agentic/sidePanel/explorer/DiffView";
+import { resolveActiveComposerTarget } from "@/components/agentic/sidePanel/browser/browserAnnotations";
+import { normalizeCommentFileKey, NO_FILE_COMMENTS, useFileCommentsStore } from "./fileComments";
 import { fetchFileDiff, fetchFolderFileDiff, type FileDiff } from "@/components/agentic/sidePanel/explorer/explorerApi";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { DiffStat } from "@/components/agentic/threads/ThreadDiff";
@@ -175,6 +177,44 @@ export function FileTab() {
   const chosenView = manualView?.nonce === nonce ? manualView.view : hasChange ? "change" : "file";
   const shown = chosenView === "change" && hasChange ? "change" : "file";
   const readyText = loaded.state === "ready" ? loaded.text : null;
+  const activeTarget = resolveActiveComposerTarget();
+  const targetComments = useFileCommentsStore((state) => (activeTarget ? state.byTarget[activeTarget] ?? NO_FILE_COMMENTS : NO_FILE_COMMENTS));
+  const displayPath = useMemo(() => {
+    const cleanAbs = absolute.replace(/\\/g, "/");
+    const root = (file?.folder ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    if (root && isInsideFolder(cleanAbs, root)) return cleanAbs.slice(root.length + 1);
+    return file?.path || cleanAbs;
+  }, [absolute, file?.folder, file?.path]);
+  const fileKey = normalizeCommentFileKey(absolute || file?.path || "");
+  const fileComments = useMemo(
+    () => targetComments.filter((item) => normalizeCommentFileKey(item.filePath) === fileKey || normalizeCommentFileKey(item.displayPath) === normalizeCommentFileKey(displayPath)),
+    [targetComments, fileKey, displayPath],
+  );
+  const reviewConfig: DiffReviewConfig | undefined = useMemo(() => {
+    if (!file) return undefined;
+    return {
+      displayPath,
+      comments: fileComments,
+      onAddComment: (input) => {
+        const target = resolveActiveComposerTarget();
+        if (!target) return;
+        useFileCommentsStore.getState().addComment(target, {
+          filePath: absolute || file.path,
+          displayPath,
+          folder: file.folder,
+          ...input,
+        });
+      },
+      onUpdateComment: (commentId, comment) => {
+        const target = resolveActiveComposerTarget();
+        if (target) useFileCommentsStore.getState().updateComment(target, commentId, comment);
+      },
+      onRemoveComment: (commentId) => {
+        const target = resolveActiveComposerTarget();
+        if (target) useFileCommentsStore.getState().removeComment(target, commentId);
+      },
+    };
+  }, [file, absolute, displayPath, fileComments]);
   const gitDisplayHunks = useMemo(
     () => (useGitDiff && gitDiff ? (readyText !== null ? expandFullFileHunks(gitDiff.hunks, readyText) : gitDiff.hunks) : null),
     [useGitDiff, gitDiff, readyText],
@@ -256,14 +296,14 @@ export function FileTab() {
         ? <div data-testid="side-file-change">
           {useGitDiff && gitDiff && gitDisplayHunks
             ? <>
-              <DiffView hunks={gitDisplayHunks} />
+              <DiffView hunks={gitDisplayHunks} review={reviewConfig} />
               {gitDiff.truncated && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
                 {t("ide_side_panel.explorer.truncated")}
               </p>}
             </>
             : toolExpanded && toolFullHunks
               ? <>
-                <DiffView hunks={toolFullHunks} />
+                <DiffView hunks={toolFullHunks} review={reviewConfig} />
                 {changes.some((change) => change.truncated > 0) && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
                   {fill(t("ide_side_panel.file.change_truncated"), { count: String(changes.reduce((sum, change) => sum + change.truncated, 0)) })}
                 </p>}
@@ -271,7 +311,7 @@ export function FileTab() {
               : changes.map((change, index) => <div key={`${change.path}:${index}`}>
                 {/* One edit names one file; a patch over several names each above its lines. */}
                 {!sameFile && <div className="border-b border-border px-3 py-1.5 font-mono text-xs text-muted-foreground">{change.path}</div>}
-                <DiffView hunks={editHunks(change, sameFile && loaded.state === "ready" ? loaded.text : null)} />
+                <DiffView hunks={editHunks(change, sameFile && loaded.state === "ready" ? loaded.text : null)} review={sameFile ? reviewConfig : undefined} />
                 {change.truncated > 0 && <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
                   {fill(t("ide_side_panel.file.change_truncated"), { count: String(change.truncated) })}
                 </p>}
@@ -308,7 +348,7 @@ export function FileTab() {
             </div>}>
               <FileEditor key={loaded.path} workspaceId={workspaceId} path={loaded.path} text={loaded.text}
                 version={loaded.version} encoding={loaded.encoding} eol={loaded.eol} line={file.line}
-                onSaved={saved} onReload={readAgain} />
+                onSaved={saved} onReload={readAgain} review={reviewConfig ? { displayPath, onAddComment: reviewConfig.onAddComment } : undefined} />
             </Suspense>
             : <Notice message={loaded.state === "unavailable" && named
               // A bare name was looked for in the thread's folder and the home folder, and is in neither.

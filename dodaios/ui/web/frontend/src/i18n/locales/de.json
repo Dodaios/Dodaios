@@ -9769,6 +9769,21 @@
       "overwrite": "Überschreiben",
       "discard": "Meine Änderungen verwerfen",
       "save_failed": "Speichern fehlgeschlagen: {error}"
+    },
+    "file_comments": {
+      "add": "Kommentar hinzufügen",
+      "add_line_aria": "Inline-Kommentar für diese Zeile hinzufügen",
+      "add_line_title": "Kommentar hinzufügen (ziehen oder Shift+Klick für mehrere Zeilen)",
+      "clear_all": "Alle Dateikommentare entfernen",
+      "collapse": "Dateikommentare einklappen",
+      "count_many": "{count} Kommentare",
+      "count_one": "1 Kommentar",
+      "edit": "Kommentar bearbeiten",
+      "expand": "Dateikommentare ausklappen",
+      "placeholder": "Kommentar für den Agenten schreiben… (Enter zum Anheften)",
+      "remove": "Kommentar entfernen",
+      "strip_label": "Angeheftete Dateikommentare",
+      "strip_title": "Dateikommentare"
     }
   },
   "appshots": {
