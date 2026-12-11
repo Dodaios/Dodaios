@@ -1,5 +1,6 @@
 import { createContext, type ComponentType, type DragEvent } from "react";
 import { setWorkspaceDragPaths, type ChatDragRef } from "@/components/agentic/paneDrop";
+import { CHAT_FILE_DRAG_MIME } from "@/components/agentic/threads/fileMentions";
 
 /**
  * Opens a file or folder an answer names, beside the conversation, at `line`
@@ -34,6 +35,15 @@ export function startChatPathDrag(event: DragEvent, info: ChatDragInfo): void {
     event.preventDefault();
     return;
   }
+  const folder = /[\\/]$/.test(info.chatRef?.rawPath ?? info.path);
+  event.dataTransfer.setData(
+    CHAT_FILE_DRAG_MIME,
+    JSON.stringify({
+      path: info.path,
+      ...(folder ? { folder: true } : {}),
+      ...(info.chatRef ? { chatRef: info.chatRef } : {}),
+    }),
+  );
   event.dataTransfer.setData("text/plain", info.path);
   event.dataTransfer.effectAllowed = "copy";
 }

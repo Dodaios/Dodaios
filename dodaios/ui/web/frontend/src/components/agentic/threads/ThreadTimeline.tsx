@@ -39,6 +39,8 @@ import { DiffStat, DiffView } from "./ThreadDiff";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { MagicWordText } from "./MagicWordText";
 import { CodingAgentLink } from "./CodingAgentLink";
+import { FileRefChip } from "@/components/agentchat/FileRefChip";
+import { splitFileLinks } from "./fileMentions";
 import { splitThreadLinks } from "./threadMentions";
 import { ChangedFiles, CHANGED_FILES_FOLDED, ThreadFolder } from "./ThreadChangedFiles";
 export { ChangedFiles, CHANGED_FILES_FOLDED, ThreadFolder };
@@ -635,11 +637,16 @@ export const MagicWords = createContext(false);
 /** Whether this thread's agent reads slash commands, so a sent `/goal` shows in the command blue. */
 export const SlashCommands = createContext(false);
 
-/** A sent message naming other threads: each as that thread's link, inside the sentence. */
-function SentWithThreads({ text, magic }: { text: string; magic: boolean }) {
+/** A sent message naming other threads or files: each as its inline link, inside the sentence. */
+function SentWithLinks({ text, magic }: { text: string; magic: boolean }) {
+  const openBeside = useContext(ChatPathOpener);
+  const pathDrag = useContext(ChatPathDrag);
   return <>{splitThreadLinks(text).map((part, index) => "sessionId" in part
     ? <CodingAgentLink key={index} threadRef={part.sessionId} label={part.label} words={part.label} />
-    : <MagicWordText key={index} text={part.text} magic={magic} />)}</>;
+    : <span key={index}>{splitFileLinks(part.text).map((chunk, i) => "path" in chunk
+      ? <FileRefChip key={i} fileRef={{ path: chunk.path }} written={chunk.path}
+          dragInfo={pathDrag?.(chunk.path)} onOpen={() => openBeside?.(chunk.path)} />
+      : <MagicWordText key={i} text={chunk.text} magic={magic} />)}</span>)}</>;
 }
 
 const UserBubble = memo(function UserBubble({ item }: { item: UserItem }) {
@@ -647,7 +654,8 @@ const UserBubble = memo(function UserBubble({ item }: { item: UserItem }) {
   const magic = useContext(MagicWords);
   const { quotes, body } = splitLeadingQuotes(item.text);
   const command = useContext(SlashCommands) ? sentCommandSpan(body) : null;
-  const threadLinked = splitThreadLinks(body).some((part) => "sessionId" in part);
+  const hasInlineLinks = splitThreadLinks(body).some((part) => "sessionId" in part)
+    || splitFileLinks(body).some((part) => "path" in part);
   const menuRef = useMessageMenu(item.text);
   return <div ref={menuRef} className="group flex flex-col items-end gap-1" data-testid="thread-user-message">
     {item.author && <div className="flex items-center gap-1.5 pr-1 text-xs text-muted-foreground" data-testid="thread-message-author">
@@ -657,8 +665,8 @@ const UserBubble = memo(function UserBubble({ item }: { item: UserItem }) {
     <div className="max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-foreground">
       <SentFiles files={item.attachments} />
       <SentQuoteBlocks quotes={quotes} />
-      {body && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{threadLinked
-        ? <SentWithThreads text={body} magic={magic} />
+      {body && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{hasInlineLinks
+        ? <SentWithLinks text={body} magic={magic} />
         : magic || command
           ? <MagicWordText text={body} magic={magic} commands={command ? [command] : []} />
           : body}</div>}

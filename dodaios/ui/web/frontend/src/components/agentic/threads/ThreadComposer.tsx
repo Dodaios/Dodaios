@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUp, AtSign, Hammer, ListChecks, Loader2, MessageCircleQuestion, ShieldAlert, Square } from "lucide-react";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { userAttachments } from "@/components/agentchat/userAttachment";
@@ -24,11 +24,10 @@ import { QueuedMessages } from "./QueuedMessages";
 import { MAGIC_WORD_RUNNERS, hasMagicWord } from "@/lib/magicWords";
 import { isClearCommand } from "@/lib/threadClear";
 import { composerPlaceholder } from "./composerPlaceholder";
-import { THREAD_DRAG_MIME, rememberSeat, rememberedSeat, threadAgents, threadTitle, useDraggedThread, useThreadChat, useThreadChatStore } from "./threadModel";
-import {
-  caretRectInMirror, insertMention, linksToMentions, mentionLabel, mentionSpans, mentionsToLinks, offsetInMirror, outsideMentions,
-  type ThreadMention,
-} from "./threadMentions";
+import { rememberSeat, rememberedSeat, threadAgents, useDraggedThread, useThreadChat, useThreadChatStore } from "./threadModel";
+import { linksToMentions, mentionSpans, mentionsToLinks, type ThreadMention } from "./threadMentions";
+import { draftFileMentions, fileMentionSpans, fileMentionsToLinks, linksToFileMentions, type FileMention } from "./fileMentions";
+import { useInlineMentionDrop } from "./useInlineMentionDrop";
 import { ComposerQuoteStrip } from "./ComposerQuoteStrip";
 import { ComposerBrowserAnnotationsStrip, useComposerBrowserAnnotations } from "./ComposerBrowserAnnotationsStrip";
 import { ComposerFileCommentsStrip, useComposerFileComments } from "./ComposerFileCommentsStrip";
@@ -449,12 +448,10 @@ export function ThreadComposer({
   const [problem, setProblem] = useState("");
   const [starting, setStarting] = useState(false);
   const [mentions, setMentionsState] = useState<ThreadMention[]>(() => draftMentions.get(threadKey) ?? []);
+  const [fileMentions, setFileMentionsState] = useState<FileMention[]>(() => draftFileMentions.get(threadKey) ?? []);
   const quotes = useComposerQuotesStore((state) => state.byTarget[threadKey] ?? NO_QUOTES);
   const quoteFocusNonce = useComposerQuotesStore((state) => state.focusNonce[threadKey] ?? 0);
   const lastQuoteFocus = useRef(quoteFocusNonce);
-  // Where a thread dragged over the box would land, drawn as a caret in the text.
-  const [dropCaret, setDropCaret] = useState<{ offset: number; left: number; top: number; height: number } | null>(null);
-  const [mentionDrag, setMentionDrag] = useState(false);
   // A thread row is being dragged somewhere in the app: the card says it takes it.
   const carrying = useDraggedThread() !== null;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -522,6 +519,11 @@ export function ThreadComposer({
     if (next.length) draftMentions.set(threadKey, next);
     else draftMentions.delete(threadKey);
   }, [threadKey]);
+  const setFileMentions = useCallback((next: FileMention[]) => {
+    setFileMentionsState(next);
+    if (next.length) draftFileMentions.set(threadKey, next);
+    else draftFileMentions.delete(threadKey);
+  }, [threadKey]);
 
   // The dictated words append to whatever the box holds when they land — in
   // the one composer that owns the dictation, never in a hidden one.
@@ -535,6 +537,7 @@ export function ThreadComposer({
   useEffect(() => {
     setValueState(drafts.get(threadKey) ?? "");
     setMentionsState(draftMentions.get(threadKey) ?? []);
+    setFileMentionsState(draftFileMentions.get(threadKey) ?? []);
     setPaused(false);
     setProblem("");
   }, [threadKey]);
@@ -601,13 +604,32 @@ export function ThreadComposer({
   const magicRunner = MAGIC_WORD_RUNNERS.has(provider?.runner ?? "");
   const commands = useMemo(() => typeahead.tokenSpans(value), [typeahead.tokenSpans, value]);
   const named = useMemo(() => mentionSpans(value, mentions), [value, mentions]);
+  const namedFiles = useMemo(() => fileMentionSpans(value, fileMentions), [value, fileMentions]);
+  const allNamed = useMemo(() => [...named, ...namedFiles], [named, namedFiles]);
   const agentOf = useMemo(() => {
     const map = new Map<string, { agent: string; label: string }>();
     for (const row of catalog?.providers ?? []) if (row.agent) map.set(row.id, { agent: row.agent, label: row.label });
     return (id: string) => map.get(id);
   }, [catalog]);
-  const ink = (magicRunner && hasMagicWord(value)) || commands.length > 0 || named.length > 0;
-  // While a thread is dragged over the box, the backdrop also draws its text:
+  const { dropCaret, mentionDrag, carriesInline: carriesThread, handlers: mentionDragHandlers } = useInlineMentionDrop({
+    threadKey,
+    keyRef,
+    cwd: draft.cwd,
+    value,
+    setValue,
+    mentions,
+    setMentions,
+    fileMentions,
+    setFileMentions,
+    setFileMentionsState,
+    allNamed,
+    textareaRef,
+    magicRef,
+    frameRef,
+    onFocusDraft: () => { dictationOwner = threadKey; },
+  });
+  const ink = (magicRunner && hasMagicWord(value)) || commands.length > 0 || allNamed.length > 0;
+  // While a thread or chat file is dragged over the box, the backdrop also draws its text:
   // a drop point is measured against it.
   const mirrored = ink || mentionDrag;
   // The backdrop scrolls with the textarea, also when it first appears on a scrolled box.
@@ -655,17 +677,22 @@ export function ThreadComposer({
     if (sentAnnotations.length > 0) useBrowserAnnotationsStore.getState().restoreBundles(key, sentAnnotations);
     if (sentFileComments.length > 0) useFileCommentsStore.getState().restoreComments(key, sentFileComments);
     if (!sentText) return;
-    // The thread links it was sent with stand as named threads again.
-    const back = linksToMentions(sentText, providerOfThread);
+    // The thread and file links it was sent with stand as inline mentions again.
+    const threadBack = linksToMentions(sentText, providerOfThread);
+    const fileBack = linksToFileMentions(threadBack.text);
     const current = drafts.get(key) ?? "";
-    const restored = current.trim() ? `${back.text}\n${current}` : back.text;
+    const restored = current.trim() ? `${fileBack.text}\n${current}` : fileBack.text;
     drafts.set(key, restored);
     const held = draftMentions.get(key) ?? [];
-    const merged = [...held, ...back.mentions.filter((row) => !held.some((old) => old.label === row.label))];
+    const merged = [...held, ...threadBack.mentions.filter((row) => !held.some((old) => old.label === row.label))];
     if (merged.length) draftMentions.set(key, merged);
+    const heldFiles = draftFileMentions.get(key) ?? [];
+    const mergedFiles = [...heldFiles, ...fileBack.files.filter((row) => !heldFiles.some((old) => old.label === row.label))];
+    if (mergedFiles.length) draftFileMentions.set(key, mergedFiles);
     if (key === keyRef.current) {
       setValueState(restored);
       setMentionsState(merged);
+      setFileMentionsState(mergedFiles);
     }
   }, []);
 
@@ -683,7 +710,10 @@ export function ThreadComposer({
     // not go out without them.
     // Every thread named in it goes as a thread link: the bubble shows it as
     // that thread's link, and the agent is told which thread it is.
-    const typedText = mentionsToLinks((drafts.get(threadKey) ?? value).trim(), draftMentions.get(threadKey) ?? []);
+    const typedText = fileMentionsToLinks(
+      mentionsToLinks((drafts.get(threadKey) ?? value).trim(), draftMentions.get(threadKey) ?? []),
+      draftFileMentions.get(threadKey) ?? [],
+    );
     const pendingQuotes = useComposerQuotesStore.getState().byTarget[threadKey] ?? NO_QUOTES;
     const pendingAnnotations = useBrowserAnnotationsStore.getState().byTarget[threadKey] ?? NO_BROWSER_ANNOTATIONS;
     const pendingFileComments = useFileCommentsStore.getState().byTarget[threadKey] ?? NO_FILE_COMMENTS;
@@ -711,6 +741,7 @@ export function ThreadComposer({
     const attachments = held.attachments;
     setValue("");
     setMentions([]);
+    setFileMentions([]);
     setProblem("");
     if (running || busy) {
       // A message typed while the agent works waits for its answer and runs as
@@ -780,7 +811,7 @@ export function ThreadComposer({
     // Backspace right after a named thread takes the whole name, as one piece.
     const box = event.currentTarget;
     if (event.key === "Backspace" && box.selectionStart === box.selectionEnd) {
-      const span = named.find((row) => row.end === box.selectionStart);
+      const span = allNamed.find((row) => row.end === box.selectionStart);
       if (span) {
         event.preventDefault();
         setValue(value.slice(0, span.start) + value.slice(span.end));
@@ -799,83 +830,6 @@ export function ThreadComposer({
     const store = chat.getState();
     await store.setDraft(patch);
     rememberSeat(chat.getState().draft);
-  };
-
-  // A thread row from the sidebar dropped onto the card: its name lands where
-  // the drop caret stands, inside the sentence; dropped beside the text, at its end.
-  const carriesThread = (event: DragEvent<HTMLElement>) => event.dataTransfer.types.includes(THREAD_DRAG_MIME);
-  const offsetAt = (event: DragEvent<HTMLElement>): number | null => {
-    const mirror = magicRef.current;
-    const box = textareaRef.current;
-    if (!mirror || !box) return null;
-    // A textarea tells no text offset for a point; the backdrop draws the
-    // same text in the same place, so the point is measured on it.
-    const boxEvents = box.style.pointerEvents;
-    const mirrorEvents = mirror.style.pointerEvents;
-    box.style.pointerEvents = "none";
-    mirror.style.pointerEvents = "auto";
-    try {
-      const offset = offsetInMirror(mirror, event.clientX, event.clientY);
-      return outsideMentions(offset === null ? value.length : Math.min(offset, value.length), named, value);
-    } finally {
-      box.style.pointerEvents = boxEvents;
-      mirror.style.pointerEvents = mirrorEvents;
-    }
-  };
-  const endMentionDrag = () => {
-    setMentionDrag(false);
-    setDropCaret(null);
-  };
-  const mentionDragHandlers = {
-    onDragEnter: (event: DragEvent<HTMLDivElement>) => {
-      if (!carriesThread(event)) return;
-      event.preventDefault();
-      setMentionDrag(true);
-    },
-    onDragOver: (event: DragEvent<HTMLDivElement>) => {
-      if (!carriesThread(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.dataTransfer.dropEffect = event.dataTransfer.effectAllowed === "move" ? "move" : "copy";
-      if (!mentionDrag) { setMentionDrag(true); return; }
-      const offset = offsetAt(event);
-      const mirror = magicRef.current;
-      const frame = frameRef.current;
-      const rect = offset !== null && mirror && frame ? caretRectInMirror(mirror, frame, offset) : null;
-      setDropCaret((current) => {
-        if (offset === null || !rect) return null;
-        if (current && current.offset === offset && current.left === rect.left && current.top === rect.top) return current;
-        return { offset, ...rect };
-      });
-    },
-    onDragLeave: (event: DragEvent<HTMLDivElement>) => {
-      const next = event.relatedTarget as Node | null;
-      if (next && event.currentTarget.contains(next)) return;
-      endMentionDrag();
-    },
-    onDrop: (event: DragEvent<HTMLDivElement>) => {
-      if (!event.dataTransfer.types.includes(THREAD_DRAG_MIME)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const offset = dropCaret?.offset ?? offsetAt(event) ?? value.length;
-      endMentionDrag();
-      const sessionId = event.dataTransfer.getData(THREAD_DRAG_MIME);
-      if (!sessionId) return;
-      const session = useThreadChatStore.getState().sessions.find((row) => row.session_id === sessionId);
-      const known = mentions.find((row) => row.sessionId === sessionId);
-      const mention = known ?? {
-        sessionId,
-        label: mentionLabel(threadTitle(session), mentions.map((row) => row.label)),
-        provider: session?.provider ?? "",
-      };
-      const placed = insertMention(value, offset, mention.label);
-      setValue(placed.text);
-      if (!known) setMentions([...mentions, mention]);
-      dictationOwner = threadKey;
-      const box = textareaRef.current;
-      box?.focus();
-      requestAnimationFrame(() => box?.setSelectionRange(placed.caret, placed.caret));
-    },
   };
 
   const canSend = (value.trim().length > 0 || quotes.length > 0 || browserAnnotations.length > 0 || fileComments.length > 0 || files.attachments.length > 0 || dictation.awaitingText) && files.analyzing === 0 && !starting;
@@ -924,7 +878,7 @@ export function ThreadComposer({
       {mirrored && <div ref={magicRef} aria-hidden data-testid="thread-composer-magic"
         className={cn("pointer-events-none absolute inset-0 overflow-y-auto whitespace-pre-wrap break-words px-5 pb-2.5 pt-4 text-[15px] leading-6 text-foreground",
           !ink && "text-transparent")}>
-        <MagicWordText text={value} magic={magicRunner} commands={commands} mentions={named} agentOf={agentOf} />{"​"}
+        <MagicWordText text={value} magic={magicRunner} commands={commands} mentions={named} fileMentions={namedFiles} agentOf={agentOf} />{"​"}
       </div>}
       {dropCaret && <span aria-hidden data-testid="thread-mention-caret"
         className="pointer-events-none absolute z-10 w-0.5 rounded-full bg-accent"
