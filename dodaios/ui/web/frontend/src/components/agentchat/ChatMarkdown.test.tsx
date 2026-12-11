@@ -549,6 +549,8 @@ describe("compact media strips and inline image links", () => {
     );
     const media = screen.getByTestId("chat-media");
     expect(media.getAttribute("data-layout")).toBe("compact");
+    expect(media.className.split(/\s+/)).toContain("block");
+    expect(media.className.split(/\s+/)).not.toContain("inline-block");
     const img = screen.getByRole("img", { name: "Logo" });
     expect(img.className).toContain("max-h-[200px]");
     expect(media.textContent).not.toContain("Download · Logo");

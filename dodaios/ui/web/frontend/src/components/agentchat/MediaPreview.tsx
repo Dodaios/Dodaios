@@ -454,7 +454,7 @@ export function MediaPreview({
     return (
       <Dialog.Root open={expanded} onOpenChange={setExpanded}>
         <span
-          className={cn("inline-block max-w-full align-top", !bare && "my-2")}
+          className={cn("block min-w-0 max-w-full", !bare && "my-2")}
           data-testid="chat-media"
           data-kind="image"
           data-layout="compact"
