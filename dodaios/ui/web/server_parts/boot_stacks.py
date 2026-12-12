@@ -698,6 +698,12 @@ class BootStacksMixin(_HostBase):
     async def _run_society_routine(
         self, task_id: str, tags: tuple[str, ...], prompt: str, cancel: Any
     ) -> str | None:
+        if tags[:1] == ("thread-loop",):
+            from dodaios.agent_chat.app_service import service_from_state
+            from dodaios.agent_chat.thread_loop import dispatch
+
+            return await dispatch(service_from_state(self.app.state), task_id, tags, prompt)
+
         from dodaios.society.routine_runner import run_owned_routine
         from dodaios.society.routines import agent_id_from_tags
         from dodaios.society.runtime import current_runtime
