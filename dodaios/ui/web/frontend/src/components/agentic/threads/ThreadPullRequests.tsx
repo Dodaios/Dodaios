@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDownCircle, ArrowUpCircle, CheckCircle2, CircleHelp, FilePenLine, GitBranch, GitMerge, GitPullRequestClosed, GitPullRequestCreate, GitPullRequestDraft, GitPullRequest, ListOrdered, ArrowLeftRight } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { openLinkInIdeBrowser } from "@/components/agentic/sidePanel/browser/ideBrowserLinks";
 import { GitHubIcon, type GitHubIconName } from "../GitHubIcon";
-import { useThreadGitHub, type SessionGitHubStatus } from "../useSessionGitHub";
+import { useThreadGitHub, type Publication, type SessionGitHubStatus } from "../useSessionGitHub";
 import { PULL_REQUEST_TONE } from "../pullRequestTone";
 
 type PullRequestState = Exclude<SessionGitHubStatus["state"], "branch">;
@@ -91,7 +92,7 @@ function PullRequestRow({ request, onOpen }: { request: ThreadPullRequest; onOpe
   const t = useT();
   const look = PULL_REQUEST_LOOK[request.state];
   const sized = request.additions > 0 || request.deletions > 0;
-  return <button type="button" role="menuitem" disabled={!request.url}
+  return <button type="button" disabled={!request.url}
     data-testid={`thread-pr-card-row-${request.number}`}
     onClick={(event) => { event.stopPropagation(); if (request.url) onOpen(request.url); }}
     className="flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none disabled:cursor-default">
@@ -109,13 +110,35 @@ function PullRequestRow({ request, onOpen }: { request: ThreadPullRequest; onOpe
   </button>;
 }
 
-/**
- * The pull request mark at the end of a thread row: GitHub's symbol in
- * GitHub's colour for the thread's most pressing pull request, and how many
- * it has when there are several. Hovering it opens a card listing each pull
- * request; a click on one opens it. Nothing while the thread has none.
- */
-export function ThreadPullRequests({
+const marks = {
+  dirty: FilePenLine, local: GitBranch, push: ArrowUpCircle, diverged: ArrowLeftRight,
+  no_pr: GitPullRequestCreate, closed: GitPullRequestClosed, draft: GitPullRequestDraft,
+  open: GitPullRequest, queued: ListOrdered, unknown: CircleHelp, main: GitMerge,
+};
+const priority = Object.keys(marks) as Publication[];
+
+/** A historical PR never certifies new work or another branch of the same agent. */
+function publicationOf(status: SessionGitHubStatus | null, pending: boolean) {
+  if (!status) return null;
+  const rows = [status, ...(status.others ?? [])].filter((row) => row.owned);
+  const items = rows.map((row) => {
+    const age = Date.now() - row.fetched_at * 1000;
+    const stale = pending || (row.available && (!Number.isFinite(age) || age < -5000 || age > 120_000));
+    const state: Publication = stale || (!row.available && row.publication !== "dirty")
+      ? "unknown" : row.publication || (row.state === "merged" || row.state === "branch" ? "unknown" : row.state);
+    return { row, state, sync: stale || !row.available ? "unknown" : row.main_sync ?? "unknown" };
+  });
+  const first = items.sort((a, b) => priority.indexOf(a.state) - priority.indexOf(b.state)
+    || Number(a.sync === "current") - Number(b.sync === "current"))[0];
+  if (!first || (!first.row.publication && !first.row.number)) return null;
+  if (first.state === "main" && (status.more || items.some(({ row }) => row.shared_checkout))) {
+    return { ...first, state: "unknown" as const };
+  }
+  return first;
+}
+
+/** One focusable mark beside the thread button, with the next step and PR links. */
+export const ThreadPullRequests = memo(function ThreadPullRequests({
   sessionId,
   running,
   waiting,
@@ -127,13 +150,13 @@ export function ThreadPullRequests({
   updatedMs?: number;
 }) {
   const t = useT();
-  const { status } = useThreadGitHub(
+  const { status, pending } = useThreadGitHub(
     sessionId,
     updatedMs !== undefined ? { running, waiting, updatedMs } : undefined,
   );
-  const requests = pullRequestsOf(status);
+  const requests = useMemo(() => pullRequestsOf(status), [status]);
   const more = (status?.more ?? 0) > 0;
-  const anchor = useRef<HTMLSpanElement>(null);
+  const anchor = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [position, setPosition] = useState<CardPosition | null>(null);
@@ -156,14 +179,24 @@ export function ThreadPullRequests({
     };
   }, [position]);
 
-  if (requests.length === 0) return null;
-  const lead = PULL_REQUEST_LOOK[requests[0].state];
+  const lead = publicationOf(status, pending);
+  if (!lead) return null;
+  const { row, state, sync } = lead;
+  const integrated = state === "main";
+  const Icon = integrated && sync === "current" ? CheckCircle2
+    : integrated && sync === "behind" ? ArrowDownCircle : marks[state] ?? CircleHelp;
+  const tone = integrated ? (sync === "current" ? "text-success" : PULL_REQUEST_TONE.merged)
+    : state === "closed" ? "text-destructive" : state === "unknown" || state === "draft" ? "text-muted-foreground"
+    : state === "open" || state === "queued" ? "text-primary" : "text-warning";
+  const label = t(`ide_threads.publish_${state}`);
+  const detail = t(`ide_threads.sync_${sync}`);
+  const scope = [row.shared_checkout && t("ide_threads.shared_checkout"), row.repo, row.branch].filter(Boolean).join(" · ");
 
   const show = () => {
     clearTimeout(timer.current);
     const rect = anchor.current?.getBoundingClientRect();
     if (!rect) return;
-    setPosition(cardPosition(rect, requests.length, window.innerWidth, window.innerHeight));
+    setPosition(cardPosition(rect, requests.length + 2, window.innerWidth, window.innerHeight));
   };
   const hide = () => {
     clearTimeout(timer.current);
@@ -176,20 +209,40 @@ export function ThreadPullRequests({
   };
 
   return <>
-    <span ref={anchor} role="img" aria-label={requests.map((request) => `#${request.number} · ${t(PULL_REQUEST_LOOK[request.state].label)}`).join(", ")}
-      data-testid={`thread-prs-${sessionId}`} onMouseEnter={show} onMouseLeave={hide}
-      className={cn("flex shrink-0 items-center gap-1 text-sm font-medium tabular-nums", lead.tone)}>
-      <GitHubIcon name={lead.icon} width={16} height={16} className="shrink-0" />
-      {(requests.length > 1 || more) && <span>{requests.length}{more ? "+" : ""}</span>}
-    </span>
-    {position && createPortal(<div ref={card} role="menu" aria-label={t("ide_threads.pull_requests")}
+    <button ref={anchor} type="button" aria-label={[scope, label, detail, ...requests.map((pr) => `#${pr.number}`)].join(", ")}
+      aria-expanded={!!position} data-testid={`thread-prs-${sessionId}`} data-publication={state}
+      onFocus={show} onBlur={hide} onMouseEnter={show} onMouseLeave={hide}
+      onClick={(event) => { event.stopPropagation(); show(); }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setPosition(null);
+        if (event.key === "ArrowDown" || (event.key === "Tab" && !event.shiftKey && position)) {
+          const link = card.current?.querySelector<HTMLButtonElement>("button:enabled");
+          if (link) { event.preventDefault(); link.focus(); }
+        }
+      }}
+      className={cn("flex h-5 min-w-5 shrink-0 items-center justify-center gap-1 rounded-md text-xs font-medium tabular-nums hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", tone)}>
+      <Icon aria-hidden size={16} strokeWidth={1.85} />
+      {(requests.length > 1 || more) && <span>{requests.length || ""}{more ? "+" : ""}</span>}
+    </button>
+    {position && createPortal(<div ref={card} role="group" aria-label={label}
+      onFocus={() => clearTimeout(timer.current)} onBlur={hide}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") { anchor.current?.focus(); setPosition(null); }
+      }}
       data-testid={`thread-pr-card-${sessionId}`}
       onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={hide}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
       style={{ ...position, width: CARD_WIDTH }}
       className="fixed z-[90] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">
+      <div className={cn("px-2.5 py-2", requests.length && "mb-1 border-b border-border")}>
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <Icon aria-hidden size={16} className={cn("shrink-0", tone)} />{label}
+        </div>
+        <div className="mt-1 text-xs text-muted-foreground">{detail}</div>
+        <div className="mt-1 break-all font-mono text-xs text-muted-foreground">{scope}</div>
+      </div>
       {requests.map((request) => <PullRequestRow key={`${request.repo}#${request.number}`} request={request} onOpen={open} />)}
     </div>, document.body)}
   </>;
-}
+});
