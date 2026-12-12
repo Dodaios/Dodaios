@@ -1,4 +1,4 @@
-import { Plus, Search } from "lucide-react";
+import { GitPullRequest, Plus, Search } from "lucide-react";
 import { AssistantRow } from "@/components/layout/AssistantRow";
 import { startCodingChat } from "@/components/agentic/threads/startCodingChat";
 import { ExtensionsIcon, NodesIcon, SpeechIcon } from "@/components/icons/sectionIcons";
@@ -35,6 +35,13 @@ const PRIMARY_SECTIONS: readonly {
     labelKey: "nav.visualization",
     fallback: "Nodes",
     Icon: NodesIcon,
+    also: [],
+  },
+  {
+    id: "code-review",
+    labelKey: "nav.code_review",
+    fallback: "Code Review",
+    Icon: GitPullRequest,
     also: [],
   },
   {
@@ -89,7 +96,7 @@ function SidebarNavRow({
  * Top section of the unified sidebar:
  *  1. Top caption clearance row (matches TopBar's nav & Chat/Grid controls).
  *  2. Prominent "+ New" button to start a new coding-agent thread.
- *  3. Streamlined navigation: Search, Voice, Nodes, Plugins, Dodaios.
+ *  3. Streamlined navigation: Search, Voice, Nodes, Code Review, Plugins.
  */
 export function SidebarHead() {
   const t = useT();
@@ -105,7 +112,7 @@ export function SidebarHead() {
       {/* Primary top entry: Dodaios continuous orchestrator chat */}
       <AssistantRow prominent />
 
-      {/* Streamlined navigation list: + New coding chat, Search, Voice, Nodes, Plugins */}
+      {/* Streamlined navigation list: + New coding chat, Search, Voice, Nodes, Code Review, Plugins */}
       <nav aria-label={t("sidebar.sections")} className="flex flex-col gap-0.5">
         <button
           type="button"

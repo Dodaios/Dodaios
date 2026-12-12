@@ -30,6 +30,7 @@ const SECTION_LOCALE_CHUNKS: Partial<Record<SectionId, readonly LocaleChunk[]>> 
 };
 
 const SECTION_LOCALE_PARTITIONS: Partial<Record<SectionId, readonly DeferredLocalePartition[]>> = {
+  "code-review": ["ide"],
   "agentic-ide": ["ide"],
   "agentic-ide-classic": ["ide"],
   "chat-workspace": ["ide"],

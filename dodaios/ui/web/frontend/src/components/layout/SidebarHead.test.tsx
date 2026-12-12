@@ -36,7 +36,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("renders the streamlined unified sidebar order: Dodaios at top, then New, Search, Voice, Nodes, Plugins", () => {
+it("renders the streamlined unified sidebar order: Dodaios at top, then New, Search, Voice, Nodes, Code Review, Plugins", () => {
   render(<SidebarHead />);
   const order = [
     "sidebar-assistant",
@@ -44,6 +44,7 @@ it("renders the streamlined unified sidebar order: Dodaios at top, then New, Sea
     "sidebar-search",
     "sidebar-shortcut-dictation",
     "sidebar-shortcut-visualization",
+    "sidebar-shortcut-code-review",
     "sidebar-shortcut-plugins",
   ].map((id) => screen.getByTestId(id));
 
@@ -51,6 +52,8 @@ it("renders the streamlined unified sidebar order: Dodaios at top, then New, Sea
     expect(order[i].compareDocumentPosition(order[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
 
+  fireEvent.click(screen.getByTestId("sidebar-shortcut-code-review"));
+  expect(useEventStore.getState().activeSection).toBe("code-review");
   fireEvent.click(screen.getByTestId("sidebar-search"));
   expect(useThreadSearchStore.getState().open).toBe(true);
 });
