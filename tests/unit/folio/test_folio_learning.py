@@ -636,7 +636,7 @@ def test_the_level_rule_is_a_goal_and_is_met_with_its_numbers(tmp_path: Path) ->
     assert following.baseline == {"counted": 2, "value": 2}
 
 
-def test_a_missed_level_goal_stays_in_the_history_and_leaves_a_lesson(tmp_path: Path) -> None:
+def test_a_missed_level_goal_stays_in_the_history_with_its_cause(tmp_path: Path) -> None:
     store = FolioStore(tmp_path / "f.db")
     proposals = [proposal("p")]
     goals.review(store, "k", [], proposals, 1_000)
@@ -644,7 +644,10 @@ def test_a_missed_level_goal_stays_in_the_history_and_leaves_a_lesson(tmp_path: 
     assert goals.review(store, "k", runs, proposals, 3_000) is True
     (missed,) = store.goals("k", states=("missed",))
     assert _numbers(missed) == {"counted": 5, "value": 2} and missed.target == 3
-    lesson = store.lessons("k")[0]["text"]
+    # Nothing ran before the goal: too few runs to tell, so chance, and chance teaches nothing.
+    assert (missed.reason["cause"], missed.reason["counts"]["too_few"]) == ("chance", True)
+    assert store.lessons("k") == []
+    lesson = goals.lesson(missed, missed.result)
     assert "2 of 5 level-1 runs merged unchanged, the goal was 3" in lesson
     (again,) = _open(store, "level")
     assert again.subject == "1" and again.baseline == {"counted": 5, "value": 2}
@@ -689,11 +692,15 @@ def test_a_source_is_asked_to_propose_better_work(
     (done,) = store.goals("k", states=(state,))
     assert done.kind == "source" and _numbers(done) == {"counted": 4, "value": value}
     lessons = [row["text"] for row in store.lessons("k")]
+    assert lessons == [], "a met goal teaches nothing, and neither does a miss by chance"
     if state == "missed":
-        assert "2 of 4 proposals from the source 'scout' were declined or discarded" in lessons[0]
+        # 2 of 4 went well against 1 of 3 before: within what the baseline explains.
+        assert done.reason["cause"] == "chance"
+        said = goals.lesson(done, done.result)
+        assert "2 of 4 proposals from the source 'scout' were declined or discarded" in said
         assert _open(store, "source") != [], "two of its last four: the goal is set again"
     else:
-        assert lessons == [] and _open(store, "source") == []
+        assert _open(store, "source") == []
 
 
 @pytest.mark.parametrize(
@@ -718,10 +725,12 @@ def test_many_follow_up_orders_become_a_goal(
     goals.review(store, "k", calm + pushed + next_runs, proposals, 500)
     done = [g for g in store.goals("k", states=(state,)) if g.kind == "nudges"]
     assert [_numbers(g) for g in done] == [{"counted": 5, "value": value}]
-    told = [row["text"] for row in store.lessons("k") if "follow-up orders" in row["text"]]
-    assert bool(told) is (state == "missed")
-    if told:
-        assert "the median over 5 runs was 2, the goal was at most 1" in told[0]
+    assert store.lessons("k") == [], "a met goal teaches nothing, and neither does chance"
+    if state == "missed":
+        (missed,) = done
+        assert missed.reason["cause"] == "chance"
+        said = goals.lesson(missed, missed.result)
+        assert "the median over 5 runs was 2, the goal was at most 1" in said
 
 
 def test_never_more_than_two_goals_are_open(tmp_path: Path) -> None:

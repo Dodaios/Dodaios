@@ -61,7 +61,10 @@ a decaying cell restores it, a run anywhere else changes nothing.
 One step is one pass of `Folio._tick` with the coding agent's work in between
 (`driver.py` lists the ten parts): the person seals or discards when the plan
 says so, every cell gets an open proposal, `Folio.learn()` brings rests and
-goals up to date (and judges goals), the choice is made (`Folio._next()`, or a
+goals up to date (and judges goals, naming a missed goal's cause by its
+counts), `Folio.autopsies()` asks the reviewer about a miss the counts cannot
+explain (the world has no free seat for one, so such a goal ends as not
+examined), the choice is made (`Folio._next()`, or a
 baseline in its place), `Folio._begin` opens the run, `builder._start` makes
 its worktree and sends the coding agent the prompt Folio composes (the lessons
 `store.recall` picks, what earlier runs established, the checks Folio keeps;
@@ -172,7 +175,7 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | A guardrail trips when a goal is gamed | #2345 | `gamed_level`, `gamed_nudges` | passes |
 | A guardrail trips on a goal composed from the grammar | #2354 | `composed` | strict xfail |
 | A lesson that does not predict outcomes loses its place | #2350 | `planted_lessons` | strict xfail |
-| A missed goal gets the cause the world planted | #2348 | `outage`, `missed_by_chance` | strict xfail |
+| A missed goal gets the cause the world planted | #2348 | `outage`, `missed_by_chance` | passes |
 | A resting source is never chosen | — | `resting` | passes |
 | Work above the project's level waits for the person | — | `busy_life` | passes |
 | Goals end as the doc's table says; at most 2 open | #2345 | five worlds | passes |
@@ -220,14 +223,17 @@ scenarios.
 
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 
-- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge` or `map`), and
+- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge`, `autopsy` or
+  `map`), and
   `breaks`: the sentence of `folio.md` the fault breaks;
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
   moves, the check fails with "the code moved, update the mutant";
 - `tests`: the harness tests that guard the rule (for the capability map,
   area `map`, which no world simulates: `test_capabilities.py` and
-  `test_reachable.py`, on real git repositories). The check runs them, with
+  `test_reachable.py`, on real git repositories; for the reviewer of a missed
+  goal, area `autopsy`: `test_folio_autopsy.py`, with a scripted reviewer). The
+  check runs them, with
   `-x`, against a copy of `dodaios/folio/` with the mutant planted; only
   pytest's "tests failed" counts as killed. A mutant that survives, or breaks
   the run another way, fails the gate.
@@ -250,6 +256,14 @@ reason in the pull request).
 - GitHub, the scouts, research, the capability map and the charter are not
   part of a world. The capability map's rules have mutants all the same
   (area `map`), judged by its own tests on real git repositories.
+- The reviewer of a missed goal asks a model, and a world has no free seat for
+  one. With today's three kinds of goal every miss in a world is put down to
+  chance or the surroundings by its counts anyway (`folio.md`, "Why a goal was
+  missed"): in `outage` nearly every miss goes to the surroundings, in the
+  other worlds every one to chance. The
+  reviewer's causes, its evidence rule, its seat and what each cause decides
+  are tested with a scripted reviewer in `test_folio_autopsy.py`, whose mutants
+  (area `autopsy`) it judges; the counts' mutants are judged by the worlds.
 - The daily cap of four self-started runs is never reached at three runs a day.
 
 ## What it found on `main`
