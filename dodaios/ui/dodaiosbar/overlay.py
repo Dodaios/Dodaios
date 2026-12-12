@@ -2052,7 +2052,7 @@ class JarvisBarOverlay:
             if action == "talk":
                 self._call_ring_started_t = time.perf_counter()
             if action == "compose":
-                callback = self._on_compose or self._on_show_window
+                callback = self._on_compose
                 if callback is not None:
                     callback()
                 return

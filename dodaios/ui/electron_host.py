@@ -266,11 +266,29 @@ class ElectronDesktopHost:
 
     # ---- DesktopApp shell contract -----------------------------------------
 
+    def _repeatable_window_request(
+        self, method: str, path: str, body: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Retry only window reads and idempotent show requests after a lost socket.
+
+        Windows can abort an idle keep-alive connection on the first click
+        (WSAECONNABORTED, 10053). The transport discards the failed connection
+        before returning, so a second call uses a fresh one. Never replay a
+        toggle, close, or navigation to new content.
+        """
+        result = self._rpc(method, path, body)
+        if not result.get("ok") and result.get("reason") in {
+            "ConnectionAbortedError", "ConnectionResetError", "RemoteDisconnected",
+            "BrokenPipeError", "TimeoutError", "URLError",
+        }:
+            return self._rpc(method, path, body)
+        return result
+
     def focus_window(self) -> dict[str, Any]:
-        return self._rpc("POST", "/window/focus", {})
+        return self._repeatable_window_request("POST", "/window/focus", {})
 
     def window_chrome_snapshot(self) -> dict[str, Any]:
-        res = self._rpc("GET", "/window/chrome")
+        res = self._repeatable_window_request("GET", "/window/chrome")
         if not res.get("ok"):
             return {"ok": False, "frameless": False, "controls": "none", "shell": "electron"}
         return res
@@ -288,14 +306,14 @@ class ElectronDesktopHost:
         self, view: str, *, title: str = "", url_path: str = "",
         anchor: dict[str, int] | None = None,
     ) -> dict[str, Any]:
-        return self._rpc(
-            "POST",
-            "/window/detach",
-            {"view": view, "title": title, "url_path": url_path, "anchor": anchor},
-        )
+        body = {"view": view, "title": title, "url_path": url_path, "anchor": anchor}
+        if view == "quick-chat":
+            # The shell focuses an existing bar chat without reloading its draft.
+            return self._repeatable_window_request("POST", "/window/detach", body)
+        return self._rpc("POST", "/window/detach", body)
 
     def detached_views_snapshot(self) -> list[str]:
-        res = self._rpc("GET", "/window/detached")
+        res = self._repeatable_window_request("GET", "/window/detached")
         views = res.get("views")
         return [str(v) for v in views] if isinstance(views, list) else []
 

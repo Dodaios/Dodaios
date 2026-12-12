@@ -937,19 +937,17 @@ class BackendBoot:
         app._install_focus_route(server)
 
     async def _on_compose_requested(self, event: Any) -> None:
-        if event.source == "bar_fallback":
-            await asyncio.to_thread(self.app._focus_window_now)
-            return
         if event.source != "jarvis_bar":
             await self.app._on_show_window_requested(event)
             return
         result = await asyncio.to_thread(self.app.open_detached_window, "quick-chat")
         if not result.get("ok"):
-            # A host without secondary windows can still show the conversation.
+            # A secondary-window failure must leave the workspace and the
+            # native bar where they are. Only the explicit main-chat action
+            # may navigate away from the person's current work.
             from loguru import logger
 
             logger.warning("Quick chat unavailable: {}", result.get("reason"))
-            await self.server.bus.publish(self.heavy.ComposeRequested(source="bar_fallback"))
 
     def setup_workflows(self) -> None:
         """Workflow store, runner and scheduler (not fatal on failure)."""

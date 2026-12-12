@@ -587,7 +587,7 @@ class SubprocessBarOverlay:
                     cb_show()
             elif event == "compose":
                 self._chat_anchor = msg.get("anchor")
-                callback = self._on_compose or self._on_show_window
+                callback = self._on_compose
                 if callback is not None:
                     callback()
             elif event == "speaker_toggle":
