@@ -10948,6 +10948,7 @@
     "started_by_lead": "Iniciado por {name}",
     "started_by_agent": "Iniciado por um agente do Dodaios",
     "runs_in_cloud": "Roda na nuvem do provedor",
+    "open_cloud_session": "Abrir em {cloud}",
     "pr_state_open": "Aberto",
     "pr_state_draft": "Rascunho",
     "pr_state_queued": "Na fila de merge",
@@ -12601,10 +12602,6 @@
       "paper": {
         "name": "Papel",
         "description": "Papel creme quente com tinta castanha, sem animação."
-      },
-      "winter": {
-        "name": "Inverno",
-        "description": "Azul ártico gelado e neve fresca com flocos a cair devagar."
       }
     }
   },
