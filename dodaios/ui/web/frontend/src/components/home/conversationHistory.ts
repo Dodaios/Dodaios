@@ -1,5 +1,7 @@
 import { createContext } from "react";
 import type { TimelineItem, TurnBlock } from "@/components/agentchat/reduce";
+import { isNodeSlug } from "@/components/nodes/nodeModel";
+import { splitNodeRef } from "@/store/nodePeek";
 
 /** Set only around the assistant's own conversation, including its bar view. */
 export const AssistantHistory = createContext(false);
@@ -40,6 +42,15 @@ export function conversationHistory(items: TimelineItem[]): TimelineItem[] {
     // Some real messages arrive through the notice stream. Default to
     // excluding new system events instead of rendering their raw text.
     switch (item.kind) {
+      case "report": {
+        // The node card owns the live editor's automatic open. Keep it
+        // throughout the build and on replay, without exposing log reports.
+        const ref = item.data.artifact;
+        if (item.text.trim() && typeof ref === "string" && isNodeSlug(splitNodeRef(ref)?.slug)) {
+          visible.push(item);
+        }
+        break;
+      }
       case "call_recap":
         if (item.status !== "empty" || Number(item.data.duration_s) !== 0) visible.push(item);
         break;
