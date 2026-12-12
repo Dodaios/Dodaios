@@ -279,6 +279,10 @@ async def test_acp_thread_turn_spawns_in_turn_host_and_carries_on_across_restart
             cancel=asyncio.Event(),
         )
 
+        # The test agent has no installed model catalog. Keep discovery out of
+        # the handshake deadline while exercising the real host and ACP stream.
+        monkeypatch.setattr(_drive._rc, "read_agy_models_for_turn", lambda _model: [])
+        monkeypatch.setattr(_drive._rc, "_agy_catalog_cached", lambda: [])
         monkeypatch.setitem(_drive._PLANNERS, "agy-cli", lambda **kw: plan)
 
         first_turn = asyncio.create_task(
