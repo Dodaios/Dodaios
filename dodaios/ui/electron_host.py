@@ -210,7 +210,7 @@ class ElectronDesktopHost:
             elif kind == "chat_visibility" and self.on_chat_visibility:
                 try:
                     self.on_chat_visibility(payload.get("visible") is True)
-                except Exception:
+                except (OSError, RuntimeError):
                     log.exception("Could not switch between the bar and its chat")
             elif kind == "error":
                 self._ready_error = str(payload.get("error") or "Electron shell error")

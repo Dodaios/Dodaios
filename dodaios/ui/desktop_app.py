@@ -39,6 +39,7 @@ from dodaios.ui.section_windows import (
     bar_anchor,
     bind_bar_visibility,
     detached_window_options,
+    detached_window_path,
     detached_window_size,
     section_window,
     set_chat_expanded,
@@ -4052,14 +4053,12 @@ class DesktopApp:
     def _open_detached_window(self, view: str, query: str) -> dict[str, Any]:
         requested = view
         view = section_window(view)
-        suffix = f"&{query}" if query else ""
-        identity = f"&window={view}" if requested != view else ""
-        fallback = f"/?view={requested}&solo=1{identity}{suffix}"
+        fallback = detached_window_path(requested, view, query)
         if view not in DETACHABLE_VIEWS:
             return {"ok": False, "reason": "unknown_view"}
         from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
 
-        anchor = bar_anchor(self) if view == "quick-chat" else None
+        anchor = bar_anchor(self, view)
         if (host := active_electron_host(self)) is not None:
             if view == "quick-chat":
                 host.on_chat_visibility = lambda visible: set_chat_expanded(self, visible)

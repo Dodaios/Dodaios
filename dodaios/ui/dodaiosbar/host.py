@@ -99,8 +99,8 @@ def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
         # no change here. The surface re-validates against the one canonical
         # tuple (``dodaios.ui.dodaiosbar.modes.MODES``).
         _call(surface, "show", str(msg.get("mode", "listen")))
-    elif op == "hide":
-        _call(surface, "hide")
+    elif op in ("hide", "release_startup_gate", "reassert_z_order", "hide_comment"):
+        _call(surface, op)
     elif op == "chat_expanded":
         _call(surface, "set_chat_expanded", bool(msg.get("expanded")))
     elif op == "set_level":
@@ -124,10 +124,6 @@ def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
         # Live flag flip — the same plain attribute write the in-process
         # set_bar_persistent path performs (no Tk marshal needed).
         surface._persistent = bool(msg.get("enabled", True))  # noqa: SLF001
-    elif op == "release_startup_gate":
-        _call(surface, "release_startup_gate")
-    elif op == "reassert_z_order":
-        _call(surface, "reassert_z_order")
     elif op == "play_animation":
         _call(
             surface,
@@ -144,8 +140,6 @@ def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
             str(msg.get("text", "")),
             int(msg.get("duration_ms", 30000)),
         )
-    elif op == "hide_comment":
-        _call(surface, "hide_comment")
     elif op == "set_style":
         # The orb window keeps the voice orb whatever style is named. The bar
         # has no styles, so there the op degrades to the no-op _call() logs.

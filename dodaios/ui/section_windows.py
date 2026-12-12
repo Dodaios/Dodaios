@@ -49,7 +49,16 @@ def detached_window_size(view: str, screen: tuple[int, int] | None) -> tuple[int
     return width, height
 
 
-def bar_anchor(app: Any) -> dict[str, int] | None:
+def detached_window_path(requested: str, owner: str, query: str) -> str:
+    """Deep-link to the requested view while retaining its native window identity."""
+    suffix = f"&{query}" if query else ""
+    identity = f"&window={owner}" if requested != owner else ""
+    return f"/?view={requested}&solo=1{identity}{suffix}"
+
+
+def bar_anchor(app: Any, view: str) -> dict[str, int] | None:
+    if view != "quick-chat":
+        return None
     bar = getattr(app, "_orb", None)
     anchor = getattr(bar, "chat_anchor", None)
     return anchor() if callable(anchor) else None
