@@ -787,9 +787,9 @@ def import_browser_profile(
     if not _PROFILE_ID_RE.fullmatch(profile_id):
         profile_id = f"{kind}-{secrets.token_hex(6)}"
 
-    root = _profiles_root(data_dir)
-    target = (root / profile_id).resolve()
-    target.mkdir(parents=True, exist_ok=True)
+    root = _profiles_root(data_dir).resolve()
+    target = root / profile_id
+    target.mkdir(parents=True, exist_ok=False)
 
     if kind in _CHROMIUM_BROWSERS:
         items, cookie_count, bookmark_count = _import_chromium_data(resolved_source, target)
@@ -882,10 +882,18 @@ def delete_imported_profile(profile_id: str, *, data_dir: Path | None = None) ->
         raise ValueError(f"Invalid profile id: {profile_id!r}")
 
     root = _profiles_root(data_dir).resolve()
-    target = (root / profile_id).resolve()
-    if target.parent != root:
-        raise ValueError(f"Invalid profile id: {profile_id!r}")
-    if not target.exists():
+    if not root.is_dir():
         return False
+    target = next((child for child in root.iterdir() if child.name == profile_id), None)
+    if target is None:
+        return False
+    if target.is_symlink() or target.resolve() != target or not target.is_dir():
+        raise ValueError("Invalid profile directory.")
+    manifest = target / "manifest.json"
+    if not manifest.is_file() or manifest.is_symlink():
+        raise ValueError("Missing or invalid profile manifest.")
+    record = json.loads(manifest.read_text(encoding="utf-8"))
+    if not isinstance(record, dict) or record.get("id") != target.name:
+        raise ValueError("Profile manifest does not match the directory.")
     shutil.rmtree(target)
     return True

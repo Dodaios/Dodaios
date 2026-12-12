@@ -2091,19 +2091,6 @@ class VoiceConfig(BaseModel):
     """
     model_config = ConfigDict(extra="allow")
 
-    # Realtime tool exposure (ADR-0035, 2026-08-19). "hybrid" (default): the
-    # live model calls every Jarvis tool itself — the supervisor catalog minus
-    # the computer-use vehicles, rendered compactly under
-    # ``realtime_tool_declaration_budget_tokens`` — plus one ``jarvis_action``
-    # function for computer use, screen looks and any capability it has no
-    # function for; the Tool Model runs only those delegated turns. "delegate":
-    # the pre-ADR-0035 default — one compact jarvis_action function, every
-    # action turn goes to the key-aware router Brain. "direct": the whole
-    # dynamic catalog natively and no jarvis_action (diagnostic; a live
-    # reproduction on a TPM-metered wire cost ~26k input tokens per response,
-    # BUG-051). Read once per session; unknown values fail closed to
-    # "delegate".
-    realtime_tool_mode: str = "hybrid"
     # Token bound (chars / 4) for tool declarations; overflow is dropped by priority and logged
     # (still reachable via jarvis_action). A provider capability (AP-21) may lower it. 0 = off.
     realtime_tool_declaration_budget_tokens: int = 0

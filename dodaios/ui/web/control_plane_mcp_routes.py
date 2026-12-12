@@ -43,8 +43,19 @@ def control_plane_list_tools() -> dict[str, Any]:
 @router.post("/call")
 def control_plane_call_tool(body: ControlPlaneCallBody) -> dict[str, Any]:
     """Invoke one control-plane MCP tool by name."""
+    arguments = body.arguments
+    if body.tool.strip() in {"dodaios_project_read", "dodaios_project_run_action"}:
+        from dodaios.agentic_ide.thread_folders import allowed_thread_folder
+
+        raw = arguments.get("folder")
+        if not isinstance(raw, str) or not raw.strip():
+            raise HTTPException(status_code=422, detail="Project folder required.")
+        folder = allowed_thread_folder(raw)
+        if folder is None:
+            raise HTTPException(status_code=403, detail="Select a connected project folder.")
+        arguments = {**arguments, "folder": str(folder)}
     try:
-        return call_control_plane_tool(body.tool, body.arguments)
+        return call_control_plane_tool(body.tool, arguments)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Unknown control-plane tool") from exc
     except ValueError as exc:

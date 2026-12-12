@@ -258,10 +258,8 @@ def test_gemini_browser_audio_uses_native_desktop_audio_on_webkitgtk(monkeypatch
     assert realtime_browser_audio(config) is True
 
 
-def test_realtime_tool_mode_defaults_to_hybrid_native_tools() -> None:
-    """ADR-0035: the live model holds the catalog itself; the Tool Model is
-    for computer use. ``delegate`` and ``direct`` remain explicit choices."""
-    assert VoiceConfig().realtime_tool_mode == "hybrid"
+def test_only_the_declaration_budget_is_configurable() -> None:
+    assert "realtime_tool_mode" not in VoiceConfig.model_fields
     # 0 = unbounded: the whole catalog is declared (maintainer mandate
     # 2026-08-24 — declaration budgets are not a cost lever).
     assert VoiceConfig().realtime_tool_declaration_budget_tokens == 0

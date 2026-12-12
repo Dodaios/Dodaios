@@ -345,7 +345,7 @@ async def test_acp_turn_finishing_while_unwatched_closes_stdin_and_spools(
 ) -> None:
     """An ACP turn that answers while no app is attached has stdin closed and spools cleanly."""
     monkeypatch.setattr(turn_host, "_IDLE_POLL_S", 0.05)
-    host, task, port = await _start_host(tmp_path, idle_exit_s=0.3, unwatched_stdin_s=0.15)
+    host, task, port = await _start_host(tmp_path, unwatched_stdin_s=0.15)
     store = AgentChatStore(":memory:")
     try:
         session = store.create_session(
@@ -423,7 +423,9 @@ async def test_acp_turn_finishing_while_unwatched_closes_stdin_and_spools(
             ).encode("utf-8")
         )
         await cli.stdin.drain()
-        # Detach immediately: the agent answers id=3 while unwatched, host closes stdin & spools.
+        # Arm the short idle timeout only once the CLI is running. The initial
+        # handshake can take longer than this on shared Windows runners.
+        monkeypatch.setattr(host, "_idle_exit_s", 0.3)
         client.detach()
         await asyncio.wait_for(task, timeout=15)
         del host

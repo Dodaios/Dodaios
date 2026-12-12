@@ -189,3 +189,20 @@ class TestUnknownToolAndRoutes:
             json={"tool": "dodaios_visual_verify", "arguments": {}},
         )
         assert invalid_resp.status_code == 422
+
+
+def test_http_project_calls_are_scoped_to_open_folders(tmp_path, monkeypatch):
+    from dodaios.agentic_ide import thread_folders
+
+    project = tmp_path / "workspace"
+    project.mkdir()
+    monkeypatch.setattr(thread_folders, "_known_roots", lambda: [project])
+    client = _make_client()
+    route = "/api/agentic-ide/control-plane/call"
+    for tool in ("dodaios_project_read", "dodaios_project_run_action"):
+        body = {"tool": tool, "arguments": {"folder": str(tmp_path), "action_id": "missing"}}
+        assert client.post(route, json=body).status_code == 403
+    result = client.post(route, json={
+        "tool": "dodaios_project_read", "arguments": {"folder": str(project)},
+    })
+    assert result.status_code == 200 and result.json()["folder"] == str(project.resolve())

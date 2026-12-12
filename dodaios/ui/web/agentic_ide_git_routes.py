@@ -885,7 +885,7 @@ class ProjectScriptRunRequest(BaseModel):
 def get_project_scripts(folder: str) -> dict:
     from dodaios.agentic_ide.project_scripts import load_project_scripts
 
-    return load_project_scripts(folder).to_dict()
+    return load_project_scripts(_thread_folder(folder)).to_dict()
 
 
 @router.post("/project-scripts/run", summary="Run a configured project script or worktree setup")
@@ -893,10 +893,10 @@ def run_project_script(req: ProjectScriptRunRequest) -> dict:
     from dodaios.agentic_ide.project_scripts import run_project_action, run_worktree_setup
 
     if req.mode == "setup":
-        return run_worktree_setup(req.folder).to_dict()
+        return run_worktree_setup(_thread_folder(req.folder)).to_dict()
     if not req.action_id.strip():
         raise HTTPException(status_code=422, detail="action_id is required")
     try:
-        return run_project_action(req.folder, req.action_id.strip()).to_dict()
+        return run_project_action(_thread_folder(req.folder), req.action_id.strip()).to_dict()
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
