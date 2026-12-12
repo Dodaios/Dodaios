@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
 from datetime import datetime
 from typing import Annotated, Any, Literal
@@ -41,6 +42,7 @@ Sha = Annotated[str, Query(pattern=r"^[a-f0-9]{40}$")]
 
 def _attribute(request: Request, rows: list[dict[str, Any]], *, investigate: bool = False) -> None:
     from dodaios.agent_chat.catalog import provider_row
+    from dodaios.agent_chat.store_reviews import review_threads
     from dodaios.ui.web.agent_chat_routes import _service
 
     indexed = {(row["repo"].casefold(), row["number"]): row for row in rows}
@@ -53,7 +55,7 @@ def _attribute(request: Request, rows: list[dict[str, Any]], *, investigate: boo
             )
             for key, pr in indexed.items()
         }
-        for link in _service(request).store.review_threads(opened, investigate=investigate):
+        for link in review_threads(_service(request).store, opened, investigate=investigate):
             pr = indexed[(link["repo"].casefold(), link["number"])]
             provider = provider_row(link.get("provider", ""))
             pr.setdefault("agents", []).append(
@@ -64,7 +66,7 @@ def _attribute(request: Request, rows: list[dict[str, Any]], *, investigate: boo
                     "model": link.get("model", ""),
                 }
             )
-    except Exception as exc:
+    except (HTTPException, sqlite3.Error, ValueError, TypeError, KeyError) as exc:
         # A detached chat service must not prevent reviewing on a headless server.
         logger.warning("Review thread lookup unavailable: {}", type(exc).__name__)
 

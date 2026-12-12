@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from dodaios.agent_chat.store import AgentChatStore
+from dodaios.agent_chat.store_reviews import review_threads
 from dodaios.agentic_ide import code_review, github_link
 from dodaios.ui.web.code_review_routes import router
 
@@ -61,9 +62,9 @@ def test_attribution_uses_opening_turn_and_repository() -> None:
         "url": "https://github.com/org/project/pull/7",
     }
     store.save_thread_prs(sid, [row])
-    assert not store.review_threads({("other/project", 7): at})
-    assert not store.review_threads({("org/project", 8): at})
-    result = store.review_threads({("org/project", 7): at})
+    assert not review_threads(store, {("other/project", 7): at})
+    assert not review_threads(store, {("org/project", 8): at})
+    result = review_threads(store, {("org/project", 7): at})
     assert len(result) == 1
     assert (result[0]["provider"], result[0]["model"]) == ("first", "original")
 
@@ -88,8 +89,8 @@ def test_creation_receipt_requires_matching_time() -> None:
             "payload": {"call_id": "c", "output": "https://github.com/org/project/pull/7"},
         },
     )
-    assert not store.review_threads({("org/project", 7): at - 90000}, investigate=True)
-    found = store.review_threads({("org/project", 7): at + 1000}, investigate=True)
+    assert not review_threads(store, {("org/project", 7): at - 90000}, investigate=True)
+    found = review_threads(store, {("org/project", 7): at + 1000}, investigate=True)
     assert [r["session_id"] for r in found] == [session.session_id]
     assert "provider" not in found[0]
 

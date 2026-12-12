@@ -132,6 +132,8 @@ def _revision(token: str, repo: str, number: int, head: str, base: str) -> dict[
 
 
 def _rest(token: str, endpoint: str, payload: dict[str, Any] | None = None) -> Any:
+    import httpx
+
     try:
         response = _POOL.client().request(
             "GET" if payload is None else "POST",
@@ -155,7 +157,7 @@ def _rest(token: str, endpoint: str, payload: dict[str, Any] | None = None) -> A
         return response.json()
     except GitHubError:
         raise
-    except Exception as exc:
+    except (httpx.HTTPError, ValueError, OSError) as exc:
         logger.debug("Review request failed: {}", type(exc).__name__)
         raise GitHubError("GitHub could not be reached.", code="unreachable") from exc
 
@@ -196,6 +198,21 @@ def _change_label(token: str, repo: str, pr_id: str, name: str, *, add: bool) ->
         raise GitHubError("Label update refused.", code="refused")
 
 
+def _review_body(
+    pr: dict[str, Any], action: str, head: str, text: str, comments: list[dict[str, Any]]
+) -> dict[str, Any]:
+    if action != "COMMENT" and (pr["viewerDidAuthor"] or pr["isDraft"]):
+        raise GitHubError("Cannot review this pull request.", code="refused")
+    if not text.strip() and (action == "REQUEST_CHANGES" or (action == "COMMENT" and not comments)):
+        raise GitHubError("A comment is required.", code="invalid")
+    body: dict[str, Any] = {"event": action, "commit_id": head}
+    if text.strip():
+        body["body"] = text.strip()
+    if comments:
+        body["comments"] = comments
+    return body
+
+
 def submit(
     token: str,
     repo: str,
@@ -212,17 +229,7 @@ def submit(
     if pr["state"] != "OPEN":
         raise GitHubError("This pull request is closed.", code="stale")
     if action in ("APPROVE", "REQUEST_CHANGES", "COMMENT"):
-        if action != "COMMENT" and (pr["viewerDidAuthor"] or pr["isDraft"]):
-            raise GitHubError("Cannot review this pull request.", code="refused")
-        if not text.strip() and (
-            action == "REQUEST_CHANGES" or (action == "COMMENT" and not comments)
-        ):
-            raise GitHubError("A comment is required.", code="invalid")
-        body: dict[str, Any] = {"event": action, "commit_id": head}
-        if text.strip():
-            body["body"] = text.strip()
-        if comments:
-            body["comments"] = comments
+        body = _review_body(pr, action, head, text, comments)
         _rest(token, f"{repo}/pulls/{number}/reviews", body)
         return
     if action == "REVIEWER" and text.strip():
