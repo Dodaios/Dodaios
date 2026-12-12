@@ -813,10 +813,7 @@ async def _drive_cli(
     kept_title = title_tracker.kept
 
     def _keep_conversation() -> None:
-        # The CLI names its conversation in its first lines. The session takes
-        # it at once: a first turn cut off before its end (a reboot, a crash)
-        # left the thread without it, and the next message then started a new
-        # conversation that knew nothing of the work so far (2026-11-12).
+        # Save the first conversation ID immediately so a restart can resume this thread.
         named = getattr(state, "vendor_session", None)
         if not named:
             return

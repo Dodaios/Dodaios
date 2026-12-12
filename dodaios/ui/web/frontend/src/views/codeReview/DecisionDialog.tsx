@@ -1,3 +1,4 @@
+import { BrandedSelect } from "@/components/ui/select";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useState } from "react";
 import { errorKey, keyOf, submit, urlOf, useText, type Detail, type LineNote } from "./api";
@@ -27,16 +28,19 @@ export function DecisionDialog({ pr, initial, label, notes, close, completed }: 
   }
   return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) close(); }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-[100] bg-black/40"/>
+      <Dialog.Overlay className="fixed inset-0 z-[100] bg-scrim/40"/>
       <Dialog.Content className="cr-modal fixed left-1/2 top-1/2 z-[101] max-h-[85vh] w-[min(460px,92vw)] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-auto rounded-2xl border border-border bg-popover p-5 text-sm text-popover-foreground shadow-xl">
         <Dialog.Title className="text-base font-semibold">{t(review ? "review" : action)}</Dialog.Title>
         <Dialog.Description className="break-all text-muted-foreground">{keyOf(pr)} · {pr.headRefOid.slice(0, 8)} · {pr.headRefName} → {pr.baseRefName}</Dialog.Description>
         {action === "copy" && <input readOnly className="cr-input" onFocus={(e) => e.target.select()} value={urlOf(pr)}/>}
-        {review && <select className="cr-input" aria-label={t("review")} value={action} onChange={(e) => choose(e.target.value)} disabled={busy}>
-          <option value="COMMENT">{t("COMMENT")}</option>
-          {!pr.viewerDidAuthor && !pr.isDraft && <><option value="APPROVE">{t("APPROVE")}</option>
-            <option value="REQUEST_CHANGES">{t("REQUEST_CHANGES")}</option></>}
-        </select>}
+        {review && <BrandedSelect className="cr-input" ariaLabel={t("review")} value={action}
+          onValueChange={choose} disabled={busy} options={[
+            { value: "COMMENT", label: t("COMMENT") },
+            ...(!pr.viewerDidAuthor && !pr.isDraft ? [
+              { value: "APPROVE", label: t("APPROVE") },
+              { value: "REQUEST_CHANGES", label: t("REQUEST_CHANGES") },
+            ] : []),
+          ]} />}
         {review && notes.map((n) => <p key={n.path + n.side + n.line} className="break-words rounded bg-muted p-2"><strong>{n.path}:{n.line}</strong> {n.body}</p>)}
         {action === "REMOVE_LABEL" && <strong>{text}</strong>}
         {(action === "ADD_LABEL" || action === "REVIEWER") && <>
@@ -46,9 +50,8 @@ export function DecisionDialog({ pr, initial, label, notes, close, completed }: 
         </>}
         {action === "ENABLE" && <>
           <p>{t("warning")}</p>
-          <select className="cr-input" value={method} onChange={(e) => select(e.target.value)} disabled={busy} aria-label={t("auto")}>
-            {methods.map((m) => <option key={m}>{m}</option>)}
-          </select>
+          <BrandedSelect className="cr-input" value={method} onValueChange={select}
+            disabled={busy} ariaLabel={t("auto")} options={methods.map(m => ({ value: m, label: m }))} />
         </>}
         {(review || action === "TITLE") && <textarea className="cr-input" rows={review ? 5 : 2}
           aria-label={t(review ? "COMMENT" : "title")} placeholder={t("COMMENT")} maxLength={action === "TITLE" ? 256 : 65536}

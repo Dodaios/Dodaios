@@ -1,3 +1,4 @@
+import { BrandedSelect } from "@/components/ui/select";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowUp, Bot, ChevronDown, MessageSquare, Settings2, Square } from "lucide-react";
 import { createAgentChatStore } from "@/store/agentChat";
@@ -60,10 +61,9 @@ export function ReviewChat({ pr }: { pr: Detail }) {
         <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
           <Bot size={16}/>
           {session ? <span>{provider?.label} · {draft.model}</span> :
-            <select className="min-w-0 max-w-48 bg-background" aria-label={t("agent")} value={draft.provider}
-              onChange={(e) => void store.getState().setDraft({ provider: e.target.value })}>
-              {options.map((p) => <option value={p.id} key={p.id} disabled={!p.connected}>{p.label}</option>)}
-            </select>}
+            <BrandedSelect className="min-w-0 max-w-48 bg-background" ariaLabel={t("agent")}
+              value={draft.provider} onValueChange={provider => void store.getState().setDraft({ provider })}
+              options={options.map(p => ({ value: p.id, label: p.label, disabled: !p.connected }))} />}
           <button className="cr-link" onClick={() => setValue([value, criteria.trim() || t("criteria")].filter(Boolean).join("\n"))}>{t("ai")}</button>
           <button className="cr-icon" aria-label={t("criteriaLabel")} onClick={() => configure(!settings)}><Settings2 size={15}/></button>
           <button className="cr-icon ml-auto" aria-label={t("less")} onClick={() => expand(false)}><ChevronDown size={16}/></button>

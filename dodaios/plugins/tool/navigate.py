@@ -37,6 +37,7 @@ KNOWN: frozenset[str] = frozenset(
         "costs",
         "clis",
         "cli-test-hub",
+        "code-review",
         "board",
         "languages",
         "profile",

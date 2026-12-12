@@ -75,7 +75,7 @@ def test_filename_guards_windows_reserved_device_name():
 
 
 def test_filename_falls_back_when_empty_after_sanitize():
-    assert agent_instructions.instructions_filename(make_config(name="...")) == "Assistant.md"
+    assert agent_instructions.instructions_filename(make_config(name="...")) == "Dodaios.md"
 
 
 # --------------------------------------------------------------------------- #

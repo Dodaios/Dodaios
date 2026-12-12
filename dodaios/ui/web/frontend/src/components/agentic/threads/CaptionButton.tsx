@@ -45,7 +45,7 @@ export function CaptionDialog({ title, folder, description, close, children, bus
   const t = useT();
   return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) close(); }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-[130] bg-black/45" />
+      <Dialog.Overlay className="fixed inset-0 z-[130] bg-scrim/45" />
       <Dialog.Content className="fixed left-1/2 top-1/2 z-[131] max-h-[90vh] w-[min(512px,94vw)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl border border-border bg-popover p-5 text-sm text-popover-foreground shadow-float">
         <Dialog.Title className="pr-7 text-base font-semibold">{title}</Dialog.Title>
         <Dialog.Description title={folder} className="mb-4 mt-1 text-sm leading-5 text-muted-foreground">{description || folder}</Dialog.Description>

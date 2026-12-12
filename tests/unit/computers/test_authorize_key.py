@@ -20,6 +20,13 @@ OLD_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIold"
 
 
 def _run(home: Path) -> None:
+    shell_dir = Path(str(SH)).parent
+    paths = [str(shell_dir)]
+    if os.name == "nt":
+        # Utilities in Git for Windows can depend on DLLs in the matching runtime.
+        git_root = shell_dir.parent.parent if shell_dir.parent.name == "usr" else shell_dir.parent
+        paths.extend(str(git_root / part / "bin") for part in ("usr", "mingw64", "clangarm64"))
+    paths.append(os.defpath)
     subprocess.run(  # noqa: S603 — fixed argv
         [str(SH), "-c", authorize_key_command(NEW_KEY)],
         env={
@@ -27,7 +34,8 @@ def _run(home: Path) -> None:
             **{name: os.environ[name] for name in ("SystemRoot", "WINDIR", "TEMP", "TMP")
                if os.name == "nt" and name in os.environ},
             "HOME": str(home),
-            "PATH": os.pathsep.join((str(Path(str(SH)).parent), os.defpath)),
+            "PATH": os.pathsep.join(paths),
+            "LC_ALL": "C",
         },
         check=True,
         encoding="utf-8",
