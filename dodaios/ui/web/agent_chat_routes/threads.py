@@ -445,6 +445,17 @@ def _apply_cloud_fields_patch(
             fields["vendor_session"] = ""
 
 
+def _patch_speed(current: Any, body: PatchSessionBody, fields: dict[str, Any]) -> None:
+    if any(
+        k in fields and fields[k] != getattr(current, k, "")
+        for k in ("provider", "model", "account_id", "computer_id")
+    ):
+        if getattr(current, "speed", ""):
+            fields["speed"] = ""
+    elif body.speed is not None:
+        fields["speed"] = normalize_speed(body.speed)
+
+
 def _apply_provider_patch(
     svc: Any,
     session_id: str,
@@ -529,8 +540,6 @@ async def patch_session(
     if body.effort is not None:
         provider = fields.get("provider") or svc.store.get_session(session_id).provider  # type: ignore[union-attr]
         fields["effort"] = normalize_effort(provider, body.effort)
-    if body.speed is not None:
-        fields["speed"] = normalize_speed(body.speed)
     current = svc.store.get_session(session_id)
     assert current is not None
     if body.cwd is not None and not kit_for(current.surface).plain:
@@ -549,6 +558,7 @@ async def patch_session(
     )
     _reset_acp_vendor_on_model_change(runner, current, fields)
     _apply_computer_patch(svc, session_id, current, body.computer_id, runner, fields)
+    _patch_speed(current, body, fields)
     ladder = ladder_key(current.surface, runner)
     if body.permission_mode is not None:
         if not is_permission_mode(ladder, body.permission_mode):
