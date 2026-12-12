@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from loguru import logger
 from pydantic import BaseModel, Field
 
-from dodaios.agentic_ide import code_review, github_link
+from dodaios.agentic_ide import code_review, github_link, review_work
 
 router = APIRouter(prefix="/api/agentic-ide/git/github/review", tags=["code-review"])
 
@@ -69,6 +69,68 @@ def _attribute(request: Request, rows: list[dict[str, Any]], *, investigate: boo
     except (HTTPException, sqlite3.Error, ValueError, TypeError, KeyError) as exc:
         # A detached chat service must not prevent reviewing on a headless server.
         logger.warning("Review thread lookup unavailable: {}", type(exc).__name__)
+
+
+@router.get("/threads")
+def threads(
+    request: Request,
+    offset: int = Query(0, ge=0),
+    search: str = Query("", max_length=256),
+) -> dict:
+    from dodaios.agent_chat.store_reviews import review_index
+    from dodaios.ui.web.agent_chat_routes import _service
+
+    return review_index(_service(request).store, offset, 60, search.strip())
+
+
+@router.get("/work")
+def work(
+    request: Request,
+    thread: str = Query("", max_length=256),
+    workspace: str = Query("", max_length=256),
+    pane: str = Query("", max_length=256),
+    file: str = Query("", max_length=4096),
+    revision: str = Query("", max_length=64),
+    pending: bool = False,
+) -> dict:
+    """One review per coding session, even before GitHub is connected."""
+    from dodaios.ui.web.agentic_ide_git_routes import (
+        _pane_records,
+        _thread_and_agent,
+        get_registry,
+        thread_branch_record,
+    )
+
+    if thread and not workspace:
+        session, _, _ = _thread_and_agent(request, thread)
+        if session.computer_id:
+            return {}
+        record = thread_branch_record(request, thread)
+    elif workspace and pane and not thread:
+        active = get_registry().get(workspace)
+        match = (
+            next((r for r in _pane_records(active) if r.history_id == pane), None)
+            if active
+            else None
+        )
+        if not match:
+            raise HTTPException(404, "unavailable")
+        record = match
+    else:
+        raise HTTPException(422, "invalid")
+    if file and not revision:
+        raise HTTPException(422, "invalid")
+    try:
+        result = review_work.snapshot(record, file=file, revision=revision, pending=pending)
+    except github_link.GitHubError as exc:
+        raise HTTPException(409, exc.code) from None
+    if not file and result.get("commits") and result.get("repo"):
+        cred = github_link.credential()
+        if cred:
+            result["githubMain"] = code_review.github_main(
+                cred.token, result["repo"], result["head"]
+            )
+    return result
 
 
 @router.get("/inbox")

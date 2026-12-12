@@ -7,6 +7,8 @@ import { cn } from "@/lib/utils";
 import { useUiLanguage } from "@/i18n";
 import { Changes } from "./Changes";
 import { DecisionDialog } from "./DecisionDialog";
+import { useLabels, type Work } from "./agentWork";
+import { CheckList, CommitList, Count, MainStatus, Tabs, type Section } from "./ReviewParts";
 import { ReviewChat } from "./ReviewChat";
 import { keyOf, rollup, urlOf, useText, type Detail, type LineNote, type Note } from "./api";
 
@@ -59,10 +61,9 @@ function Activity({ pr, jump }: { pr: Detail; jump: () => void }) {
   </section>;
 }
 
-function Metadata({ pr, edit }: { pr: Detail; edit: (action: string, value?: string) => void }) {
+function Metadata({ pr, edit, checksTab }: { pr: Detail; checksTab: () => void; edit: (action: string, value?: string) => void }) {
   const manage = pr.state === "OPEN" && ["ADMIN", "MAINTAIN", "WRITE", "TRIAGE"].includes(pr.repository.viewerPermission);
   const t = useText();
-  const [all, setAll] = useState(false);
   const checks = rollup(pr)?.contexts;
   const reviewers = pr.reviewRequests.nodes.map((r) => r.requestedReviewer?.login ?? t("teamName"));
   const conflict = pr.mergeable === "CONFLICTING";
@@ -83,18 +84,10 @@ function Metadata({ pr, edit }: { pr: Detail; edit: (action: string, value?: str
       {pr.reviewDecision && <div className="mt-2 flex items-center gap-1"><StatusIcon status={pr.reviewDecision}/>{pr.reviewDecision.replaceAll("_", " ").toLowerCase()}</div>}
     </section>
     <section>
-      <h3>{t("checks")} {checks && "· " + checks.totalCount}</h3>
-      {!checks?.nodes.length && t("none")}
-      {checks?.nodes.slice(0, all ? undefined : 5).map((check, i) => {
-        const url = safeHttpUrl(check.detailsUrl ?? check.targetUrl);
-        const status = check.conclusion ?? check.state ?? check.status;
-        return <button key={i} className="flex w-full items-center gap-2 py-1.5 text-left enabled:hover:underline disabled:opacity-100" disabled={!url}
-          onClick={() => url && void openExternalUrl(url)} title={status}>
-          <StatusIcon status={status}/><span className="min-w-0 break-words">{check.name || check.context}</span>
-        </button>;
-      })}
-      {checks && checks.nodes.length > 5 && <button className="cr-link mt-2" onClick={() => setAll(!all)}>{t(all ? "less" : "more")}</button>}
-      {checks && checks.totalCount > checks.nodes.length && <button className="cr-link" onClick={() => void openExternalUrl(urlOf(pr) + "/checks")}>{t("partial")}</button>}
+      <button className="cr-data-row !p-0" onClick={checksTab}>
+        <StatusIcon status={rollup(pr)?.state}/><strong>{t("checks")}</strong>
+        <span className="ml-auto">{checks?.totalCount ?? 0} →</span>
+      </button>
     </section>
     <section><h3 className="flex items-center justify-between">{t("labels")}
       {manage && <button className="cr-icon" aria-label={t("ADD_LABEL")} onClick={() => edit("ADD_LABEL")}><Plus size={14}/></button>}
@@ -116,13 +109,21 @@ function Metadata({ pr, edit }: { pr: Detail; edit: (action: string, value?: str
   </aside>;
 }
 
-type Props = { pr: Detail; pinned: boolean; togglePin: () => void; back: () => void; refresh: () => void };
+type Props = { work?: Work; pr: Detail; pinned: boolean; togglePin: () => void; back: () => void; refresh: () => void };
 const drafts = new Map<string, LineNote[]>();
 
-export function PullRequest({ pr, pinned, togglePin, back, refresh }: Props) {
+export function PullRequest({ pr, pinned, togglePin, back, refresh, work }: Props) {
   const t = useText();
   const lang = useUiLanguage();
-  const [changes, setChanges] = useState(false);
+  const l = useLabels();
+  const [section, change] = useState<Section>("summary");
+  const checks = rollup(pr)?.contexts;
+  const matching = work?.head === pr.headRefOid;
+  const commits = pr.history?.nodes.map((n) => n.commit) ?? (matching ? work?.commits : undefined) ?? [];
+  const [expanded, expand] = useState(false);
+  const paragraphs = pr.body?.trim().split(/\n\s*\n/) ?? [];
+  const brief = paragraphs.slice(0, 2).join("\n\n").slice(0, 650).trim();
+  const long = pr.body?.trim().length > brief.length;
   const [copied, setCopied] = useState(false);
   const [dialog, open] = useState("");
   const [label, chooseLabel] = useState("");
@@ -139,10 +140,8 @@ export function PullRequest({ pr, pinned, togglePin, back, refresh }: Props) {
   return <>
     <div className="cr-toolbar">
       <button className="cr-icon cr-back" aria-label={t("back")} onClick={back}><ArrowLeft size={17}/></button>
-      <div className="cr-tabs">
-        <button aria-pressed={!changes} onClick={() => setChanges(false)}>{t("summary")}</button>
-        <button aria-pressed={changes} onClick={() => setChanges(true)}>{t("changes")} <span className="cr-plus">+{pr.additions}</span> <span className="cr-minus">−{pr.deletions}</span></button>
-      </div>
+      <span className={cn("cr-state", "cr-state-" + state)}>{state === "merged" ? <GitMerge size={15}/> : <GitPullRequest size={15}/>}{t(state)}</span>
+      <span className="truncate">{pr.repo} #{pr.number}</span>
       <div className="ml-auto flex items-center gap-1">
         <button className="cr-icon" title={t(pinned ? "unpin" : "pin")} aria-label={t(pinned ? "unpin" : "pin")} aria-pressed={pinned} onClick={togglePin}>{pinned ? <PinOff size={15}/> : <Pin size={15}/>}</button>
         <button className="cr-icon" title={t("copy")} aria-label={t("copy")} onClick={() => void copy()}>{copied ? <Check size={15}/> : <Link2 size={15}/>}</button>
@@ -154,28 +153,41 @@ export function PullRequest({ pr, pinned, togglePin, back, refresh }: Props) {
         {canAuto && <button className="cr-button" onClick={() => open(auto)}>{t(auto)}</button>}
       </>}
     </div>
-    {pr.partial && <div className="px-5 text-xs text-muted-foreground">{t("partial")}</div>}
-    <div className="cr-scroll" key={changes ? "changes" : "summary"}>
-      {changes ? <Changes pr={pr} notes={notes} update={update} refresh={refresh}/> :
-        <div className="cr-summary">
-          <article className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-              <span className={cn("cr-state", "cr-state-" + state)}>{state === "merged" ? <GitMerge size={14}/> : <GitPullRequest size={14}/>}{t(state)}</span>
-              <span className="break-all">{pr.repo} #{pr.number}</span>
-            </div>
-            <div className="mt-3 flex items-start gap-2">
-              <h2 className="flex-1 text-[24px] font-semibold leading-tight tracking-tight [overflow-wrap:anywhere]">{pr.title}</h2>
-              {pr.viewerCanUpdate && <button className="cr-icon" aria-label={t("title")} onClick={() => open("TITLE")}><Pencil size={14}/></button>}
-            </div>
-            <div className="mb-7 mt-3 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
-              <strong className="text-foreground">{pr.author?.login}</strong> · {new Date(pr.createdAt).toLocaleDateString(lang)}
-              <span className="break-all font-mono text-xs">{pr.headRefName} → {pr.baseRefName}</span>
-            </div>
-            <Markdown text={pr.body || t("noDescription")}/>
-            <Activity pr={pr} jump={() => setChanges(true)}/>
-          </article>
-          <Metadata pr={pr} edit={(action, value) => { chooseLabel(value ?? ""); open(action); }}/>
-        </div>}
+    <div className="cr-heading">
+      <h2>{pr.title}</h2>
+      {pr.viewerCanUpdate && <button className="cr-icon" aria-label={t("title")} onClick={() => open("TITLE")}><Pencil size={15}/></button>}
+    </div>
+    <div className="cr-byline">
+      <strong>{pr.author?.login}</strong>
+      <span>{new Date(pr.createdAt).toLocaleDateString(lang)}</span>
+      <code>{pr.headRefName}</code> → <code>{pr.baseRefName}</code>
+    </div>
+    <MainStatus local={pr.localMain ?? (matching ? work?.localMain : null)}
+      github={pr.githubMain ?? (state === "merged" && pr.baseRefName === "main" ? true : undefined)}
+      pr={pr.number} state={state}/>
+    <Tabs active={section} change={change} commits={pr.history?.totalCount ?? (commits.length || undefined)}
+      files={pr.changedFiles} checks={checks?.totalCount ?? 0} messages={pr.comments.totalCount + pr.reviewThreads.totalCount}>
+      <Count added={pr.additions} removed={pr.deletions}/>
+    </Tabs>
+    {pr.partial && <div className="px-5 text-sm text-muted-foreground">{t("partial")}</div>}
+    <div className="cr-scroll" key={section}>
+      {section === "changes" && <Changes pr={pr} notes={notes} update={update} refresh={refresh}/>}
+      {section === "commits" && (pr.history || commits.length ?
+        <CommitList commits={commits} url={urlOf(pr)} more={Boolean(pr.history && pr.history.totalCount > commits.length)}/> :
+        <button className="cr-link m-6" onClick={() => void openExternalUrl(urlOf(pr) + "/commits")}>{t("github")} · {l("commits")}</button>)}
+      {section === "checks" && <CheckList checks={checks?.nodes ?? []}
+        more={Boolean(checks && checks.totalCount > checks.nodes.length)} url={urlOf(pr)}/>}
+      {section === "summary" && <div className="cr-summary">
+        <article className="min-w-0">
+          <div className="cr-description">
+            <h3>{l("description")}</h3>
+            <Markdown text={(expanded ? pr.body : brief) || t("noDescription")}/>
+            {long && <button className="cr-link mt-3" onClick={() => expand(!expanded)}>{t(expanded ? "less" : "more")}</button>}
+          </div>
+          <Activity pr={pr} jump={() => change("changes")}/>
+        </article>
+        <Metadata pr={pr} checksTab={() => change("checks")} edit={(action, value) => { chooseLabel(value ?? ""); open(action); }}/>
+      </div>}
     </div>
     <ReviewChat pr={pr}/>
     {dialog && <DecisionDialog pr={pr} initial={dialog} label={label} notes={notes} close={() => open("")}
