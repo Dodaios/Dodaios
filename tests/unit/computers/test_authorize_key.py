@@ -26,20 +26,17 @@ def _shell_env(home: Path) -> dict[str, str]:
         "PATH": os.pathsep.join((str(Path(str(SH)).parent), os.defpath)),
     }
     if os.name == "nt":
-        env.update(USERPROFILE=str(home), TEMP=str(home), TMP=str(home), LC_ALL="C")
+        # The shell and each utility must see the same path. On Windows,
+        # a drive-qualified HOME can be translated differently in a child.
+        env.update(HOME=".", USERPROFILE=str(home), TEMP=str(home), TMP=str(home), LC_ALL="C")
         if "SystemRoot" in os.environ:
             env["SystemRoot"] = os.environ["SystemRoot"]
     return env
 
 
 def _run(home: Path) -> None:
-    command = authorize_key_command(NEW_KEY)
-    if os.name == "nt":
-        # A Windows HOME contains a drive letter and backslashes. Let the
-        # POSIX shell spell the fixture path for all of its child utilities.
-        command = 'HOME=$(pwd -P) && export HOME && ' + command
     subprocess.run(  # noqa: S603 — fixed argv
-        [str(SH), "-c", command],
+        [str(SH), "-c", authorize_key_command(NEW_KEY)],
         cwd=home,
         env=_shell_env(home),
         check=True,
@@ -71,7 +68,7 @@ def test_planting_twice_adds_the_key_once(tmp_path: Path) -> None:
         # Report the fixture's line endings and the shell's exact-match status.
         path = tmp_path / ".ssh" / "authorized_keys"
         probe = subprocess.run(  # noqa: S603 — the key is a fixed test fixture
-            [str(SH), "-c", f"grep -qxF {shlex.quote(NEW_KEY)} .ssh/authorized_keys"],
+            [str(SH), "-c", f"grep -qxF {shlex.quote(NEW_KEY)} ~/.ssh/authorized_keys"],
             cwd=tmp_path,
             env=_shell_env(tmp_path),
             check=False,
