@@ -327,6 +327,29 @@ def test_codex_planner_maps_the_presets(monkeypatch, tmp_path: Path):
     assert "model_reasoning_effort=xhigh" in argv_for("auto", effort="ultra", model="gpt-5.5")
 
 
+def test_persistent_effort_survives_session_normalization_and_launch(monkeypatch, tmp_path):
+    from dodaios.agent_chat.effort import normalize_effort
+
+    stored = normalize_effort("openai-codex", "persistent")
+    assert stored == "persistent"
+    monkeypatch.setattr(runner_cli, "codex_argv_prefix", lambda: ["codex"])
+    models = [
+        {"id": "new", "efforts": ["medium", "max", "ultra", "persistent"]},
+        {"id": "older", "efforts": ["medium", "max", "ultra"]},
+    ]
+    monkeypatch.setattr(runner_cli, "read_codex_models", lambda: models)
+    for model, expected in (("new", "persistent"), ("older", "max")):
+        plan = plan_codex(
+            prompt="p",
+            cwd=tmp_path,
+            model=model,
+            effort=stored,
+            permission_mode="auto",
+            resume=None,
+        )
+        assert f"model_reasoning_effort={expected}" in plan.argv
+
+
 def test_codex_resume_uses_the_resume_subcommand(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(runner_cli, "codex_argv_prefix", lambda: ["codex"])
     monkeypatch.setattr(runner_cli, "read_codex_models", lambda: None)
