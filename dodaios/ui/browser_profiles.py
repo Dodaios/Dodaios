@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse
 
-from dodaios.platform.local_app_data import real_local_app_data
+from dodaios.platform.user_dirs import real_local_app_data
 
 logger = logging.getLogger(__name__)
 

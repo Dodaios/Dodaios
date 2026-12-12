@@ -187,7 +187,7 @@ def _resolve_windows_app_dirs(
         local_raw = env.get("LOCALAPPDATA")
         roaming_raw = env.get("APPDATA")
     else:
-        from dodaios.platform.local_app_data import real_local_app_data
+        from dodaios.platform.user_dirs import real_local_app_data
 
         local_raw = real_local_app_data() or os.environ.get("LOCALAPPDATA")
         roaming_raw = os.environ.get("APPDATA")
@@ -271,14 +271,11 @@ def _discover_chromium_profiles(
 
 
 def _profile_keys(cache: dict[str, Any], order: object) -> list[str]:
+    """Keep the browser's profile order and append unlisted directories by name."""
     keys: list[str] = []
     if isinstance(order, list):
         keys.extend(k for k in order if isinstance(k, str) and k in cache)
-    remaining = sorted(
-        (k for k in cache if isinstance(k, str) and k not in keys),
-        key=lambda k: k.lower(),
-    )
-    keys.extend(remaining)
+    keys.extend(sorted((k for k in cache if isinstance(k, str) and k not in keys), key=str.lower))
     return keys
 
 
@@ -297,15 +294,14 @@ def _chromium_profiles_from_local_state(
         return []
 
     section = state.get("profile") if isinstance(state, dict) else None
-    cache = section.get("info_cache") if isinstance(section, dict) else None
+    if not isinstance(section, dict):
+        return []
+    cache = section.get("info_cache")
     if not isinstance(cache, dict):
         return []
 
-    order = section.get("profiles_order") if isinstance(section, dict) else None
-    keys = _profile_keys(cache, order)
-
     found: list[ExternalBrowserProfile] = []
-    for dirname in keys:
+    for dirname in _profile_keys(cache, section.get("profiles_order")):
         info = cache.get(dirname)
         if not isinstance(info, dict):
             continue
@@ -826,27 +822,8 @@ def import_browser_profile(
     return imported
 
 
-def _imported_profile(raw: dict[str, Any], child: Path) -> ImportedBrowserProfile:
-    profile_id = str(raw.get("id") or child.name)
-    browser = str(raw.get("browser") or "chrome")
-    return ImportedBrowserProfile(
-        id=profile_id,
-        name=str(raw.get("name") or profile_id),
-        browser=browser,
-        browser_label=str(
-            raw.get("browser_label") or _BROWSER_LABELS.get(browser, browser)
-        ),
-        source_profile_name=str(raw.get("source_profile_name") or ""),
-        source_path=str(raw.get("source_path") or ""),
-        profile_dir=str(raw.get("profile_dir") or child.resolve()),
-        imported_at=str(raw.get("imported_at") or ""),
-        imported_items=tuple(
-            str(x) for x in (raw.get("imported_items") or []) if isinstance(x, str)
-        ),
-        cookie_count=int(raw.get("cookie_count") or 0),
-        bookmark_count=int(raw.get("bookmark_count") or 0),
-        platform_note=str(raw.get("platform_note") or platform_note_for(browser)),
-    )
+def _imported_items(raw: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(str(x) for x in (raw.get("imported_items") or []) if isinstance(x, str))
 
 
 def list_imported_profiles(*, data_dir: Path | None = None) -> list[ImportedBrowserProfile]:
@@ -872,7 +849,26 @@ def list_imported_profiles(*, data_dir: Path | None = None) -> list[ImportedBrow
             raw = json.loads(manifest.read_text(encoding="utf-8"))
             if not isinstance(raw, dict):
                 continue
-            found.append(_imported_profile(raw, child))
+            profile_id = str(raw.get("id") or child.name)
+            browser = str(raw.get("browser") or "chrome")
+            found.append(
+                ImportedBrowserProfile(
+                    id=profile_id,
+                    name=str(raw.get("name") or profile_id),
+                    browser=browser,
+                    browser_label=str(
+                        raw.get("browser_label") or _BROWSER_LABELS.get(browser, browser)
+                    ),
+                    source_profile_name=str(raw.get("source_profile_name") or ""),
+                    source_path=str(raw.get("source_path") or ""),
+                    profile_dir=str(raw.get("profile_dir") or child.resolve()),
+                    imported_at=str(raw.get("imported_at") or ""),
+                    imported_items=_imported_items(raw),
+                    cookie_count=int(raw.get("cookie_count") or 0),
+                    bookmark_count=int(raw.get("bookmark_count") or 0),
+                    platform_note=str(raw.get("platform_note") or platform_note_for(browser)),
+                )
+            )
         except (OSError, ValueError, TypeError) as exc:
             logger.warning("Skipping corrupt browser profile manifest %s: %s", manifest, exc)
 

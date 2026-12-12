@@ -563,7 +563,7 @@ async def _announce_move(
     )
 
 
-def _check_session_editable(svc: Any, session_id: str, existing: Any) -> None:
+def _check_session_edit(svc: Any, session_id: str, existing: Any) -> None:
     if existing.surface == "society" and ":routine:" in session_id:
         raise HTTPException(status_code=403, detail="Routine chat is owned by its schedule")
     if existing.surface == "society" and svc.is_running(session_id):
@@ -578,7 +578,7 @@ async def patch_session(
     existing = svc.store.get_session(session_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="session not found")
-    _check_session_editable(svc, session_id, existing)
+    _check_session_edit(svc, session_id, existing)
     fields: dict[str, Any] = {}
     if body.title is not None:
         fields["title"] = body.title.strip()[:120]
@@ -710,6 +710,14 @@ async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
             status_code=409, detail="The main Dodaios conversation cannot be deleted"
         )
     from dodaios.agent_chat import send_queue
+    from dodaios.agent_chat.thread_loop import loop_id
+
+    state = request.app.state
+    if getattr(state, "task_scheduler", None) is not None:
+        key = str(loop_id(session_id))
+        if await state.task_store.schedule_summary(key):
+            await state.task_scheduler.cancel_task(key)
+            await state.task_store.delete(key)
 
     # Drop queued follow-ups before stopping the turn so cancellation never wakes them.
     await send_queue.clear(svc, session_id, reason="closed")

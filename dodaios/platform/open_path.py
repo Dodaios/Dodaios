@@ -672,7 +672,7 @@ def _user_file_roots() -> list[Path]:
 
 
 def _relative_parts(raw: str) -> list[str] | None:
-    """Parse a local path without schemes, drive names or upward traversal."""
+    """Share relative link validation between folder and file lookups."""
     text = raw.strip()
     if len(text) >= 2 and text[0] == "<" and text[-1] == ">":
         text = text[1:-1].strip()
@@ -692,7 +692,7 @@ def _relative_parts(raw: str) -> list[str] | None:
 def _relative_file_name(raw: str) -> Path | None:
     """``notes.md`` or ``shots/photo.png``, never a path that climbs upward."""
     parts = _relative_parts(raw)
-    if not parts:
+    if parts is None:
         return None
     suffix = Path(parts[-1]).suffix
     if not re.fullmatch(r"\.[A-Za-z0-9]{1,12}", suffix):
@@ -759,14 +759,15 @@ def _existing_in_cwd(raw: str, cwd: str) -> Path | None:
     if base is None or not base.is_dir():
         return None
     parts = _relative_parts(raw)
-    if not parts:
+    if parts is None:
         return None
     candidate = base.joinpath(*parts)
     if not _inside(base, candidate):
         return None
     try:
         resolved = candidate.resolve()
-    except OSError:  # The entry may have disappeared after the containment check.
+    except OSError:
+        # An unresolved candidate must never be offered for opening.
         return None
     if resolved.exists() and (resolved.is_file() or resolved.is_dir()):
         return resolved

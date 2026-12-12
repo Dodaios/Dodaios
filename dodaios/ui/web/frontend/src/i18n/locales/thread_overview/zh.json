@@ -1,0 +1,32 @@
+{
+  "thread_overview": {
+    "commits": "提交记录",
+    "history_error": "历史记录不可用",
+    "loading": "正在加载…",
+    "recent": "当前分支",
+    "empty": "暂无提交",
+    "refresh": "刷新",
+    "older": "更早的提交",
+    "loop": "循环",
+    "prompt": "需要智能体重复执行什么？",
+    "every": "每隔",
+    "unit": "时间单位",
+    "unit_1": "分钟",
+    "unit_60": "小时",
+    "unit_1440": "天",
+    "hint": "使用此对话的账户和权限，可能产生费用。智能体忙碌时将跳过本次执行。",
+    "cancel": "取消",
+    "save": "保存",
+    "start": "启动循环",
+    "paused": "已暂停",
+    "stopped": "已停止",
+    "resume": "继续",
+    "pause": "暂停",
+    "edit": "编辑",
+    "remove": "移除",
+    "next": "下次运行",
+    "retry": "循环不可用，点击重试",
+    "save_error": "无法修改循环。请检查状态后重试。",
+    "loop_server": "服务器尚未加载循环功能。下次启动应用后即可使用。"
+  }
+}

@@ -374,7 +374,8 @@ def project_run_action(folder: str, action_id: str) -> dict[str, Any]:
         }
     try:
         res = project_scripts.run_project_action(root, raw_action)
-    except KeyError as exc:  # The caller receives the missing action in the error response.
+    except KeyError as exc:
+        # The caller receives the unknown action as a structured failure.
         return {
             "ok": False,
             "folder": str(root.resolve()),
