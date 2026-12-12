@@ -42,11 +42,11 @@ _CASES: dict[str, tuple[str, bool, str, bool, str]] = {
 }
 
 _PINNED: dict[str, str] = {
-    "fresh": "83905a17e2f238cad927ddec4e4c82840d4d07da11f2df3a56552681c35c4368",
-    "continuation": "b42cdf8136d4cc296cf5e3057b6f9f2de3e32f04f4cb9fad02f94da09c18e5f1",
-    "secret": "e7cc8d12cd405eca7041da066f30c9a6810475c7e8c29c6d350c7c7be5f92de0",
-    "language": "d30d16ee032373bbb81f190e2ae365017d611b9468b0a54a5d257efc11f0cce3",
-    "secret_lang_continuation": "434cd8211f427d446f24236b1ebaefcf9a13df1eecd884dee2f4cece9cd8f63d",
+    "fresh": "eeeab37588e16859ced6a2f9eda80ed6a6bd873ec597de56ef8cfe50fbf543ad",
+    "continuation": "ff44d718578fd0c0be77a93d4f347eef080da9cdb20d9b4372073d0dc3aee89f",
+    "secret": "2c74cb45479de64665d9df7717b406a9c58ef7478176f0b5f74357e829a72582",
+    "language": "0ac3a84ebd49faeee495f77fc5b1ee30ebd3cbaae9288bb97d90df8544a0c40e",
+    "secret_lang_continuation": "a0a914175529870ab1c18aa263724003f987bc1826a3933d2949a650dcf5f27d",
     "slash": "b280fd797dbfb6c3ae2aa87f86c9f2369375e7aba8821f63c379e516728b5639",
     "slash_language": "9ab2e20715c3f3dc5280b3aff468dcebf69d21897948dcf501fcc609b2588de9",
     "goal_language": "9df4053b191b38880e6364380d9ccaa73f291b21f291cdbb5db12e2405edd2c5",
@@ -118,9 +118,7 @@ def _composed(case: str) -> str:
         out += h.EFFORT_LINE
         if not continuation:
             out += h.FIRST_LINE
-        out += (
-            h.REPLY_SHAPE_LINE + h.BRIEF_LINE + _WISHES + h.DRAFT_CARD_LINE + h.QUESTION_CARD_LINE
-        )
+        out += h.REPLY_SHAPE_LINE + h.BRIEF_LINE + _WISHES + h.QUESTION_CARD_LINE
     if language and not text.startswith("/goal"):
         out += reply_language_line(surface, language)
     return out
@@ -139,14 +137,7 @@ def test_the_lead_message_is_one_pure_function() -> None:
     from dodaios.agent_chat import dodaios_harness as h
 
     lines = h.message_lines("Find me a train", continuation=False, brief="\nB")
-    assert lines == (
-        h.EFFORT_LINE
-        + h.FIRST_LINE
-        + h.REPLY_SHAPE_LINE
-        + "\nB"
-        + h.DRAFT_CARD_LINE
-        + h.QUESTION_CARD_LINE
-    )
+    assert lines == h.EFFORT_LINE + h.FIRST_LINE + h.REPLY_SHAPE_LINE + "\nB" + h.QUESTION_CARD_LINE
     assert h.lead_message("Find me a train", continuation=False, brief=lambda: "\nB") == (
         "Find me a train" + lines
     )
