@@ -36,11 +36,17 @@ function ProjectActions({ folder, projectPath }: { folder: string; projectPath: 
   const add = t("ide_threads.toolbar.add");
   const available = scripts?.actions.filter((entry) => !actions.some((a) => a.command === entry.command)) ?? [];
 
+  // A checkout can acquire a script file while this thread stays open.
+  const adding = draft?.index === -1;
   useEffect(() => {
     let live = true;
-    void loadProjectScripts(folder).then((value) => { if (live) setScripts(value); });
-    return () => { live = false; };
-  }, [folder, menu]);
+    const reload = () => {
+      void loadProjectScripts(folder).then((value) => { if (live) setScripts(value); });
+    };
+    reload();
+    window.addEventListener("focus", reload);
+    return () => { live = false; window.removeEventListener("focus", reload); };
+  }, [folder, menu, adding]);
 
   function save(next: Action[]) {
     try {
@@ -94,6 +100,16 @@ function ProjectActions({ folder, projectPath }: { folder: string; projectPath: 
         next[draft.index < 0 ? next.length : draft.index] = { label: draft.label.trim(), command: draft.command.trim() };
         save(next);
       }}>
+        {adding && available.length > 0 && <label className="block space-y-1.5">
+          <span>{scripts?.source}</span>
+          <select className={field} value="" onChange={(event) => {
+            const entry = available.find((a) => a.id === event.target.value);
+            if (entry) edit(-1, entry);
+          }}>
+            <option value="" disabled>{t("ide_threads.toolbar.import")}</option>
+            {available.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+          </select>
+        </label>}
         <label className="block space-y-1.5"><span>{t("ide_threads.toolbar.name")}</span>
           <input autoFocus className={field} maxLength={60} value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} />
         </label>

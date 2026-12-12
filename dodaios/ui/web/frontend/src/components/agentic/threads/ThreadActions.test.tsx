@@ -54,6 +54,17 @@ describe("thread caption", () => {
     await waitFor(() => expect(button("Open").title).not.toBe("Open in…"));
   });
 
+  it("offers newly declared actions for review without executing them", async () => {
+    render(<ThreadActions {...props} />);
+    vi.mocked(fetch).mockImplementation(async () => Response.json({
+      source: "dodaios.json", actions: [{ id: "check", label: "Check", command: "npm test" }],
+    }));
+    fireEvent.click(button("Add action"));
+    fireEvent.change(await screen.findByRole("combobox"), { target: { value: "check" } });
+    expect((screen.getByLabelText("Command") as HTMLTextAreaElement).value).toBe("npm test");
+    expect(useThreadTerminalsStore.getState().shells).toEqual([]);
+  });
+
   it("keeps the existing index and stops before pushing on commit failure", async () => {
     const read = vi.spyOn(scmApi, "status").mockResolvedValue(status);
     const stage = vi.spyOn(scmApi, "stage");
