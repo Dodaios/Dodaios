@@ -1458,6 +1458,15 @@ class SendMixin(_HostBase):
         except Exception:  # noqa: BLE001 — checkpoint failure must never break turn cleanup
             _s.log.exception("agent chat: turn checkpoint failed for %s", st.turn_id)
 
+    def _clear_turn_requests(self, session_id: str) -> None:
+        """Close requests only while the ending turn still owns the session."""
+        for aid in self.pending_approvals(session_id):
+            fut = self._approvals.pop(aid, None)
+            self._approval_session.pop(aid, None)
+            if fut is not None and not fut.done():
+                fut.set_result("cancel")
+        self._cancel_questions(session_id)
+
     async def _send_turn_cleanup(
         self, st: _SendState, origin: _s.ChatTurn, origin_token: Token[_s.ChatTurn | None]
     ) -> None:
@@ -1469,6 +1478,8 @@ class SendMixin(_HostBase):
 
             await stop_chat_browser(session_id)
         if self._running.get(session_id) is st.run:
+            # After the first await a new turn may already own the session's cards.
+            self._clear_turn_requests(session_id)
             self._running.pop(session_id, None)
         from dodaios.core.power_awake import release_turn_awake
 
@@ -1487,12 +1498,6 @@ class SendMixin(_HostBase):
             # The summary of a long conversation is written now, in the
             # background, so the next turn does not wait for it.
             _s.lead_compaction.schedule_after_turn(self, st.session)
-        for aid in self.pending_approvals(session_id):
-            fut = self._approvals.pop(aid, None)
-            self._approval_session.pop(aid, None)
-            if fut is not None and not fut.done():
-                fut.set_result("cancel")
-        self._cancel_questions(session_id)
         await self._send_turn_finish_hooks(st, origin)
 
     async def _send_turn_finish_hooks(self, st: _SendState, origin: _s.ChatTurn) -> None:
