@@ -135,5 +135,5 @@
   .cr-toolbar { gap: 6px; }
   .cr-source { margin-top: 8px; padding-bottom: 6px; }
   .cr-description { padding: 13px; }
-  .cr-source select { order: 2; max-width: 100%; }
+  .cr-source .cr-source-switch { order: 2; max-width: 100%; }
 }

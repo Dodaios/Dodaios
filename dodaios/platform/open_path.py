@@ -700,13 +700,14 @@ def _relative_file_name(raw: str) -> Path | None:
     return Path(*parts)
 
 
-def _inside(root: Path, candidate: Path) -> bool:
+def _resolved_child(root: Path, candidate: Path) -> Path | None:
+    """Return the exact path checked for containment, never the original link."""
     try:
-        resolved_root = root.resolve()
-        resolved = candidate.resolve()
-    except OSError:  # Unresolvable candidates fail the containment check closed.
-        return False
-    return resolved == resolved_root or resolved_root in resolved.parents
+        resolved = candidate.resolve(strict=True)
+        resolved.relative_to(root.resolve(strict=True))
+    except (OSError, ValueError, RuntimeError):
+        return None  # Missing targets, link loops and paths outside the root are refused.
+    return resolved
 
 
 def _find_named_file(raw: str) -> Path | None:
@@ -720,8 +721,8 @@ def _find_named_file(raw: str) -> Path | None:
     found: list[Path] = []
     for root in _user_file_roots():
         for name in names:
-            candidate = root / name
-            if _inside(root, candidate) and candidate.is_file():
+            candidate = _resolved_child(root, root / name)
+            if candidate is not None and candidate.is_file():
                 found.append(candidate)
     if not found:
         return None
@@ -737,7 +738,10 @@ def _refuse_program(target: Path) -> None:
 def _existing_absolute(native: str) -> Path | None:
     """Resolve an absolute local path, or None when it is not on this computer."""
     if native.startswith("~"):
-        native = str(Path(native).expanduser())
+        try:
+            native = str(Path(native).expanduser())
+        except RuntimeError:
+            return None  # No local home directory for this user.
     drive = re.match(r"^[A-Za-z]:[\\/]", native) is not None
     if drive and os.name != "nt":
         return None
@@ -745,8 +749,8 @@ def _existing_absolute(native: str) -> Path | None:
     if not path.is_absolute():
         return None
     try:
-        target = path.resolve()
-    except OSError:  # An unresolvable target is not an openable local path.
+        target = path.resolve(strict=True)
+    except (OSError, ValueError, RuntimeError):  # Unresolvable targets are refused.
         return None
     if target.exists() and (target.is_file() or target.is_dir()):
         return target
@@ -761,15 +765,8 @@ def _existing_in_cwd(raw: str, cwd: str) -> Path | None:
     parts = _relative_parts(raw)
     if parts is None:
         return None
-    candidate = base.joinpath(*parts)
-    if not _inside(base, candidate):
-        return None
-    try:
-        resolved = candidate.resolve()
-    except OSError:
-        # An unresolved candidate must never be offered for opening.
-        return None
-    if resolved.exists() and (resolved.is_file() or resolved.is_dir()):
+    resolved = _resolved_child(base, base.joinpath(*parts))
+    if resolved is not None and (resolved.is_file() or resolved.is_dir()):
         return resolved
     return None
 

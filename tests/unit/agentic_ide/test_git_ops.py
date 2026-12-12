@@ -296,3 +296,11 @@ def test_routes_report_git_errors_with_a_code(repo: Path) -> None:
         routes.push_branch(routes.FolderRequest(folder=str(repo)))
     assert exc.value.status_code == 422
     assert exc.value.detail["code"] == "no_remote"
+
+
+def test_new_worktree_rejects_an_unrelated_destination(repo: Path, tmp_path: Path, monkeypatch):
+    elsewhere = tmp_path / "unrelated"
+    monkeypatch.setattr(git_ops, "worktree_path", lambda root, branch: elsewhere)
+    with pytest.raises(GitError, match="Invalid worktree directory"):
+        git_ops.prepare(repo, "new_worktree", branch="agent/review")
+    assert not elsewhere.exists()

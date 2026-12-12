@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { fetchAgentChatSessions, type AgentChatSession } from "@/lib/agentChatApi";
 import { fetchWorkspacePanes, type WorkspacePaneRow } from "@/lib/agenticIdeApi";
@@ -58,6 +58,8 @@ const matches = (c: Card, search: string) => [c.title, c.agent, c.model, c.folde
 
 export function useCards(search: string) {
   const marks = useThreadMarks();
+  const sessions = useThreadChatStore((state) => state.sessions);
+  const titles = useMemo(() => new Map(sessions.map((s) => [s.session_id, s.cli_title || s.title])), [sessions]);
   useEffect(() => {
     // A standalone review can open without the thread sidebar.
     const chat = useThreadChatStore.getState();
@@ -72,7 +74,7 @@ export function useCards(search: string) {
   const terminals = useQuery({ queryKey: ["code-review", "panes"], queryFn: fetchWorkspacePanes, retry: false, refetchInterval: 30_000 });
   const cards = [
     ...(list.data?.pages.flatMap((page) => page.sessions.map((session) => {
-      const card = asThread(session);
+      const card = asThread({ ...session, cli_title: titles.get(session.session_id) || session.cli_title });
       const mark = marks.get(card.provider);
       return mark ? { ...card, agent: mark.label, mark: mark.agent } : card;
     })) ?? []),

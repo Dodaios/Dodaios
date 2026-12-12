@@ -28,7 +28,14 @@ def test_index_includes_every_thread_without_github(monkeypatch: pytest.MonkeyPa
             surface="agent",
         )
         if i:
-            store.update_session(session.session_id, started_by="team")
+            store.append_event(
+                session.session_id,
+                {
+                    "kind": "user_message",
+                    "ts_ms": session.created_ms,
+                    "payload": {"text": f"Work {i}", "author": {"agent_id": "team"}},
+                },
+            )
     store.create_session(provider="local", model="base", effort="", cwd="", surface="jarvis")
     app = FastAPI()
     app.include_router(router)
