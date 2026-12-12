@@ -1,3 +1,4 @@
+import { ComposerSpeed } from "./ComposerSpeed";
 import { ChatCommandPanel, useChatCommands } from "./ChatCommands";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1137,6 +1138,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
           title={locks?.model}
           className="max-w-[220px]"
         />
+        <ComposerSpeed />
         {provider && effortLevels.length > 1 && (
           <Pick
             testId="composer-effort"

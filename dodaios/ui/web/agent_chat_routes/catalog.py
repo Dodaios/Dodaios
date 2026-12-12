@@ -38,6 +38,23 @@ router = APIRouter()
 # ------------------------------------------------------------------ catalog
 
 
+@router.get("/speeds")
+async def get_speeds(
+    provider: str, model: str, surface: SurfaceName = "agent", account_id: str = ""
+) -> list[dict[str, str]]:
+    """Read only the chosen subscription. Never try another provider or key."""
+    from dodaios.agent_chat.runner_cli import _account_env, cli_catalog_scope
+    from dodaios.agent_chat.speed_access import PLATFORMS, available
+
+    runner = _r.resolve_runner(provider, surface=surface, account_id=account_id)
+    platform = PLATFORMS.get(runner)
+    if not platform or not model or len(model) > 160:
+        return []
+    with cli_catalog_scope(account_id=account_id):
+        env = await asyncio.to_thread(_account_env, platform)
+        return await available(runner, model, env)
+
+
 @router.get("/catalog")
 async def get_catalog(
     request: Request,
@@ -127,7 +144,10 @@ def _catalog_rows(
     for row in rows_for(surface):
         d = row.to_dict()
         runner = _r.resolve_runner(row.id, surface=surface)
+        from dodaios.agent_chat.speed_access import PLATFORMS
+
         d["runner"] = runner
+        d["speed_picker"] = runner in PLATFORMS
         d["cli_installed"] = _r._cli_installed(runner) if runner not in ("api", "brain") else None
         if runner in ("api", "brain") and not row.keyless and row.id not in JARVIS_TO_WORKER_SLUG:
             d["api_key_set"] = bool(get_provider_secret(row.id))

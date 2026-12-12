@@ -1006,6 +1006,11 @@ export function createAgentChatStore(
         const st = get();
         const changesSelection = patch.provider !== undefined || patch.model !== undefined || patch.effort !== undefined;
         if (changesSelection) ++selectionRevision;
+        if ((patch.model !== undefined && patch.model !== st.draft.model)
+          || (patch.accountId !== undefined && patch.accountId !== st.draft.accountId)
+          || (patch.computerId !== undefined && patch.computerId !== st.draft.computerId)) {
+          patch = { ...patch, speed: "" };
+        }
         let draft: ComposerDraft = { ...st.draft, ...patch };
         // A provider change re-seats model / effort / permission on the new
         // provider's defaults unless the caller set them explicitly.

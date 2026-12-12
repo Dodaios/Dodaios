@@ -90,7 +90,7 @@ from dodaios.agent_chat.runner_cli.cursor import _CursorState, translate_cursor_
 from dodaios.agent_chat.runner_cli.kimi import _KimiState, translate_kimi_line
 from dodaios.agent_chat.runner_cli.opencode import _OpenCodeState, translate_opencode_line
 from dodaios.agent_chat.runner_cli.plans import _PLANNERS, _release_plan
-from dodaios.agent_chat.speed import apply_speed
+from dodaios.agent_chat.speed_access import check_speed
 from dodaios.agent_chat.thread_model import ModelWatch
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -359,6 +359,9 @@ async def _run_cli_once(
     # The picked model's own levels when the catalog knows them (``None`` =
     # the provider ladder applies); see ``effort_for_model``.
     model_ladder: list[str] | tuple[str, ...] | None = None
+    speed = getattr(session, "speed", "")
+    if speed and (runner not in _PLANNERS or getattr(session, "computer_id", "")):
+        return _Outcome("error", "Speed unavailable here. Select standard speed.", {}, None, None)
     cloud_mode, cloud_env, cloud_outcome = await _maybe_run_async_cloud_turn(
         handle,
         runner=runner,
@@ -464,7 +467,10 @@ async def _run_cli_once(
                 )
                 # The speed pick (Claude Code's fast mode, a Codex service
                 # tier) is one flag on top of any plan; see ``speed.py``.
-                apply_speed(plan.argv, runner, getattr(session, "speed", ""))
+                if speed:
+                    if placement is not None:
+                        raise CliUnavailable("Select standard speed for remote execution.")
+                    await check_speed(plan, runner, session.model, speed)
                 # A thread that plans may go on in "Bypass permissions".
                 allow_bypass_after_plan(plan.argv, runner, session)
                 if runner in _CLAUDE_CODE_RUNNERS:
@@ -869,6 +875,14 @@ async def _drive_cli(
                     _keep_conversation()
                     _note_settled()
                 continue
+            if getattr(handle.session, "speed", ""):
+                from dodaios.agent_chat.speed_access import speed_rejected
+
+                if speed_rejected(runner, obj, handle.session.speed):
+                    status = "error"
+                    error_text = "The runner declined the requested speed. Select standard speed."
+                    _kill(proc)
+                    return
             if plan.acp is not None:
                 if _provider_error() or handle.cancel.is_set():
                     # Do not present a runtime's synthetic error prose as an

@@ -222,6 +222,7 @@ def create_session(body: CreateSessionBody, request: Request) -> dict[str, Any]:
                     "provider": body.provider,
                     "model": body.model or None,
                     "effort": body.effort,
+                    "speed": body.speed,
                     "account_id": body.account_id,
                 },
             )

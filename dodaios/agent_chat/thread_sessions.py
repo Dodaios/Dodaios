@@ -107,7 +107,7 @@ def fork_session(
         provider=source.provider,
         model=source.model,
         effort=source.effort,
-        speed=source.speed,
+        speed="",
         cwd=cwd or source.cwd,
         permission_mode=source.permission_mode,
         # A fork of a thread in Plan builds where its source would.

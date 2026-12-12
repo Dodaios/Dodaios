@@ -7,7 +7,7 @@ import { EffortPicker } from "./ThreadPickers";
 
 vi.mock("@/i18n", () => ({ useT: () => (key: string) => key }));
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const ladder = ["low", "medium", "high"];
 
@@ -15,7 +15,7 @@ const claude = {
   models_source: "curated",
   effort_levels: ladder,
   curated_models: [
-    { id: "claude-opus-5-5", label: "Claude Opus 5.5", speeds: [{ id: "fast", label: "Fast" }] },
+    { id: "claude-opus-5-5", label: "Claude Opus 5.5", speeds: [{ id: "fast", label: "Fast", cost: "extra" }] },
     { id: "claude-fable-5-2", label: "Claude Fable 5.2" },
   ],
 } as unknown as ProviderOption;
@@ -27,8 +27,8 @@ const codex = {
     id: "gpt-6-astra",
     label: "GPT-6 Astra",
     speeds: [
-      { id: "priority", label: "Fast", note: "2x speed, increased usage" },
-      { id: "ultrafast", label: "Ultrafast" },
+      { id: "priority", label: "Fast", cost: "allowance", note: "2x speed, increased usage" },
+      { id: "ultrafast", label: "Ultrafast", cost: "allowance" },
     ],
   }],
 } as unknown as ProviderOption;
@@ -57,8 +57,13 @@ describe("EffortPicker fast mode", () => {
     expect(rows.map((row) => row.getAttribute("data-value"))).toEqual(["low", "medium", "high", "speed:", "speed:fast"]);
     expect(rows.map((row) => row.getAttribute("aria-selected"))).toEqual(["false", "false", "true", "true", "false"]);
     expect(rows[3].textContent).toContain("agent_chat.speed_off");
-    expect(rows[4].textContent).toContain("agent_chat.speed_on");
+    expect(rows[4].textContent).toContain("agent_chat.speed_paid");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     fireEvent.click(rows[4]);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("agent_chat.speed_extra"));
+    expect(onPickSpeed).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("thread-effort-picker"));
+    fireEvent.click(screen.getAllByRole("option")[4]);
     expect(onPickSpeed).toHaveBeenCalledWith("fast");
     expect(onPick).not.toHaveBeenCalled();
   });

@@ -6,6 +6,7 @@ export interface ModelSpeed {
   id: string;
   label: string;
   note?: string;
+  cost?: "extra" | "allowance";
 }
 
 export interface CuratedModel {
