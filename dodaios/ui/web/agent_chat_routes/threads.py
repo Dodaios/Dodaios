@@ -450,7 +450,8 @@ def _patch_speed(current: Any, body: PatchSessionBody, fields: dict[str, Any]) -
         k in fields and fields[k] != getattr(current, k, "")
         for k in ("provider", "model", "account_id", "computer_id")
     ):
-        fields["speed"] = ""
+        if getattr(current, "speed", ""):
+            fields["speed"] = ""
     elif body.speed is not None:
         fields["speed"] = normalize_speed(body.speed)
 
