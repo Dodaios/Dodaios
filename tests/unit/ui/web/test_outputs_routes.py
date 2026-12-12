@@ -275,10 +275,10 @@ async def test_list_outputs_counts_artifacts_off_the_event_loop(
 
     original = outputs_routes._count_deliverables
 
-    def assert_worker_thread(path: Path) -> int:
+    def assert_worker_thread(path: Path, view) -> int:
         with pytest.raises(RuntimeError, match="no running event loop"):
             asyncio.get_running_loop()
-        return original(path)
+        return original(path, view)
 
     monkeypatch.setattr(outputs_routes, "_count_deliverables", assert_worker_thread)
 
@@ -1999,7 +1999,11 @@ async def test_list_batches_prefixes_and_bounds_each_event_history(
     with TestClient(app) as client:
         cards = client.get("/api/outputs").json()["sessions"]
         assert len(cards) == 71
-        assert len(queries) <= 6
+        # SQLite traces nested PRAGMAs as comments as well as their parent query.
+        assert len([q for q in queries if not q.startswith("--")]) <= 7
+        queries.clear()
+        assert client.get("/api/outputs").json()["sessions"] == cards
+        assert len([q for q in queries if not q.startswith("--")]) == 1
         summaries = {card["slug"]: card["summary"] for card in cards}
         assert summaries["mission_019f0000"] == "69"
         for i in range(70):
