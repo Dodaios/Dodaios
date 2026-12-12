@@ -307,13 +307,13 @@ The six desktop power-user features that were historically Windows-only are now 
 
 ---
 
-## Wake word — works with ANY user-chosen phrase (BINDING)
+## Local wake detection
 
-**The wake word is whatever the user configures (`[trigger.wake_word]`), and EVERY part of the wake path must work with ANY such phrase — never hardcode, assume, or special-case a specific wake word.** There is no built-in/trademarked default ("Hey Jarvis", "Alexa", etc. are NOT assumed); the maintainer's own is a custom phrase, but the code must behave identically for any phrase the user picks. This applies end-to-end: the wake-plan resolver, the OpenWakeWord vs. custom-phrase (`stt_match` rolling-Whisper) routing, the phrase matcher/verifier, AND the wake transcription itself.
-
-Concretely, for the custom-phrase (`stt_match`) path: the rolling-Whisper wake **must transcribe in the user's wake language** (`[stt].wake_language`, default `de`) and must NOT silently auto-detect — auto-detect mis-hears a German/short wake phrase as English and mangles it, so the phrase never matches and the wake never fires. A wake word that the user set but that Dodaios cannot recognize is a release-blocking bug. Regression-guard any change here against at least one non-English custom phrase.
-
----
+Only **Dodaios** activates voice by name. A single bundled NumPy classifier
+processes mono PCM in the idle loop. The switch is opt-in. A call or dictation
+can take over the same microphone. Recognition requires no per-language files,
+network, account or transcription provider. See the [training recipe and model
+card](local-wakeword/RESEARCH-AND-DESIGN.md).
 
 ## Screenshots & scratch captures
 

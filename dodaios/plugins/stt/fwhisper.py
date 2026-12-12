@@ -75,7 +75,7 @@ def inference_only_import_shield() -> Iterator[None]:
 def _bound_ct2_threads(default: int = 2) -> None:
     """Bound the ctranslate2/OpenMP CPU thread pool BEFORE ctranslate2 is imported.
 
-    Defensive hardening for the CPU stt_match wake path (AP-24/AP-25/BUG-036):
+    Defensive hardening for the CPU transcription path (AP-24/AP-25/BUG-036):
     ctranslate2's auto thread-pool can deadlock against another OpenMP consumer
     sharing the process (see ``_new_whisper_model`` / ``cpu_threads``). Setting
     ``OMP_NUM_THREADS`` caps that pool at the environment level, one layer below
@@ -84,8 +84,8 @@ def _bound_ct2_threads(default: int = 2) -> None:
     Uses ``os.environ.setdefault`` so an operator's own explicit setting is
     NEVER clobbered. This is DEFENSIVE ONLY: it does not claim to cure the
     constellation-specific ctranslate2<->OpenMP deadlock documented in AP-25
-    — it only narrows the CPU thread-pool's blast radius. The real fix is the
-    vosk_kws engine bypassing this ctranslate2 path entirely.
+    — it only narrows the CPU thread-pool's blast radius. The wake detector
+    does not depend on this transcription engine.
 
     Must be called before ctranslate2's first import on a given path (its
     thread pool reads these env vars at that point), and NEVER at module

@@ -22,8 +22,7 @@ from dodaios.core.events import AnnouncementRequested
 from dodaios.core.protocols import AudioChunk
 from dodaios.plugins.stt.fwhisper import FasterWhisperProvider
 from dodaios.plugins.tts.gemini_flash_tts import GeminiFlashTTS
-from dodaios.plugins.wake.openwakeword_provider import OpenWakeWordProvider
-from dodaios.plugins.wake.vosk_kws_provider import VoskKwsProvider
+from dodaios.plugins.wake.dodaios_provider import DodaiosWakeProvider
 from dodaios.speech.echo_guard import SelfEchoGuard
 from dodaios.speech.hangup import HangupConfirmation
 from dodaios.speech.pipeline import (
@@ -33,7 +32,6 @@ from dodaios.speech.pipeline import (
     _ChunkSource,
     _SessionInputBuffer,
 )
-from dodaios.speech.rolling_whisper_wake import RollingWhisperWake
 from dodaios.speech.usage_sink import SpeechSpendRecorder
 from dodaios.state.supervisor import Supervisor
 from dodaios.telemetry.latency import LatencyTracker
@@ -140,7 +138,7 @@ class SpeechPipelineHostState:
     _live_replies_restored_for: str
     _long_tool_last_activity: float
     _muted: bool
-    _openwakeword_enabled: bool
+    _wake_enabled: bool
     _output_device: int | str | None
     _output_priority: tuple[str, ...]
     _paste_last_busy: bool
@@ -156,7 +154,6 @@ class SpeechPipelineHostState:
     _realtime_audio_renderer: Callable[[], str | None] | None
     _realtime_surface_tts_cache: tuple[str, Any | None]
     _reopen_after_engine_change: bool
-    _require_hey_prefix: bool
     _runtime_loop: asyncio.AbstractEventLoop | None
     _self_echo_guard: SelfEchoGuard
     _session_browser_audio: bool | None
@@ -186,7 +183,7 @@ class SpeechPipelineHostState:
     _voice_start_monotonic: float | Any
     _voice_stt_warmup_provider: Any
     _voice_stt_warmup_task: asyncio.Task | None
-    _wake: OpenWakeWordProvider | VoskKwsProvider
+    _wake: DodaiosWakeProvider
     _wake_cancel_event: asyncio.Event
     _wake_capture_released: asyncio.Event
     _wake_detected_monotonic: float
@@ -194,7 +191,6 @@ class SpeechPipelineHostState:
     _wake_handoff_hangup_pending: threading.Event
     _wake_handoff_ready: asyncio.Event
     _wake_lock_until: float
-    _wake_matcher: Any | None
     _wake_parked_on_permission: bool
     _wake_phrase_label: Any | str
     _wake_plan: Any
@@ -205,8 +201,6 @@ class SpeechPipelineHostState:
     _wake_word_enabled: bool | None
     _warmup_background_task: asyncio.Task | None
     _warmup_ready_cue_task: asyncio.Task | None
-    _whisper_wake: RollingWhisperWake | None
-    _whisper_wake_enabled: bool
 
     async def _abort_pending_wake_handoff(self) -> None:
         raise NotImplementedError

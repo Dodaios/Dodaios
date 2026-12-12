@@ -251,15 +251,15 @@ Show the current wake word and wake-engine settings.
 - **Desktop UI section:** `settings`
 - **Voice example (EN):** "what is my wake word"
 
-## `wake-word-set` — Change wake word
+## `wake-word-set` — Set wake listening
 
-Set the phrase that wakes Dodaios up.
+Turn local listening for Dodaios on or off. The word is fixed.
 
-- **Endpoint:** `PUT /api/settings/wake-word`
-- **Arguments:** `phrase` (string; required)
-- **Requires confirmation:** no
+- **Endpoint:** `POST /api/settings/wake-word/activation`
+- **Arguments:** `enabled` (boolean; required)
+- **Requires confirmation:** yes
 - **Desktop UI section:** `settings`
-- **Voice example (EN):** "change my wake word to nova"
+- **Voice example (EN):** "turn on wake word listening"
 
 ## `tts-volume-set` — Set voice volume
 
