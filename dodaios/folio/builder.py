@@ -462,7 +462,9 @@ async def _check(
         tests=detail[:2_000],
         changed=changed[:60],
         ci=_has_ci(brief),
-        proved=checks.proved(text, detail),  # the checks its merge keeps (review.settle)
+        # The checks its merge keeps, and the folder they guard from then on (review.settle).
+        proved=checks.proved(text, detail),
+        area=checks.area(changed),
     )
     _note(deps, run, "judge", deps.say("journal.judge_passed", count=len(changed)))
     if run.data.get("critic_done"):

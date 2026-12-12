@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -82,6 +83,16 @@ def test_only_changes_to_folio_or_its_harness_run_the_check() -> None:
     assert check.watched(["tests/unit/folio/test_folio_world_scenarios.py"])
     assert check.watched(["tests\\folio_world\\truth.py"])
     assert check.watched(["tests/unit/folio/test_charter.py", "docs/folio.md"]) == []
+
+
+def test_a_change_to_any_file_of_the_harness_runs_the_check() -> None:
+    """Every file ``docs/folio-verification.md`` lists as the harness ("Where it lives"),
+    the fake coding thread the world talks to included (#2376, item 6)."""
+    doc = (ROOT / "docs" / "folio-verification.md").read_text(encoding="utf-8")
+    section = doc.split("\n## Where it lives\n", 1)[1].split("\n## ", 1)[0]
+    paths = re.findall(r"^\| `([^`]+)` \|", section, flags=re.MULTILINE)
+    assert "tests/fakes/fake_folio_thread.py" in paths and len(paths) >= 10
+    assert check.watched(paths) == paths
 
 
 def test_a_change_to_a_test_that_judges_a_mutant_runs_the_check() -> None:
