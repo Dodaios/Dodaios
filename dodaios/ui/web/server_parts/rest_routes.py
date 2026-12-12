@@ -18,9 +18,11 @@ from loguru import logger
 from pydantic import BaseModel
 
 try:
-    import orjson as _orjson
-except ImportError:
-    _orjson = None  # type: ignore[assignment]
+    import orjson as _orjson_module
+except ImportError:  # The base install uses the standard fallback.
+    _orjson = None
+else:
+    _orjson = _orjson_module
 
 from dodaios import __version__
 from dodaios.core import module_health

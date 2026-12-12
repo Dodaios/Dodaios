@@ -38,9 +38,11 @@ _TOP_LEVEL_FIELDS = frozenset({"trace_id", "timestamp_ns", "source_layer"})
 
 
 try:
-    import orjson as _orjson
-except ImportError:
-    _orjson = None  # type: ignore[assignment]
+    import orjson as _orjson_module
+except ImportError:  # The base install uses the standard fallback.
+    _orjson = None
+else:
+    _orjson = _orjson_module
 
 
 def _json_default(value: Any) -> Any:

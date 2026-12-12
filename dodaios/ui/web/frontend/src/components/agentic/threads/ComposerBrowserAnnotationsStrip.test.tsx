@@ -70,7 +70,7 @@ describe("ComposerBrowserAnnotationsStrip", () => {
     rerender(
       <ComposerBrowserAnnotationsStrip
         bundles={[makeBundle({ screenshotDataUrl: undefined, screenshotFilename: "browser-annotations.png" })]}
-        screenshotPreviews={{ "browser-annotations.png": "blob:http://localhost/shot-preview" }}
+        screenshotPreviews={{ "browser-annotations.png": `blob:${window.location.origin}/shot-preview` }}
         onRemoveBundle={vi.fn()}
         onRemoveAnnotation={vi.fn()}
       />,
@@ -78,7 +78,7 @@ describe("ComposerBrowserAnnotationsStrip", () => {
 
     fireEvent.click(screen.getByTestId("composer-browser-annotation-screenshot"));
     const img = screen.getByTestId("chat-media-viewer").querySelector("img");
-    expect(img?.getAttribute("src")).toBe("blob:http://localhost/shot-preview");
+    expect(img?.getAttribute("src")).toBe(`blob:${window.location.origin}/shot-preview`);
   });
 
   it("toggles collapse from both the header label and chevron button", () => {
