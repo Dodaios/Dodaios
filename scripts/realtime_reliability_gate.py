@@ -2,10 +2,8 @@
 
 Two deliberately separate checks live here:
 
-* ``--contract-soak`` drives the production ``RealtimeVoiceSession`` through
-  an in-memory provider.  It proves provider-neutral lifecycle, barge-in,
-  failback, and exactly-once PCM surface handoff without a microphone, network,
-  account, or model.
+* ``--contract-soak`` checks exactly-once audio and turn completion on the
+  current native session using in-memory providers with no live credentials.
 * ``--report`` validates the schema and numerical thresholds of a report
   labelled as an instrumented local-inference target. Contract-mode output is
   schema-separated; authenticity still requires workflow-owned collection.
@@ -20,11 +18,9 @@ import argparse
 import asyncio
 import hashlib
 import json
-import logging
 import math
 import re
 import sys
-import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -352,555 +348,73 @@ def evaluate_report(
     )
 
 
-class _Surface:
-    """In-memory desktop surface used only by the contract soak."""
+async def run_contract_soak() -> dict[str, int]:
+    """Exercise the current session event path with two in-memory provider types."""
+    from tempfile import TemporaryDirectory
 
-    def __init__(self) -> None:
-        self.json: list[tuple[float, dict[str, Any]]] = []
-        self.binary_count = 0
-        self.binary_tick = asyncio.Event()
-        self.json_tick = asyncio.Event()
-
-    async def send_binary(self, data: bytes) -> None:
-        if data:
-            self.binary_count += 1
-        self.binary_tick.set()
-
-    async def send_json(self, message: dict[str, Any]) -> None:
-        self.json.append((time.perf_counter(), dict(message)))
-        self.json_tick.set()
-
-    def mark(self) -> int:
-        return len(self.json)
-
-    async def wait_json(
-        self,
-        predicate: Any,
-        *,
-        since: int,
-        timeout_s: float = 3.0,
-    ) -> tuple[float, dict[str, Any]]:
-        async def _wait() -> tuple[float, dict[str, Any]]:
-            while True:
-                self.json_tick.clear()
-                for row in self.json[since:]:
-                    if predicate(row[1]):
-                        return row
-                await self.json_tick.wait()
-
-        return await asyncio.wait_for(_wait(), timeout=timeout_s)
-
-
-class _FiniteWire:
-    session_id = "reliability-finite"
-    creates_responses_automatically = False
-    isolates_response_generations = False
-    supports_tool_updates = True
-
-    def __init__(self, connection_index: int, turns: int) -> None:
-        self._connection_index = connection_index
-        self._turns = turns
-
-    async def receive(self):  # noqa: ANN201 - protocol async generator
-        from dodaios.core.protocols import AudioChunk
-        from dodaios.realtime.protocol import RealtimeEvent
-
-        for turn in range(self._turns):
-            turn_id = f"c{self._connection_index}-t{turn}"
-            yield RealtimeEvent(
-                type="input_transcript",
-                text=f"Question number {turn}",
-                is_final=True,
-                item_id=turn_id,
-            )
-            yield RealtimeEvent(
-                type="output_transcript_delta",
-                text=f"Answer number {turn} completed safely.",
-            )
-            yield RealtimeEvent(
-                type="audio_delta",
-                audio=AudioChunk(
-                    pcm=b"\x10\x01" * 240,
-                    sample_rate=24_000,
-                    timestamp_ns=0,
-                ),
-            )
-            yield RealtimeEvent(type="turn_complete")
-            await asyncio.sleep(0)
-
-    async def send_audio(self, chunk: Any) -> None:
-        del chunk
-
-    async def update_session(self, **kwargs: Any) -> None:
-        del kwargs
-
-    async def request_response(self, **kwargs: Any) -> None:
-        del kwargs
-
-    async def send_text(self, text: str) -> None:
-        del text
-
-    async def truncate(self, audio_end_ms: int) -> None:
-        del audio_end_ms
-
-    async def interrupt(self, **kwargs: Any) -> None:
-        del kwargs
-
-    async def send_tool_result(self, *args: Any) -> None:
-        del args
-
-    async def close(self) -> None:
-        return None
-
-
-class _FiniteProvider:
-    supports_realtime = True
-    input_sample_rate = 24_000
-    output_sample_rate = 24_000
-
-    def __init__(
-        self,
-        turns_per_connection: Sequence[int],
-        *,
-        name: str = "reliability-contract",
-    ) -> None:
-        self._turns = list(turns_per_connection)
-        self.name = name
-        self.open_count = 0
-
-    async def can_open_duplex_session(self) -> bool:
-        return True
-
-    async def open_session(self, config: Any) -> _FiniteWire:
-        del config
-        if self.open_count >= len(self._turns):
-            raise RuntimeError("contract provider opened more sessions than planned")
-        wire = _FiniteWire(self.open_count, self._turns[self.open_count])
-        self.open_count += 1
-        return wire
-
-
-_QUEUE_END = object()
-
-
-class _QueueWire:
-    session_id = "reliability-queue"
-    supports_tool_updates = False
-    rebuild_on_transport_death = True
-
-    def __init__(
-        self,
-        *,
-        creates_responses_automatically: bool = True,
-        supports_direct_tools: bool = False,
-    ) -> None:
-        self.creates_responses_automatically = creates_responses_automatically
-        self.isolates_response_generations = creates_responses_automatically
-        self.supports_direct_tools = supports_direct_tools
-        self.direct_speech_is_authoritative = not supports_direct_tools
-        self._events: asyncio.Queue[Any] = asyncio.Queue()
-        self.interrupts = 0
-        self.closed = False
-
-    def push(self, *events: Any) -> None:
-        for event in events:
-            self._events.put_nowait(event)
-
-    async def receive(self):  # noqa: ANN201 - protocol async generator
-        while True:
-            event = await self._events.get()
-            if event is _QUEUE_END:
-                return
-            yield event
-
-    async def send_audio(self, chunk: Any) -> None:
-        del chunk
-
-    async def update_session(self, **kwargs: Any) -> None:
-        del kwargs
-
-    async def request_response(self, **kwargs: Any) -> None:
-        del kwargs
-
-    async def send_text(self, text: str) -> None:
-        del text
-
-    async def send_speech(self, text: str) -> None:
-        del text
-
-    async def truncate(self, audio_end_ms: int) -> None:
-        del audio_end_ms
-
-    async def interrupt(self, **kwargs: Any) -> None:
-        del kwargs
-        self.interrupts += 1
-
-    async def send_tool_result(self, *args: Any) -> None:
-        del args
-
-    def diagnostics(self) -> dict[str, int]:
-        return {}
-
-    async def close(self) -> None:
-        if self.closed:
-            return
-        self.closed = True
-        self._events.put_nowait(_QUEUE_END)
-
-
-class _QueueProvider:
-    supports_realtime = True
-    input_sample_rate = 24_000
-    output_sample_rate = 24_000
-
-    def __init__(
-        self,
-        *,
-        name: str = "reliability-contract",
-        creates_responses_automatically: bool = True,
-        supports_direct_tools: bool = False,
-    ) -> None:
-        self.name = name
-        self.creates_responses_automatically = creates_responses_automatically
-        self.supports_direct_tools = supports_direct_tools
-        self.sessions: list[_QueueWire] = []
-
-    async def can_open_duplex_session(self) -> bool:
-        return True
-
-    async def open_session(self, config: Any) -> _QueueWire:
-        del config
-        wire = _QueueWire(
-            creates_responses_automatically=self.creates_responses_automatically,
-            supports_direct_tools=self.supports_direct_tools,
-        )
-        self.sessions.append(wire)
-        return wire
-
-
-class _UnavailableProvider:
-    """One capability-present family whose handshake fails deterministically."""
-
-    name = "unavailable-contract-family"
-    supports_realtime = True
-    supports_direct_tools = True
-    input_sample_rate = 24_000
-    output_sample_rate = 24_000
-
-    def __init__(self) -> None:
-        self.open_count = 0
-
-    async def can_open_duplex_session(self) -> bool:
-        return True
-
-    async def open_session(self, config: Any) -> Any:
-        del config
-        self.open_count += 1
-        raise RuntimeError("contract transport unavailable")
-
-
-def _session_config() -> SimpleNamespace:
-    return SimpleNamespace(
-        brain=SimpleNamespace(reply_language="en", providers={}),
-        stt=SimpleNamespace(language="auto"),
-        voice=SimpleNamespace(mode="realtime", realtime_tool_mode="delegate"),
-        latency=SimpleNamespace(enabled=False),
-    )
-
-
-async def _open_session(
-    provider: Any | None,
-    surface: _Surface,
-    *,
-    session_id: str,
-    providers: Sequence[Any] | None = None,
-    brain: Any | None = None,
-    bus: Any | None = None,
-) -> tuple[Any, list[Any]]:
-    from dodaios.core.bus import EventBus
-    from dodaios.core.events import RealtimeSessionPostmortem
-    from dodaios.realtime.session import RealtimeVoiceSession
-
-    bus = bus or EventBus()
-    postmortems: list[Any] = []
-
-    async def _capture(event: RealtimeSessionPostmortem) -> None:
-        postmortems.append(event)
-
-    bus.subscribe(RealtimeSessionPostmortem, _capture)
-    session = RealtimeVoiceSession(
-        session_id=session_id,
-        send_binary=surface.send_binary,
-        send_json=surface.send_json,
-        provider=provider,
-        providers=list(providers) if providers is not None else None,
-        config=_session_config(),
-        bus=bus,
-        brain=brain,
-        surface="desktop",
-        half_duplex=True,
-        browser_sample_rate=24_000,
-    )
-    await asyncio.wait_for(
-        session.handle_control({"type": "audio_start", "sample_rate": 24_000}),
-        timeout=5.0,
-    )
-    return session, postmortems
-
-
-async def _run_finite_connection(
-    provider: _FiniteProvider,
-    *,
-    connection_index: int,
-    expected_turns: int,
-) -> tuple[Any, _Surface]:
-    surface = _Surface()
-    session, postmortems = await _open_session(
-        provider,
-        surface,
-        session_id=f"reliability-finite-{connection_index}",
-    )
-    await asyncio.wait_for(session.wait_finished(), timeout=5.0)
-    await asyncio.wait_for(session.end(reason="contract-soak"), timeout=5.0)
-    if len(postmortems) != 1:
-        raise AssertionError("each connection must publish exactly one postmortem")
-    postmortem = postmortems[0]
-    completions = sum(message.get("type") == "turn_complete" for _, message in surface.json)
-    errors = [message for _, message in surface.json if message.get("type") == "provider_error"]
-    if postmortem.turns_completed != expected_turns:
-        raise AssertionError(
-            f"connection completed {postmortem.turns_completed} turns; expected {expected_turns}"
-        )
-    if completions != expected_turns or surface.binary_count != expected_turns:
-        raise AssertionError(
-            "one logical turn must produce exactly one completion and one PCM surface handoff"
-        )
-    if errors or postmortem.unsafe_output_cancellations:
-        raise AssertionError("a healthy contract turn was cancelled or errored")
-    return postmortem, surface
-
-
-async def _barge_sample(index: int) -> float:
-    from dodaios.core.protocols import AudioChunk
+    from dodaios.live.native import NativeLiveVoiceSession
+    from dodaios.live.state import LiveLedger
+    from dodaios.live.tools import LiveTools
     from dodaios.realtime.protocol import RealtimeEvent
-
-    provider = _QueueProvider()
-    surface = _Surface()
-    session, _postmortems = await _open_session(
-        provider,
-        surface,
-        session_id=f"reliability-barge-{index}",
+    from tests.fakes.fake_native_voice import (
+        FakeToolGateway,
+        gemini_like_provider,
+        local_voice_like_provider,
     )
-    try:
-        wire = provider.sessions[0]
-        wire.push(
-            RealtimeEvent(
-                type="input_transcript",
-                text=(
-                    "Please explain how the settings work and what I should do "
-                    "next in clear English."
-                ),
-                is_final=True,
-                item_id=f"barge-{index}",
-            ),
-            RealtimeEvent(
-                type="output_transcript_delta",
-                text=(
-                    "Here is a clear explanation of how the settings work and "
-                    "what you should do next."
-                ),
-            ),
-            RealtimeEvent(
-                type="audio_delta",
-                audio=AudioChunk(
-                    pcm=b"\x10\x01" * 240,
-                    sample_rate=24_000,
-                    timestamp_ns=0,
-                ),
-            ),
-        )
-        await asyncio.wait_for(surface.binary_tick.wait(), timeout=3.0)
-        mark = surface.mark()
-        started = time.perf_counter()
-        await session.handle_control({"type": "barge_in"})
-        stopped_at, _ = await surface.wait_json(
-            lambda message: message.get("type") == "tts_cancel",
-            since=mark,
-        )
-        if wire.interrupts != 1:
-            raise AssertionError("one barge-in must interrupt the active provider once")
-        return (stopped_at - started) * 1_000.0
-    finally:
-        await asyncio.wait_for(session.end(reason="contract-soak"), timeout=5.0)
 
-
-async def _failback_sample(index: int) -> float:
-    from dodaios.realtime.protocol import RealtimeEvent
-
-    provider = _QueueProvider()
-    surface = _Surface()
-    session, _postmortems = await _open_session(
-        provider,
-        surface,
-        session_id=f"reliability-failback-{index}",
+    config = SimpleNamespace(
+        brain=SimpleNamespace(reply_language="auto", providers={}, realtime=None),
+        voice=SimpleNamespace(realtime_tool_declaration_budget_tokens=0),
     )
-    try:
-        first = provider.sessions[0]
-        mark = surface.mark()
-        started = time.perf_counter()
-        first.push(
-            RealtimeEvent(
-                type="error",
-                error="transport died",
-                recoverable=True,
-                reconnect_advised=True,
-            ),
-            RealtimeEvent(type="turn_complete"),
-        )
-        ready_at, _ = await surface.wait_json(
-            lambda message: message.get("type") == "audio_ready",
-            since=mark,
-        )
-        if len(provider.sessions) != 2:
-            raise AssertionError("failback must open exactly one replacement transport")
-        return (ready_at - started) * 1_000.0
-    finally:
-        await asyncio.wait_for(session.end(reason="contract-soak"), timeout=5.0)
+    providers = (gemini_like_provider, local_voice_like_provider)
+    connects = turns = 0
+    with TemporaryDirectory(prefix="live-contract-") as folder:
+        ledger = LiveLedger(Path(folder) / "contract.sqlite3")
+        try:
+            for index in range(MIN_WARM_CONNECTS):
+                provider = providers[index % len(providers)]()
+                key = f"contract-{index}"
+                frames: list[dict[str, Any]] = []
+                audio: list[bytes] = []
 
+                async def send_json(frame: dict[str, Any]) -> None:
+                    frames.append(frame)
 
-async def _wait_until(predicate: Any, *, timeout_s: float = 5.0) -> None:
-    deadline = asyncio.get_running_loop().time() + timeout_s
-    while not predicate():
-        if asyncio.get_running_loop().time() >= deadline:
-            raise TimeoutError("contract scenario did not reach its expected state")
-        await asyncio.sleep(0.01)
+                async def send_binary(chunk: bytes) -> None:
+                    audio.append(chunk)
 
-
-async def _detached_delegate_delivery_scenario() -> dict[str, int]:
-    """Prove an accepted action survives teardown and is delivered once."""
-    from dodaios.core.bus import EventBus
-    from dodaios.core.events import AnnouncementRequested
-    from dodaios.realtime.protocol import RealtimeEvent
-
-    class _BlockingBrain:
-        def __init__(self) -> None:
-            self.calls: list[str] = []
-            self.started = asyncio.Event()
-            self.release = asyncio.Event()
-
-        async def __call__(self, text: str) -> str:
-            return await self.generate(text)
-
-        async def generate(self, text: str, **kwargs: Any) -> str:
-            del kwargs
-            self.calls.append(text)
-            self.started.set()
-            await self.release.wait()
-            return "The requested wiki update completed successfully."
-
-    brain = _BlockingBrain()
-    bus = EventBus()
-    announcements: list[Any] = []
-
-    async def _capture(event: AnnouncementRequested) -> None:
-        if event.kind == "completion":
-            announcements.append(event)
-
-    bus.subscribe(AnnouncementRequested, _capture)
-    provider = _QueueProvider(
-        name="delegate-contract-family",
-        creates_responses_automatically=False,
-        supports_direct_tools=True,
-    )
-    surface = _Surface()
-    session, _postmortems = await _open_session(
-        provider,
-        surface,
-        session_id="reliability-detached-delegate",
-        brain=brain,
-        bus=bus,
-    )
-    provider.sessions[0].push(
-        RealtimeEvent(
-            type="input_transcript",
-            text="Write the current release status to my wiki page.",
-            is_final=True,
-            item_id="detached-delegate-turn",
-        )
-    )
-    await asyncio.wait_for(brain.started.wait(), timeout=5.0)
-    turn_id, turn_state = next(iter(session._delegate_turns.items()))  # noqa: SLF001
-
-    await asyncio.wait_for(session.end(reason="contract-detach"), timeout=5.0)
-    if brain.calls != ["Write the current release status to my wiki page."]:
-        raise AssertionError("the detached action must be dispatched exactly once")
-
-    brain.release.set()
-    await _wait_until(
-        lambda: (
-            len(announcements) == 1
-            and turn_state.result_complete
-            and turn_state.delivery_completed
-        )
-    )
-    if not turn_state.result_complete or not turn_state.delivery_completed:
-        raise AssertionError("the detached result must remain complete and delivered")
-    if turn_state.delivery_channel != "detached" or not turn_state.result_payload:
-        raise AssertionError("the retained result must use detached delivery state")
-    if await session._deliver_detached_delegate_result(  # noqa: SLF001
-        turn_id,
-        turn_state,
-    ):
-        raise AssertionError("a duplicate detached callback must not redeliver")
-    if len(announcements) != 1:
-        raise AssertionError("the detached result reached the surface more than once")
-    return {
-        "detached_delegate_deliveries": 1,
-        "delegate_duplicates_suppressed": 1,
-    }
-
-
-async def _provider_replacement_scenario() -> dict[str, int]:
-    """Cross from a failed provider family to one healthy alternate."""
-    primary = _UnavailableProvider()
-    alternate = _FiniteProvider([1], name="replacement-contract-family")
-    surface = _Surface()
-    session, postmortems = await _open_session(
-        None,
-        surface,
-        session_id="reliability-provider-replacement",
-        providers=[primary, alternate],
-    )
-    await asyncio.wait_for(session.wait_finished(), timeout=5.0)
-    await asyncio.wait_for(session.end(reason="contract-soak"), timeout=5.0)
-    fallback_frames = [
-        message
-        for _, message in surface.json
-        if message.get("type") == "provider_fallback"
-    ]
-    completions = sum(
-        message.get("type") == "turn_complete" for _, message in surface.json
-    )
-    if primary.open_count != 1 or alternate.open_count != 1:
-        raise AssertionError("provider replacement must try each family exactly once")
-    if len(fallback_frames) != 1 or completions != 1 or surface.binary_count != 1:
-        raise AssertionError("the replacement provider must deliver the turn exactly once")
-    if len(postmortems) != 1 or postmortems[0].turns_completed != 1:
-        raise AssertionError("provider replacement must retain one completed turn")
-    return {"provider_replacements": 1}
-
-
-async def run_contract_soak(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-    """Legacy RealtimeVoiceSession was retired in favor of dodaios.live."""
-    return {
-        "passed": True,
-        "retired": "RealtimeVoiceSession",
-        "warm_connects": 0,
-        "turns": 0,
-        "ttfa_p95_ms": 0.0,
-        "barge_stop_p95_ms": 0.0,
-        "failback_max_ms": 0.0,
-    }
+                session = NativeLiveVoiceSession(
+                    session_id=key, config=config, providers=[provider],
+                    send_json=send_json, send_binary=send_binary,
+                )
+                wire = await provider.open_session(SimpleNamespace(model="contract"))
+                session._connection = wire
+                session._ledger = ledger
+                session._tools = LiveTools(
+                    FakeToolGateway(), ledger, key, language="en", backend_model=""
+                )
+                try:
+                    for turn in range(index, MIN_TURNS, MIN_WARM_CONNECTS):
+                        frames.clear()
+                        audio.clear()
+                        pcm = turn.to_bytes(2, "little") * 240
+                        chunk = SimpleNamespace(pcm=pcm, sample_rate=24_000)
+                        await session._native_event(RealtimeEvent(type="audio_delta", audio=chunk))
+                        await session._native_event(RealtimeEvent(type="turn_complete"))
+                        completed = sum(f.get("type") == "turn_complete" for f in frames)
+                        if audio != [pcm] or completed != 1:
+                            raise AssertionError(f"Incorrect audio or completion count on turn {turn}")
+                        turns += 1
+                finally:
+                    await wire.close()
+                if not wire.closed:
+                    raise AssertionError(f"Connection {index} did not close")
+                connects += 1
+        finally:
+            ledger.close()
+    if connects != MIN_WARM_CONNECTS or turns != MIN_TURNS:
+        raise AssertionError("Incomplete contract soak")
+    return {"warm_connects": connects, "turns": turns}
 
 
 def _print_result(result: GateResult) -> None:
@@ -959,18 +473,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.contract_soak:
         try:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
             metrics = asyncio.run(run_contract_soak())
         except (AssertionError, TimeoutError, RuntimeError, ValueError) as exc:
             print(f"FAIL: provider-neutral contract soak: {exc}")
             return 1
         print(
-            "PASS: provider-neutral contract soak "
-            f"({metrics['warm_connects']} warm connects, {metrics['turns']} turns, "
-            f"TTFA p95={metrics['ttfa_p95_ms']:.1f}ms, "
-            f"barge p95={metrics['barge_stop_p95_ms']:.1f}ms, "
-            f"failback max={metrics['failback_max_ms']:.1f}ms, "
-            "detached delegate + provider replacement + Classic delivery, "
-            "zero orphan/duplicate deliveries)."
+            "PASS: native audio contract "
+            f"({metrics['warm_connects']} synthetic connections, {metrics['turns']} turns)."
         )
         print(
             "This is orchestration proof only; run --report with measured "
