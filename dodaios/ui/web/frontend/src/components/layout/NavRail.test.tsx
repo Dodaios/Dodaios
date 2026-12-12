@@ -154,6 +154,7 @@ describe("NavRail", () => {
       "sidebar-shortcut-plugins",
       "sidebar-shortcut-dictation",
       "sidebar-shortcut-visualization",
+      "sidebar-shortcut-code-review",
       "sidebar-shortcut-folio",
       "sidebar-shortcut-factory",
       "sidebar-shortcut-appshots",

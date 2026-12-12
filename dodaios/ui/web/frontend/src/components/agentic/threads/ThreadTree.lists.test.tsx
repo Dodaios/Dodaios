@@ -1,7 +1,11 @@
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { loadLocaleChunk } from "@/i18n";
+import CodeReviewView from "@/views/codeReview/CodeReviewView";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
+import { useReviewFocus } from "@/store/reviewFocus";
 import { useEventStore } from "@/store/events";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 import { useIdeThreadsStore } from "@/store/ideThreads";
@@ -9,6 +13,7 @@ import { useThreadSearchStore } from "@/store/threadSearch";
 import { startCodingChat, startTeamChat } from "./startCodingChat";
 import { THREAD_DRAG_MIME, useThreadChatStore } from "./threadModel";
 
+vi.mock("@/views/codeReview/ReviewChat", () => ({ ReviewChat: () => null }));
 vi.mock("@/lib/teamThreadsApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/teamThreadsApi")>()),
   useTeamThreads: () => ({ data: [] }),
@@ -58,7 +63,100 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useReviewFocus.setState({ current: null });
   vi.unstubAllGlobals();
+});
+
+function review(thread: string) {
+  act(() => useReviewFocus.setState({ current: {
+    id: "thread:" + thread, title: "Repeated title", thread, agent: "runner", label: "Runner",
+  } }));
+}
+
+it("moves the actual sidebar highlight with the review selection and keeps the conversation closed", async () => {
+  await loadLocaleChunk("agent_reviews");
+  useEventStore.setState({ activeSection: "code-review" });
+  useIdeThreadsStore.setState({ pinned: { old: 1 } });
+  const sessions = useThreadChatStore.getState().sessions;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const path = new URL(url, "https://local.test").pathname;
+    const body = path.endsWith("/threads") ? { sessions, more: false }
+      : path.endsWith("/inbox") ? { rows: [], login: "tester", total: 0 }
+      : path.endsWith("/panes") ? { panes: [] } : {};
+    return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+  }));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <ThreadTree/>
+    <CodeReviewView/>
+  </QueryClientProvider>);
+  const inbox = within(screen.getByTestId("code-review"));
+  const older = await inbox.findByRole("button", { name: /Old work/ });
+  expect(older.isConnected).toBe(true);
+  fireEvent.click(older);
+  expect(useReviewFocus.getState().current?.thread).toBe("old");
+  expect(opener("thread-pinned-row-old").getAttribute("aria-current")).toBe("true");
+  fireEvent.click(inbox.getByRole("button", { name: /Rename the module/ }));
+  expect(opener("thread-row-asks").getAttribute("aria-current")).toBe("true");
+  expect(opener("thread-pinned-row-old").hasAttribute("aria-current")).toBe(false);
+  fireEvent.click(inbox.getByRole("button", { name: /Changes/ }));
+  expect(opener("thread-row-asks").getAttribute("aria-current")).toBe("true");
+  expect(useThreadChatStore.getState().activeSessionId).toBeNull();
+  expect(useEventStore.getState().activeSection).toBe("code-review");
+});
+
+it("tracks the reviewed session without opening it, changing the chat or marking it read", () => {
+  useEventStore.setState({ activeSection: "code-review" });
+  useThreadChatStore.setState({ sessions: [
+    session("one", "Repeated title", "p1", 1), session("two", "Repeated title", "p1", 2),
+  ], activeSessionId: "one" });
+  useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "one" }, seen: { two: 1 } });
+  render(<ThreadTree/>);
+  review("two");
+  expect(opener("thread-row-two").getAttribute("aria-current")).toBe("true");
+  expect(opener("thread-row-one").hasAttribute("aria-current")).toBe(false);
+  expect(screen.getByTestId("thread-row-two").querySelector('[data-status="unseen"]')).toBeTruthy();
+  expect(useIdeThreadsStore.getState().selection.sessionId).toBe("one");
+  expect(useThreadChatStore.getState().activeSessionId).toBe("one");
+  expect(useEventStore.getState().activeSection).toBe("code-review");
+  review("one");
+  expect(document.querySelectorAll("[data-review-current]")).toHaveLength(1);
+  expect(opener("thread-row-two").hasAttribute("aria-current")).toBe(false);
+  act(() => useEventStore.setState({ activeSection: "chats" }));
+  expect(document.querySelector("[data-review-current]")).toBeNull();
+});
+
+it("reveals an older review without persisting the folder change or mounting every session", () => {
+  useEventStore.setState({ activeSection: "code-review" });
+  useThreadChatStore.setState({ sessions: Array.from({ length: 60 }, (_, i) => session("r" + i, "Work", "p1", i)) });
+  render(<ThreadTree/>);
+  fireEvent.click(screen.getByRole("button", { name: "Collapse App" }));
+  const before = localStorage.getItem("jarvis.ide.threadExpansion.v2");
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  review("r57");
+  expect(screen.getByTestId("thread-row-r57").getAttribute("data-review-current")).toBe("thread:r57");
+  expect(screen.queryByTestId("thread-row-r58")).toBeNull();
+  expect(screen.getByText("Show 39 more")).toBeTruthy();
+  expect(scroll).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
+  scroll.mockRestore();
+  review("r58");
+  expect(screen.queryByTestId("thread-row-r57")).toBeNull();
+  expect(localStorage.getItem("jarvis.ide.threadExpansion.v2")).toBe(before);
+  act(() => useReviewFocus.setState({ current: null }));
+  expect(screen.queryByTestId("thread-project-rows-p1")).toBeNull();
+});
+
+it("locates pinned and archived reviews and has a fallback for filtered or detached rows", () => {
+  useEventStore.setState({ activeSection: "code-review" });
+  useIdeThreadsStore.setState({ pinned: { old: 1 }, archived: { news: 1 } });
+  render(<ThreadTree/>);
+  review("old");
+  expect(screen.getByTestId("thread-pinned-row-old").getAttribute("data-review-current")).toBe("thread:old");
+  review("news");
+  expect(screen.getByTestId("thread-archived-row-news").getAttribute("data-review-current")).toBe("thread:news");
+  review("outside");
+  expect(document.querySelectorAll("[data-review-current]")).toHaveLength(1);
+  expect(document.querySelector('[data-review-current="thread:outside"]')?.textContent).toContain("Repeated title");
+  expect(useIdeThreadsStore.getState().archived).toEqual({ news: 1 });
 });
 
 it("groups the list: Pinned, Projects, Terminals — no rows that start things, and no second list of the same threads", () => {
