@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, ChevronLeft, ChevronRight, Download, Image as ImageIcon, Maximize2, X } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
 
@@ -55,6 +55,7 @@ const EXTENSIONS: Record<string, MediaKind> = {
 function isLocalBlobUrl(src: string): boolean {
   if (!/^blob:/i.test(src)) return false;
   const inner = src.slice(5);
+  if (!inner || /^blob:/i.test(inner)) return false;
   return !/^[a-z][a-z0-9+.-]*:/i.test(inner) || !isRemoteMedia(inner);
 }
 
@@ -124,10 +125,13 @@ function downloadAttr(href: string, label: string): true | string {
 }
 
 /** Whether `src` is a same-origin, `data:`, or local `blob:` URL safe for direct download. */
-function isDownloadableUrl(src: string): boolean {
-  if (isLocalBlobUrl(src)) return true;
+export function localMediaUrl(src: string): string | null {
   const safe = safeMediaUrl(src);
-  return safe !== null && !isRemoteMedia(safe);
+  return safe && !isRemoteMedia(safe) ? safe : null;
+}
+
+function isDownloadableUrl(src: string): boolean {
+  return localMediaUrl(src) !== null;
 }
 
 /** True when a caption carries information beyond the generic fallback word ("image"). */
@@ -138,9 +142,8 @@ export function isMeaningfulLabel(label: string, fallback: string): boolean {
   return lower !== fallback.toLowerCase() && lower !== "image";
 }
 
-function resolveGalleryIndex(items: readonly GalleryImage[] | undefined, src: string, initialIndex?: number): number {
+function resolveGalleryIndex(items: readonly GalleryImage[] | undefined, src: string): number {
   if (!items || items.length === 0) return 0;
-  if (initialIndex !== undefined && initialIndex >= 0 && initialIndex < items.length) return initialIndex;
   const found = items.findIndex((item) => item.src === src);
   return found >= 0 ? found : 0;
 }
@@ -159,12 +162,20 @@ function ViewerBody({
   initialIndex?: number;
 }) {
   const t = useT();
-  const gallery = kind === "image" && items && items.length > 1 ? items : null;
-  const [index, setIndex] = useState(() => resolveGalleryIndex(gallery ?? undefined, src, initialIndex));
+  const gallery = useMemo(() => {
+    if (kind !== "image" || !items) return null;
+    const local = items.filter(item => isDownloadableUrl(item.src));
+    return local.length > 1 ? local : null;
+  }, [items, kind]);
+  const selected = initialIndex === undefined ? undefined : items?.[initialIndex];
+  const start = selected && gallery?.includes(selected)
+    ? gallery.indexOf(selected)
+    : resolveGalleryIndex(gallery ?? undefined, src);
+  const [index, setIndex] = useState(start);
 
   useEffect(() => {
-    setIndex(resolveGalleryIndex(gallery ?? undefined, src, initialIndex));
-  }, [gallery, src, initialIndex]);
+    setIndex(start);
+  }, [start, src]);
 
   useEffect(() => {
     if (!gallery) return;
@@ -182,7 +193,7 @@ function ViewerBody({
   }, [gallery]);
 
   const active = gallery ? (gallery[index] ?? { src, label }) : { src, label };
-  const canDownload = isDownloadableUrl(active.src);
+  if (!isDownloadableUrl(active.src)) return <Dialog.Title>{t("chat_media.unavailable")}</Dialog.Title>;
 
   return (
     <>
@@ -199,8 +210,7 @@ function ViewerBody({
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {canDownload ? (
-            <a
+          <a
               href={active.src}
               download={downloadAttr(active.src, active.label)}
               aria-label={`${t("chat_media.download")} · ${active.label}`}
@@ -209,8 +219,7 @@ function ViewerBody({
               className="not-prose inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground no-underline transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Download aria-hidden className="h-4 w-4" />
-            </a>
-          ) : null}
+          </a>
           <Dialog.Close
             aria-label={t("common.close")}
             className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -286,7 +295,7 @@ function ViewerBody({
 /**
  * The enlarged picture, or the playing video, of an open dialog. One viewer
  * for a picture in a message and for a file still waiting in a composer.
- * `src` is drawn as given: the caller vouches for it.
+ * Only local, downloadable media may be loaded by this viewer.
  */
 export function MediaViewerContent({
   src,

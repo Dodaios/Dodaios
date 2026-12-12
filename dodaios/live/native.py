@@ -227,6 +227,25 @@ def _log_late_probe(task: asyncio.Future) -> None:
         log.info("Native voice readiness probe answered late: %s", task.result())
 
 
+NATIVE_WORKSPACE_RULES = (
+    "Use workspace-orchestrate for coding agents. To assign work to an "
+    "existing agent, resolve, then send to the returned stable IDs. "
+    "For a NEW coding agent — explicitly asked or for a clear "
+    "code, UI, bugfix, or feature change (including annotated screenshots) — call "
+    "workspace-orchestrate create directly (cli, count, prompt) in the "
+    "named or visible workspace or project without calling status first; "
+    "never spawn_worker. Write prompt in English with a concise "
+    "goal and a 'Done when:' check; the coding agent inspects the repo itself. "
+    "It opens as a chat thread; pass mode grid only when the user asked for a "
+    "terminal, a pane or the grid. "
+    "'Agent' alone means a coding agent unless the user clearly means a team "
+    "agent. "
+    "Explicit references override the visible workspace; ask on ambiguity. "
+    "Do not switch the UI to address another workspace. Reuse request_id on "
+    "retries and never replay uncertain delivery. "
+)
+
+
 class NativeLiveVoiceSession(LiveVoiceSession):
     """Reuse native turn mechanics, without the legacy heuristic delegate loop."""
 
@@ -333,21 +352,7 @@ class NativeLiveVoiceSession(LiveVoiceSession):
                     "task_id keeps running in the background and its result is handed to you "
                     "later. Say that it is running, take the next request, never call it again; "
                     "use task_status when the user asks how far a task is or wants one stopped. "
-                    "Use workspace-orchestrate for coding agents. To assign work to an "
-                    "existing agent, resolve, then send to the returned stable IDs. "
-                    "For a NEW coding agent — explicitly asked or for a clear "
-                    "code, UI, bugfix, or feature change (including annotated screenshots) — call "
-                    "workspace-orchestrate create directly (cli, count, prompt) in the "
-                    "named or visible workspace or project without calling status first; "
-                    "never spawn_worker. Write prompt in English with a concise "
-                    "goal and a 'Done when:' check; the coding agent inspects the repo itself. "
-                    "It opens as a chat thread; pass mode grid only when the user asked for a "
-                    "terminal, a pane or the grid. "
-                    "'Agent' alone means a coding agent unless the user clearly means a team "
-                    "agent. "
-                    "Explicit references override the visible workspace; ask on ambiguity. "
-                    "Do not switch the UI to address another workspace. Reuse request_id on "
-                    "retries and never replay uncertain delivery. "
+                    + NATIVE_WORKSPACE_RULES
                     + WORKSPACE_INSPECTION_RULE
                     + WORK_STATUS_RULE
                     + ON_SCREEN_RULE

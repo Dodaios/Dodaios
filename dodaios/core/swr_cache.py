@@ -82,7 +82,7 @@ class SwrCache(Generic[K, V]):
                 with self._lock:
                     self._store_locked(key, value, epoch)
             except Exception:  # noqa: BLE001  # broad-except: background SWR refresh must preserve stale entry
-                log.debug("SWR '%s' bg refresh failed for %r", self._name, key, exc_info=True)
+                log.debug("SWR background refresh failed for %s", self._name)
             finally:
                 with self._lock:
                     self._bg_refreshing.discard(key)
@@ -143,7 +143,7 @@ class SwrCache(Generic[K, V]):
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001  # broad-except: background SWR refresh must preserve stale entry
-                log.debug("SWR '%s' async bg refresh failed for %r", self._name, key, exc_info=True)
+                log.debug("SWR async background refresh failed for %s", self._name)
             finally:
                 with self._lock:
                     self._bg_refreshing.discard(key)

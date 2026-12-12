@@ -335,7 +335,7 @@ function precompressAssets(): Plugin {
 /**
  * Preload the primary Latin UI font (`Inter Variable`) in the built `index.html`
  * so the browser fetches it in parallel with the entry script instead of waiting
- * for stylesheet parsing and layout, and strip build-time HTML comments.
+ * for stylesheet parsing and layout.
  */
 function optimizeIndexHtml(): Plugin {
   return {
@@ -344,7 +344,7 @@ function optimizeIndexHtml(): Plugin {
     transformIndexHtml: {
       order: "post",
       handler(html, ctx) {
-        let out = html.replace(/<!--[\s\S]*?-->/g, "");
+        let out = html;
         const bundle = ctx.bundle;
         if (bundle) {
           const interLatin = Object.keys(bundle).find((name) =>

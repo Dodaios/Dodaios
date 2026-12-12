@@ -458,6 +458,10 @@ def _is_implicit_coding_change_request(
         return False
     if _IMPLICIT_CODING_CHANGE_RE.search(cleaned):
         return True
+    return _has_annotated_brief(arguments)
+
+
+def _has_annotated_brief(arguments: dict[str, Any] | None) -> bool:
     if isinstance(arguments, dict):
         refs = arguments.get("image_refs")
         has_images = isinstance(refs, list) and any(str(item or "").strip() for item in refs)

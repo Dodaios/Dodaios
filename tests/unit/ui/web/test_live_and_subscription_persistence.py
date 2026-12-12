@@ -252,7 +252,9 @@ def test_subscription_logout_and_account_switch_invalidate_section_health(
         "delete_account",
         lambda _id, remove_files=False: fake_account,
     )
-    monkeypatch.setattr(agent_accounts_routes, "_collect", lambda: {"platforms": []})
+    monkeypatch.setattr(
+        agent_accounts_routes, "_collect", lambda *, bypass_cache=False: {"platforms": []}
+    )
 
     with TestClient(app) as client:
         for method, path, body in (

@@ -151,7 +151,7 @@ class RemoteTunnelManager:
                 f"Unsupported tunnel provider: {provider!r}. Expected one of {VALID_PROVIDERS}.",
                 status_code=400,
             )
-        if not isinstance(port, int) or port < 1 or port > 65535:
+        if type(port) is not int or port < 1 or port > 65535:
             raise RemoteTunnelError(f"Invalid local port: {port!r}.", status_code=400)
 
         self.stop()
@@ -195,7 +195,7 @@ class RemoteTunnelManager:
         try:
             proc = self._popen(cmd)
         except OSError as exc:
-            msg = f"Failed to start cloudflared: {exc}"
+            msg = "Failed to start cloudflared. Check the local installation."
             with self._lock:
                 self._error = msg
             raise RemoteTunnelError(msg, status_code=500) from exc
@@ -222,7 +222,6 @@ class RemoteTunnelManager:
 
     def _read_cloudflared_output(self, proc: Any, ready_event: threading.Event) -> None:
         stream = getattr(proc, "stdout", None)
-        last_line = ""
         try:
             if stream is not None:
                 for raw_line in iter(stream.readline, ""):
@@ -231,8 +230,6 @@ class RemoteTunnelManager:
                         if isinstance(raw_line, bytes)
                         else str(raw_line)
                     ).strip()
-                    if line:
-                        last_line = line
                     url = parse_trycloudflare_url(line)
                     if url:
                         with self._lock:
@@ -243,10 +240,10 @@ class RemoteTunnelManager:
         except OSError as exc:
             log.debug("remote_tunnel: cloudflared reader stopped: %s", exc)
         finally:
-            self._handle_cloudflared_exit(proc, last_line)
+            self._handle_cloudflared_exit(proc)
             ready_event.set()
 
-    def _handle_cloudflared_exit(self, proc: Any, last_line: str) -> None:
+    def _handle_cloudflared_exit(self, proc: Any) -> None:
         exit_code = proc.poll()
         with self._lock:
             if self._proc is not proc:
@@ -255,7 +252,7 @@ class RemoteTunnelManager:
                 self._running = False
                 self._proc = None
                 if not self._public_url:
-                    self._error = last_line or f"cloudflared exited with code {exit_code}."
+                    self._error = f"cloudflared exited with code {exit_code}."
 
     def _start_tailscale_funnel(self, port: int) -> dict[str, Any]:
         exe = self._which("tailscale")
@@ -268,15 +265,13 @@ class RemoteTunnelManager:
         try:
             res = self._run_cmd([exe, "funnel", "--bg", str(port)], _TAILSCALE_CMD_TIMEOUT_S)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            msg = f"Failed to start Tailscale Funnel: {exc}"
+            msg = "Failed to start Tailscale Funnel. Check the local installation and login."
             with self._lock:
                 self._error = msg
             raise RemoteTunnelError(msg, status_code=500) from exc
 
         if res.returncode != 0:
-            detail = (res.stderr or res.stdout or "").strip() or (
-                f"tailscale funnel exited with code {res.returncode}."
-            )
+            detail = f"tailscale funnel exited with code {res.returncode}."
             with self._lock:
                 self._error = detail
             raise RemoteTunnelError(detail, status_code=500)

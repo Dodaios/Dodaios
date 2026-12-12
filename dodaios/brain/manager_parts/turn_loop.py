@@ -1046,9 +1046,8 @@ class _TurnLoopMixin(_TurnChainMixin):
             # — never read setup hints or provider names aloud (AP-11/ADR-0010).
             if self._dead_providers:
                 log.warning(
-                    "Provider chain empty (all dead/keyless) — spoken fallback. "
-                    "Diagnostic: providers without a credential this session: %s",
-                    ", ".join(str(p) for p in self._dead_providers),
+                    "Provider chain exhausted. Using spoken fallback (%d unavailable).",
+                    len(self._dead_providers),
                 )
             else:
                 log.warning("No brain providers available — spoken fallback used.")

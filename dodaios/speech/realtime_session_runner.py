@@ -778,7 +778,7 @@ class RealtimeSessionRunner:
                     estimated_spoken_chars=cursor,
                 )
             )
-        except Exception:  # noqa: BLE001 — live cursor must never break audio
+        except Exception:  # broad-except: a failing cursor subscriber must not stop audio
             _pl.log.debug("Realtime cursor delta skipped", exc_info=True)
 
     async def _poll_spoken_cursor(self) -> None:

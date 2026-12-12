@@ -508,7 +508,8 @@ def start_remote_thread(
         ) from exc
 
     body = raw_body if isinstance(raw_body, dict) else {}
-    session_obj = body.get("session") if isinstance(body.get("session"), dict) else body
+    session = body.get("session")
+    session_obj = session if isinstance(session, dict) else body
     return {
         "env_id": computer.id,
         "env_name": computer.name,

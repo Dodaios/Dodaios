@@ -74,19 +74,26 @@ def _filter_values(values: Iterable[str] | None) -> set[str]:
     return {value.strip().lower() for value in values or () if value.strip()}
 
 
+def _scenario_files(paths: Path | Iterable[Path]) -> list[Path]:
+    if isinstance(paths, Path):
+        return sorted(paths.glob("*.yaml")) if paths.is_dir() else [paths]
+    return sorted(paths)
+
+
+def _matches_name(scenario: Scenario, needle: str) -> bool:
+    return not needle or needle in scenario.id.casefold() or needle in scenario.name.casefold()
+
+
 def load_scenarios(
     paths: Path | Iterable[Path],
     *,
-    surface: Surface | Literal["all"] = "all",  # type: ignore[name-defined]
+    surface: Surface | Literal["all"] = "all",
     providers: Iterable[str] | None = None,
     tags: Iterable[str] | None = None,
     name_filter: str = "",
 ) -> list[Scenario]:
     """Load YAML scenario files from a directory, file, or list of paths."""
-    if isinstance(paths, Path):
-        files = sorted(paths.glob("*.yaml")) if paths.is_dir() else [paths]
-    else:
-        files = sorted(paths)
+    files = _scenario_files(paths)
 
     provider_set = _filter_values(providers)
     tag_set = _filter_values(tags)
@@ -106,11 +113,7 @@ def load_scenarios(
                 continue
             if tag_set and not (set(scenario.tags) & tag_set):
                 continue
-            if (
-                needle
-                and needle not in scenario.id.casefold()
-                and needle not in scenario.name.casefold()
-            ):
+            if not _matches_name(scenario, needle):
                 continue
             loaded.append(scenario)
     return loaded

@@ -3331,8 +3331,8 @@ def load_config(config_file: Path | None = None, profile: str | None = None) -> 
     with _TOML_CACHE_LOCK:
         entry = _CONFIG_CACHE.get((key_head, _jarvis_env_snapshot()))
     if entry is not None:
-        prof_path, prof_id, cached_cfg = entry
-        if prof_path is None or _file_stat_id(prof_path) == prof_id:
+        cached_path, cached_id, cached_cfg = entry
+        if cached_path is None or _file_stat_id(cached_path) == cached_id:
             return cached_cfg
 
     data: dict[str, Any] = _load_toml(config_file) if cfg_id is not None else {}
@@ -3795,12 +3795,7 @@ def _refresh_legacy_copies(key: str, value: str) -> None:
             if store.get(service, key) is not None:
                 store.set(service, key, value)
         except Exception as exc:  # noqa: BLE001 — best effort, see the docstring
-            log.warning(
-                "legacy file credential copy of %s under %s not refreshed (%s)",
-                key,
-                service,
-                type(exc).__name__,
-            )
+            log.warning("Legacy credential copy not refreshed (%s)", type(exc).__name__)
 
 
 def _read_dotenv_map(env_file: Path) -> dict[str, str]:

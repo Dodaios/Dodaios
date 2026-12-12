@@ -128,7 +128,7 @@ def _first_secret(candidates: Sequence[str]) -> str | None:
                     revision,
                     time.monotonic() + _SECRET_FAILURE_TTL_S,
                 )
-                log.debug("polish credential lookup failed for %r: %s", slot, exc)
+                log.debug("Polish credential lookup failed (%s)", type(exc).__name__)
                 continue
             # No lock: dict assignment is atomic; a race costs one extra read.
             _SECRET_MEMO[slot] = (revision, value)

@@ -14,8 +14,8 @@ from dodaios.core.events import RealtimeSessionReady, VoiceSessionStarted
 from dodaios.live.antigravity_handoff import (
     _DISMISS,
     _follow,
-    _is_duplicate_paragraph,
     _Screen,
+    is_duplicate_paragraph,
 )
 from dodaios.sessions.recorder import SessionRecorder
 from dodaios.sessions.store import SessionStore
@@ -83,8 +83,8 @@ def test_is_duplicate_paragraph_deduplicates_paraphrased_echo() -> None:
         "There are no urgent issues, but terminal T2 in the Personal Jarvis workspace "
         "is waiting for input because your weekly limit was reached."
     )
-    assert _is_duplicate_paragraph(first, second) is True
-    assert _is_duplicate_paragraph(first, "The music has started.") is False
+    assert is_duplicate_paragraph(first, second) is True
+    assert is_duplicate_paragraph(first, "The music has started.") is False
 
 
 def test_google_voice_tools_denies_builtin_filesystem_and_shell_tools(tmp_path: Path) -> None:

@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from typing import Any
+from uuid import uuid4
 
 from dodaios.qa.evaluator import evaluate_turn
 from dodaios.qa.models import Scenario, TurnReport
+
+
+log = logging.getLogger(__name__)
 
 
 class _RecordingToolGateway:
@@ -85,32 +90,32 @@ async def run_live_real(
     missing, returns ``([], "<reason>")`` so the caller marks the scenario SKIP
     instead of crashing the entire suite.
     """
-    from dodaios.core.config import get_secret_any
-    from dodaios.core.live_config import LiveConfig
+    from dodaios.core.config import BrainTierConfig, get_secret_any, load_config
     from dodaios.core.runtime_refs import (
         get_supervisor_tool_gateway,
         set_supervisor_tool_gateway,
     )
-    from dodaios.live import session as live_session
     from dodaios.plugins.realtime.gemini_live import GeminiLiveProvider
     from dodaios.plugins.realtime.openai_live import OpenAILiveProvider
+    from dodaios.realtime.factory import build_realtime_session
 
     provider_key = provider.strip().lower()
+    if provider_key not in {"google", "openai"}:
+        raise ValueError(f"Unknown live QA provider: {provider_key}")
     provider_cls = OpenAILiveProvider if provider_key == "openai" else GeminiLiveProvider
     if not get_secret_any(provider_cls.credential_candidates):
         return [], f"No credentials configured for live provider '{provider_key}'"
 
+    cfg = load_config().model_copy(deep=True)
+    cfg.brain.reply_language = scenario.language
+    cfg.brain.realtime = BrainTierConfig(provider=provider_cls.name)
+    if provider_key == "openai" and cfg.live.auth_mode != "api_key":
+        return [], "The selected Live profile does not use API credentials"
     previous_gw = get_supervisor_tool_gateway()
     recording_gw = _RecordingToolGateway(previous_gw)
     set_supervisor_tool_gateway(recording_gw)
     reports: list[TurnReport] = []
     try:
-        model = (
-            "gpt-live-1"
-            if provider_key == "openai"
-            else "gemini-2.5-flash-native-audio-preview-12-2025"
-        )
-        live_cfg = LiveConfig(model=model)
         transcript_parts: list[str] = []
         turn_done = asyncio.Event()
         first_audio_at: list[float] = []
@@ -128,26 +133,30 @@ async def run_live_real(
             elif etype in {"turn_complete", "response_done"}:
                 turn_done.set()
 
-        session = live_session.LiveVoiceSession(
-            provider=provider_cls(live_cfg),
-            on_audio=_on_audio,
-            on_control=_on_control,
-            language=scenario.language,
+        session = build_realtime_session(
+            cfg=cfg,
+            bus=None,
+            session_id=f"qa-{uuid4().hex}",
+            send_binary=_on_audio,
+            send_json=_on_control,
         )
-        await session.start()
+        if session is None or session.active_provider != provider_cls.name:
+            return [], f"Live provider '{provider_key}' unavailable"
         try:
+            await session.handle_control({"type": "audio_start"})
             for idx, turn in enumerate(scenario.turns):
                 transcript_parts.clear()
                 first_audio_at.clear()
                 turn_done.clear()
                 tools_before = len(recording_gw.called)
                 t0 = time.perf_counter()
-                await session.send_text(turn.user)
+                await session.handle_control({"type": "text_input", "text": turn.user})
                 try:
                     await asyncio.wait_for(turn_done.wait(), timeout=timeout_s)
+                    timed_out = False
                 except TimeoutError:
-                    # Keep partial output and elapsed time in the report on timeout.
-                    pass
+                    log.warning("Live QA turn %d timed out after %s seconds", idx, timeout_s)
+                    timed_out = True
                 total_ms = (time.perf_counter() - t0) * 1000.0
                 ttfa_ms = (
                     (first_audio_at[0] - t0) * 1000.0 if first_audio_at else None
@@ -161,9 +170,13 @@ async def run_live_real(
                     ttfa_ms=round(ttfa_ms, 1) if ttfa_ms is not None else None,
                     total_ms=round(total_ms, 1),
                 )
+                if timed_out:
+                    report.failures.append("Live provider did not finish the turn before timeout")
                 reports.append(evaluate_turn(turn, report))
+                if timed_out:
+                    break
         finally:
-            await session.stop()
+            await session.end(reason="client_stop")
     finally:
         set_supervisor_tool_gateway(previous_gw)
     return reports, ""

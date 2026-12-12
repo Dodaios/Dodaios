@@ -1,3 +1,4 @@
+import { BrandedSelect } from "@/components/ui/select";
 import { useEffect, useState } from "react";
 import { ChevronRight, GitCommitHorizontal, Repeat2, RefreshCw } from "lucide-react";
 import { useLocaleChunk, useT } from "@/i18n";
@@ -182,9 +183,9 @@ export function ThreadLoop({ sessionId, visible, row }: Props & { sessionId: str
           <label htmlFor={"interval-" + sessionId}>{t(key("every"))}</label>
           <input type="number" required min={1} max={527040 / unit} value={amount} id={"interval-" + sessionId}
             onChange={event => setAmount(event.target.value)} className={cn(field, "w-16 flex-1 text-foreground")} />
-          <select aria-label={t(key("unit"))} className={cn(field, "text-foreground")} value={unit} onChange={event => setUnit(Number(event.target.value))}>
-            {[1, 60, 1440].map(value => <option key={value} value={value}>{t(key("unit_" + value))}</option>)}
-          </select>
+          <BrandedSelect ariaLabel={t(key("unit"))} className={cn(field, "text-foreground")}
+            value={String(unit)} onValueChange={value => setUnit(Number(value))}
+            options={[1, 60, 1440].map(value => ({ value: String(value), label: t(key("unit_" + value)) }))} />
         </div>
         <p>{t(key("hint"))}</p>
         <div className="flex justify-end gap-2">

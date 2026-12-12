@@ -676,6 +676,7 @@ describe("ThreadView", () => {
     it("opens the side panel from an entry and so makes room for it", async () => {
       openThread(1600);
       fireEvent.click(within(await screen.findByTestId("thread-overview")).getByTestId("thread-overview-git"));
+      fireEvent.click(await screen.findByTestId("thread-overview-open-git-tab"));
       expect(useIdeSidePanelStore.getState()).toMatchObject({ open: true, active: "git" });
       expect(screen.queryByTestId("thread-overview")).toBeNull();
     });

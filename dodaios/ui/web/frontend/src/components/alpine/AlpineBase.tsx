@@ -1,3 +1,4 @@
+import { BrandedSelect } from "@/components/ui/select";
 import { useEffect, useMemo, useState } from "react";
 import { Anchor, ChevronLeft, ChevronRight, ClipboardList, Layers3, Mountain, MountainSnow } from "lucide-react";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
@@ -105,10 +106,9 @@ export function AlpineBase({ say, onOrders, supported }: { say: Say; supported: 
       {storageFailed && <p role="alert">{say("alpine.storage")}</p>}
       {!placement && <>
         <label htmlFor="alpine-project">{say("alpine.projects")}</label>
-        <select id="alpine-project" value={choice?.id ?? ""} onChange={event => setCandidate(event.target.value)}>
-          {!choices.length && <option value="">{say("handheld.no_orders")}</option>}
-          {choices.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
+        <BrandedSelect id="alpine-project" ariaLabel={say("alpine.projects")} value={choice?.id ?? ""}
+          disabled={!choices.length} placeholder={say("handheld.no_orders")} onValueChange={setCandidate}
+          options={choices.map(p => ({ value: p.id, label: p.name }))} />
         <button className="alpine-primary" disabled={!choice} data-testid="alpine-place" onClick={build}><Layers3 size={15}/>{say("alpine.place")}</button>
       </>}
       {placement && !project && <p>{say("alpine.pending")}</p>}
@@ -118,10 +118,10 @@ export function AlpineBase({ say, onOrders, supported }: { say: Say; supported: 
         }}>{say("alpine.original_workpiece")}</button>}
       {project && <>
         <label htmlFor="alpine-session">{say("alpine.order")}</label>
-        <select id="alpine-session" value={session} onChange={event => { setSession(event.target.value); setLimit(12); }}>
-          <option value="">{say("alpine.all_orders")}</option>
-          {project.agents.filter(a => a.sessionId === a.id).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-        </select>
+        <BrandedSelect id="alpine-session" ariaLabel={say("alpine.order")} value={session}
+          onValueChange={value => { setSession(value); setLimit(12); }}
+          options={[{ value: "", label: say("alpine.all_orders") },
+            ...project.agents.filter(a => a.sessionId === a.id).map(a => ({ value: a.id, label: a.name }))]} />
         <label>{say("alpine.crew")}</label>
         <div className="alpine-list">{agents.map(agent => <button key={agent.id} onClick={() => openCodingThread(agent.sessionId)}>
           <span>{agent.name}</span><small>{say("bench.state."+agent.state)}</small></button>)}</div>

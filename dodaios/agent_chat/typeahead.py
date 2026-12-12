@@ -188,6 +188,23 @@ def triggers_for(runner: str, surface: str = "") -> tuple[str, ...]:
     return tuple(dict.fromkeys((*own, *extra)))
 
 
+def _agent_commands(rows: list[Suggestion]) -> list[Suggestion]:
+    # Print mode has no ``/btw``; Dodaios answers it (``aside``).
+    # ``/clear`` and ``/handover`` are thread-owned across all CLIs.
+    from dodaios.agent_chat import aside, thread_clear, thread_commands
+
+    rows = [
+        thread_clear.suggestion() if r.value == thread_clear.COMMAND else r
+        for r in rows
+    ]
+    handover_row = thread_commands.handover_suggestion()
+    return [
+        aside.suggestion(),
+        handover_row,
+        *[r for r in rows if r.value not in {aside.COMMAND, handover_row.value}],
+    ]
+
+
 def suggest(
     *,
     runner: str,
@@ -226,20 +243,7 @@ def suggest(
                 else cli_commands(runner, folder)
             )
             if surface == "agent":
-                # Print mode has no ``/btw``; Dodaios answers it (``aside``).
-                # ``/clear`` and ``/handover`` are thread-owned across all CLIs.
-                from dodaios.agent_chat import aside, thread_clear, thread_commands
-
-                rows = [
-                    thread_clear.suggestion() if r.value == thread_clear.COMMAND else r
-                    for r in rows
-                ]
-                handover_row = thread_commands.handover_suggestion()
-                rows = [
-                    aside.suggestion(),
-                    handover_row,
-                    *[r for r in rows if r.value not in {aside.COMMAND, handover_row.value}],
-                ]
+                rows = _agent_commands(rows)
         else:
             rows = _provider_slash(runner, folder, surface=surface, nonblocking=nonblocking)
         if society:

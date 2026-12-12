@@ -378,15 +378,15 @@ describe("composer typeahead", () => {
     type("@");
     expect(screen.queryByTestId("composer-typeahead-empty")).toBeNull();
     expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual([
-      "@src/",
-      "@src/app.py",
+      "@src/Folder",
+      "@src/app.pyFile",
     ]);
     expect(fetchMock.mock.calls.length).toBe(callsBeforeType);
 
     // Typing "@app" filters locally in RAM (truncated: false) with zero extra requests.
     type("@app");
     expect(screen.getAllByTestId("composer-typeahead-item").map((r) => r.textContent)).toEqual([
-      "@src/app.py",
+      "@src/app.pyFile",
     ]);
     expect(fetchMock.mock.calls.length).toBe(callsBeforeType);
 

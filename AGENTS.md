@@ -10,10 +10,10 @@ All code, comments, logs, docs and commits are in **English**. Exceptions: the l
 catalogs and speech-recognition vocabulary. Every supported locale is equal; runtime
 output follows the one language resolver, never a hard-coded language.
 
-## Temporary local-only mode (GitHub paused)
+## Local-only mode during a GitHub outage
 
-GitHub is currently unavailable (`git config --bool dodaios.localOnly` is `true`).
-Every coding agent must work and land **locally** until GitHub is restored:
+If `git config --bool dodaios.localOnly` returns `true`, work and land **locally**
+until GitHub is restored. Otherwise use the normal landing flow below.
 - Never call `gh`, never run `git fetch origin`, and never run `git push`.
 - Still keep the shared checkout on `main`; create your worktree from local `main`:
   `git worktree add -b <agent>/<topic> <path> main`.

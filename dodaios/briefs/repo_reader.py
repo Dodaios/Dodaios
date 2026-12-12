@@ -166,7 +166,7 @@ def _safe_path(root: Path, rel: str) -> Path | None:
         target = (base / raw).resolve()
         target.relative_to(base)
     except (OSError, ValueError):
-        log.debug("brief repo_reader: rejected unsafe path %r", rel)
+        log.debug("brief repo_reader: rejected unsafe path")
         return None
     return target
 
@@ -300,14 +300,14 @@ def read_file(root: Path, path: str, *, start_line: int = 1, max_lines: int = 12
     try:
         size = target.stat().st_size
     except OSError:
-        log.debug("brief repo_reader: stat failed for %s", path)
+        log.debug("brief repo_reader: file metadata unavailable")
         return f"Cannot inspect file: '{path}'."
     if size > _MAX_FILE_BYTES:
         return f"File '{path}' is too large ({size} bytes) to read in full."
     try:
         raw = target.read_bytes()
     except OSError:
-        log.debug("brief repo_reader: read failed for %s", path)
+        log.debug("brief repo_reader: file read failed")
         return f"Cannot read file: '{path}'."
     if b"\x00" in raw[:4096]:
         return f"File '{path}' appears to be binary."

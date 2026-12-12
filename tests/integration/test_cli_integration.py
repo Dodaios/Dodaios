@@ -12,6 +12,7 @@ Covers:
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -157,7 +158,9 @@ async def test_load_tools_for_tier_includes_cli_tool(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_live_reload_reexpands_on_brain_tools_changed(tmp_path: Path) -> None:
+async def test_live_reload_reexpands_on_brain_tools_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Connecting a CLI publishes BrainToolsChanged; the live BrainManager's
     refresh_tools() re-runs the factory and picks up the new cli_<name> tool."""
     from dodaios.brain.manager import BrainManager
@@ -186,6 +189,14 @@ async def test_live_reload_reexpands_on_brain_tools_changed(tmp_path: Path) -> N
         tool_executor=executor,
     )
     manager._tier = "router"
+    refreshed = asyncio.Event()
+    refresh = manager.refresh_tools_async
+
+    async def record_refresh() -> None:
+        await refresh()
+        refreshed.set()
+
+    monkeypatch.setattr(manager, "refresh_tools_async", record_refresh)
     manager.attach_to_bus(bus)
 
     assert "cli_demo" not in manager._tools
@@ -195,8 +206,8 @@ async def test_live_reload_reexpands_on_brain_tools_changed(tmp_path: Path) -> N
     reg._prober.statuses["demo"] = CliStatus(installed=True, version="1")
     await reg.refresh_status("demo")
 
-    # refresh_tools is synchronous inside the async handler; the event was
-    # dispatched during refresh_status's await on bus.publish.
+    # The subscriber debounces registry updates and builds the snapshot off-loop.
+    await asyncio.wait_for(refreshed.wait(), timeout=20)
     assert "cli_demo" in manager._tools, (
         f"live brain did not re-expand cli_demo; tools={sorted(manager._tools)}"
     )
