@@ -42,11 +42,11 @@ _CASES: dict[str, tuple[str, bool, str, bool, str]] = {
 }
 
 _PINNED: dict[str, str] = {
-    "fresh": "44a75d5cc65c634bc2c0740a8e509898d4da2258c439c56c143ff6e7a42d540f",
-    "continuation": "b41bfbc9fd2ceafba74562e599e6228432b683835191b98c0bca634ba1d5550a",
-    "secret": "c1540ef8906a604953bdd4baef7c8a351450178b2af9811def7da69570d3addf",
-    "language": "b6b69b64f865db80a26f0e67308ff2ad2dc746e13350607ea2141ab480805455",
-    "secret_lang_continuation": "ce99afda8c613c4fa1ab95c4d5c1071fcff428db31ae3478fcbc816ce56c9e18",
+    "fresh": "f7ed3fe00d6365c24507097ea6f710dd0267099e5c9b29186e597f378c71981c",
+    "continuation": "3fa2652801ae41b565fc697084ff25cda4200c587de1e0e31faaeace9e3d040c",
+    "secret": "0064e7f6ffe1775936ed4f6ebe92229a764c2e814d313ed301a96f13e0da2fc8",
+    "language": "16b336149b237bd5ecc0e7934ae7670c72d8365555765e1e3b83d66d09fe7d21",
+    "secret_lang_continuation": "eaef70d8c95a80ce968f002c07c91ee2d3a1d1b25c202cdf644cec40e41414e3",
     "slash": "b280fd797dbfb6c3ae2aa87f86c9f2369375e7aba8821f63c379e516728b5639",
     "slash_language": "9ab2e20715c3f3dc5280b3aff468dcebf69d21897948dcf501fcc609b2588de9",
     "goal_language": "9df4053b191b38880e6364380d9ccaa73f291b21f291cdbb5db12e2405edd2c5",

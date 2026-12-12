@@ -20,24 +20,24 @@
     "chars": 1122
   },
   "chat_system_preamble": {
-    "approx_tokens": 2064,
-    "chars": 8256
+    "approx_tokens": 2075,
+    "chars": 8301
   },
   "lead_doctrine": {
     "approx_tokens": 696,
     "chars": 2783
   },
   "lead_message_lines": {
-    "approx_tokens": 514,
-    "chars": 2058
+    "approx_tokens": 548,
+    "chars": 2190
   },
   "lead_persona": {
-    "approx_tokens": 1122,
-    "chars": 4486
+    "approx_tokens": 1119,
+    "chars": 4477
   },
   "lead_system_prompt": {
-    "approx_tokens": 3213,
-    "chars": 12851
+    "approx_tokens": 3210,
+    "chars": 12842
   },
   "lead_tool_descriptions": {
     "approx_tokens": 13104,
@@ -56,8 +56,8 @@
     "chars": 714
   },
   "line_effort": {
-    "approx_tokens": 109,
-    "chars": 435
+    "approx_tokens": 104,
+    "chars": 418
   },
   "line_first": {
     "approx_tokens": 66,
@@ -68,8 +68,8 @@
     "chars": 150
   },
   "line_reply_shape": {
-    "approx_tokens": 181,
-    "chars": 724
+    "approx_tokens": 218,
+    "chars": 873
   },
   "line_secret_field": {
     "approx_tokens": 61,
