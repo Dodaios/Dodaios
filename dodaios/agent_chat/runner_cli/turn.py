@@ -496,6 +496,11 @@ async def _surface_identity(session: Any) -> str | None:
 async def _turn_resume(handle: TurnHandle, runner: str, identity: bool) -> str | None:
     """Resolve the conversation this CLI can actually resume before building its prompt."""
     resume = None if runner == "dsh-cli" else handle.session.vendor_session or None
+    if resume and runner == "custom-cli":
+        from dodaios.agent_chat.runner_cli.custom import can_resume_custom
+
+        if not await asyncio.to_thread(can_resume_custom, handle.session.provider):
+            return None
     if (
         resume
         and identity
