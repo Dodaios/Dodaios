@@ -311,6 +311,17 @@ function setWindowZoom(factor, view = null) {
   return zoomWebContents(targetWebContentsForView(view), factor);
 }
 
+function quickChatBounds() {
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const width = Math.min(424, area.width);
+  const height = Math.min(476, area.height);
+  return {
+    width, height, minWidth: 340, minHeight: 360, frame: false, alwaysOnTop: true,
+    x: area.x + Math.floor((area.width - width) / 2),
+    y: area.y + Math.max(0, area.height - height - 60),
+  };
+}
+
 function openDetachedWindow(view, title, urlPath) {
   if (!view || typeof view !== "string") {
     return { ok: false, reason: "unknown_view" };
@@ -326,19 +337,10 @@ function openDetachedWindow(view, title, urlPath) {
     existing.focus();
     return { ok: true, already_open: true, view };
   }
-  let bounds = { width: 1120, height: 760 };
-  if (view === "quick-chat") {
-    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    const width = Math.min(424, area.width);
-    const height = Math.min(476, area.height);
-    bounds = {
-      width, height, minWidth: 340, minHeight: 360, frame: false, alwaysOnTop: true,
-      x: area.x + Math.floor((area.width - width) / 2),
-      y: area.y + Math.max(0, area.height - height - 60),
-    };
-  }
   const child = new BrowserWindow({
-    ...bounds,
+    width: 1120,
+    height: 760,
+    ...(view === "quick-chat" ? quickChatBounds() : {}),
     title: title || `${WINDOW_TITLE} — ${view}`,
     backgroundColor: THEME_BG,
     autoHideMenuBar: true,

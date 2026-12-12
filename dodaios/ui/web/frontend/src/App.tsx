@@ -169,6 +169,9 @@ export default function App() {
 
   useMacWindowCloseFallback();
   useWebSocket();
+  useEffect(() => {
+    if (!useEventStore.getState().solo) return listenForQuickChat();
+  }, []);
   useBrainStatus();
   useVoiceStatus();
   useVoiceStateResync();
@@ -264,9 +267,6 @@ export default function App() {
   // Agents, Docs and the Wiki fill the window; the caption's home and back buttons leave them.
   const sectionFullscreen = useSectionFullscreen();
   const solo = useEventStore((s) => s.solo);
-  useEffect(() => {
-    if (!solo) return listenForQuickChat();
-  }, [solo]);
 
   /*
    * The realtime broker must exist exactly ONCE across all windows: it

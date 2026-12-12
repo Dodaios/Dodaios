@@ -1,5 +1,4 @@
 import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
-
 import { resolveSectionId, useEventStore, type SectionId } from "@/store/events";
 
 const CHANNEL = "dodaios.quick-chat";
