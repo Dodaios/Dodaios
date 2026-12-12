@@ -39,6 +39,12 @@ GOAL_FIELDS = {
     "guardrails",
     "parents",
     "reason",
+    # The page's own (#2352): the person's marks, what it counted, what led to it, what it left.
+    "pinned",
+    "locked",
+    "window",
+    "behind",
+    "followed",
 }
 #: The ``goals`` table as it was before a goal held a bet.
 OLD_GOALS = """
@@ -183,9 +189,20 @@ def test_what_a_goal_asked_for_and_expected_cannot_be_written_again(tmp_path: Pa
     goals.review(store, "k", runs, [proposal("p")], 1_000)
     goal = _open(store, "level")
 
-    # The store offers one call that reads, one that opens and one that ends a goal.
+    # The store offers two calls that read, one that opens and one that ends a goal. The
+    # person's pin and lock live in a table of their own and never touch the goal.
     public = [name for name in dir(store) if "goal" in name and not name.startswith("_")]
-    assert sorted(public) == ["goals", "open_goal", "settle_goal"]
+    assert sorted(public) == [
+        "goal",
+        "goal_marks",
+        "goals",
+        "mark_goal",
+        "open_goal",
+        "settle_goal",
+    ]
+    before = store.goal(goal.id)
+    store.mark_goal(goal, 1_500, pinned=True, locked=True)
+    assert store.goal(goal.id) == before
     # And the file itself refuses, whoever asks.
     raw = sqlite3.connect(store.path, isolation_level=None)
     for column, value in (

@@ -575,6 +575,41 @@ class Folio:
         await asyncio.to_thread(write)
         self.changed()
 
+    # ------------------------------------------------------------ goals
+
+    async def mark_goal(
+        self, goal_id: str, *, pinned: bool | None = None, locked: bool | None = None
+    ) -> dict[str, bool]:
+        """The person pins or locks a goal (``None`` leaves a mark as it was). Only an open
+        goal can be locked: a lock says Folio may not replace it."""
+
+        def write() -> dict[str, bool]:
+            goal = self.store.goal(goal_id)
+            if goal is None:
+                raise BuildError("this goal is not known")
+            if locked and goal.state != "open":
+                raise BuildError("only an open goal can be locked")
+            return self.store.mark_goal(goal, now_ms(), pinned=pinned, locked=locked)
+
+        marks = await asyncio.to_thread(write)
+        self.changed()
+        return marks
+
+    async def give_up_goal(self, goal_id: str, why: str) -> None:
+        """The person's "not this one": the goal ends as given up, with their reason."""
+
+        def write() -> None:
+            goal = self.store.goal(goal_id)
+            if goal is None or goal.state != "open":
+                raise BuildError("this goal is not open")
+            if not why.strip():
+                raise BuildError("say why this goal is not the one")
+            runs, proposals = self._facts(goal.project)
+            goals.not_this_one(self.store, goal, why, runs, proposals, now_ms())
+
+        await asyncio.to_thread(write)
+        self.changed()
+
     # ------------------------------------------------------------ runs
 
     def _launch(self, run: Run, *, first: str = "") -> None:
@@ -896,11 +931,19 @@ class Folio:
         # The runs a kind of work names as its last ones: the page names and opens each of
         # them, however far back in the history it lies, by the title of its work.
         named = {entry["id"] for cell in known["cells"] for entry in cell["last"]}
+        shown_goals = goals.page(self.store, project.key, runs, proposals)
+        # The runs a goal names (behind it, or in its window): its detail opens each of them.
+        named |= {
+            str(item["run"])
+            for goal in shown_goals
+            for item in [*goal["window"], *goal["behind"]]
+            if item["run"]
+        }
         return {
             "level": int(capability.level(runs, by_id)["now"]),
             "rested": frozenset(rests),
             "record": {"project": project.key, **known},
-            "goals": goals.page(self.store, project.key, runs, proposals),
+            "goals": shown_goals,
             "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
         }
 

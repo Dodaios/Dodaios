@@ -41,8 +41,9 @@ The scenario, baseline and property tests run in the normal test tier on every
 pull request. The gate runs when anything under `dodaios/folio/`,
 `tests/folio_world/`, the harness tests, the capability map's tests,
 `tests/unit/folio/test_folio_learning.py` (it judges the mutants of what the
-page carries) or the check itself changed since the merge base (`origin/main`
-without `--base`), and skips otherwise.
+page carries), `tests/unit/folio/test_folio_goal_page.py` (the person's marks
+on a goal and what its page names) or the check itself changed since the merge
+base (`origin/main` without `--base`), and skips otherwise.
 
 ## The world
 
