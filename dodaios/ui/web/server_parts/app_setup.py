@@ -95,6 +95,7 @@ class AppSetupMixin(_HostBase):
         from ..cli_routes import router as cli_router
         from ..clip_routes import router as clip_router
         from ..clipboard_routes import router as clipboard_router
+        from ..code_review_routes import router as code_review_router
         from ..commands_routes import router as commands_router
         from ..computer_use_routes import router as computer_use_router
         from ..computers_routes import router as computers_router
@@ -104,6 +105,7 @@ class AppSetupMixin(_HostBase):
         from ..custom_api_routes import router as custom_api_router
         from ..designs_routes import router as designs_router
         from ..desktop_routes import router as desktop_router
+        from ..devin_routes import router as devin_router
         from ..diagnostics_routes import router as diagnostics_router
         from ..dictation_routes import router as dictation_router
         from ..dictionary_routes import router as dictionary_router
@@ -114,7 +116,6 @@ class AppSetupMixin(_HostBase):
         from ..feedback_routes import router as feedback_router
         from ..friends_routes import router as friends_router
         from ..frontier_routes import router as frontier_router
-        from ..devin_routes import router as devin_router
         from ..grok_build_routes import router as grok_build_router
         from ..ide_browser_routes import router as ide_browser_router
         from ..ide_skills_routes import router as ide_skills_router
@@ -303,6 +304,7 @@ class AppSetupMixin(_HostBase):
         # Before the IDE router, so its /{…} paths never shadow /git/….
         app.include_router(agentic_ide_scm_router)
         app.include_router(agentic_ide_git_router)
+        app.include_router(code_review_router)
         app.include_router(agentic_ide_resources_router)
         app.state.team_threads = None
         app.include_router(team_thread_router)
