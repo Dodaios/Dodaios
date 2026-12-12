@@ -563,11 +563,9 @@ openwakeword = "dodaios.plugins.wake.openwakeword_provider:OpenWakeWordProvider"
 faster-whisper = "dodaios.plugins.stt.fwhisper:FasterWhisperProvider"
 # Local streaming transcription (NVIDIA Nemotron 3.5 via sherpa-onnx / ONNX
 # Runtime). Multilingual and CPU-only; same readiness rule as above.
-nemotron-local = "dodaios.plugins.stt.nemotron_local:NemotronLocalSTT"
 # Local one-pass transcription (NVIDIA Parakeet TDT v3 via sherpa-onnx). The
 # fast on-device recognizer for dictation; 25 European languages, CPU-only.
 parakeet-local = "dodaios.plugins.stt.parakeet_local:ParakeetLocalSTT"
-groq-api = "dodaios.plugins.stt.groq_api:GroqWhisperAPI"
 # OpenRouter cloud transcription — reuses the shared openrouter_api_key.
 openrouter-stt = "dodaios.plugins.stt.openrouter_stt:OpenRouterSTT"
 # OpenAI Whisper cloud transcription — reuses the shared openai_api_key.
@@ -580,7 +578,6 @@ gemini-api = "dodaios.plugins.stt.gemini_api:GeminiSTT"
 # lane: nothing in the speech pipeline consumes interim transcripts yet, so a
 # socket would add complexity and deliver no lower latency. Uses its own
 # deepgram_api_key, which the setup wizard already knows how to store.
-deepgram-api = "dodaios.plugins.stt.deepgram_api:DeepgramSTT"
 # Same recognizer on Google Cloud Vertex AI — reuses the shared Vertex
 # credential, so setting Vertex up once serves brain, voice input and voice out.
 vertex-stt = "dodaios.plugins.stt.gemini_api:VertexSTT"
@@ -591,18 +588,13 @@ vertex-stt = "dodaios.plugins.stt.gemini_api:VertexSTT"
 # piper1-gpl library. Native sherpa builds can still include GPL-licensed
 # phonemization components; redistribution must account for their own terms.
 piper-local = "dodaios.plugins.tts.piper_local:PiperLocalTTS"
-inworld = "dodaios.plugins.tts.inworld_tts:InworldTTS"
-elevenlabs = "dodaios.plugins.tts.elevenlabs_tts:ElevenLabsTTS"
 gemini-flash-tts = "dodaios.plugins.tts.gemini_flash_tts:GeminiFlashTTS"
 # Same voices on Google Cloud Vertex AI. Worth its own card beyond billing:
 # the AI-Studio TTS preview model is hard-capped at 100 requests/day, which a
 # production voice cannot live inside — a Cloud project has no preview cap.
 vertex-tts = "dodaios.plugins.tts.gemini_flash_tts:VertexTTS"
-grok-voice = "dodaios.plugins.tts.grok_voice_tts:GrokVoiceTTS"
 # Phase L.4 — Streaming TTS with low time to first byte.
-cartesia = "dodaios.plugins.tts.cartesia_tts:CartesiaTTS"
 # OpenRouter cloud speech synthesis — reuses the shared openrouter_api_key.
-openrouter-tts = "dodaios.plugins.tts.openrouter_tts:OpenRouterTTS"
 
 [project.entry-points."jarvis.brain"]
 claude-api = "dodaios.plugins.brain.claude_api:ClaudeAPIBrain"
@@ -637,7 +629,6 @@ ollama = "dodaios.plugins.brain.ollama:OllamaBrain"
 local-openai = "dodaios.plugins.brain.local_openai:LocalOpenAIBrain"
 
 [project.entry-points."jarvis.harness"]
-python-script = "dodaios.plugins.harness.python_script:PythonScriptHarness"
 # Phase 5 — in-process screenshot/click/keyboard computer-use loop (ADR-0008).
 screenshot = "dodaios.plugins.harness.computer_use:ComputerUseHarness"
 

@@ -25,14 +25,12 @@ from pathlib import Path
 import pytest
 
 from dodaios.core.protocols import STTProvider
-from dodaios.plugins.stt.deepgram_api import DeepgramSTT
 from dodaios.plugins.stt.gemini_api import GeminiSTT
 from dodaios.plugins.stt.openai_api import OpenAIWhisperAPI
 
 _CASES = [
     ("openai-api", OpenAIWhisperAPI, "dodaios.plugins.stt.openai_api"),
     ("gemini-api", GeminiSTT, "dodaios.plugins.stt.gemini_api"),
-    ("deepgram-api", DeepgramSTT, "dodaios.plugins.stt.deepgram_api"),
 ]
 
 
@@ -57,8 +55,6 @@ def test_gemini_instance_is_stt_provider() -> None:
     assert isinstance(GeminiSTT(api_key="dummy"), STTProvider)
 
 
-def test_deepgram_instance_is_stt_provider() -> None:
-    assert isinstance(DeepgramSTT(api_key="dummy"), STTProvider)
 
 
 @pytest.mark.parametrize("name,_cls,mod_name", _CASES)
