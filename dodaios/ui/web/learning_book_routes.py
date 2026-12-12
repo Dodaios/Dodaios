@@ -121,6 +121,8 @@ def _vault_row(memory: Any, now: str, ended_at: str) -> dict[str, Any]:
         "ended_at": None if current else ended_at or memory.expired_at or memory.valid_to,
         "evidence": _quote(memory.source.get("evidence")),
         "via": str(memory.source.get("via") or ""),
+        # A lesson or a how-to the assistant keeps for itself (``memory.vault.lessons``).
+        "note": str(memory.source.get("note") or ""),
     }
 
 

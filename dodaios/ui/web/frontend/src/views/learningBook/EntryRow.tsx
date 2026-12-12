@@ -6,7 +6,7 @@
 import { Archive, CircleCheck, FlaskConical, Lock, Undo2, type LucideIcon } from "lucide-react";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
-import type { BookEntry } from "@/lib/learningBookApi";
+import { newsMs, type BookEntry } from "@/lib/learningBookApi";
 import { relativeTime } from "../selfBuild/shared";
 import { kindWord, loopName, stateWord, whatWords } from "./words";
 
@@ -25,15 +25,21 @@ export function StateIcon({ state, className }: { state: string; className?: str
 }
 
 /**
- * The facts under a title, joined by " · " and ending in the time of the state
- * they name: when it was learned or went into effect, or, for an entry that
- * ended, when it ended. The row keeps its place in the list either way.
+ * The facts under a title, and the time the line ends with: the time of the
+ * state they name, when it was learned or went into effect, or, for an entry
+ * that ended, when it ended. It is the time the list is ordered by (`newsMs`),
+ * so the list reads newest first by the times it shows. "" when the loop keeps none.
  */
+export function metaParts(t: (key: string) => string, entry: BookEntry, locale: string, now: number): { facts: string; when: string } {
+  const facts = [loopName(t, entry.loop), kindWord(t, entry.kind), stateWord(t, entry.state)].join(" · ");
+  const at = newsMs(entry);
+  return { facts, when: at > 0 ? relativeTime(at, locale, now) : "" };
+}
+
+/** The facts and the time as one line, joined by " · ". */
 export function metaWords(t: (key: string) => string, entry: BookEntry, locale: string, now: number): string {
-  const facts = [loopName(t, entry.loop), kindWord(t, entry.kind), stateWord(t, entry.state)];
-  const when = entry.ended_ms ?? entry.at_ms;
-  if (when > 0) facts.push(relativeTime(when, locale, now));
-  return facts.join(" · ");
+  const { facts, when } = metaParts(t, entry, locale, now);
+  return when ? `${facts} · ${when}` : facts;
 }
 
 export function EntryRow({
@@ -53,6 +59,7 @@ export function EntryRow({
 }) {
   const t = useT();
   const over = entry.state === "taken_back" || entry.state === "archived";
+  const meta = metaParts(t, entry, locale, now);
   return (
     <li
       data-testid="lb-entry"
@@ -79,8 +86,16 @@ export function EntryRow({
           >
             {whatWords(t, entry, locale)}
           </span>
-          <span data-testid="lb-meta" className="mt-0.5 block truncate text-meta text-muted-foreground">
-            {metaWords(t, entry, locale, now)}
+          {/* The facts give way first: the time the line ends with always stands whole. */}
+          <span data-testid="lb-meta" className="mt-0.5 flex min-w-0 text-meta text-muted-foreground">
+            <span data-testid="lb-facts" className="min-w-0 truncate">
+              {meta.facts}
+            </span>
+            {meta.when && (
+              <span data-testid="lb-when" className="shrink-0 whitespace-pre">
+                {` · ${meta.when}`}
+              </span>
+            )}
           </span>
         </span>
         {isNew && (
