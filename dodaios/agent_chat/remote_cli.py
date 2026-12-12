@@ -279,19 +279,6 @@ class RemoteCliProcess:
         await self._stack.aclose()
 
 
-def remote_agent_prompt(user_text: str) -> str:
-    """Refresh the current tool boundary even when resuming an old conversation."""
-    return (
-        "<jarvis_remote_context>\n"
-        "You run on the connected computer. Dodaios MCP tools are connected for this turn "
-        "under your own identity and permissions, including persistent routines, memory "
-        "and the visible Dodaios browser on the main computer. Inspect the real tools; "
-        "earlier messages saying they were unavailable are outdated. Native file tools "
-        "and society_shell run on the connected computer; Dodaios file tools access "
-        "your workspace on the main computer.\n</jarvis_remote_context>\n\n" + user_text
-    )
-
-
 def placement_note(computer: Any, remote_cwd: str, *, tools_connected: bool = False) -> str:
     """The system-prompt section that tells a remote CLI where it runs.
 

@@ -276,10 +276,10 @@ async def test_remote_copy_route_rejects_stale_placement_and_uses_owned_folder(
     from fastapi import FastAPI
 
     from dodaios.agentic_ide import remote, session
-    from dodaios.ui.web import agentic_ide_placement_routes
+    from dodaios.ui.web import agentic_ide_routes
 
     app = FastAPI()
-    app.include_router(agentic_ide_placement_routes.router)
+    app.include_router(agentic_ide_routes.router)
     folder = (await pool.home()) + "/" + remote.REMOTE_ROOT + "/sample"
     root = tmux_server.sftp_root / folder.lstrip("/")
     root.mkdir(parents=True)

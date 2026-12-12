@@ -807,19 +807,24 @@ async def spawn_remote_turn(
     """
     from pathlib import Path
 
-    from dodaios.agent_chat import remote_cli
+    from dodaios.agent_chat import remote_cli, remote_thread_sync
+    from dodaios.agent_chat.runner_cli.plans import _release_plan, remote_binary
 
+    binary = binary or remote_binary(runner, plan)
+    if not binary:
+        _release_plan(plan)
+        return None, None, "This agent has no remote command."
     prompt_files: dict[str, str] = {}
     moved: Any = None
     thread_folder = ""
     if is_thread:
-        from dodaios.agent_chat import remote_thread_sync
         from dodaios.agentic_ide import remote as ide_remote
 
         try:
             moved = await remote_thread_sync.send_folder(handle, placement[0], cwd)
         except ide_remote.MoveError as exc:
             log.warning("agent chat: syncing folder to %s failed: %s", placement[0], exc)
+            _release_plan(plan)
             return None, None, str(exc)
         thread_folder = moved.remote_folder
         await remote_thread_sync.emit_step(handle, "start", cli=binary)
@@ -872,7 +877,7 @@ async def spawn_remote_turn(
                 proc, persisted = started
                 state_box.update(persisted)
                 _persist_detached_state(handle, state_box)
-                return proc, moved, None
+                return proc, remote_thread_sync.DetachedCopy(moved, proc), None
         direct_proc = await remote_cli.spawn(
             placement[0],
             agent_id=placement[1],
@@ -891,5 +896,6 @@ async def spawn_remote_turn(
         return direct_proc, moved, None
     except RemoteCliUnavailable as exc:
         log.warning("agent chat: remote CLI unavailable on %s: %s", placement[0], exc)
+        _release_plan(plan)
         return None, moved, str(exc)
 

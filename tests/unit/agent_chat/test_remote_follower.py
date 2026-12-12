@@ -92,9 +92,11 @@ def test_each_cli_planner_and_acp_bind_to_host_paths():
     plan = CliPlan(
         argv=["C:/Tools/tool.exe"], env={}, stdin_text=None, shape="text", vendor_session=None
     )
-    for runner in plans.CLI_RUNNERS:
+    from dodaios.agent_runtimes import RUNNER_RUNTIMES
+
+    for runner in plans.CLI_RUNNERS.union(RUNNER_RUNTIMES):
         binary = plans.remote_binary(runner, plan)
-        assert binary == (CLI_BINARIES[runner][0] if runner in CLI_BINARIES else "tool")
+        assert binary == (CLI_BINARIES[runner][0] or "tool")
     acp = AcpTurn(turn_id="turn", cwd="C:/local", prompt_text="question")
     acp.place_remote("/host/project")
     assert acp.cwd == "/host/project" and not acp.mcp_servers
@@ -151,3 +153,22 @@ async def test_start_requires_pid_confirmation(monkeypatch):
             keep_stdin=False,
             meta={},
         )
+
+
+async def test_detaching_never_pulls_a_live_checkout():
+    from dodaios.agent_chat.remote_thread_sync import DetachedCopy, return_work
+
+    for detached, lost in [(True, False), (False, True)]:
+        worker = SimpleNamespace(detached=detached, host_lost=lost)
+        # No usable handle, folder or copy is needed while the worker still owns them.
+        await return_work(None, "host", None, DetachedCopy(None, worker))
+
+
+def test_a_local_api_cannot_run_a_placed_thread(monkeypatch):
+    from dodaios.agent_chat import service
+
+    monkeypatch.setattr(service, "resolve_runner", lambda *_args, **_kwargs: "api")
+    session = SimpleNamespace(provider="fixture", surface="agent", computer_id="ssh")
+    assert service.session_runner(session) == "unknown"
+    session.computer_id = ""
+    assert service.session_runner(session) == "api"

@@ -10,8 +10,6 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-router = APIRouter(prefix="/api/agentic-ide", tags=["agentic-ide"])
-
 
 class RemoteCopyRequest(BaseModel):
     workspace_id: str = Field(default="", max_length=128)
@@ -22,7 +20,6 @@ class RemoteCopyRequest(BaseModel):
     path: str = Field(default="", max_length=2048)
 
 
-@router.post("/remote-copy", summary="Browse a remote checkout or review changes since upload")
 async def remote_copy(request: Request, body: RemoteCopyRequest) -> dict[str, Any]:
     import asyncssh
 
@@ -83,14 +80,12 @@ class OffloadOnQuitRequest(BaseModel):
     )
 
 
-@router.get("/offload-on-quit", summary="Where running panes move when the app quits")
 def get_offload_on_quit() -> dict:
     from dodaios.agentic_ide import offload_on_quit
 
     return {"computer_id": offload_on_quit.target(), "last_run": offload_on_quit.last_run()}
 
 
-@router.put("/offload-on-quit", summary="Move running panes to a computer when the app quits")
 def put_offload_on_quit(req: OffloadOnQuitRequest) -> dict:
     """Opt in (a computer id) or out (null) of keeping agents working after quit."""
     from dodaios.agentic_ide import offload_on_quit
@@ -111,3 +106,12 @@ def put_offload_on_quit(req: OffloadOnQuitRequest) -> dict:
             )
     offload_on_quit.set_target(req.computer_id)
     return {"computer_id": offload_on_quit.target(), "last_run": offload_on_quit.last_run()}
+
+
+def register(router: APIRouter) -> None:
+    """Use the main IDE router for both eager and deferred server construction."""
+    router.post("/remote-copy", summary="Browse a remote checkout and its changes")(remote_copy)
+    router.get("/offload-on-quit", summary="Where running panes move on quit")(get_offload_on_quit)
+    router.put("/offload-on-quit", summary="Select a computer for running panes on quit")(
+        put_offload_on_quit
+    )

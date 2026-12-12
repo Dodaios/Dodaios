@@ -337,12 +337,20 @@ def resolve_runner(
 
 def session_runner(session: Any) -> str:
     """:func:`resolve_runner` for a stored chat session (its runtime included)."""
-    return resolve_runner(
+    runner = resolve_runner(
         session.provider,
         surface=session.surface,
         runtime=str(getattr(session, "runtime", "") or ""),
         account_id=str(getattr(session, "account_id", "") or ""),
     )
+    target = getattr(session, "computer_id", "")
+    if session.surface == "agent" and target and not supports_cli_runner(runner):
+        from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
+
+        if not is_cloud_target(target):
+            # A seat change must never dispatch a placed turn through a local API.
+            return "unknown"
+    return runner
 
 
 #: Seats whose CLI takes a message with files into its running turn: Claude

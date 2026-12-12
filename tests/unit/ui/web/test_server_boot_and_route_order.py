@@ -59,9 +59,9 @@ EXPECTED_BOOT_ORDER = [
     "_init_channel_stack",
 ]
 
-# The Git review and remote placement groups each add one included router.
-EXPECTED_ROUTE_COUNT = 147
-EXPECTED_ROUTE_DIGEST = "8fc72bd4913c1fac0d4fb004c6579924daac6b9f89648fd4026eb29ced593943"
+# Remote placement uses the existing IDE group. Git review adds one router.
+EXPECTED_ROUTE_COUNT = 146
+EXPECTED_ROUTE_DIGEST = "004c7ec49a724d67b0809764337dab3febc37ebb18a3296915232811dde9886d"
 
 
 def _mounted(server: WebServer) -> list[tuple[str, str]]:

@@ -77,7 +77,6 @@ class AppSetupMixin(_HostBase):
         from ..agent_mcp_routes import router as agent_mcp_router
         from ..agent_runtime_routes import router as agent_runtime_router
         from ..agentic_ide_git_routes import router as agentic_ide_git_router
-        from ..agentic_ide_placement_routes import router as agentic_ide_placement_router
         from ..agentic_ide_resources_routes import router as agentic_ide_resources_router
         from ..agentic_ide_routes import router as agentic_ide_router
         from ..agentic_ide_scm_routes import router as agentic_ide_scm_router
@@ -337,10 +336,11 @@ class AppSetupMixin(_HostBase):
         # The Skills tab's library of saved Markdown prompts (/api/agentic-ide/skills/*).
         app.include_router(ide_skills_router)
         app.include_router(agentic_ide_view_router)
-        app.include_router(agentic_ide_placement_router)
         app.include_router(agentic_ide_router)
-        # Give the registry's pane-activity sweep a publisher. The sweep
-        # only starts when a workspace opens.
+        # The pane-activity sweep has no bus of its own (the registry is a plain
+        # holder by design); this is the one place that holds one, so the sweep
+        # is told where a changed reading goes. A reference, not work — nothing
+        # runs until a workspace is opened (AP-26).
         from dodaios.agentic_ide import notifications as ide_notifications
 
         ide_notifications.set_publisher(self.bus.publish)

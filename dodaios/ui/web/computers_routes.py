@@ -309,7 +309,7 @@ async def pick_placement(body: PlacementRequest | None = None) -> dict[str, Any]
         from dodaios.agent_chat.service import resolve_runner
 
         binaries = CLI_BINARIES.get(resolve_runner(body.provider, surface="agent"))
-        if not binaries:
+        if not binaries or not binaries[0]:
             return {"computer_id": None}
         commands = {binaries[0]: binaries[0]}
     else:

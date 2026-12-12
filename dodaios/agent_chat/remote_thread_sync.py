@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -100,11 +101,23 @@ async def send_folder(handle: Any, computer_id: str, folder: Path) -> Any:
             ) from exc
 
 
+@dataclass(frozen=True)
+class DetachedCopy:
+    """The host remains the writer until the background worker actually finishes."""
+
+    placement: Any
+    worker: Any
+
+
 async def return_work(handle: Any, computer_id: str, folder: Path, placement: Any) -> None:
     """Bring the finished turn's work from the computer into the folder."""
     from dodaios.agentic_ide import remote
     from dodaios.computers.remote_terminal import pool_for
 
+    if isinstance(placement, DetachedCopy):
+        if placement.worker.detached or placement.worker.host_lost:
+            return  # the resumed owner will return this copy after completion
+        placement = placement.placement
     name = _computer_name(computer_id)
     if placement.offload_snapshot is None:
         # A folder without git history goes over as an archive: it has no way

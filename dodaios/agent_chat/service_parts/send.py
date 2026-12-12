@@ -344,9 +344,6 @@ class SendMixin(_HostBase):
         if st.session.surface == "agent":
             from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
 
-            if st.session.computer_id and not is_cloud_target(st.session.computer_id):
-                if not _s.supports_cli_runner(_s.session_runner(st.session)):
-                    raise ValueError("Select a coding CLI to run on another computer.")
             if st.session.model and (
                 not st.session.computer_id or is_cloud_target(st.session.computer_id)
             ):

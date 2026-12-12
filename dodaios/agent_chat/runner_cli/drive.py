@@ -50,6 +50,7 @@ from dodaios.agent_chat.runner_cli.agy import (
 from dodaios.agent_chat.runner_cli.base import (
     _CLAUDE_CODE_RUNNERS,
     _REMOTE_PLANNING,
+    CLI_BINARIES,
     CliPlan,
     CliUnavailable,
     _carry_thread_conversation,
@@ -87,13 +88,7 @@ from dodaios.agent_chat.runner_cli.codex import (
 from dodaios.agent_chat.runner_cli.cursor import _CursorState, translate_cursor_line
 from dodaios.agent_chat.runner_cli.kimi import _KimiState, translate_kimi_line
 from dodaios.agent_chat.runner_cli.opencode import _OpenCodeState, translate_opencode_line
-from dodaios.agent_chat.runner_cli.plans import (
-    _PLANNERS,
-    _hosted_meta,
-    _release_plan,
-    _survives_restart,
-    remote_binary,
-)
+from dodaios.agent_chat.runner_cli.plans import _PLANNERS, _release_plan
 from dodaios.agent_chat.runner_cli.titles import (
     _CliTitleTracker,
     _finish_cli_title,
@@ -411,9 +406,16 @@ async def _run_cli_once(
     plan: CliPlan | None = None
     is_thread = getattr(session, "surface", "agent") != "society"
     if placement is not None and not is_thread and not getattr(handle, "tools_disabled", False):
-        from dodaios.agent_chat.remote_cli import remote_agent_prompt
-
-        planned_prompt = remote_agent_prompt(user_text)
+        # Also refresh resumed conversations which remember the old missing bridge.
+        planned_prompt = (
+            "<jarvis_remote_context>\n"
+            "You run on the connected computer. Dodaios MCP tools are connected for this turn "
+            "under your own identity and permissions, including persistent routines, memory "
+            "and the visible Dodaios browser on the main computer. Inspect the real tools; "
+            "earlier messages saying they were unavailable are outdated. Native file tools "
+            "and society_shell run on the connected computer; Dodaios file tools access "
+            "your workspace on the main computer.\n</jarvis_remote_context>\n\n" + user_text
+        )
 
     mcp_proxy_base: str | None = None
     if placement is None and _survives_restart(handle, identity):
@@ -431,6 +433,7 @@ async def _run_cli_once(
             ),
         ):
             model_ladder = await _turn_model_ladder(runner, session, placement, handle)
+            plan: CliPlan
             if planner is None:
                 from dodaios.agent_chat.runner_acp import plan_runtime_turn
 
@@ -557,15 +560,11 @@ async def _run_cli_once(
     elif placement is not None:
         from dodaios.agent_chat.remote_cli_detached import spawn_remote_turn
 
-        binary = remote_binary(runner, plan)
-        if not binary:
-            _release_plan(plan)
-            return _Outcome("error", "This agent has no remote command.", {}, None, None)
         proc, moved, remote_err = await spawn_remote_turn(
             handle,
             placement=placement,
             runner=runner,
-            binary=binary,
+            binary=CLI_BINARIES[runner][0],
             plan=plan,
             cwd=cwd,
             meta=_hosted_meta(handle, runner, plan, cwd, started_at),
@@ -573,7 +572,6 @@ async def _run_cli_once(
             identity=identity,
         )
         if remote_err is not None:
-            _release_plan(plan)
             return _Outcome("error", remote_err, {}, None, None)
     else:
         hosted = None
@@ -618,15 +616,45 @@ async def _run_cli_once(
         title_prompt=user_text,
         is_identity=identity is not None,
     )
-    if (
-        placement is not None and moved is not None and not getattr(proc, "detached", False)
-        and not getattr(proc, "host_lost", False)
-    ):
+    if moved is not None:
         from dodaios.agent_chat import remote_thread_sync
 
         # However the turn ended, what it wrote over there comes back here.
         await remote_thread_sync.return_work(handle, placement[0], cwd, moved)
     return outcome
+
+
+def _survives_restart(handle: TurnHandle, identity: Any) -> bool:
+    """Whether this turn's CLI runs in the turn host and outlives an app restart.
+
+    Coding threads (surface ``agent``, no assistant identity) and lead-assistant
+    CLI turns (surface ``jarvis``, including side threads) run in the turn host
+    so an app restart carries them on instead of aborting them. Native goal
+    turns, tool-less helper turns, and gateway-only task turns still run as
+    children of this process.
+    """
+    session = handle.session
+    surface = getattr(session, "surface", "")
+    if surface == "agent":
+        surface_ok = identity is None
+    elif surface == "jarvis":
+        surface_ok = True
+    else:
+        surface_ok = False
+    return (
+        surface_ok
+        and not getattr(handle, "goal_turn", False)
+        and not getattr(handle, "tools_disabled", False)
+        and not getattr(handle, "gateway_only", False)
+    )
+
+
+def _hosted_meta(
+    handle: TurnHandle, runner: str, plan: CliPlan, cwd: Path, started_at: float
+) -> dict[str, Any]:
+    from dodaios.agent_chat.runner_cli.turn import hosted_turn_meta
+
+    return hosted_turn_meta(handle, runner, plan, cwd, started_at)
 
 
 async def _spawn_child(
