@@ -6,11 +6,11 @@ the macOS tests of a merge-queue group (the whole suite on macOS is 27
 runner-minutes on five shared slots and runs nightly) and
 ``scripts/agent_land.py``'s fast local check.
 
-Selection is textual and deliberately generous — FAIL OPEN:
+Selection is deliberately generous — FAIL OPEN:
 
 * a changed test file selects itself;
-* a changed ``dodaios/a/b.py`` selects every test that names ``jarvis.a.b``
-  (import or monkeypatch target) and every ``test_b*.py``;
+* a changed ``dodaios/a/b.py`` selects tests that import it (including
+  ``from dodaios.a import other, b``), name it as a string, or match ``test_b*.py``;
 * any other changed file (frontend source, docs, assets) selects the tests
   that mention its path or its file stem;
 * a change the agent-runtime lane covers adds that lane's whole suite
@@ -34,6 +34,7 @@ Writes the file list to ``--out`` and ``mode=all|selected|none``,
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -77,6 +78,7 @@ SMOKE = (
     "tests/unit/core/test_turn_language.py",
 )
 _MIN_STEM = 5
+_PRODUCT_FROM = re.compile(r"\bfrom\s+(dodaios(?:\s*\.\s*\w+)*)\s+import\b")
 
 
 def _facade_paths(path: str) -> list[str]:
@@ -103,15 +105,17 @@ def _name_stem(path: str) -> str | None:
     return Path(path).parent.name if stem == "__init__" else stem
 
 
-def _needles(path: str) -> list[str]:
-    stem = Path(path).stem
+def _product_module(path: str) -> str | None:
     if path.startswith("dodaios/") and path.endswith(".py"):
-        dotted = path[:-3].replace("/", ".")
-        if dotted.endswith(".__init__"):
-            dotted = dotted[: -len(".__init__")]
+        return path[:-3].replace("/", ".").removesuffix(".__init__")
+    return None
+
+
+def _needles(path: str) -> list[str]:
+    if dotted := _product_module(path):
         parent, _, leaf = dotted.rpartition(".")
-        needles = [dotted, f"from {parent} import {leaf}" if parent else dotted]
-        return needles
+        return [dotted, f"from {parent} import {leaf}" if parent else dotted]
+    stem = Path(path).stem
     needles = [path]
     if "/i18n/locales/" in path and path.endswith(".json"):
         needles.append("dodaios.i18n")
@@ -119,6 +123,25 @@ def _needles(path: str) -> list[str]:
     if len(stem) >= _MIN_STEM and stem not in {"index", "__init__", "README", "types"}:
         needles.append(stem)
     return needles
+
+
+def _imports_module(text: str, modules: set[str]) -> bool:
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        # Keep the text matches if this interpreter cannot parse the test.
+        return False
+    return any(
+        f"{node.module}.{alias.name}" in modules
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.level == 0
+        for alias in node.names
+    )
+
+
+def _mentions_import_parent(text: str, parents: set[str]) -> bool:
+    source = text.replace("\\\r\n", "").replace("\\\n", "")
+    return any("".join(parent.split()) in parents for parent in _PRODUCT_FROM.findall(source))
 
 
 def select(changed: list[str], tests: list[str], texts: dict[str, str]) -> tuple[str, list[str]]:
@@ -130,6 +153,8 @@ def select(changed: list[str], tests: list[str], texts: dict[str, str]) -> tuple
     if any(Path(c).name == "conftest.py" for c in changed):
         return "all", list(tests)
     chosen: set[str] = set()
+    modules: set[str] = set()
+    search_texts = {test: text.replace("\\", "/") for test, text in texts.items()}
     touches_product = False
     test_set = set(tests)
     for path in changed:
@@ -145,12 +170,25 @@ def select(changed: list[str], tests: list[str], texts: dict[str, str]) -> tuple
             if stem:
                 pattern = re.compile(rf"(^|/)test_{re.escape(stem)}(_[^/]*)?\.py$")
                 chosen.update(t for t in tests if pattern.search(t))
-        needles = _needles(path)
-        for facade in facades:
-            needles += _needles(facade)
-        for test, text in texts.items():
+        needles: list[str] = []
+        for related in (path, *facades):
+            needles.extend(_needles(related))
+            if module := _product_module(related):
+                modules.add(module)
+        for test, text in search_texts.items():
             if any(needle in text for needle in needles):
                 chosen.add(test)
+    leaves = {module.rsplit(".", 1)[-1] for module in modules}
+    parents = {module.rpartition(".")[0] for module in modules}
+    chosen.update(
+        test
+        for test, text in texts.items()
+        if test not in chosen
+        and "dodaios" in text
+        and any(leaf in text for leaf in leaves)
+        and _mentions_import_parent(text, parents)
+        and _imports_module(text, modules)
+    )
     if touches_product:
         chosen.update(t for t in SMOKE if t in test_set)
     if any(agent_runtime_suite.touches(path) for path in changed):
@@ -263,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
         changed = sys.stdin.read().splitlines()
     tests = discover(["tests"])
     texts = {
-        t: (REPO_ROOT / t).read_text(encoding="utf-8", errors="replace").replace("\\", "/")
+        t: (REPO_ROOT / t).read_text(encoding="utf-8", errors="replace")
         for t in tests
     }
     mode, chosen = select(changed, tests, texts)
