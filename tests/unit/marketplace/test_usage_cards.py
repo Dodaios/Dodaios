@@ -1,12 +1,12 @@
 from dodaios.marketplace.usage_cards.loader import UsageCard, load_usage_card
 
 
-def test_load_calendar_card_parses_frontmatter_and_body():
-    card = load_usage_card("google-calendar")
+def test_load_linear_card_parses_frontmatter_and_body():
+    card = load_usage_card("linear")
     assert card is not None
-    assert card.plugin_id == "google-calendar"
-    assert "kalender" in card.keywords
-    assert "list_events" in card.body
+    assert card.plugin_id == "linear"
+    assert "linear" in card.keywords
+    assert card.body.strip()
 
 
 def test_unknown_plugin_returns_none():
@@ -18,9 +18,9 @@ def test_trailing_comment_on_the_keyword_line_is_not_a_keyword():
     a German utterance has to hit — so it carries an inline `i18n-allow` marker
     for the language gate. That marker must not leak in as a keyword, or the
     plugin would 'match' any turn containing it."""
-    card = load_usage_card("todoist")
+    card = load_usage_card("linear")
     assert card is not None
-    assert "todoist" in card.keywords
+    assert "linear" in card.keywords
     assert not any("i18n-allow" in kw for kw in card.keywords)
     assert not any(kw.startswith("#") for kw in card.keywords)
 

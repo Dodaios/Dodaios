@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Pause, Zap } from "lucide-react";
-import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/AgentComposer";
+import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
 import { ComposerBrainPicker, type BrainSection } from "@/components/agentchat/ComposerBrainPicker";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
@@ -9,7 +9,7 @@ import { useT } from "@/i18n";
 import { ConnectAgentRow, canConnect } from "./ConnectAgentRow";
 import { isApiRunner, type CuratedModel, type ModelSpeed } from "@/lib/agentChatApi";
 import { isCloudTarget } from "@/lib/agentCloudApi";
-import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
+import { isProviderEnabled, offeredModels, useSavedDisabledProviders, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { effortLadder } from "@/lib/effortLadder";
 import { rankModels } from "@/lib/modelRanking";
 import { planReturnMode, type ComposerDraft, type ProviderOption } from "@/store/agentChat";
@@ -108,8 +108,12 @@ export function AgentModelPicker({
   const notInstalledHint = t("agent_chat.provider_not_installed");
   const connectFirstHint = t("ide_threads.hint_connect_first");
   const saved = useSavedHiddenModels((state) => state.hidden);
+  const savedDisabled = useSavedDisabledProviders((state) => state.disabled);
   const onCloud = isCloudTarget(draft.computerId);
-  const providers = useMemo(() => listed.filter((provider) => isOffered(provider, draft.provider)), [listed, draft.provider]);
+  const providers = useMemo(
+    () => listed.filter((provider) => isOffered(provider, draft.provider) && isProviderEnabled(provider, savedDisabled)),
+    [listed, draft.provider, savedDisabled],
+  );
   const groups = useMemo<ComboboxGroup[]>(() => providers.map((provider) => {
     const locked = lockedProvider !== null && provider.id !== lockedProvider;
     const cloudModelLocked = onCloud && provider.id === draft.provider && provider.cloud?.supports_model === false;
@@ -170,7 +174,8 @@ export function AgentModelPicker({
     connect: (!draft.computerId || isCloudTarget(draft.computerId)) && canConnect(provider)
       ? <ConnectAgentRow provider={provider} name={agentName(provider)} /> : undefined,
   })), [providers, lockedProvider, draft.computerId]);
-  const picked = providers.find((provider) => provider.id === draft.provider);
+  const picked = providers.find((provider) => provider.id === draft.provider)
+    ?? listed.find((provider) => provider.id === draft.provider);
   if (subagentModel) {
     return <span data-testid="thread-model-picker-subagent" role="status" aria-label={t("ide_threads.agent_model_aria")}
       className="inline-flex h-8 min-w-0 max-w-[240px] items-center gap-1.5 px-2 text-sm font-medium text-foreground/80">
@@ -195,11 +200,15 @@ export function AgentModelPicker({
     ? (picked ? shortModelLabel(modelLabel, runnerLabel) : fullLabel)
     : (lockedProvider !== null || handoverFrom !== null) && runnerLabel ? runnerLabel
     : t(providers.length ? "ide_threads.choose_agent" : "ide_threads.loading_agents");
-  return <ComposerBrainPicker agentRail testId={testId} ariaLabel={t("ide_threads.agent_model_aria")}
+  const picker = <ComposerBrainPicker agentRail testId={testId} ariaLabel={t("ide_threads.agent_model_aria")}
     value={cloudManagedModel ? "" : brainValue(draft.provider, draft.model)} groups={groups} sections={sections} currentSection={draft.provider} onOpen={onOpen}
     onChange={(value) => { const [provider, model] = splitBrainValue(value); onPick(provider, model); }}
     fallbackLabel={cloudLabel || fallbackLabel} title={cloudTitle || fullLabel || fallbackLabel} searchPlaceholder={t("ide_threads.search_agents_models")}
     triggerPrefix={picked ? <ProviderMark provider={picked} /> : undefined} />;
+  if (handoverFrom !== null && lockedProvider === null) {
+    return <span data-testid="thread-mid-switch-trigger" className="inline-flex min-w-0">{picker}</span>;
+  }
+  return picker;
 }
 
 /** The speed tiers the picked model offers ([] = no fast mode for it). */

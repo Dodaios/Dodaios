@@ -147,8 +147,12 @@ send({{"type": "result", "subtype": "success", "result": "ok", "session_id": "v1
 def test_a_real_thread_turn_starts_claude_code_with_the_guide(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    from dodaios.agent_chat.draft_cards import DRAFT_PROTOCOL
+
     argv = _argv_of_a_claude_turn(monkeypatch, tmp_path, surface="agent")
-    assert argv[argv.index("--append-system-prompt") + 1] == f"TOOLS {VISUALS_GUIDE}"
+    assert argv[argv.index("--append-system-prompt") + 1] == (
+        f"TOOLS {VISUALS_GUIDE} {DRAFT_PROTOCOL}"
+    )
 
 
 def test_a_turn_without_tools_is_not_told_to_save_files(

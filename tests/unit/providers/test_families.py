@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from dodaios.core import config as cfg_mod
+from dodaios.providers.catalog import PROVIDERS, provider_billing
 from dodaios.providers.families import (
     LOCAL_FAMILY,
+    OLLAMA_FAMILY,
     SUBSCRIPTION_FAMILY,
     build_families,
     family_of,
 )
-from dodaios.providers.catalog import PROVIDERS, provider_billing
 
 
 def _families(present: set[str] | None = None) -> dict[str, dict]:
@@ -48,11 +49,37 @@ def test_keyed_cards_follow_their_credential_chain() -> None:
 def test_local_cards_share_one_family_without_a_key() -> None:
     families = _families()
     local = families[LOCAL_FAMILY]
+    ollama = families[OLLAMA_FAMILY]
     assert local["local"] is True
     assert local["key_slot"] is None
+    assert ollama["local"] is True
+    assert ollama["key_slot"] is None
     for spec in PROVIDERS:
         if not spec.hidden and provider_billing(spec) == "local":
-            assert spec.id in local["provider_ids"]
+            owner = ollama if spec.id in (OLLAMA_FAMILY, "ollama-polish") else local
+            assert spec.id in owner["provider_ids"]
+
+
+def test_every_coding_agent_is_listed_and_ollama_is_fifth() -> None:
+    ordered = build_families(secret_present=lambda _slot: False)
+    ids = [f["id"] for f in ordered]
+    assert ids[:5] == ["claude-api", "openai", "gemini", "grok", "ollama"]
+    all_agent_ids = {aid for f in ordered for aid in f["agent_ids"]}
+    for required in (
+        "claude-api",
+        "openai-codex",
+        "antigravity",
+        "grok-build",
+        "ollama",
+        "opencode",
+        "cursor",
+        "deepseek",
+        "deepseek-harness",
+        "devin",
+        "kimi",
+        "glm",
+    ):
+        assert required in all_agent_ids, required
 
 
 def test_family_key_is_the_primary_slot_and_reports_presence_only() -> None:

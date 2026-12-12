@@ -74,8 +74,6 @@ KNOWN: frozenset[str] = frozenset(
         # The marketplace, in the app: community plugins and skills in one
         # storefront.
         "marketplace",
-        # My Pets: the desktop pet, its look, and the pets the user created.
-        "pets",
         # Designs: the person's own colours and animated backgrounds, and the
         # way back to the standard look. A Settings-hub page.
         "designs",
@@ -318,10 +316,6 @@ _ALIASES: dict[str, str] = {
     "marktplatz": "marketplace",  # i18n-allow: input vocab
     "mercado": "marketplace",  # i18n-allow: input vocab
     "tienda": "marketplace",  # i18n-allow: input vocab
-    # My Pets. Only phrases that name the app's own pet: the bare word "pets"
-    # is already the section id, and anything broader ("animals") would pull
-    # ordinary questions about animals onto a settings page.
-    "my pets": "pets",
     "notifications": "notifications",
     "notification settings": "notifications",
     "quiet hours": "notifications",
@@ -335,14 +329,6 @@ _ALIASES: dict[str, str] = {
     "vertrauen": "trust",  # i18n-allow: input vocab
     "datenschutz": "trust",  # i18n-allow: input vocab
     "privacidad": "trust",  # i18n-allow: input vocab
-    "my pet": "pets",
-    "desktop pet": "pets",
-    "desktop pets": "pets",
-    "haustier": "pets",  # i18n-allow: input vocab
-    "meine pets": "pets",  # i18n-allow: input vocab
-    "mein haustier": "pets",  # i18n-allow: input vocab
-    "mis mascotas": "pets",  # i18n-allow: input vocab
-    "mascota de escritorio": "pets",  # i18n-allow: input vocab
     # Designs. Only phrases that name the app's own designs: a bare "design"
     # or "theme" would pull ordinary questions onto a settings page, and
     # "look" is the orb's.

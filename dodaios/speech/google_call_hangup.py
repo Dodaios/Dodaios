@@ -85,14 +85,16 @@ class GoogleCallHangup:
         """Process one caption update from the Google client with host hang-up control."""
         timed = desk is not None and desk.carries
         clean_line = " ".join(line.split())
+        has_answer = bool(" ".join(answer.split()))
         if not clean_line:
             await self._captions.show(heard, line, answer, timed=timed)
             return
-        await self._captions.show(heard, line, "", timed=timed)
-        turn_index = max(0, len(self._captions._said) - 1)
+        turn_index = await self._captions.observe_user(heard, line, has_answer=has_answer)
         if (turn_index, clean_line) == self._last_observed:
-            if answer and not (desk is not None and desk._suppress_answer):
-                await self._captions.show(heard, line, answer, timed=timed)
+            if has_answer and not (desk is not None and desk._suppress_answer):
+                await self._captions.show_answer(turn_index, answer, timed=timed)
+            if heard and self._captions._answered:
+                await self._captions.show_heard(heard, said=clean_line)
             return
         self._last_observed = (turn_index, clean_line)
         if desk is not None:
@@ -100,8 +102,10 @@ class GoogleCallHangup:
         if not self.language:
             self._update_language(clean_line)
         if self._is_same_armed_request(clean_line):
-            if answer:
-                await self._captions.show(heard, line, answer, timed=timed)
+            if has_answer:
+                await self._captions.show_answer(turn_index, answer, timed=timed)
+            if heard and self._captions._answered:
+                await self._captions.show_heard(heard, said=clean_line)
             return
         turn_key = f"google-turn:{turn_index}"
         decision = self.guard.observe(clean_line, turn_key)
@@ -109,8 +113,10 @@ class GoogleCallHangup:
             return
         self._armed_request = ""
         self._update_language(clean_line)
-        if answer:
-            await self._captions.show(heard, line, answer, timed=timed)
+        if has_answer:
+            await self._captions.show_answer(turn_index, answer, timed=timed)
+        if heard and self._captions._answered:
+            await self._captions.show_heard(heard, said=clean_line)
 
     def _is_same_armed_request(self, clean_line: str) -> bool:
         return (

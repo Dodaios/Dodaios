@@ -8,7 +8,7 @@ import {
 import type { Timeline } from "@/components/agentchat/reduce";
 import { fill, useT } from "@/i18n";
 import type { AgentChatSession, CuratedModel } from "@/lib/agentChatApi";
-import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
+import { isProviderEnabled, offeredModels, useSavedDisabledProviders, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { effortLadder, snapEffort } from "@/lib/effortLadder";
 import { rankModels } from "@/lib/modelRanking";
 import { cn } from "@/lib/utils";
@@ -93,6 +93,7 @@ export function ThreadHandoverChip({
   const liveModels = chat((state) => state.liveModels);
   const busy = chat((state) => state.busy);
   const savedHidden = useSavedHiddenModels((state) => state.hidden);
+  const savedDisabled = useSavedDisabledProviders((state) => state.disabled);
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -113,9 +114,9 @@ export function ThreadHandoverChip({
   );
   const connected = useMemo(
     () => providers.filter(
-      (row) => row.connected && (!row.successor || row.cli_installed !== false || row.id === session.provider),
+      (row) => row.connected && isProviderEnabled(row, savedDisabled) && (!row.successor || row.cli_installed !== false || row.id === session.provider),
     ),
-    [providers, session.provider],
+    [providers, savedDisabled, session.provider],
   );
   const pending = useMemo(
     () => (!locked ? pendingHandover(session, timeline, providers, liveModels) : null),

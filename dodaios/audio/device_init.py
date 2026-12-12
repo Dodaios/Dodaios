@@ -26,6 +26,9 @@ installed) and never raises — audio robustness must never break boot.
 from __future__ import annotations
 
 import contextlib
+import importlib.util
+import os
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -46,6 +49,25 @@ def _get_sd() -> Any | None:
     except Exception:  # noqa: BLE001 — ImportError or PortAudio load failure
         return None
     return sd
+
+
+_DEFAULT_GET_SD = _get_sd
+
+
+def _voice_disabled() -> bool:
+    return os.environ.get("JARVIS_VOICE", "").strip().lower() in ("0", "off", "false")
+
+
+def _sounddevice_available() -> bool:
+    """Check whether sounddevice can be imported without loading PortAudio on the caller thread."""
+    if _get_sd is not _DEFAULT_GET_SD:
+        return _get_sd() is not None
+    if "sounddevice" in sys.modules:
+        return sys.modules["sounddevice"] is not None
+    try:
+        return importlib.util.find_spec("sounddevice") is not None
+    except (ImportError, ValueError):  # Missing or partial sounddevice package means unavailable.
+        return False
 
 
 # Serializes every PortAudio teardown/re-init sequence. Two threads
@@ -186,7 +208,7 @@ def start_audio_device_prefetch() -> threading.Thread | None:
     :func:`wait_for_stable_audio_devices` caller joins it (BUG-058).
     """
     global _PREFETCH_STARTED
-    if _get_sd() is None:
+    if _voice_disabled() or not _sounddevice_available():
         return None
     _PREFETCH_STARTED = True
 

@@ -12,6 +12,7 @@ A `contextlib` flag guards async-safe write failures.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import dataclasses
@@ -36,6 +37,12 @@ if TYPE_CHECKING:
 _TOP_LEVEL_FIELDS = frozenset({"trace_id", "timestamp_ns", "source_layer"})
 
 
+try:
+    import orjson as _orjson
+except ImportError:
+    _orjson = None  # type: ignore[assignment]
+
+
 def _json_default(value: Any) -> Any:
     """JSON encoder for the types the stdlib doesn't handle directly."""
     if isinstance(value, UUID):
@@ -49,6 +56,17 @@ def _json_default(value: Any) -> Any:
     raise TypeError(f"Not JSON-serializable: {type(value).__name__}")
 
 
+def _dumps_telemetry_json(top: dict[str, Any]) -> str:
+    """Fast JSONL serializer preserving `_json_default` formatting."""
+    if _orjson is not None:
+        return _orjson.dumps(
+            top,
+            default=_json_default,
+            option=_orjson.OPT_NON_STR_KEYS | _orjson.OPT_PASSTHROUGH_DATACLASS,
+        ).decode("utf-8")
+    return json.dumps(top, default=_json_default, ensure_ascii=False)
+
+
 class FlightRecorder:
     """Wildcard subscriber on the EventBus.
 
@@ -60,10 +78,9 @@ class FlightRecorder:
         await rec.close()
     """
 
-    # JSONL lines are buffered and written to the file via `fsync` every
-    # `flush_interval_s` seconds — avoids disk-I/O pain from many small
-    # writes, without losing crash safety.
-    flush_interval_s: float = 1.0
+    # JSONL lines are buffered and flushed off the event loop every
+    # `flush_interval_s` seconds to batch disk I/O without losing crash safety.
+    flush_interval_s: float = 5.0
 
     # Binary-data inline limit. Anything larger is externalized into `blobs/`.
     blob_inline_limit_bytes: int = 64 * 1024
@@ -87,6 +104,8 @@ class FlightRecorder:
             self.flush_interval_s = flush_interval_s
 
         self._lock = threading.Lock()
+        self._io_lock = threading.Lock()
+        self._in_flight_writes = 0
         self._buffer: list[str] = []
         self._current_day: str = self._today()
         self._last_flush_ns: int = 0
@@ -105,7 +124,10 @@ class FlightRecorder:
         bus.subscribe_all(self._on_event)
 
     async def _on_event(self, event: Event) -> None:
-        line = self._serialize_event(event)
+        if self._has_large_bytes(event):
+            line = await asyncio.to_thread(self._serialize_event, event)
+        else:
+            line = self._serialize_event(event)
         should_flush = False
         with self._lock:
             self._buffer.append(line)
@@ -114,28 +136,47 @@ class FlightRecorder:
         if should_flush:
             await self.flush()
 
+    def _has_large_bytes(self, event: Event) -> bool:
+        limit = self.blob_inline_limit_bytes
+        for f in dataclasses.fields(event):
+            val = getattr(event, f.name)
+            if isinstance(val, bytes) and len(val) > limit:
+                return True
+        return False
+
     # ---------------- Serialization ----------------
 
     def _serialize_event(self, event: Event) -> str:
-        data = dataclasses.asdict(event)
+        # Walk dataclass fields directly instead of dataclasses.asdict() so we
+        # never deep-copy every event payload on the hot EventBus path.
+        payload: dict[str, Any] = {}
+        limit = self.blob_inline_limit_bytes
+        for f in dataclasses.fields(event):
+            name = f.name
+            if name in ("timestamp_ns", "trace_id", "source_layer"):
+                continue
+            value = getattr(event, name)
+            if isinstance(value, UUID):
+                payload[name] = value.hex
+            elif isinstance(value, bytes) and len(value) > limit:
+                payload[name] = self._store_blob(value, hint=name)
+            elif dataclasses.is_dataclass(value) and not isinstance(value, type):
+                payload[name] = dataclasses.asdict(value)
+            else:
+                payload[name] = value
         # The contract says UUID, but this is a wildcard observer of EVERY
         # event, and a publisher that hands over a string trace id must cost
         # telemetry one line, not the event: ``.hex`` on a str raised here on
         # every dictation (2026-08-27) and the recorder dropped the event.
         trace_id = event.trace_id
         top: dict[str, Any] = {
-            "ts_ns": data.pop("timestamp_ns"),
+            "ts_ns": event.timestamp_ns,
             "trace_id": trace_id.hex if isinstance(trace_id, UUID) else str(trace_id),
             "event": type(event).__name__,
-            "layer": data.pop("source_layer", ""),
+            "layer": event.source_layer,
+            "payload": payload,
         }
-        data.pop("trace_id", None)
-        # Externalize into blobs any field that arrives as bytes.
-        for key, value in list(data.items()):
-            if isinstance(value, bytes) and len(value) > self.blob_inline_limit_bytes:
-                data[key] = self._store_blob(value, hint=key)
-        top["payload"] = data
-        return json.dumps(top, default=_json_default, ensure_ascii=False)
+        return _dumps_telemetry_json(top)
 
     def _store_blob(self, value: bytes, *, hint: str) -> dict[str, str]:
         digest = hashlib.sha256(value).hexdigest()[:16]
@@ -160,18 +201,39 @@ class FlightRecorder:
                     return cand
         return base
 
+    def _write_lines_sync(self, lines: list[str]) -> None:
+        """Append buffered JSONL lines on a worker thread, serialized by ``_io_lock``."""
+        with self._io_lock:
+            path = self._current_file()
+            with path.open("a", encoding="utf-8") as f:
+                f.write("\n".join(lines))
+                f.write("\n")
+
+    def _wait_io_barrier(self) -> None:
+        with self._io_lock:
+            pass
+
     async def flush(self) -> None:
-        """Writes buffered lines to the current JSONL file."""
+        """Writes buffered lines to the current JSONL file off the event loop."""
         with self._lock:
             if not self._buffer:
-                return
-            lines = self._buffer
-            self._buffer = []
-            self._last_flush_ns = self._now_ns()
-        path = self._current_file()
-        with path.open("a", encoding="utf-8") as f:
-            f.write("\n".join(lines))
-            f.write("\n")
+                in_flight = self._in_flight_writes
+                lines: list[str] = []
+            else:
+                lines = self._buffer
+                self._buffer = []
+                self._last_flush_ns = self._now_ns()
+                self._in_flight_writes += 1
+                in_flight = 0
+        if not lines:
+            if in_flight > 0:
+                await asyncio.to_thread(self._wait_io_barrier)
+            return
+        try:
+            await asyncio.to_thread(self._write_lines_sync, lines)
+        finally:
+            with self._lock:
+                self._in_flight_writes -= 1
 
     async def close(self) -> None:
         await self.flush()

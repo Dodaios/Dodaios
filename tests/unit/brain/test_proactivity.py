@@ -106,7 +106,8 @@ def test_every_idea_allowing_rule_keeps_actions_behind_a_yes(level: str, compact
     else:
         for phrase in _BOUNDARY:
             assert phrase in text
-        assert "starts agents, background work or schedules" in text
+        assert "starts unrequested agents, background work or schedules" in text
+        assert "without waiting for 'spawn an agent'" in text
         assert "approval prompts still apply" in text
     # A clear yes to an exact offer is the request (no second round of asking),
     # but never a bare yes, and never past a tool's own approval prompt.
@@ -266,7 +267,7 @@ def _manager(level: str = "balanced") -> BrainManager:
     m._system_prompt_extra = ""
     m._memory_context_suffix = ""
     m._reply_language = "auto"
-    cfg = load_config()
+    cfg = load_config().model_copy(deep=True)
     cfg.performance.cache_optimized_prompt = False
     cfg.brain.proactivity = level
     m._config = cfg

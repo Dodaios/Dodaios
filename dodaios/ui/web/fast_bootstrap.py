@@ -23,14 +23,23 @@ own loop), so the readiness :class:`asyncio.Event` is set loop-locally.
 from __future__ import annotations
 
 import asyncio
+import json
 import mimetypes
+import os
 import secrets
+import sys
+import time
+from collections import OrderedDict
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 from .spa_build import build_is_complete, holding_page_html, recover_conflicted_index
 from .surface_security import SurfaceSecurity, foreign_site_initiated, open_access_granted
+
+_STATIC_CACHE_MAX_ENTRIES = 64
+_STATIC_CACHE_MAX_BYTES = 16 * 1024 * 1024
+_BUILD_COMPLETE_TTL_S = 1.0
 
 # The built React frontend lives next to this module (dodaios/ui/web/dist),
 # the same directory the real FastAPI app serves it from. Resolving it here —
@@ -105,6 +114,7 @@ class FastBootstrap:
         dist_dir: Path | None = None,
         session_token: str | None = None,
         vite_dev_url: str | None = None,
+        desktop_chrome: bool = False,
     ) -> None:
         self._full: dict[str, Any] = {"app": None}
         self._ready = asyncio.Event()
@@ -112,6 +122,15 @@ class FastBootstrap:
         self._server: Any = None
         self._task: asyncio.Task | None = None
         self._dist_dir = (dist_dir or _DEFAULT_DIST_DIR).resolve()
+        self._desktop_chrome = desktop_chrome
+        # Bounded LRU static asset cache: (resolved_path, encoding) ->
+        # (mtime_ns, size, etag, content_type, data).
+        self._static_cache: OrderedDict[tuple[str, str], tuple[int, int, str, str, bytes]] = (
+            OrderedDict()
+        )
+        self._static_cache_bytes = 0
+        # Short-TTL cache for build_is_complete: (ts, index_mtime_ns, assets_dir_mtime_ns).
+        self._build_complete_cache: tuple[float, int, int] | None = None
         self._session_token = session_token or secrets.token_urlsafe(32)
         self._secured_app = SurfaceSecurity(
             self._asgi,
@@ -198,47 +217,8 @@ class FastBootstrap:
             await app(scope, receive, send)
             return
 
-        # Warming: answer health 200 NOW so the window can appear; hold the rest.
-        if (
-            kind == "http"
-            and scope.get("method") == "GET"
-            and scope.get("path") == "/api/health"
-        ):
-            await self._ok_health(send)
+        if kind == "http" and await self._try_warming_fastpath(scope, receive, send):
             return
-
-        # The static boot page sends this only after the browser has completed
-        # at least one visual frame. Keep it dependency-free and available
-        # during warm-up; once the real app is registered, the delegation branch
-        # above owns all requests again.
-        if (
-            kind == "http"
-            and scope.get("method") == "POST"
-            and scope.get("path") == "/api/ui/shell-painted"
-        ):
-            self._shell_painted.set()
-            await self._no_content(send)
-            return
-
-        # First-run onboarding must render from the first second — the gate's
-        # state/terms/step/complete calls are answered here (stdlib-only
-        # handler, shared with the real routes) instead of being held. Once
-        # set_app runs, the delegation branch above owns these paths again.
-        #
-        # This branch runs WITHOUT the outer security boundary (see
-        # _start_server), so it only answers what that boundary would let
-        # through as local open access: a trusted Host (no DNS rebinding) and,
-        # for the consent writes, a same-origin page. Anything else falls
-        # through to the hold below and is judged by the real app's boundary.
-        if (
-            kind == "http"
-            and scope.get("path", "").startswith("/api/onboarding")
-            and self._onboarding_fastpath_allowed(scope)
-        ):
-            from dodaios.setup.onboarding_fastpath import handle as _onboarding_handle
-
-            if await _onboarding_handle(scope, receive, send):
-                return
 
         # A websocket during warming must NOT hold the handshake open: a
         # browser times out a pending WS handshake (tens of seconds) and its
@@ -281,6 +261,56 @@ class FastBootstrap:
             await self._warming(scope, send, unavailable=True)
             return
         await app(scope, receive, send)
+
+    async def _try_warming_fastpath(self, scope: dict, receive: Any, send: Any) -> bool:
+        """Answer safe dependency-free endpoints while the real app is still warming."""
+        method = scope.get("method")
+        path = scope.get("path", "")
+        if method == "GET" and path == "/api/health":
+            await self._ok_health(send)
+            return True
+        if method == "POST" and path == "/api/ui/shell-painted":
+            self._shell_painted.set()
+            await self._no_content(send)
+            return True
+        if path == "/api/window/chrome" and method in ("GET", "HEAD"):
+            if self._onboarding_fastpath_allowed(scope):
+                await self._ok_window_chrome(scope, send)
+                return True
+            return False
+        if path.startswith("/api/onboarding") and self._onboarding_fastpath_allowed(scope):
+            from dodaios.setup.onboarding_fastpath import handle as _onboarding_handle
+
+            return bool(await _onboarding_handle(scope, receive, send))
+        return False
+
+    async def _ok_window_chrome(self, scope: dict, send: Any) -> None:
+        """Stdlib-only read-only ``/api/window/chrome`` while warming."""
+        if not self._desktop_chrome:
+            payload = {"ok": True, "frameless": False, "platform": "headless", "controls": "none"}
+        elif sys.platform == "darwin":
+            payload = {"ok": True, "frameless": True, "platform": "darwin", "controls": "none"}
+        else:
+            plat = "windows" if sys.platform == "win32" else "linux"
+            payload = {"ok": True, "frameless": True, "platform": plat, "controls": "trailing"}
+        body = json.dumps(payload).encode("ascii")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode("latin-1")),
+                    (b"cache-control", b"no-store"),
+                ],
+            }
+        )
+        await send(
+            {
+                "type": "http.response.body",
+                "body": b"" if scope.get("method") == "HEAD" else body,
+            }
+        )
 
     @staticmethod
     async def _handle_lifespan(receive: Any, send: Any) -> None:
@@ -372,47 +402,137 @@ class FastBootstrap:
 
     # ---- static frontend (served while warming, no black screen) -----------
 
+    def _is_build_complete_cached(self, index_file: Path) -> bool:
+        """Short-TTL mtime-guarded wrapper around :func:`build_is_complete`."""
+        now = time.monotonic()
+        try:
+            idx_mtime = os.stat(index_file).st_mtime_ns
+        except OSError:  # Missing index file means build is incomplete.
+            self._build_complete_cache = None
+            return False
+        assets_dir = self._dist_dir / "assets"
+        try:
+            assets_mtime = os.stat(assets_dir).st_mtime_ns
+        except OSError:  # Missing assets dir uses sentinel mtime to invalidate cache.
+            assets_mtime = -1
+        cached = self._build_complete_cache
+        if (
+            cached is not None
+            and (now - cached[0]) < _BUILD_COMPLETE_TTL_S
+            and cached[1] == idx_mtime
+            and cached[2] == assets_mtime
+        ):
+            return True
+        ok = build_is_complete(index_file, self._dist_dir)
+        self._build_complete_cache = (now, idx_mtime, assets_mtime) if ok else None
+        return ok
+
+    @staticmethod
+    def _header_value(scope: dict, name: bytes) -> str:
+        for key, value in scope.get("headers") or ():
+            if key.lower() == name:
+                return value.decode("latin-1", "ignore")
+        return ""
+
+    @staticmethod
+    def _pick_sidecar(target: Path, accept_encoding: str) -> tuple[Path, str]:
+        """Choose pre-compressed ``.br`` or ``.gz`` sidecar when accepted and present."""
+        if not accept_encoding:
+            return target, ""
+        tokens = {part.split(";", 1)[0].strip().lower() for part in accept_encoding.split(",")}
+        for enc, ext in (("br", ".br"), ("gzip", ".gz")):
+            if enc in tokens:
+                sidecar = target.with_name(target.name + ext)
+                if sidecar.is_file():
+                    return sidecar, enc
+        return target, ""
+
+    def _read_static_cached(
+        self, file_path: Path, logical_name: str, encoding: str
+    ) -> tuple[str, str, bytes] | None:
+        """Read *file_path* through a bounded mtime-validated LRU cache."""
+        try:
+            st = os.stat(file_path)
+        except OSError:  # File vanished mid-rebuild; caller falls back to hold.
+            return None
+        key = (str(file_path), encoding)
+        entry = self._static_cache.get(key)
+        if entry is not None and entry[0] == st.st_mtime_ns and entry[1] == st.st_size:
+            self._static_cache.move_to_end(key)
+            return entry[2], entry[3], entry[4]
+        try:
+            data = file_path.read_bytes()
+        except OSError:  # Unreadable asset mid-rebuild; caller falls back to hold.
+            return None
+        enc_tag = f"-{encoding}" if encoding else ""
+        etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}{enc_tag}"'
+        ctype = mimetypes.guess_type(logical_name)[0] or "application/octet-stream"
+        if len(data) <= _STATIC_CACHE_MAX_BYTES // 4:
+            if key in self._static_cache:
+                self._static_cache_bytes -= len(self._static_cache.pop(key)[4])
+            self._static_cache[key] = (st.st_mtime_ns, st.st_size, etag, ctype, data)
+            self._static_cache_bytes += len(data)
+            while (
+                len(self._static_cache) > _STATIC_CACHE_MAX_ENTRIES
+                or self._static_cache_bytes > _STATIC_CACHE_MAX_BYTES
+            ):
+                _k, evicted = self._static_cache.popitem(last=False)
+                self._static_cache_bytes -= len(evicted[4])
+        return etag, ctype, data
+
     async def _serve_static(self, scope: dict, send: Any) -> bool:
         """Serve the built frontend file for *scope*'s path. Returns False when
         no build is on disk (the caller then holds the request)."""
-        target = self._resolve_static_file(scope.get("path", "/"))
+        req_path = scope.get("path", "/")
+        target = self._resolve_static_file(req_path)
         if target is None:
             return False
-        incomplete_index = target.name == "index.html" and not build_is_complete(
-            target, self._dist_dir
-        )
+        is_index = target.name == "index.html"
+        incomplete_index = is_index and not self._is_build_complete_cached(target)
         recovered = None
         if incomplete_index:
             recovered = recover_conflicted_index(target, self._dist_dir)
         if incomplete_index and recovered is None:
-            # A rebuild is between deleting dist/assets and writing the new
-            # ones. Handing out this index.html gives the window a boot splash
-            # whose entry bundle 404s — no React, no self-healing, and a
-            # twenty-second wait before anything notices (see spa_build.py).
             await self._rebuilding(scope, send)
             return True
+
+        encoding = ""
+        etag = ""
         if recovered is not None:
             data = recovered.encode("utf-8")
+            ctype = "text/html"
         else:
-            try:
-                data = await asyncio.to_thread(target.read_bytes)
-            except OSError:
+            accept_enc = "" if is_index else self._header_value(scope, b"accept-encoding")
+            disk_path, encoding = self._pick_sidecar(target, accept_enc)
+            loaded = await asyncio.to_thread(
+                self._read_static_cached, disk_path, target.name, encoding
+            )
+            if loaded is None:
                 return False
-        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-        headers = [
-            (b"content-type", ctype.encode("latin-1")),
-            (b"content-length", str(len(data)).encode("latin-1")),
-        ]
-        if target.name == "index.html":
-            # The shell must never be cached stale across a rebuild/restart
-            # (mirrors the real app's index response).
+            etag, ctype, data = loaded
+
+        is_immutable_asset = req_path.startswith("/assets/") and not is_index
+        headers: list[tuple[bytes, bytes]] = [(b"content-type", ctype.encode("latin-1"))]
+        if is_index:
             headers.append((b"cache-control", b"no-store, max-age=0"))
+        elif is_immutable_asset:
+            headers.append((b"cache-control", b"public, max-age=31536000, immutable"))
+        if encoding:
+            headers.append((b"content-encoding", encoding.encode("latin-1")))
+            headers.append((b"vary", b"Accept-Encoding"))
+        if etag:
+            headers.append((b"etag", etag.encode("latin-1")))
+            if not is_index and self._header_value(scope, b"if-none-match").strip() == etag:
+                await send({"type": "http.response.start", "status": 304, "headers": headers})
+                await send({"type": "http.response.body", "body": b""})
+                if target.name.endswith(".js"):
+                    self._shell_served.set()
+                return True
+
+        headers.append((b"content-length", str(len(data)).encode("latin-1")))
         await send({"type": "http.response.start", "status": 200, "headers": headers})
         body = b"" if scope.get("method") == "HEAD" else data
         await send({"type": "http.response.body", "body": body})
-        # Mark the transport milestone once an entry JS bundle has gone out.
-        # This remains useful for diagnostics, but visible readiness uses the
-        # separate browser-originated paint acknowledgment below.
         if target.name.endswith(".js"):
             self._shell_served.set()
         return True

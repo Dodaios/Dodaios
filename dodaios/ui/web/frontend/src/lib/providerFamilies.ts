@@ -38,6 +38,8 @@ export interface ProviderFamily {
   hidden_ids: string[];
   /** Member rows of `/api/jarvis-agent/status`. */
   agent_ids: string[];
+  /** Coding-agent CLI registry key when this family owns a coding CLI. */
+  cli_agent?: string | null;
 }
 
 /** One worker row of `/api/jarvis-agent/status` (the fields this page reads). */
@@ -88,8 +90,9 @@ export function subscriptionAccount(status: SubscriptionStatus | null | undefine
   return [email, showPlan ? plan : null].filter(Boolean).join(" · ") || null;
 }
 
-/** A subscription was signed in or out: every list of usable models reloads. */
-export const SUBSCRIPTION_CHANGED = "jarvis:subscription-changed";
+import { SUBSCRIPTION_CHANGED } from "@/lib/subscriptionEvents";
+
+export { SUBSCRIPTION_CHANGED };
 
 const REFRESH_EVENTS = [
   SUBSCRIPTION_CHANGED,

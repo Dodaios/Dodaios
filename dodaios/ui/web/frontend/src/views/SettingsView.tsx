@@ -4,6 +4,7 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { LanguagesGroup } from "@/views/settings/LanguagesGroup";
 import { AppSettingsGroup } from "@/views/settings/AppSettingsGroup";
+import { RemoteTunnelCard } from "@/views/settings/RemoteTunnelCard";
 import { VolumeGroup } from "@/views/settings/VolumeGroup";
 import { AudioDevicesGroup } from "@/views/settings/AudioDevicesGroup";
 import { SettingsGroupBoundary } from "@/views/settings/SettingsGroupBoundary";
@@ -32,14 +33,14 @@ import { fill, useT } from "@/i18n";
 // wake word spoken in German must be possible, with neither following the
 // other). Mirrors dodaios/ui/web/settings_routes.py::_WAKE_LANGUAGES minus
 // "auto".
-type WakeLanguage = "en" | "de" | "es" | "pt";
+type WakeLanguage = "en" | "de" | "es" | "pt" | "ru";
 
 // Concrete spoken languages only — "auto" is deliberately NOT offered here: the
 // wake word must be pinned to the language the user actually speaks (an
 // ambiguous "auto" silently derives a default from other settings, the exact
 // trap that left German speakers deaf). A user on "auto" sees a "choose your
 // language" placeholder until they pick.
-const WAKE_LANGUAGES: WakeLanguage[] = ["en", "de", "es", "pt"];
+const WAKE_LANGUAGES: WakeLanguage[] = ["en", "de", "es", "pt", "ru"];
 
 interface WakeSelfTestResult {
   ok: boolean;
@@ -141,7 +142,15 @@ function VoiceSettingsGroup() {
 /** The groups in page order. */
 const SECTIONS: readonly { id: string; render: () => React.ReactNode }[] = [
   { id: "languages", render: () => <LanguagesGroup /> },
-  { id: "app", render: () => <AppSettingsGroup /> },
+  {
+    id: "app",
+    render: () => (
+      <div className="space-y-6">
+        <AppSettingsGroup />
+        <RemoteTunnelCard />
+      </div>
+    ),
+  },
   { id: "voice", render: () => <VoiceSettingsGroup /> },
   { id: "wake-word", render: () => <WakeWordPanel /> },
 ];

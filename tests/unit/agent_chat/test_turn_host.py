@@ -1723,7 +1723,7 @@ def test_non_host_process_does_not_seal_turns_owned_by_live_app(
 def test_non_host_process_preserves_agent_turns_when_recorded_turn_host_is_alive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """After an app crash while turn_host still runs, a non-host process leaves agent turns open."""
+    """After a crash while turn_host still runs, a non-host process leaves hosted turns open."""
     from dodaios.agent_chat.service_parts import restore as restore_mod
 
     db = tmp_path / "agent_chat.db"
@@ -1735,16 +1735,35 @@ def test_non_host_process_preserves_agent_turns_when_recorded_turn_host_is_alive
         cwd=str(tmp_path),
         surface="agent",
     )
-    jarvis_chat = store.create_session(
-        provider="claude-api", model="m", effort="medium", cwd=str(tmp_path), surface="jarvis"
+    jarvis_cli_chat = store.create_session(
+        provider="antigravity",
+        model="gemini-4-neon",
+        effort="medium",
+        cwd=str(tmp_path),
+        surface="jarvis",
+    )
+    jarvis_brain_chat = store.create_session(
+        provider="openai", model="gpt-4o", effort="medium", cwd=str(tmp_path), surface="jarvis"
     )
     store.append_event(
         agent_chat.session_id,
         {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-agent"}},
     )
     store.append_event(
-        jarvis_chat.session_id,
-        {"kind": "turn_started", "ts_ms": 1_000, "payload": {"turn_id": "t-jarvis"}},
+        jarvis_cli_chat.session_id,
+        {
+            "kind": "turn_started",
+            "ts_ms": 1_000,
+            "payload": {"turn_id": "t-jarvis-cli", "runner": "agy-cli"},
+        },
+    )
+    store.append_event(
+        jarvis_brain_chat.session_id,
+        {
+            "kind": "turn_started",
+            "ts_ms": 1_000,
+            "payload": {"turn_id": "t-jarvis-brain", "runner": "brain"},
+        },
     )
     state_file = tmp_path / "turn_host.json"
     state_file.write_text(json.dumps({"pid": 4242, "port": 55555}), encoding="utf-8")
@@ -1768,11 +1787,12 @@ def test_non_host_process_preserves_agent_turns_when_recorded_turn_host_is_alive
     svc = AgentChatService(AgentChatStore(db))
     try:
         open_ids = {turn_id for _sid, turn_id, _s, _l in store.open_turns()}
-        # Hosted agent turn stays open for the next real app start; jarvis turn is sealed.
-        assert open_ids == {"t-agent"}
-        jarvis_end = store.list_events(jarvis_chat.session_id)[-1]
-        assert jarvis_end["kind"] == "turn_finished"
-        assert jarvis_end["payload"]["status"] == "error"
+        # Hosted agent and lead-CLI turns stay open for the next real app start;
+        # an in-process brain lead turn cannot be hosted and is sealed.
+        assert open_ids == {"t-agent", "t-jarvis-cli"}
+        brain_end = store.list_events(jarvis_brain_chat.session_id)[-1]
+        assert brain_end["kind"] == "turn_finished"
+        assert brain_end["payload"]["status"] == "error"
     finally:
         svc.store.close()
         store.close()

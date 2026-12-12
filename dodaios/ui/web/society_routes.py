@@ -344,14 +344,10 @@ class RoomSayBody(BaseModel):
 
 
 def _agent_row(agent: AgentRecord, request: HTTPConnection) -> dict[str, Any]:
-    """Serialize an agent; the lead wears the name derived from the wake phrase.
-
-    The roster row keeps its seeded name, but the lead IS the assistant, so every
-    surface (office, roster, chat, CLI) shows what the user calls it. Resolved per
-    request, so a changed wake word shows up without a restart.
-    """
-    row = display_row(agent, getattr(request.app.state, "config", None))
-    row["billed_per_token"] = _billed_per_token(agent, getattr(request.app.state, "config", None))
+    """Serialize an agent; the lead wears the name derived from the wake phrase."""
+    cfg = getattr(request.app.state, "config", None)
+    row = display_row(agent, cfg)
+    row["billed_per_token"] = _billed_per_token(agent, cfg)
     return row
 
 
@@ -384,21 +380,24 @@ async def list_agents(request: Request, include_archived: bool = False) -> dict[
     from dodaios.agent_chat.attention import waiting_reasons
 
     reasons = await waiting_reasons(request.app.state)
-    rows = []
-    for agent in agents:
-        row = _agent_row(agent, request)
-        # What it waits on the person for (a question, an approval, ...), or None.
-        row["waiting_reason"] = reasons.get(agent.agent_id)
-        if agent.state == "paused":
-            row["run_state"] = "paused"
-        elif row["waiting_reason"] is not None:
-            row["run_state"] = "waiting"
-        elif rt.checkpoints.is_busy(agent.agent_id):
-            # A scheduler run OR a turn typed into the card: both are work.
-            row["run_state"] = "working"
-        else:
-            row["run_state"] = "idle"
-        rows.append(row)
+
+    def _build_rows() -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for agent in agents:
+            row = _agent_row(agent, request)
+            row["waiting_reason"] = reasons.get(agent.agent_id)
+            if agent.state == "paused":
+                row["run_state"] = "paused"
+            elif row["waiting_reason"] is not None:
+                row["run_state"] = "waiting"
+            elif rt.checkpoints.is_busy(agent.agent_id):
+                row["run_state"] = "working"
+            else:
+                row["run_state"] = "idle"
+            out.append(row)
+        return out
+
+    rows = await asyncio.to_thread(_build_rows)
     return {"agents": rows, "total": len(rows)}
 
 

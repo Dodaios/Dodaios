@@ -156,9 +156,10 @@ _DELETE_COMMAND: Final[re.Pattern[str]] = re.compile(
 )
 
 _OUTBOUND_VERBS: Final[re.Pattern[str]] = re.compile(
-    r"(?i)^(send|send_message|send_mail|send_email|send_sms|send_dm|reply|reply_message|forward"
-    r"|post|create_post|publish|tweet|share|share_file|invite|message|email|comment|create_comment"
-    r"|create_draft_and_send|dm)$"
+    r"(?i)^(send|send_message|send_mail|send_email|send_sms|send_dm|reply|reply_message|reply_mail"
+    r"|forward|forward_message|post|post_message|create_post|publish|tweet|share|share_file"
+    r"|share_item|invite|message|email|comment|create_comment|create_draft_and_send|dm"
+    r"|place_call)$"
 )
 #: Tools whose "sending" is internal plumbing, not the person's name on a wire.
 _INTERNAL_TOOLS: Final[re.Pattern[str]] = re.compile(
@@ -177,6 +178,7 @@ _RECIPIENT_KEYS: Final[tuple[str, ...]] = (
     "phone",
     "phone_number",
     "number",
+    "contact",
     "channel",
     "channel_id",
     "chat_id",
@@ -267,6 +269,8 @@ def is_outbound(tool_name: str, args: dict[str, Any] | None) -> bool:
     bare = bare_tool(tool_name).lower()
     if _INTERNAL_TOOLS.search(bare):
         return False
+    if bare in ("call-contact", "call_contact", "place_call"):
+        return True
     verb = action_of(args)
     if verb and _OUTBOUND_VERBS.match(verb):
         return True

@@ -22,15 +22,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from dodaios.rsi import overview
-from dodaios.rsi.night import NightService
 from dodaios.self_change import OWNER, NotLockable, SelfChangeError, UnknownTarget
 from dodaios.ui.web.self_change_routes import request_actor
+
+if TYPE_CHECKING:
+    from dodaios.rsi.night import NightService
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +59,8 @@ def _service(request: Request) -> NightService:
 
 @router.get("")
 async def get_overview(request: Request) -> dict[str, Any]:
+    from dodaios.rsi import overview
+
     service = _service(request)
     return await asyncio.to_thread(overview.build, service.night, chat_db=service.chat_db)
 

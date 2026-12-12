@@ -1,8 +1,15 @@
 import { useEffect, useState, type RefObject } from "react";
-import { Copy, Folder, FolderOpen, Globe, Loader2, Pencil, Pin, PinOff, SquareCode, SquarePen, SquareTerminal, Trash2 } from "lucide-react";
+import { Copy, Folder, FolderOpen, Globe, Loader2, Pencil, Pin, PinOff, Play, SquareCode, SquarePen, SquareTerminal, Trash2 } from "lucide-react";
 import type { AgentChatSession } from "@/lib/agentChatApi";
 import type { IdeProject } from "@/lib/agenticIdeApi";
 import type { ProjectLaunchers } from "@/lib/chatLibraryApi";
+import {
+  cachedProjectScripts,
+  loadProjectScripts,
+  runProjectScriptAction,
+  type ProjectScriptsConfig,
+} from "@/lib/projectScriptsApi";
+import { useEventStore } from "@/store/events";
 import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
 import { EDITOR_LOGOS, FILE_MANAGER_LABEL, MONO_EDITOR_LOGOS, cachedLaunchers, loadLaunchers } from "../projectLaunchers";
@@ -52,7 +59,10 @@ export function ProjectMenu({ anchor, point, project, threads, busy, actions, on
 }) {
   const t = useT();
   const projectId = project?.id ?? null;
+  const projectPath = project?.path ?? "";
   const [launchers, setLaunchers] = useState<ProjectLaunchers | null>(() => (projectId ? cachedLaunchers(projectId) ?? null : null));
+  const [scripts, setScripts] = useState<ProjectScriptsConfig | null>(() => (projectPath ? cachedProjectScripts(projectPath) ?? null : null));
+  const pushToast = useEventStore((s) => s.pushToast);
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
 
@@ -60,10 +70,14 @@ export function ProjectMenu({ anchor, point, project, threads, busy, actions, on
     setConfirming(false);
     if (!projectId) return;
     setLaunchers(cachedLaunchers(projectId) ?? null);
+    setScripts(projectPath ? cachedProjectScripts(projectPath) ?? null : null);
     let live = true;
     void loadLaunchers(projectId).then((found) => { if (live) setLaunchers(found); });
+    if (projectPath) {
+      void loadProjectScripts(projectPath).then((found) => { if (live) setScripts(found); });
+    }
     return () => { live = false; };
-  }, [projectId]);
+  }, [projectId, projectPath]);
 
   const close = () => { if (!removing) { setConfirming(false); onClose(); } };
   const run = (action: () => void) => () => { onClose(); action(); };
@@ -121,6 +135,30 @@ export function ProjectMenu({ anchor, point, project, threads, busy, actions, on
             onSelect={run(() => actions.newTeam(project))} />
           <ThreadMenuItem icon={<SquareTerminal className="h-3.5 w-3.5" strokeWidth={1.75} />} label={t("ide_projects.new_terminal_workspace")}
             onSelect={run(() => actions.newWorkspace(project))} />
+          {scripts && scripts.actions.length > 0 && (
+            <>
+              <ThreadMenuSeparator />
+              {scripts.actions.map((act) => (
+                <ThreadMenuItem
+                  key={act.id}
+                  icon={<Play className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                  label={act.label}
+                  hint={scripts.source ?? undefined}
+                  onSelect={run(() => {
+                    void runProjectScriptAction(project.path, act.id)
+                      .then((res) => {
+                        if (res.ok) {
+                          pushToast("success", `${act.label} (${res.duration_ms}ms)`);
+                        } else {
+                          pushToast("error", `${act.label} (exit ${res.returncode}): ${res.stderr.trim() || res.stdout.trim()}`);
+                        }
+                      })
+                      .catch((err) => pushToast("error", (err as Error).message));
+                  })}
+                />
+              ))}
+            </>
+          )}
           <ThreadMenuSeparator />
           {launchers?.editors.map((editor) => {
             const installed = editor.installed !== false;

@@ -179,7 +179,7 @@ export function VoiceComposer({ hint, onExit }: { hint: string; onExit?: () => v
             </button>
           )}
         </div>
-        {(files.attachments.length > 0 || files.analyzing > 0) && (
+        {(files.attachments.length > 0 || files.pending.length > 0 || files.analyzing > 0) && (
           <div className="mt-2 border-t border-border pt-2"
             onClick={(event) => {
               // Passive previews return typing to this composer; controls keep their own focus.
@@ -188,8 +188,8 @@ export function VoiceComposer({ hint, onExit }: { hint: string; onExit?: () => v
                 inputRef.current?.focus({ preventScroll: true });
               }
             }}>
-            <ChatAttachmentStrip attachments={files.attachments} previews={files.previews}
-              analyzing={files.analyzing} onRemove={files.remove} look="thumbnail" />
+            <ChatAttachmentStrip attachments={files.attachments} pending={files.pending} previews={files.previews}
+              analyzing={files.analyzing} onRemove={files.remove} onRemovePending={files.removePending} look="thumbnail" />
           </div>
         )}
       </div>

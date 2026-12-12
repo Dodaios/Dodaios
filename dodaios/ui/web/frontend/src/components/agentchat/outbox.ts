@@ -1,5 +1,6 @@
 import type { ChatAttachment } from "@/lib/agentChatApi";
 import type { TimelineItem, UserItem } from "./reduce";
+import { sentPreviewFor } from "./sentPreviews";
 
 /**
  * A message the person sent that the conversation has not recorded yet.
@@ -40,7 +41,15 @@ export function outboxEntry(sessionId: string | null, text: string, attachments:
       type: "user",
       id,
       text,
-      attachments: attachments.map((file) => ({ name: file.name, kind: file.kind, describedBy: file.described_by })),
+      attachments: attachments.map((file) => {
+        const preview = sentPreviewFor(file.name);
+        return {
+          name: file.name,
+          kind: file.kind,
+          describedBy: file.described_by,
+          ...(preview ? { url: preview } : {}),
+        };
+      }),
       tsMs: nowMs,
     },
   };

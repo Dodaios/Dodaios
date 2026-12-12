@@ -593,10 +593,7 @@ class _PromptMixin(_HostBase):
         # the per-turn user message instead (see _build_turn_context), because
         # it changes as the agents print and would otherwise break the cached
         # system prefix every turn.
-        if not self._cache_optimized():
-            agentic_block = self._agentic_focus_block()
-            if agentic_block:
-                parts.append(agentic_block)
+        parts.extend(self._legacy_coding_blocks(lead_turn))
 
         # Active-model self-awareness: tell THIS turn's actually-answering
         # provider/model who it is, so a "which model are you?" question gets an
@@ -735,6 +732,9 @@ class _PromptMixin(_HostBase):
             from dodaios.rsi.repo_cards import turn_context_note
 
             parts.append(turn_context_note())
+            coding_health = self._coding_agents_health_block()
+            if coding_health:
+                parts.append(coding_health)
         agentic_block = self._agentic_focus_block()
         if agentic_block:
             parts.append(agentic_block)
@@ -777,4 +777,28 @@ class _PromptMixin(_HostBase):
 
             return focus_context_block()
         except Exception:  # noqa: BLE001 - feature absent or mid-reload
+            return ""
+
+    def _legacy_coding_blocks(self, lead_turn: bool) -> list[str]:
+        """Dynamic IDE/coding-agent blocks for legacy (non-cache-optimized) prompts."""
+        if self._cache_optimized():
+            return []
+        blocks: list[str] = []
+        agentic_block = self._agentic_focus_block()
+        if agentic_block:
+            blocks.append(agentic_block)
+        if lead_turn:
+            coding_health = self._coding_agents_health_block()
+            if coding_health:
+                blocks.append(coding_health)
+        return blocks
+
+    def _coding_agents_health_block(self) -> str:
+        """Live healthy vs. quota-limited coding-agent summary for lead turns."""
+        try:
+            from dodaios.agentic_ide.default_selection import coding_agents_health_note
+
+            return coding_agents_health_note()
+        except Exception as exc:  # broad-except: live coding-agent health never breaks a turn
+            log.debug("coding-agent health block skipped: %s", exc)
             return ""

@@ -1248,7 +1248,24 @@ def test_download_sets_attachment_disposition(app):
     assert cd.startswith("attachment")
     assert "report.md" in cd
     assert r.headers.get("x-content-type-options") == "nosniff"
+    assert "immutable" not in (r.headers.get("cache-control") or "")
     assert r.text == "# Hi"
+
+
+def test_download_chat_media_sets_immutable_cache_control(app):
+    """Content-addressed chat-media archives are immutable and browser-cacheable."""
+    root = Path(app.state.outputs_root)
+    slug = "chat-media-0123456789abcdef01234567"
+    files_dir = root / slug / "tasks" / "chat" / "artifacts" / "files"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    (files_dir / "media.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    client = TestClient(app)
+    r = client.get(
+        f"/api/outputs/{slug}/files/tasks/chat/artifacts/files/media.png/download?disposition=inline"
+    )
+    assert r.status_code == 200
+    assert r.headers.get("cache-control") == "private, max-age=31536000, immutable"
+    assert r.headers.get("x-content-type-options") == "nosniff"
 
 
 @pytest.mark.parametrize(

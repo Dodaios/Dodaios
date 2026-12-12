@@ -14,18 +14,23 @@ function Stat({
   value,
   note,
   testId,
+  index,
 }: {
   label: string;
   value: string | null;
   note?: string | null;
   testId?: string;
+  index: number;
 }) {
   return (
     <div data-testid={testId} className="flex min-w-0 flex-col items-center gap-0.5 bg-card px-3 py-3 text-center">
       {value === null ? (
         <span className="h-6 w-16 animate-pulse rounded-md bg-secondary" />
       ) : (
-        <span className="flex min-w-0 items-baseline gap-1.5">
+        <span
+          className="profile-stat-in flex min-w-0 items-baseline gap-1.5"
+          style={{ animationDelay: `${index * 35}ms` }}
+        >
           <span className="truncate text-lg font-semibold tabular-nums tracking-tight text-foreground-strong">
             {value}
           </span>
@@ -56,14 +61,17 @@ export function ProfileStats() {
       className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-5 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1"
     >
       <Stat
+        index={0}
         label={t("profile_view.stat_conversations")}
         value={summary.isLoading ? null : s ? num(s.totals.session_count) : "–"}
       />
       <Stat
+        index={1}
         label={t("profile_view.stat_agent_runs")}
         value={insights.isLoading ? null : insights.data ? num(insights.data.agents.sessions) : "–"}
       />
       <Stat
+        index={2}
         label={t("profile_view.stat_agent_tokens")}
         value={
           insights.isLoading
@@ -76,10 +84,12 @@ export function ProfileStats() {
         }
       />
       <Stat
+        index={3}
         label={t("profile_view.stat_longest_streak")}
         value={summary.isLoading ? null : s ? days(s.longest_streak) : "–"}
       />
       <Stat
+        index={4}
         testId="stat-current-streak"
         label={t("profile_view.stat_current_streak")}
         value={summary.isLoading ? null : current !== null ? days(current) : "–"}

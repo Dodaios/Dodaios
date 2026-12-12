@@ -1,5 +1,5 @@
 import type { AgentChatSession, AgentChatSurface } from "@/lib/agentChatApi";
-import { SUBSCRIPTION_CHANGED } from "@/lib/providerFamilies";
+import { SUBSCRIPTION_CHANGED } from "@/lib/subscriptionEvents";
 
 /**
  * What one store tells the other stores of its surface. The IDE's thread list

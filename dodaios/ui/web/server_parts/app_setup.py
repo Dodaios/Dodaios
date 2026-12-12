@@ -49,12 +49,12 @@ class AppSetupMixin(_HostBase):
     """App assembly: the route graph hand-off and the registries mounted on the app."""
 
     def _finish_app_setup(self, app: FastAPI) -> None:
-        """Install optional surfaces before any consumer receives this app.
+        """Install optional surfaces before any consumer receives this app."""
+        if getattr(self, "_defer_feature_routes", False):
+            from .lazy_routes import install_lazy_feature_routes
 
-        Desktop defers this work behind local voice warmup. Headless and other
-        callers retain eager construction. The shared bus, skill registry and
-        voice-status subscriber already exist before this method runs.
-        """
+            install_lazy_feature_routes(self, app)
+            return
         # Sub-agent registry (dashboard feature) — subscribes to the bus immediately.
         try:
             from dodaios.agents import JarvisAgentRegistry
@@ -73,12 +73,14 @@ class AppSetupMixin(_HostBase):
 
         from ..agent_accounts_routes import router as agent_accounts_router
         from ..agent_chat_routes import router as agent_chat_router
+        from ..agent_chat_switch_routes import router as agent_chat_switch_router
         from ..agent_mcp_routes import router as agent_mcp_router
         from ..agent_runtime_routes import router as agent_runtime_router
         from ..agentic_ide_git_routes import router as agentic_ide_git_router
         from ..agentic_ide_resources_routes import router as agentic_ide_resources_router
         from ..agentic_ide_routes import router as agentic_ide_router
         from ..agentic_ide_scm_routes import router as agentic_ide_scm_router
+        from ..agentic_ide_view_routes import router as agentic_ide_view_router
         from ..antigravity_routes import router as antigravity_router
         from ..app_actions_routes import router as app_actions_router
         from ..appshot_routes import router as appshot_router
@@ -89,9 +91,11 @@ class AppSetupMixin(_HostBase):
         from ..board_routes import (
             router as board_router,
         )
+        from ..browser_import_routes import router as browser_import_router
         from ..browser_profile_routes import router as browser_profile_router
         from ..chat_library_routes import router as chat_library_router
         from ..chats_routes import router as chats_router
+        from ..checkpoint_routes import router as checkpoint_router
         from ..claude_routes import router as claude_router
         from ..cli_routes import router as cli_router
         from ..clip_routes import router as clip_router
@@ -100,12 +104,14 @@ class AppSetupMixin(_HostBase):
         from ..computer_use_routes import router as computer_use_router
         from ..computers_routes import router as computers_router
         from ..contacts_routes import router as contacts_router
+        from ..control_plane_mcp_routes import router as control_plane_mcp_router
         from ..control_routes import router as control_router
         from ..costs_routes import router as costs_router
         from ..custom_api_routes import router as custom_api_router
         from ..deck_routes import router as deck_router
         from ..designs_routes import router as designs_router
         from ..desktop_routes import router as desktop_router
+        from ..devin_routes import router as devin_router
         from ..diagnostics_routes import router as diagnostics_router
         from ..dictation_routes import router as dictation_router
         from ..dictionary_routes import router as dictionary_router
@@ -113,14 +119,16 @@ class AppSetupMixin(_HostBase):
         from ..dodaiosx_routes import router as jarvisx_router
         from ..downloads_routes import router as downloads_router
         from ..drop_routes import router as drop_router
+        from ..environments_routes import router as environments_router
         from ..federation_proxy_routes import router as federation_proxy_router
         from ..feedback_routes import router as feedback_router
         from ..friends_routes import router as friends_router
         from ..frontier_routes import router as frontier_router
-        from ..devin_routes import router as devin_router
         from ..grok_build_routes import router as grok_build_router
         from ..ide_browser_routes import router as ide_browser_router
         from ..ide_skills_routes import router as ide_skills_router
+        from ..keep_awake_routes import router as keep_awake_router
+        from ..keybindings_routes import router as keybindings_router
         from ..link_icon_routes import router as link_icon_router
         from ..live_routes import router as live_router
         from ..living_pages_routes import router as living_pages_router
@@ -156,6 +164,7 @@ class AppSetupMixin(_HostBase):
         from ..profile_routes import router as profile_router
         from ..project_routes import router as project_router
         from ..provider_routes import router as provider_router
+        from ..remote_tunnel_routes import router as remote_tunnel_router
         from ..review_routes import router as review_router
         from ..ritual_routes import router as ritual_router
         from ..routine_hooks_routes import router as routine_hooks_router
@@ -245,6 +254,8 @@ class AppSetupMixin(_HostBase):
         app.include_router(wallpaper_router)
         app.include_router(ide_browser_router)
         app.include_router(profile_router)
+        app.include_router(keep_awake_router)
+        app.include_router(keybindings_router)
         app.include_router(settings_router)
         app.include_router(soul_router)
         app.include_router(permissions_router)
@@ -313,7 +324,9 @@ class AppSetupMixin(_HostBase):
         # doing?") and promptable from Jarvis. Reuses the same PTY stack as the
         # workspace above; adds the folder picker, call-signs, transcripts, and
         # the focused coding mode.
-        # Before the IDE router, so its /{…} paths never shadow /git/….
+        # Before the IDE router, so /{…} never shadows /browser/, /control-plane/ or /git/.
+        app.include_router(browser_import_router)
+        app.include_router(control_plane_mcp_router)
         app.include_router(agentic_ide_scm_router)
         app.include_router(agentic_ide_git_router)
         app.include_router(agentic_ide_resources_router)
@@ -323,6 +336,7 @@ class AppSetupMixin(_HostBase):
         _include_own_work_routes(app)
         # The Skills tab's library of saved Markdown prompts (/api/agentic-ide/skills/*).
         app.include_router(ide_skills_router)
+        app.include_router(agentic_ide_view_router)
         app.include_router(agentic_ide_router)
         # The pane-activity sweep has no bus of its own (the registry is a plain
         # holder by design); this is the one place that holds one, so the sweep
@@ -338,8 +352,10 @@ class AppSetupMixin(_HostBase):
         # Contacts section — user-curated address book (pure file store, no Brain dep).
         app.include_router(contacts_router)
         # Settings -> Computers: the user's own servers and local VMs over SSH.
+        app.include_router(remote_tunnel_router)
         app.include_router(server_pairing_router)
         app.include_router(computers_router)
+        app.include_router(environments_router)
         # Settings -> Phone: the paired phone's companion app and its pushes.
         app.include_router(mobile_router)
         # Desktop pets — the `pet` overlay style's pets, look and visibility.
@@ -387,7 +403,10 @@ class AppSetupMixin(_HostBase):
         # "Speak in this conversation". Reuses chat_store + session_store +
         # brain + speech_pipeline from app.state (graceful 503s when absent).
         app.include_router(chats_router)
-        self._configure_agent_chat(app, attention_router, status_light_router, agent_chat_router)
+        self._configure_agent_chat(
+            app, attention_router, status_light_router, agent_chat_router, agent_chat_switch_router
+        )
+        app.include_router(checkpoint_router)
         # What a short phrase starts ("good morning"): the lead's rituals.
         app.include_router(ritual_router)
         from ..agent_server_routes import router as agent_server_router
@@ -441,6 +460,12 @@ class AppSetupMixin(_HostBase):
         app.include_router(slack_channel_router)
         # Trust & privacy: standing rules, undo, the "what it knows" overview.
         app.include_router(trust_router)
+        # Canonical /api/v1/* facade for external callers & Dodaios CLI/tools.
+        from dodaios.api_v1 import bind_app as _bind_api_v1_app
+        from dodaios.api_v1.routes import router as _api_v1_router
+
+        app.include_router(_api_v1_router)
+        _bind_api_v1_app(app)
         # ConnectionManager singleton for the global event stream. Attached
         # to MissionBus.subscribe_all() in start().
         app.state.missions_ws_manager = _MissionsConnMgr()
@@ -650,77 +675,110 @@ class AppSetupMixin(_HostBase):
             app.state.doc_registry = None
 
     def _setup_cli_registry(self, app: FastAPI) -> None:
-        """Set up the ``CliToolRegistry`` and run the catalog probe asynchronously.
+        """Set up ``CliToolRegistry`` (deferred off ``WebServer.__init__`` on desktop boot)."""
+        if getattr(self, "_defer_feature_routes", False):
+            self._deferred_cli_registry = True
+            self._cli_registry = None
+            app.state.cli_registry = None
+            return
+        self._ensure_cli_registry(app)
 
-        The constructor creates the registry without probing (non-blocking).
-        An asyncio task is scheduled in ``start()`` that runs ``bootstrap()`` —
-        until then the endpoints return ``status=checking`` for all entries.
-
-        Failure cases: read-only FS or DB lock → no crash, just an empty registry.
-        """
+    def _ensure_cli_registry(self, app: FastAPI) -> Any | None:
+        """Idempotently construct and attach ``CliToolRegistry`` (safe off-loop)."""
+        if self._cli_registry is not None:
+            return self._cli_registry
         try:
             from dodaios.clis.registry import CliToolRegistry
             from dodaios.clis.shared import set_active_registry
 
             registry = CliToolRegistry(bus=self.bus)
             self._cli_registry = registry
+            self._deferred_cli_registry = False
             app.state.cli_registry = registry
-            # Shared state: from here on, CliToolLoader and make_cli_patterns_fn
-            # see the same instance — the LLM gets the real connected CLIs as
-            # tools, not an empty catalog copy.
             set_active_registry(registry)
             logger.info(
                 "CliToolRegistry created ({} catalog entries, bootstrap pending)",
                 len(registry.catalog().all()),
             )
+            return registry
         except Exception as exc:  # noqa: BLE001
             logger.opt(exception=exc).warning(
                 "CliToolRegistry setup failed — CLIs view stays empty"
             )
             app.state.cli_registry = None
+            return None
 
     def _setup_plugin_registry(self, app: FastAPI) -> None:
-        """Construct the PluginToolRegistry (non-blocking) and publish it.
+        """Set up ``PluginToolRegistry`` (deferred off ``WebServer.__init__`` on desktop boot)."""
+        if getattr(self, "_defer_feature_routes", False):
+            self._deferred_plugin_registry = True
+            self._plugin_registry = None
+            app.state.plugin_registry = None
+            return
+        self._ensure_plugin_registry(app)
 
-        Mirror of _setup_cli_registry: the bootstrap (which opens an MCPClient
-        per connected plugin) is scheduled as a background task in start(). The
-        shared handle lets the plugin-tools loader + the marketplace routes see
-        the SAME instance on the SAME bus.
-        """
+    def _ensure_plugin_registry(self, app: FastAPI) -> Any | None:
+        """Idempotently construct and attach ``PluginToolRegistry`` (safe off-loop)."""
+        if self._plugin_registry is not None:
+            return self._plugin_registry
         try:
             from dodaios.marketplace.plugin_registry import PluginToolRegistry
             from dodaios.marketplace.plugin_shared import set_active_plugin_registry
 
             registry = PluginToolRegistry(bus=self.bus)
             self._plugin_registry = registry
+            self._deferred_plugin_registry = False
             app.state.plugin_registry = registry
             set_active_plugin_registry(registry)
             logger.info("PluginToolRegistry created (bootstrap pending)")
+            return registry
         except Exception as exc:  # noqa: BLE001
             logger.opt(exception=exc).warning(
                 "PluginToolRegistry setup failed — plugins stay worker-only"
             )
             app.state.plugin_registry = None
             self._plugin_registry = None
+            return None
 
     def _schedule_registry_bootstraps(self) -> None:
         """Start registry discovery after composition without delaying readiness."""
 
-        async def bootstrap(registry: Any, label: str) -> None:
+        async def bootstrap(registry: Any, label: str, ensure_fn: Any = None) -> None:
             try:
-                await registry.bootstrap()
+                if registry is None and ensure_fn is not None:
+                    registry = await asyncio.to_thread(ensure_fn, self.app)
+                if registry is not None:
+                    await registry.bootstrap()
             except Exception as exc:  # noqa: BLE001 -- other registries remain usable
                 logger.opt(exception=exc).warning("{} registry bootstrap failed", label)
 
-        for registry, attribute, label in (
-            (self._cli_registry, "_cli_bootstrap_task", "cli"),
-            (self._plugin_registry, "_plugin_bootstrap_task", "plugin"),
-        ):
+        specs = (
+            (
+                self._cli_registry,
+                getattr(self, "_deferred_cli_registry", False),
+                self._ensure_cli_registry,
+                "_cli_bootstrap_task",
+                "cli",
+            ),
+            (
+                self._plugin_registry,
+                getattr(self, "_deferred_plugin_registry", False),
+                self._ensure_plugin_registry,
+                "_plugin_bootstrap_task",
+                "plugin",
+            ),
+        )
+        for registry, deferred, ensure_fn, attribute, label in specs:
             existing = getattr(self, attribute, None)
-            if registry is not None and (existing is None or existing.done()):
-                setattr(self, attribute, asyncio.create_task(
-                    bootstrap(registry, label), name=f"{label}-registry-bootstrap",
-                ))
+            if (registry is not None or deferred) and (existing is None or existing.done()):
+                setattr(
+                    self,
+                    attribute,
+                    asyncio.create_task(
+                        bootstrap(registry, label, ensure_fn if deferred else None),
+                        name=f"{label}-registry-bootstrap",
+                    ),
+                )
 
     async def _stop_registry_bootstraps(self) -> bool:
         """Cancel both owners before awaiting either one's resource cleanup."""
@@ -747,7 +805,12 @@ class AppSetupMixin(_HostBase):
         return not pending
 
     def _configure_agent_chat(
-        self, app: Any, attention_router: Any, status_light_router: Any, agent_chat_router: Any
+        self,
+        app: Any,
+        attention_router: Any,
+        status_light_router: Any,
+        agent_chat_router: Any,
+        agent_chat_switch_router: Any,
     ) -> None:
         # Agent chat — the typed front-page chat as an agent session on the
         # agent-tier providers (dodaios/agent_chat). The service is built on
@@ -762,3 +825,4 @@ class AppSetupMixin(_HostBase):
         app.include_router(attention_router)
         app.include_router(status_light_router)
         app.include_router(agent_chat_router)
+        app.include_router(agent_chat_switch_router)

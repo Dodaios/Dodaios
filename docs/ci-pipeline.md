@@ -24,7 +24,7 @@ to prove (`scripts/ci/plan_run.py` emits the tier and every job matrix):
 
 | Tier | When | What runs | Target |
 | --- | --- | --- | --- |
-| `pr` | pull request, branch run dispatched by the merge train | Static gates, the whole Linux suite, the Windows tests the change can reach (the whole Windows suite when it reaches everything), every affected lane on Linux and Windows. No macOS. | ~10 min |
+| `pr` | ready (non-draft) pull request (`opened`, `synchronize`, `reopened`, `ready_for_review`), branch run dispatched by the merge train | Static gates, the whole Linux suite, the Windows tests the change can reach (the whole Windows suite when it reaches everything), every affected lane on Linux and Windows. No macOS. Draft pull requests skip CI (0 runner minutes) until marked ready (`--approve` / "Ready for review"). | ~10 min |
 | `queue` | merge-queue group; a push that reached main without the queue | Everything `pr` runs, the whole Windows suite, plus at most two macOS jobs: the macOS tests the change can reach, filled up to about five minutes with the tests that name macOS (one runner), and the Apple Silicon desktop bundle when the macOS lane is affected. The blocking proof of the exact tree main gets. | ~10-13 min |
 | `full` | nightly, release tag, manual full dispatch | The wide matrix: Intel macOS, the ARM runners, every interpreter, the macOS test shards, all three macOS desktop rows, and the Hermes install on Windows. A red nightly opens the issue "Nightly CI is red" (`nightly-alert.yml`). | ~40 min |
 | proven | push to main of a commit the merge queue already passed | `detect` and `CI gate` only. | under 1 min |
@@ -345,10 +345,10 @@ queue merge, only on a 404 for the branch). On 2026-11-09 such runs took a
 third of the queue's runner minutes while the live groups waited 8 to 20
 minutes for one of the 60 runners.
 
-Agents push branches named `codex/…`, `claude/…`, `agent/…`, `gemini/…`,
-`cursor/…` or `bot/…`, or add the `auto-merge` label to any pull request. The
-merge train runs on every push to main, after every CI run (pull request or
-merge queue), and hourly as a safety net:
+A pull request rides the merge train only after explicit opt-in with the
+`auto-merge` label (branch prefixes alone do not auto-enqueue while a PR awaits
+human review). The merge train runs on every push to main, after every CI run
+(pull request or merge queue), and hourly as a safety net:
 
 1. A pull request that **conflicts** with main (or whose CI, or merge-queue
    run, failed while it was behind) gets main merged into it
@@ -415,13 +415,13 @@ an entry `GITHUB_TOKEN` added (the entry would wait until the queue's
 timeout). With no queue on main it merges directly. The merge queue's own
 merges fire the normal push to main.
 
-**Without the app: auto-merge.** A green pull request the train cannot
+**Without the app: auto-merge.** A green approved pull request the train cannot
 enqueue would wait for a person. The repository therefore allows GitHub's
-auto-merge, and `scripts/agent_land.py` requests it with the agent's own
-login (`gh pr merge <branch> --auto --squash`): once `CI gate` is green,
-GitHub adds the pull request to the merge queue itself and the `merge_group`
-run starts normally. A pull request opened another way gets the same with
-that one command. Drafts and the opt-out labels are left alone.
+auto-merge, and `scripts/agent_land.py --approve` requests it with the user's
+login (`gh pr merge <branch> --auto --squash`) after explicit approval: once
+`CI gate` is green, GitHub adds the pull request to the merge queue itself and
+the `merge_group` run starts normally. Drafts and the opt-out labels are left
+alone.
 
 **Watchdog.** A coding agent's session can end before its pull request
 lands. Every tick the train also looks for pull requests that stopped moving
@@ -464,22 +464,48 @@ no queue on its next tick and merges directly again.
 
 ### Locally: `scripts/agent_land.py`
 
-An agent in its own worktree runs one command when its work is done:
+An agent in its own worktree runs one command after each prompt:
 
 ```bash
-python scripts/agent_land.py            # feature branch -> PR labelled auto-merge
-python scripts/agent_land.py --direct   # admin only: fast-forward main itself
+python scripts/agent_land.py              # check, push draft PR (CI deferred), merge into local main
+python scripts/agent_land.py --approve    # mark ready + add auto-merge -> starts CI & merge queue
+python scripts/agent_land.py --discard    # close PR and rebuild local main without this branch
+python scripts/agent_land.py --sync-main  # resync managed local main onto origin/main + open previews
+python scripts/agent_land.py --direct     # admin only: push straight to main
 ```
 
-Local `main` is a mirror of `origin/main`. The commit hook
-(`scripts/ci/check_commit_branch.py`) refuses a commit on it, the
-`reference-transaction` hook refuses every other move of it (`git update-ref`,
-a cherry-pick, a rebase, `--no-verify`) to a commit no remote `main` contains,
-and the script refuses to land from it. Work starts on a branch cut from
-`origin/main` (`git worktree add -b <agent>/<topic> <path> origin/main`) and
-the main checkout follows with `git pull --ff-only` once the pull request has
-merged. Hooks come from the checkout a command runs in, so a worktree cut
-before a hook existed does not have it until it is rebased.
+Work always starts on an isolated branch cut from `origin/main`
+(`git worktree add -b <agent>/<topic> <path> origin/main`) so every pull request
+on GitHub carries only its own chat's diff. Direct commits on `main` stay
+refused by the pre-commit hook (`scripts/ci/check_commit_branch.py`) and
+`.githooks/reference-transaction` blocks ad-hoc ref moves; only controlled
+integration and resync updates via `scripts/ci/local_main.py`
+(`DODAIOS_ALLOW_LOCAL_MAIN_UPDATE=1`) may move local `main` onto active preview
+merges.
+
+Across multiple prompts in the same chat, the agent keeps committing on the same
+worktree branch:
+
+- Before the first push, `agent_land.py` rebases onto `origin/main`.
+- Once the branch is already pushed, `agent_land.py` never rebases it: new
+  commits are pushed fast-forward onto the same PR (GitHub cancels the earlier
+  CI run and tests the new head), and `origin/main` is merged only when an
+  in-memory check finds a conflict.
+- Each push opens or updates a **draft** PR (labelled `awaiting-approval`, no
+  auto-merge): GitHub CI skips draft PRs so iterating across several prompts
+  costs zero runner minutes while you test locally on `main`.
+- When you approve (`python scripts/agent_land.py --approve`, or mark Ready for
+  review + add `auto-merge` on GitHub), the PR converts to ready
+  (`ready_for_review`), GitHub runs the full PR CI suite once for the approved
+  head, and once green GitHub automatically queues and squash-merges it.
+- `scripts/ci/local_main.py` merges the branch into local `main` under a file
+  lock, rebuilds `dodaios/ui/web/dist` when frontend sources changed, and tracks
+  active preview branches in `<git common dir>/dodaios-local-main.json`.
+- When a PR is approved (`--approve` or adding `auto-merge` on GitHub) and
+  squash-merges into `origin/main` — or when a branch is dropped with
+  `--discard` — `local_main.sync_local_main` rebuilds a managed local `main`
+  onto the newest `origin/main` and replays any remaining open preview branches.
+  Dirty tracked files or unmanaged local commits on `main` are never reset.
 
 A checkout that several sessions share, the one the desktop app runs from, is
 marked with `git config dodaios.sharedCheckout true`. Its primary worktree
@@ -487,10 +513,8 @@ stays on `main`: the `post-checkout` hook warns the moment it is switched to
 another branch, and the commit hook refuses a commit there on any branch.
 Linked worktrees and clones without the setting are not affected.
 
-It rebases onto the latest main with the same conflict engine, runs the
-static gates, runs the tests the diff can reach, pushes, and asks GitHub to
-queue the pull request once it is green. It refuses a dirty worktree and
-never stashes or force-pushes.
+Before pushing, `agent_land.py` runs the static gates and the tests the diff
+can reach. It refuses a dirty worktree and never stashes or force-pushes.
 
 The test step shares the computer with the person and with other agents.
 Outside CI, `run_tests_parallel.py` therefore starts half as many processes as

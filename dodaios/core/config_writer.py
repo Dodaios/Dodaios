@@ -38,7 +38,12 @@ from .config import (
     OllamaModelOptions,
     clear_config_cache,
 )
-from .realtime_drift_pin import follow_realtime_choice
+from .realtime_drift_pin import (
+    follow_realtime_choice,
+    patch_realtime_table_key,
+    set_realtime_table_fields,
+    sync_live_profile_layers,
+)
 
 log = logging.getLogger(__name__)
 
@@ -1203,17 +1208,7 @@ def set_wake_word(
 
 
 def set_wake_language(language: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist the wake-word language pin to ``[trigger.wake_word] language``.
-
-    One of ``auto`` | ``de`` | ``en`` | ``es`` (validated by the caller). This is
-    the user's INDEPENDENT wake-word language: a concrete code pins which
-    acoustic model hears the wake word, decoupled from both the app display
-    language (``[ui] language``) and the general recognition language
-    (``[stt] language``); ``auto`` keeps the legacy cascade (stt -> ui ->
-    default). TOML-only by design, same rationale as :func:`set_wake_word`:
-    ``trigger.wake_word`` is deliberately NOT tracked in ``config-soll.json``,  # i18n-allow
-    so a plain atomic write is never reverted and no ENV layer applies.
-    """
+    """Persist ``[trigger.wake_word] language`` (``auto|de|en|es|pt|ru``)."""
     _patch_wake_word_toml(path, {"language": language})
 
 
@@ -1267,6 +1262,71 @@ def set_background_keep_running(enabled: bool, *, path: Path = DEFAULT_CONFIG_FI
     not track it. Read at quit time, so it applies without a restart.
     """
     _patch_table(path, "background", "keep_agents_running", bool(enabled))
+
+
+def set_keep_awake(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
+    """Persist ``[agentic_ide] keep_awake`` in jarvis.toml.
+
+    Applied live via :func:`dodaios.core.power_awake.keep_awake_manager`.
+    """
+    _patch_table(path, "agentic_ide", "keep_awake", bool(enabled))
+
+
+def get_keybindings(*, path: Path = DEFAULT_CONFIG_FILE) -> dict[str, str]:
+    """Read user UI keybinding overrides from ``[ui.keybindings]`` in jarvis.toml."""
+    if path == DEFAULT_CONFIG_FILE:
+        from dodaios.core.config import resolve_config_path  # noqa: PLC0415
+
+        path = resolve_config_path()
+    if not path.exists():
+        return {}
+    raw = path.read_text(encoding="utf-8")
+    if raw.startswith(_BOM):
+        raw = raw[len(_BOM) :]
+    doc: TOMLDocument = tomlkit.parse(raw)
+    ui = doc.get("ui")
+    if not isinstance(ui, dict):
+        return {}
+    kb = ui.get("keybindings")
+    if not isinstance(kb, dict):
+        return {}
+    return {
+        str(k).strip(): str(v).strip()
+        for k, v in kb.items()
+        if str(k).strip() and str(v).strip()
+    }
+
+
+def set_keybindings(
+    overrides: dict[str, str], *, path: Path = DEFAULT_CONFIG_FILE
+) -> dict[str, str]:
+    """Persist ``[ui.keybindings]`` overrides atomically in jarvis.toml."""
+    cleaned = {
+        str(k).strip(): str(v).strip()
+        for k, v in overrides.items()
+        if str(k).strip() and str(v).strip()
+    }
+    path = _ensure_writable_config_path(path)
+    with _WRITE_LOCK:
+        raw = path.read_text(encoding="utf-8")
+        had_bom = raw.startswith(_BOM)
+        if had_bom:
+            raw = raw[len(_BOM) :]
+        doc: TOMLDocument = tomlkit.parse(raw)
+        ui = doc.get("ui")
+        if ui is None:
+            ui = tomlkit.table()
+            doc["ui"] = ui
+        kb = tomlkit.table()
+        for key, value in sorted(cleaned.items()):
+            kb[key] = value
+        ui["keybindings"] = kb
+        out = tomlkit.dumps(doc)
+        if had_bom:
+            out = _BOM + out
+        _atomic_write(path, out)
+    clear_config_cache()
+    return cleaned
 
 
 def set_agent_server(
@@ -1419,6 +1479,8 @@ def migrate_removed_codex_realtime_provider(*, path: Path = DEFAULT_CONFIG_FILE)
             _select_chatgpt_live(doc)
         _write_doc(path, doc, bom)
     clear_config_cache()
+    if "provider" in pinned:
+        follow_realtime_choice({"provider": _CHATGPT_LIVE_PROVIDER, "model": _CHATGPT_LIVE_MODEL})
     return True
 
 
@@ -1455,27 +1517,28 @@ def migrate_retired_voice_pipeline(*, path: Path = DEFAULT_CONFIG_FILE) -> bool:
         if voice is None or ("mode" not in voice and "profile" not in voice):
             return False
         profile = str(voice.get("profile") or "").strip().lower()
+        selected_chatgpt = False
         if profile == _RETIRED_SUBSCRIPTION_VOICE_PROFILE:
             live = doc.get("live")
             if live is None or not bool(live.get("configured")):
                 _select_chatgpt_live(doc)
+                selected_chatgpt = True
         for key in ("mode", "profile"):
             if key in voice:
                 del voice[key]
         _write_doc(path, doc, bom)
     clear_config_cache()
     _drop_config_soll_keys("voice", ("mode", "profile"))  # i18n-allow
+    if selected_chatgpt:
+        follow_realtime_choice({"provider": _CHATGPT_LIVE_PROVIDER, "model": _CHATGPT_LIVE_MODEL})
     return True
 
 
 def set_realtime_provider(provider: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist the active realtime-voice provider to ``[brain.realtime] provider``.
-
-    ``provider`` is a realtime-tier id (e.g. ``"gemini-live"``). A drift-guard
-    pin on the key follows (:mod:`dodaios.core.realtime_drift_pin`).
-    """
-    _patch_realtime_provider_toml(path, provider)
-    follow_realtime_choice({"provider": provider})
+    """Persist ``[brain.realtime] provider``, clearing a stale model on switch."""
+    changed = _patch_realtime_provider_toml(path, provider)
+    clear_config_cache()
+    follow_realtime_choice({"provider": provider, **({"model": ""} if changed else {})})
 
 
 def set_realtime_fallback_provider(provider: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
@@ -1488,6 +1551,7 @@ def set_realtime_fallback_provider(provider: str, *, path: Path = DEFAULT_CONFIG
     :func:`set_realtime_provider`.
     """
     _patch_realtime_provider_toml(path, provider, key="fallback_provider")
+    clear_config_cache()
     follow_realtime_choice({"fallback_provider": provider})
 
 
@@ -1673,20 +1737,26 @@ def set_approval_modes(
     *,
     app_mode: str | None = None,
     agent_mode: str | None = None,
+    confirm_reversibles: bool | None = None,
     path: Path = DEFAULT_CONFIG_FILE,
 ) -> None:
-    """Persist ``[safety] approval_mode`` / ``agent_approval_mode`` (Settings ->
-    Permissions). Only the person writes these: ``safety.*`` is off limits to
-    self-modification, so no model turn can loosen them.
-    """
-    if app_mode is not None:
-        if app_mode not in ("bypass", "ask"):
-            raise ValueError(f"unknown app approval mode {app_mode!r}")
-        _patch_table(path, "safety", "approval_mode", app_mode)
-    if agent_mode is not None:
-        if agent_mode not in ("bypass", "ask", "always_ask"):
-            raise ValueError(f"unknown agent approval mode {agent_mode!r}")
-        _patch_table(path, "safety", "agent_approval_mode", agent_mode)
+    """Persist ``[safety]`` permission modes (Settings -> Permissions)."""
+    from .safety_config_writer import write_approval_modes
+
+    write_approval_modes(
+        _patch_table,
+        app_mode=app_mode,
+        agent_mode=agent_mode,
+        confirm_reversibles=confirm_reversibles,
+        path=path,
+    )
+
+
+def set_read_only_plugins(plugins: list[str], *, path: Path = DEFAULT_CONFIG_FILE) -> list[str]:
+    """Persist ``[marketplace] read_only_plugins``."""
+    from .safety_config_writer import write_read_only_plugins
+
+    return write_read_only_plugins(_patch_table, plugins, path=path)
 
 
 def set_require_browser_login(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
@@ -2559,22 +2629,18 @@ def set_live_profile(values: dict, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
     effective = profile.for_session()
     if not profile.configured or not effective.backend_model.strip():
         raise ValueError("Select a thinking model before enabling GPT-Live.")
+    dumped = profile.model_dump()
     path = _ensure_writable_config_path(path)
     with _WRITE_LOCK:
         doc, bom = _read_doc(path)
         backup = path.with_name(path.name + ".pre-live.bak")
         if not backup.exists():
             _atomic_write(backup, path.read_text(encoding="utf-8"))
-        doc["live"] = profile.model_dump()
-        if "brain" not in doc:
-            doc["brain"] = tomlkit.table()
-        doc["brain"]["realtime"] = {"provider": profile.provider_id, "model": effective.model}
+        doc["live"] = dumped
+        set_realtime_table_fields(doc, profile.provider_id, effective.model)
         _write_doc(path, doc, bom)
     clear_config_cache()
-    _update_config_soll_section("live", profile.model_dump())  # i18n-allow
-    _update_config_soll_section(  # i18n-allow
-        "brain.realtime", {"provider": profile.provider_id, "model": effective.model}
-    )
+    sync_live_profile_layers(dumped, profile.provider_id, effective.model)
 
 
 def _write_doc(path: Path, doc: TOMLDocument, had_bom: bool) -> None:
@@ -2953,6 +3019,18 @@ def _patch_table(
         _atomic_write(path, out)
 
 
+def patch_table(
+    path: Path,
+    table: str,
+    key: str,
+    value: str | bool | int | float | list[str],
+    *,
+    extra: dict[str, str | bool | int | float | list[str]] | None = None,
+) -> None:
+    """Public atomic wrapper for setting ``[table] key = value`` in ``jarvis.toml``."""
+    _patch_table(path, table, key, value, extra=extra)
+
+
 def worker_provider_changed(previous: str | None, selected: str | None) -> bool:
     """Compare worker identities without treating transport aliases as switches."""
     from dodaios.core.worker_provider_slugs import (
@@ -3027,7 +3105,7 @@ def _patch_worker_provider_toml(
         return model
 
 
-def _patch_realtime_provider_toml(path: Path, name: str, *, key: str = "provider") -> None:
+def _patch_realtime_provider_toml(path: Path, name: str, *, key: str = "provider") -> bool:
     """Set ``[brain.realtime] <key> = name`` in the TOML.
 
     Unlike :func:`_patch_table`, this walks the NESTED ``brain`` -> ``realtime``
@@ -3036,30 +3114,17 @@ def _patch_realtime_provider_toml(path: Path, name: str, *, key: str = "provider
     ``[brain.realtime]`` section) — mirrors :func:`_patch_worker_provider_toml`.
     Creates either level if missing. Preserves comments, sibling keys, and the
     optional BOM.
+
+    Returns ``True`` when ``key == "provider"`` actually changed the provider
+    (and clears an existing stale ``model`` pin on that switch).
     """
     path = _ensure_writable_config_path(path)
 
     with _WRITE_LOCK:
-        raw = path.read_text(encoding="utf-8")
-        had_bom = raw.startswith(_BOM)
-        if had_bom:
-            raw = raw[len(_BOM) :]
-        doc: TOMLDocument = tomlkit.parse(raw)
-
-        brain = doc.get("brain")
-        if brain is None:
-            brain = tomlkit.table()
-            doc["brain"] = brain
-        realtime = brain.get("realtime")
-        if realtime is None:
-            realtime = tomlkit.table()
-            brain["realtime"] = realtime
-        realtime[key] = name
-
-        out = tomlkit.dumps(doc)
-        if had_bom:
-            out = _BOM + out
-        _atomic_write(path, out)
+        doc, had_bom = _read_doc(path)
+        changed = patch_realtime_table_key(doc, name, key=key)
+        _write_doc(path, doc, had_bom)
+        return changed
 
 
 def _patch_computer_use_provider_toml(path: Path, name: str) -> None:

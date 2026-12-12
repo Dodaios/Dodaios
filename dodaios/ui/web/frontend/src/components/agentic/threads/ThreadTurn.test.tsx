@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ToolBlock, TurnBlock, TurnItem, TurnStatus } from "@/components/agentchat/reduce";
+import { stopReadAloud } from "@/lib/readAloud";
 import { ThreadTurn } from "./ThreadTimeline";
 
 const tool = (id: string, command: string, over: Partial<ToolBlock> = {}): ToolBlock => ({
@@ -16,7 +17,10 @@ function turn(blocks: TurnBlock[], status: TurnStatus = "done"): TurnItem {
   };
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  stopReadAloud();
+  cleanup();
+});
 
 /** The thread turn as an agent chat draws it: questions and approvals answered in place. */
 describe("a thread turn in an agent chat", () => {
@@ -89,5 +93,191 @@ describe("a thread turn in an agent chat", () => {
     fireEvent.click(screen.getByTestId("thread-subagent-run-toggle"));
     expect(screen.getByTestId("thread-subagent-row").tagName).toBe("DIV");
     expect(screen.queryByRole("button", { name: /Open sub-agent/ })).toBeNull();
+  });
+
+  it("reads aloud only the final visible answer, never reasoning, folded narration, or tool media", async () => {
+    const sent: string[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { text?: string };
+      if (body.text) sent.push(body.text);
+      return new Response(new Blob(["audio"], { type: "audio/mpeg" }), { status: 200 });
+    });
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:mock-audio");
+    URL.revokeObjectURL = vi.fn();
+    const origAudio = globalThis.Audio;
+    globalThis.Audio = class MockAudio {
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      play() {
+        queueMicrotask(() => this.onended?.());
+        return Promise.resolve();
+      }
+      pause() { /* noop */ }
+    } as unknown as typeof Audio;
+    try {
+      const subagent: ToolBlock = {
+        ...tool("sub1", ""),
+        name: "Agent",
+        input: { description: "Inspect parser" },
+        subagent: {
+          description: "Inspect parser", agentType: "Explore", model: "", prompt: "Check",
+          background: false, threadId: "", status: "done", summary: "Found it.",
+          activity: "", lastTool: "", tokens: null, toolUses: null,
+          durationMs: 200, startedMs: 1, finishedMs: 201, blocks: [],
+        },
+      };
+      render(<ThreadTurn turn={turn([
+        thought("r1", "Internal reasoning step one."),
+        { kind: "text", id: "pre1", text: "Checking CodeQL alerts now." },
+        tool("c1", "gh api alerts"),
+        { kind: "text", id: "media-1", text: "![image](/api/media/shot.png)" },
+        thought("r2", "Internal reasoning step two."),
+        { kind: "text", id: "pre2", text: "Spawning a sub-agent to inspect the parser." },
+        subagent,
+        { kind: "text", id: "c3", text: "Wrapping up the verification.", phase: "commentary" },
+        thought("r3", "Everything looks consistent."),
+        { kind: "text", id: "final", text: "<think>Private scratchpad.</think>\nAll checks are green and ready." },
+      ])} prompts="inline" />);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("thread-read-aloud"));
+      });
+      expect(sent).toEqual(["All checks are green and ready."]);
+    } finally {
+      fetchSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      globalThis.Audio = origAudio;
+    }
+  });
+
+  it("reads aloud only the answer in chat tone, never reasoning blocks", async () => {
+    const sent: string[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { text?: string };
+      if (body.text) sent.push(body.text);
+      return new Response(new Blob(["audio"], { type: "audio/mpeg" }), { status: 200 });
+    });
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:mock-audio");
+    URL.revokeObjectURL = vi.fn();
+    const origAudio = globalThis.Audio;
+    globalThis.Audio = class MockAudio {
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      play() {
+        queueMicrotask(() => this.onended?.());
+        return Promise.resolve();
+      }
+      pause() { /* noop */ }
+    } as unknown as typeof Audio;
+    try {
+      render(<ThreadTurn tone="chat" turn={turn([
+        thought("r1", "Weighing three alternatives carefully."),
+        { kind: "text", id: "final", text: "Use the first option." },
+      ])} prompts="inline" />);
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("thread-read-aloud"));
+      });
+      expect(sent).toEqual(["Use the first option."]);
+    } finally {
+      fetchSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      globalThis.Audio = origAudio;
+    }
+  });
+  it("offers a fork action beside copy and read aloud on a finished turn when enabled", async () => {
+    const onFork = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(
+      <ThreadTurn turn={turn([{ kind: "text", id: "a", text: "All done." }])} onFork={onFork} />,
+    );
+    const button = screen.getByTestId("thread-fork-turn") as HTMLButtonElement;
+    expect(button.getAttribute("aria-label")).toBe("Fork chat");
+    expect(button.disabled).toBe(false);
+    await act(async () => { fireEvent.click(button); });
+    expect(onFork).toHaveBeenCalledWith("t1");
+
+    // Disabled while busy, absent while running or when no fork handler is passed.
+    rerender(<ThreadTurn turn={turn([{ kind: "text", id: "a", text: "All done." }])} onFork={onFork} forkDisabled />);
+    expect((screen.getByTestId("thread-fork-turn") as HTMLButtonElement).disabled).toBe(true);
+
+    rerender(<ThreadTurn turn={turn([{ kind: "text", id: "a", text: "Working..." }], "running")} onFork={onFork} />);
+    expect(screen.queryByTestId("thread-fork-turn")).toBeNull();
+
+    rerender(<ThreadTurn turn={turn([{ kind: "text", id: "a", text: "All done." }])} />);
+    expect(screen.queryByTestId("thread-fork-turn")).toBeNull();
+  });
+
+  it("pauses and resumes in place on repeated clicks and keeps playing across unmount/remount", async () => {
+    const created: { playCalls: number; pauseCalls: number; onended: (() => void) | null }[] = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(new Blob(["audio"], { type: "audio/wav" }), { status: 200 }));
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:mock-pause-audio");
+    URL.revokeObjectURL = vi.fn();
+    const origAudio = globalThis.Audio;
+    globalThis.Audio = class ControlledAudio {
+      playCalls = 0;
+      pauseCalls = 0;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() { created.push(this); }
+      play() { this.playCalls += 1; return Promise.resolve(); }
+      pause() { this.pauseCalls += 1; }
+    } as unknown as typeof Audio;
+    const item = turn([{ kind: "text", id: "final", text: "Resumable spoken answer." }]);
+    try {
+      const { unmount } = render(<ThreadTurn turn={item} prompts="inline" />);
+      const button = () => screen.getByTestId("thread-read-aloud");
+      expect(button().getAttribute("data-phase")).toBe("idle");
+
+      // Start reading aloud.
+      await act(async () => {
+        fireEvent.click(button());
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(button().getAttribute("data-phase")).toBe("playing");
+      expect(button().getAttribute("aria-label")).toBe("Pause reading");
+      expect(created).toHaveLength(1);
+      expect(created[0].playCalls).toBe(1);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // Pause on second click.
+      await act(async () => { fireEvent.click(button()); });
+      expect(button().getAttribute("data-phase")).toBe("paused");
+      expect(button().getAttribute("aria-label")).toBe("Resume reading");
+      expect(created[0].pauseCalls).toBe(1);
+
+      // Resume on third click — same Audio instance, no second TTS fetch.
+      await act(async () => { fireEvent.click(button()); });
+      expect(button().getAttribute("data-phase")).toBe("playing");
+      expect(created).toHaveLength(1);
+      expect(created[0].playCalls).toBe(2);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // Unmounting while playing (leaving the chat) keeps playback running; remounting stays in sync.
+      unmount();
+      expect(created[0].pauseCalls).toBe(1);
+      render(<ThreadTurn turn={item} prompts="inline" />);
+      expect(button().getAttribute("data-phase")).toBe("playing");
+      expect(created[0].playCalls).toBe(2);
+
+      // Finish naturally -> returns to idle.
+      await act(async () => {
+        created[0].onended?.();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(button().getAttribute("data-phase")).toBe("idle");
+    } finally {
+      stopReadAloud();
+      fetchSpy.mockRestore();
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      globalThis.Audio = origAudio;
+    }
   });
 });

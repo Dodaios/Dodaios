@@ -101,11 +101,48 @@ class EventsMixin(_HostBase):
         return session is not None and str(getattr(session, "surface", "") or "") == SURFACE
 
     def _refresh_picture_handoffs(self, session: Any) -> None:
-        """Register the Dodaios chat's earlier pictures again (off the event loop)."""
+        """Register the Dodaios chat's earlier pictures again (off the event loop).
+
+        A lead conversation and all of its side threads are one chat to the
+        person, so earlier screenshots from both the parent session and its
+        recent side threads are refreshed under the canonical conversation
+        scope.
+        """
         try:
-            events = self.store.list_events(
-                session.session_id, tail=_s.chat_attachments.EARLIER_PICTURES_EVENTS
+            from dodaios.agent_chat.side_threads import conversation_of
+            from dodaios.core.image_references import register_chat_parent
+
+            canonical_id = conversation_of(self, session.session_id)
+            if canonical_id != session.session_id:
+                register_chat_parent(session.session_id, canonical_id)
+            events = list(
+                self.store.list_events(
+                    canonical_id, tail=_s.chat_attachments.EARLIER_PICTURES_EVENTS
+                )
             )
+            list_sides = getattr(self.store, "side_threads", None)
+            if callable(list_sides):
+                try:
+                    side_rows = list(list_sides(canonical_id))[-20:]
+                except (
+                    _s.sqlite3.Error,
+                    OSError,
+                    RuntimeError,
+                    ValueError,
+                    KeyError,
+                    AttributeError,
+                ):
+                    _s.log.debug(
+                        "chat: side thread rows not listed for picture refresh", exc_info=True
+                    )
+                    side_rows = []
+                for row in side_rows:
+                    side_id = str(row.get("session_id") or "")
+                    if not side_id:
+                        continue
+                    register_chat_parent(side_id, canonical_id)
+                    events.extend(self.store.list_events(side_id, tail=20))
+                events.sort(key=lambda ev: int(ev.get("ts_ms") or 0))
             _s.chat_attachments.refresh_handoffs(session.cwd, events, session_id=session.session_id)
         except Exception:  # noqa: BLE001 - only the earlier pictures go unoffered; the turn runs
             _s.log.warning("chat: earlier pictures not re-registered", exc_info=True)
@@ -147,6 +184,41 @@ class EventsMixin(_HostBase):
         owners[session_id] = owner
         return owner
 
+    def _maybe_cancel_voice_draft(self, event: dict[str, Any], payload: dict[str, Any]) -> None:
+        if event.get("kind") != "draft_resolved":
+            return
+        draft_id = str(payload.get("draft_id") or "")
+        if not draft_id:
+            return
+        from dodaios.agent_chat.voice_chat_cards import (
+            cancel_linked_voice_confirm,
+            has_linked_voice_confirm,
+        )
+
+        if not has_linked_voice_confirm(draft_id):
+            return
+        task = asyncio.create_task(
+            cancel_linked_voice_confirm(draft_id), name=f"voice-draft-cancel-{draft_id[:8]}"
+        )
+        tasks: set[asyncio.Task[Any]] = self.__dict__.setdefault("_voice_draft_tasks", set())
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+
+    @staticmethod
+    def _media_normalizable(kind: Any, payload: dict[str, Any]) -> tuple[bool, bool]:
+        is_call_msg = kind == "notice" and payload.get("kind") == "call_message"
+        is_queued_attachments = (
+            kind == "notice"
+            and payload.get("kind") == "message_queued"
+            and bool(payload.get("attachments"))
+        )
+        should = (
+            kind in {"assistant_text", "tool_result", "user_message"}
+            or is_call_msg
+            or is_queued_attachments
+        )
+        return should, is_call_msg
+
     async def _emit(self, session_id: str, event: dict[str, Any]) -> None:
         # One delivery path for every runner. Normalize only finished receipts;
         # token deltas and voice-critical streaming never perform file I/O.
@@ -163,7 +235,9 @@ class EventsMixin(_HostBase):
             if len(self._tool_call_names) > 4096:
                 self._tool_call_names.clear()
             self._tool_call_names[call_key] = str(payload.get("name") or "")
-        if event.get("kind") in {"assistant_text", "tool_result", "user_message"}:
+        self._maybe_cancel_voice_draft(event, payload)
+        should_norm, is_call_msg = self._media_normalizable(event.get("kind"), payload)
+        if should_norm:
             from dodaios.agent_chat.media import normalize_media_event, temp_roots
 
             tool_name = (
@@ -183,9 +257,16 @@ class EventsMixin(_HostBase):
                         outputs_root=resolve_outputs_root(repo_root()),
                         scope=session_id,
                         tool_name=tool_name,
-                        # A coding agent saves what it only wants to show
-                        # outside the person's repository.
-                        extra_roots=temp_roots() if session.surface == "agent" else (),
+                        # A coding agent (or an in-call graphic) saves what it only
+                        # wants to show outside the person's repository, and cites
+                        # workspace image assets inline without auto-embedding blocks
+                        # unless written with explicit ``![...](...)`` syntax.
+                        extra_roots=(
+                            temp_roots()
+                            if (session.surface == "agent" or is_call_msg)
+                            else ()
+                        ),
+                        prose_images=session.surface != "agent" and not is_call_msg,
                     )
                 except (OSError, ValueError):
                     _s.log.warning("agent chat: media normalization failed", exc_info=True)

@@ -207,7 +207,7 @@ function useNoticeGo(notice: RailNotice, onDone?: () => void): { go: () => void;
       requestPluginFocus(target.pluginId);
       useEventStore.getState().setActiveSection("plugins");
     } else if (target.type === "keys") {
-      openKeys();
+      openKeys({ providerId: target.providerId, tab: target.tab });
     } else if (target.type === "row" && target.row.link.workspace_id && target.row.link.pane) {
       openPaneSession({ workspace_id: target.row.link.workspace_id, name: target.row.link.pane });
     } else if (target.type === "row") {

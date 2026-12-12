@@ -692,6 +692,86 @@ describe("thread running state stays in step with the turn", () => {
     expect(store.getState().draft).toMatchObject({ provider: "openai-codex", model: "gpt-6.2-astra" });
   });
 
+  it("keeps the sidebar's decorated title when a socket snapshot omits cli_title", () => {
+    const row: AgentChatSession = {
+      ...session("titled", "agent"),
+      title: "Sidebar thread title",
+      cli_title: "",
+      code: "abc123",
+      provider: "antigravity",
+      model: "gemini-4-neon",
+    };
+    const rawSnapshot: AgentChatSession = {
+      ...session("titled", "agent"),
+      title: "Hello, I told you before that I want the sidebar thread title to stay put...",
+      provider: "antigravity",
+      model: "gemini-4-pro",
+    };
+    stubFetch([row]);
+    const store = make("preserve-title-snapshot");
+    store.setState({ sessions: [row] });
+    store.getState().openSession(row.session_id);
+    const ws = ScriptedSocket.last();
+    ws.open();
+    ws.frame({ type: "snapshot", session: rawSnapshot, events: [] });
+    expect(store.getState().sessions[0]).toMatchObject({
+      title: "Sidebar thread title",
+      cli_title: "",
+      code: "abc123",
+      model: "gemini-4-pro",
+    });
+    expect(store.getState().activeSession).toMatchObject({
+      title: "Sidebar thread title",
+      cli_title: "",
+      code: "abc123",
+      model: "gemini-4-pro",
+    });
+
+    // A decorated snapshot carrying `cli_title` updates the title, and `/clear` drops it.
+    ws.frame({ type: "snapshot", session: { ...rawSnapshot, title: "Updated topic", cli_title: "CLI topic" }, events: [] });
+    expect(store.getState().sessions[0]).toMatchObject({ title: "Updated topic", cli_title: "CLI topic" });
+    store.getState().ingest(at(1, "session_updated", { title: "My own name" }));
+    expect(store.getState().sessions[0]).toMatchObject({ title: "My own name", cli_title: "" });
+    ws.frame({ type: "snapshot", session: { ...rawSnapshot, title: "", vendor_session: "", cleared_seq: 5 }, events: [] });
+    expect(store.getState().sessions[0]).toMatchObject({ title: "", cli_title: "" });
+  });
+
+  it("keeps the sidebar's decorated title across a non-renaming PATCH in setDraft", async () => {
+    const row: AgentChatSession = {
+      ...session("patched-title", "agent"),
+      title: "Sidebar thread title",
+      cli_title: "",
+      code: "abc123",
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      effort: "high",
+    };
+    const rawPatchReply: AgentChatSession = {
+      ...session("patched-title", "agent"),
+      title: "Hello, I told you before that I want the sidebar thread title to stay put...",
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      effort: "low",
+    };
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH") return new Response(JSON.stringify(rawPatchReply), { status: 200 });
+      return new Response(JSON.stringify({ sessions: [row] }), { status: 200 });
+    }));
+    const store = make("preserve-title-patch");
+    store.setState({ sessions: [row], activeSessionId: row.session_id, activeSession: row });
+    await store.getState().setDraft({ effort: "low" });
+    expect(store.getState().sessions[0]).toMatchObject({
+      title: "Sidebar thread title",
+      cli_title: "",
+      code: "abc123",
+      effort: "low",
+    });
+    expect(store.getState().activeSession).toMatchObject({
+      title: "Sidebar thread title",
+      effort: "low",
+    });
+  });
+
   it("counts a message sent after the last turn as running until its turn starts, then trusts the report", () => {
     const t0 = 1_000_000;
     const turnDone: Timeline = {
@@ -1125,5 +1205,43 @@ describe("the mode Build returns to", () => {
 
     expect(sent).toHaveLength(1);
     store.getState().disconnect();
+  });
+
+  it("refreshes sibling coding-thread stores when a live session_updated changes cli_title", async () => {
+    const initial = { ...session("t-live", "agent"), cli_title: "" };
+    const updated = { ...initial, cli_title: "Fix Native Sidebar Titles" };
+    let current = [initial];
+    let listCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        if (url.startsWith("/api/agent-chat/sessions?")) {
+          listCalls += 1;
+          return new Response(JSON.stringify({ sessions: current }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      }),
+    );
+
+    const sidebar = createAgentChatStore("agent", "sidebar-title-sync");
+    const column = createAgentChatStore("agent", "column-title-sync");
+    invalidateAgentChatSessions();
+    await sidebar.getState().loadSessions();
+    await column.getState().loadSessions();
+    expect(sidebar.getState().sessions[0]?.cli_title).toBe("");
+    const callsBefore = listCalls;
+
+    column.setState({ activeSessionId: initial.session_id, activeSession: initial, timeline: EMPTY_TIMELINE });
+    current = [updated];
+    column.getState().ingest(chatEvent(1, "session_updated", { cli_title: "Fix Native Sidebar Titles" }));
+
+    expect(column.getState().activeSession?.cli_title).toBe("Fix Native Sidebar Titles");
+    await vi.waitFor(() => {
+      expect(sidebar.getState().sessions[0]?.cli_title).toBe("Fix Native Sidebar Titles");
+    });
+    expect(listCalls).toBeGreaterThan(callsBefore);
+    sidebar.getState().disconnect();
+    column.getState().disconnect();
   });
 });

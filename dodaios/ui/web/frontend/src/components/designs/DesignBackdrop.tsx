@@ -13,6 +13,7 @@
 import { useMemo, type CSSProperties } from "react";
 import type { DesignBackground } from "@/lib/designs/designsApi";
 import { hexToRgb, rgbToHsl } from "@/lib/designs/tokens";
+import { useWindowActive } from "@/lib/windowActivity";
 import "./designBackdrop.css";
 
 const SPEED_FACTOR: Record<DesignBackground["speed"], number> = { slow: 1, medium: 0.6, fast: 0.35 };
@@ -95,6 +96,8 @@ interface Props {
 
 export function DesignBackdrop({ background, dark, contained = false, still = false }: Props) {
   const { style, speed, strength } = background;
+  const windowActive = useWindowActive();
+  const paused = still || !windowActive;
   const colors = useMemo(
     () => background.colors.map((c) => tune(c, dark, style)),
     [background.colors, dark, style],
@@ -135,7 +138,7 @@ export function DesignBackdrop({ background, dark, contained = false, still = fa
       aria-hidden
       data-testid="design-backdrop"
       data-style={style}
-      data-still={still ? "true" : undefined}
+      data-still={paused ? "true" : undefined}
       className={contained ? "design-backdrop design-backdrop--contained" : "design-backdrop"}
       style={rootStyle}
     >

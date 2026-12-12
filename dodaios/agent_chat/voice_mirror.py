@@ -112,21 +112,45 @@ class VoiceChatMirror:
             log.warning("voice chat mirror skipped a turn: %s", exc)
 
     async def _on_written_message(self, event: Any) -> None:
-        """Deliver only an explicit in-call send to the chat pinned at call start."""
+        """Deliver an explicit in-call send (message, graphic, or draft) to the call's chat."""
         svc = self._get_service()
         if svc is None or not event.session_id or not event.markdown.strip():
             return
         chat_id = svc.voice_call_chat(event.session_id)
+        if not chat_id and not getattr(svc, "voice_session_continued", None):
+            session = self._target_session(svc, event.session_id, event)
+            if session is not None:
+                chat_id = session.session_id
+                pin = getattr(svc, "pin_voice_call", None)
+                if callable(pin):
+                    pin(event.session_id, chat_id)
         if not chat_id:
             return
         delivery = f"shown:{event.session_id}:{event.trace_id}:{event.timestamp_ns}"
         if svc.store.claim_voice_turn(delivery, chat_id):
-            body = f"**{event.title}**\n\n{event.markdown}" if event.title else event.markdown
             try:
-                await svc.post_notice(chat_id, {"kind": "call_message", "text": body})
+                await self._deliver_written_message(svc, chat_id, event)
             except BaseException:  # broad-except: release the claim even if delivery was cancelled
                 svc.store.release_voice_turn(delivery)
                 raise
+
+    @staticmethod
+    async def _deliver_written_message(svc: Any, chat_id: str, event: Any) -> None:
+        from dodaios.agent_chat.voice_chat_cards import post_voice_draft_card, split_draft_fence
+
+        cleaned, draft_payload = split_draft_fence(event.markdown)
+        if draft_payload is not None:
+            outcome = await post_voice_draft_card(
+                event.session_id,
+                draft_payload,
+                title=event.title,
+                intro=cleaned,
+                service=svc,
+            )
+            if outcome.get("ok"):
+                return
+        body = f"**{event.title}**\n\n{event.markdown}" if event.title else event.markdown
+        await svc.post_notice(chat_id, {"kind": "call_message", "text": body})
 
     async def _on_start(self, event: Any) -> None:
         svc = self._get_service()

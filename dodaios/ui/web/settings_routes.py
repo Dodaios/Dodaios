@@ -31,18 +31,26 @@ import logging
 import sys
 import threading
 from collections.abc import Callable
-from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
-from dodaios.brain.manager import SUPPORTED_REPLY_LANGUAGES
 from dodaios.core.config import RECOGNITION_LANGUAGE_CHOICES
+from dodaios.i18n.locales import SUPPORTED_LOCALES
 from dodaios.speech.local_models import FASTER_WHISPER_PACKAGE
 from dodaios.ui.overlay_styles import OVERLAY_STYLES, normalize_overlay_style
 
 from .error_text import LOG_HINT
 from .lifecycle_guard import require_interactive_desktop_action
+from .settings_approval_helpers import (
+    ApprovalModesBody,
+    apply_approval_modes_in_memory,
+    permission_modes_payload,
+)
+
+# Kept locally from i18n.locales so importing settings_routes does not pull in
+# dodaios.brain.manager (~700 ms + httpx/rich/pydantic.v1) for one tuple.
+SUPPORTED_REPLY_LANGUAGES: tuple[str, ...] = ("auto", *SUPPORTED_LOCALES)
 
 log = logging.getLogger(__name__)
 
@@ -897,7 +905,7 @@ def _live_apply_wake_plan(request: Request, *, log_tag: str) -> bool:
 # [trigger.wake_word] language and resolved by resolve_wake_language.
 # ----------------------------------------------------------------------
 
-_WAKE_LANGUAGES: tuple[str, ...] = ("auto", "de", "en", "es", "pt")
+_WAKE_LANGUAGES: tuple[str, ...] = ("auto", "de", "en", "es", "pt", "ru")
 
 
 class WakeLanguageBody(BaseModel):
@@ -2961,28 +2969,72 @@ async def open_external(body: OpenExternalBody) -> dict[str, object]:
 
 class OpenPathBody(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
+    cwd: str | None = Field(default=None, max_length=4096)
+    opener: str | None = Field(default=None, max_length=64)
+
+
+@router.get("/file-launchers")
+async def get_file_launchers(request: Request) -> dict[str, object]:
+    """Desktop file-manager availability and featured code editors for file menus."""
+    if not bool(getattr(request.app.state, "native_file_actions", False)):
+        return {"file_manager": False, "editors": []}
+    from dodaios.ui.web import outputs_routes
+
+    editors = await asyncio.to_thread(outputs_routes.featured_editor_launchers)
+    return {"file_manager": True, "editors": editors}
 
 
 @router.post("/open-path")
 async def open_local_path(body: OpenPathBody, request: Request) -> dict[str, object]:
-    """Open a local file or folder from a chat link with the OS default app.
+    """Open or reveal a local file or folder from a chat link on the desktop.
 
     The desktop window is a web view. Following a file or folder address there
     reloads the app, so chat asks this route to open it instead. Only an
     existing file or folder on this computer is opened. Programs and scripts
-    are refused. A headless host has no native file actions and returns 404.
+    are refused for OS-default opens. A headless host has no native file
+    actions and returns 404.
     """
     if not bool(getattr(request.app.state, "native_file_actions", False)):
         raise HTTPException(status_code=404, detail="native-file-actions-disabled")
-    from dodaios.platform.open_path import ChatOpenRejected, open_file, prepare_chat_open
+    from dodaios.platform.open_path import (
+        ChatOpenRejected,
+        open_file,
+        open_file_with,
+        prepare_chat_open,
+        reveal_in_folder,
+    )
 
-    try:
-        target = prepare_chat_open(body.path)
-    except ChatOpenRejected as exc:
-        status = 404 if exc.reason == "not-found" else 400
-        raise HTTPException(status_code=status, detail=exc.reason) from exc
-    opened = await asyncio.to_thread(open_file, target)
-    log.info("open-path: opened=%s path=%s", opened, target)
+    opener = (body.opener or "default").strip()
+    if opener == "default":
+        try:
+            target = prepare_chat_open(body.path, cwd=body.cwd, allow_programs=False)
+        except ChatOpenRejected as exc:
+            status = 404 if exc.reason == "not-found" else 400
+            raise HTTPException(status_code=status, detail=exc.reason) from exc
+        opened = await asyncio.to_thread(open_file, target)
+    elif opener == "reveal":
+        try:
+            target = prepare_chat_open(body.path, cwd=body.cwd, allow_programs=True)
+        except ChatOpenRejected as exc:
+            status = 404 if exc.reason == "not-found" else 400
+            raise HTTPException(status_code=status, detail=exc.reason) from exc
+        opened = await asyncio.to_thread(reveal_in_folder, target)
+    else:
+        from dodaios.ui.web import outputs_routes
+
+        if opener not in {oid for oid, _ in outputs_routes._OPENER_EDITORS}:
+            raise HTTPException(status_code=400, detail="unknown-opener")
+        resolved = await asyncio.to_thread(outputs_routes._resolve_opener, opener)
+        if resolved is None:
+            raise HTTPException(status_code=409, detail="editor-not-installed")
+        try:
+            target = prepare_chat_open(body.path, cwd=body.cwd, allow_programs=True)
+        except ChatOpenRejected as exc:
+            status = 404 if exc.reason == "not-found" else 400
+            raise HTTPException(status_code=status, detail=exc.reason) from exc
+        kind, value = resolved
+        opened = await asyncio.to_thread(open_file_with, target, kind, value)
+    log.info("open-path: opener=%s opened=%s path=%s", opener, opened, target)
     return {"opened": bool(opened)}
 
 
@@ -3257,22 +3309,9 @@ async def put_mute_music(body: BoolToggleBody, request: Request) -> dict[str, ob
 # ---------------------------------------------------------------------------
 
 
-class ApprovalModesBody(BaseModel):
-    app_mode: Literal["bypass", "ask"] | None = None
-    agent_mode: Literal["bypass", "ask", "always_ask"] | None = None
-
-
-def _permission_modes(cfg: object) -> dict[str, str]:
-    safety = getattr(cfg, "safety", None)
-    return {
-        "app_mode": str(getattr(safety, "approval_mode", "bypass") or "bypass"),
-        "agent_mode": str(getattr(safety, "agent_approval_mode", "bypass") or "bypass"),
-    }
-
-
 @router.get("/approval-modes")
 def get_approval_modes(request: Request) -> dict[str, object]:
-    return _permission_modes(_config(request))
+    return permission_modes_payload(_config(request))
 
 
 @router.put("/approval-modes")
@@ -3286,15 +3325,16 @@ def put_approval_modes(body: ApprovalModesBody, request: Request) -> dict[str, o
     from dodaios.core import config_writer
 
     try:
-        config_writer.set_approval_modes(app_mode=body.app_mode, agent_mode=body.agent_mode)
+        config_writer.set_approval_modes(
+            app_mode=body.app_mode,
+            agent_mode=body.agent_mode,
+            confirm_reversibles=body.confirm_reversibles,
+        )
     except Exception as exc:  # noqa: BLE001 — an unsaved safety choice must not look saved
         log.warning("permissions persist failed: %s", exc)
         raise HTTPException(500, "could not save the permission settings") from exc
-    if body.app_mode is not None:
-        safety.approval_mode = body.app_mode
-    if body.agent_mode is not None:
-        safety.agent_approval_mode = body.agent_mode
-    return {"ok": True, **_permission_modes(cfg)}
+    apply_approval_modes_in_memory(safety, body)
+    return {"ok": True, **permission_modes_payload(cfg)}
 
 
 @router.get("/sound-effects")

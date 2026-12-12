@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from dodaios.agent_chat.permissions import (
 from dodaios.agent_chat.subagent_transcripts import supports_subagent_discovery
 from dodaios.agent_chat.surface_kits import kit_for
 from dodaios.agent_chat.tools import shell_label
+from dodaios.core.swr_cache import SwrCache
 from dodaios.ui.web import agent_chat_routes as _r
 from dodaios.ui.web.agent_chat_routes.models import (
     ProviderHealthResponse,
@@ -36,6 +38,92 @@ router = APIRouter()
 
 
 # ------------------------------------------------------------------ catalog
+
+
+_SHELL_LABEL_SWR: SwrCache[tuple[str, str, int], str] = SwrCache(maxsize=8, name="shell-label")
+_SHELL_LABEL_STALE_S = 60.0
+_SHELL_LABEL_EXPIRE_S = 3600.0
+
+
+def _cached_shell_label() -> str:
+    key = (os.environ.get("PATH", ""), os.environ.get("SHELL", ""), id(shell_label))
+    return _SHELL_LABEL_SWR.get_or_compute(
+        key,
+        shell_label,
+        stale_after_s=_SHELL_LABEL_STALE_S,
+        hard_expire_s=_SHELL_LABEL_EXPIRE_S,
+    )
+
+
+_CATALOG_ROWS_SWR: SwrCache[tuple[Any, ...], list[dict[str, Any]]] = SwrCache(
+    maxsize=32, name="chat-catalog-rows"
+)
+_CATALOG_ROWS_STALE_S = 15.0
+_CATALOG_ROWS_EXPIRE_S = 600.0
+
+
+def _catalog_rows_cached(
+    surface: str, live_models: dict[str, list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    from dodaios.agent_chat import agent_provider_prefs
+    from dodaios.core.config import secret_generation
+
+    prefs = agent_provider_prefs.load()
+    live_sig = tuple(
+        (k, tuple(m.get("id", "") for m in v)) for k, v in sorted(live_models.items())
+    )
+    cache_key = (
+        surface,
+        secret_generation(),
+        os.environ.get("PATH", ""),
+        repr(prefs),
+        live_sig,
+        id(_r.resolve_runner),
+        id(_r._cli_installed),
+        id(_r._catalog_rows),
+    )
+    return _CATALOG_ROWS_SWR.get_or_compute(
+        cache_key,
+        lambda: _r._catalog_rows(surface, live_models),
+        stale_after_s=_CATALOG_ROWS_STALE_S,
+        hard_expire_s=_CATALOG_ROWS_EXPIRE_S,
+    )
+
+
+def _catalog_sync_bundle(
+    svc: Any, surface: str, live_models: dict[str, list[dict[str, Any]]]
+) -> tuple[list[dict[str, Any]], str, dict[str, Any] | None]:
+    rows = _catalog_rows_cached(surface, live_models)
+    shell = _cached_shell_label()
+    selection_obj = svc.store.chat_selection() if surface == "jarvis" else None
+    selection = selection_obj.to_dict() if selection_obj is not None else None
+    return rows, shell, selection
+
+
+_LIVE_MODELS_SWR: SwrCache[tuple[Any, ...], dict[str, list[dict[str, Any]]]] = SwrCache(
+    maxsize=32, name="chat-live-models"
+)
+_LIVE_MODELS_STALE_S = 15.0
+_LIVE_MODELS_EXPIRE_S = 600.0
+
+
+async def _live_cli_models_cached(
+    surface: str, account_id: str, folder: str
+) -> tuple[dict[str, list[dict[str, Any]]], bool]:
+    key = (surface, account_id, folder, os.environ.get("PATH", ""), id(_r._live_cli_models))
+    if _LIVE_MODELS_SWR.peek(key) is not None:
+        live_models = await _LIVE_MODELS_SWR.get_or_compute_async(
+            key,
+            _r._live_cli_models,
+            stale_after_s=_LIVE_MODELS_STALE_S,
+            hard_expire_s=_LIVE_MODELS_EXPIRE_S,
+        )
+        return live_models, False
+    live_models = await _r._live_cli_models()
+    loading = reads_running()
+    if not loading:
+        _LIVE_MODELS_SWR.put(key, live_models)
+    return live_models, loading
 
 
 @router.get("/catalog")
@@ -77,36 +165,64 @@ async def get_catalog(
         if agent_accounts.resolve(account_id) is None:
             raise HTTPException(status_code=400, detail="Unknown subscription account")
     folder = _r._folder_for(surface, cwd)
-    with cli_catalog_scope(
-        account_id=account_id,
-        cwd=Path(folder) if folder else None,
-        ignore_user_config=kit_for(surface).brain_runner and cli_seats,
-    ):
-        live_models = await _r._live_cli_models() if cli_seats else {}
-        models_loading = cli_seats and reads_running()
-    # Off the event loop: every CLI row resolves its binary on PATH, and that
-    # many ``shutil.which`` walks cost ~0.3 s on a Windows PATH — a stall the
-    # whole app shared on every composer open (AP-26 spirit, async-def freeze).
-    rows = await asyncio.to_thread(_r._catalog_rows, surface, live_models)
+    if cli_seats:
+        with cli_catalog_scope(
+            account_id=account_id,
+            cwd=Path(folder) if folder else None,
+            ignore_user_config=kit_for(surface).brain_runner and cli_seats,
+        ):
+            live_models, models_loading = await _live_cli_models_cached(
+                surface, account_id, folder or ""
+            )
+    else:
+        live_models, models_loading = {}, False
+    rows, shell, selection = await asyncio.to_thread(
+        _catalog_sync_bundle, svc, surface, live_models
+    )
     return {
         "providers": rows,
         # A CLI is still listing its models (``agy models`` can take half a
         # minute): the composer reads the catalog again shortly.
         "models_loading": models_loading,
         "default_cwd": svc.default_cwd(surface),
-        "shell": shell_label(),
+        "shell": shell,
         # This backend takes a plan's review with its answer (plan_review.py).
         # A window newer than its backend reads the missing flag and keeps the
         # plan read-only, instead of sending edits that would be dropped.
         "plan_review": True,
         # Portable context handover across coding-agent runners and models.
         "context_handover": True,
-        "selection": (
-            selection.to_dict()
-            if surface == "jarvis" and (selection := svc.store.chat_selection()) is not None
-            else None
-        ),
+        "selection": selection,
     }
+
+
+def _enrich_model_defaults(
+    provider_id: str,
+    models: Any,
+    row_efforts: Any,
+) -> list[dict[str, Any]]:
+    """Attach resolved per-model ``default_effort`` without mutating cached rows."""
+    from dodaios.agent_chat.effort import default_effort_for_model
+
+    efforts = list(row_efforts or [])
+    enriched: list[dict[str, Any]] = []
+    for model in models or []:
+        if not isinstance(model, dict):
+            continue
+        model_id = str(model.get("id") or "")
+        ladder = model["efforts"] if "efforts" in model else efforts
+        resolved = default_effort_for_model(
+            provider_id,
+            model_id,
+            ladder,
+            explicit=str(model.get("default_effort") or ""),
+        )
+        enriched.append(
+            {**model, "default_effort": resolved}
+            if resolved and model.get("default_effort") != resolved
+            else model
+        )
+    return enriched
 
 
 def _catalog_rows(
@@ -117,11 +233,7 @@ def _catalog_rows(
     from dodaios.core.config import get_provider_secret
     from dodaios.missions.worker_runtime.provider_map import JARVIS_TO_WORKER_SLUG
 
-    # Every surface's rows carry the models hidden on the API Keys page, and
-    # every model picker leaves them out. The on/off switch is the agents'
-    # own: other surfaces keep every seat.
     prefs = agent_provider_prefs.load()
-    agents = surface == agent_provider_prefs.AGENT_SURFACE
     plain = kit_for(surface).plain
     rows: list[dict[str, Any]] = []
     for row in rows_for(surface):
@@ -151,6 +263,11 @@ def _catalog_rows(
                 d["models_source"] = "live"
                 # "Ultracode" is a Claude Code switch; the API has no such step.
                 d["effort_levels"] = [lvl for lvl in d["effort_levels"] if lvl != "ultracode"]
+        d["curated_models"] = _enrich_model_defaults(
+            row.id,
+            d.get("curated_models"),
+            d.get("effort_levels"),
+        )
         # The permission ladder is the RUNNER's (Claude Code's modes when the
         # CLI answers, the API runner's when only a key is there), so the
         # composer shows the words the thing that runs actually understands —
@@ -165,12 +282,17 @@ def _catalog_rows(
         d["typeahead"] = [] if plain else list(typeahead.triggers_for(runner, surface))
         d["subagent_discovery"] = supports_subagent_discovery(runner)
         from dodaios.agent_chat.context_handover import capability_for_runner
+        from dodaios.agent_chat.context_window import (
+            capability_for_runner as context_window_capability,
+        )
         from dodaios.agent_chat.runner_cli.cloud import cloud_capability_dict
+        from dodaios.agent_chat.thread_sessions import fork_capability_for_runner
 
         d["cloud"] = cloud_capability_dict(runner) if surface == "agent" else None
         d["context_handover"] = capability_for_runner(runner)
-        if agents:
-            d["enabled"] = prefs.enabled(row.id)
+        d["context_window"] = context_window_capability(runner)
+        d["thread_fork"] = fork_capability_for_runner(runner) if surface == "agent" else None
+        d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))
         rows.append(d)
     return rows
@@ -228,6 +350,7 @@ async def get_typeahead(
     q: str = Query("", max_length=200),
     limit: int = Query(40, ge=1, le=1000),
     session_id: str = "",
+    include_ignored: bool = False,
 ) -> dict[str, Any]:
     """What the composer lists after ``/``, ``@`` or ``$`` on one seat.
 
@@ -258,6 +381,8 @@ async def get_typeahead(
         limit=limit,
         surface=surface,
         agent_id=agent_id,
+        include_ignored=include_ignored,
+        nonblocking=True,
     )
 
 

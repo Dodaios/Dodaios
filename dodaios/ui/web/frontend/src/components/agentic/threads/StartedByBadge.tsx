@@ -2,6 +2,7 @@ import { Cloud } from "lucide-react";
 import { JARVIS_LOGO_PATH } from "@/components/brand/dodaiosLogoPath";
 import { fill, useT } from "@/i18n";
 import { openExternalUrl } from "@/lib/openExternal";
+import { cn } from "@/lib/utils";
 
 /** The lead's agent id (``dodaios.society.roster.LEAD_AGENT_ID``): Dodaios itself. */
 export const LEAD_AGENT_ID = "jarvis";
@@ -18,6 +19,36 @@ export function StartedByBadge({ startedBy, testId }: { startedBy: string; testI
     className="absolute -bottom-1 -right-1 flex h-[11px] w-[11px] items-center justify-center rounded-full bg-foreground-strong ring-1 ring-black/40">
     <svg aria-hidden viewBox="0 0 256 256" className="h-[8px] w-[8px] text-background">
       <path d={JARVIS_LOGO_PATH} fillRule="evenodd" fill="currentColor" />
+    </svg>
+  </span>;
+}
+
+/**
+ * The small fork mark on the lower right of a coding agent's logo: this
+ * thread was forked from another conversation. Mirrors `StartedByBadge`;
+ * when both sit on the same logo, this one moves to the upper right so
+ * neither hides the other. Its parent must be `relative`.
+ */
+export function ForkedBadge({ sourceTitle, secondary = false, testId }: {
+  sourceTitle?: string;
+  secondary?: boolean;
+  testId?: string;
+}) {
+  const t = useT();
+  const label = sourceTitle
+    ? fill(t("ide_threads.forked_from"), { thread: sourceTitle })
+    : t("ide_threads.forked_thread");
+  return <span role="img" aria-label={label} title={label} data-testid={testId}
+    className={cn(
+      "absolute -right-1 flex h-[11px] w-[11px] items-center justify-center rounded-full bg-foreground-strong ring-1 ring-black/40",
+      secondary ? "-top-1" : "-bottom-1",
+    )}>
+    <svg aria-hidden viewBox="0 0 16 16" className="h-[8px] w-[8px] text-background">
+      <circle cx="4.5" cy="3.5" r="2" fill="currentColor" />
+      <circle cx="11.5" cy="3.5" r="2" fill="currentColor" />
+      <circle cx="8" cy="12.5" r="2" fill="currentColor" />
+      <path d="M4.5 5.2v1.6a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2V5.2M8 8.8v2"
+        fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   </span>;
 }

@@ -1,9 +1,24 @@
 # Agent done gate
 
-A coding agent ends its turn only when its work has landed. Hooks enforce
-this, not instructions: every coding CLI's Stop event runs
+A coding agent ends its turn only when its work is handed off cleanly or landed.
+Hooks enforce this, not instructions: every coding CLI's Stop event runs
 `scripts/agent_done_gate.py`, and while the answer is WAIT or FIX the agent is
 sent back to work with one imperative next step.
+
+## Two phases of a pull request
+
+1. **Awaiting approval** (open draft PR labelled `awaiting-approval`, or open
+   ready PR without `auto-merge`, auto-merge request, or merge-queue entry): the
+   gate returns **DONE** (`forget=False`, so the session keeps tracking the
+   branch across follow-up prompts) as soon as `D1` (clean worktree), `D2` (all
+   commits pushed to the PR), and `D5` (branch integrated into local `main`)
+   hold and no open issue mention is undecided. Draft PRs defer GitHub CI until
+   approval; plain drafts without `awaiting-approval` remain `HOLD`.
+2. **Approved for merge** (ready PR with `auto-merge` label, auto-merge
+   requested via `python scripts/agent_land.py --approve`, or queued): marking
+   the PR ready starts GitHub CI, and the gate enforces the full lifecycle
+   (`WAIT` / `FIX` until `D1`–`D6` hold), then resyncs managed local `main` onto
+   `origin/main` plus any remaining preview branches.
 
 ## Done
 
@@ -11,20 +26,20 @@ sent back to work with one imperative next step.
 |---|-----------|
 | D1 | the branch's worktree has no uncommitted changes (generated paths in `ignore_dirty` excepted) |
 | D2 | every local commit of the branch is on the remote |
-| D3 | the branch's pull request is merged into `main` |
-| D4 | the `main_workflows` are green on `main` for the merge commit (or for a later `main` commit that contains it) |
-| D5 | the local `main` checkout contains the merge commit; the gate fast-forwards it (never killed on a short timer), and a checkout with local edits, or with an `index.lock` (another git command is writing it), is left alone and noted |
+| D3 | (once approved) the branch's pull request is merged into `main` |
+| D4 | (once approved) the `main_workflows` are green on `main` for the merge commit (or for a later `main` commit that contains it) |
+| D5 | local `main` contains the branch (while awaiting approval) or the merge commit (once merged: managed preview checkouts rebuild onto `origin/main` + remaining open preview branches; unmanaged checkouts fast-forward; dirty or locked checkouts are left alone and noted) |
 | D6 | every issue the pull request fixes is closed: GitHub closes an issue the PR body names with `Fixes #<n>` when the PR merges, and the gate asks the agent to close one that stayed open |
 
 ## Verdicts
 
 | Verdict | Meaning | Stop? |
 |---------|---------|-------|
-| DONE | D1–D6 hold | yes |
+| DONE | D1+D2+D5 hold while awaiting approval (CI runs in parallel), or D1–D6 hold after an approved PR merges | yes |
 | NONE | no branch work in this session | yes |
 | HOLD | draft PR, opt-out label (`wip`, `needs-human`, `do-not-merge`, `no-auto-merge`), or `--hold` | yes |
-| WAIT | CI running, PR queued, merge freeze, main CI running | no |
-| FIX | red checks, conflicts, unpushed commits, auto-merge missing, parked CI run, red main CI for the merge commit, an open issue the PR names without `Fixes #<n>` or `Refs #<n>`, a fixed issue still open after the merge | no |
+| WAIT | approved PR's CI running, PR queued, merge freeze, or main CI running | no |
+| FIX | uncommitted work, unpushed commits, branch not integrated into local `main`, undecided issue mention, or (on an approved PR) red checks, conflicts, missing auto-merge request, parked CI run, red main CI, or an unclosed fixed issue | no |
 | STUCK | WAIT longer than `wait_budget_hours` or the same FIX more than `fix_budget_blocks` times | yes, with a report |
 
 The gate fails open: if it cannot check (no `gh`, no network, a bug), the

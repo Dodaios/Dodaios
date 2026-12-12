@@ -6,7 +6,7 @@ import { fetchSocietyProviders } from "@/lib/societyApi";
 import { joinProviderOptions } from "@/store/agentChat";
 import { readModelMenuSnapshot, writeModelMenuSnapshot } from "./modelMenuSnapshot";
 import { API_KEY_ACCOUNT, SUBSCRIPTION_ACCOUNT } from "../create/seatChoice";
-import { useSavedHiddenModels } from "@/lib/agentProviderPrefs";
+import { useSavedDisabledProviders, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 
 const EMPTY_CONNECTIONS: AgentConnectionRow[] = [];
 const QUERY_POLICY = { staleTime: 60_000, gcTime: 30 * 60_000, refetchOnWindowFocus: false };
@@ -17,6 +17,7 @@ export function useModelMenuData(chatCatalog: AgentChatCatalog | null = null, ch
   accountIds: Record<string, string> = {}, behavior: { refreshOnMount?: boolean } = {}) {
   const client = useQueryClient();
   const savedHidden = useSavedHiddenModels((state) => state.hidden);
+  const savedDisabled = useSavedDisabledProviders((state) => state.disabled);
   const refetchOnMount = behavior.refreshOnMount ? "always" as const : true;
   const previousChatCatalog = useRef(chatCatalog);
   const [saved] = useState(readModelMenuSnapshot);
@@ -57,9 +58,12 @@ export function useModelMenuData(chatCatalog: AgentChatCatalog | null = null, ch
         ?? { ...provider, curated_models: [] };
     });
     // A settings save is newer than any in-flight or cached catalog response.
-    return joinProviderOptions(rows, availableConnections ?? []).map((option) => savedHidden
-      ? { ...option, hidden_models: savedHidden[option.id] ?? [] } : option);
-  }, [availableCatalog, availableConnections, accountKey, scopedCatalogs.data, savedHidden]);
+    return joinProviderOptions(rows, availableConnections ?? []).map((option) => ({
+      ...option,
+      ...(savedHidden ? { hidden_models: savedHidden[option.id] ?? [] } : {}),
+      ...(savedDisabled ? { enabled: !savedDisabled.includes(option.id) } : {}),
+    }));
+  }, [availableCatalog, availableConnections, accountKey, scopedCatalogs.data, savedHidden, savedDisabled]);
   const liveProviders = useMemo(() => options.filter((option) => option.connected && option.enabled !== false && option.models_source === "live"), [options]);
   const combine = useCallback((queries: UseQueryResult<CuratedModel[], Error>[]) => ({
     live: Object.fromEntries(queries.flatMap((query, index) => query.data ? [[liveProviders[index].id, query.data]] : [])) as Record<string, CuratedModel[]>,

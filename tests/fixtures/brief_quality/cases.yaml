@@ -27,6 +27,7 @@
     3. Finally commit and push.
     Tests and typecheck. Report back in short, plain German.
   weak_finds: [path_not_found, step_script, left_open, no_done]
+  weak_revise: [path_not_found]
   strong: |
     The reminder items in the left rail (`ReminderRail` in ui/src/ReminderRail.tsx) are hard
     to read: each one is a bare calendar icon, and its hover card shows a raw ISO date
@@ -49,6 +50,7 @@
     The upload is broken somehow, notes are lost. The cause is most likely the retry loop in
     sync/clients.py. IMPORTANT: fix it properly. NEVER push without asking.
   weak_finds: [path_not_found, guess_as_fact, shouting, git_brake, left_open, no_done]
+  weak_revise: [path_not_found, git_brake]
   strong: |
     An upload of a note fails on a slow connection with `UploadError: timed out after 10s`
     (raised in sync/client.py, `upload`), and the note is lost. An upload has to survive a
@@ -89,6 +91,7 @@
   weak: |
     Fix the upload on slow connections in sync/client.py and merge it.
   weak_finds: [change_not_asked]
+  weak_revise: [change_not_asked]
   strong: |
     Find out why an upload in sync/client.py stops on a slow connection. Report the cause
     with the lines it comes from and how you established it. Change nothing: the person wants

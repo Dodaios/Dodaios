@@ -210,7 +210,7 @@ startup_chime = true
 # self-documented out-of-the-box choice and never silently disappears.
 orb_style = "jarvis_bar"
 bar_persistent = true        # keep the bar visible at all times (not only during a voice session)
-pet_id = "gigi"              # active pet, how the app draws the assistant: built-in id or your own u… id
+pet_id = "dodaios"           # active pet: single official Dodaios pet
 look_id = "orb"              # in-app look where the voice orb sits: "orb" or a look id (docs/looks.md)
 
 # ── Memory ──

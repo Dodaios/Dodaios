@@ -42,6 +42,20 @@ SUBSCRIPTION_FAMILY: dict[str, str] = {
 }
 
 LOCAL_FAMILY = "local"
+OLLAMA_FAMILY = "ollama"
+
+# Coding-agent CLI rows (from ``dodaios.agent_chat.catalog``) whose own
+# subscription login is driven through ``SUBSCRIPTION_CLI`` in the UI even
+# though they have no brain card in ``dodaios.providers.catalog.PROVIDERS``.
+_CLI_SUBSCRIPTIONS: dict[str, str] = {
+    "devin": "devin",
+}
+
+# Coding-agent CLI rows that belong to an existing provider family instead of
+# standing as their own family.
+_CLI_FAMILY_ALIASES: dict[str, str] = {
+    "deepseek-harness": "deepseek",
+}
 
 # Company names for the families whose spec label names a product instead
 # ("Claude (API-Key)"). Anything not listed falls back to its first spec label.
@@ -51,6 +65,9 @@ _FAMILY_LABELS: dict[str, str] = {
     "gemini": "Google Gemini",
     "vertex": "Google Vertex AI",
     "grok": "xAI",
+    OLLAMA_FAMILY: "Ollama",
+    "opencode": "OpenCode",
+    "deepseek": "DeepSeek",
     "openrouter": "OpenRouter",
     "litellm": "LiteLLM",
     "nvidia": "NVIDIA NIM",
@@ -60,14 +77,22 @@ _FAMILY_LABELS: dict[str, str] = {
     LOCAL_FAMILY: "On this computer",
 }
 
-# Display order: the companies most installs connect first, then the rest in
-# catalog order, then the machine itself.
+# Display order: the most popular coding agents first (with Ollama in 5th),
+# then remaining coding agents and API providers by popularity, then the
+# generic local server at the bottom.
 _FAMILY_ORDER: tuple[str, ...] = (
     "claude-api",
     "openai",
     "gemini",
     "grok",
+    OLLAMA_FAMILY,
+    "opencode",
+    "cursor",
+    "deepseek",
     "openrouter",
+    "devin",
+    "kimi",
+    "glm",
     "litellm",
     "vertex",
     "nvidia",
@@ -87,6 +112,10 @@ class _Family:
     # Withdrawn cards still running an existing selection: no row on the page,
     # but health and "in use" reports name them, so they map to the company.
     hidden: list[str] = field(default_factory=list)
+    # Extra agent-chat catalog ids (e.g. coding CLIs without a PROVIDERS spec).
+    extra_agent_ids: list[str] = field(default_factory=list)
+    # Coding-agent CLI registry key when this family owns a coding CLI.
+    cli_agent: str | None = None
 
 
 def family_of(spec: ProviderSpec) -> str:
@@ -94,6 +123,8 @@ def family_of(spec: ProviderSpec) -> str:
     issuer = SUBSCRIPTION_FAMILY.get(spec.auth_mode)
     if issuer is not None:
         return issuer
+    if spec.id in (OLLAMA_FAMILY, "ollama-polish"):
+        return OLLAMA_FAMILY
     if provider_billing(spec) == "local":
         return LOCAL_FAMILY
     for slot in spec.secret_keys:
@@ -101,6 +132,39 @@ def family_of(spec: ProviderSpec) -> str:
         if scope is not None:
             return scope.family
     return spec.id
+
+
+def _attach_coding_agent_rows(families: dict[str, _Family]) -> None:
+    """Ensure every coding-agent CLI row in ``agent_chat.catalog`` belongs to a family."""
+    from dodaios.agent_chat.catalog import cli_rows
+
+    existing_agent_ids: dict[str, _Family] = {}
+    for fam in families.values():
+        for spec in fam.specs:
+            existing_agent_ids[_AGENT_ID_ALIASES.get(spec.id, spec.id)] = fam
+
+    for row in cli_rows():
+        owner = existing_agent_ids.get(row.id)
+        if owner is None:
+            alias_fid = _CLI_FAMILY_ALIASES.get(row.id)
+            if alias_fid and alias_fid in families:
+                owner = families[alias_fid]
+                if row.id not in owner.extra_agent_ids:
+                    owner.extra_agent_ids.append(row.id)
+        if owner is not None:
+            if owner.cli_agent is None and row.agent:
+                owner.cli_agent = row.agent
+            continue
+        fam = families.get(row.id)
+        if fam is None:
+            fam = families[row.id] = _Family(
+                id=row.id,
+                label=_FAMILY_LABELS.get(row.id, row.label),
+                extra_agent_ids=[row.id],
+                cli_agent=row.agent or None,
+            )
+        elif row.id not in fam.extra_agent_ids:
+            fam.extra_agent_ids.append(row.id)
 
 
 def _group() -> list[_Family]:
@@ -119,6 +183,7 @@ def _group() -> list[_Family]:
         owner = families.get(family_of(spec))
         if owner is not None:
             owner.hidden.append(spec.id)
+    _attach_coding_agent_rows(families)
 
     def rank(family: _Family) -> tuple[int, int]:
         if family.id == LOCAL_FAMILY:
@@ -134,7 +199,7 @@ def _group() -> list[_Family]:
 def _primary_slot(family: _Family) -> str | None:
     # The machine itself has no account. A local server's optional key stays on
     # that server's own settings, never as "the key for this computer".
-    if family.id == LOCAL_FAMILY:
+    if family.id in (LOCAL_FAMILY, OLLAMA_FAMILY):
         return None
     slot = cfg_mod.secret_family_primary_slot(family.id)
     if slot is not None:
@@ -150,6 +215,9 @@ def _subscription(family: _Family) -> dict[str, Any] | None:
     for spec in family.specs:
         if SUBSCRIPTION_FAMILY.get(spec.auth_mode) == family.id:
             return {"kind": spec.auth_mode, "provider_id": spec.id, "label": spec.label}
+    cli_kind = _CLI_SUBSCRIPTIONS.get(family.id)
+    if cli_kind is not None:
+        return {"kind": cli_kind, "provider_id": family.id, "label": family.label}
     return None
 
 
@@ -204,17 +272,23 @@ def build_families(
                 if present(slot):
                     separate.append({"slot": slot, "surface": _slot_label(slot)})
         provider_ids = [spec.id for spec in family.specs]
-        agent_ids = [_AGENT_ID_ALIASES.get(pid, pid) for pid in provider_ids]
+        agent_ids = [
+            *(_AGENT_ID_ALIASES.get(pid, pid) for pid in provider_ids),
+            *family.extra_agent_ids,
+        ]
         own_spec = get_spec(family.id)
+        logo_id = (
+            family.specs[0].id
+            if family.id == LOCAL_FAMILY and family.specs
+            else (own_spec.id if own_spec else (family.specs[0].id if family.specs else family.id))
+        )
         payload.append(
             {
                 "id": family.id,
                 "label": family.label,
                 # The card whose brand mark stands for the company.
-                "logo_id": family.specs[0].id if family.id == LOCAL_FAMILY else (
-                    own_spec.id if own_spec else family.specs[0].id
-                ),
-                "local": family.id == LOCAL_FAMILY,
+                "logo_id": logo_id,
+                "local": family.id in (LOCAL_FAMILY, OLLAMA_FAMILY),
                 "key_slot": primary,
                 "key_present": present(primary) if primary else False,
                 "separate_keys": separate,
@@ -224,6 +298,7 @@ def build_families(
                 "provider_ids": provider_ids,
                 "hidden_ids": list(family.hidden),
                 "agent_ids": list(dict.fromkeys(agent_ids)),
+                "cli_agent": family.cli_agent,
             }
         )
     return payload

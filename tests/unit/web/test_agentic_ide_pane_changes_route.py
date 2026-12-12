@@ -282,3 +282,27 @@ async def test_work_in_two_worktrees_and_the_shared_folder_is_all_listed(
         ("first", "mine.py"),
         ("second", "mine.py"),
     ]
+
+
+async def test_workspace_file_diff_falls_back_to_commits_and_since_ms(
+    repo: Path, workspace: SimpleNamespace
+) -> None:
+    (repo / "mine.py").write_text("updated\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "landed", at=NOW - 10)
+    sha = _head(repo)
+
+    plain = await routes.get_workspace_file_diff("w1", "mine.py")
+    assert plain.status == "unchanged"
+    assert plain.hunks == []
+
+    by_commit = await routes.get_workspace_file_diff("w1", "mine.py", commits=sha[:10])
+    assert by_commit.status == "modified"
+    assert [(line.kind, line.text) for hunk in by_commit.hunks for line in hunk.lines] == [
+        ("del", "one"),
+        ("add", "updated"),
+    ]
+
+    by_since = await routes.get_workspace_file_diff("w1", "mine.py", since_ms=FIRST_WRITE_MS)
+    assert by_since.status == "modified"
+    assert by_since.added == 1 and by_since.removed == 1
+

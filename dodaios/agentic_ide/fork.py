@@ -220,5 +220,14 @@ def create_worktree(folder: str | Path, name: str) -> Worktree:
     pane_folder = target / relative if inside else target
     if not pane_folder.is_dir():
         pane_folder = target
+    from dodaios.agentic_ide.project_scripts import run_worktree_setup
+
+    setup_res = run_worktree_setup(target, source_root=root)
+    if setup_res.source and setup_res.steps and not setup_res.ok:
+        logger.warning(
+            "Agentic IDE: worktree setup from {} reported an error in {}",
+            setup_res.source,
+            target,
+        )
     logger.info("Agentic IDE: created worktree {} on branch {}", target, branch)
     return Worktree(branch=branch, root=target, folder=pane_folder)

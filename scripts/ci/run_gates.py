@@ -51,6 +51,7 @@ def _gates(base: str) -> list[Gate]:
         Gate("agents-md", ((PY, ci + "check_agents_md.py"),)),
         Gate("agents-md-size", ((PY, ci + "check_agents_md_size.py"),)),
         Gate("cli-coverage", ((PY, ci + "check_cli_coverage.py"),)),
+        Gate("runner-parity", ((PY, ci + "check_runner_parity.py"),)),
         Gate("danger-metadata", ((PY, ci + "check_danger_metadata.py"),)),
         Gate("cli-install-methods", ((PY, ci + "check_cli_install_methods.py"),)),
         Gate("dead-config-switches", ((PY, ci + "check_config_switches_wired.py"),)),

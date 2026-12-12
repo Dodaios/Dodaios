@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAgentRailPreferences } from "@/components/agentchat/agentRailPreferences";
+import { useSavedDisabledProviders } from "@/lib/agentProviderPrefs";
 import type { ComposerDraft, ProviderOption } from "@/store/agentChat";
 import { AgentModelPicker } from "./ThreadPickers";
 
@@ -10,6 +11,7 @@ afterEach(() => {
   cleanup();
   useAgentRailPreferences.setState({ favoritesOnly: false, favorites: [], hidden: [] });
   useAgentRailPreferences.persist.clearStorage();
+  useSavedDisabledProviders.setState({ disabled: null });
 });
 
 const providers = [
@@ -72,5 +74,22 @@ describe("IDE agent picker rail", () => {
     expect(screen.queryByTestId("composer-model-rail-hidden")).toBeNull();
     expect(rail("codex")).toBeDefined();
     expect(rail("claude")).toBeDefined();
+  });
+
+  it("hides coding agents turned off on the API Keys page", () => {
+    const withDisabled = [
+      ...providers.slice(0, 2),
+      { ...providers[2], enabled: false },
+    ] as unknown as ProviderOption[];
+    render(<AgentModelPicker providers={withDisabled} liveModels={{}} draft={draft} lockedProvider={null} onPick={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("thread-model-picker"));
+    expect(screen.queryByTestId("composer-model-rail-claude")).toBeNull();
+    expect(rail("codex")).toBeDefined();
+    expect(rail("opencode")).toBeDefined();
+
+    // Turning off a provider live via the API Keys store hides it immediately.
+    act(() => { useSavedDisabledProviders.setState({ disabled: ["opencode"] }); });
+    fireEvent.change(search(), { target: { value: "Remote" } });
+    expect(screen.queryByRole("option", { name: /Remote model/ })).toBeNull();
   });
 });

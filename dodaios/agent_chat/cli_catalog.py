@@ -191,6 +191,9 @@ def parse_codex_models(models: list[Any]) -> Rows:
             "efforts": efforts,
             "note": note,
         }
+        default_eff = model.get("defaultReasoningEffort") or model.get("default_reasoning_level")
+        if isinstance(default_eff, str) and default_eff.strip():
+            row["default_effort"] = default_eff.strip().lower()
         # The speed tiers THIS account has on this model (Fast, Ultrafast);
         # a plan without them gets none and the composer shows no speed pick.
         speeds = codex_speeds(model)

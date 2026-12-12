@@ -497,6 +497,8 @@ class DesktopRealtimePlayback:
         self._task: asyncio.Task[bool | None] | None = None
         self._closed = False
         self._last_finish_at = 0.0
+        self._playhead_s = 0.0
+        self._playhead_clock_ns = 0
 
     async def send_binary(self, pcm: bytes) -> None:
         if not pcm or self._closed or getattr(self._player, "output_muted", False):
@@ -522,6 +524,8 @@ class DesktopRealtimePlayback:
                     int(since_finish * 1000.0),
                 )
             self._queue = asyncio.Queue(maxsize=self._max_queue_chunks)
+            self._playhead_s = 0.0
+            self._playhead_clock_ns = 0
             self._task = asyncio.create_task(
                 self._player.play_chunks(
                     self._chunks(self._queue, prebuffer_s)
@@ -555,12 +559,48 @@ class DesktopRealtimePlayback:
 
     @property
     def played_seconds(self) -> float:
-        """Device-written audio belonging to this turn, less output latency."""
+        """Audible playback progress for this turn, in seconds.
+
+        PortAudio's ``output_latency_s`` reports the output ring buffer's
+        capacity (typically 0.4 s on Windows WASAPI), not its instantaneous
+        fill. Subtracting the full capacity whenever ``frames_written`` is
+        sampled stalled progress at 0 during the opening 0.4 s, lagged
+        permanently whenever chunks arrived in real time without filling the
+        ring, and froze 0.4 s early while the tail drained.
+
+        Track a monotonic playhead advancing at wall-clock speed once the
+        first block enters the device, bounded below by ``written_s - latency``
+        and above by ``written_s`` so buffer fills, real-time drains and
+        mid-turn underruns all stay honest.
+        """
         player = self._player
         rate = getattr(player, "_active_device_rate", 0)
         if not rate or self._task is None or player.last_write_owner_task_id != id(self._task):
             return 0.0
-        return max(0.0, player.frames_written / rate - player.output_latency_s)
+        frames = getattr(player, "frames_written", 0)
+        if frames <= 0:
+            return 0.0
+        written_s = frames / rate
+        latency_s = max(0.0, float(getattr(player, "output_latency_s", 0.0) or 0.0))
+        floor_s = max(0.0, written_s - latency_s)
+        now_ns = time.monotonic_ns()
+        first_ns = getattr(player, "first_write_ns", 0) or 0
+        if self._playhead_clock_ns == 0:
+            if first_ns > 0 and now_ns >= first_ns:
+                elapsed_s = (now_ns - first_ns) / 1_000_000_000.0
+                buffer_fn = getattr(player, "_output_buffer_seconds", None)
+                buffer_s = float(buffer_fn()) if callable(buffer_fn) else 0.0
+                hw_delay_s = max(0.0, latency_s - buffer_s) if buffer_s > 0.0 else 0.0
+                onset_s = max(min(0.03, latency_s), hw_delay_s)
+                self._playhead_s = max(floor_s, min(written_s, max(0.0, elapsed_s - onset_s)))
+            else:
+                self._playhead_s = floor_s
+            self._playhead_clock_ns = now_ns
+        else:
+            dt_s = max(0.0, (now_ns - self._playhead_clock_ns) / 1_000_000_000.0)
+            self._playhead_clock_ns = now_ns
+            self._playhead_s = max(floor_s, min(written_s, self._playhead_s + dt_s))
+        return self._playhead_s
 
     async def finish_turn(self) -> bool:
         """Confirm only a turn that drained without cancellation or timeout."""

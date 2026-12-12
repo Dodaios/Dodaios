@@ -52,6 +52,7 @@ const LocalModelQuickstart = lazy(() => import("@/components/onboarding/localMod
 const LOCAL_SECTION = "ollama";
 
 const FAVORITES = "favorites";
+const EMPTY_STRINGS: readonly string[] = [];
 export function ComposerBrainPicker({
   value,
   groups,
@@ -109,7 +110,9 @@ export function ComposerBrainPicker({
   const [favorites, toggleFavorite, saveFavorites] = useFavoriteModels();
   const { order: modelOrder, save: saveModelOrder, reset: resetModelOrder } = useModelOrder();
   const [section, setSectionState] = useState(currentSection);
-  const preferences = useAgentRailPreferences();
+  const prefFavoritesOnly = useAgentRailPreferences((s) => (agentRail ? s.favoritesOnly : false));
+  const prefFavorites = useAgentRailPreferences((s) => (agentRail ? s.favorites : EMPTY_STRINGS));
+  const prefHidden = useAgentRailPreferences((s) => (agentRail ? s.hidden : EMPTY_STRINGS));
   const [showHidden, setShowHidden] = useState(false);
   const [actions, setActions] = useState<{ family: string; anchor: HTMLButtonElement; top: number } | null>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
@@ -138,8 +141,8 @@ export function ComposerBrainPicker({
       return { family, entries, options, selected, brand, uninstalled };
     });
   }, [sections, providerOrder, access]);
-  const favoritesOnly = agentRail && preferences.favoritesOnly && !showHidden;
-  const hasHidden = agentRail && families.some(({ family }) => preferences.hidden.includes(family));
+  const favoritesOnly = agentRail && prefFavoritesOnly && !showHidden;
+  const hasHidden = agentRail && families.some(({ family }) => prefHidden.includes(family));
   // The providers with at least one starred model.
   const withStars = useMemo(() => new Set(groups
     .filter((group) => [...group.options, ...(group.more?.options ?? [])].some(({ value: model }) => favorites.includes(model)))
@@ -147,11 +150,11 @@ export function ComposerBrainPicker({
   const railFamilies = useMemo(() => {
     if (!agentRail) return families;
     return families.filter(({ family, entries }) => showHidden
-      ? preferences.hidden.includes(family)
-      : !preferences.hidden.includes(family)
-        && (!favoritesOnly || preferences.favorites.includes(family) || entries.some(({ id }) => withStars.has(id))))
+      ? prefHidden.includes(family)
+      : !prefHidden.includes(family)
+        && (!favoritesOnly || prefFavorites.includes(family) || entries.some(({ id }) => withStars.has(id))))
       .sort((a, b) => Number(a.uninstalled) - Number(b.uninstalled));
-  }, [agentRail, families, showHidden, favoritesOnly, preferences.hidden, preferences.favorites, withStars]);
+  }, [agentRail, families, showHidden, favoritesOnly, prefHidden, prefFavorites, withStars]);
   const activeFamily = railFamilies.find((entry) => entry.entries.some((s) => s.id === section)) ?? railFamilies[0];
   const activeSection = activeFamily?.selected.id;
   const activeConnect = activeFamily?.selected.connect;
@@ -206,12 +209,12 @@ export function ComposerBrainPicker({
   const railGroups = useMemo(() => {
     const ids = new Set(railFamilies.flatMap(({ entries }) => entries.map(({ id }) => id)));
     // A starred agent without a starred model shows all of them.
-    const whole = new Set(railFamilies.filter(({ family }) => preferences.favorites.includes(family))
+    const whole = new Set(railFamilies.filter(({ family }) => prefFavorites.includes(family))
       .flatMap(({ entries }) => entries.map(({ id }) => id)).filter((id) => !withStars.has(id)));
     return starred.filter(({ id }) => ids.has(id)).map((group) => favoritesOnly && !whole.has(group.id)
       ? { ...group, options: group.options.filter((option) => favorites.includes(option.value)), more: undefined }
       : group);
-  }, [railFamilies, starred, favoritesOnly, withStars, favorites, preferences.favorites]);
+  }, [railFamilies, starred, favoritesOnly, withStars, favorites, prefFavorites]);
 
   const browseGroups = useMemo<ComboboxGroup[]>(() => {
     if (!agentRail && section === FAVORITES) {
@@ -292,7 +295,7 @@ export function ComposerBrainPicker({
           if (!agentRail) setSection(FAVORITES);
           else {
             setShowHidden(false);
-            if (!showHidden || !preferences.favoritesOnly) preferences.toggleFilter();
+            if (!showHidden || !prefFavoritesOnly) useAgentRailPreferences.getState().toggleFilter();
           }
         }}
         testId="composer-model-rail-favorites"
@@ -319,7 +322,7 @@ export function ComposerBrainPicker({
           testId={`composer-model-rail-${s.id}`}
         >
           <span className={cn("inline-flex scale-[1.3]", agentRail && uninstalled && "grayscale")}>{s.icon}</span>
-          {agentRail && !favoritesOnly && !showHidden && preferences.favorites.includes(family) &&
+          {agentRail && !favoritesOnly && !showHidden && prefFavorites.includes(family) &&
             <Star className="absolute right-0 top-0 h-2.5 w-2.5 fill-current text-warning" aria-hidden />}
         </RailButton>
       ))}
@@ -346,17 +349,17 @@ export function ComposerBrainPicker({
       }}>
       <p className="px-2 py-1 text-xs text-muted-foreground">{actionFamily.brand.label}</p>
       {!showHidden && <button type="button" className={actionRow} onClick={() => {
-        const wasFavorite = preferences.favorites.includes(actions.family);
+        const wasFavorite = prefFavorites.includes(actions.family);
         finishActions(actions.anchor, !favoritesOnly || !wasFavorite);
-        preferences.toggleFavorite(actions.family);
+        useAgentRailPreferences.getState().toggleFavorite(actions.family);
       }}>
         <Star className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        {t(preferences.favorites.includes(actions.family) ? "agent_chat.favorite_remove" : "agent_chat.favorite_add")}
+        {t(prefFavorites.includes(actions.family) ? "agent_chat.favorite_remove" : "agent_chat.favorite_add")}
       </button>}
       <button type="button" className={actionRow} onClick={() => {
         finishActions(actions.anchor, false);
         if (showHidden && railFamilies.length === 1) setShowHidden(false);
-        preferences.toggleHidden(actions.family);
+        useAgentRailPreferences.getState().toggleHidden(actions.family);
       }}>
         {showHidden ? <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden /> : <EyeOff className="h-3.5 w-3.5 shrink-0" aria-hidden />}
         {t(showHidden ? "ide_threads.restore_agent" : "ide_threads.hide_agent")}

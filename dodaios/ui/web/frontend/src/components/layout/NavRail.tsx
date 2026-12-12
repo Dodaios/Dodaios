@@ -3,8 +3,11 @@ import { House, type LucideIcon } from "lucide-react";
 
 import { NodesIcon, CaptureIcon, ExtensionsIcon, FactoryIcon, FolioIcon, SpeechIcon } from "@/components/icons/sectionIcons";
 import { QuickTooltip } from "@/components/ui/tooltip";
+import { useSectionPrefetch } from "@/hooks/useSectionPrefetch";
 import { useT } from "@/i18n";
+import { sectionPrefetch } from "@/lib/sectionPrefetch";
 import { cn } from "@/lib/utils";
+import { isWindowPaused } from "@/lib/windowActivity";
 import { useEventStore, type SectionId } from "@/store/events";
 import { useNavSidebarStore } from "@/store/navSidebar";
 import { IDE_SECTIONS } from "@/lib/ideSections";
@@ -96,6 +99,50 @@ function RailNotices() {
  * maintainer could not tell what the rail was showing. Artifacts have their
  * page one icon above.
  */
+/** Top frequent destinations warmed gently during idle time (JS + locale only, zero API fetches). */
+const IDLE_WARM_SECTIONS: readonly SectionId[] = [
+  "plugins",
+  "dictation",
+  "marketplace",
+  "profile",
+  "visualization",
+  "folio",
+];
+
+function NavRailShortcut({
+  item,
+  active,
+  onSelect,
+}: {
+  item: (typeof SHORTCUTS)[number];
+  active: SectionId;
+  onSelect: (id: SectionId) => void;
+}) {
+  const t = useT();
+  const { id, labelKey, Icon, also } = item;
+  const here = active === id || also.includes(active);
+  const label = t(labelKey);
+  const prefetch = useSectionPrefetch(id);
+  return (
+    <li>
+      <Named name={label}>
+        <button
+          type="button"
+          {...prefetch}
+          data-testid={`sidebar-shortcut-${id}`}
+          data-tour={`nav-${item.id}`}
+          onClick={() => onSelect(id)}
+          aria-label={label}
+          aria-current={here ? "page" : undefined}
+          className={cn(RAIL_BUTTON, here && RAIL_BUTTON_ON)}
+        >
+          <Icon aria-hidden strokeWidth={1.75} className={RAIL_GLYPH} />
+        </button>
+      </Named>
+    </li>
+  );
+}
+
 export function NavRail({ railed = false }: {
   /** The list is folded away, so the assistant stands on the rail, under the house. */
   railed?: boolean;
@@ -103,12 +150,55 @@ export function NavRail({ railed = false }: {
   const t = useT();
   const active = useEventStore((s) => s.activeSection);
   const setActive = useEventStore((s) => s.setActiveSection);
+  const homePrefetch = useSectionPrefetch("agentic-ide");
   const homeLabel = t("topbar.nav_home");
   // With the assistant on the rail too, its own tile says that its chat is open.
   const home = isHome(active) && !(railed && active === "chats");
   useEffect(() => {
     if (isHome(active)) lastHome = active;
   }, [active]);
+
+  // Gentle post-boot idle warm-up for top nav destinations (JS chunk + locale
+  // only, one at a time, only while visible & idle, skipped in test mode).
+  useEffect(() => {
+    if (import.meta.env.MODE === "test") return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let idleId: number | null = null;
+    let index = 0;
+
+    const runNext = () => {
+      if (cancelled || index >= IDLE_WARM_SECTIONS.length) return;
+      const step = () => {
+        idleId = null;
+        if (cancelled) return;
+        if (isWindowPaused() || document.hidden) {
+          timer = setTimeout(runNext, 2_000);
+          return;
+        }
+        const nextSection = IDLE_WARM_SECTIONS[index++];
+        void sectionPrefetch.prefetchChunkOnly(nextSection).finally(() => {
+          if (!cancelled && index < IDLE_WARM_SECTIONS.length) {
+            timer = setTimeout(runNext, 450);
+          }
+        });
+      };
+      if (typeof window.requestIdleCallback === "function") {
+        idleId = window.requestIdleCallback(step, { timeout: 2_000 });
+      } else {
+        timer = setTimeout(step, 200);
+      }
+    };
+
+    timer = setTimeout(runNext, 2_000);
+    return () => {
+      cancelled = true;
+      if (timer !== null) clearTimeout(timer);
+      if (idleId !== null && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleId);
+      }
+    };
+  }, []);
 
   return (
     // Fills the column, so the notices under the shortcuts can count the height left to them.
@@ -117,29 +207,24 @@ export function NavRail({ railed = false }: {
         <ul className="m-0 flex list-none flex-col items-center gap-2 p-0">
           <li>
             <Named name={homeLabel}>
-              <button type="button" data-testid="sidebar-home" aria-label={homeLabel} aria-current={home ? "true" : undefined}
+              <button type="button" {...homePrefetch} data-testid="sidebar-home" aria-label={homeLabel} aria-current={home ? "true" : undefined}
                 onClick={goHome} className={cn(RAIL_BUTTON, home && RAIL_BUTTON_ON)}>
                 <House aria-hidden strokeWidth={1.75} className={RAIL_GLYPH} />
               </button>
             </Named>
           </li>
           {railed && <li><AssistantRow railed /></li>}
-          {SHORTCUTS.map((item) => {
-            const { id, labelKey, Icon, also } = item;
-            const here = active === id || also.includes(active);
-            const label = t(labelKey);
-            return (
-              <li key={id}>
-                <Named name={label}>
-                  <button type="button" data-testid={`sidebar-shortcut-${id}`} data-tour={`nav-${item.id}`} onClick={() => setActive(id)}
-                    aria-label={label} aria-current={here ? "page" : undefined}
-                    className={cn(RAIL_BUTTON, here && RAIL_BUTTON_ON)}>
-                    <Icon aria-hidden strokeWidth={1.75} className={RAIL_GLYPH} />
-                  </button>
-                </Named>
-              </li>
-            );
-          })}
+          {SHORTCUTS.map((item) => (
+            <NavRailShortcut
+              key={item.id}
+              item={item}
+              active={active}
+              onSelect={(id) => {
+                if (id === "plugins") useNavSidebarStore.getState().setExtensionsCollapsed(false);
+                setActive(id);
+              }}
+            />
+          ))}
         </ul>
       </nav>
       <RailNotices />

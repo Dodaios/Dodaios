@@ -28,12 +28,13 @@ objects, cancellation, remote placement, rollover) in one place.
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final, Protocol
 
@@ -45,6 +46,12 @@ from dodaios.agent_chat.subagent_events import (
     parse_launch_receipt,
 )
 from dodaios.agent_chat.turn_errors import gateway_unavailable_reason
+from dodaios.agent_chat.usage_telemetry import (
+    LiveUsageTracker,
+    has_meaningful_usage,
+    is_plausible_context,
+    normalize_usage,
+)
 from dodaios.core.mcp_names import CLI_TOOL_PREFIX, TOOLS_SERVER_NAMES, cli_tool_name
 
 log = logging.getLogger(__name__)
@@ -94,6 +101,9 @@ _ENDED_BY_RUNTIME: Final[str] = "The runtime ended the run before it finished."
 #: Replies a runtime keeps out of the chat on purpose (OpenClaw's silent tokens).
 _SILENT_REPLY: Final[re.Pattern[str]] = re.compile(r"^\W*(NO_REPLY|HEARTBEAT_OK)\W*$")
 
+#: Reasoning effort levels from lightest to deepest, for snapping onto narrower ladders.
+_EFFORT_ORDER: Final[tuple[str, ...]] = ("low", "medium", "high", "xhigh", "max")
+
 
 class AcpIO(Protocol):
     """What a turn needs from its host."""
@@ -105,6 +115,64 @@ class AcpIO(Protocol):
     async def ask(self, call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
         """Answer ``allow`` / ``allow_always`` / ``deny`` / ``cancel``."""
         ...
+
+
+def _mcp_servers_from_meta(raw_servers: Any) -> list[McpServer]:
+    servers: list[McpServer] = []
+    for raw in raw_servers or ():
+        if not isinstance(raw, Mapping):
+            continue
+        servers.append(
+            McpServer(
+                name=str(raw.get("name") or ""),
+                url=str(raw.get("url") or ""),
+                headers={str(k): str(v) for k, v in (raw.get("headers") or {}).items()},
+                command=str(raw.get("command") or ""),
+                args=[str(a) for a in (raw.get("args") or ())],
+                env={str(k): str(v) for k, v in (raw.get("env") or {}).items()},
+            )
+        )
+    return servers
+
+
+def _opt_str(data: Mapping[str, Any], key: str) -> str | None:
+    value = data.get(key)
+    return str(value) if value else None
+
+
+def _opt_dict(data: Mapping[str, Any], key: str) -> dict[str, Any] | None:
+    value = data.get(key)
+    return dict(value) if isinstance(value, Mapping) else None
+
+
+def _acp_turn_from_hosted_meta(
+    cls: type[AcpTurn], turn_id: str, data: Mapping[str, Any]
+) -> AcpTurn:
+    raw_window = data.get("context_window")
+    return cls(
+        turn_id=turn_id,
+        cwd=str(data.get("cwd") or ""),
+        prompt_text=str(data.get("prompt_text") or ""),
+        resume=_opt_str(data, "resume"),
+        mcp_servers=_mcp_servers_from_meta(data.get("mcp_servers")),
+        auto_allow=bool(data.get("auto_allow")),
+        auto_deny=bool(data.get("auto_deny")),
+        always_ask=bool(data.get("always_ask")),
+        client_name=str(data.get("client_name") or "dodaios"),
+        client_version=str(data.get("client_version") or ""),
+        report_session=_opt_str(data, "report_session"),
+        session_meta=_opt_dict(data, "session_meta"),
+        prompt_meta=_opt_dict(data, "prompt_meta"),
+        mode=str(data.get("mode") or ""),
+        model=str(data.get("model") or ""),
+        effort=str(data.get("effort") or ""),
+        supported_mcp_only=bool(data.get("supported_mcp_only")),
+        idle_limit=bool(data.get("idle_limit", True)),
+        sign_in_hint=str(data.get("sign_in_hint") or ""),
+        runner=str(data.get("runner") or ""),
+        context_window=int(raw_window) if isinstance(raw_window, int) else None,
+        context_model=str(data.get("context_model") or ""),
+    )
 
 
 @dataclass(slots=True)
@@ -148,23 +216,147 @@ def normalize_tool_name(name: str) -> str:
     return name
 
 
-def _content_text(content: Any) -> str:
+_ACP_REASONING_TYPES: Final[frozenset[str]] = frozenset(
+    {"think", "thinking", "thought", "reasoning", "redacted_thinking"}
+)
+
+
+def _reasoning_block_text(block: dict[str, Any]) -> str:
+    if str(block.get("type") or "").strip().lower() == "redacted_thinking":
+        return ""
+    return str(
+        block.get("thinking")
+        or block.get("thought")
+        or block.get("reasoning")
+        or block.get("text")
+        or ""
+    )
+
+
+def _content_text(content: Any, *, include_reasoning: bool = False) -> str:
     """Text of an ACP content block, a list of them, or a tool-call content list."""
     if content is None:
         return ""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(_content_text(item) for item in content)
-    if isinstance(content, dict):
-        if content.get("type") == "text":
-            return str(content.get("text") or "")
-        if content.get("type") == "content":
-            return _content_text(content.get("content"))
-        if content.get("type") == "diff":
-            return f"edited {content.get('path') or 'a file'}"
-        if "text" in content:
-            return str(content.get("text") or "")
+        return "".join(_content_text(item, include_reasoning=include_reasoning) for item in content)
+    if not isinstance(content, dict):
+        return ""
+    btype = str(content.get("type") or "").strip().lower()
+    if btype in _ACP_REASONING_TYPES:
+        return _reasoning_block_text(content) if include_reasoning else ""
+    if btype == "text":
+        return str(content.get("text") or "")
+    if btype == "content":
+        return _content_text(content.get("content"), include_reasoning=include_reasoning)
+    if btype == "diff":
+        return f"edited {content.get('path') or 'a file'}"
+    return str(content.get("text") or "") if "text" in content else ""
+
+
+_ACP_DIFF_TEXT_CAP: Final[int] = 6_000
+_ACP_DIFF_PATCH_CAP: Final[int] = 16_000
+_ACP_DIFF_MAX_SOURCE_CHARS: Final[int] = 500_000
+_ACP_DIFF_MAX_ITEMS: Final[int] = 8
+
+
+def _normalize_acp_diff_path(raw: Any) -> str:
+    path = str(raw or "")
+    # ACP servers on Windows sometimes emit ``/C:/path/to/file``.
+    if len(path) >= 3 and path[0] == "/" and path[1].isalpha() and path[2] == ":":
+        return path[1:]
+    return path
+
+
+def _compact_acp_diff(path: str, old_text: str, new_text: str) -> dict[str, Any] | None:
+    """Keep small diffs verbatim and emit a unified patch for larger files.
+
+    Slicing ``oldText`` / ``newText`` at a fixed offset drops edits past that
+    offset and invents phantom deletions at the cut; emitting a real unified
+    diff preserves every hunk and exact added/removed line counts.
+    """
+    if len(old_text) <= _ACP_DIFF_TEXT_CAP and len(new_text) <= _ACP_DIFF_TEXT_CAP:
+        return {"path": path, "oldText": old_text, "newText": new_text}
+    if len(old_text) + len(new_text) > _ACP_DIFF_MAX_SOURCE_CHARS:
+        return None
+    label = path or "file"
+    patch_lines = list(
+        difflib.unified_diff(
+            old_text.splitlines(),
+            new_text.splitlines(),
+            fromfile=f"a/{label}",
+            tofile=f"b/{label}",
+            n=3,
+            lineterm="",
+        )
+    )
+    if not patch_lines:
+        return None
+    added = sum(1 for line in patch_lines if line.startswith("+") and not line.startswith("+++ "))
+    removed = sum(1 for line in patch_lines if line.startswith("-") and not line.startswith("--- "))
+    kept: list[str] = []
+    size = 0
+    truncated = 0
+    for index, line in enumerate(patch_lines):
+        step = len(line) + (1 if kept else 0)
+        if size + step > _ACP_DIFF_PATCH_CAP and kept:
+            truncated = len(patch_lines) - index
+            break
+        kept.append(line)
+        size += step
+    entry: dict[str, Any] = {
+        "path": path,
+        "patch": "\n".join(kept),
+        "added": added,
+        "removed": removed,
+    }
+    if not old_text.strip():
+        entry["created"] = True
+    if truncated > 0:
+        entry["truncated"] = truncated
+    return entry
+
+
+def _acp_diff_blocks(content: Any) -> list[dict[str, Any]]:
+    """Extract structured ACP ``diff`` content blocks that carry text changes."""
+    if isinstance(content, list):
+        out: list[dict[str, Any]] = []
+        for item in content:
+            out.extend(_acp_diff_blocks(item))
+            if len(out) >= _ACP_DIFF_MAX_ITEMS:
+                return out[:_ACP_DIFF_MAX_ITEMS]
+        return out
+    if not isinstance(content, dict):
+        return []
+    btype = str(content.get("type") or "").strip().lower()
+    if btype == "content":
+        return _acp_diff_blocks(content.get("content"))
+    if btype != "diff":
+        return []
+    old_text = content.get("oldText")
+    new_text = content.get("newText")
+    if not isinstance(old_text, str) and not isinstance(new_text, str):
+        return []
+    compact = _compact_acp_diff(
+        _normalize_acp_diff_path(content.get("path")),
+        old_text if isinstance(old_text, str) else "",
+        new_text if isinstance(new_text, str) else "",
+    )
+    return [compact] if compact is not None else []
+
+
+def _reasoning_text_only(content: Any) -> str:
+    """Extract only reasoning-typed blocks carried inside an ACP message chunk."""
+    if isinstance(content, list):
+        return "".join(_reasoning_text_only(item) for item in content)
+    if not isinstance(content, dict):
+        return ""
+    btype = str(content.get("type") or "").strip().lower()
+    if btype in _ACP_REASONING_TYPES:
+        return _reasoning_block_text(content)
+    if btype == "content":
+        return _reasoning_text_only(content.get("content"))
     return ""
 
 
@@ -220,6 +412,8 @@ class AcpTurn:
     #: The model picked for this turn, checked against the session's own model
     #: option where it has one. A family name ("opus") matches its members.
     model: str = ""
+    #: Reasoning effort picked for this turn (``thought_level`` configOption).
+    effort: str = ""
     #: Leave out HTTP tool servers the agent did not say it can use.
     supported_mcp_only: bool = False
     #: False: a silent agent is never stopped once its session is open.
@@ -228,9 +422,23 @@ class AcpTurn:
     sign_in_hint: str = ""
     #: Optional callback receiving ``available_commands_update`` command dicts.
     on_commands: Callable[[list[dict[str, Any]]], None] | None = None
+    #: Optional callback receiving native titles from ``session_info_update``.
+    on_title: Callable[[str], None] | None = None
+    #: Coding-agent runner name (``agy-cli``, ``devin-cli``, ``hermes-cli``, ``openclaw-cli``).
+    runner: str = ""
+    #: Known context window size from the runtime route, if any.
+    context_window: int | None = None
+    #: Model id reported in ``context_usage`` when not switching via ACP ``_plan_model``.
+    context_model: str = ""
+    #: Optional gateway usage snapshot ``() -> (usage, ctx_used, ctx_window, model)``.
+    usage_snapshot: Callable[[], tuple[dict[str, int], int, int | None, str]] | None = None
+    #: Inline ``(mime, base64)`` image blocks attached when ``promptCapabilities.image`` is true.
+    image_blocks: list[tuple[str, str]] = field(default_factory=list)
 
     # --- fields the CLI runner reads after the turn ---
     vendor_session: str | None = None
+    #: Latest native session title announced by ``session_info_update``.
+    cli_title: str = ""
     status: str = "done"
     error: str | None = None
     usage: dict[str, int] = field(default_factory=dict)
@@ -243,12 +451,15 @@ class AcpTurn:
     #: The runtime answered ``session/prompt`` with a result: its process and
     #: the Gateway behind it work, whatever the turn's own outcome.
     prompt_answered: bool = False
+    #: Shared live usage/context tracker synced with ``UsageWatch`` and stream chunks.
+    usage_tracker: LiveUsageTracker | None = field(default=None, init=False)
 
     # --- what the agent announced in ``initialize`` ---
     agent_name: str = ""
     agent_version: str = ""
     can_load: bool = False
     can_http_mcp: bool = False
+    can_image: bool = False
 
     #: Requests to be confirmed before the prompt: ``(request, what failed)``.
     _setup: list[tuple[dict[str, Any], str]] = field(default_factory=list, init=False)
@@ -295,6 +506,47 @@ class AcpTurn:
         request = self._session_request()
         return frame_line(request) if request is not None else ""
 
+    def to_hosted_meta(self) -> dict[str, Any]:
+        """Serializable turn config so a restarted app can rebuild this state."""
+        return {
+            "cwd": self.cwd,
+            "prompt_text": self.prompt_text,
+            "resume": self.resume,
+            "mcp_servers": [
+                {
+                    "name": server.name,
+                    "url": server.url,
+                    "headers": dict(server.headers),
+                    "command": server.command,
+                    "args": list(server.args),
+                    "env": dict(server.env),
+                }
+                for server in self.mcp_servers
+            ],
+            "auto_allow": self.auto_allow,
+            "auto_deny": self.auto_deny,
+            "always_ask": self.always_ask,
+            "client_name": self.client_name,
+            "client_version": self.client_version,
+            "report_session": self.report_session,
+            "session_meta": dict(self.session_meta) if self.session_meta else None,
+            "prompt_meta": dict(self.prompt_meta) if self.prompt_meta else None,
+            "mode": self.mode,
+            "model": self.model,
+            "effort": self.effort,
+            "supported_mcp_only": self.supported_mcp_only,
+            "idle_limit": self.idle_limit,
+            "sign_in_hint": self.sign_in_hint,
+            "runner": self.runner,
+            "context_window": self.context_window,
+            "context_model": self.context_model,
+        }
+
+    @classmethod
+    def from_hosted_meta(cls, turn_id: str, data: Mapping[str, Any]) -> AcpTurn:
+        """Rebuild an ``AcpTurn`` from :meth:`to_hosted_meta` after a restart."""
+        return _acp_turn_from_hosted_meta(cls, turn_id, data)
+
     @property
     def acp_session(self) -> str:
         """The ACP session the turn ran in ("" before it opened)."""
@@ -332,12 +584,13 @@ class AcpTurn:
         info = res.get("agentInfo") if isinstance(res.get("agentInfo"), dict) else {}
         self.agent_name = str(info.get("name") or "")
         self.agent_version = str(info.get("version") or "")
-        caps = (
-            res.get("agentCapabilities") if isinstance(res.get("agentCapabilities"), dict) else {}
-        )
+        raw_caps = res.get("agentCapabilities")
+        caps: dict[str, Any] = raw_caps if isinstance(raw_caps, dict) else {}
         self.can_load = bool(caps.get("loadSession"))
         mcp = caps.get("mcpCapabilities")
         self.can_http_mcp = isinstance(mcp, dict) and bool(mcp.get("http"))
+        prompt_caps = caps.get("promptCapabilities")
+        self.can_image = isinstance(prompt_caps, dict) and bool(prompt_caps.get("image"))
 
     def _session_request(self) -> dict[str, Any] | None:
         """``session/load`` or ``session/new``; ``None`` when the turn failed instead."""
@@ -353,9 +606,16 @@ class AcpTurn:
         return _request(_SESSION_ID, "session/new", self._session_params())
 
     def _prompt_request(self) -> dict[str, Any]:
+        prompt_blocks: list[dict[str, Any]] = []
+        if self.can_image and self.image_blocks:
+            prompt_blocks.extend(
+                {"type": "image", "mimeType": mime, "data": data}
+                for mime, data in self.image_blocks
+            )
+        prompt_blocks.append({"type": "text", "text": self.prompt_text})
         params: dict[str, Any] = {
             "sessionId": self._acp_session,
-            "prompt": [{"type": "text", "text": self.prompt_text}],
+            "prompt": prompt_blocks,
         }
         if self.prompt_meta:
             params["_meta"] = dict(self.prompt_meta)
@@ -372,11 +632,15 @@ class AcpTurn:
     def _plan_setup(self, session: dict[str, Any]) -> str:
         """Queue what must be set before the prompt; returns why the turn cannot run.
 
-        The model comes first: changing it may reset the mode.
+        The model comes first: changing it may reset the effort or mode.
         """
         problem = self._plan_model(session) if self.model else ""
-        if problem or not self.mode:
+        if problem:
             return problem
+        if self.effort:
+            self._plan_effort(session)
+        if not self.mode:
+            return ""
         reported = session.get("modes")
         modes: dict[str, Any] = reported if isinstance(reported, dict) else {}
         offered = {
@@ -390,6 +654,40 @@ class AcpTurn:
         if self._setup or modes.get("currentModeId") != self.mode:
             self._add_setup("session/set_mode", {"modeId": self.mode}, failed)
         return ""
+
+    def _plan_effort(self, session: dict[str, Any]) -> None:
+        """Queue a reasoning-effort switch when the session exposes ``thought_level``."""
+        options = session.get("configOptions")
+        option = next(
+            (
+                item
+                for item in (options if isinstance(options, list) else [])
+                if isinstance(item, dict)
+                and (item.get("category") == "thought_level" or item.get("id") == "thought_level")
+            ),
+            None,
+        )
+        if option is None:
+            return
+        names = _option_names(option.get("options"))
+        if not names:
+            return
+        by_lower = {value.lower(): value for value in names}
+        wanted = self.effort.strip().lower()
+        chosen = by_lower.get(wanted)
+        if chosen is None and wanted in _EFFORT_ORDER:
+            idx = _EFFORT_ORDER.index(wanted)
+            lower = [by_lower[lvl] for lvl in _EFFORT_ORDER[: idx + 1] if lvl in by_lower]
+            chosen = lower[-1] if lower else None
+        if chosen is None:
+            return
+        current = str(option.get("currentValue") or "")
+        if self._setup or chosen != current:
+            self._add_setup(
+                "session/set_config_option",
+                {"configId": str(option.get("id") or "thought_level"), "value": chosen},
+                f"The agent could not switch to reasoning effort '{self.effort}'.",
+            )
 
     def _plan_model(self, session: dict[str, Any]) -> str:
         """Queue a model switch when the session runs on another one."""
@@ -442,9 +740,19 @@ class AcpTurn:
             if "id" in obj and obj.get("id") is not None:
                 await self._on_agent_request(obj, method, io)
             elif method == "session/update":
-                params = obj.get("params") if isinstance(obj.get("params"), dict) else {}
+                raw_params = obj.get("params")
+                params: dict[str, Any] = (
+                    raw_params if isinstance(raw_params, dict) else {}
+                )
                 if not self._replaying:
                     await self._on_update(params, io)
+                else:
+                    sent = params.get("update")
+                    if (
+                        isinstance(sent, dict)
+                        and sent.get("sessionUpdate") == "session_info_update"
+                    ):
+                        self._on_session_info(sent)
             return
         if "id" in obj:
             await self._on_response(obj, io)
@@ -491,6 +799,7 @@ class AcpTurn:
             self._fail("ACP session/new returned no session id")
             return
         self.vendor_session = self.report_session or self._acp_session
+        self._capture_session_model(res)
         problem = self._plan_setup(res)
         if problem:
             self._fail(problem)
@@ -520,7 +829,15 @@ class AcpTurn:
         res = result if isinstance(result, dict) else {}
         self.prompt_answered = True
         self.stop_reason = str(res.get("stopReason") or "")
-        self._take_usage(res.get("usage"))
+        usage_ev = self._take_usage(res.get("usage"), from_prompt_result=True)
+        if usage_ev is not None:
+            await io.emit(usage_ev)
+        await self._sync_gateway_usage(io)
+        tracker = self._tracker()
+        if not tracker.prefer_watcher_context:
+            ctx_ev = tracker.finish_context_event()
+            if ctx_ev is not None:
+                await io.emit(ctx_ev)
         if self._failure_reply:
             self._fail(self._failure_reply.strip())
             return
@@ -658,79 +975,92 @@ class AcpTurn:
 
     # ----------------------------------------------------------------- updates
 
+    async def _on_message_chunk(self, raw_content: Any, io: AcpIO) -> None:
+        thought = _reasoning_text_only(raw_content)
+        if thought:
+            await self._flush_text(io)
+            await self._emit_thought_delta(thought, io)
+        text = _content_text(raw_content)
+        if not text:
+            return
+        await self._flush_thought(io)
+        if self._failure_reply:
+            # The rest of a failure notice that arrived in several chunks.
+            self._failure_reply += text
+            return
+        reason = _failure_reason(text, self.failure_replies)
+        if reason:
+            # The runtime's own failure notice, not the model's answer.
+            self._failure_reply = reason
+            return
+        if not self._text_id:
+            self._text_id = f"acp-{self.turn_id}-{uuid.uuid4().hex[:8]}"
+        self._text_parts.append(text)
+        await io.emit(
+            make_event(
+                "text_delta",
+                {"turn_id": self.turn_id, "message_id": self._text_id, "text": text},
+            )
+        )
+        await self._emit_stream_usage(len(text), io)
+
     async def _on_update(self, params: dict[str, Any], io: AcpIO) -> None:
         sent = params.get("update")
         update: dict[str, Any] = sent if isinstance(sent, dict) else {}
         kind = str(update.get("sessionUpdate") or "")
         if kind == "agent_message_chunk":
-            await self._flush_thought(io)
-            text = _content_text(update.get("content"))
-            if self._failure_reply:
-                # The rest of a failure notice that arrived in several chunks.
-                self._failure_reply += text
-                return
-            reason = _failure_reason(text, self.failure_replies)
-            if reason:
-                # The runtime's own failure notice, not the model's answer.
-                self._failure_reply = reason
-                return
+            await self._on_message_chunk(update.get("content"), io)
+        elif kind == "agent_thought_chunk":
+            text = _content_text(update.get("content"), include_reasoning=True)
             if text:
-                if not self._text_id:
-                    self._text_id = f"acp-{self.turn_id}-{uuid.uuid4().hex[:8]}"
-                self._text_parts.append(text)
-                await io.emit(
-                    make_event(
-                        "text_delta",
-                        {"turn_id": self.turn_id, "message_id": self._text_id, "text": text},
-                    )
-                )
-            return
-        if kind == "agent_thought_chunk":
-            text = _content_text(update.get("content"))
-            if text:
-                if self._thought_started is None:
-                    self._thought_started = time.perf_counter()
-                    await io.emit(
-                        make_event(
-                            "reasoning_started",
-                            {"turn_id": self.turn_id, "message_id": f"think-{self.turn_id}"},
-                        )
-                    )
-                self._thought_parts.append(text)
-                await io.emit(
-                    make_event("reasoning_delta", {"turn_id": self.turn_id, "text": text})
-                )
-            return
+                await self._flush_text(io)
+                await self._emit_thought_delta(text, io)
+        elif kind in ("tool_call", "tool_call_update"):
+            await self._on_tool_update(kind, update, io)
+        else:
+            await self._on_meta_update(kind, update, io)
+
+    async def _on_tool_update(self, kind: str, update: dict[str, Any], io: AcpIO) -> None:
         if kind == "tool_call":
             await self._flush_thought(io)
             await self._flush_text(io)
             await self._tool_start(update, io)
-            await self._tool_finish_if_done(update, io)
-            return
-        if kind == "tool_call_update":
+        else:
             call_id = str(update.get("toolCallId") or "")
             if call_id and call_id not in self.emitted_tool_ids:
                 await self._flush_text(io)
                 await self._tool_start(update, io)
-            await self._tool_finish_if_done(update, io)
-            return
+        await self._tool_finish_if_done(update, io)
+
+    async def _on_meta_update(self, kind: str, update: dict[str, Any], io: AcpIO) -> None:
         if kind == "current_mode_update":
             await self._on_mode(update, io)
-            return
-        if kind == "usage_update":
-            self._take_usage(update)
-            if self.usage:
-                await io.emit(
-                    make_event("usage_delta", {"turn_id": self.turn_id, "usage": dict(self.usage)})
-                )
-            return
-        if kind == "plan":
+        elif kind == "usage_update":
+            ev = self._take_usage(update)
+            if ev is not None:
+                await io.emit(ev)
+        elif kind == "config_option_update":
+            self._capture_session_model(update)
+        elif kind == "plan":
             await self._on_todo_list(update, io)
-            return
-        if kind == "available_commands_update":
+        elif kind == "available_commands_update":
             self._on_available_commands(update)
+        elif kind == "session_info_update":
+            self._on_session_info(update)
+        # user_message_chunk: nothing the timeline shows.
+
+    def _on_session_info(self, update: dict[str, Any]) -> None:
+        from dodaios.core.native_title import clean_native_title
+
+        title = clean_native_title(update.get("title"))
+        if not title or title == self.cli_title:
             return
-        # session_info_update, user_message_chunk: nothing the timeline shows.
+        self.cli_title = title
+        if self.on_title is not None:
+            try:
+                self.on_title(title)
+            except Exception:  # broad-except: caller callback must never abort an ACP turn
+                log.debug("acp: on_title callback failed", exc_info=True)
 
     def _on_available_commands(self, update: dict[str, Any]) -> None:
         if self.on_commands is None:
@@ -793,7 +1123,13 @@ class AcpTurn:
         if call_id in self.emitted_tool_ids:
             return
         name = normalize_tool_name(_tool_name(update))
-        args = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
+        raw_input = update.get("rawInput")
+        raw_args = update.get("args")
+        args = (
+            raw_input
+            if isinstance(raw_input, dict)
+            else (raw_args if isinstance(raw_args, dict) else {})
+        )
         if not args and (path := _location_path(update)):
             # Hermes sends no input for its own file tools, only where they act.
             args = {"path": path}
@@ -821,6 +1157,7 @@ class AcpTurn:
                     self.turn_id,
                     call_id,
                     args,
+                    background=True if name.strip().lower() == "invoke_subagent" else None,
                     description="" if title.lower() == name.lower() else title,
                 )
             )
@@ -831,7 +1168,15 @@ class AcpTurn:
         if status not in {"completed", "failed"} or call_id in self._finished_tools:
             return
         self._finished_tools.add(call_id)
-        output = _content_text(update.get("content"))
+        diffs = _acp_diff_blocks(update.get("content"))
+        if diffs:
+            encoded = json.dumps({"diffs": diffs}, ensure_ascii=False)
+            while len(encoded) > 20_000 and len(diffs) > 1:
+                diffs = diffs[:-1]
+                encoded = json.dumps({"diffs": diffs}, ensure_ascii=False)
+            output = encoded if len(encoded) <= 20_000 else _content_text(update.get("content"))
+        else:
+            output = _content_text(update.get("content"))
         raw = update.get("rawOutput")
         if not output and raw is not None:
             output = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
@@ -944,6 +1289,19 @@ class AcpTurn:
             )
         )
 
+    async def _emit_thought_delta(self, text: str, io: AcpIO) -> None:
+        if self._thought_started is None:
+            self._thought_started = time.perf_counter()
+            await io.emit(
+                make_event(
+                    "reasoning_started",
+                    {"turn_id": self.turn_id, "message_id": f"think-{self.turn_id}"},
+                )
+            )
+        self._thought_parts.append(text)
+        await io.emit(make_event("reasoning_delta", {"turn_id": self.turn_id, "text": text}))
+        await self._emit_stream_usage(len(text), io)
+
     async def _flush_thought(self, io: AcpIO) -> None:
         if self._thought_started is None:
             return
@@ -963,25 +1321,153 @@ class AcpTurn:
             )
         )
 
-    def _take_usage(self, raw: Any) -> None:
+    def _tracker(self) -> LiveUsageTracker:
+        reported_model = self.context_model or self.model
+        if self.usage_tracker is None:
+            self.usage_tracker = LiveUsageTracker(
+                turn_id=self.turn_id,
+                runner=self.runner,
+                context_window=self.context_window,
+                context_model=reported_model,
+            )
+        else:
+            self.usage_tracker.turn_id = self.turn_id
+            if self.runner and not self.usage_tracker.runner:
+                self.usage_tracker.runner = self.runner
+            if reported_model and not self.usage_tracker.context_model:
+                self.usage_tracker.context_model = reported_model
+            if self.context_window and not self.usage_tracker.context_window:
+                self.usage_tracker.context_window = self.context_window
+        return self.usage_tracker
+
+    def _capture_session_model(self, payload: dict[str, Any]) -> None:
+        options = payload.get("configOptions")
+        if not isinstance(options, list):
+            return
+        for item in options:
+            if isinstance(item, dict) and item.get("category") == "model":
+                val = str(item.get("currentValue") or "").strip()
+                if val:
+                    self._tracker().context_model = val
+                    if not self.context_model:
+                        self.context_model = val
+                return
+
+    async def _emit_stream_usage(self, chars: int, io: AcpIO) -> None:
+        ev = self._tracker().note_stream_chars(chars)
+        if ev is not None:
+            await io.emit(ev)
+        await self._sync_gateway_usage(io)
+
+    async def _sync_gateway_usage(self, io: AcpIO) -> None:
+        if self.usage_snapshot is None:
+            return
+        try:
+            gw_usage, ctx_used, ctx_win, gw_model = self.usage_snapshot()
+        except Exception:  # broad-except: telemetry snapshot never fails a turn
+            log.debug("acp: gateway usage snapshot unreadable", exc_info=True)
+            return
+        if not gw_usage and ctx_used <= 0:
+            return
+        tracker = self._tracker()
+        if has_meaningful_usage(gw_usage):
+            for k, v in gw_usage.items():
+                if v > self.usage.get(k, 0):
+                    self.usage[k] = v
+        ev = tracker.note_cumulative_usage(
+            gw_usage,
+            model=gw_model or self.context_model or self.model,
+            context_used=ctx_used or None,
+            context_window=ctx_win or self.context_window,
+        )
+        if ev is not None:
+            await io.emit(ev)
+
+    def _record_acp_cost(self, raw: dict[str, Any], source: dict[str, Any]) -> None:
+        cost = raw.get("cost") if isinstance(raw.get("cost"), dict) else source.get("cost")
+        if not isinstance(cost, dict):
+            return
+        amount = cost.get("amount")
+        if isinstance(amount, int | float) and str(cost.get("currency") or "USD") == "USD":
+            self.cost_usd = float(amount)
+
+    def _acp_context_numbers(
+        self,
+        raw: dict[str, Any],
+        source: dict[str, Any],
+        *,
+        from_prompt_result: bool,
+    ) -> tuple[int, int | None]:
+        """Extract single-step context numbers from ACP ``usage_update``.
+
+        ``session/prompt`` response ``usage`` is turn-cumulative across every
+        tool-calling step in the turn, so it must NEVER be treated as current
+        context-window occupancy. Only explicit ``used`` / ``size`` fields from
+        ACP ``usage_update`` (when plausible against ``size``) describe the
+        context window.
+        """
+        if from_prompt_result:
+            return 0, None
+        used_raw = raw.get("used") if "used" in raw else source.get("used")
+        size_raw = raw.get("size") if "size" in raw else source.get("size")
+        ctx_win = (
+            int(size_raw)
+            if isinstance(size_raw, int | float) and not isinstance(size_raw, bool) and size_raw > 0
+            else self.context_window
+        )
+        ctx_used = (
+            int(used_raw)
+            if isinstance(used_raw, int | float) and not isinstance(used_raw, bool) and used_raw > 0
+            else 0
+        )
+        if not is_plausible_context(ctx_used, ctx_win):
+            ctx_used = 0
+        return ctx_used, ctx_win
+
+    def _take_usage(
+        self, raw: Any, *, from_prompt_result: bool = False
+    ) -> dict[str, Any] | None:
         """Read ACP usage (``usage_update`` or the prompt response's ``usage``)."""
         if not isinstance(raw, dict):
-            return
+            return None
+        nested = raw.get("usage")
+        source = nested if isinstance(nested, dict) else raw
+        norm = normalize_usage(source, input_includes_cache=False)
         for theirs, ours in (
             ("inputTokens", "input_tokens"),
             ("outputTokens", "output_tokens"),
-            ("cachedReadTokens", "cached_input_tokens"),
+            # ACP reports cachedReadTokens separately from uncached inputTokens.
+            ("cachedReadTokens", "cache_read_input_tokens"),
             ("cachedWriteTokens", "cache_write_input_tokens"),
             ("thoughtTokens", "reasoning_output_tokens"),
         ):
-            value = raw.get(theirs)
-            if isinstance(value, int | float):
+            value = source.get(theirs)
+            if isinstance(value, int | float) and not isinstance(value, bool):
                 self.usage[ours] = int(value)
-        cost = raw.get("cost")
-        if isinstance(cost, dict):
-            amount = cost.get("amount")
-            if isinstance(amount, int | float) and str(cost.get("currency") or "USD") == "USD":
-                self.cost_usd = float(amount)
+        aliases = {
+            "cache_creation_input_tokens": "cache_write_input_tokens",
+            "thinking_tokens": "reasoning_output_tokens",
+        }
+        for key, val in norm.items():
+            alias = aliases.get(key)
+            if key not in self.usage and (alias is None or alias not in self.usage) and val > 0:
+                self.usage[key] = val
+        self._record_acp_cost(raw, source)
+        ctx_used, ctx_win = self._acp_context_numbers(
+            raw, source, from_prompt_result=from_prompt_result
+        )
+        tracker = self._tracker()
+        active_model = self.context_model or self.model
+        if norm:
+            return tracker.note_cumulative_usage(
+                norm,
+                model=active_model,
+                context_used=ctx_used or None,
+                context_window=ctx_win,
+            )
+        if ctx_used > 0:
+            return tracker.note_context(ctx_used, ctx_win, active_model)
+        return None
 
     def _fail(self, message: str) -> None:
         self.status = "error"
@@ -1001,6 +1487,9 @@ def _tool_name(update: dict[str, Any]) -> str:
         value = meta.get(key)
         if isinstance(value, str) and value:
             return value
+    direct = update.get("name")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
     title = str(update.get("title") or "").strip()
     if title and _IDENTIFIER.match(title):
         return title

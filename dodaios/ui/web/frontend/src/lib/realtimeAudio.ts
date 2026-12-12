@@ -380,11 +380,14 @@ export class RealtimeAudioClient {
   private timedEpoch = 0;
   private playbackGeneration = 0;
   private lastTimedAudioEnd = -1;
+  private outputSampleRate = 24_000;
+  private binaryTimelineMs = 0;
   private readonly deviceTimeline = new DevicePlaybackTimeline();
   private readonly speechTimeline = new TimedSpeechTracker();
 
   private flushPlayback(): void {
     this.playbackGeneration += 1;
+    this.binaryTimelineMs = 0;
     this.deviceTimeline.clear();
     this.speechTimeline.clear();
     this.playbackNode?.port.postMessage({ type: "flush", generation: this.playbackGeneration });
@@ -1151,6 +1154,7 @@ export class RealtimeAudioClient {
 
   private setOutputRate(value: unknown): void {
     const providerRate = typeof value === "number" && value > 0 ? value : 24_000;
+    this.outputSampleRate = providerRate;
     const contextRate = this.ctx?.sampleRate ?? 48_000;
     this.playbackResampler = new StreamingPcm16Resampler(providerRate, contextRate);
   }
@@ -1164,10 +1168,16 @@ export class RealtimeAudioClient {
     this.browserSpeech.cancel();
     clearSpeechPlayback();
     if (!this.playbackResampler) this.setOutputRate(24_000);
+    let span = timing;
+    if (!span && this.timedOutput && pcm.byteLength >= 2) {
+      const durMs = (pcm.byteLength / 2) * 1000 / this.outputSampleRate;
+      span = { startMs: this.binaryTimelineMs, endMs: this.binaryTimelineMs + durMs };
+      this.binaryTimelineMs = span.endMs;
+    }
     const converted = this.playbackResampler?.process(pcm) ?? pcm;
     if (converted.byteLength === 0) return;
     const packet = this.timedOutput && this.ctx ? this.marker.arrive(converted.byteLength * 500 / this.ctx.sampleRate) : undefined;
-    this.playbackNode?.port.postMessage({ type: "pcm", data: converted, packet, ...timing }, [converted]);
+    this.playbackNode?.port.postMessage({ type: "pcm", data: converted, packet, ...span }, [converted]);
     this.lastPcmAt = performance.now();
     if (!this.options.browserAudio) this.cb.onAudio?.();
   }

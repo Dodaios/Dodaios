@@ -21,10 +21,10 @@ export async function threadFromTerminal(
   return session;
 }
 
-/** Copy a thread into a new one, optionally in a fresh git worktree. */
+/** Copy a thread into a new one, optionally up to a completed turn or in a fresh git worktree. */
 export async function forkAgentChatSession(
   sessionId: string,
-  input: { worktree?: boolean; name?: string; title?: string } = {},
+  input: { worktree?: boolean; name?: string; title?: string; up_to_turn_id?: string } = {},
 ): Promise<AgentChatSession> {
   const session = await json<AgentChatSession>(
     await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/fork`, {

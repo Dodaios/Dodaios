@@ -20,10 +20,12 @@ def chat(tmp_path):
     service.store.close()
 
 
-def _working(service: AgentChatService, surface: str, tmp_path) -> str:
+def _working(
+    service: AgentChatService, surface: str, tmp_path, *, provider: str = "claude-api"
+) -> str:
     """A session on ``surface`` whose turn is running."""
     session = service.store.create_session(
-        provider="claude-api", model="m", effort="", cwd=str(tmp_path), surface=surface
+        provider=provider, model="m", effort="", cwd=str(tmp_path), surface=surface
     )
     run = service_mod._Running("turn", asyncio.Event())
     run.setup_task = None
@@ -37,14 +39,21 @@ async def test_a_thread_turn_in_the_turn_host_survives_a_restart(chat, tmp_path,
     assert chat.turns_a_restart_would_end() == []
 
 
+async def test_a_lead_cli_turn_in_the_turn_host_survives_a_restart(chat, tmp_path, monkeypatch):
+    monkeypatch.setattr(turn_host_client, "host_available", lambda: True)
+    _working(chat, "jarvis", tmp_path, provider="antigravity")
+    assert chat.turns_a_restart_would_end() == []
+
+
 async def test_the_front_page_chat_and_a_created_agent_lose_their_turn(
     chat, tmp_path, monkeypatch
 ):
     monkeypatch.setattr(turn_host_client, "host_available", lambda: True)
     _working(chat, "agent", tmp_path)
-    lead = _working(chat, "jarvis", tmp_path)
+    _working(chat, "jarvis", tmp_path, provider="antigravity")
+    lead_brain = _working(chat, "jarvis", tmp_path, provider="openai")
     member = _working(chat, "society", tmp_path)
-    assert chat.turns_a_restart_would_end() == [lead, member]
+    assert chat.turns_a_restart_would_end() == [lead_brain, member]
 
 
 async def test_without_a_turn_host_a_thread_turn_runs_in_this_process(
