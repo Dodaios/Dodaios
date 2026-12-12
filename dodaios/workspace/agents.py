@@ -527,6 +527,10 @@ _AGENTS: dict[str, WorkspaceAgent] = {
         npm_package="@anthropic-ai/claude-code",
         homepage="https://claude.com/claude-code",
         trust=CLAUDE_TRUST,
+        win_shim=WinShim(
+            relative_path=("node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"),
+            kind="exe",
+        ),
         account=AccountSpec(env=(("CLAUDE_CONFIG_DIR", "{dir}"),), native_dir="~/.claude"),
         file_reference="at",
         needs_input_line_wait=False,
