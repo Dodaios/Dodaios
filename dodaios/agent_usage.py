@@ -931,6 +931,31 @@ def _claude_account_file(config_dir: Path) -> Path:
     return claude_account_file(config_dir)
 
 
+def claude_extra_enabled(home: Path) -> bool:
+    """Only live, affirmative credit eligibility permits an extra usage offer."""
+    from dodaios.claude_credentials import claude_login_in
+
+    login = claude_login_in(home)
+    if login.status != "valid":
+        return False
+    bearer = login.access_token or _claude_keychain_bearer(home)
+    if not bearer:
+        return False
+    payload = _http_get_json(
+        _CLAUDE_PLAIN_USAGE_URL,
+        {
+            "Authorization": f"Bearer {bearer}",
+            "anthropic-beta": _CLAUDE_OAUTH_BETA,
+            "Accept": "application/json",
+        },
+    )
+    extra = payload.get("extra_usage") if isinstance(payload, dict) else None
+    if not isinstance(extra, dict) or extra.get("is_enabled") is not True:
+        return False
+    limit, used = extra.get("monthly_limit"), extra.get("used_credits")
+    return limit is None or (isinstance(used, (int, float)) and used < limit)
+
+
 def _claude_usage(account: AgentAccount) -> AccountUsage:
     """Usage for ONE Claude seat: the live endpoint, else its own disk cache."""
     from dodaios.claude_credentials import claude_login_in

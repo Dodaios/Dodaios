@@ -72,9 +72,9 @@ def test_codex_speeds_skip_malformed_tiers() -> None:
     ]
 
 
-def test_only_fast_mode_claude_models_offer_a_speed() -> None:
+def test_static_models_never_grant_paid_speed() -> None:
     fast = {m.id for m in CLAUDE_CODE_MODELS if "speeds" in m.to_dict()}
-    assert "claude-opus-5-5" in fast
+    assert not fast
     assert "claude-fable-5-2" not in fast
 
 

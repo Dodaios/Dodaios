@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import dodaios_harness, speed_access
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.approval_bridge import approval_ref
 from dodaios.agent_chat.effort import (
@@ -313,6 +313,27 @@ async def _maybe_run_async_cloud_turn(
     )
 
 
+async def _preflight_cli_turn(handle: TurnHandle, runner: str) -> _Outcome | None:
+    session = handle.session
+    # The previous turn's CLI may still be shutting down after its answer.
+    if not await _await_lingering(session.session_id, getattr(handle, "cancel", None)):
+        return _Outcome("cancelled", None, {}, None, None)
+    speed = getattr(session, "speed", "")
+    if speed and (runner not in _PLANNERS or getattr(session, "computer_id", "")):
+        return _Outcome("error", "Speed unavailable here. Select standard speed.", {}, None, None)
+    return None
+
+
+async def _apply_requested_speed(plan: CliPlan, runner: str, session: Any, placement: Any) -> None:
+    speed = getattr(session, "speed", "")
+    if not speed:
+        return
+    if placement is not None:
+        raise CliUnavailable("Select standard speed for remote execution.")
+    tier = await speed_access.check_speed(plan, runner, session.model, speed)
+    apply_speed(plan.argv, runner, tier)
+
+
 async def _run_cli_once(
     handle: TurnHandle,
     user_text: str,
@@ -323,9 +344,8 @@ async def _run_cli_once(
     bridge: Any | None = None,
 ) -> _Outcome:
     session = handle.session
-    # The previous turn's CLI may still be shutting down after its answer.
-    if not await _await_lingering(session.session_id, getattr(handle, "cancel", None)):
-        return _Outcome("cancelled", None, {}, None, None)
+    if blocked := await _preflight_cli_turn(handle, runner):
+        return blocked
     cwd = _resolved_cwd(session.cwd or Path.home())
     effort = normalize_effort(session.provider, session.effort)
     # The picked model's own levels when the catalog knows them (``None`` =
@@ -446,9 +466,7 @@ async def _run_cli_once(
                     resume=resume,
                     identity=identity,
                 )
-                # The speed pick (Claude Code's fast mode, a Codex service
-                # tier) is one flag on top of any plan; see ``speed.py``.
-                apply_speed(plan.argv, runner, getattr(session, "speed", ""))
+                await _apply_requested_speed(plan, runner, session, placement)
                 # A thread that plans may go on in "Bypass permissions".
                 allow_bypass_after_plan(plan.argv, runner, session)
                 if runner in _CLAUDE_CODE_RUNNERS:
@@ -657,6 +675,23 @@ async def _spawn_child(
     return proc
 
 
+async def _drain_stderr(proc: Any, reads: list[int], stderr_tail: list[str]) -> None:
+    assert proc.stderr is not None
+    while True:
+        try:
+            line = await proc.stderr.readline()
+        except ValueError:
+            # A diagnostic line past the read limit: dropped, never fatal.
+            reads[0] += 1
+            continue
+        reads[0] += 1
+        if not line:
+            return
+        text = line.decode("utf-8", errors="replace").rstrip()
+        if text:
+            stderr_tail.append(text)
+            del stderr_tail[:-40]
+
 def _remember_cli_commands(handle: TurnHandle, runner: str, obj: dict[str, Any]) -> None:
     """Hand the commands Claude Code reports to the thread's "/" picker."""
     if runner not in _CLAUDE_CODE_RUNNERS:
@@ -774,22 +809,19 @@ async def _drive_cli(
             return signal.result()
         return None
 
-    async def _drain_stderr() -> None:
-        assert proc.stderr is not None
-        while True:
-            try:
-                line = await proc.stderr.readline()
-            except ValueError:
-                # A diagnostic line past the read limit: dropped, never fatal.
-                reads[0] += 1
-                continue
-            reads[0] += 1
-            if not line:
-                return
-            text = line.decode("utf-8", errors="replace").rstrip()
-            if text:
-                stderr_tail.append(text)
-                del stderr_tail[:-40]
+    async def _decode_output(line: str, replay: bool) -> Any:
+        if plan.shape == "text":
+            await _say_plain(line, replay=replay)
+            return None
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            if plan.acp is None:
+                await _say_plain(line, replay=replay)
+            else:
+                log.debug("agent chat %s: non-ACP stdout line skipped", handle.turn_id)
+            return None
+        return obj
 
     async def _say_plain(line: str, *, replay: bool = False) -> None:
         plain.append(line + "\n")
@@ -863,17 +895,7 @@ async def _drive_cli(
             line = raw.decode("utf-8", errors="replace").strip()
             if not line:
                 continue
-            if plan.shape == "text":
-                await _say_plain(line, replay=replay)
-                continue
-            try:
-                obj = json.loads(line)
-            except ValueError:
-                if plan.acp is None:
-                    await _say_plain(line, replay=replay)
-                else:
-                    log.debug("agent chat %s: non-ACP stdout line skipped", handle.turn_id)
-                continue
+            obj = await _decode_output(line, replay)
             if not isinstance(obj, dict):
                 continue
             if replay:
@@ -892,6 +914,11 @@ async def _drive_cli(
                     on_acp_result=_arm_acp_exit,
                 )
                 continue
+            if speed_access.speed_rejected(runner, obj, getattr(session, "speed", "")):
+                status = "error"
+                error_text = "The runner declined the requested speed. Select standard speed."
+                _kill(proc)
+                return
             if plan.acp is not None:
                 if _provider_error() or handle.cancel.is_set():
                     # Do not present a runtime's synthetic error prose as an
@@ -1428,7 +1455,7 @@ async def _drive_cli(
         handle.on_steer(_steer)
 
     pump = asyncio.create_task(_pump_stdout())
-    drain = asyncio.create_task(_drain_stderr())
+    drain = asyncio.create_task(_drain_stderr(proc, reads, stderr_tail))
     feeder = asyncio.create_task(_feed_stdin())
     watcher = asyncio.create_task(_watch_cancel())
     provider_watcher = asyncio.create_task(_watch_provider_failure())
