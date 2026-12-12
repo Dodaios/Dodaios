@@ -41,13 +41,34 @@ _LATE_TITLE_TASKS: set[asyncio.Task[None]] = set()
 #: In-flight background native-title / late-disk-recheck refcounts per session.
 _PENDING_TITLE_COUNTS: dict[str, int] = {}
 
+#: Sessions whose native title attempt for the current turn already settled empty.
+_TITLE_SETTLED_SESSIONS: set[str] = set()
+
+#: Mid-turn disk-title polling cadence (seconds) for disk-backed coding CLIs.
+_MID_TURN_DISK_POLL_DELAYS_S: Final[tuple[float, ...]] = (1.0, 2.0, 3.0, 5.0, 8.0, 12.0)
+_MID_TURN_DISK_POLL_STEADY_S: Final[float] = 15.0
+
 
 def is_title_pending(session_id: str) -> bool:
     """Return True while an async native-title or late disk-recheck task is in flight."""
     return _PENDING_TITLE_COUNTS.get(session_id, 0) > 0
 
 
+def is_title_settled(session_id: str) -> bool:
+    """Return True when the active turn's native title attempt already finished empty."""
+    return session_id in _TITLE_SETTLED_SESSIONS
+
+
+def mark_title_settled(session_id: str) -> None:
+    _TITLE_SETTLED_SESSIONS.add(session_id)
+
+
+def clear_title_settled(session_id: str) -> None:
+    _TITLE_SETTLED_SESSIONS.discard(session_id)
+
+
 def _mark_title_pending(session_id: str) -> None:
+    _TITLE_SETTLED_SESSIONS.discard(session_id)
     _PENDING_TITLE_COUNTS[session_id] = _PENDING_TITLE_COUNTS.get(session_id, 0) + 1
 
 
@@ -98,6 +119,8 @@ class _CliTitleTracker:
         "vendor_session",
         "generated_title",
         "recorded_vendor",
+        "disk_agent",
+        "disk_task",
     )
 
     def __init__(
@@ -109,6 +132,7 @@ class _CliTitleTracker:
         *,
         title_prompt: str,
         is_identity: bool,
+        local: bool = True,
     ) -> None:
         self.kept: list[str] = [clean_native_title(getattr(session, "cli_title", ""))]
         self.handle = handle
@@ -120,13 +144,13 @@ class _CliTitleTracker:
         self.recorded_vendor: bool = False
         store = getattr(handle.control_service, "store", None)
         is_auto = getattr(store, "title_is_automatic", None)
-        eligible = (
-            plan.acp is None
-            and not is_identity
+        base_eligible = (
+            not is_identity
             and getattr(session, "surface", "") == "agent"
             and not self.kept[0]
             and (not callable(is_auto) or bool(is_auto(session)))
         )
+        eligible = plan.acp is None and base_eligible
         can_claude = (
             eligible
             and runner in _CLAUDE_CODE_RUNNERS
@@ -146,11 +170,96 @@ class _CliTitleTracker:
         self.native_fn = plan.native_title if can_native else None
         self.record_fn = plan.record_title if callable(plan.record_title) else None
         self.async_sent: bool = False
+        self.disk_agent: str = ""
+        self.disk_task: asyncio.Task[None] | None = None
+        if base_eligible and local:
+            from dodaios.agent_chat.catalog import provider_row
+            from dodaios.agentic_ide import cli_title as _cli_title
+
+            prow = provider_row(getattr(session, "provider", ""))
+            agent = prow.agent if prow is not None else ""
+            if agent in _cli_title.THREAD_AGENTS:
+                self.disk_agent = agent
+
+    def start(self) -> None:
+        """Start any immediate native title call and disk watcher as soon as the turn opens."""
+        clear_title_settled(str(self.session.session_id))
+        if self.native_fn is not None and not self.async_sent:
+            self._spawn_native_title()
+        if self.vendor_session:
+            self._ensure_disk_watcher()
+
+    def note_vendor_session(self, vendor_session: str | None) -> None:
+        """Record a newly observed vendor session id and start mid-turn disk watching."""
+        sid = (vendor_session or "").strip()
+        if not sid:
+            return
+        self.vendor_session = sid
+        self._ensure_disk_watcher()
+
+    def _ensure_disk_watcher(self) -> None:
+        if (
+            self.disk_task is not None
+            or not self.disk_agent
+            or not self.vendor_session
+            or self.kept[0]
+        ):
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError as exc:
+            log.debug(
+                "agent chat %s: mid-turn disk title watch skipped (no loop: %s)",
+                self.session.session_id,
+                exc,
+            )
+            return
+        agent = self.disk_agent
+        account_id = str(getattr(self.session, "account_id", "") or "")
+
+        async def _watch() -> None:
+            from dodaios.agentic_ide import cli_title as _cli_title
+
+            step = 0
+            try:
+                while not self.kept[0]:
+                    delay = (
+                        _MID_TURN_DISK_POLL_DELAYS_S[step]
+                        if step < len(_MID_TURN_DISK_POLL_DELAYS_S)
+                        else _MID_TURN_DISK_POLL_STEADY_S
+                    )
+                    step += 1
+                    await asyncio.sleep(delay)
+                    if self.kept[0] or not self.vendor_session:
+                        return
+                    title = await asyncio.to_thread(
+                        _cli_title.read_session_title_now,
+                        agent,
+                        self.vendor_session,
+                        account_id,
+                    )
+                    if title:
+                        await _sync_cli_title(self.handle, self.session, self.kept, title)
+                        if self.kept[0]:
+                            return
+            except asyncio.CancelledError:
+                raise
+            except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
+                log.debug(
+                    "agent chat %s: mid-turn disk title watch failed: %s",
+                    self.session.session_id,
+                    exc,
+                )
+
+        self.disk_task = loop.create_task(_watch())
 
     def cancel(self) -> None:
         if self.grace is not None:
             self.grace.cancel()
             self.grace = None
+        if self.disk_task is not None:
+            self.disk_task.cancel()
+            self.disk_task = None
 
     def finish_wait(self, note_settled: Callable[[], None]) -> None:
         self.cancel()
@@ -218,6 +327,7 @@ class _CliTitleTracker:
             finally:
                 _clear_title_pending(session_id)
                 if not found and not self.kept[0] and not is_title_pending(session_id):
+                    mark_title_settled(session_id)
                     try:
                         await self.handle.emit(
                             make_event("session_updated", {"title_pending": False})
@@ -260,9 +370,11 @@ class _CliTitleTracker:
     async def maybe_request(
         self, obj: dict[str, Any], write_stdin: Callable[[str], Awaitable[bool]]
     ) -> None:
-        thread_id = obj.get("thread_id")
-        if isinstance(thread_id, str) and thread_id.strip():
-            self.vendor_session = thread_id.strip()
+        for key in ("thread_id", "session_id", "sessionID", "conversation_id"):
+            val = obj.get(key)
+            if isinstance(val, str) and val.strip():
+                self.note_vendor_session(val)
+                break
         if self.native_fn is not None and not self.async_sent:
             self._spawn_native_title()
         if (
@@ -315,6 +427,7 @@ async def _sync_cli_title(
     if callable(set_cli) and not set_cli(session.session_id, named):
         return
     kept_title[0] = named
+    clear_title_settled(str(session.session_id))
     await handle.emit(make_event("session_updated", {"cli_title": named, "title_pending": False}))
 
 
@@ -385,6 +498,8 @@ async def _finish_cli_title(
     live_title = clean_native_title(getattr(state, "cli_title", ""))
     if live_title:
         await _sync_cli_title(handle, session, kept_title, live_title)
+        return
+    if tracker is not None and tracker.generated_title:
         return
     if not vendor_session or not local or getattr(session, "surface", "") != "agent":
         return
