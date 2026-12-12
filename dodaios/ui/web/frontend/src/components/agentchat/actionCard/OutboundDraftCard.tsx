@@ -1,3 +1,4 @@
+import { BrandedSelect } from "@/components/ui/select";
 import { memo, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Calendar,
@@ -415,24 +416,17 @@ function OpenDraftCard({
             <div className="draft-card-row-control">
               {senders.length > 0 ? (
                 <span className="draft-card-sender-wrap">
-                  <select
+                  <BrandedSelect
                     id={`${data.id}-from`}
                     className="draft-card-sender-select"
                     value={values.from || senders[0].address}
                     disabled={disabled}
-                    onChange={(e) => setField("from", e.target.value)}
-                    data-testid="draft-field-from"
-                  >
-                    {senders.map((s) => (
-                      <option key={`${s.channel}:${s.address}`} value={s.address}>
-                        {s.address}
-                      </option>
-                    ))}
-                    {values.from && !senders.some((s) => s.address === values.from) ? (
-                      <option value={values.from}>{values.from}</option>
-                    ) : null}
-                  </select>
-                  <ChevronDown aria-hidden className="draft-card-sender-chevron" />
+                    ariaLabel={t("draft_card.field.from")}
+                    onValueChange={(address) => setField("from", address)}
+                    testId="draft-field-from"
+                    options={Array.from(new Set([...senders.map(s => s.address), values.from].filter(Boolean)))
+                      .map(address => ({ value: address, label: address }))}
+                  />
                 </span>
               ) : (
                 <input

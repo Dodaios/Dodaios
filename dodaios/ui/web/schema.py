@@ -12,6 +12,7 @@ from dodaios.channels.ws_schema import (
     WSEventEnvelope,
     WSMessageIn,
     WSWelcome,
+    dumps_ws_json,
     event_to_ws_envelope,
 )
 
@@ -21,5 +22,6 @@ __all__ = [
     "WSEventEnvelope",
     "WSMessageIn",
     "WSWelcome",
+    "dumps_ws_json",
     "event_to_ws_envelope",
 ]

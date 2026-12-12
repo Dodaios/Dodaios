@@ -204,23 +204,3 @@ def test_persona_loader_path_points_to_real_file() -> None:
     assert path.exists(), f"expected: {path} exists"
 
 
-def test_persona_ends_with_the_ending_the_call_section() -> None:
-    """The realtime path cuts ``ENDING THE CALL`` to the end of the text, so the
-    section must be the last one; the legacy sentinel is gone."""
-    from dodaios.brain.persona_loader import invalidate_cache, load_persona_prompt
-    from dodaios.core.hangup_signal import END_CALL_SIGNAL
-    from dodaios.realtime.session import _realtime_persona
-
-    invalidate_cache()
-    try:
-        prompt = load_persona_prompt()
-    finally:
-        invalidate_cache()
-    assert prompt, "persona fence must load"
-    assert END_CALL_SIGNAL not in prompt
-    lines = prompt.rstrip().splitlines()
-    heading = lines.index("ENDING THE CALL")
-    assert all(line == line.lstrip() and not line.isupper() for line in lines[heading + 1 :])
-    stripped = _realtime_persona(prompt)
-    assert "ENDING THE CALL" not in stripped
-    assert "REPORTING RESULTS" in stripped

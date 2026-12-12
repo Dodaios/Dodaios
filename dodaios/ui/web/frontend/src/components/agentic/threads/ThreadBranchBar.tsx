@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useThreadActionsHost } from "@/store/threadActionsHost";
+import { ThreadActions } from "./ThreadActions";
 import { Check, ChevronDown, FolderGit2, GitBranch, Loader2 } from "lucide-react";
 import type { ContextReading } from "@/components/agentchat/reduce";
 import type { AgentChatProvider } from "@/lib/agentChatApi";
@@ -62,6 +65,7 @@ function sameRepo(a: string, b: string): boolean {
  * spent, and how full its context window is.
  */
 export function ThreadBranchBar({
+  caption = false,
   folder,
   project,
   projects,
@@ -86,6 +90,7 @@ export function ThreadBranchBar({
   onCloudBranch,
   pendingMove = "",
 }: {
+  caption?: boolean;
   /** The thread's folder — the project's for a new thread. */
   folder: string;
   project: IdeProject | null;
@@ -125,6 +130,7 @@ export function ThreadBranchBar({
 }) {
   const t = useT();
   const pushToast = useEventStore((state) => state.pushToast);
+  const host = useThreadActionsHost();
   const { info, loading, refresh } = useGitInfo(folder);
   const [menu, setMenu] = useState<"branch" | null>(null);
   const [switching, setSwitching] = useState(false);
@@ -226,6 +232,10 @@ export function ThreadBranchBar({
   // Hangs under the composer card: tucked 16 px beneath it, narrower by the
   // card's corner radius on each side, its own corners rounded at the bottom.
   return <div className="relative mx-auto -mt-4 flex w-[calc(100%-2.75rem)] select-none items-center gap-2 rounded-b-2xl border border-t-0 border-border bg-sidebar pb-1 pe-2 ps-1 pt-5" data-testid="thread-branch-bar">
+    {caption && host && folder && project && createPortal(
+      <ThreadActions key={folder} folder={folder} projectPath={project.path} info={info} refresh={refresh} locked={locked || switching} />,
+      host,
+    )}
     <div className="flex min-w-0 flex-1 items-center gap-0.5">
       <ThreadMachineChip computerId={computerId} onChange={onComputer} draft={draft} locked={locked}
         provider={provider} pendingMove={pendingMove} className={BUTTON} />

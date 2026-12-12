@@ -189,21 +189,7 @@ _ALREADY_SENT: Final[str] = (
 
 
 def _merge_cli_outcome(first: _Outcome, second: _Outcome) -> _Outcome:
-    usage = dict(first.usage)
-    for key, value in second.usage.items():
-        usage[key] = usage.get(key, 0) + value
-    cost: float | None = None
-    if first.cost_usd is not None or second.cost_usd is not None:
-        cost = (first.cost_usd or 0.0) + (second.cost_usd or 0.0)
-    return _Outcome(
-        second.status,
-        second.error,
-        usage,
-        cost,
-        second.vendor_session or first.vendor_session,
-        second.limit,
-        second.tool_error,
-    )
+    return first.merged_with(second)
 
 
 #: The thread notice that says a turn moved to the next subscription.
@@ -674,6 +660,7 @@ async def run_cli_turn(
     from dodaios.agent_chat.task_recovery import ToolRecovery
 
     recovery = ToolRecovery()
+    saw_assistant_output = False
     original_emit = handle.emit
     original_ask = handle.request_approval
     # Capture the clean user query before lead framing, language notes, or
@@ -684,6 +671,9 @@ async def run_cli_turn(
     lead_record = _rc._lead_record(handle, user_text) if identity else None
 
     async def observe(event: dict[str, Any]) -> None:
+        nonlocal saw_assistant_output
+        if event.get("kind") in {"text_delta", "assistant_message"}:
+            saw_assistant_output = True
         recovery.observe(event)
         if lead_record is not None:
             lead_record.observe(event)
@@ -807,6 +797,20 @@ async def run_cli_turn(
                     handle, user_text, runner, resume, identity=ident, bridge=bridge
                 ),
                 recovery,
+            )
+        if outcome.status == "error" and not handle.cancel.is_set():
+            from dodaios.agent_chat.network_resume import continue_after_network_drop
+
+            outcome = await continue_after_network_drop(
+                handle,
+                outcome,
+                runner,
+                started_work=lambda: recovery.had_tool_calls or saw_assistant_output,
+                run_again=lambda prompt, conversation: _rc._run_cli_once(
+                    handle, prompt, runner, conversation, identity=ident, bridge=bridge
+                ),
+                user_text=user_text,
+                resume=resume,
             )
         outcome = await _recover_tool_abort(
             handle,
@@ -1032,6 +1036,19 @@ async def _hosted_failover(
             if ident is not None:
                 dodaios_harness.remove_identity_file(ident.path)
 
+    from dodaios.agent_chat.network_resume import continue_after_network_drop
+
+    outcome = await continue_after_network_drop(
+        handle,
+        outcome,
+        runner,
+        started_work=started_work,
+        run_again=lambda prompt, conversation: _run_failover_once(handle, prompt, conversation),
+        user_text=user_text,
+        resume=resume,
+    )
+    if outcome.status != "error" or handle.cancel.is_set():
+        return outcome, handle
     outcome = await _continue_on_next_seat(
         handle,
         outcome,
@@ -1380,7 +1397,7 @@ async def resume_hosted_cli_turn(
 
     async def observe(event: dict[str, Any]) -> None:
         nonlocal started_work
-        if event.get("kind") == "tool_call":
+        if event.get("kind") in {"tool_call", "text_delta", "assistant_message"}:
             started_work = True
         await original_emit(event)
 

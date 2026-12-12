@@ -1,3 +1,5 @@
+import type { CredentialKind, CredentialState, QuestionAnswerState, QuestionItem, QuestionKind, QuestionOption, QuestionState } from "./personCardTypes";
+export type { CredentialKind, CredentialState, QuestionAnswerState, QuestionItem, QuestionKind, QuestionOption, QuestionState } from "./personCardTypes";
 import { appendChatNotice } from "./chatNotice";
 import type { AgentChatEvent, InternalMessage } from "@/lib/agentChatApi";
 import type { ChatControlState } from "@/lib/chatControlApi";
@@ -11,8 +13,9 @@ export type { DraftState };
 import { userAttachments, withAttachedMemories, type UserAttachment } from "./userAttachment";
 import { backgroundTasksFrom, waitingAgentsFrom, type BackgroundTask, type WaitingAgent } from "./backgroundWork";
 import { COMPACTION_TOOL } from "./compaction";
+import { parseReplyTo, type ReplyToMeta } from "./replyTo";
 
-export { userAttachments, type UserAttachment };
+export { parseReplyTo, userAttachments, type ReplyToMeta, type UserAttachment };
 
 /**
  * Fold the agent-chat event log into the timeline the column renders.
@@ -50,6 +53,8 @@ export interface TextBlock {
   tsMs?: number;
   /** Optional runner-declared phase (`"commentary"` = interim narration, not final output). */
   phase?: "commentary";
+  /** Quoted earlier message when a steered user message replied to one. */
+  replyTo?: ReplyToMeta;
 }
 
 export interface ReasoningBlock {
@@ -85,67 +90,6 @@ export interface ApprovalState {
   edited?: ApprovalEdits;
 }
 
-/** One prepared answer on an agent's question card. */
-export interface QuestionOption {
-  label: string;
-  description: string;
-}
-
-/** How a question is answered: one option, any number of them, or own words. */
-export type QuestionKind = "single" | "multi" | "text";
-
-/** One question of a card. Option 0 is the agent's recommendation when `recommendedCount` > 0. */
-export interface QuestionItem {
-  question: string;
-  options: QuestionOption[];
-  recommendationReason: string;
-  /** `single` on older events. */
-  kind: QuestionKind;
-  /** The person may type their own answer (always true for `text`). */
-  allowCustom: boolean;
-  /** How many leading options are recommended: up to all but one for `multi`, else 1; 0 when none is. */
-  recommendedCount: number;
-}
-
-/**
- * What one question resolved to. `source`: `person`, `timeout` (nobody
- * answered in time), `skipped` (the agent was left to decide), `declined`
- * (the person skipped this one question), `message` (answered from the chat
- * composer), `moved_on` (the person wrote about something else), `cancelled`,
- * `unattended`, or `closed` (the turn ended without an answer).
- */
-export interface QuestionAnswerState {
-  /** What the agent reads; a multi answer holds one label per line. */
-  text: string;
-  optionIndex: number | null;
-  source: string;
-  /** The picked options of a multi answer. */
-  optionIndices?: number[];
-}
-
-/**
- * An agent's question card (dodaios/agent_chat/questions.py): a short series
- * the person answers one by one. Open questions take their recommendation
- * when nobody answers before `expiresMs`, which every answer pushes back.
- */
-export interface QuestionState {
-  questionId: string;
-  /** The agent asking, for the card's title; empty on older events. */
-  asker: string;
-  questions: QuestionItem[];
-  /** One slot per question; `null` while unanswered. */
-  answers: (QuestionAnswerState | null)[];
-  expiresMs: number | null;
-  /** The card no longer takes answers (resolved, or the turn ended). */
-  closed: boolean;
-  /**
-   * An end-of-turn card (dodaios/agent_chat/turn_prompts.py): the agent already
-   * stopped, and the answers go to it as the next message. It stays open after
-   * its turn ended and closes when the person starts another turn instead.
-   */
-  deferred?: boolean;
-}
-
 /** The tool an agent asks its question with — bare or behind an MCP prefix. */
 export const QUESTION_TOOL = "society_ask_user";
 /** Claude Code's own question tool, answered on the same card. */
@@ -154,36 +98,6 @@ export const CLAUDE_QUESTION_TOOL = "AskUserQuestion";
 export function isQuestionTool(name: string): boolean {
   return name === QUESTION_TOOL || name.endsWith(`__${QUESTION_TOOL}`) || name === CLAUDE_QUESTION_TOOL;
 }
-
-/**
- * An agent's secure credential field (dodaios/agent_chat/credential_requests.py).
- * The person pastes a secret that goes straight to the agent's vault; no event
- * ever carries the value. `status` is `null` until the person saves or declines.
- * Older event logs can also contain `timeout` or `cancelled` resolutions.
- */
-export interface CredentialState {
-  requestId: string;
-  asker: string;
-  /**
-   * `token`: one secret value. `login`: a website username and password
-   * (society/login_tool.py). `plugin` / `cli`: connect a service
-   * (society/connect_tool.py); then `env` is the plugin id or CLI name.
-   */
-  kind: CredentialKind;
-  /** The sign-in page of a `login` card. */
-  url: string;
-  env: string;
-  label: string;
-  description: string;
-  placeholder: string;
-  replace: boolean;
-  /** What a `token` field holds (`api_key`, `private_key` …); "" when the agent did not say. */
-  secretKind: string;
-  expiresMs: number | null;
-  status: string | null;
-}
-
-export type CredentialKind = "token" | "login" | "plugin" | "cli";
 
 /** The tool an agent asks for a credential with — bare or behind an MCP prefix. */
 export const CREDENTIAL_TOOL = "society_request_credential";
@@ -314,6 +228,8 @@ export interface UserItem {
   teamEvent?: TeamEvent;
   /** `memories_used` lines. Empty: none attached. Absent: this message has no record. */
   memories?: readonly string[];
+  /** Earlier message the person explicitly replied to from the hover action bar. */
+  replyTo?: ReplyToMeta;
   tsMs: number;
 }
 
@@ -1128,7 +1044,8 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       ) };
 
     case "memories_used": return withAttachedMemories(base, turnId, p.lines);
-    case "user_message":
+    case "user_message": {
+      const replyTo = parseReplyTo(p.reply_to);
       // A message sent into the running turn (mid-turn steering) lands in that
       // turn, where the agent received it: a `steer-` text block the thread draws as the person's own line.
       if (p.steered === true && turnId && findTurn(base.items, turnId) >= 0) {
@@ -1139,6 +1056,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             kind: "text", id: `${STEER_PREFIX}${seq || ev.ts_ms}`,
             text: typeof p.typed === "string" ? p.typed : str(p.text),
             ...(userAttachments(p.attachments).length > 0 ? { attachments: userAttachments(p.attachments) } : {}),
+            ...(replyTo ? { replyTo } : {}),
             ...(ev.ts_ms ? { tsMs: ev.ts_ms } : {}),
           }],
         }));
@@ -1154,6 +1072,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             ...(p.origin === "background" ? { origin: "background" as const } : {}),
             ...(messageAuthor(p.author) ? { author: messageAuthor(p.author) } : {}),
             ...(teamEventOf(str(p.text)) ? { teamEvent: teamEventOf(str(p.text)) } : {}),
+            ...(replyTo ? { replyTo } : {}),
             // `typed` is the person's own sentence; `text` is the composed
             // prompt, which with files also holds the note and the file blocks
             // written for the model. Files sent without a sentence leave
@@ -1167,6 +1086,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
           },
         ],
       };
+    }
 
     case "turn_started":
       return {

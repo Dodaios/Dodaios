@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from "react";
-import { FileText, ImageIcon } from "lucide-react";
+import { FileText, ImageIcon, Reply } from "lucide-react";
 
 import { AgentChatStoreProvider } from "@/components/agentchat/AgentChatStoreContext";
 import { AgentResultLine } from "@/components/agentchat/AgentResultLine";
@@ -20,8 +20,10 @@ import {
   ASIDE_ASKED,
   SIDE_THREAD_STARTED,
   STEER_PREFIX,
+  parseReplyTo,
   type ErrorItem,
   type NoticeItem,
+  type ReplyToMeta,
   type TextBlock,
   type TimelineItem,
   type ToolBlock,
@@ -33,6 +35,11 @@ import {
 import type { ApprovalDecision, ApprovalRuleChoice, PlanReviewPayload } from "@/lib/agentChatApi";
 import { cn } from "@/lib/utils";
 import type { AgentChatStoreHook } from "@/store/agentChat";
+import {
+  MessageHoverActions,
+  MessageReactionChips,
+  useDodaiosMessageActions,
+} from "./DodaiosMessageActions";
 import { formatCompactNoticeText, isSuppressedDodaiosNotice } from "./dodaiosNotices";
 import { DodaiosWorkingStatus } from "./DodaiosWorkingStatus";
 
@@ -129,43 +136,110 @@ function AttachmentList({ attachments }: { attachments: readonly UserAttachment[
   );
 }
 
+function ReplyQuoteChip({ replyTo }: { replyTo: ReplyToMeta }) {
+  const { onJumpToMessage } = useDodaiosMessageActions();
+  const label = replyTo.author === "user" ? "You" : "Dodaios";
+  const clickable = Boolean(replyTo.messageId);
+
+  const inner = (
+    <>
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+        <Reply className="h-3 w-3 shrink-0" strokeWidth={2} aria-hidden />
+        <span>{label}</span>
+      </span>
+      <span className="line-clamp-2 text-xs text-muted-foreground/90">{replyTo.excerpt}</span>
+    </>
+  );
+
+  if (clickable) {
+    return (
+      <button
+        type="button"
+        onClick={() => onJumpToMessage(replyTo.messageId)}
+        data-testid="dodaios-reply-quote"
+        data-reply-target={replyTo.messageId}
+        title="Jump to quoted message"
+        className="dodaios-reply-quote mb-1 flex flex-col items-start gap-0.5 text-left"
+      >
+        {inner}
+      </button>
+    );
+  }
+
+  return (
+    <div
+      data-testid="dodaios-reply-quote"
+      className="dodaios-reply-quote mb-1 flex flex-col items-start gap-0.5 text-left"
+    >
+      {inner}
+    </div>
+  );
+}
+
 /** Right-aligned muted chat bubble with automatic Show more / Show less. */
 const UserBubble = memo(function UserBubble({
+  messageId,
   text,
   attachments,
+  replyTo,
 }: {
+  messageId: string;
   text: string;
   attachments?: readonly UserAttachment[];
+  replyTo?: ReplyToMeta;
 }) {
   const collapsible = useMemo(() => isLongUserMessage(text), [text]);
   const [expanded, setExpanded] = useState(false);
+  const trimmed = text.trim();
+  const fallbackAttachmentLabel =
+    !trimmed && attachments && attachments.length > 0
+      ? attachments.map((a) => a.name || "Attachment").join(", ")
+      : "";
+  const actionText = trimmed || fallbackAttachmentLabel;
 
   return (
-    <div className="flex w-full flex-col items-end" data-testid="dodaios-user-message">
-      {attachments && attachments.length > 0 && <AttachmentList attachments={attachments} />}
-      {text.trim().length > 0 && (
-        <div className="dodaios-user-bubble">
-          <div
-            className={cn(
-              "whitespace-pre-wrap",
-              collapsible && !expanded && "dodaios-user-bubble-clamped",
-            )}
-            data-testid="dodaios-user-text"
-          >
-            {text}
-          </div>
-          {collapsible && (
-            <button
-              type="button"
-              onClick={() => setExpanded((prev) => !prev)}
-              data-testid="dodaios-user-expand"
-              className="mt-2 inline-block text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-            >
-              {expanded ? "Show less" : "Show more"}
-            </button>
-          )}
+    <div
+      className="flex w-full flex-col items-end"
+      data-testid="dodaios-user-message"
+      data-message-id={messageId}
+    >
+      {replyTo && <ReplyQuoteChip replyTo={replyTo} />}
+      {trimmed.length > 0 && attachments && attachments.length > 0 && (
+        <AttachmentList attachments={attachments} />
+      )}
+      {trimmed.length === 0 && attachments && attachments.length > 0 && (
+        <div className="dodaios-msg-line flex w-full items-center justify-end gap-1.5">
+          <MessageHoverActions messageId={messageId} author="user" text={actionText} side="left" />
+          <AttachmentList attachments={attachments} />
         </div>
       )}
+      {trimmed.length > 0 && (
+        <div className="dodaios-msg-line flex w-full items-center justify-end gap-1.5">
+          <MessageHoverActions messageId={messageId} author="user" text={actionText} side="left" />
+          <div className="dodaios-user-bubble">
+            <div
+              className={cn(
+                "whitespace-pre-wrap",
+                collapsible && !expanded && "dodaios-user-bubble-clamped",
+              )}
+              data-testid="dodaios-user-text"
+            >
+              {text}
+            </div>
+            {collapsible && (
+              <button
+                type="button"
+                onClick={() => setExpanded((prev) => !prev)}
+                data-testid="dodaios-user-expand"
+                className="mt-2 inline-block text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {expanded ? "Show less" : "Show more"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      <MessageReactionChips messageId={messageId} align="right" />
     </div>
   );
 });
@@ -245,7 +319,7 @@ function InlineApprovalCard({
 const AssistantBubbles = memo(function AssistantBubbles({
   messages,
 }: {
-  messages: readonly { key: string; text: string }[];
+  messages: readonly { key: string; messageId?: string; text: string }[];
 }) {
   if (messages.length === 0) return null;
   return (
@@ -254,17 +328,32 @@ const AssistantBubbles = memo(function AssistantBubbles({
         const prev = idx > 0;
         const next = idx < messages.length - 1;
         const groupPos = prev && next ? "middle" : prev ? "last" : next ? "first" : "single";
+        const messageId = msg.messageId ?? msg.key;
         return (
-          <div key={msg.key} className="flex w-full justify-start" data-testid="dodaios-assistant-message">
-            <div
-              className="dodaios-assistant-bubble dodaios-prose"
-              data-group-pos={groupPos}
-              data-testid="dodaios-assistant-prose"
-            >
-              <PictureLayoutContext.Provider value="compact">
-                <ChatMarkdown text={msg.text} />
-              </PictureLayoutContext.Provider>
+          <div
+            key={msg.key}
+            className="flex w-full flex-col items-start"
+            data-testid="dodaios-assistant-message"
+            data-message-id={messageId}
+          >
+            <div className="dodaios-msg-line flex w-full items-center justify-start gap-1.5">
+              <div
+                className="dodaios-assistant-bubble dodaios-prose"
+                data-group-pos={groupPos}
+                data-testid="dodaios-assistant-prose"
+              >
+                <PictureLayoutContext.Provider value="compact">
+                  <ChatMarkdown text={msg.text} />
+                </PictureLayoutContext.Provider>
+              </div>
+              <MessageHoverActions
+                messageId={messageId}
+                author="assistant"
+                text={msg.text}
+                side="right"
+              />
             </div>
+            <MessageReactionChips messageId={messageId} align="left" />
           </div>
         );
       })}
@@ -323,7 +412,12 @@ const TurnView = memo(function TurnView({
         if (seg.kind === "steer") {
           return (
             <div key={seg.key} className="my-2.5">
-              <UserBubble text={seg.block.text} attachments={seg.block.attachments} />
+              <UserBubble
+                messageId={`${turn.id}-${seg.block.id}`}
+                text={seg.block.text}
+                attachments={seg.block.attachments}
+                replyTo={seg.block.replyTo}
+              />
             </div>
           );
         }
@@ -337,17 +431,32 @@ const TurnView = memo(function TurnView({
               : nextIsText
                 ? "first"
                 : "single";
+        const messageId = `${turn.id}-${seg.block.id}`;
         return (
-          <div key={seg.key} className="flex w-full justify-start" data-testid="dodaios-assistant-message">
-            <div
-              className="dodaios-assistant-bubble dodaios-prose"
-              data-group-pos={groupPos}
-              data-testid="dodaios-assistant-prose"
-            >
-              <PictureLayoutContext.Provider value="compact">
-                <ChatMarkdown text={seg.block.text} />
-              </PictureLayoutContext.Provider>
+          <div
+            key={seg.key}
+            className="flex w-full flex-col items-start"
+            data-testid="dodaios-assistant-message"
+            data-message-id={messageId}
+          >
+            <div className="dodaios-msg-line flex w-full items-center justify-start gap-1.5">
+              <div
+                className="dodaios-assistant-bubble dodaios-prose"
+                data-group-pos={groupPos}
+                data-testid="dodaios-assistant-prose"
+              >
+                <PictureLayoutContext.Provider value="compact">
+                  <ChatMarkdown text={seg.block.text} />
+                </PictureLayoutContext.Provider>
+              </div>
+              <MessageHoverActions
+                messageId={messageId}
+                author="assistant"
+                text={seg.block.text}
+                side="right"
+              />
             </div>
+            <MessageReactionChips messageId={messageId} align="left" />
           </div>
         );
       })}
@@ -412,15 +521,25 @@ export const DodaiosTurnPartRow = memo(function DodaiosTurnPartRow({ part }: { p
     () =>
       part.blocks
         .filter((b) => b.text.trim().length > 0)
-        .map((b, idx) => ({ key: `${part.id}-${b.id}-${idx}`, text: b.text })),
-    [part.blocks, part.id],
+        .map((b, idx) => ({
+          key: `${part.id}-${b.id}-${idx}`,
+          messageId: `${part.turn.id}-${b.id}`,
+          text: b.text,
+        })),
+    [part.blocks, part.id, part.turn.id],
   );
   return <AssistantBubbles messages={messages} />;
 });
 
 /** A message sent while Dodaios was working — drawn like any other user bubble. */
 export const DodaiosSideMessageRow = memo(function DodaiosSideMessageRow({ item }: { item: NoticeItem }) {
-  return <UserBubble text={item.text} />;
+  return (
+    <UserBubble
+      messageId={item.id}
+      text={item.text}
+      replyTo={parseReplyTo(item.data.reply_to)}
+    />
+  );
 });
 
 /** What answered a mid-turn message: live while it runs, static bubbles once finished. */
@@ -535,7 +654,11 @@ function NoticeRow({ item, showTyping = true }: { item: NoticeItem; showTyping?:
     }));
     return (
       <div className="flex w-full flex-col gap-3" data-testid="dodaios-side-thread">
-        <UserBubble text={item.text} />
+        <UserBubble
+          messageId={item.id}
+          text={item.text}
+          replyTo={parseReplyTo(item.data.reply_to)}
+        />
         {messages.length > 0 && <AssistantBubbles messages={messages} />}
         {running && showTyping && messages.length === 0 && (
           <DodaiosWorkingStatus testId="dodaios-side-thinking" />
@@ -550,7 +673,7 @@ function NoticeRow({ item, showTyping = true }: { item: NoticeItem; showTyping?:
     const error = typeof item.data.error === "string" ? item.data.error.trim() : "";
     return (
       <div className="flex w-full flex-col gap-3" data-testid="dodaios-aside">
-        <UserBubble text={item.text} />
+        <UserBubble messageId={item.id} text={item.text} />
         {answer && <AssistantBubbles messages={[{ key: `${item.id}-a`, text: answer }]} />}
         {running && showTyping && !answer && (
           <DodaiosWorkingStatus testId="dodaios-side-thinking" />
@@ -570,7 +693,11 @@ function NoticeRow({ item, showTyping = true }: { item: NoticeItem; showTyping?:
   if (item.kind === "message_queued") {
     return (
       <div className="flex w-full flex-col items-end gap-1" data-testid="dodaios-queued-message">
-        <UserBubble text={item.text} />
+        <UserBubble
+          messageId={item.id}
+          text={item.text}
+          replyTo={parseReplyTo(item.data.reply_to)}
+        />
         <span className="px-1 text-[11px] text-muted-foreground">Queued</span>
       </div>
     );
@@ -578,7 +705,11 @@ function NoticeRow({ item, showTyping = true }: { item: NoticeItem; showTyping?:
   if (item.kind === "message_dequeued") {
     return (
       <div className="flex w-full flex-col items-end gap-1" data-testid="dodaios-dequeued-message">
-        <UserBubble text={item.text} />
+        <UserBubble
+          messageId={item.id}
+          text={item.text}
+          replyTo={parseReplyTo(item.data.reply_to)}
+        />
         <span role="alert" className="px-1 text-[11px] text-destructive">
           Not sent
         </span>
@@ -659,7 +790,14 @@ export const DodaiosMessageRow = memo(function DodaiosMessageRow({
   if (item.type === "user") {
     const userItem: UserItem = item;
     if (userItem.origin === "control" || userItem.origin === "background") return null;
-    return <UserBubble text={userItem.text} attachments={userItem.attachments} />;
+    return (
+      <UserBubble
+        messageId={userItem.id}
+        text={userItem.text}
+        attachments={userItem.attachments}
+        replyTo={userItem.replyTo}
+      />
+    );
   }
   if (item.type === "turn") {
     return <TurnView turn={item} onDecide={onDecide} showTyping={showTyping} />;

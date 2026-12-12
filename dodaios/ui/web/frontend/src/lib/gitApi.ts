@@ -48,6 +48,7 @@ export interface GitRepoInfo {
   git_available: boolean;
   gh_available: boolean;
   is_repo: boolean;
+  local_only?: boolean;
   root: string;
   main_root: string;
   is_worktree: boolean;

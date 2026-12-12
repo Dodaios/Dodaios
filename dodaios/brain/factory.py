@@ -909,11 +909,9 @@ def _phase2_full_brain(
         CORE_MEMORY_FILENAME,
         CoreMemory,
         MessageRecorder,
-        PersonStore,
         RecallStore,
-        Soul,
-        UserProfile,
         Workspace,
+        load_workspace_profile,
     )
     from dodaios.memory.curator import Curator
     from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
@@ -929,18 +927,7 @@ def _phase2_full_brain(
     recorder.attach(bus)
 
     workspace = Workspace.ensure(cfg.DATA_DIR / "workspace")
-    user_profile: UserProfile | None
-    soul: Soul | None
-    people: PersonStore | None
-    try:
-        user_profile = UserProfile.load(workspace.user_path)
-        soul = Soul.load(workspace.soul_path)
-        people = PersonStore(workspace)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("Workspace load failed: %s — continuing without profile", exc)
-        user_profile = None
-        soul = None
-        people = None
+    user_profile, soul, people = load_workspace_profile(cfg.DATA_DIR, workspace)
 
     from dodaios.clis.risk_integration import make_cli_patterns_fn
     evaluator = RiskTierEvaluator(
@@ -1361,11 +1348,9 @@ def _legacy_full_brain(bus: Any | None = None) -> Any:
         CORE_MEMORY_FILENAME,
         CoreMemory,
         MessageRecorder,
-        PersonStore,
         RecallStore,
-        Soul,
-        UserProfile,
         Workspace,
+        load_workspace_profile,
     )
     from dodaios.memory.curator import Curator
     from dodaios.safety import ApprovalWorkflow, RiskTierEvaluator, ToolExecutor
@@ -1381,18 +1366,7 @@ def _legacy_full_brain(bus: Any | None = None) -> Any:
     recorder.attach(bus)
 
     workspace = Workspace.ensure(cfg.DATA_DIR / "workspace")
-    user_profile: UserProfile | None
-    soul: Soul | None
-    people: PersonStore | None
-    try:
-        user_profile = UserProfile.load(workspace.user_path)
-        soul = Soul.load(workspace.soul_path)
-        people = PersonStore(workspace)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("Workspace load failed: %s", exc)
-        user_profile = None
-        soul = None
-        people = None
+    user_profile, soul, people = load_workspace_profile(cfg.DATA_DIR, workspace)
 
     from dodaios.clis.risk_integration import make_cli_patterns_fn
     evaluator = RiskTierEvaluator(

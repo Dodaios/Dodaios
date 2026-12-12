@@ -75,6 +75,7 @@ class _SendState:
     routine_run: bool
     author: dict[str, str] | None
     background_result: bool
+    reply_to: dict[str, Any] | None = None
     # The seat the subscription probe picked; written once, by the seat phase.
     selected_runner: str | None = None
     # The reservation: written once, by the reservation phase, never rebound afterwards.
@@ -247,6 +248,7 @@ class SendMixin(_HostBase):
         routine_run: bool = False,
         author: dict[str, str] | None = None,
         background_result: bool = False,
+        reply_to: dict[str, Any] | None = None,
     ) -> str:
         """Persist the person's message and start the turn. Returns turn_id.
 
@@ -299,6 +301,7 @@ class SendMixin(_HostBase):
             routine_run,
             author,
             background_result,
+            reply_to,
         )
         if await self._send_admit(st):
             return ""
@@ -539,6 +542,9 @@ class SendMixin(_HostBase):
             raise ValueError("empty message")
         # What the turn receives; ``text`` stays what the person typed so the
         # timeline shows their sentence rather than a page of extracted PDF.
+        from dodaios.agent_chat.reply_context import normalize_reply_to
+
+        st.reply_to = normalize_reply_to(st.reply_to)
         st.prompt_text = st.text
         st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
 
@@ -585,6 +591,13 @@ class SendMixin(_HostBase):
                 st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
                 if st.display_text is None:
                     st.display_text = st.text
+        if st.reply_to:
+            from dodaios.agent_chat.reply_context import compose_reply_prompt
+
+            st.prompt_text = compose_reply_prompt(st.prompt_text, st.reply_to)
+            st.prompt = _s.chat_attachments.compose(st.prompt_text, st.attached)
+            if st.display_text is None:
+                st.display_text = st.text
 
     async def _send_attach_pictures(self, st: _SendState) -> None:
         """Pictures go to the model or the CLI directly, and the lead chat registers them."""
@@ -860,6 +873,9 @@ class SendMixin(_HostBase):
                 session_id, st.incoming.message_id, "delivered", turn_id=st.turn_id
             )
         else:
+            from dodaios.agent_chat.reply_context import reply_receipt
+
+            receipt = reply_receipt(st.reply_to)
             await self._emit(
                 session_id,
                 _s.make_event(
@@ -875,6 +891,7 @@ class SendMixin(_HostBase):
                         ),
                         **({"origin": _s.BACKGROUND_ORIGIN} if st.background_result else {}),
                         **({"author": dict(st.author)} if st.author else {}),
+                        **({"reply_to": receipt} if receipt else {}),
                         **(
                             {"tool_choices": [row.model_dump(mode="json") for row in st.selected]}
                             if st.selected

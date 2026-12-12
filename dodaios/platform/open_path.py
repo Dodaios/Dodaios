@@ -671,8 +671,8 @@ def _user_file_roots() -> list[Path]:
     return roots
 
 
-def _relative_file_name(raw: str) -> Path | None:
-    """``notes.md`` or ``shots/photo.png``, never a path that climbs upward."""
+def _relative_parts(raw: str) -> list[str] | None:
+    """Share relative link validation between folder and file lookups."""
     text = raw.strip()
     if len(text) >= 2 and text[0] == "<" and text[-1] == ">":
         text = text[1:-1].strip()
@@ -685,6 +685,14 @@ def _relative_file_name(raw: str) -> Path | None:
         return None
     parts = [part for part in text.replace("\\", "/").split("/") if part not in ("", ".")]
     if not parts or any(part == ".." for part in parts):
+        return None
+    return parts
+
+
+def _relative_file_name(raw: str) -> Path | None:
+    """``notes.md`` or ``shots/photo.png``, never a path that climbs upward."""
+    parts = _relative_parts(raw)
+    if parts is None:
         return None
     suffix = Path(parts[-1]).suffix
     if not re.fullmatch(r"\.[A-Za-z0-9]{1,12}", suffix):
@@ -750,18 +758,8 @@ def _existing_in_cwd(raw: str, cwd: str) -> Path | None:
     base = _existing_absolute(cwd)
     if base is None or not base.is_dir():
         return None
-    text = raw.strip()
-    if len(text) >= 2 and text[0] == "<" and text[-1] == ">":
-        text = text[1:-1].strip()
-    if not text or any(ch in text for ch in "\x00\r\n"):
-        return None
-    lowered = text.lower()
-    if lowered.startswith(("http://", "https://", "javascript:", "data:", "mailto:", "file:")):
-        return None
-    if text.startswith(("\\\\", "//", "~/")) or re.match(r"^[A-Za-z]:[\\/]", text):
-        return None
-    parts = [part for part in text.replace("\\", "/").split("/") if part not in ("", ".")]
-    if not parts or any(part == ".." for part in parts):
+    parts = _relative_parts(raw)
+    if parts is None:
         return None
     candidate = base.joinpath(*parts)
     if not _inside(base, candidate):
@@ -769,6 +767,7 @@ def _existing_in_cwd(raw: str, cwd: str) -> Path | None:
     try:
         resolved = candidate.resolve()
     except OSError:
+        # An unresolved candidate must never be offered for opening.
         return None
     if resolved.exists() and (resolved.is_file() or resolved.is_dir()):
         return resolved

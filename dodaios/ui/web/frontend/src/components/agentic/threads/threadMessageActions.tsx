@@ -180,7 +180,7 @@ export function RevertTurnButton({
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px]" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim/50 backdrop-blur-[1px]" />
         <Dialog.Content
           data-testid="revert-checkpoint-dialog"
           className="fixed left-1/2 top-1/2 z-50 w-[min(420px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-popover p-5 text-popover-foreground shadow-float focus:outline-none"
@@ -340,7 +340,7 @@ export function TurnDiffButton({
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px]" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-scrim/50 backdrop-blur-[1px]" />
         <Dialog.Content
           data-testid="thread-turn-diff-dialog"
           className="fixed left-1/2 top-1/2 z-50 flex max-h-[82vh] w-[min(860px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-border bg-popover p-5 text-popover-foreground shadow-float focus:outline-none"

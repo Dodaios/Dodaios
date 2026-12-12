@@ -115,6 +115,9 @@ function loadMainWithFakeElectron(envOverrides = {}) {
     isVisible() {
       return this._visible;
     }
+    isMaximized() {
+      return false;
+    }
     isMinimized() {
       return false;
     }

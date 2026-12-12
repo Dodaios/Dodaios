@@ -1,3 +1,5 @@
+import { connectionFor, readCatalogSnapshot, readLeadSessionId, writeCatalogSnapshot, writeLeadSessionId } from "./agentChatCache";
+export { readLeadSessionId } from "./agentChatCache";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
@@ -47,12 +49,14 @@ import {
   type ApprovalRuleChoice,
   type ApprovalRuleRequest,
   type ChatAttachment,
+  type ReplyToPayload,
   type SendDelivery,
   type CuratedModel,
   type PatchSessionInput,
   type ProviderHealth,
 } from "@/lib/agentChatApi";
 import { reconcileParkedWaiting } from "@/components/agentchat/backgroundWork";
+import { replyMetaFromPayload } from "@/components/agentchat/replyTo";
 import { CONVERSATION_CLEARED, EMPTY_TIMELINE, localStopEvent, markApprovalAnswering, noteApprovalRule, reduceEvent, reduceEvents, runningTurn, settleApproval, type Timeline, type TurnItem } from "@/components/agentchat/reduce";
 import { isClearCommand } from "@/lib/threadClear";
 import { markAnswered } from "@/components/society/attention/attentionStore";
@@ -224,7 +228,7 @@ export interface AgentChatStore {
   preloadSession: (sessionId: string) => void;
   removeSession: (sessionId: string) => Promise<void>;
   /** Send the sentence, with whatever files the composer is holding for it. */
-  send: (text: string, attachments?: ChatAttachment[], toolChoices?: string[], onSessionCreated?: (session: AgentChatSession) => void, delivery?: SendDelivery) => Promise<void | "sent" | "failed" | "stale">;
+  send: (text: string, attachments?: ChatAttachment[], toolChoices?: string[], onSessionCreated?: (session: AgentChatSession) => void, delivery?: SendDelivery, replyTo?: ReplyToPayload | null) => Promise<void | "sent" | "failed" | "stale">;
   /** Stop the running turn; `via` names the control that asked, for the log. */
   cancel: (via?: string) => Promise<void>;
   /**
@@ -267,73 +271,8 @@ export interface AgentChatStore {
   disconnect: () => void;
 }
 
-/**
- * Where the id of the lead's one conversation is kept between starts, so the
- * front page opens it at once instead of waiting for `/api/agent-chat/lead`,
- * which answers slowly while the backend is busy starting up (seen 1.1 s).
- * The route still answers and corrects a stale id.
- */
-const LEAD_SESSION_KEY = "jarvis.agentChat.leadSession.v1";
-
-export function readLeadSessionId(): string | null {
-  try {
-    return window.localStorage.getItem(LEAD_SESSION_KEY) || null;
-  } catch {
-    return null; // storage blocked: wait for the route
-  }
-}
-
-function writeLeadSessionId(sessionId: string): void {
-  try {
-    window.localStorage.setItem(LEAD_SESSION_KEY, sessionId);
-  } catch {
-    /* storage blocked: the next start waits for the route */
-  }
-}
-
-/** Where the last catalog a surface read is kept between starts. */
-function catalogCacheKey(surface: AgentChatSurface): string {
-  return `jarvis.agentChat.catalog.${surface}.v1`;
-}
-
-interface CatalogSnapshot {
-  catalog: AgentChatCatalog;
-  connections: AgentConnectionRow[];
-}
-
-function readCatalogSnapshot(surface: AgentChatSurface): CatalogSnapshot | null {
-  try {
-    const raw = window.localStorage.getItem(catalogCacheKey(surface));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CatalogSnapshot>;
-    if (!parsed.catalog || !Array.isArray(parsed.catalog.providers)) return null;
-    return {
-      catalog: parsed.catalog,
-      connections: Array.isArray(parsed.connections) ? parsed.connections : [],
-    };
-  } catch {
-    return null; // storage blocked or a damaged copy — wait for the route
-  }
-}
-
-function writeCatalogSnapshot(surface: AgentChatSurface, snapshot: CatalogSnapshot): void {
-  try {
-    window.localStorage.setItem(catalogCacheKey(surface), JSON.stringify(snapshot));
-  } catch {
-    /* storage blocked or full — the next start just waits for the route */
-  }
-}
-
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-/** Which `/api/jarvis-agent/status` row speaks for a catalog provider. */
-function connectionFor(
-  provider: AgentChatProvider,
-  rows: AgentConnectionRow[],
-): AgentConnectionRow | undefined {
-  return rows.find((r) => r.jarvis === provider.id);
 }
 
 /**
@@ -1283,7 +1222,7 @@ export function createAgentChatStore(
         void get().loadSessions();
       },
 
-      send: async (text, attachments = [], toolChoices = [], onSessionCreated, delivery) => {
+      send: async (text, attachments = [], toolChoices = [], onSessionCreated, delivery, replyTo) => {
         const content = text.trim();
         // A message may be files alone — dropping a screenshot and pressing
         // Enter is a complete gesture — but never nothing at all.
@@ -1308,7 +1247,7 @@ export function createAgentChatStore(
         lane.pending += 1;
         // The message shows in the chat now, not when the backend has
         // prepared its turn and the socket brought it back a second later.
-        const outgoing = isVisible() && !clears ? outboxEntry(lane.sessionId, content, attachments, Date.now()) : null;
+        const outgoing = isVisible() && !clears ? outboxEntry(lane.sessionId, content, attachments, Date.now(), replyMetaFromPayload(replyTo)) : null;
         set({ busy: true, lastError: null, ...(outgoing ? { outbox: [...(get().outbox ?? []), outgoing] } : {}) });
         // Serialize transport admission, not agent execution. A second send
         // shares an unfinished session creation and reaches the server in order.
@@ -1354,7 +1293,7 @@ export function createAgentChatStore(
           const sid = lane.sessionId;
           await (patchQueues.get(sid) ?? Promise.resolve()).catch(() => undefined);
           await stopping.get(sid);
-          const sent = await sendAgentChatMessage(sid, content, attachments, toolChoices, delivery);
+          const sent = await sendAgentChatMessage(sid, content, attachments, toolChoices, delivery, replyTo);
           // A message steered into the running turn, answered beside it or
           // waiting in a queue is drawn there, never as a message of its own.
           if (outgoing && (sent.ritual || sent.steered || sent.queued || sent.side_thread || sent.aside)) dropOutgoing(outgoing.id);

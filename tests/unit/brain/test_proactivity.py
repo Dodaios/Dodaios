@@ -315,20 +315,6 @@ def test_a_society_agents_turn_gets_no_initiative_rule() -> None:
 # ── wiring: realtime voice and GPT-Live ────────────────────────────────────
 
 
-def test_realtime_instructions_carry_the_rule_and_the_dated_plans(tmp_path: Path) -> None:
-    from dodaios.realtime.session import _session_instructions
-
-    _book_with_plans(tmp_path, _launch_soon())
-    full = _session_instructions("de", proactivity_level="balanced")
-    assert proactivity.directive("balanced") in full
-    assert "## Coming up (dated plans from your notes)" in full
-    compact = _session_instructions("de", proactivity_level="high", compact=True)
-    assert proactivity.directive("high", compact=True) in compact
-    # Compact keeps the static rule in the prefix and the dated plans in the tail.
-    assert compact.index("INITIATIVE") < compact.index("## Coming up")
-    off = _session_instructions("de", proactivity_level="off")
-    assert proactivity.directive("off") in off
-    assert "## Coming up" not in off
 
 
 def test_gpt_live_identity_carries_the_rule(tmp_path: Path) -> None:

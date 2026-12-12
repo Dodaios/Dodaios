@@ -324,13 +324,8 @@ _MAIN_BRAIN_FALLBACK_PROVIDER_ORDER: tuple[str, ...] = (
     "litellm",
 )
 
-# Human-readable display names for each brain provider id. Used to tell the
-# answering LLM which provider/model it is embodying this turn (the system
-# prompt never carried this before, so a "which model are you?" question got a
-# guessed answer that defaulted to "Gemini" — forensic 2026-06-20, voice session
-# 15:15: Grok was live and answering, yet Jarvis claimed to be Gemini). Kept
-# self-contained in the brain layer (no UI-catalog import — that would invert the
-# layer dependency) and defensive: an unmapped id degrades to a readable label.
+# Keep provider labels independent of the UI catalog so the brain can identify
+# the actual model answering the current turn even on a headless installation.
 _PROVIDER_DISPLAY_NAMES: dict[str, str] = {
     "claude-api": "Anthropic Claude",
     "openai": "OpenAI GPT",

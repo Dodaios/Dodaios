@@ -78,6 +78,7 @@ class PullBody(WorkspaceBody):
 
 
 class PushBody(WorkspaceBody):
+    reviewed_branch: str = Field("", max_length=300)
     remote: str = Field("", max_length=200)
     force: bool = False
     tags: bool = False
@@ -342,7 +343,11 @@ def pull(body: PullBody) -> dict:
 def push(body: PushBody) -> dict:
     try:
         upstream = scm.push(
-            _folder(body.workspace_id), remote=body.remote, force=body.force, tags=body.tags
+            _folder(body.workspace_id),
+            remote=body.remote,
+            force=body.force,
+            tags=body.tags,
+            reviewed_branch=body.reviewed_branch,
         )
     except GitError as exc:
         raise _fail(exc) from exc

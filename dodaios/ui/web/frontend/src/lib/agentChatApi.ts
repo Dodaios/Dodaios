@@ -706,12 +706,12 @@ export async function dismissAside(sessionId: string, asideId: string): Promise<
   );
 }
 
+import type { ReplyToPayload } from "@/components/agentchat/replyTo";
+export type { ReplyToPayload };
+
 export async function sendAgentChatMessage(
-  sessionId: string,
-  text: string,
-  attachments: ChatAttachment[] = [],
-  toolChoices: string[] = [],
-  delivery?: SendDelivery,
+  sessionId: string, text: string, attachments: ChatAttachment[] = [],
+  toolChoices: string[] = [], delivery?: SendDelivery, replyTo?: ReplyToPayload | null,
 ): Promise<SentMessage> {
   const result = await json<SentMessage>(
     await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/messages`, {
@@ -722,6 +722,7 @@ export async function sendAgentChatMessage(
         attachments,
         ...(toolChoices.length ? { tool_choices: toolChoices } : {}),
         ...(delivery ? { delivery } : {}),
+        ...(replyTo ? { reply_to: replyTo } : {}),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       }),
     }),

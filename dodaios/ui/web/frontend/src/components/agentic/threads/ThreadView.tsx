@@ -490,7 +490,7 @@ export function ThreadView({ onScreen, column }: {
     viewBox.height - BAR_PX * (memberOf ? 2 : 1) - 2 * OVERVIEW_GAP_PX);
 
   // The bar tucks under the composer card, so it must come right after it.
-  const strip = <ThreadBranchBar folder={folder} project={project} projects={visible}
+  const strip = <ThreadBranchBar caption={!column && onScreen && !covered && !computerId && (isDraft || Boolean(session))} folder={folder} project={project} projects={visible}
     onProject={handleProjectPick} onConnect={connectProject}
     computerId={computerId} provider={activeProvider} platform={platform} contextSessionId={contextSessionId} context={timeline.context}
     contextBreakdownSupported={contextBreakdownSupported}

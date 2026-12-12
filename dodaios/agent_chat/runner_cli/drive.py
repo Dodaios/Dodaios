@@ -194,6 +194,24 @@ class _Outcome:
     #: words: a 429 a tool hit is not the model's limit.
     tool_error: bool = False
 
+    def merged_with(self, later: _Outcome) -> _Outcome:
+        """Combine usage, cost, and vendor session across a resumed run."""
+        usage = dict(self.usage)
+        for key, value in later.usage.items():
+            usage[key] = usage.get(key, 0) + value
+        cost: float | None = None
+        if self.cost_usd is not None or later.cost_usd is not None:
+            cost = (self.cost_usd or 0.0) + (later.cost_usd or 0.0)
+        return _Outcome(
+            later.status,
+            later.error,
+            usage,
+            cost,
+            later.vendor_session or self.vendor_session,
+            later.limit,
+            later.tool_error,
+        )
+
 
 def _note_lead_input(
     plan: CliPlan,
@@ -235,9 +253,7 @@ async def _turn_model_ladder(
     """Check the selected coding-thread model against the launching account's catalog."""
     model_ladder: list[str] | tuple[str, ...] | None = None
     if runner == "codex-cli" and placement is None:
-        models = await asyncio.to_thread(
-            _rc.read_codex_models, required_model=session.model
-        )
+        models = await asyncio.to_thread(_rc.read_codex_models, required_model=session.model)
         if session.model and (
             models is None or not any(row["id"] == session.model for row in models)
         ):
@@ -405,9 +421,7 @@ async def _run_cli_once(
     if placement is None and _survives_restart(handle, identity):
         from dodaios.agent_chat import turn_host_client
 
-        mcp_proxy_base = await turn_host_client.ensure_mcp_proxy(
-            dodaios_harness.direct_base_url()
-        )
+        mcp_proxy_base = await turn_host_client.ensure_mcp_proxy(dodaios_harness.direct_base_url())
 
     try:
         with (
@@ -912,13 +926,18 @@ async def _drive_cli(
                 continue
             if replay:
                 await replay_hosted_object(
-                    obj, plan=plan, state=state, translate=translate,
-                    replay_acp_io=replay_acp_io, title_tracker=title_tracker,
+                    obj,
+                    plan=plan,
+                    state=state,
+                    translate=translate,
+                    replay_acp_io=replay_acp_io,
+                    title_tracker=title_tracker,
                     keep_conversation=_keep_conversation,
                     sync_title=lambda: _sync_cli_title(
                         handle, session, kept_title, getattr(state, "cli_title", "")
                     ),
-                    note_settled=_note_settled, on_acp_result=_arm_acp_exit,
+                    note_settled=_note_settled,
+                    on_acp_result=_arm_acp_exit,
                 )
                 continue
             if plan.acp is not None:
@@ -944,7 +963,11 @@ async def _drive_cli(
                     continue
                 if obj.get("type") == "control_response":
                     await title_tracker.on_control_response(
-                        obj, state, handle, session, _note_settled,
+                        obj,
+                        state,
+                        handle,
+                        session,
+                        _note_settled,
                         on_handshake=lambda frame: _remember_cli_commands(handle, runner, frame),
                     )
                     continue
@@ -971,7 +994,9 @@ async def _drive_cli(
         if _answer_settled(state):
             if title_tracker.should_hold_stdin(
                 stdin_outlives_result=stdin_outlives_result,
-                cancelled=handle.cancel.is_set(), proc=proc, note_settled=_note_settled,
+                cancelled=handle.cancel.is_set(),
+                proc=proc,
+                note_settled=_note_settled,
             ):
                 settled.clear()
                 return
@@ -1619,8 +1644,13 @@ async def _drive_cli(
     usage = dict(state.usage)
     cost_usd = getattr(state, "cost_usd", None)
     await _finish_cli_title(
-        handle, session, kept_title, state, vendor_session,
-        local=placement is None, tracker=title_tracker,
+        handle,
+        session,
+        kept_title,
+        state,
+        vendor_session,
+        local=placement is None,
+        tracker=title_tracker,
     )
     await _emit_fallback_text(handle, state, plain, plain_id)
 

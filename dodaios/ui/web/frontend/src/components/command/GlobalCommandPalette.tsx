@@ -416,7 +416,7 @@ export function GlobalCommandPalette() {
 
   return (
     <div
-      className="fixed inset-0 z-[95] flex items-start justify-center bg-black/40 pt-[14vh] backdrop-blur-[2px]"
+      className="fixed inset-0 z-[95] flex items-start justify-center bg-scrim/40 pt-[14vh] backdrop-blur-[2px]"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) close();
       }}

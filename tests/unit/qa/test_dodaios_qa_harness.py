@@ -126,3 +126,60 @@ def test_write_report_includes_failure_details(tmp_path: Path) -> None:
     assert "## Failure Details" in md
     assert "Missing expected tools: qa_probe_status" in md
     assert "Failure Details" in html_text
+
+
+def test_live_driver_uses_selected_provider_and_restores_gateway(monkeypatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from dodaios.core import config, runtime_refs
+    from dodaios.qa.live_driver import run_live_real
+    from dodaios.qa.models import Scenario
+    from dodaios.realtime import factory
+
+    profile = config.JarvisConfig()
+    original_provider = profile.brain.realtime
+    original_gateway = runtime_refs.get_supervisor_tool_gateway()
+    events = []
+    complete_turn = True
+
+    def build(*, cfg, send_json, send_binary, **kwargs):
+        assert cfg.brain.realtime.provider == "gemini-live"
+        assert cfg.brain.reply_language == "en"
+
+        async def handle_control(event):
+            events.append(event["type"])
+            if event["type"] == "text_input":
+                await send_binary(b"audio")
+                await send_json({"type": "transcript", "role": "assistant", "text": "OK"})
+                if complete_turn:
+                    await send_json({"type": "turn_complete"})
+
+        async def end(*, reason):
+            events.append(reason)
+
+        return SimpleNamespace(
+            active_provider="gemini-live", handle_control=handle_control, end=end
+        )
+
+    monkeypatch.setattr(config, "load_config", lambda: profile)
+    monkeypatch.setattr(config, "get_secret_any", lambda _: "test-only")
+    monkeypatch.setattr(factory, "build_realtime_session", build)
+    scenario = Scenario(
+        id="live", name="Live", surface="live", language="en",
+        turns=(ScenarioTurn(user="Check", expect_contains=("OK",)),),
+    )
+    reports, skip = asyncio.run(run_live_real(scenario, "google", timeout_s=1))
+    assert not skip and reports[0].passed and reports[0].reply == "OK"
+    assert reports[0].ttfa_ms is not None
+    assert events == ["audio_start", "text_input", "client_stop"]
+    assert profile.brain.realtime is original_provider
+    assert runtime_refs.get_supervisor_tool_gateway() is original_gateway
+
+    complete_turn = False
+    events.clear()
+    reports, skip = asyncio.run(run_live_real(scenario, "google", timeout_s=0.01))
+    assert not skip and not reports[0].passed
+    assert any("timeout" in message for message in reports[0].failures)
+    assert events[-1] == "client_stop"
+    assert runtime_refs.get_supervisor_tool_gateway() is original_gateway

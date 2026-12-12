@@ -514,3 +514,6 @@ tests/snapshots/model_texts/lead_tool_schemas.txt
 # --- Node yardstick (2026-12-03): requests the way a person asks the assistant for a node,
 #     half of them German on purpose (the builds are judged in the language asked) ---
 tests/fixtures/node_quality/requests.json
+
+# Upstream author names in the generated distribution notices.
+external-licenses/THIRD_PARTY_NOTICES.txt

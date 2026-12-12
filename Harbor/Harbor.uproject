@@ -1,0 +1,6 @@
+{
+ "FileVersion": 3,
+ "EngineAssociation": "5.9",
+ "Modules": [{"Name":"Harbor","Type":"Runtime","LoadingPhase":"Default"}],
+ "Plugins": [{"Name":"PythonScriptPlugin","Enabled":true},{"Name":"AndroidFileServer","Enabled":false}]
+}

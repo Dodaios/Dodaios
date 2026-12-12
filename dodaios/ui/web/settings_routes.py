@@ -39,6 +39,12 @@ from dodaios.core.config import RECOGNITION_LANGUAGE_CHOICES
 from dodaios.i18n.locales import SUPPORTED_LOCALES
 from dodaios.speech.local_models import FASTER_WHISPER_PACKAGE
 from dodaios.ui.overlay_styles import OVERLAY_STYLES, normalize_overlay_style
+from dodaios.ui.web.realtime_display import (
+    realtime_model_label as _realtime_model_label,
+)
+from dodaios.ui.web.realtime_display import (
+    realtime_provider_display as _realtime_provider_display,
+)
 
 from .error_text import LOG_HINT
 from .lifecycle_guard import require_interactive_desktop_action
@@ -215,58 +221,6 @@ def put_reply_language(body: ReplyLanguageBody, request: Request) -> dict[str, o
 # GET reports which provider a call would use, its readiness and the state of
 # a running call. The path keeps its historical name for existing clients.
 # ---------------------------------------------------------------------------
-
-
-def _realtime_provider_display(
-    cfg: object, provider_id: str | None
-) -> tuple[str | None, str | None, str | None]:
-    """Provider label plus model id/label for the resolved realtime provider.
-
-    The label comes from the provider registry; the model is the pin in
-    ``[brain.providers.<id>].model``, resolved to the curated catalog's default
-    (always FIRST in its list) when unset — the same value an idle realtime
-    session would actually connect with. Both are best-effort cosmetics: any
-    failure degrades to ``None`` rather than breaking the status endpoint.
-    """
-    if not provider_id:
-        return None, None, None
-    label: str | None = None
-    try:
-        from dodaios.ui.web.provider_spec import get_spec
-
-        spec = get_spec(provider_id)
-        label = getattr(spec, "label", None) or None
-    except Exception:  # noqa: BLE001 — label is cosmetic, never fatal
-        label = None
-    model: str | None = None
-    try:
-        providers = getattr(getattr(cfg, "brain", None), "providers", None)
-        pc = providers.get(provider_id) if isinstance(providers, dict) else None
-        model = (getattr(pc, "model", None) or "") if pc is not None else ""
-        if not model:
-            from dodaios.brain.model_catalog import REALTIME_MODELS
-
-            entries = REALTIME_MODELS.get(provider_id) or ()
-            model = entries[0].id if entries else ""
-        model = model or None
-    except Exception:  # noqa: BLE001 — model is cosmetic, never fatal
-        model = None
-    return label, model, _realtime_model_label(provider_id, model)
-
-
-def _realtime_model_label(provider_id: str | None, model: str | None) -> str | None:
-    """Return a curated display label while preserving unknown future ids."""
-    if not provider_id or not model:
-        return None
-    try:
-        from dodaios.brain.model_catalog import REALTIME_MODELS
-
-        for entry in REALTIME_MODELS.get(provider_id) or ():
-            if entry.id == model:
-                return entry.label
-    except Exception:  # noqa: BLE001 — display cosmetics must never break status
-        log.debug("Realtime model label lookup failed", exc_info=True)
-    return model
 
 
 @router.get("/voice-mode")

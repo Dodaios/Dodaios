@@ -583,6 +583,12 @@ def draft_from_tool_calls(events: Sequence[dict[str, Any]], turn_id: str) -> Dra
             cid = str(payload.get("call_id") or "")
             tool, args = _unwrap_tool_call(str(payload.get("name") or ""), payload.get("input"))
             calls.append((cid, tool, args))
+    return _last_mail_draft(calls, failed_ids)
+
+
+def _last_mail_draft(
+    calls: list[tuple[str, str, dict[str, Any]]], failed_ids: set[str]
+) -> DraftSpec | None:
     for cid, tool, args in reversed(calls):
         if cid and cid in failed_ids:
             continue

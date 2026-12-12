@@ -85,7 +85,8 @@ describe("OutboundDraftCard", () => {
     expect(screen.getByTestId("approval-preview-new")).toBeTruthy();
 
     // Switch sender, edit To, add Cc & Bcc, edit subject and body directly inline.
-    fireEvent.change(screen.getByTestId("draft-field-from"), { target: { value: "personaljarvis@agentmail.to" } });
+    fireEvent.click(screen.getByTestId("draft-field-from"));
+    fireEvent.click(await screen.findByRole("option", { name: /personaljarvis@agentmail\.to/ }));
     fireEvent.change(screen.getByTestId("draft-field-cc"), { target: { value: "team@example.com" } });
     fireEvent.click(screen.getByTestId("draft-add-bcc"));
     fireEvent.change(screen.getByTestId("draft-field-bcc"), { target: { value: "archive@example.com" } });

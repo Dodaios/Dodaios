@@ -119,13 +119,6 @@ def test_the_gpt_live_session_without_identity_never_claims_the_app_name() -> No
     assert "no personal name yet" in wire["instructions"]
 
 
-def test_the_realtime_instructions_open_with_the_identity() -> None:
-    from dodaios.realtime.session import _session_instructions
-
-    block = name_directive("George")
-    for compact in (False, True):
-        text = _session_instructions("en", identity=block, compact=compact)
-        assert text.startswith(block)
 
 
 def test_a_gpt_live_call_carries_the_standing_instructions(tmp_path: Path, monkeypatch) -> None:

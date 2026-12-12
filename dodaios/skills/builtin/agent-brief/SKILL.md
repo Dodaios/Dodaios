@@ -7,7 +7,7 @@ description: >-
   outcome, pass on what the agent cannot see from this chat, keep only real or
   person-set boundaries, and let the agent choose how to do the work.
 when_to_use: >-
-  Optional reference when delegating complex or ambiguous work to a coding
+  Use when delegating complex or ambiguous work to a coding
   agent, pane, team thread, mission, or routine. Not needed for straightforward
   hand-offs or replies to the person.
 category: meta

@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 import yaml
 
+from dodaios.i18n import DEFAULT_LOCALE
 from dodaios.qa.models import Scenario, ScenarioTurn, Surface
 
 _VALID_SURFACES: frozenset[str] = frozenset({"live", "chat", "ui"})
@@ -53,39 +54,55 @@ def _parse_scenario(raw: dict[str, Any], source: Path) -> Scenario:
         name=str(raw.get("name", sid)).strip(),
         surface=surface,  # type: ignore[arg-type]
         providers=tuple(p.lower() for p in providers),
-        language=str(raw.get("language", "de")).strip().lower() or "de",
+        language=str(raw.get("language") or "").strip().lower() or DEFAULT_LOCALE,
         tags=tuple(t.lower() for t in _as_tuple(raw.get("tags"))),
         description=str(raw.get("description", "")).strip(),
         turns=tuple(_parse_turn(item) for item in turns_raw),
     )
 
 
+def _scenario_entries(path: Path) -> list[dict[str, Any]]:
+    """Read either a top-level list or a document with a scenarios key."""
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    items = doc.get("scenarios", doc) if isinstance(doc, dict) else doc
+    if not isinstance(items, list):
+        raise ValueError(f"Expected a list of scenarios in {path}")
+    return items
+
+
+def _filter_values(values: Iterable[str] | None) -> set[str]:
+    return {value.strip().lower() for value in values or () if value.strip()}
+
+
+def _scenario_files(paths: Path | Iterable[Path]) -> list[Path]:
+    if isinstance(paths, Path):
+        return sorted(paths.glob("*.yaml")) if paths.is_dir() else [paths]
+    return sorted(paths)
+
+
+def _matches_name(scenario: Scenario, needle: str) -> bool:
+    return not needle or needle in scenario.id.casefold() or needle in scenario.name.casefold()
+
+
 def load_scenarios(
     paths: Path | Iterable[Path],
     *,
-    surface: Surface | Literal["all"] = "all",  # type: ignore[name-defined]
+    surface: Surface | Literal["all"] = "all",
     providers: Iterable[str] | None = None,
     tags: Iterable[str] | None = None,
     name_filter: str = "",
 ) -> list[Scenario]:
     """Load YAML scenario files from a directory, file, or list of paths."""
-    if isinstance(paths, Path):
-        files = sorted(paths.glob("*.yaml")) if paths.is_dir() else [paths]
-    else:
-        files = sorted(paths)
+    files = _scenario_files(paths)
 
-    provider_set = {p.strip().lower() for p in providers or () if p.strip()}
-    tag_set = {t.strip().lower() for t in tags or () if t.strip()}
+    provider_set = _filter_values(providers)
+    tag_set = _filter_values(tags)
     needle = name_filter.strip().casefold()
 
     loaded: list[Scenario] = []
     seen_ids: set[str] = set()
     for path in files:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        items = doc.get("scenarios", doc) if isinstance(doc, dict) else doc
-        if not isinstance(items, list):
-            raise ValueError(f"Expected a list of scenarios in {path}")
-        for raw in items:
+        for raw in _scenario_entries(path):
             scenario = _parse_scenario(raw, path)
             if scenario.id in seen_ids:
                 raise ValueError(f"Duplicate scenario id '{scenario.id}' in {path}")
@@ -96,11 +113,7 @@ def load_scenarios(
                 continue
             if tag_set and not (set(scenario.tags) & tag_set):
                 continue
-            if (
-                needle
-                and needle not in scenario.id.casefold()
-                and needle not in scenario.name.casefold()
-            ):
+            if not _matches_name(scenario, needle):
                 continue
             loaded.append(scenario)
     return loaded

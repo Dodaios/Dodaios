@@ -378,15 +378,6 @@ async def _drain_first(agen: object) -> object | None:
     return None
 
 
-def test_realtime_pcm16_peak_accuracy() -> None:
-    from dodaios.realtime.session import _pcm16_peak
-
-    assert _pcm16_peak(b"") == 0
-    assert _pcm16_peak(b"\x01") == 0
-    pcm = struct.pack("<4h", 0, 1234, -32768, 500)
-    assert _pcm16_peak(pcm) == 32768
-    # Trailing odd byte is ignored safely
-    assert _pcm16_peak(pcm + b"\xff") == 32768
 
 
 def test_descendant_tracker_prunes_dead_pids(monkeypatch) -> None:

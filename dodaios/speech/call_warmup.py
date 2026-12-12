@@ -36,8 +36,7 @@ def _warm_imports() -> None:
     for name in (
         "dodaios.realtime.desktop",
         "dodaios.realtime.factory",
-        "dodaios.realtime.session",
-    ):
+        ):
         importlib.import_module(name)
 
 

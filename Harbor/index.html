@@ -1,0 +1,58 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,"><title>Dodaios · Aurora Harbor</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#081729;color:white;font:15px "Segoe UI",sans-serif;overflow:hidden}
+#world{width:100vw;height:100dvh;object-fit:cover;cursor:grab;touch-action:none;user-select:none}
+#world:active{cursor:grabbing}
+header,footer,nav,aside,#restore{position:fixed;z-index:1}
+header,footer{left:0;right:0;display:flex;align-items:center;padding:26px 3vw;gap:12px}
+header{top:0;background:linear-gradient(#07182cbd,transparent);padding-bottom:65px;pointer-events:none}
+header strong{font:700 19px "Segoe UI";letter-spacing:4px}header b{font-size:13px;font-weight:500;opacity:.85}
+#status{margin-left:auto;background:#10293bd4;border-radius:20px;padding:8px 16px}
+#status:before{content:"";display:inline-block;width:7px;height:7px;background:#77ffce;box-shadow:0 0 10px #71ffdb;border-radius:50%;margin-right:9px}
+footer{bottom:0;background:linear-gradient(transparent,#07182ccf);padding-top:55px;justify-content:center;pointer-events:none}
+button,aside{background:#0b2338e8;backdrop-filter:blur(16px);color:white;border:1px solid #d5faff40;box-shadow:0 6px 26px #01162726}
+button{border-radius:11px;cursor:pointer;padding:12px 19px;font:600 14px "Segoe UI";transition:.2s;pointer-events:auto}
+button:hover,button.on{color:#082237;background:#8bf3dc;border-color:#a6fce8;transform:translateY(-2px)}
+nav{left:3vw;top:50%;transform:translateY(-50%);display:grid;gap:10px}
+nav button{padding:9px;display:flex;align-items:center;gap:10px;text-align:left;width:170px}
+nav img,.mark{width:36px;height:36px;padding:4px;background:white;border-radius:9px;object-fit:contain}
+nav span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+small{display:block;font:600 11px/1.6 "Segoe UI";letter-spacing:1.55px;text-transform:uppercase;opacity:.76}
+aside{right:3vw;top:50%;transform:translateY(-50%);width:clamp(235px,21vw,350px);padding:22px;border-radius:18px;max-height:68vh;overflow:auto;overflow-wrap:anywhere}
+h2{font-size:20px;margin:9px 0 20px;line-height:1.3}
+aside small{color:#89efd9}aside p{margin:5px 0 16px}
+aside code{display:block;padding:6px 0;border-top:1px solid #ffffff20;font-size:12px}
+#restore{bottom:20px;right:20px}
+[hidden],.quiet .hud{display:none!important}
+#gate{position:fixed;inset:0;z-index:5;display:grid;place-items:center;text-align:center;background:radial-gradient(ellipse at 68% 88%,#f9a780 0,#bb7094 20%,transparent 53%),linear-gradient(160deg,#07152d,#205079 62%,#fab399);transition:opacity .8s}
+#gate:before,#gate:after{content:"";position:absolute;inset:0;pointer-events:none}
+#gate:before{background:radial-gradient(circle,#fff 1px,transparent 1.5px) 0 0/103px 159px,radial-gradient(circle,#fff9 1px,transparent 1.4px) 50px 0/191px 113px;opacity:.43;animation:float 34s linear infinite}
+#gate:after{background:linear-gradient(#305079,#07182c);clip-path:polygon(0 53%,9% 74%,17% 69%,31% 89%,40% 81%,47% 91%,63% 86%,70% 91%,83% 66%,89% 73%,100% 48%,100% 100%,0 100%)}
+@keyframes float{to{background-position:103px -159px,241px -113px}}
+#gate section{position:relative;z-index:2}
+#gate strong{letter-spacing:.55em;font-size:15px}
+h1{font:italic 600 clamp(56px,8vw,156px)/1.12 Georgia,serif;letter-spacing:-.035em;margin:10px 0 36px;text-shadow:0 12px 50px #12264745}
+#enter{background:#fce7bc;color:#142933;border:none;border-radius:40px;padding:16px 42px;font-size:17px}
+#enter:disabled{background:#162f4b;color:white;cursor:wait;animation:pulse 2s infinite alternate}
+@keyframes pulse{to{opacity:.84}}
+#compass{width:126px;margin-bottom:32px;display:block;margin-inline:auto;filter:drop-shadow(0 0 14px #ffcc80)}
+#hint{position:absolute;bottom:5vh;z-index:2;opacity:.8}
+@media(max-width:980px){nav button{width:auto}nav span{display:none}aside{width:210px;padding:14px}h2{font-size:16px}footer{gap:4px}button{padding:10px}}
+@media(max-width:680px){aside{top:auto;bottom:76px;transform:none;width:70%;max-height:22vh}header b{display:none}footer{flex-wrap:wrap;padding:10px}nav button{padding:4px}}
+</style></head>
+<body>
+<img id="world" src="world" draggable="false" alt="">
+<header class="hud"><strong>DODAIOS</strong><b> / &nbsp; Aurora Harbor</b><span id="status"></span></header>
+<nav class="hud"></nav><aside class="hud"></aside>
+<footer class="hud"><button id="overview"></button><button id="tour"></button><button id="hide"></button><button id="full"></button></footer>
+<button hidden id="restore">◈</button>
+<div id="gate"><section>
+<svg id="compass" viewBox="0 0 140 140" fill="none" stroke="#ffe2af">
+<circle cx="70" cy="70" r="52"/><circle cx="70" cy="70" r="61" stroke-dasharray="1 7" stroke-width="4"/>
+<path d="M70 1L82 57L132 70L82 83L70 139L58 83L8 70L58 57Z" fill="#ffe2af"/>
+<path d="M70 33L79 70L70 107L61 70Z" fill="#2a4664"/></svg>
+<strong>DODAIOS</strong><h1>Aurora Harbor</h1>
+<button disabled id="enter">···</button></section><div id="hint"></div></div>
+<script src="harbor_viewer.js"></script></body></html>

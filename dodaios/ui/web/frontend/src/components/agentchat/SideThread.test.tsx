@@ -81,9 +81,9 @@ describe("a message sent while the conversation still works", () => {
     expect(reply.getAttribute("data-status")).toBe("done");
     expect(within(reply).getByTestId("side-thread-answer").textContent).toContain("Canberra.");
     // Nothing but the exchange itself: no label, no control, and no second
-    // connection for a reopened chat.
+    // Only the standard message actions remain, without thread controls.
     expect(screen.queryByTestId("side-thread-state")).toBeNull();
-    expect(within(reply).queryAllByRole("button")).toHaveLength(0);
+    expect(within(reply).queryAllByRole("button").map(b => b.getAttribute("aria-label"))).toEqual(["Reply", "More actions"]);
     expect(Socket.open).toHaveLength(0);
   });
 

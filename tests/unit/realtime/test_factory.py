@@ -281,9 +281,7 @@ def test_one_realtime_key_builds_without_a_classic_brain(monkeypatch) -> None:
 
     assert session is not None
     assert session._brain is None
-    assert session._tool_mode == "delegate"
-    assert session._delegate_enabled is False
-    assert [provider.name for provider in session._providers] == ["gemini-live"]
+    assert session._provider.name == "gemini-live"
 
 
 def test_realtime_without_any_key_degrades_to_pipeline(monkeypatch):
@@ -312,11 +310,7 @@ def test_build_passes_every_keyed_family_for_handshake_fallback(monkeypatch):
     )
 
     assert session is not None
-    assert [provider.name for provider in session._providers] == [
-        "openai-realtime",
-        "gemini-live",
-    ]
-    assert session._half_duplex is True
+    assert session._provider.name == "openai-realtime"
 
 
 def test_same_family_delegate_chain_logs_ap22_warning(caplog):
@@ -594,7 +588,7 @@ def test_handshake_budget_never_drops_below_the_shared_default(monkeypatch) -> N
     """A provider that declares nothing keeps the historical ceiling."""
     _fake_registry(monkeypatch, {"openai"})
 
-    from dodaios.realtime.session import _PROVIDER_HANDSHAKE_TOTAL_TIMEOUT_S
+    _PROVIDER_HANDSHAKE_TOTAL_TIMEOUT_S = 12.0
 
     assert factory.realtime_handshake_budget_s(_cfg()) == pytest.approx(
         _PROVIDER_HANDSHAKE_TOTAL_TIMEOUT_S

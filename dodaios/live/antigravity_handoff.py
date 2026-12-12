@@ -221,11 +221,11 @@ def _account_facts(path: Path) -> tuple[str, str]:
     return str(data.get("plan_tier") or ""), str(name or "")
 
 
-def _is_permission_prompt_line(row: str) -> bool:
+def is_permission_prompt_line(row: str) -> bool:
     return bool(_PERMISSION_PROMPT_LINE.search(row))
 
 
-def _is_duplicate_paragraph(previous: str, current: str) -> bool:
+def is_duplicate_paragraph(previous: str, current: str) -> bool:
     """True when ``current`` repeats, streams, or closely paraphrases ``previous``.
 
     Google's client prints a thinking-model reply in the scrollback and then
@@ -317,7 +317,7 @@ class _Screen:
         live: tuple[int, str] | None = None
         prompt_visible = False
         for index, row in enumerate(self._display.display()):
-            if _is_permission_prompt_line(row):
+            if is_permission_prompt_line(row):
                 prompt_visible = True
             match = _STATUS_ROW.search(row)
             if match is None:
@@ -349,7 +349,7 @@ class _Screen:
                 return
             para = " ".join(current)
             current.clear()
-            if paragraphs and _is_duplicate_paragraph(paragraphs[-1], para):
+            if paragraphs and is_duplicate_paragraph(paragraphs[-1], para):
                 if len(para) > len(paragraphs[-1]):
                     paragraphs[-1] = para
                 return
@@ -357,7 +357,7 @@ class _Screen:
 
         for styled in self._display.rows_text().split("\r\n"):
             row = strip_ansi(styled)
-            if _is_permission_prompt_line(row):
+            if is_permission_prompt_line(row):
                 flush()
                 continue
             if "started voice chat" in row.lower():

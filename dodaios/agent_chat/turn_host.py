@@ -116,9 +116,12 @@ UNWATCHED_STDIN_S = 120.0
 
 
 def _build_id() -> str:
-    """What tells this host's code from another build's: its source, else the version."""
+    """The host and its long-lived MCP proxy must both match the app's build."""
     try:
-        return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:16]
+        source = Path(__file__)
+        digest = hashlib.sha256(source.read_bytes())
+        digest.update(source.with_name("turn_host_mcp_proxy.py").read_bytes())
+        return digest.hexdigest()[:16]
     except OSError:  # no readable source (a frozen build): the release names it
         from dodaios import __version__
 

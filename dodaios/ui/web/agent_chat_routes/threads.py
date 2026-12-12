@@ -563,6 +563,13 @@ async def _announce_move(
     )
 
 
+def _check_session_edit(svc: Any, session_id: str, existing: Any) -> None:
+    if existing.surface == "society" and ":routine:" in session_id:
+        raise HTTPException(status_code=403, detail="Routine chat is owned by its schedule")
+    if existing.surface == "society" and svc.is_running(session_id):
+        raise HTTPException(status_code=409, detail="Agent chat is working")
+
+
 @router.patch("/sessions/{session_id}")
 async def patch_session(
     session_id: str, body: PatchSessionBody, request: Request
@@ -571,10 +578,7 @@ async def patch_session(
     existing = svc.store.get_session(session_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="session not found")
-    if existing.surface == "society" and ":routine:" in session_id:
-        raise HTTPException(status_code=403, detail="Routine chat is owned by its schedule")
-    if existing.surface == "society" and svc.is_running(session_id):
-        raise HTTPException(status_code=409, detail="Agent chat is working")
+    _check_session_edit(svc, session_id, existing)
     fields: dict[str, Any] = {}
     if body.title is not None:
         fields["title"] = body.title.strip()[:120]
@@ -706,6 +710,14 @@ async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
             status_code=409, detail="The main Dodaios conversation cannot be deleted"
         )
     from dodaios.agent_chat import send_queue
+    from dodaios.agent_chat.thread_loop import loop_id
+
+    state = request.app.state
+    if getattr(state, "task_scheduler", None) is not None:
+        key = str(loop_id(session_id))
+        if await state.task_store.schedule_summary(key):
+            await state.task_scheduler.cancel_task(key)
+            await state.task_store.delete(key)
 
     # Drop queued follow-ups before stopping the turn so cancellation never wakes them.
     await send_queue.clear(svc, session_id, reason="closed")
@@ -721,6 +733,13 @@ async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ turns
+
+
+def _message_dispatch_kwargs(body: MessageBody) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {"tool_choices": body.tool_choices}
+    if body.reply_to is not None:
+        kwargs["reply_to"] = body.reply_to.model_dump()
+    return kwargs
 
 
 @router.post("/sessions/{session_id}/messages", status_code=202)
@@ -752,6 +771,7 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
         aside_id = await _r._ask_aside(svc, session_id, body.text, has_files=bool(body.attachments))
         if aside_id:
             return {"turn_id": "", "session_id": session_id, "aside": aside_id}
+        dispatch_kwargs = _message_dispatch_kwargs(body)
         # A coding thread whose running CLI takes a message mid-turn is steered:
         # the text goes into the turn like typing into a terminal.
         # The person may ask for the other way: wait for the agent to finish.
@@ -760,8 +780,8 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
             session_id,
             body.text,
             body.attachments,
-            tool_choices=body.tool_choices,
             overtake=body.delivery == "now",
+            **dispatch_kwargs,
         ):
             return {"turn_id": "", "session_id": session_id, "steered": True}
         from dodaios.agent_chat import side_threads
@@ -776,13 +796,13 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
             and svc.is_running(session_id)
         ):
             side_id = await side_threads.start(
-                svc, session_id, body.text, body.attachments, tool_choices=body.tool_choices
+                svc, session_id, body.text, body.attachments, **dispatch_kwargs
             )
             return {"turn_id": "", "session_id": session_id, "side_thread": side_id}
         # A created agent's chat queues a message behind its running turn
         # instead of refusing it; every other chat answers 409 as before.
         turn_id, queue_id = await send_or_queue(
-            svc, session_id, body.text, body.attachments, tool_choices=body.tool_choices
+            svc, session_id, body.text, body.attachments, **dispatch_kwargs
         )
     except NoSuchSession as exc:
         raise HTTPException(status_code=404, detail="session not found") from exc

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { FileText, Image as ImageIcon } from "lucide-react";
 
-import { mediaKind, MediaViewerContent, safeMediaUrl, type GalleryImage } from "@/components/agentchat/MediaPreview";
+import { mediaKind, MediaViewerContent, localMediaUrl, type GalleryImage } from "@/components/agentchat/MediaPreview";
 import { forgetSentPreview, sentPreviewFor } from "@/components/agentchat/sentPreviews";
 import type { UserAttachment } from "@/components/agentchat/reduce";
 import { fill, useT } from "@/i18n";
@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 
 function isSentImage(file: UserAttachment): file is UserAttachment & { url: string } {
   if (!file.url) return false;
-  const safe = safeMediaUrl(file.url);
+  const safe = localMediaUrl(file.url);
   if (!safe) return false;
   const kind = mediaKind(safe);
   return kind === "image" || (file.kind === "image" && kind !== "video" && kind !== "audio");

@@ -287,9 +287,7 @@ def realtime_handshake_budget_s(cfg: Any) -> float:
     leaves the surface on its historical floor while the transport is still
     legitimately negotiating.
     """
-    from dodaios.realtime.session import _PROVIDER_HANDSHAKE_TOTAL_TIMEOUT_S
-
-    declared = [float(_PROVIDER_HANDSHAKE_TOTAL_TIMEOUT_S)]
+    declared = [12.0]
     provider_ids = _configured_provider_ids(cfg)
     explicit_ids = set(_explicit_provider_ids(cfg))
     loaded: list[tuple[str, Any]] = []
@@ -697,18 +695,17 @@ def build_realtime_session(
             ),
         )
 
-        from dodaios.realtime.session import RealtimeVoiceSession
+        from dodaios.live.session import LiveVoiceSession
 
-        return RealtimeVoiceSession(
+        return LiveVoiceSession(
             session_id=session_id,
             send_binary=send_binary,
             send_json=send_json,
             providers=providers,
             config=cfg,
             bus=bus,
-            half_duplex=half_duplex,
-            surface=surface,
             brain=brain,
+            surface=surface,
             call_brief=call_brief,
         )
     except Exception as exc:  # noqa: BLE001  # broad-except: an unbuildable stack ends the call honestly
