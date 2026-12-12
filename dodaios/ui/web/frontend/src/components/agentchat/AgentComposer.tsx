@@ -24,7 +24,7 @@ import { useEventStore } from "@/store/events";
 import { folderLeaf } from "@/lib/folderPath";
 import { rankModels } from "@/lib/modelRanking";
 import { isApiRunner, pickAgentChatFolder, preloadLocalModel, type CuratedModel } from "@/lib/agentChatApi";
-import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
+import { isProviderEnabled, offeredModels, useSavedDisabledProviders, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
 import { runningTurn, sideThreadOf } from "@/components/agentchat/reduce";
 import { permissionModeIcon } from "@/components/agentchat/permissionIcons";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
@@ -185,6 +185,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
   const connections = useAgentChat((s) => s.connections);
   const liveModels = useAgentChat((s) => s.liveModels);
   const savedHidden = useSavedHiddenModels((s) => s.hidden);
+  const savedDisabled = useSavedDisabledProviders((s) => s.disabled);
   const health = useAgentChat((s) => s.health);
   const draft = useAgentChat((s) => s.draft);
   const timeline = useAgentChat((s) => s.timeline);
@@ -450,8 +451,9 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
   );
 
   const providerGroups = useMemo<ComboboxGroup[]>(() => {
-    const anyConnected = providers.some((p) => p.connected);
-    const shown = anyConnected ? providers.filter((p) => p.connected) : providers;
+    const enabled = providers.filter((p) => isProviderEnabled(p, savedDisabled));
+    const anyConnected = enabled.some((p) => p.connected);
+    const shown = anyConnected ? enabled.filter((p) => p.connected) : enabled;
     const toOption = (p: ProviderOption): ComboboxOption => {
       // A saved key is not a working one. The live sweep says which seats
       // actually answered a real request; until it lands (or on a backend
@@ -495,7 +497,7 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
         });
     }
     return groups;
-  }, [providers, health, providerIcon, t]);
+  }, [providers, savedDisabled, health, providerIcon, t]);
 
   // The front page's single brain pick: every offered provider as a group,
   // its models strongest first (live when loaded, else curated).
@@ -503,9 +505,10 @@ export function AgentComposer({ autoFocus = false }: { autoFocus?: boolean }) {
   // panel's left picks which provider's rows are listed.
   const brainProviders = useMemo<ProviderOption[]>(() => {
     if (!minimal) return [];
-    const anyConnected = providers.some((p) => p.connected);
-    return anyConnected ? providers.filter((p) => p.connected) : providers;
-  }, [minimal, providers]);
+    const enabled = providers.filter((p) => isProviderEnabled(p, savedDisabled));
+    const anyConnected = enabled.some((p) => p.connected);
+    return anyConnected ? enabled.filter((p) => p.connected) : enabled;
+  }, [minimal, providers, savedDisabled]);
 
   const brainSections = useMemo<BrainSection[]>(
     () => brainProviders.map((p) => ({ id: p.id, family: p.family,

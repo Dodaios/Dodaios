@@ -1,5 +1,8 @@
 import { HardDrive, Server } from "lucide-react";
 
+import cursorLogo from "@/assets/agents/cursor.svg?url";
+import kimiLogo from "@/assets/agents/kimi.svg?url";
+import zaiLogo from "@/assets/agents/zai.svg?url";
 import { cn } from "@/lib/utils";
 
 /**
@@ -32,10 +35,12 @@ const PROVIDER_FAMILY_LOGOS: Record<string, FamilyLogo> = {
   cartesia: { file: "cartesia.svg", render: "own" },
   digitalocean: { file: "digitalocean.svg", render: "mono" },
   claude: { file: "claude.svg", render: "colour" },
+  cursor: { file: "agent:cursor", render: "mono" },
   deepseek: { file: "deepseek.svg", render: "colour" },
   devin: { file: "devin.svg", render: "colour" },
   contabo: { file: "contabo.svg", render: "mono" },
   elevenlabs: { file: "elevenlabs.svg", render: "mono" },
+  glm: { file: "agent:glm", render: "mono" },
   hermes: { file: "hermes.svg", render: "mono" },
   openclaw: { file: "openclaw.svg", render: "colour" },
   gemini: { file: "gemini.svg", render: "colour" },
@@ -45,6 +50,7 @@ const PROVIDER_FAMILY_LOGOS: Record<string, FamilyLogo> = {
   hostinger: { file: "hostinger.svg", render: "mono" },
   inworld: { file: "inworld.png", render: "own" },
   ionos: { file: "ionos.svg", render: "mono" },
+  kimi: { file: "agent:kimi", render: "mono" },
   linode: { file: "linode.svg", render: "mono" },
   nvidia: { file: "nvidia.svg", render: "colour" },
   ollama: { file: "ollama.svg", render: "mono" },
@@ -68,8 +74,14 @@ const BUNDLED = import.meta.glob("../../assets/providers/*.{svg,png}", {
   import: "default",
 }) as Record<string, string>;
 
+const AGENT_ASSETS: Record<string, string> = {
+  "agent:cursor": cursorLogo,
+  "agent:glm": zaiLogo,
+  "agent:kimi": kimiLogo,
+};
+
 function assetUrl(file: string): string | undefined {
-  return BUNDLED[`../../assets/providers/${file}`];
+  return AGENT_ASSETS[file] ?? BUNDLED[`../../assets/providers/${file}`];
 }
 
 /**
@@ -90,9 +102,12 @@ export function providerFamily(providerId: string): string | null {
   if (id.includes("gemini")) return "gemini";
   if (id.includes("codex") || id.startsWith("openai")) return "openai";
   if (id.includes("claude")) return "claude";
+  if (id === "cursor" || id === "cursor-cli") return "cursor";
   if (id.includes("grok")) return "xai";
   if (id.includes("deepseek")) return "deepseek";
   if (id === "devin" || id === "devin-cli") return "devin";
+  if (id === "glm" || id === "glm-cli") return "glm";
+  if (id === "kimi" || id === "kimi-cli") return "kimi";
   if (id.includes("openrouter")) return "openrouter";
   if (id.includes("litellm")) return "litellm";
   if (id.includes("groq")) return "groq";

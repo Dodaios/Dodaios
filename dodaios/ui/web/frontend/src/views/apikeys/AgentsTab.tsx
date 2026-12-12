@@ -26,6 +26,7 @@ import {
   fetchAgentProviderPrefs,
   saveAgentProviderPrefs,
   toggled,
+  useSavedDisabledProviders,
   useSavedHiddenModels,
   type AgentProviderPrefs,
 } from "@/lib/agentProviderPrefs";
@@ -108,6 +109,7 @@ function useAgentProviders(entriesFor: (prefs: AgentProviderPrefs) => FamilyAcce
       const saved = await saveAgentProviderPrefs(patch);
       client.setQueryData(AGENT_PROVIDER_PREFS_KEY, saved);
       useSavedHiddenModels.setState({ hidden: saved.hidden_models });
+      useSavedDisabledProviders.setState({ disabled: saved.disabled });
       void client.invalidateQueries({ queryKey: SOCIETY_CATALOG_KEY });
       void client.invalidateQueries({ queryKey: ["society", "providers"] });
       const next = nextDefault(entriesFor(withPatch(prefs, saved)), primary, familyId);
@@ -165,15 +167,38 @@ export function AgentsTab({
     return Object.fromEntries((families ?? []).map((f) => [f.id, familyState(f, ctx)]));
   }, [families, providers, subscriptions, agents, health]);
   const mapping = agents?.mapping ?? [];
-  // Companies that can run an agent, subscriptions first (a plan already paid
-  // for beats a metered key), this computer last.
-  const listed = useMemo(() => {
-    const rank = (f: ProviderFamily) => (f.local ? 2 : f.subscription ? 0 : 1);
-    return (families ?? [])
-      .filter((f) => mapping.some((row) => f.agent_ids.includes(row.jarvis)) && (f.subscription || f.key_slot || f.local))
-      .sort((a, b) => rank(a) - rank(b));
-  }, [families, mapping]);
-  const entriesFor = (prefs: AgentProviderPrefs) => listed.map((f) => familyAccess(f, mapping, prefs, states[f.id]));
+  const catalogQuery = useQuery({
+    queryKey: SOCIETY_CATALOG_KEY,
+    queryFn: () => fetchAgentChatCatalog("society"),
+    staleTime: 60_000,
+  });
+  const cliInstalledById = useMemo<Record<string, boolean | null>>(() => {
+    const map: Record<string, boolean | null> = {};
+    for (const row of catalogQuery.data?.providers ?? []) {
+      map[row.id] = row.cli_installed ?? null;
+    }
+    return map;
+  }, [catalogQuery.data]);
+  // Every coding-agent provider in backend popularity order (Claude Code, Codex,
+  // Antigravity, Grok Build, Ollama 5th, then remaining coding agents and API
+  // providers down to the generic local server).
+  const listed = useMemo(
+    () =>
+      (families ?? []).filter(
+        (f) =>
+          Boolean(f.cli_agent)
+          || (mapping.some((row) => f.agent_ids.includes(row.jarvis)) && (f.subscription || f.key_slot || f.local)),
+      ),
+    [families, mapping],
+  );
+  const cliInstalledFor = (f: ProviderFamily): boolean | null | undefined => {
+    for (const id of f.agent_ids) {
+      if (id in cliInstalledById) return cliInstalledById[id];
+    }
+    return undefined;
+  };
+  const entriesFor = (prefs: AgentProviderPrefs) =>
+    listed.map((f) => familyAccess(f, mapping, prefs, states[f.id], cliInstalledFor(f)));
   const control = useAgentProviders(entriesFor, agents?.brain_primary ?? "", refresh);
   const entries = entriesFor(control.prefs);
   const light = useStatusLightStore((s) => s.light);
@@ -262,6 +287,9 @@ function logoOf(family: ProviderFamily): string {
 /** The line under a company's name: how it is reached, or what it still needs. */
 function entryStatus(entry: FamilyAccess, state: FamilyState | undefined, t: (key: string) => string): string {
   if (entry.access === "local") return t("providers_page.status_local");
+  if (entry.access === "cli") {
+    return entry.ready ? t("providers_page.voice_ready") : t("providers_page.not_installed");
+  }
   if (entry.access === "subscription") {
     if (!state?.subscription) return t("providers_page.subscription_unknown");
     if (state.subscriptionOn) {
@@ -305,15 +333,15 @@ function ProviderListRow({
       status={entryStatus(entry, state, t)}
       dot={state?.failing || trouble ? "error" : null}
       selected={selected}
-      dimmed={!entry.on}
+      dimmed={!entry.enabled}
       onSelect={onSelect}
       trailing={
         <Switch
-          checked={entry.on}
-          disabled={!entry.ready || !control.ready || control.busy !== null}
+          checked={entry.enabled}
+          disabled={!control.ready || control.busy !== null}
           onCheckedChange={(on) => void control.save(family.id, onPatch(entry, on, control.prefs))}
           aria-label={label}
-          title={entry.ready ? label : t("providers_page.agents_needs_access")}
+          title={label}
         />
       }
     />
@@ -415,6 +443,12 @@ function ProviderDetail({
           {entry.access === "local" && (
             <SettingsRow title={t("providers_page.local_title")} />
           )}
+          {entry.access === "cli" && (
+            <SettingsRow
+              title={t("providers_page.runtime")}
+              status={entry.ready ? t("providers_page.voice_ready") : t("providers_page.not_installed")}
+            />
+          )}
           {localOpenAi?.supports_base_url && (
             <div className="px-4 py-3">
               <BaseUrlField descriptor={localOpenAi} onChanged={onChanged} />
@@ -449,15 +483,18 @@ function ProviderDetail({
         </SettingsSectionCard>
       </div>
 
-      {entry.rows.map((row) => (
-        <AgentModels
-          key={row.jarvis}
-          providerId={row.jarvis}
-          title={entry.rows.length > 1 ? `${t("providers_page.models_title")} · ${row.label ?? row.jarvis}` : t("providers_page.models_title")}
-          control={control}
-          familyId={family.id}
-        />
-      ))}
+      {entry.modelIds.map((providerId) => {
+        const row = entry.rows.find((r) => r.jarvis === providerId);
+        return (
+          <AgentModels
+            key={providerId}
+            providerId={providerId}
+            title={entry.modelIds.length > 1 ? `${t("providers_page.models_title")} · ${row?.label ?? providerId}` : t("providers_page.models_title")}
+            control={control}
+            familyId={family.id}
+          />
+        );
+      })}
 
       {subscription && family.subscription && state.subscription?.installed && (
         <SettingsSection title={t("providers_page.runtime")}>

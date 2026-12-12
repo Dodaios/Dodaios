@@ -52,6 +52,26 @@ export async function saveAgentProviderPrefs(patch: Partial<AgentProviderPrefs>)
 export const useSavedHiddenModels = create<{ hidden: Record<string, string[]> | null }>(() => ({ hidden: null }));
 
 /**
+ * The disabled-provider list this window last saved on the API Keys page, or
+ * null before any save. Mirrors `useSavedHiddenModels` so open model pickers
+ * in Dodaios and the Agentic IDE hide a turned-off provider immediately.
+ */
+export const useSavedDisabledProviders = create<{ disabled: string[] | null }>(() => ({ disabled: null }));
+
+/**
+ * Whether a catalog provider is enabled on the API Keys page (`savedDisabled`
+ * when this window saved since, else the catalog row's own `enabled` flag).
+ * Absent means on by default.
+ */
+export function isProviderEnabled(
+  row: { id: string; enabled?: boolean },
+  savedDisabled: readonly string[] | null = null,
+): boolean {
+  if (savedDisabled !== null) return !savedDisabled.includes(row.id);
+  return row.enabled !== false;
+}
+
+/**
  * The models a picker lists for a catalog row: `models` minus the ones hidden
  * on the API Keys page (`saved`, when this window saved since, else the row's
  * own list). `keep` (the current pick) stays listed even when hidden, so a

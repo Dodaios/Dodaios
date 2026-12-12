@@ -234,7 +234,6 @@ def _catalog_rows(
     from dodaios.missions.worker_runtime.provider_map import JARVIS_TO_WORKER_SLUG
 
     prefs = agent_provider_prefs.load()
-    agents = surface == agent_provider_prefs.AGENT_SURFACE
     plain = kit_for(surface).plain
     rows: list[dict[str, Any]] = []
     for row in rows_for(surface):
@@ -293,8 +292,7 @@ def _catalog_rows(
         d["context_handover"] = capability_for_runner(runner)
         d["context_window"] = context_window_capability(runner)
         d["thread_fork"] = fork_capability_for_runner(runner) if surface == "agent" else None
-        if agents:
-            d["enabled"] = prefs.enabled(row.id)
+        d["enabled"] = prefs.enabled(row.id)
         d["hidden_models"] = list(prefs.hidden(row.id))
         rows.append(d)
     return rows
