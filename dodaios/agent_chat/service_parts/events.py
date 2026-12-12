@@ -238,6 +238,18 @@ class EventsMixin(_HostBase):
         )
         return should, is_call_msg
 
+    def _remember_media_tool(
+        self, kind: Any, call_key: tuple[str, ...], payload: dict[str, Any]
+    ) -> None:
+        if not hasattr(self, "_tool_call_names"):
+            self._tool_call_names: dict[tuple[str, ...], str] = {}
+        if kind == "tool_call" and call_key[-1]:
+            # Media delivery needs to know which tool a result came from: what
+            # a Read or a web search merely saw is not a picture for the chat.
+            if len(self._tool_call_names) > 4096:
+                self._tool_call_names.clear()
+            self._tool_call_names[call_key] = str(payload.get("name") or "")
+
     async def _emit(self, session_id: str, event: dict[str, Any]) -> None:
         # One delivery path for every runner. Normalize only finished receipts;
         # token deltas and voice-critical streaming never perform file I/O.
@@ -250,14 +262,7 @@ class EventsMixin(_HostBase):
         event = selected
         payload = event.get("payload") or {}
         call_key = self._media_key(session_id, payload)
-        if not hasattr(self, "_tool_call_names"):
-            self._tool_call_names: dict[tuple[str, ...], str] = {}
-        if event.get("kind") == "tool_call" and call_key[-1]:
-            # Media delivery needs to know which tool a result came from: what
-            # a Read or a web search merely saw is not a picture for the chat.
-            if len(self._tool_call_names) > 4096:
-                self._tool_call_names.clear()
-            self._tool_call_names[call_key] = str(payload.get("name") or "")
+        self._remember_media_tool(event.get("kind"), call_key, payload)
         self._maybe_cancel_voice_draft(event, payload)
         should_norm, is_call_msg = self._media_normalizable(event.get("kind"), payload)
         if should_norm:

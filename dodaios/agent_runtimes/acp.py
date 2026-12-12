@@ -1171,6 +1171,23 @@ class AcpTurn:
                 )
             )
 
+    @staticmethod
+    def _tool_output_text(update: dict[str, Any]) -> str:
+        """Prefer complete structured diffs, then the text or raw tool response."""
+        diffs = _acp_diff_blocks(update.get("content"))
+        if diffs:
+            encoded = json.dumps({"diffs": diffs}, ensure_ascii=False)
+            while len(encoded) > 20_000 and len(diffs) > 1:
+                diffs = diffs[:-1]
+                encoded = json.dumps({"diffs": diffs}, ensure_ascii=False)
+            output = encoded if len(encoded) <= 20_000 else _content_text(update.get("content"))
+        else:
+            output = _content_text(update.get("content"))
+        raw = update.get("rawOutput")
+        if not output and raw is not None:
+            output = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+        return output
+
     async def _tool_finish_if_done(self, update: dict[str, Any], io: AcpIO) -> None:
         call_id = str(update.get("toolCallId") or "")
         status = str(update.get("status") or "")
@@ -1184,18 +1201,7 @@ class AcpTurn:
                 await io.emit(frame)
             return
         self._finished_tools.add(call_id)
-        diffs = _acp_diff_blocks(update.get("content"))
-        if diffs:
-            encoded = json.dumps({"diffs": diffs}, ensure_ascii=False)
-            while len(encoded) > 20_000 and len(diffs) > 1:
-                diffs = diffs[:-1]
-                encoded = json.dumps({"diffs": diffs}, ensure_ascii=False)
-            output = encoded if len(encoded) <= 20_000 else _content_text(update.get("content"))
-        else:
-            output = _content_text(update.get("content"))
-        raw = update.get("rawOutput")
-        if not output and raw is not None:
-            output = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
+        output = self._tool_output_text(update)
         is_error = status != "completed"
         output = output[:20_000]
         if images and not is_error:
