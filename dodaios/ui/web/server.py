@@ -26,14 +26,18 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 
 try:
-    import orjson as _orjson
-except ImportError:
-    _orjson = None  # type: ignore[assignment]
+    import orjson as _orjson_module
+except ImportError:  # The base install uses the standard fallback.
+    _orjson = None
+else:
+    _orjson = _orjson_module
 
 try:
-    import brotli as _brotli
-except ImportError:
-    _brotli = None  # type: ignore[assignment]
+    import brotli as _brotli_module
+except ImportError:  # The base install uses the standard fallback.
+    _brotli = None
+else:
+    _brotli = _brotli_module
 
 from dodaios import __version__
 from dodaios.core.bus import EventBus, get_default_bus

@@ -23,9 +23,11 @@ from dodaios.core.events import ActionProposed, Event, VoiceBootStatus
 from dodaios.safety.command_impact import classify_command
 
 try:
-    import orjson as _orjson
-except ImportError:
-    _orjson = None  # type: ignore[assignment]
+    import orjson as _orjson_module
+except ImportError:  # The base install uses the standard fallback.
+    _orjson = None
+else:
+    _orjson = _orjson_module
 
 
 def dumps_ws_json(data: Any) -> str:
