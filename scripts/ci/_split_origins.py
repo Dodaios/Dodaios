@@ -68,12 +68,6 @@ ORIGINS: dict[str, str] = {
     # The look manifest, loader and installer moved out of ui; the old modules re-export
     # them. A change to either half can break the callers of the other, so each is judged
     # as both.
-    "dodaios/looks/manifest.py": "dodaios/ui/looks/manifest.py",
-    "dodaios/ui/looks/manifest.py": "dodaios/looks/manifest.py",
-    "dodaios/looks/loader.py": "dodaios/ui/looks/loader.py",
-    "dodaios/ui/looks/loader.py": "dodaios/looks/loader.py",
-    "dodaios/looks/install.py": "dodaios/ui/looks/install.py",
-    "dodaios/ui/looks/install.py": "dodaios/looks/install.py",
     # The bar's placement and saved position were split out of the bar's interaction module
     # into desktop_shell; the old module keeps the click resolver and re-exports the rest. A
     # change to either half can break the callers of the other, so each is judged as both.

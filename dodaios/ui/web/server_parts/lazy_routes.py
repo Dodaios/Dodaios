@@ -332,11 +332,7 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
     _GroupSpec("control-mcp", ("/api/control/mcp",), (), is_mcp_mount=True),
     _GroupSpec("control", ("/api/control",), (("dodaios.ui.web.control_routes", "router"),)),
     _GroupSpec("mcps", ("/api/mcps",), (("dodaios.ui.web.mcp_routes", "router"),)),
-    _GroupSpec("agent-mcp", ("/api/agent-mcp",), (("dodaios.ui.web.agent_mcp_routes", "router"),)),
     _GroupSpec("tools", ("/api/tools",), (("dodaios.ui.web.tools_routes", "router"),)),
-    _GroupSpec(
-        "tool-model", ("/api/tool-model",), (("dodaios.ui.web.tool_model_routes", "router"),)
-    ),
     _GroupSpec(
         "diagnostics", ("/api/diagnostics",), (("dodaios.ui.web.diagnostics_routes", "router"),)
     ),
@@ -358,11 +354,6 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         "ide-browser", ("/api/ide-browser",), (("dodaios.ui.web.ide_browser_routes", "router"),)
     ),
     _GroupSpec("soul", ("/api/soul",), (("dodaios.ui.web.soul_routes", "router"),)),
-    _GroupSpec(
-        "setup-report",
-        ("/api/setup-report",),
-        (("dodaios.ui.web.setup_report_routes", "router"),),
-    ),
     _GroupSpec("self-mod", ("/api/self-mod",), (("dodaios.ui.web.self_mod_routes", "router"),)),
     _GroupSpec("skills", ("/api/skills",), (("dodaios.ui.web.skills_routes", "router"),)),
     _GroupSpec("docs", ("/api/docs",), (("dodaios.ui.web.docs_routes", "router"),)),
@@ -460,7 +451,6 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         ("/api/team-threads",),
         (("dodaios.ui.web.team_thread_routes", "router"),),
     ),
-    _GroupSpec("projects", ("/api/projects",), (("dodaios.ui.web.project_routes", "router"),)),
     _GroupSpec(
         "self-build", ("/api/self-build",), (("dodaios.ui.web.self_build_routes", "router"),)
     ),
@@ -506,24 +496,11 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
     _GroupSpec("dictation", ("/api/dictation",), (("dodaios.ui.web.dictation_routes", "router"),)),
     _GroupSpec("workflows", ("/api/workflows",), (("dodaios.ui.web.workflows_routes", "router"),)),
     _GroupSpec(
-        "conductor",
-        ("/api/conductor",),
-        (("conductor.api", "router"),),
-        optional=True,
-    ),
-    _GroupSpec(
-        "previews",
-        ("/api/previews",),
-        (("dodaios.ui.web.preview_routes", "router"),),
-        on_load="previews",
-    ),
-    _GroupSpec(
         "board",
         ("/api/board",),
         (
             ("dodaios.ui.web.board_routes", "router"),
             ("dodaios.ui.web.board_routes", "board_router"),
-            ("dodaios.ui.web.federation_proxy_routes", "router"),
         ),
         on_load="board",
     ),
@@ -532,7 +509,6 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         ("/api/remote-tunnel",),
         (("dodaios.ui.web.remote_tunnel_routes", "router"),),
     ),
-    _GroupSpec("review", ("/api/review",), (("dodaios.ui.web.review_routes", "router"),)),
     _GroupSpec(
         "screen-context",
         ("/api/screen-context",),
@@ -542,8 +518,6 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
         "app-actions", ("/api/app-actions",), (("dodaios.ui.web.app_actions_routes", "router"),)
     ),
     _GroupSpec("appshot", ("/api/appshot",), (("dodaios.ui.web.appshot_routes", "router"),)),
-    _GroupSpec("jarvisx", ("/api/jarvisx",), (("dodaios.ui.web.dodaiosx_routes", "router"),)),
-    _GroupSpec("deck", ("/api/deck",), (("dodaios.ui.web.deck_routes", "router"),)),
     _GroupSpec("sessions", ("/api/sessions",), (("dodaios.ui.web.sessions_routes", "router"),)),
     _GroupSpec(
         "runs",
@@ -565,7 +539,6 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
             ("dodaios.ui.web.society_routes", "router"),
             ("dodaios.ui.web.society_browser_routes", "router"),
             ("dodaios.ui.web.browser_profile_routes", "router"),
-            ("dodaios.ui.web.society_figure_routes", "router"),
         ),
     ),
     _GroupSpec(
@@ -586,7 +559,6 @@ _LAZY_GROUP_SPECS: tuple[_GroupSpec, ...] = (
             ("dodaios.ui.web.missions_auth", "router"),
             ("dodaios.ui.web.missions_routes", "router"),
             ("dodaios.ui.web.missions_ws_routes", "router"),
-            ("dodaios.ui.web.missions_pty_routes", "router"),
         ),
         on_load="missions",
         priority=4,
@@ -709,16 +681,6 @@ def _run_group_hook(name: str, server: Any, app: FastAPI) -> None:
                 app.state.sub_agent_registry = reg
             except Exception as exc:  # noqa: BLE001  # broad-except: optional sub-agent registry
                 logger.opt(exception=exc).warning("JarvisAgentRegistry lazy setup failed")
-    elif name == "previews":
-        if getattr(app.state, "preview_registry", None) is None:
-            try:
-                from dodaios.preview.registry import PreviewRegistry
-
-                reg = PreviewRegistry(bus=server.bus)
-                reg.attach()
-                app.state.preview_registry = reg
-            except Exception as exc:  # noqa: BLE001  # broad-except: optional preview registry
-                logger.opt(exception=exc).warning("PreviewRegistry lazy setup failed")
     elif name == "board":
         if getattr(app.state, "board_store", None) is None:
             server._setup_board(app)
