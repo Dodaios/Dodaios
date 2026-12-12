@@ -1,4 +1,5 @@
 {
+  "task_activity": {"title":"任务动态","stale":"无法刷新任务动态","history_unavailable":"任务历史不可用","empty":"没有近期任务","agent":"代理","depends_on":"依赖于","dependency_unavailable":"依赖详情不可用","log":"执行日志","log_unavailable":"事件日志不可用","artifacts":"产物","no_artifacts":"产物链接不可用","state":{"done":"已完成","queued":"排队中","running":"运行中","blocked":"已阻塞","failed":"失败","interrupted":"已中断","cancelled":"已取消","completed":"已完成","unknown":"未知"}},
   "google_live": {
     "save": "保存并使用 Gemini Live",
     "selected": "已保存并启用",

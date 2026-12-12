@@ -1,4 +1,5 @@
 {
+  "task_activity": {"title":"Task activity","stale":"Activity could not be refreshed","history_unavailable":"Task history unavailable","empty":"No recent tasks","agent":"Agent","depends_on":"Depends on","dependency_unavailable":"Dependency details unavailable","log":"Execution log","log_unavailable":"Event log unavailable","artifacts":"Artifacts","no_artifacts":"Artifact links unavailable","state":{"done":"Done","queued":"Queued","running":"Running","blocked":"Blocked","failed":"Failed","interrupted":"Interrupted","cancelled":"Cancelled","completed":"Completed","unknown":"Unknown"}},
   "google_live": {
     "save": "Save and use Gemini Live",
     "selected": "Saved & active",

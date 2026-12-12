@@ -6,6 +6,7 @@ import { ProjectConnectDialog } from "@/components/agentic/ProjectConnectDialog"
 import { VoiceBubble, storedVoiceBubbleOpen, storeVoiceBubbleOpen } from "@/components/agentic/VoiceBubble";
 import { RetainedWorkspaceGrid } from "@/components/agentic/RetainedWorkspaceGrid";
 import { WorkspaceAgentSetup } from "@/components/agentic/WorkspaceAgentSetup";
+import { WorkspaceTaskActivity } from "@/components/agentic/WorkspaceTaskActivity";
 import { RUN_ON_AUTO, RunOnPicker, storeRunOn, storedRunOn } from "@/components/agentic/RunOnPicker";
 import { WorkspaceOptionsDialog } from "@/components/agentic/WorkspaceOptionsDialog";
 import { FONT_DEFAULT } from "@/components/agentic/paneFont";
@@ -590,7 +591,8 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
       onOpenWorktree={(tree) => openWorktreeWorkspace(tree.path, tree.branch)} onNewWorktree={newWorktreeWorkspace} />}
     <CloseAgentDialog target={closeTarget} busy={busy} onCancel={() => setCloseRequest(null)} onConfirm={confirmClose} />
 
-    <main className="min-h-0 flex-1">
+    <main className="relative min-h-0 flex-1">
+      {session && <WorkspaceTaskActivity />}
       <IdeSidePanelFrame markInUse={paneStyle === "minimal"} appearance={appearance ?? undefined} onScreen={onScreen}>
       <div className="relative h-full min-h-0">
       {/* The thread over its terminal drawer. The drawer stays mounted in the

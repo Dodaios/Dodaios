@@ -26,6 +26,17 @@ export interface StatusLink {
 export interface StatusRow {
   kind: string;
   id: string;
+  /** Durable orchestration fields, present on job activity rows. */
+  job_id?: string;
+  parent_job_id?: string;
+  dependencies?: string[];
+  dependency_states?: Record<string, string>;
+  runner?: string;
+  progress?: string;
+  summary?: string;
+  error?: string;
+  events?: { id?: string; message?: string }[];
+  artifact_links?: { label: string; href: string }[];
   title: string;
   state: string;
   since_ms?: number;
@@ -67,6 +78,8 @@ export interface StatusFinding {
 export interface StatusLightData {
   counts: { running: number; needs_you: number };
   running: StatusRow[];
+  /** Bounded recent ledger jobs, including terminal states. */
+  jobs?: StatusRow[];
   needs_you: StatusRow[];
   trouble: StatusTrouble[];
   findings: StatusFinding[];
@@ -98,6 +111,7 @@ export function refreshStatusLight(): Promise<void> {
         light: {
           counts: { running: body.counts?.running ?? 0, needs_you: body.counts?.needs_you ?? 0 },
           running: body.running ?? [],
+          jobs: Array.isArray(body.jobs) ? body.jobs : undefined,
           needs_you: body.needs_you ?? [],
           trouble: body.trouble ?? [],
           findings: body.findings ?? [],

@@ -34,7 +34,8 @@ BOARD = {
 
 def _job(job_id: str, ref: str = "") -> SimpleNamespace:
     return SimpleNamespace(
-        id=job_id, kind="mission", title=f"job {job_id}", state="running", ref=ref
+        id=job_id, kind="mission", title=f"job {job_id}", state="running", ref=ref,
+        meta={"runner": "codex-cli"}, parent_span_id="parent-span", span_id=job_id
     )
 
 
@@ -158,3 +159,43 @@ def test_a_connect_card_says_which_service_it_asks_for() -> None:
         "kind": "plugin", "id": "gmail", "label": "Gmail", "why": "Then I read your unread mail.",
     }
     assert "connect" not in second
+
+
+def test_job_activity_includes_durable_orchestration_metadata() -> None:
+    job = _job("j1")
+    job.meta["progress"] = "Reviewing changes"
+    light = build_status_light(
+        jobs=[job],
+        dependencies={"j1": ["j0"]},
+        parent_jobs={"j1": "parent"},
+        progress={"j1": "Reviewing changes"},
+    )
+    row = light["running"][0]
+    assert row["job_id"] == "j1"
+    assert row["parent_job_id"] == "parent"
+    assert row["dependencies"] == ["j0"]
+    assert row["runner"] == "codex-cli"
+    assert row["progress"] == "Reviewing changes"
+
+
+def test_recent_jobs_are_separate_from_live_counts() -> None:
+    finished = _job("finished")
+    finished.state = "failed"
+    finished.error = "Worker exited before completion"
+    light = build_status_light(
+        jobs=[_job("active")], recent_jobs=[_job("active"), finished],
+        dependencies={"finished": ["first"]},
+        dependency_states={"finished": {"first": "done"}},
+    )
+    assert light["counts"]["running"] == 1
+    assert [row["job_id"] for row in light["jobs"]] == ["active", "finished"]
+    assert light["jobs"][1]["state"] == "failed"
+    assert light["jobs"][1]["error"] == "Worker exited before completion"
+    assert light["jobs"][1]["dependency_states"] == {"first": "done"}
+
+
+def test_recent_job_error_redacts_secret_text() -> None:
+    failed = _job("failed")
+    failed.error = "request failed api_key=sk-test-secret-1234567890"
+    error = build_status_light(recent_jobs=[failed])["jobs"][0]["error"]
+    assert "sk-test-secret-1234567890" not in error

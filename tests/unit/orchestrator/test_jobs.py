@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
 from types import SimpleNamespace
 from uuid import uuid4
@@ -256,3 +257,35 @@ async def test_await_validates_its_arguments(ledger):
 
 def test_the_wait_limit_stays_under_the_chat_cli_tool_timeout():
     assert job_tools.MAX_AWAIT_S < 600
+
+
+def test_dependency_edges_survive_ledger_reopen(tmp_path):
+    path = tmp_path / "jobs.sqlite"
+    first = jobs.JobLedger(path)
+    first.create("mission", job_id="parent")
+    first.create("mission", job_id="child")
+    first.add_dependency("child", "parent")
+    first.close()
+
+    reopened = jobs.JobLedger(path)
+    try:
+        assert reopened.dependencies("child") == ["parent"]
+    finally:
+        reopened.close()
+
+
+def test_dependency_edges_reject_missing_jobs(ledger):
+    ledger.create("mission", job_id="child")
+    with pytest.raises(sqlite3.IntegrityError):
+        ledger.add_dependency("child", "missing")
+
+
+def test_dependency_edges_reject_cycles(ledger):
+    for job_id in ("a", "b", "c"):
+        ledger.create("mission", job_id=job_id)
+    ledger.add_dependency("b", "a")
+    ledger.add_dependency("c", "b")
+    with pytest.raises(ValueError, match="cycle"):
+        ledger.add_dependency("a", "c")
+    assert ledger.dependencies("a") == []
+    assert ledger.dependencies("c") == ["b"]

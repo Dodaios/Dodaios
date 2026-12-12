@@ -16,6 +16,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any, Final
 
+from dodaios.core.redact import redact_secrets
+
 #: Coding-agent states that mean a person has to act (see workspace status).
 _PANE_NEEDS_YOU: Final[frozenset[str]] = frozenset({"needs_input", "needs_attention"})
 _PANE_BUSY: Final[str] = "busy"
@@ -158,60 +160,36 @@ def _finding(f: Mapping[str, Any]) -> dict[str, Any]:
     return row
 
 
-def build_status_light(
-    *,
-    board: Mapping[str, Any] | None = None,
-    jobs: Iterable[Any] = (),
-    attention: Iterable[Mapping[str, Any]] = (),
-    seats: Iterable[Any] = (),
-    findings: Iterable[Mapping[str, Any]] = (),
-    prepared: Iterable[Mapping[str, Any]] = (),
-    browsers: Iterable[Mapping[str, Any]] = (),
-) -> dict[str, Any]:
-    """Fold the sources into ``{running, needs_you, trouble, counts, tone}``.
-
-    ``jobs`` are open ledger jobs; one that a board mission already shows (same
-    ``ref``) is not listed twice. ``attention`` is the per-agent cards list; a
-    card may carry the ``agent_name`` the person knows its agent by, and a
-    Connect card says which service it asks for (``connect``).
-    ``seats`` are :class:`~dodaios.brain.seat_health.SeatVerdict` values.
-    ``findings`` are the watchdog's open findings (``key``, ``kind``, ``title``).
-    ``prepared`` are drafts and fixes made in advance that wait for the person; they are
-    counted and listed apart from "needs you" and never raise the tone.
-    ``browsers`` are the agents' live browsers (``agent_id``, ``running``,
-    ``request_id``, ``reason``): a task running in one is a running row, an open
-    takeover request is a needs-you row; both open that agent's browser view.
-    """
-    running, board_needs, mission_ids = _from_board(board or {})
+def _job_activity_rows(
+    jobs: Iterable[Any], mission_ids: set[str],
+    dependencies: Mapping[str, list[str]], parent_jobs: Mapping[str, str],
+    progress: Mapping[str, str],
+    dependency_states: Mapping[str, Mapping[str, str]] | None = None,
+) -> list[dict[str, Any]]:
+    rows = []
     for job in jobs:
         if str(getattr(job, "ref", "") or "") in mission_ids:
             continue
-        running.append(
-            {
-                "kind": "job",
-                "id": job.id,
-                "title": _text(job.title) or job.kind,
-                "state": job.state,
-                "link": {"section": "agents"},
-            }
-        )
-    needs_you = [
-        {
-            "kind": str(card.get("kind") or ""),
-            "id": str(card.get("ref_id") or ""),
-            "title": _text(card.get("summary")),
-            "agent_name": _text(card.get("agent_name"), 80),
-            **_connect(card),
-            "state": "waiting",
-            "since_ms": int(card.get("since_ms") or 0),
-            "link": {
-                "agent_id": str(card.get("agent_id") or ""),
-                "session_id": str(card.get("session_id") or ""),
-                "ref_id": str(card.get("ref_id") or ""),
-            },
-        }
-        for card in attention
-    ] + board_needs
+        rows.append({
+            "kind": "job", "id": job.id, "job_id": job.id,
+            "parent_job_id": parent_jobs.get(job.id, ""),
+            "dependencies": dependencies.get(job.id, []),
+            "dependency_states": dict((dependency_states or {}).get(job.id, {})),
+            "runner": (getattr(job, "meta", {}) or {}).get("runner", ""),
+            "progress": progress.get(job.id, ""),
+            "error": _text(redact_secrets(str(getattr(job, "error", "") or "")), 400),
+            "title": _text(job.title) or job.kind, "state": job.state,
+            "link": {"section": "agents"},
+        })
+    return rows
+
+
+def _append_browser_activity(
+    browsers: Iterable[Mapping[str, Any]],
+    running: list[dict[str, Any]],
+    needs_you: list[dict[str, Any]],
+) -> None:
+    """Add browser activity and takeover requests to their Workspace lists."""
     for browser in browsers:
         link = {"agent_id": str(browser.get("agent_id") or "")}
         if browser.get("request_id"):
@@ -235,6 +213,63 @@ def build_status_light(
                     "link": link,
                 }
             )
+
+
+def build_status_light(
+    *,
+    board: Mapping[str, Any] | None = None,
+    jobs: Iterable[Any] = (),
+    recent_jobs: Iterable[Any] = (),
+    attention: Iterable[Mapping[str, Any]] = (),
+    seats: Iterable[Any] = (),
+    findings: Iterable[Mapping[str, Any]] = (),
+    prepared: Iterable[Mapping[str, Any]] = (),
+    browsers: Iterable[Mapping[str, Any]] = (),
+    dependencies: Mapping[str, list[str]] | None = None,
+    parent_jobs: Mapping[str, str] | None = None,
+    progress: Mapping[str, str] | None = None,
+    dependency_states: Mapping[str, Mapping[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Fold the sources into ``{running, needs_you, trouble, counts, tone}``.
+
+    ``jobs`` are open ledger jobs; one that a board mission already shows (same
+    ``ref``) is not listed twice. ``attention`` is the per-agent cards list; a
+    card may carry the ``agent_name`` the person knows its agent by, and a
+    Connect card says which service it asks for (``connect``).
+    ``seats`` are :class:`~dodaios.brain.seat_health.SeatVerdict` values.
+    ``findings`` are the watchdog's open findings (``key``, ``kind``, ``title``).
+    ``prepared`` are drafts and fixes made in advance that wait for the person; they are
+    counted and listed apart from "needs you" and never raise the tone.
+    ``browsers`` are the agents' live browsers (``agent_id``, ``running``,
+    ``request_id``, ``reason``): a task running in one is a running row, an open
+    takeover request is a needs-you row; both open that agent's browser view.
+    """
+    running, board_needs, mission_ids = _from_board(board or {})
+    running.extend(_job_activity_rows(
+        jobs, mission_ids, dependencies or {}, parent_jobs or {}, progress or {},
+    ))
+    job_history = _job_activity_rows(
+        recent_jobs, set(), dependencies or {}, parent_jobs or {}, progress or {},
+        dependency_states or {},
+    )
+    needs_you = [
+        {
+            "kind": str(card.get("kind") or ""),
+            "id": str(card.get("ref_id") or ""),
+            "title": _text(card.get("summary")),
+            "agent_name": _text(card.get("agent_name"), 80),
+            **_connect(card),
+            "state": "waiting",
+            "since_ms": int(card.get("since_ms") or 0),
+            "link": {
+                "agent_id": str(card.get("agent_id") or ""),
+                "session_id": str(card.get("session_id") or ""),
+                "ref_id": str(card.get("ref_id") or ""),
+            },
+        }
+        for card in attention
+    ] + board_needs
+    _append_browser_activity(browsers, running, needs_you)
     trouble = [
         {
             "provider": seat.provider,
@@ -263,6 +298,7 @@ def build_status_light(
             "prepared": len(waiting),
         },
         "running": running[:MAX_ROWS],
+        "jobs": job_history[:MAX_ROWS],
         "needs_you": needs_you[:MAX_ROWS],
         "trouble": trouble[:MAX_ROWS],
         "findings": stuck[:MAX_ROWS],

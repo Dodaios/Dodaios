@@ -365,3 +365,6 @@ class _TerminalMixin(_HostBase):
             ),
         )
         await self._manager.store.append_and_publish(env)
+        from dodaios.orchestrator import mission_jobs
+
+        mission_jobs.interrupt_unfinished_tasks(mission_id, reason)

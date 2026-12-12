@@ -61,9 +61,32 @@ def _deliverable_relative_path(parts: tuple[str, ...]) -> str | None:
     return deliverable
 
 
+def _resolve_artifact_candidate(
+    candidate: Path, mission_dir: Path, task_ids: frozenset[str] | None,
+) -> tuple[Path, tuple[str, ...], str] | None:
+    """Resolve a deliverable only when its lexical and actual task are allowed."""
+    if task_ids is not None and candidate.relative_to(mission_dir).parts[1] not in task_ids:
+        return None
+    if not candidate.is_file():
+        return None
+    resolved = candidate.resolve()
+    try:
+        parts = resolved.relative_to(mission_dir).parts
+    except ValueError:
+        return None
+    if task_ids is not None and (len(parts) < 2 or parts[1] not in task_ids):
+        return None
+    deliverable_path = _deliverable_relative_path(parts)
+    if deliverable_path is None:
+        return None
+    return resolved, parts, deliverable_path
+
+
 def read_mission_artifacts(
     outputs_root: Path,
     mission_id: str,
+    *,
+    task_ids: frozenset[str] | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     """Read safe textual deliverables for one mission within strict bounds.
 
@@ -97,16 +120,10 @@ def read_mission_artifacts(
         return ([], False)
 
     for candidate in candidates:
-        if not candidate.is_file():
+        deliverable = _resolve_artifact_candidate(candidate, mission_dir, task_ids)
+        if deliverable is None:
             continue
-        resolved = candidate.resolve()
-        try:
-            parts = resolved.relative_to(mission_dir).parts
-        except ValueError:
-            continue
-        deliverable_path = _deliverable_relative_path(parts)
-        if deliverable_path is None:
-            continue
+        resolved, parts, deliverable_path = deliverable
         if len(artifacts) >= _MAX_FILES:
             truncated = True
             break

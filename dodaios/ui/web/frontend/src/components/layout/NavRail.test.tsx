@@ -176,6 +176,7 @@ describe("NavRail", () => {
       running: [
         { kind: "pane", id: "t1", title: "Agent 1", state: "busy", link: { section: "agentic-ide" } },
         { kind: "task", id: "k1", title: "Nightly sync", state: "running", link: { section: "agents" } },
+        { kind: "job", id: "job-child", job_id: "job-child", parent_job_id: "job-root", dependencies: ["job-root"], runner: "local-cli", progress: "Review", title: "Review task", state: "running", link: { section: "agents" } },
       ],
       // A provider that is only slowed down, and a health finding nobody can act on.
       trouble: [{ provider: "openai", account: "", class: "rate_limit", reason: "x", blocked: false }],
@@ -184,6 +185,9 @@ describe("NavRail", () => {
     }));
     renderRail();
     await waitFor(() => expect(useStatusLightStore.getState().light).not.toBeNull());
+    expect(useStatusLightStore.getState().light?.running[2]).toMatchObject({
+      job_id: "job-child", parent_job_id: "job-root", dependencies: ["job-root"], runner: "local-cli", progress: "Review",
+    });
     await act(async () => {});
     expect(screen.queryByTestId("rail-notices")).toBeNull();
     expect(screen.queryByTestId("rail-notice")).toBeNull();

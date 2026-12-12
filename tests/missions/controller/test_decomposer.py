@@ -49,6 +49,27 @@ def test_mission_plan_max_steps_enforced() -> None:
         MissionPlan(steps=too_many, n_workers=MAX_STEPS + 1)
 
 
+@pytest.mark.parametrize("steps", [
+    [Step(slug="one", prompt="1", dependencies=("missing",))],
+    [Step(slug="one", prompt="1", dependencies=("one",))],
+    [
+        Step(slug="one", prompt="1", dependencies=("two",)),
+        Step(slug="two", prompt="2", dependencies=("one",)),
+    ],
+])
+def test_mission_plan_rejects_invalid_dependencies(steps: list[Step]) -> None:
+    with pytest.raises(ValidationError, match="depend"):
+        MissionPlan(steps=steps, n_workers=1)
+
+
+def test_mission_plan_accepts_acyclic_dependencies() -> None:
+    plan = MissionPlan(steps=[
+        Step(slug="first", prompt="1"),
+        Step(slug="second", prompt="2", dependencies=("first",)),
+    ], n_workers=2)
+    assert plan.steps[1].dependencies == ("first",)
+
+
 # --- Heuristic: short prompt ---
 
 
@@ -238,9 +259,42 @@ def test_short_prompt_char_limit_is_200() -> None:
     assert SHORT_PROMPT_CHAR_LIMIT == 200
 
 
-def test_max_steps_is_5() -> None:
-    """ADR-0009 + jarvis.toml [phase6.orchestrator]: max_workers_per_mission = 5."""
-    assert MAX_STEPS == 5
+def test_max_planned_steps_is_10() -> None:
+    """Planning can describe ten tasks; runtime concurrency remains separate."""
+    assert MAX_STEPS == 10
+
+
+def test_plan_accepts_ten_tasks_and_keeps_review_metadata() -> None:
+    plan = MissionPlan(
+        steps=[
+            Step(
+                slug=f"task-{i}",
+                prompt=f"Do task {i}",
+                purpose=f"Purpose {i}",
+                expected_deliverable=f"Deliverable {i}",
+                approval_risk="external" if i == 0 else "routine",
+            )
+            for i in range(10)
+        ],
+        n_workers=10,
+    )
+
+    assert len(plan.steps) == MAX_STEPS
+    assert plan.steps[0].purpose == "Purpose 0"
+    assert plan.steps[0].expected_deliverable == "Deliverable 0"
+    assert plan.steps[0].approval_risk == "external"
+
+
+def test_plan_rejects_unknown_approval_risk() -> None:
+    with pytest.raises(ValidationError, match="approval_risk"):
+        Step(slug="risky", prompt="do work", approval_risk="bypass")  # type: ignore[arg-type]
+
+
+def test_decomposition_prompt_requests_reviewable_metadata() -> None:
+    prompt = MissionDecomposer._build_decomposition_prompt("split this safely")
+    assert "purpose" in prompt
+    assert "expected_deliverable" in prompt
+    assert "approval_risk" in prompt
 
 
 def test_external_system_markers_includes_github_pr() -> None:
@@ -570,3 +624,16 @@ async def test_llm_cannot_mark_source_task_as_lean() -> None:
     plan = await MissionDecomposer(brain=brain).decompose(prompt)
     assert len(calls) == 1
     assert plan.steps[0].needs_repo is True
+
+
+def test_old_step_payload_decodes_with_runner_neutral_requirements_default() -> None:
+    step = Step.model_validate({"slug": "old", "prompt": "legacy"})
+    assert step.capability_requirements == ()
+
+
+def test_duplicate_task_ids_are_rejected() -> None:
+    with pytest.raises(ValueError, match="task ids must be unique"):
+        MissionPlan(steps=[
+            Step(task_id="same", slug="first", prompt="one"),
+            Step(task_id="same", slug="second", prompt="two"),
+        ], n_workers=2)

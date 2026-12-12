@@ -12,6 +12,7 @@ import asyncio
 import logging
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -178,6 +179,94 @@ def _browsers() -> list[dict[str, Any]]:
         return []
 
 
+def _scan_task_artifacts(
+    directory: Path, task_root: Path, slug: str, remaining: int,
+) -> tuple[list[dict[str, str]], int]:
+    """Walk one task with the shared entry budget and a small link cap."""
+    import os
+    from urllib.parse import quote
+
+    from .outputs_routes import _is_deliverable_relpath
+
+    pending = [task_root]
+    found: list[dict[str, str]] = []
+    while pending and remaining > 0 and len(found) < 16:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                remaining -= 1
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(task_root / entry.path)
+                elif entry.is_file(follow_symlinks=False):
+                    path = task_root / entry.path
+                    parts = path.relative_to(directory).parts
+                    if _is_deliverable_relpath(parts):
+                        relative = "/".join(parts)
+                        found.append({
+                            "label": "/".join(parts[4:]),
+                            "href": (
+                                f"/api/outputs/{slug}/files/"
+                                f"{quote(relative, safe='/')}/download"
+                            ),
+                        })
+                if remaining <= 0 or len(found) >= 16:
+                    break
+    return found, remaining
+
+
+def _task_artifacts(
+    request: Request, visible_jobs: dict[str, Any],
+) -> dict[str, list[dict[str, str]]]:
+    """List existing task deliverables through the same sandbox as Outputs."""
+    import re
+
+    from fastapi import HTTPException
+
+    from .outputs_routes import _resolve_output_dir
+
+    links: dict[str, list[dict[str, str]]] = {}
+    remaining = 1000  # One status read never walks an unbounded archive.
+    for job in visible_jobs.values():
+        if job.kind != "mission_task" or remaining <= 0:
+            continue
+        mission_id = str(job.meta.get("mission_id") or "")
+        task_id = str(job.meta.get("task_id") or "")
+        if (not re.fullmatch(r"[0-9a-fA-F-]{6,64}", mission_id)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", task_id)):
+            continue
+        slug = f"mission_{mission_id[:13]}"
+        try:
+            directory = _resolve_output_dir(request, slug)
+            task_root = directory / "tasks" / task_id[:13] / "artifacts" / "files"
+            if not task_root.resolve().is_relative_to(directory) or not task_root.is_dir():
+                continue
+            links[job.id], remaining = _scan_task_artifacts(
+                directory, task_root, slug, remaining,
+            )
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                log.warning("status light: task archive unavailable: %s", exc.detail)
+        except OSError:
+            log.warning("status light: task artifact listing unavailable", exc_info=True)
+    return links
+
+
+async def _enrich_task_activity(
+    request: Request, light: dict[str, Any], visible_jobs: dict[str, Any],
+) -> None:
+    """Attach archived links and recorded summaries to the public activity rows."""
+    from dodaios.core.redact import redact_secrets
+
+    artifact_links = (
+        await asyncio.to_thread(_task_artifacts, request, visible_jobs) if visible_jobs else {}
+    )
+
+    for row in (*light["running"], *light["jobs"]):
+        job = visible_jobs.get(row.get("job_id", ""))
+        if job is not None:
+            row["summary"] = redact_secrets(str(job.summary or ""))[:600]
+            row["artifact_links"] = artifact_links.get(job.id, [])
+
+
 async def compute(request: Request) -> dict[str, Any]:
     from dodaios.brain.seat_health import get_seat_health
     from dodaios.core.status_light import build_status_light
@@ -185,10 +274,45 @@ async def compute(request: Request) -> dict[str, Any]:
 
     board, cards, prepared = await asyncio.gather(_board(), _attention_cards(request), _prepared())
     try:
-        open_jobs = jobs.get_ledger().recent(limit=50, open_only=True)
+        ledger = jobs.get_ledger()
+        open_jobs = ledger.recent(limit=50, open_only=True)
+        recent_jobs = ledger.recent(limit=25)
+        visible_jobs = {job.id: job for job in (*open_jobs, *recent_jobs)}
+        stale_tasks = [
+            job for job in visible_jobs.values()
+            if job.kind == "mission_task" and job.boot_id != jobs.BOOT_ID and not job.settled
+        ]
+        if stale_tasks:
+            # Reuse recovery evidence before presenting history or counting live work.
+            await asyncio.gather(*(jobs.refresh(job) for job in stale_tasks))
+            open_jobs = ledger.recent(limit=50, open_only=True)
+            recent_jobs = ledger.recent(limit=25)
+            visible_jobs = {job.id: job for job in (*open_jobs, *recent_jobs)}
+        dependency_map = {job.id: ledger.dependencies(job.id) for job in visible_jobs.values()}
+        dependency_states = {
+            job_id: {
+                dependency: (
+                    state.state if (state := ledger.get(dependency)) is not None else "unknown"
+                )
+                for dependency in dependencies
+            }
+            for job_id, dependencies in dependency_map.items()
+        }
+        parent_map = {
+            job.id: parent.id
+            for job in visible_jobs.values()
+            if job.parent_span_id and (parent := ledger.by_span(job.parent_span_id)) is not None
+        }
+        progress_map = {job.id: jobs.progress_of(job.id) for job in open_jobs}
     except Exception:  # noqa: BLE001
         log.warning("status light: jobs unavailable", exc_info=True)
         open_jobs = []
+        recent_jobs = []
+        visible_jobs = {}
+        dependency_map = {}
+        dependency_states = {}
+        parent_map = {}
+        progress_map = {}
     try:
         seats = get_seat_health().troubled()
     except Exception:  # noqa: BLE001
@@ -197,12 +321,18 @@ async def compute(request: Request) -> dict[str, Any]:
     light = build_status_light(
         board=board,
         jobs=open_jobs,
+        recent_jobs=recent_jobs,
         attention=cards,
         seats=seats,
         findings=_findings(),
         prepared=prepared,
         browsers=_browsers(),
+        dependencies=dependency_map,
+        dependency_states=dependency_states,
+        parent_jobs=parent_map,
+        progress=progress_map,
     )
+    await _enrich_task_activity(request, light, visible_jobs)
     return _name_seats(_name_coding_agents(light))
 
 

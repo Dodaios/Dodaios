@@ -22,7 +22,7 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ..ids import uuid7_str
 
@@ -31,7 +31,9 @@ logger = logging.getLogger(__name__)
 
 # Heuristic thresholds
 SHORT_PROMPT_CHAR_LIMIT: Final[int] = 200
-MAX_STEPS: Final[int] = 5
+# A plan may describe more independent work than one mission should start at
+# once. Controller.MAX_WORKERS_PER_MISSION remains the runtime resource cap.
+MAX_STEPS: Final[int] = 10
 
 # External-system markers (from ADR-0011 §2 + BrainRoutingConfig)
 EXTERNAL_SYSTEM_MARKERS: Final[tuple[str, ...]] = (
@@ -159,6 +161,14 @@ class Step(BaseModel):
     task_id: str = Field(default_factory=uuid7_str)
     slug: str  # short kebab-case for worktree naming (e.g. "refactor-auth")
     prompt: str  # complete instruction for the worker
+    purpose: str = Field(default="", max_length=500)
+    expected_deliverable: str = Field(default="", max_length=500)
+    # Advisory classification only. Existing per-tool permission checks remain
+    # authoritative for sensitive and externally consequential actions.
+    approval_risk: Literal["routine", "sensitive", "external"] = "routine"
+    # Exact tool names from the mission-scoped broker. Workers fail closed if
+    # any required tool is not present in their short-lived grant.
+    capability_requirements: tuple[str, ...] = Field(default=(), max_length=16)
     worker_cli: Literal["claude", "codex"] = "claude"
     # Empty string = "use whatever the worker's primary provider configures".
     # ClaudeDirectWorker overrides this with primary.model from
@@ -182,6 +192,7 @@ class Step(BaseModel):
     # repo otherwise burned 10+ minutes and >1.3M input tokens before a trivial
     # write (live mission 019eb17d, 2026-06-10).
     needs_repo: bool = True
+    dependencies: tuple[str, ...] = ()
 
 
 class MissionPlan(BaseModel):
@@ -192,6 +203,53 @@ class MissionPlan(BaseModel):
     steps: list[Step] = Field(min_length=1, max_length=MAX_STEPS)
     n_workers: int = Field(ge=1, le=MAX_STEPS)
     expected_output: str = ""
+
+    @model_validator(mode="after")
+    def validate_dependencies(self) -> MissionPlan:
+        """Reject unknown, self-referential, duplicate, and cyclic step edges."""
+        by_slug = {step.slug: step for step in self.steps}
+        if len(by_slug) != len(self.steps):
+            raise ValueError("step slugs must be unique")
+        if len({step.task_id for step in self.steps}) != len(self.steps):
+            raise ValueError("step task ids must be unique")
+        graph: dict[str, tuple[str, ...]] = {}
+        for step in self.steps:
+            if len(set(step.dependencies)) != len(step.dependencies):
+                raise ValueError(f"duplicate dependency for step {step.slug!r}")
+            for dependency in step.dependencies:
+                if dependency not in by_slug:
+                    raise ValueError(f"unknown dependency {dependency!r} for step {step.slug!r}")
+                if dependency == step.slug:
+                    raise ValueError(f"step {step.slug!r} cannot depend on itself")
+            graph[step.slug] = step.dependencies
+        visiting: set[str] = set()
+        visited: set[str] = set()
+
+        def visit(slug: str) -> None:
+            if slug in visiting:
+                raise ValueError("step dependencies must be acyclic")
+            if slug in visited:
+                return
+            visiting.add(slug)
+            for dependency in graph[slug]:
+                visit(dependency)
+            visiting.remove(slug)
+            visited.add(slug)
+
+        for slug in graph:
+            visit(slug)
+        return self
+
+    @model_validator(mode="after")
+    def validate_capability_requirements(self) -> MissionPlan:
+        """Reject malformed broker requirements before any worker is started."""
+        for step in self.steps:
+            requirements = step.capability_requirements
+            if len(set(requirements)) != len(requirements):
+                raise ValueError(f"duplicate capability requirement for step {step.slug!r}")
+            if any(not name or name != name.strip() or len(name) > 160 for name in requirements):
+                raise ValueError(f"invalid capability requirement for step {step.slug!r}")
+        return self
 
 
 class MissionDecomposer:
@@ -314,17 +372,24 @@ class MissionDecomposer:
     def _build_decomposition_prompt(mission_prompt: str) -> str:
         """Decomposer prompt for the LLM."""
         return (
-            f"Split this mission into 1 to {MAX_STEPS} parallel worker steps only if "
-            "it divides into parts that touch disjoint files; otherwise return one "
-            "step. Each step prompt must stand alone.\n\n"
+            f"Split this mission into 1 to {MAX_STEPS} tasks only when each task has "
+            "a clear purpose and can be completed independently or after explicit "
+            "dependencies. The runtime may execute fewer tasks concurrently. Each "
+            "step prompt must stand alone. Mark approval_risk as routine, sensitive, "
+            "or external for planning visibility only; this label never grants tool "
+            "permission.\n\n"
             f"Mission:\n<<<{mission_prompt}>>>\n\n"
             "Reply with only this JSON:\n"
             '{"steps": [{"slug": "kebab-case", "prompt": "<complete instructions>", '
+            '"purpose": "<task purpose>", "expected_deliverable": "<verifiable output>", '
+            '"approval_risk": "routine|sensitive|external", "dependencies": [], '
+            '"capability_requirements": ["exact broker tool names required"], '
             '"needs_repo": true | false}], '
             f'"n_workers": <1..{MAX_STEPS}>, '
             '"expected_output": "<one sentence>"}\n'
             "needs_repo is true only when the step reads or changes the Dodaios "
-            "source checkout."
+            "source checkout. Missing purpose and deliverable fields from older "
+            "planner outputs are filled from the task prompt and expected output."
         )
 
     def _parse_plan(self, raw: str, mission_prompt: str) -> MissionPlan | None:
@@ -355,6 +420,14 @@ class MissionDecomposer:
             for raw_step in raw_steps:
                 if not isinstance(raw_step, dict):
                     continue
+                step_prompt = raw_step.get("prompt")
+                if isinstance(step_prompt, str):
+                    raw_step.setdefault("purpose", raw_step.get("slug") or "Complete assigned task")
+                    raw_step.setdefault(
+                        "expected_deliverable",
+                        data.get("expected_output") or step_prompt[:500],
+                    )
+                raw_step.setdefault("approval_risk", "routine")
                 step_prompt = raw_step.get("prompt")
                 step_requirement = (
                     _workspace_requirement(step_prompt)

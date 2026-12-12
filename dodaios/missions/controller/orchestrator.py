@@ -1710,7 +1710,7 @@ class Controller(
                 # (non-empty diff) yield None here and keep the generic summary.
                 answer = readonly_answer(diff_text, log_text, prompt=mission_prompt)
                 if answer:
-                    self._task_answers.setdefault(mission_id, []).append(answer)
+                    await self._record_task_answer(mission_id, mission_dir, step.task_id, answer)
                 return TaskOutcome.APPROVED
 
             if verdict.verdict == "reject":
@@ -1778,6 +1778,15 @@ class Controller(
             self.supervisor_tool_refusals = supervisor_tool_refusals
 
     # --- Phase-5 Safety -----------------------------------------------------
+
+    async def _record_task_answer(
+        self, mission_id: str, mission_dir: Path, task_id: str, answer: str,
+    ) -> None:
+        """Retain the approved answer for voice and prerequisite handoff."""
+        from .dependency_context import save_task_answer
+
+        self._task_answers.setdefault(mission_id, []).append(answer)
+        await asyncio.to_thread(save_task_answer, mission_dir, task_id, answer)
 
     async def _safety_scan(
         self,
