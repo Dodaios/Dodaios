@@ -31,6 +31,7 @@ export function ThreadRowMenu({ anchor, projectId, session, siblings, onClose, o
   const archived = useIdeThreadsStore((state) => state.archived);
   const pinned = useIdeThreadsStore((state) => state.pinned);
   const threadOrder = useIdeThreadsStore((state) => state.threadOrder);
+  const threadOrderAt = useIdeThreadsStore((state) => state.threadOrderAt);
   const selection = useIdeThreadsStore((state) => state.selection);
   const split = useIdeThreadsStore((state) => state.split);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -78,7 +79,7 @@ export function ThreadRowMenu({ anchor, projectId, session, siblings, onClose, o
             onSelect={() => { if (above) onMove(projectId, session.session_id, above.session_id, true); close(); }} />
           <ThreadMenuItem icon={<ArrowDown className="h-3.5 w-3.5" />} label={t("ide_threads.move_down")} disabled={!below}
             onSelect={() => { if (below) onMove(projectId, session.session_id, below.session_id, false); close(); }} />
-          {threadOrder[projectId] && <ThreadMenuItem icon={<History className="h-3.5 w-3.5" />} label={t("ide_threads.sort_by_activity")}
+          {Boolean(threadOrder[projectId]?.length && (threadOrderAt[projectId] ?? 0) > 0) && <ThreadMenuItem icon={<History className="h-3.5 w-3.5" />} label={t("ide_threads.sort_by_activity")}
             onSelect={() => { store().setThreadOrder(projectId, null); close(); }} />}
         </>}
         <ThreadMenuItem icon={<SquarePlus className="h-3.5 w-3.5" />} label={t("ide_threads.new_thread_here")}
