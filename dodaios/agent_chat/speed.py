@@ -9,7 +9,7 @@ from typing import Any, Final
 CLAUDE_FAST: Final[str] = "fast"
 
 #: Runners with a speed switch.
-SPEED_RUNNERS: Final[frozenset[str]] = frozenset({"claude-cli", "codex-cli"})
+SPEED_RUNNERS: Final[frozenset[str]] = frozenset({"claude-cli", "codex-cli", "grok-cli"})
 
 #: A tier id as a CLI catalog spells it; anything else is dropped, never
 #: passed to a command line.

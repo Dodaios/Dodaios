@@ -43,16 +43,10 @@ async def get_speeds(
     provider: str, model: str, surface: SurfaceName = "agent", account_id: str = ""
 ) -> list[dict[str, str]]:
     """Read only the chosen subscription. Never try another provider or key."""
-    from dodaios.agent_chat.runner_cli import _account_env, cli_catalog_scope
-    from dodaios.agent_chat.speed_access import PLATFORMS, available
+    from dodaios.agent_chat.runner_cli.plans import subscription_speeds
 
     runner = _r.resolve_runner(provider, surface=surface, account_id=account_id)
-    platform = PLATFORMS.get(runner)
-    if not platform or not model or len(model) > 160:
-        return []
-    with cli_catalog_scope(account_id=account_id):
-        env = await asyncio.to_thread(_account_env, platform)
-        return await available(runner, model, env)
+    return await subscription_speeds(runner, model, account_id)
 
 
 @router.get("/catalog")
