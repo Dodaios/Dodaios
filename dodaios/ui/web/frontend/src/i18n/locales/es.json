@@ -390,7 +390,7 @@
   },
   "assistant_view": {
     "header_named": "Tu asistente en {0}, se despierta con «{1}».",
-    "header_unnamed": "Tu asistente en {0}. Elige una palabra de activación para darle un nombre.",
+    "header_unnamed": "Tu asistente en {0}.",
     "reload": "Recargar",
     "vibe_missing": "{name} aún no tiene un carácter escrito.",
     "learning_on": "Aprendiendo",
@@ -506,7 +506,7 @@
     "clear": "Borrar",
     "unsaved": "Cambios sin guardar",
     "load_template": "Empezar con la plantilla",
-    "soul_note": "Se aplica desde la próxima respuesta de {name}. El nombre sigue a la palabra de activación.",
+    "soul_note": "Se aplica desde la próxima respuesta de {name}.",
     "instructions_note": "Se aplica desde la próxima respuesta de {name}. Nunca anula las reglas de seguridad ni las confirmaciones.",
     "notebook_note": "{name} escribe este archivo por sí mismo. Para cambiar una nota, díselo a {name}.",
     "memory_note": "{name} escribe estas notas por sí mismo y las guarda en su memoria. Para cambiar una, díselo a {name} o edítala en «Memoria».",

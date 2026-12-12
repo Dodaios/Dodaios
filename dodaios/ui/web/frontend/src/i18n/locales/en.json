@@ -390,7 +390,7 @@
   },
   "assistant_view": {
     "header_named": "Your assistant in {0}, woken by “{1}”.",
-    "header_unnamed": "Your assistant in {0}. Choose a wake word to give it a name.",
+    "header_unnamed": "Your assistant in {0}.",
     "reload": "Reload",
     "vibe_missing": "{name} has no character written down yet.",
     "learning_on": "Learning",
@@ -506,7 +506,7 @@
     "clear": "Clear",
     "unsaved": "Unsaved changes",
     "load_template": "Start from template",
-    "soul_note": "Applies from the next reply of {name}. The name follows the wake word.",
+    "soul_note": "Applies from the next reply of {name}.",
     "instructions_note": "Applies from the next reply of {name}. Never overrides safety rules or confirmations.",
     "notebook_note": "{name} writes this file itself. To change a note, just tell {name}.",
     "memory_note": "{name} writes these notes itself and keeps them in its memory. To change one, just tell {name}, or edit it under Memory.",

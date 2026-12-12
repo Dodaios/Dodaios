@@ -390,7 +390,7 @@
   },
   "assistant_view": {
     "header_named": "Dein Assistent in {0}, geweckt mit „{1}“.",
-    "header_unnamed": "Dein Assistent in {0}. Wähle ein Aktivierungswort, um ihm einen Namen zu geben.",
+    "header_unnamed": "Dein Assistent in {0}.",
     "reload": "Neu laden",
     "vibe_missing": "Für {name} ist noch kein Charakter aufgeschrieben.",
     "learning_on": "Lernt",
@@ -506,7 +506,7 @@
     "clear": "Leeren",
     "unsaved": "Ungespeicherte Änderungen",
     "load_template": "Mit Vorlage starten",
-    "soul_note": "Gilt ab der nächsten Antwort von {name}. Der Name folgt dem Aktivierungswort.",
+    "soul_note": "Gilt ab der nächsten Antwort von {name}.",
     "instructions_note": "Gilt ab der nächsten Antwort von {name}. Hebt nie Sicherheitsregeln oder Bestätigungen auf.",
     "notebook_note": "{name} schreibt diese Datei selbst. Um eine Notiz zu ändern, sag es {name} einfach.",
     "memory_note": "{name} schreibt diese Notizen selbst und bewahrt sie im Gedächtnis auf. Um eine zu ändern, sag es {name} einfach oder bearbeite sie unter „Gedächtnis“.",

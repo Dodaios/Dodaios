@@ -390,7 +390,7 @@
   },
   "assistant_view": {
     "header_named": "O teu assistente em {0}, despertado por “{1}”.",
-    "header_unnamed": "O teu assistente em {0}. Escolhe uma palavra de ativação para lhe dar um nome.",
+    "header_unnamed": "O teu assistente em {0}.",
     "reload": "Recarregar",
     "vibe_missing": "{name} ainda não tem personalidade escrita.",
     "learning_on": "A aprender",
@@ -506,7 +506,7 @@
     "clear": "Limpar",
     "unsaved": "Alterações por guardar",
     "load_template": "Começar a partir de modelo",
-    "soul_note": "Aplica-se a partir da próxima resposta de {name}. O nome segue a palavra de ativação.",
+    "soul_note": "Aplica-se a partir da próxima resposta de {name}.",
     "instructions_note": "Aplica-se a partir da próxima resposta de {name}. Nunca se sobrepõe às regras de segurança nem às confirmações.",
     "notebook_note": "{name} escreve este ficheiro sozinho. Para alterar uma nota, basta dizeres a {name}.",
     "memory_note": "{name} escreve estas notas sozinho e guarda-as na sua memória. Para alterar uma, basta dizeres a {name} ou editá-la em «Memória».",

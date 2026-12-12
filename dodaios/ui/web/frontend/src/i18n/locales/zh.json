@@ -390,7 +390,7 @@
   },
   "assistant_view": {
     "header_named": "你在 {0} 中的助手，用“{1}”唤醒。",
-    "header_unnamed": "你在 {0} 中的助手。选择一个唤醒词来给它起名。",
+    "header_unnamed": "你在 {0} 中的助手。",
     "reload": "重新加载",
     "vibe_missing": "{name} 还没有写下任何性格设定。",
     "learning_on": "学习中",
@@ -506,7 +506,7 @@
     "clear": "清空",
     "unsaved": "有未保存的更改",
     "load_template": "从模板开始",
-    "soul_note": "从 {name} 的下一次回复开始生效。名字跟随唤醒词。",
+    "soul_note": "从 {name} 的下一次回复开始生效。",
     "instructions_note": "从 {name} 的下一次回复开始生效。绝不会覆盖安全规则或确认步骤。",
     "notebook_note": "此文件由 {name} 自己编写。要更改某条笔记，直接告诉 {name} 即可。",
     "memory_note": "这些笔记由 {name} 自己编写并保存在它的记忆中。要更改某条笔记，直接告诉 {name}，或在“记忆”中编辑。",
