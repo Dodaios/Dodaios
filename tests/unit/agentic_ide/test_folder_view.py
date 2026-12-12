@@ -102,6 +102,19 @@ def test_changes_search_and_the_editor_read_the_thread_project(
     assert status.status_code == 200
 
 
+def test_commit_count_follows_head_beyond_the_first_history_page(client: TestClient, project: Path) -> None:
+    params = {"workspace_id": folder_view.view_id(project)}
+    url = "/api/agentic-ide/git/scm/commit-count"
+    assert client.get(url, params=params).json() == {"count": 1}
+    for number in range(6):
+        _git(["commit", "--allow-empty", "-q", "-m", f"step {number}"], project)
+    assert client.get(url, params=params).json() == {"count": 7}
+    _git(["checkout", "-q", "--detach", "HEAD~3"], project)
+    assert client.get(url, params=params).json() == {"count": 4}
+    _git(["checkout", "-q", "--orphan", "new"], project)
+    assert client.get(url, params=params).json() == {"count": 0}
+
+
 def test_pane_routes_answer_empty_for_a_folder_view(client: TestClient, project: Path) -> None:
     view = folder_view.view_id(project)
 
@@ -121,6 +134,7 @@ def test_a_view_of_an_unconnected_folder_is_not_found(client: TestClient, tmp_pa
     view = folder_view.view_id(other)
 
     assert client.get(f"/api/agentic-ide/workspaces/{view}/files").status_code == 404
+    assert client.get("/api/agentic-ide/git/scm/commit-count", params={"workspace_id": view}).status_code == 404
     assert (
         client.get("/api/agentic-ide/git/scm/status", params={"workspace_id": view}).status_code
         == 404
