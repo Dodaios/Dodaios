@@ -5,10 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from dodaios.core.worker_provider_slugs import GROK_BUILD_SUBAGENT_SLUGS
+
 # WorkerProtocol implementations already exercised through MissionController.
 # Other registered runners remain available to interactive agent chat only;
 # registration by itself is not a safe mission adapter.
-MISSION_WORKERS = frozenset({"claude-cli", "codex-cli", "agy-cli"})
+MISSION_WORKERS = frozenset({"claude-cli", "codex-cli", "agy-cli"}) | frozenset(
+    slug for slug in GROK_BUILD_SUBAGENT_SLUGS if slug.endswith("-cli")
+)
 
 
 @dataclass(frozen=True, slots=True)

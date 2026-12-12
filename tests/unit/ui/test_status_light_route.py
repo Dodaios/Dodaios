@@ -100,3 +100,27 @@ def test_recent_task_history_includes_prerequisite_states_without_changing_live_
         assert review["error"] == "Review failed"
     finally:
         ledger.close()
+
+
+def test_activity_reconciles_mission_tasks_left_running_by_a_previous_boot(monkeypatch) -> None:
+    ledger = jobs.JobLedger(":memory:")
+    try:
+        ledger.create("mission_task", job_id="stale-task", state="running")
+        ledger.create("mission_task", job_id="finished-task", state="done")
+        monkeypatch.setattr(jobs, "BOOT_ID", "next-boot")
+        ledger.create("mission_task", job_id="current-task", state="running")
+        monkeypatch.setattr(jobs, "get_ledger", lambda: ledger)
+
+        response = _client(monkeypatch, board={}, cards=[]).get("/api/status-light")
+
+        assert response.status_code == 200
+        body = response.json()
+        activity = {row["job_id"]: row for row in body["jobs"]}
+        assert activity["stale-task"]["state"] == "interrupted"
+        assert activity["finished-task"]["state"] == "done"
+        assert activity["current-task"]["state"] == "running"
+        assert body["counts"]["running"] == 1
+        assert [row["job_id"] for row in body["running"]] == ["current-task"]
+        assert ledger.get("stale-task").state == "interrupted"
+    finally:
+        ledger.close()

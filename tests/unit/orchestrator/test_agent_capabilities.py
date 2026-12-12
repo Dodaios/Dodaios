@@ -47,6 +47,24 @@ def test_listing_does_not_start_runtime_or_read_credentials(monkeypatch) -> None
     assert dict(_DRIVERS) == before
 
 
+def test_registered_direct_worker_aliases_report_mission_support(monkeypatch) -> None:
+    from dodaios.agent_chat.runner_cli import base
+    from dodaios.core.worker_provider_slugs import GROK_BUILD_SUBAGENT_SLUGS
+
+    runners = plans.CLI_RUNNERS.intersection(GROK_BUILD_SUBAGENT_SLUGS)
+    assert runners
+    for installed in (None, True, False):
+        monkeypatch.setattr(base, "cli_installed", lambda _runner: installed)
+        rows = {
+            row.runner: row
+            for row in list_runner_capabilities(probe=installed is not None)
+        }
+        for runner in runners:
+            assert rows[runner].mode == "mission_worker"
+            assert rows[runner].available is installed
+            assert bool(rows[runner].reason) is (installed is False)
+
+
 def test_capability_mismatch_is_reported_deterministically() -> None:
     assert missing_capabilities(
         ("drive/search", "calendar/read"),

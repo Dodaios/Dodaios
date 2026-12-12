@@ -189,6 +189,16 @@ async def compute(request: Request) -> dict[str, Any]:
         open_jobs = ledger.recent(limit=50, open_only=True)
         recent_jobs = ledger.recent(limit=25)
         visible_jobs = {job.id: job for job in (*open_jobs, *recent_jobs)}
+        stale_tasks = [
+            job for job in visible_jobs.values()
+            if job.kind == "mission_task" and job.boot_id != jobs.BOOT_ID and not job.settled
+        ]
+        if stale_tasks:
+            # Reuse recovery evidence before presenting history or counting live work.
+            await asyncio.gather(*(jobs.refresh(job) for job in stale_tasks))
+            open_jobs = ledger.recent(limit=50, open_only=True)
+            recent_jobs = ledger.recent(limit=25)
+            visible_jobs = {job.id: job for job in (*open_jobs, *recent_jobs)}
         dependency_map = {job.id: ledger.dependencies(job.id) for job in visible_jobs.values()}
         dependency_states = {
             job_id: {
