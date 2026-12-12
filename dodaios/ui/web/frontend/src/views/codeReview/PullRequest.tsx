@@ -122,7 +122,8 @@ export function PullRequest({ pr, pinned, togglePin, back, refresh, work }: Prop
   const commits = pr.history?.nodes.map((n) => n.commit) ?? (matching ? work?.commits : undefined) ?? [];
   const [expanded, expand] = useState(false);
   const paragraphs = pr.body?.trim().split(/\n\s*\n/) ?? [];
-  const brief = paragraphs.slice(0, 2).join("\n\n").slice(0, 650).trim();
+  const excerpt = paragraphs.slice(0, 2).join("\n\n").slice(0, 650).trim();
+  const brief = excerpt.replace(/\n+#{1,6}\s+[^\n]+$/, "").trim();
   const long = pr.body?.trim().length > brief.length;
   const [copied, setCopied] = useState(false);
   const [dialog, open] = useState("");
@@ -141,7 +142,7 @@ export function PullRequest({ pr, pinned, togglePin, back, refresh, work }: Prop
     <div className="cr-toolbar">
       <button className="cr-icon cr-back" aria-label={t("back")} onClick={back}><ArrowLeft size={17}/></button>
       <span className={cn("cr-state", "cr-state-" + state)}>{state === "merged" ? <GitMerge size={15}/> : <GitPullRequest size={15}/>}{t(state)}</span>
-      <span className="truncate">{pr.repo} #{pr.number}</span>
+      {!work && <span className="truncate">{pr.repo} #{pr.number}</span>}
       <div className="ml-auto flex items-center gap-1">
         <button className="cr-icon" title={t(pinned ? "unpin" : "pin")} aria-label={t(pinned ? "unpin" : "pin")} aria-pressed={pinned} onClick={togglePin}>{pinned ? <PinOff size={15}/> : <Pin size={15}/>}</button>
         <button className="cr-icon" title={t("copy")} aria-label={t("copy")} onClick={() => void copy()}>{copied ? <Check size={15}/> : <Link2 size={15}/>}</button>
@@ -164,7 +165,7 @@ export function PullRequest({ pr, pinned, togglePin, back, refresh, work }: Prop
     </div>
     <MainStatus local={pr.localMain ?? (matching ? work?.localMain : null)}
       github={pr.githubMain ?? (state === "merged" && pr.baseRefName === "main" ? true : undefined)}
-      pr={pr.number} state={state}/>
+      pr={pr.number}/>
     <Tabs active={section} change={change} commits={pr.history?.totalCount ?? (commits.length || undefined)}
       files={pr.changedFiles} checks={checks?.totalCount ?? 0} messages={pr.comments.totalCount + pr.reviewThreads.totalCount}>
       <Count added={pr.additions} removed={pr.deletions}/>

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, ChevronDown, ChevronRight, CircleDashed, CircleMinus, FileDiff, GitCommitHorizontal, GitPullRequest, ListChecks, MessageSquare, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, CircleDashed, CircleMinus, FileDiff, GitCommitHorizontal, ListChecks, MessageSquare, XCircle } from "lucide-react";
 import { useUiLanguage } from "@/i18n";
 import { openExternalUrl, safeHttpUrl } from "@/lib/openExternal";
 import { folderViewId } from "@/store/panelWorkspace";
@@ -14,9 +14,8 @@ import { localDiff, useLabels, type Card, type LocalFile, type Work } from "./ag
 export type Section = "summary" | "commits" | "checks" | "changes";
 type Fact = boolean | null | undefined;
 
-export function MainStatus({ local, github, pr, state }: { local: Fact; github: Fact; pr?: number | null; state?: string }) {
+export function MainStatus({ local, github, pr }: { local: Fact; github: Fact; pr?: number | null }) {
   const t = useLabels();
-  const label = useText();
   const status = (name: string, value: Fact, custom?: string) => {
     const Icon = value == null ? CircleDashed : value ? CheckCircle2 : CircleMinus;
     return <span className="cr-fact">
@@ -25,7 +24,7 @@ export function MainStatus({ local, github, pr, state }: { local: Fact; github: 
     </span>;
   };
   return <div className="cr-facts">
-    {status("GitHub PR", pr == null ? pr : true, pr ? "#" + pr + (state ? " · " + label(state) : "") : pr === null ? t("noPR") : undefined)}
+    {status("GitHub PR", pr === undefined ? undefined : Boolean(pr), pr ? "#" + pr : pr === null ? t("noPR") : undefined)}
     {status(t("remote"), github)}
     {status(t("local"), local)}
   </div>;
@@ -145,8 +144,4 @@ export function LocalFiles({ work, card }: { work: Work; card: Card }) {
     {work.files?.map((file) => <LocalPatch key={file.path} file={file} card={card} work={work} pending={false}/>)}
     {work.partial && <p>{t("limited")}</p>}
   </div>;
-}
-
-export function PullBadge({ number }: { number: number }) {
-  return <span className="cr-state cr-state-open"><GitPullRequest size={15}/>#{number}</span>;
 }
