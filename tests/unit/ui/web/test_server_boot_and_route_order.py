@@ -59,6 +59,7 @@ EXPECTED_BOOT_ORDER = [
     "_init_channel_stack",
 ]
 
+# Remote placement uses the existing IDE group. Git review adds one router.
 EXPECTED_ROUTE_COUNT = 146
 EXPECTED_ROUTE_DIGEST = "004c7ec49a724d67b0809764337dab3febc37ebb18a3296915232811dde9886d"
 

@@ -4551,15 +4551,14 @@ class Registry:
             term.replay.feed(text)
             term.last_output_at = time.time()
             term.terminal_queries.feed(text, term.last_output_at)
-            # To EVERY viewer, not only the newest one. A pane open in two
-            # places has two screens and both are supposed to show the same
-            # agent; sending to one of them is how a window ends up frozen
-            # while the work behind it runs on.
+            # Every viewer must receive the output, including secondary windows.
             for viewer in _viewers(term):
                 await viewer(text)
 
         async def _closed(_tid: str, code: int) -> None:
             nonlocal recovered
+            if term.pty_id and term.pty_id != _tid:
+                return  # A delayed exit belongs to the pane's previous process.
             term.pty_id = None
             if code == _HOST_LOST_CODE and self._host_went_away():
                 # Not this agent failing: the host holding it went away. It is
@@ -5854,54 +5853,23 @@ class Registry:
                         f"{other.name} came back with it: they worked in one copy there."
                     )
             return {"moved": True, "message": " ".join(messages), "terminal": term.to_dict()}
-        async with term.attach_lock:
-            was_live = bool(term.pty_id)
-            message = await self._offload_locked(session, term, target, {})
-            if was_live:
-                await self._restart_in_place(session, term)
-        await self._persist()
+        try:
+            async with term.attach_lock:
+                if term.computer_id or term.placing:
+                    raise PlacementError("This pane has already moved. Refresh its location.")
+                from dodaios.agentic_ide.workspace_placement import move_out
+
+                message = await move_out(self, session, term, target, {})
+        finally:
+            await self._persist()
         return {"moved": True, "message": message, "terminal": term.to_dict()}
 
     async def place_workspace(
-        self, workspace_id: str, *, computer_id: str | None
+        self, workspace_id: str, *, computer_id: str | None, running_only: bool = False
     ) -> dict[str, Any]:
-        """Move every pane of a workspace, one folder transfer per folder.
+        from dodaios.agentic_ide.workspace_placement import place_workspace
 
-        To a computer: a pane already on ANOTHER computer stays there (the
-        messages say so) — moving it from there would lose its work. Back:
-        see :meth:`_bring_workspace_back`. Whatever moved before a failure is
-        remembered.
-        """
-        session = self.get(workspace_id)
-        if session is None:
-            raise SessionError("Unknown workspace.")
-        target = computer_id or ""
-        if not target:
-            return await self._bring_workspace_back(session)
-        placements: dict[str, tuple[remote.Placement, str]] = {}
-        moved: list[str] = []
-        messages: list[str] = []
-        try:
-            for term in list(session.terminals):
-                if term.computer_id == target or term.placing:
-                    continue
-                if term.computer_id:
-                    messages.append(
-                        f"{term.name} stays on {self._computer_label(term.computer_id)}; "
-                        "bring it back first to move it."
-                    )
-                    continue
-                async with term.attach_lock:
-                    was_live = bool(term.pty_id)
-                    message = await self._offload_locked(session, term, target, placements)
-                    if was_live:
-                        await self._restart_in_place(session, term)
-                moved.append(term.key)
-                if message and message not in messages:
-                    messages.append(message)
-        finally:
-            await self._persist()
-        return {"moved": moved, "messages": messages}
+        return await place_workspace(self, workspace_id, computer_id, running_only)
 
     async def _bring_workspace_back(self, session: Session) -> dict[str, Any]:
         """Bring every remote pane of ``session`` home (see :meth:`_bring_back_group`).
@@ -5997,8 +5965,9 @@ class Registry:
         term.stopping = True
         try:
             pool.close(term.pty_id)
-        except Exception as exc:  # noqa: BLE001 - the move proceeds; the process is gone or going
-            logger.info("Agentic IDE: stopping {} for a move: {}", term.name, exc)
+        except Exception as exc:  # noqa: BLE001 - never start a second owner on an uncertain stop
+            term.stopping = False
+            raise PlacementError(f"Could not stop {term.name} for its move: {exc}") from exc
         # A local PTY reports its exit through `_closed`, which clears
         # `pty_id` and must land BEFORE the new process is recorded. A remote
         # pool's close is final at once and reports nothing.
@@ -6007,6 +5976,9 @@ class Registry:
                 if term.pty_id is None:
                     break
                 await asyncio.sleep(0.1)
+            if term.pty_id and pool.has(term.pty_id):
+                term.stopping = False
+                raise PlacementError(f"{term.name} has not stopped. Retry when it is idle.")
         term.pty_id = None
 
     async def _offload_locked(
@@ -6015,6 +5987,7 @@ class Registry:
         term: Terminal,
         computer_id: str,
         placements: dict[str, tuple[remote.Placement, str]],
+        *, checked: bool = False,
     ) -> str:
         from dodaios.computers.remote_terminal import pool_for
         from dodaios.computers.service import ComputerError
@@ -6025,7 +5998,8 @@ class Registry:
         key, top = await self._copy_root(local)
         async with self._copy_lock(computer_id, key):
             try:
-                await remote.preflight(pool, pane_launch.remote_commands([term.agent]), where)
+                if not checked:
+                    await remote.preflight(pool, pane_launch.remote_commands([term.agent]), where)
                 placement, joined = await self._join_or_copy(
                     pool, computer_id, local, key, top, term, placements
                 )

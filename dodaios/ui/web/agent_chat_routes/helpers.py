@@ -143,6 +143,10 @@ def _validate_computer(raw: str | None, surface: str, *, runner: str = "") -> st
         return _validate_cloud_computer(value, surface, runner)
     if surface != "agent":
         raise HTTPException(400, "Only coding threads can run on another computer")
+    from dodaios.agent_chat.runner_cli.plans import supports_cli_runner
+
+    if runner and not supports_cli_runner(runner):
+        raise HTTPException(409, "Select a coding CLI to run on another computer.")
     return _lookup_computer(value)
 
 
@@ -198,9 +202,11 @@ def _lookup_computer(value: str) -> str:
     from dodaios.computers.service import get_service
 
     try:
-        get_service().get(value)
+        computer = get_service().get(value)
     except Exception as exc:
         raise HTTPException(400, "Unknown computer") from exc
+    if not computer.enabled or computer.health.status == "provisioning":
+        raise HTTPException(409, "This computer is switched off or still being prepared.")
     return value
 
 

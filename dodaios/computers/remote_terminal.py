@@ -122,16 +122,23 @@ class SshPtyPool:
         self._lock = asyncio.Lock()
         self._panes: dict[str, _Pane] = {}
         self._tmux_checked = False
+        self._retired = False
 
     # -- connection ----------------------------------------------------------
 
     async def connection(self) -> Session:
         async with self._lock:
+            if self._retired:
+                raise ComputerError("Connection retired.", status=409, kind="disabled")
             session = self._session
             if session is not None and not session.conn.is_closed():
                 return session
-            self._session = await self._connect_fn()
-            return self._session
+            opened = await self._connect_fn()
+            if self._retired:
+                close(opened)
+                raise ComputerError("Connection retired.", status=409, kind="disabled")
+            self._session = opened
+            return opened
 
     async def host(self) -> remote_os.RemoteHost:
         """Which shell the computer speaks (asked again while Git Bash is missing)."""
@@ -299,6 +306,11 @@ class SshPtyPool:
             pane.closing = True
             self._drop(pane)
 
+    def retire(self) -> None:
+        """Invalidate outstanding users of the old configuration without killing tmux."""
+        self._retired = True
+        self.close_all()
+
     def close_all(self) -> None:
         """Detach every pane (never kills: the server owns the agents)."""
         for terminal_id in list(self._panes):
@@ -383,6 +395,17 @@ class SshPtyPool:
         except Exception as exc:  # noqa: BLE001 — logged: an agent may still be running there
             log.warning("computers: could not end tmux session %s: %s", name, exc)
 
+    async def confirm_running(self, terminal_id: str) -> None:
+        """A channel open is not proof that the server owns a live session."""
+        for delay in (0.1, 0.25, 0.5, 1.0):
+            await asyncio.sleep(delay)
+            pane = self._panes.get(terminal_id)
+            if pane is None or pane.closing:
+                break
+            if await self._session_alive(pane.tmux_name):
+                return
+        raise ComputerError("The computer did not confirm the background terminal.", status=502)
+
     async def _session_alive(self, name: str) -> bool | None:
         """True/False from the server; None when the server cannot be asked."""
         if self._host is not None and self._host.windows:
@@ -435,7 +458,8 @@ class SshPtyPool:
             # The agent is still there (or the server is unreachable right now):
             # this was the network, not the agent. Re-attach.
             if not await self._reattach(pane):
-                await self._finish(pane, 255)
+                if not pane.closing:
+                    await self._finish(pane, 255)
                 return
 
     async def _reattach(self, pane: _Pane) -> bool:
@@ -451,6 +475,13 @@ class SshPtyPool:
             if pane.closing:
                 return False
             await asyncio.sleep(delay * random.uniform(0.7, 1.3))  # noqa: S311 — jitter, not crypto
+            if pane.closing or self._panes.get(pane.terminal_id) is not pane:
+                return False
+            alive = await self._session_alive(pane.tmux_name)
+            if alive is False:
+                return False
+            if alive is None:
+                continue
             try:
                 await self._open(pane)
             except Exception as exc:  # noqa: BLE001 — retried with backoff
@@ -502,4 +533,4 @@ def pool_for(computer_id: str) -> SshPtyPool:
 def forget_pool(computer_id: str) -> None:
     pool = _POOLS.pop(computer_id, None)
     if pool is not None:
-        pool.close_all()
+        pool.retire()

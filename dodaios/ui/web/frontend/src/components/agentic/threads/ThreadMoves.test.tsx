@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentChatProvider, AgentChatSession } from "@/lib/agentChatApi";
 import type { CloudCapability } from "@/lib/agentCloudApi";
@@ -21,6 +21,7 @@ vi.mock("@/hooks/useComputers", async (importOriginal) => ({
 }));
 
 import { ThreadCloudBar } from "./ThreadCloudBar";
+import { computersApi } from "@/lib/computersApi";
 import { MOVE_HERE, ThreadMachineChip } from "./ThreadMachineChip";
 import { THREAD_MOVED_KIND, ThreadMovedLine, threadMovedText } from "./ThreadNoticeLines";
 
@@ -168,4 +169,20 @@ describe("thread_moved notice", () => {
   it("falls back to the backend text for data it does not know", () => {
     expect(threadMovedText(notice({ phase: "moved", conversation: "something-new" }), t)).toBe("Moved (backend text).");
   });
+});
+
+it("checks the selected provider before choosing an automatic thread target", async () => {
+  const options = vi.spyOn(computersApi, "placement").mockResolvedValue({ enabled: true, local_weight: 2 });
+  const choose = vi.spyOn(computersApi, "pickPlacement").mockResolvedValue("vps-2");
+  const change = vi.fn();
+  try {
+    render(<ThreadMachineChip computerId="" onChange={change} draft locked={false} className="" provider={provider(CLOUD)} />);
+    fireEvent.click(screen.getByTestId("thread-machine"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Automatic/ }));
+    await waitFor(() => expect(change).toHaveBeenCalledWith("vps-2"));
+    expect(choose).toHaveBeenCalledWith({ provider: provider(CLOUD).id });
+  } finally {
+    choose.mockRestore();
+    options.mockRestore();
+  }
 });

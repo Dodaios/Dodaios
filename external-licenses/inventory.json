@@ -2,7 +2,7 @@
   "inputs": {
     ".github/stargazer-map/gazetteer.json": "84dbd8dcb5d0e39001a107c7972e1767afa3b2fc278bcfa1490ce14d2d3578a1",
     "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
-    "NOTICE": "d4f12580ec4d496ac44e03abf5da00720a5a43475bbd142379476507451fbc3f",
+    "NOTICE": "37b09835f5380bdc85302aa1080989724921b82866311157e172225adc03a460",
     "assets/art/studies/agent-symbol-companions/exports/accessories.glb": "c28f977418f4f4681daa54c577b0cea4963cebd4e58c8b52685e1034fbf3614f",
     "assets/art/studies/agent-symbol-companions/exports/companions.glb": "1f548a3deafdd645f58fea24bd5edcf3c744223efd26f4ff256e4d4f6db066f4",
     "assets/art/studies/agent-symbol-companions/exports/gigi.glb": "a8a36c354531a44c4389fd821a83ff0d4b76df84afb34cc02d90024d2407f9a6",
@@ -142,7 +142,7 @@
     "dodaios/ui/pets/template/template.png": "379cf8411e9d3b404a6467b09c4bc5995d143b89c7e313e24e3def44460aa737",
     "dodaios/ui/web/frontend/package-lock.json": "861c75782c49229fefdebe9c238c119c78f6600ee61ce0281f08c331a0df3bc0",
     "dodaios/ui/web/frontend/package.json": "1f5e3c013ba201288cd7e2683363d1947953a5448fa60e5e302e8bcae2064132",
-    "dodaios/ui/web/frontend/public/THIRD_PARTY_NOTICES.txt": "f2c2d5516d64cb5e19bdfbe098221d9cd4b8861a3eac3e0e11f00a9997ce7378",
+    "dodaios/ui/web/frontend/public/THIRD_PARTY_NOTICES.txt": "45ec3fac8643526a6693dd763064d2a80e6ce89eb5fe8deba6f3b0b926aaa61a",
     "dodaios/ui/web/frontend/public/dodaios-gigi-256.png": "4f1e3423b647efbd5638fba893f69a8faf600e7995fa89aa923d108885f4575f",
     "dodaios/ui/web/frontend/public/dodaios-gigi.ico": "8c14535b043038ba822d944f41f2d0378a2e1bbfa841078ce5c0754c026f958c",
     "dodaios/ui/web/frontend/public/dodaios-logo.png": "4f1e3423b647efbd5638fba893f69a8faf600e7995fa89aa923d108885f4575f",

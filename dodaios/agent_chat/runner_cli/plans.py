@@ -68,6 +68,19 @@ def _release_plan(plan: CliPlan | None) -> None:
     release()
 
 
+def remote_binary(runner: str, plan: CliPlan) -> str:
+    """The host resolves its own executable, including user-defined and ACP plans."""
+    from dodaios.agent_chat.runner_cli.base import CLI_BINARIES
+
+    names = CLI_BINARIES.get(runner)
+    if names and names[0]:
+        return names[0]
+    if not plan.argv or not supports_cli_runner(runner):
+        return ""
+    command = plan.argv[0].replace("\\", "/").rsplit("/", 1)[-1]
+    return command.removesuffix(".exe").removesuffix(".cmd")
+
+
 def supports_cli_runner(runner: str) -> bool:
     from dodaios.agent_chat.runner_acp import supports_runner
 

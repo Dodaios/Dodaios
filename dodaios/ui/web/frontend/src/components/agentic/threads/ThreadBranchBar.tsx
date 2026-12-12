@@ -13,6 +13,7 @@ import { useEventStore } from "@/store/events";
 import { fill, useT } from "@/i18n";
 import { ThreadContextRing } from "./ThreadContextRing";
 import { ThreadFolderChip } from "./ThreadFolderChip";
+import { RemoteCopy } from "../RemoteCopy";
 import { ThreadMachineChip } from "./ThreadMachineChip";
 import { ThreadPlanUsage } from "./ThreadPlanUsage";
 import { ThreadMenuHeading, ThreadMenuItem, ThreadMenuSearch, ThreadPopover } from "./ThreadPopover";
@@ -66,6 +67,7 @@ function sameRepo(a: string, b: string): boolean {
  */
 export function ThreadBranchBar({
   caption = false,
+  remoteSessionId = "",
   folder,
   project,
   projects,
@@ -91,6 +93,7 @@ export function ThreadBranchBar({
   pendingMove = "",
 }: {
   caption?: boolean;
+  remoteSessionId?: string;
   /** The thread's folder — the project's for a new thread. */
   folder: string;
   project: IdeProject | null;
@@ -141,6 +144,8 @@ export function ThreadBranchBar({
 
   const repo = Boolean(info?.is_repo);
   const isCloud = isCloudTarget(computerId);
+  const [review, setReview] = useState(false);
+  useEffect(() => setReview(false), [remoteSessionId, computerId]);
   const effectiveCloudRepo = (cloudRepo || info?.github_repo || "").trim();
 
   // Fetch remote GitHub branches when targeting a GitHub repo in cloud mode.
@@ -239,6 +244,11 @@ export function ThreadBranchBar({
     <div className="flex min-w-0 flex-1 items-center gap-0.5">
       <ThreadMachineChip computerId={computerId} onChange={onComputer} draft={draft} locked={locked}
         provider={provider} pendingMove={pendingMove} className={BUTTON} />
+      {remoteSessionId && computerId && !isCloud && <>
+        <button type="button" className={BUTTON} title={t("computers.remote_files")} aria-label={t("computers.remote_files")}
+          onClick={() => setReview(true)}><FolderGit2 className="size-3.5" /></button>
+        {review && <RemoteCopy key={remoteSessionId} owner={{ session_id: remoteSessionId, computer_id: computerId }} onClose={() => setReview(false)} />}
+      </>}
       <ThreadFolderChip folder={folder} project={project} projects={projects} info={info} draft={draft}
         onProject={onProject} onConnect={onConnect} className={BUTTON}
         isCloud={isCloud} cloudRepo={effectiveCloudRepo} onCloudRepo={onCloudRepo} />

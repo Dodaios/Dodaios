@@ -115,7 +115,7 @@ class ServerPairing:
             client_kwargs={"follow_redirects": False, "trust_env": False},
         )
         self._codes: dict[str, float] = {}
-        self._tickets: dict[str, tuple[float, str]] = {}
+        self._tickets: dict[str, tuple[float, str, str, str]] = {}
         self._operation_loop: asyncio.AbstractEventLoop | None = None
         self._operations: dict[str, asyncio.Lock] = {}
 
@@ -205,7 +205,7 @@ class ServerPairing:
                 key: value for key, value in self._tickets.items() if value[1] != grant_id
             }
 
-    def issue_ticket(self, credential: str) -> str:
+    def issue_ticket(self, credential: str, *, project_id: str = "", session_id: str = "") -> str:
         with _LOCK:
             grant = self.authenticate(credential)
             now = time.time()
@@ -213,16 +213,19 @@ class ServerPairing:
             if len(self._tickets) >= 64:
                 raise PairingError("Too many pending server windows. Try again in one minute.", 429)
             ticket = secrets.token_urlsafe(32)
-            self._tickets[_digest(ticket)] = (now + TICKET_TTL, grant.id)
+            self._tickets[_digest(ticket)] = (now + TICKET_TTL, grant.id, project_id, session_id)
             return ticket
 
-    def consume_ticket(self, ticket: str) -> None:
+    def consume_ticket(self, ticket: str) -> tuple[str, str]:
         with _LOCK:
-            expiry, grant_id = self._tickets.pop(_digest(ticket), (0, ""))
+            expiry, grant_id, project_id, session_id = self._tickets.pop(
+                _digest(ticket), (0, "", "", "")
+            )
             if expiry <= time.time() or not any(g.id == grant_id for g in self._read().grants):
                 raise PairingError(
                     "This server link expired or was already used. Open it again.", 401
                 )
+            return project_id, session_id
 
     def servers(self) -> list[PairedServer]:
         with _LOCK:
@@ -361,16 +364,33 @@ class ServerPairing:
             self._write(state)
             return updated
 
-    async def launch(self, server_id: str) -> str:
+    async def overview(self, server_id: str) -> dict[str, Any]:
+        """Only send a pairing credential to the verified origin and pairing endpoint."""
         server = self.server(server_id)
         async with self._operation(server.url):
-            return await self._launch(server_id)
+            reply = await self._request(
+                self.server(server_id).url, "status?overview=true",
+                credential=self._credential(server_id),
+            )
+            if reply.get("protocol") != PROTOCOL or not isinstance(reply.get("overview"), dict):
+                raise PairingError("Update the paired server to browse its projects.", 409)
+            return reply["overview"]
 
-    async def _launch(self, server_id: str) -> str:
+    async def launch(self, server_id: str, *, project_id: str = "", session_id: str = "") -> str:
+        server = self.server(server_id)
+        async with self._operation(server.url):
+            return await self._launch(server_id, project_id, session_id)
+
+    async def _launch(self, server_id: str, project_id: str, session_id: str) -> str:
         server = self.server(server_id)
         result = await self._request(
-            server.url, "launch", credential=self._credential(server_id), body={}
+            server.url, "launch", credential=self._credential(server_id),
+            body={"project_id": project_id, "session_id": session_id} if project_id else {},
         )
+        if project_id and (
+            result.get("project_id") != project_id or result.get("session_id", "") != session_id
+        ):
+            raise PairingError("The server could not open this project.", 409)
         ticket = result.get("ticket")
         import re
 

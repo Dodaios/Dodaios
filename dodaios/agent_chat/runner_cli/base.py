@@ -19,6 +19,7 @@ from typing import Any, Final
 
 from dodaios.agent_chat import dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
+from dodaios.agent_runtimes import RUNNER_RUNTIMES
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli")
 
@@ -35,6 +36,11 @@ class CliUnavailable(RuntimeError):
 #: panes' launch picks — three readers of one fact, so a CLI added here is
 #: offerable everywhere at once.
 CLI_BINARIES: Final[dict[str, tuple[str, ...]]] = {
+    # ACP runtime ids name the executable on the host. A user-defined
+    # runner has no fixed executable, so the SSH launcher resolves argv[0]
+    # from that turn's expanded plan when the command name is empty.
+    **{runner: (name,) for runner, name in RUNNER_RUNTIMES.items()},
+    "custom-cli": ("",),
     "claude-cli": ("claude", "claude.cmd", "claude.exe"),
     "codex-cli": ("codex", "codex.cmd", "codex.exe"),
     "agy-cli": ("agy", "agy.exe"),
@@ -116,7 +122,8 @@ def cli_installed(runner: str) -> bool:
         from dodaios.workspace.cursor_cli import resolve_cursor_binary
 
         return resolve_cursor_binary() is not None
-    return _rc._which(*CLI_BINARIES.get(runner, ())) is not None
+    names = CLI_BINARIES.get(runner)
+    return bool(names and names[0] and _rc._which(*names))
 
 
 def _is_batch(binary: str) -> bool:

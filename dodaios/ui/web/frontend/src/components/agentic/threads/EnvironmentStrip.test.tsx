@@ -1,115 +1,85 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadLocaleChunk } from "@/i18n";
+import { openExternalUrl } from "@/lib/openExternal";
 import { EnvironmentStrip } from "./EnvironmentStrip";
 
+vi.mock("@/lib/openExternal", () => ({ openExternalUrl: vi.fn(async () => true) }));
+
+const host = { id: "c1", name: "Build box", transport: "ssh", enabled: true, kind: "remote", online: true, address: "builder" };
+const server = { ...host, id: "s1", name: "Studio", transport: "paired", address: "https://example.test" };
+const projects = [{ name: "Core", path: "/core", id: "p1" }, { name: "Web", path: "/web", id: "p2" }];
+const ticket = "https://example.test/api/computers/pairing/enter#one-time";
+function routes() {
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.startsWith("/api/environments?")) return Response.json({ environments: [host, server] });
+    const env_id = url.split("/")[3];
+    if (url.endsWith("/overview")) return Response.json({ env_id, online: true, latency_ms: 21, projects, project_count: 2, threads: [{ id: "session", project_id: "p1", title: "Review" }] });
+    if (url.endsWith("/threads")) return Response.json({ env_id, ...JSON.parse(String(init?.body)), url: env_id === "s1" ? ticket : undefined });
+    return new Response(null, { status: 404 });
+  });
+}
+
 describe("EnvironmentStrip", () => {
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
+  beforeEach(async () => { await loadLocaleChunk("computers", "en"); });
+  afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks(); });
+
+  it("uses the chosen SSH project and never opens an SSH address as a website", async () => {
+    const api = routes();
+    const onCreated = vi.fn();
+    render(<EnvironmentStrip selected="c1" onSelect={vi.fn()} onRemoteThreadCreated={onCreated} />);
+    fireEvent.change(await screen.findByRole("combobox"), { target: { value: "p2" } });
+    expect(screen.getByTestId("remote-env-overview-latency").textContent).toBe("21ms");
+    expect(screen.queryByTestId("remote-env-open-ui")).toBeNull();
+    fireEvent.click(screen.getByTestId("remote-env-new-thread"));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ env_id: "c1", project_id: "p2" })));
+    expect(api).toHaveBeenCalledWith("/api/environments/c1/threads", expect.objectContaining({ method: "POST" }));
+    expect(openExternalUrl).not.toHaveBeenCalled();
   });
 
-  it("fetches overview and routes new remote thread when a paired remote environment is selected", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = String(input);
-      if (url.startsWith("/api/environments?")) {
-        return new Response(
-          JSON.stringify({
-            environments: [
-              {
-                id: "local",
-                name: "Workstation",
-                kind: "local",
-                address: "localhost",
-                online: true,
-                latency_ms: 0,
-                version: "6.2.0",
-                platform: "windows",
-                project_count: 2,
-              },
-              {
-                id: "c_srv",
-                name: "Build Box",
-                kind: "remote",
-                address: "http://10.0.0.5:8080",
-                online: true,
-                latency_ms: 19,
-                version: "6.2.0",
-                platform: "linux",
-                project_count: 3,
-              },
-            ],
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      if (url === "/api/environments/c_srv/overview") {
-        return new Response(
-          JSON.stringify({
-            env_id: "c_srv",
-            name: "Build Box",
-            address: "http://10.0.0.5:8080",
-            online: true,
-            latency_ms: 21,
-            projects: [
-              { name: "Core", path: "/srv/core" },
-              { name: "Web", path: "/srv/web" },
-            ],
-            project_count: 2,
-            error: null,
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      if (url === "/api/environments/c_srv/threads" && init?.method === "POST") {
-        return new Response(
-          JSON.stringify({
-            env_id: "c_srv",
-            env_name: "Build Box",
-            address: "http://10.0.0.5:8080",
-            session_id: "s_remote_42",
-            cwd: "/srv/core",
-            provider: "claude",
-            title: "",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      return new Response("Not found", { status: 404 });
-    });
-
-    const onSelect = vi.fn();
+  it("opens a one-time link in the paired server's own UI", async () => {
+    routes();
     const onCreated = vi.fn();
-    render(
-      <EnvironmentStrip
-        selected="c_srv"
-        onSelect={onSelect}
-        onRemoteThreadCreated={onCreated}
-      />,
-    );
-
-    const bar = await screen.findByTestId("remote-env-overview-bar");
-    expect(bar).toBeTruthy();
-    await waitFor(() => {
-      expect(bar.textContent).toContain("2 projects");
-    });
-    expect(screen.getByTestId("remote-env-overview-latency").textContent).toBe("21ms");
-
-    const openLink = screen.getByTestId("remote-env-open-ui") as HTMLAnchorElement;
-    expect(openLink.getAttribute("href")).toBe("http://10.0.0.5:8080");
-    expect(openLink.getAttribute("target")).toBe("_blank");
-
+    render(<EnvironmentStrip selected="s1" onSelect={vi.fn()} onRemoteThreadCreated={onCreated} />);
+    await screen.findByRole("combobox");
+    expect(screen.getByTestId("remote-env-overview-bar").textContent).toContain("2 projects");
     fireEvent.click(screen.getByTestId("remote-env-new-thread"));
-    await waitFor(() => {
-      expect(onCreated).toHaveBeenCalledWith(
-        expect.objectContaining({ env_id: "c_srv", session_id: "s_remote_42", cwd: "/srv/core" }),
-      );
-    });
-    expect(screen.getByTestId("remote-env-thread-status").textContent).toBe(
-      "Remote thread started",
-    );
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/environments/c_srv/threads",
-      expect.objectContaining({ method: "POST" }),
-    );
+    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith(ticket));
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it("opens a recent thread only under its owning project", async () => {
+    const api = routes();
+    render(<EnvironmentStrip selected="s1" onSelect={vi.fn()} />);
+    fireEvent.click(await screen.findByText("Review"));
+    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith(ticket));
+    const call = api.mock.calls.find(([url]) => String(url).endsWith("/threads"));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ project_id: "p1", session_id: "session" });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "p2" } });
+    expect(screen.queryByText("Review")).toBeNull();
+  });
+
+  it("discards a late reply from the previously selected computer", async () => {
+    const api = routes();
+    const onCreated = vi.fn();
+    const props = { onSelect: vi.fn(), onRemoteThreadCreated: onCreated };
+    const view = render(<EnvironmentStrip selected="c1" {...props} />);
+    await screen.findByRole("combobox");
+    let finish!: (value: Response) => void;
+    api.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    fireEvent.click(screen.getByTestId("remote-env-new-thread"));
+    view.rerender(<EnvironmentStrip selected="s1" {...props} />);
+    await screen.findByRole("combobox");
+    finish(Response.json({ env_id: "c1", project_id: "p1" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it("hides the switcher for local-only installations", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ environments: [] }));
+    const view = render(<EnvironmentStrip selected="all" onSelect={vi.fn()} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    expect(view.container.textContent).toBe("");
   });
 });

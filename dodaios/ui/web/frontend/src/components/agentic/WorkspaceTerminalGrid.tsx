@@ -1,3 +1,5 @@
+import { loadLocaleChunk } from "@/i18n";
+import { RemoteCopy, type RemoteOwner } from "./RemoteCopy";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AgenticTerminal } from "./AgenticTerminal";
 import { AgentMark } from "./AgentMark";
@@ -371,6 +373,11 @@ export const WorkspaceTerminalGrid = memo(function WorkspaceTerminalGrid({ sessi
   // "Run on <computer>" / "Bring back": the pane's agent moves with its folder
   // and conversation; the pane reconnects to wherever it runs now.
   const computers = useComputerChoices();
+  const hasRemote = session.terminals.some((term) => Boolean(term.computer_id));
+  useEffect(() => {
+    if (hasRemote) void loadLocaleChunk("computers");
+  }, [hasRemote]);
+  const [remoteOwner, setRemoteOwner] = useState<RemoteOwner | null>(null);
   const [placing, setPlacing] = useState<string | null>(null);
   // A whole-workspace move (sidebar menu) restarted every pane in its new
   // place; reconnect each one so it shows the agent where it runs now.
@@ -409,8 +416,13 @@ export const WorkspaceTerminalGrid = memo(function WorkspaceTerminalGrid({ sessi
   };
   const placementItems = (terminal: TerminalState) => {
     if (placing) return [];
-    if (terminal.computer_id) return [{ label: t("ide_panes.grid.bring_back"), run: () => void place(terminal, null) }];
-    return computers.filter((computer) => computer.health.status !== "provisioning")
+    const computer = terminal.computer_id;
+    if (computer) return [
+      { label: t("computers.remote_files"), run: () => setRemoteOwner({ computer_id: computer, workspace_id: session.id,
+        pane: terminal.history_id ? "pane:" + terminal.history_id : terminal.name }) },
+      { label: t("ide_panes.grid.bring_back"), run: () => void place(terminal, null) },
+    ];
+    return computers.filter((computer) => computer.enabled !== false && computer.health.status !== "provisioning")
       .map((computer) => ({ label: fill(t("ide_panes.grid.run_on"), { computer: computer.name }), run: () => void place(terminal, computer.id) }));
   };
   const computerName = (terminal: TerminalState) => terminal.computer_id
@@ -466,6 +478,7 @@ export const WorkspaceTerminalGrid = memo(function WorkspaceTerminalGrid({ sessi
   // The grid is always one screenful: more panes, or an open side panel, make
   // every pane smaller and never push one off screen or under the panel.
   return <div ref={frame} data-testid="workspace-terminal-grid" aria-busy={saving} className="relative h-full min-h-0 overflow-hidden p-2">
+    {remoteOwner && <RemoteCopy owner={remoteOwner} onClose={() => setRemoteOwner(null)} />}
     <div ref={canvas} data-testid="workspace-terminal-canvas" className={cn("relative h-full w-full", resizing && "select-none")}>
       {tiles.map((terminal, index) => {
         const id = idOf(terminal);

@@ -149,6 +149,7 @@ from dodaios.agentic_ide.session import (
 from dodaios.agentic_ide.terminal_input import classify_terminal_input, is_terminal_report_only
 from dodaios.core import presence
 from dodaios.core.workspace_view import WORKSPACE_VIEWS, view_from_legacy_chat_flag
+from dodaios.ui.web import ide_placement
 
 from .control_auth import person_at_window
 from .surface_security import credentials_valid, is_loopback_request
@@ -156,6 +157,7 @@ from .surface_security import credentials_valid, is_loopback_request
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/agentic-ide", tags=["agentic-ide"])
+ide_placement.register(router)
 
 #: How long a fan-out waits for panes it just opened to start their agents.
 #: Shorter than the shared fleet budget on purpose: this one is spent inside an
@@ -3900,38 +3902,6 @@ async def place_terminal(request: Request, name: str, req: PlaceRequest) -> dict
     if session is not None:
         await _announce_workspace(request, session, "updated")
     return {"ok": True, **result, "state": registry.state()}
-
-
-class OffloadOnQuitRequest(BaseModel):
-    computer_id: str | None = Field(
-        default=None, description="Computer to move running panes to on quit; null turns it off."
-    )
-
-
-@router.get("/offload-on-quit", summary="Where running panes move when the app quits")
-def get_offload_on_quit() -> dict:
-    from dodaios.agentic_ide import offload_on_quit
-
-    return {"computer_id": offload_on_quit.target()}
-
-
-@router.put("/offload-on-quit", summary="Move running panes to a computer when the app quits")
-def put_offload_on_quit(req: OffloadOnQuitRequest) -> dict:
-    """Opt in (a computer id) or out (null) of keeping agents working after quit."""
-    from dodaios.agentic_ide import offload_on_quit
-    from dodaios.computers.service import ComputerError, get_service
-
-    if req.computer_id:
-        try:
-            chosen = get_service().get(req.computer_id)
-        except ComputerError as exc:
-            raise HTTPException(status_code=404, detail=exc.message) from exc
-        if not chosen.enabled:
-            raise HTTPException(
-                status_code=409, detail="This computer is switched off. Switch it on first."
-            )
-    offload_on_quit.set_target(req.computer_id)
-    return {"computer_id": offload_on_quit.target()}
 
 
 @router.post(

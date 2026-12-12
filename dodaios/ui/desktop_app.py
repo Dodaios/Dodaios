@@ -136,6 +136,14 @@ _BACKEND_MIN_UPTIME_FOR_RECOVERY_S = 120.0
 # The force-exit backstop must outwait the server's bounded profile cleanup.
 # The asynchronous backend drain below continues to own orderly loop shutdown.
 _SHUTDOWN_FORCE_EXIT_MIN_S = 45.0
+_OFFLOAD_WAIT_S = 180.0
+
+
+def _quit_budget() -> float:
+    # Only the explicit opt-in gets extra time. Read it on quit, never on boot.
+    from dodaios.agentic_ide import offload_on_quit
+
+    return _SHUTDOWN_FORCE_EXIT_MIN_S + (_OFFLOAD_WAIT_S if offload_on_quit.target() else 0.0)
 
 
 def _cached_orb_window(cache: dict[str, Any]) -> Any | None:
@@ -498,6 +506,7 @@ def _mark_instance_quitting() -> None:
     if not meta or meta.get("pid") != os.getpid() or "quitting_at" in meta:
         return
     meta["quitting_at"] = time.time()
+    meta["offload_on_quit"] = _quit_budget() > _SHUTDOWN_FORCE_EXIT_MIN_S
     path = META_FILE_PATH
     tmp = path.with_name(f"{path.name}.{os.getpid()}.quitting.tmp")
     try:
@@ -523,9 +532,11 @@ def _quitting_grace_remaining(meta: Any, pid: int) -> float:
         return 0.0
     try:
         age = time.time() - float(meta["quitting_at"])
-    except (KeyError, TypeError, ValueError, OverflowError):  # Invalid quit metadata grants no wait.
+    except (KeyError, TypeError, ValueError, OverflowError):  # Ignore invalid quit metadata.
         return 0.0
     grace = _SHUTDOWN_FORCE_EXIT_MIN_S + 5.0
+    if meta.get("offload_on_quit") is True:
+        grace += _OFFLOAD_WAIT_S
     # The chained comparison also rejects NaN and either infinity.
     return grace - age if 0.0 <= age < grace else 0.0
 
@@ -1045,7 +1056,7 @@ def _window_size_for_repaint(window: Any) -> tuple[int, int] | None:
     ):
         try:
             width, height = read()
-        except Exception:  # noqa: BLE001 - a cross-thread size read can fail; try the other source
+        except Exception:  # noqa: BLE001, S112 - try the other size after a cross-thread failure
             continue
         if width >= 2 and height >= 2:
             return width, height
@@ -5639,7 +5650,7 @@ class DesktopApp:
         bounded worst case, so it only fires on a genuine infinite hang.
         """
 
-        after_s = max(after_s, _SHUTDOWN_FORCE_EXIT_MIN_S)
+        after_s = max(after_s, _quit_budget())
 
         def _kill() -> None:
             time.sleep(after_s)
@@ -5894,19 +5905,9 @@ class DesktopApp:
 
             # Keep working when this PC closes (opt-in, Computers section):
             # running IDE panes move to the chosen computer before we exit.
-            async def _offload_panes() -> None:
-                from dodaios.agentic_ide import offload_on_quit
-                from dodaios.agentic_ide.session import get_registry
+            from dodaios.agentic_ide.offload_on_quit import finish_before_shutdown
 
-                if offload_on_quit.target():
-                    await offload_on_quit.offload_before_quit(get_registry())
-
-            try:
-                asyncio.run_coroutine_threadsafe(_offload_panes(), loop).result(timeout=180.0)
-            except Exception as exc:  # noqa: BLE001 - quitting must go on
-                from loguru import logger as _logger
-
-                _logger.warning("Offload before quit did not finish: {}", exc)
+            finish_before_shutdown(loop, _OFFLOAD_WAIT_S)
 
             # Cleanly close PTY sessions — otherwise zombies remain
             async def _pty_cleanup() -> None:
