@@ -493,7 +493,7 @@ async def _sync_wham_cli_title(handle: Any, kept_title: list[str], candidate: st
     if callable(set_cli) and not set_cli(session.session_id, named):
         return
     kept_title[0] = named
-    await handle.emit(make_event("session_updated", {"cli_title": named}))
+    await handle.emit(make_event("session_updated", {"cli_title": named, "title_pending": False}))
 
 
 async def poll_wham_task(

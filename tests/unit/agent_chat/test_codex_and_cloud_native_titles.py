@@ -347,3 +347,111 @@ def test_claude_cloud_extracts_and_syncs_native_session_title(tmp_path: Path) ->
         e["kind"] == "session_updated" and e["payload"].get("cli_title") == "Publish Next Release"
         for e in events
     )
+
+
+def test_first_turn_stale_blank_session_still_triggers_codex_title_immediately(
+    tmp_path: Path,
+) -> None:
+    """Turn 1 must generate a native title even if the handle holds a blank-title snapshot."""
+    store = AgentChatStore(tmp_path / "chat.sqlite")
+    stale_session = store.create_session(
+        provider="openai-codex",
+        model="gpt-6.3-astra",
+        effort="xhigh",
+        cwd=str(tmp_path),
+        permission_mode="full-access",
+        surface="agent",
+    )
+    assert stale_session.title == ""
+    opener = "Fix the coding agent terminal titles across all runners"
+    store.append_event(stale_session.session_id, make_event("user_message", {"text": opener}))
+    # Stale snapshot still has title == "", yet title_is_automatic must return True.
+    assert store.title_is_automatic(stale_session) is True
+
+    events: list[dict[str, Any]] = []
+    title_emitted = asyncio.Event()
+
+    async def _run() -> None:
+        proc = _FakeCodexProc()
+        plan = rc.CliPlan(
+            argv=["codex", "exec"],
+            env={"CODEX_HOME": str(tmp_path)},
+            stdin_text=opener,
+            shape="codex",
+            vendor_session=None,
+            native_title=lambda _prompt: "Fix Coding Agent Terminal Titles",
+            record_title=lambda _sid, _name: True,
+        )
+
+        async def emit(ev: dict[str, Any]) -> None:
+            events.append(ev)
+            if ev.get("kind") == "session_updated" and ev.get("payload", {}).get("cli_title"):
+                title_emitted.set()
+
+        async def ask(*args: Any, **kwargs: Any) -> str:
+            return "allow"
+
+        handle = TurnHandle(
+            session=stale_session,
+            turn_id="turn-codex-turn1",
+            emit=emit,
+            request_approval=ask,
+            cancel=asyncio.Event(),
+            history=[],
+            control_service=SimpleNamespace(store=store),
+        )
+        drive_task = asyncio.create_task(
+            rc._drive_cli(
+                handle,
+                proc,
+                plan,
+                "codex-cli",
+                cwd=tmp_path,
+                started_at=0.0,
+                placement=None,
+                tree=None,
+                bridge=None,
+                title_prompt=opener,
+                is_identity=False,
+            )
+        )
+        # Native title must arrive BEFORE the CLI emits a single stdout line.
+        await asyncio.wait_for(title_emitted.wait(), timeout=2.0)
+        proc.stdout.push_json(
+            {"type": "thread.started", "thread_id": "00000000-0000-4000-8000-000000000001"}
+        )
+        proc.stdout.push_json(
+            {"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": "Ok."}}
+        )
+        proc.stdout.push_json({"type": "turn.completed", "usage": {"input_tokens": 5}})
+        proc.finish(0)
+        outcome = await drive_task
+        assert outcome.status == "done", outcome.error
+
+    asyncio.run(_run())
+    updated = store.get_session(stale_session.session_id)
+    assert updated is not None and updated.cli_title == "Fix Coding Agent Terminal Titles"
+    assert any(
+        e["kind"] == "session_updated"
+        and e["payload"]
+        == {"cli_title": "Fix Coding Agent Terminal Titles", "title_pending": False}
+        for e in events
+    )
+
+
+def test_hosted_plan_from_meta_restores_codex_title_hooks() -> None:
+    from dodaios.agent_chat.runner_cli.turn import _hosted_plan_from_meta
+
+    plan = _hosted_plan_from_meta(
+        "t-hosted-codex",
+        {"shape": "codex", "model": "gpt-6.3-astra", "identity": False, "codex_home": ""},
+    )
+    assert callable(plan.native_title)
+    assert callable(plan.record_title)
+
+    identity_plan = _hosted_plan_from_meta(
+        "t-hosted-lead",
+        {"shape": "codex", "model": "gpt-6.3-astra", "identity": True, "codex_home": ""},
+    )
+    assert identity_plan.native_title is None
+    assert identity_plan.record_title is None

@@ -199,12 +199,16 @@ def plan_codex(
         if review_prompt:
             argv += ["-"]
             stdin_text = review_prompt
+        env = dodaios_harness.apply_env(_rc._account_env("codex"))
+        native_title, record_title = _codex_title_hooks(env, model, identity)
         return CliPlan(
             argv,
-            dodaios_harness.apply_env(_rc._account_env("codex")),
+            env,
             stdin_text,
             "codex",
             resume,
+            native_title=native_title,
+            record_title=record_title,
         )
     # Codex reads the prompt from stdin, which has no length limit: the
     # identity rides in front of it on a fresh conversation. (Its

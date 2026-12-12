@@ -627,9 +627,12 @@ class AgentChatStore:
         """Whether ``session``'s title is still the one its first message gave it.
 
         A title the person typed differs from that; a session with no message
-        yet has nothing to compare and counts as automatic. In a cleared
-        conversation the first message is the first one since the clear.
+        yet (or a blank title) has nothing to compare and counts as automatic.
+        In a cleared conversation the first message is the first one since the
+        clear.
         """
+        if not (session.title or "").strip():
+            return True
         with self._lock:
             given = self._opening_titles(session.session_id, cleared_seq=session.cleared_seq)
         return given is None or session.title in given

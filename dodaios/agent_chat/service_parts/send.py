@@ -920,6 +920,15 @@ class SendMixin(_HostBase):
                     },
                 ),
             )
+            fresh = self.store.get_session(session_id)
+            if fresh is not None:
+                st.session = _s.replace(
+                    st.session,
+                    title=fresh.title,
+                    message_count=fresh.message_count,
+                    preview=fresh.preview,
+                    cli_title=fresh.cli_title,
+                )
         st.turn_started_emitted = True
         await self._emit(
             session_id,

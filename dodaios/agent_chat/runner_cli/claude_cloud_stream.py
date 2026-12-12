@@ -479,7 +479,9 @@ class _CloudStreamSession:
         if callable(set_cli) and not set_cli(session.session_id, named):
             return
         self.kept_title[0] = named
-        await self.handle.emit(make_event("session_updated", {"cli_title": named}))
+        await self.handle.emit(
+            make_event("session_updated", {"cli_title": named, "title_pending": False})
+        )
 
     async def _sync_live_title(self, *, replaying: bool) -> None:
         if not replaying and self.st.cli_title:

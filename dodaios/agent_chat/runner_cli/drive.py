@@ -806,8 +806,10 @@ async def _drive_cli(
     #: The conversation id the session row already holds.
     kept_conversation = [getattr(session, "vendor_session", None)]
     title_tracker = _CliTitleTracker(
-        handle, session, plan, runner, title_prompt=title_prompt, is_identity=is_identity
+        handle, session, plan, runner,
+        title_prompt=title_prompt, is_identity=is_identity, local=placement is None,
     )
+    title_tracker.start()
     kept_title = title_tracker.kept
 
     def _keep_conversation() -> None:
@@ -816,7 +818,10 @@ async def _drive_cli(
         # left the thread without it, and the next message then started a new
         # conversation that knew nothing of the work so far (2026-11-12).
         named = getattr(state, "vendor_session", None)
-        if not named or named == kept_conversation[0] or handle.on_conversation is None:
+        if not named:
+            return
+        title_tracker.note_vendor_session(str(named))
+        if named == kept_conversation[0] or handle.on_conversation is None:
             return
         kept_conversation[0] = named
         handle.on_conversation(str(named))
