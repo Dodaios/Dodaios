@@ -458,6 +458,10 @@
         "progress": "{counted} de {span} ejecuciones hasta ahora, con una mediana de {value}.",
         "progress_none": "{counted} de {span} ejecuciones hasta ahora.",
         "result": "La mediana en {counted} ejecuciones fue {value}."
+      },
+      "row": {
+        "runs": "{counted} de {span} ejecuciones",
+        "proposals": "{counted} de {span} propuestas"
       }
     },
     "record": {
