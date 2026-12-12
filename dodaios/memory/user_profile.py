@@ -22,12 +22,14 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .frontmatter import append_to_section, parse_frontmatter, replace_section, write_frontmatter
+from .templates import render_user_md
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +42,58 @@ SECTIONS = ("context", "projects", "observations")
 
 # Maximum size of the prompt block — cache-friendly
 MAX_PROMPT_CHARS = 16_000
+
+
+def default_profile_path(data_dir: Path | str) -> Path:
+    """Canonical path for the structured user profile outside ``workspace/``.
+
+    Keeping ``USER.md`` under ``<data_dir>/profile/`` prevents
+    ``Workspace.ensure()`` (which archives legacy ``workspace/USER.md`` into
+    ``workspace/.legacy_migrated/``) from removing the profile file on boot.
+    """
+    return Path(data_dir) / "profile" / "USER.md"
+
+
+def default_profile_seed_paths(data_dir: Path | str) -> tuple[Path, Path]:
+    """Legacy locations checked once when seeding ``default_profile_path``."""
+    ws = Path(data_dir) / "workspace"
+    return (ws / "USER.md", ws / ".legacy_migrated" / "USER.md")
+
+
+def load_workspace_profile(data_dir: Path | str, workspace: Any) -> tuple[Any, Any, Any]:
+    """Load UserProfile, optional legacy Soul, and PersonStore independently.
+
+    ``Workspace.ensure()`` migrates legacy ``workspace/USER.md`` and ``SOUL.md``
+    into ``Dodaios.md`` and archives them under ``.legacy_migrated/``. Loading
+    ``UserProfile`` from ``data/profile/USER.md`` (seeded from any migrated copy)
+    independently of ``Soul`` keeps the Profile UI working after migration.
+    """
+    from .people import PersonStore  # noqa: PLC0415
+    from .soul import Soul  # noqa: PLC0415
+
+    try:
+        user_profile: Any = UserProfile.load_or_create(
+            default_profile_path(data_dir),
+            seed_paths=default_profile_seed_paths(data_dir),
+        )
+    except (OSError, ValueError) as exc:
+        log.warning("UserProfile load failed: %s — continuing without profile", exc)
+        user_profile = None
+
+    soul: Any = None
+    if workspace.soul_path.is_file():
+        try:
+            soul = Soul.load(workspace.soul_path)
+        except (OSError, ValueError) as exc:
+            log.warning("Legacy SOUL.md load failed: %s", exc)
+
+    try:
+        people: Any = PersonStore(workspace)
+    except (OSError, ValueError) as exc:
+        log.warning("PersonStore load failed: %s", exc)
+        people = None
+
+    return user_profile, soul, people
 
 
 @dataclass
@@ -59,11 +113,55 @@ class UserProfile:
         p = Path(path)
         if not p.exists():
             raise FileNotFoundError(
-                f"USER.md fehlt: {p} — Workspace.ensure() vorher aufrufen."
+                f"USER.md missing: {p}"
             )
         text = p.read_text(encoding="utf-8")
         meta, body = parse_frontmatter(text)
         return cls(path=p, _meta=meta, _body=body)
+
+    @classmethod
+    def load_or_create(
+        cls,
+        path: str | Path,
+        *,
+        seed_paths: Sequence[str | Path] = (),
+    ) -> UserProfile:
+        """Load ``USER.md`` from ``path``, seeding from legacy copies or template if absent."""
+        p = Path(path)
+        if p.is_file():
+            return cls.load(p)
+
+        initial_text: str | None = None
+        for candidate in seed_paths:
+            src = Path(candidate)
+            if src.is_file():
+                try:
+                    raw = src.read_text(encoding="utf-8")
+                except OSError as exc:
+                    log.warning("Could not read legacy profile seed %s: %s", src, exc)
+                    continue
+                if raw.strip():
+                    initial_text = raw
+                    break
+
+        if initial_text is None:
+            initial_text = render_user_md()
+
+        p.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=".USER.md.", suffix=".tmp", dir=str(p.parent)
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+                handle.write(initial_text)
+            os.replace(tmp_path, p)
+        except OSError:
+            try:
+                os.unlink(tmp_path)
+            except OSError as cleanup_exc:
+                log.debug("Could not unlink temp profile file %s: %s", tmp_path, cleanup_exc)
+            raise
+        return cls.load(p)
 
     def reload(self) -> None:
         text = self.path.read_text(encoding="utf-8")
@@ -75,6 +173,7 @@ class UserProfile:
         text = write_frontmatter(self._meta, self._body)
 
         dir_ = self.path.parent
+        dir_.mkdir(parents=True, exist_ok=True)
         fd, tmp_path = tempfile.mkstemp(
             prefix=".USER.md.", suffix=".tmp", dir=str(dir_)
         )
@@ -311,5 +410,5 @@ def _extract_last_observations(body: str, n: int = 5) -> list[str]:
     if i == -1 or j == -1 or j < i:
         return []
     block = body[i + len(start) : j]
-    lines = [l.strip() for l in block.splitlines() if l.strip().startswith("- [")]
+    lines = [line.strip() for line in block.splitlines() if line.strip().startswith("- [")]
     return lines[-n:]

@@ -24,6 +24,7 @@ from dodaios.ui.web.agent_chat_routes.models import (
     ApprovalBody,
     ApprovalRuleBody,
     CredentialBody,
+    DraftResolveBody,
     PlanBody,
     QuestionAnswerBody,
     QuestionReplyBody,
@@ -322,3 +323,29 @@ async def resolve_plan(session_id: str, body: PlanBody, request: Request) -> dic
     if not ok:
         raise HTTPException(status_code=404, detail="no such open plan")
     return {"ok": True, "turn_id": body.turn_id, "decision": body.decision}
+
+
+@router.post(
+    "/sessions/{session_id}/drafts/{draft_id}",
+    summary="Send, save as draft, or discard an inline outbound draft card",
+)
+async def resolve_draft(
+    session_id: str, draft_id: str, body: DraftResolveBody, request: Request
+) -> dict[str, Any]:
+    svc = await _r._async_service(request)
+    try:
+        outcome = await svc.resolve_draft(
+            session_id,
+            draft_id,
+            body.action,
+            edits=body.edits or None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except SessionBusy as exc:
+        raise HTTPException(status_code=409, detail="session is busy") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if outcome is None:
+        raise HTTPException(status_code=404, detail="no such open draft")
+    return outcome

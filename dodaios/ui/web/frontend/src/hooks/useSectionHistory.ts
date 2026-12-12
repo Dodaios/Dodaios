@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 
 import { SETTINGS_HUB_IDS } from "@/components/layout/navGroups";
+import { isPluginSection } from "@/lib/fullscreenSections";
 import { useEventStore, type SectionId } from "@/store/events";
 
 /**
@@ -62,8 +63,11 @@ export const useSectionNavHistory = create<SectionNavHistoryState>((set, get) =>
       set({ current: section });
       return;
     }
-    if (SETTINGS_HUB_IDS.includes(current) && SETTINGS_HUB_IDS.includes(section)) {
-      // Settings tabs share a history entry. Keep the latest tab for Forward.
+    if (
+      (SETTINGS_HUB_IDS.includes(current) && SETTINGS_HUB_IDS.includes(section)) ||
+      (isPluginSection(current) && isPluginSection(section))
+    ) {
+      // Tabs of one hub share a history entry. Keep the latest tab for Forward.
       set({ current: section });
       return;
     }

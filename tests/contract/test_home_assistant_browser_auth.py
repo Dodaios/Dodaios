@@ -6,9 +6,10 @@ import httpx
 import pytest
 
 from dodaios.marketplace.auth.home_assistant import HomeAssistantHandler
-from dodaios.marketplace.catalog_data import load_catalog
+from dodaios.marketplace.catalog_data import load_seed_catalog
 from dodaios.marketplace.revoke import revoke_tokens
 from dodaios.marketplace.token_store import InMemoryBackend, TokenStore
+from tests.fakes.legacy_connectors import legacy_plugin
 
 
 @pytest.mark.asyncio
@@ -58,7 +59,7 @@ async def test_browser_grant_refresh_revoke_and_secure_storage():
         assert refreshed.extra == saved.extra
         assert (
             await revoke_tokens(
-                load_catalog().by_id("home_assistant"), refreshed, transport=transport
+                legacy_plugin("home_assistant"), refreshed, transport=transport
             )
             == "revoked"
         )
@@ -92,8 +93,9 @@ async def test_failed_api_probe_never_connects(status, payload):
     assert not handler._pending
 
 
-def test_builtin_catalog_uses_browser_primary():
-    spec = load_catalog().by_id("home_assistant")
+def test_retired_builtin_used_browser_primary():
+    assert load_seed_catalog().by_id("home_assistant") is None
+    spec = legacy_plugin("home_assistant")
     assert spec.auth.mode == "instance_browser"
     assert spec.fallback_auth.mode == "pat_paste"
 
@@ -101,7 +103,7 @@ def test_builtin_catalog_uses_browser_primary():
 def test_legacy_builtin_auth_migrates_but_custom_address_does_not():
     from dodaios.marketplace.catalog_data import _merge_with_seed
 
-    spec = load_catalog().by_id("home_assistant")
+    spec = legacy_plugin("home_assistant")
     seed = {"plugins": [spec.model_dump()]}
     legacy = {"id": "home_assistant", "auth": spec.fallback_auth.model_dump(exclude_defaults=True)}
     # The exact shipped shape omitted optional default fields.

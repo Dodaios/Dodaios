@@ -1,4 +1,4 @@
-# Paths check_repo_junk.py lets through. One glob per line; say why.
+﻿# Paths check_repo_junk.py lets through. One glob per line; say why.
 # Add a path only when the running product (or its tests) loads it.
 
 # The README's recordings (assets/demo/readme/README.md). The maintainer asked
@@ -28,3 +28,4 @@ scripts/bench/data/*.wav
 
 # Shared offline CC0 cue used by the native desktop player and WebView (NOTICE).
 dodaios/assets/audio/outgoing-ringback.wav
+

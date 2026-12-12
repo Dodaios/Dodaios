@@ -9,6 +9,7 @@ import { PetMark } from "@/components/pets/PetMark";
 import type { PetState } from "@/lib/petStates";
 import { cn } from "@/lib/utils";
 import { ApprovalActionCard, type ApprovalDecide } from "./actionCard/ApprovalActionCard";
+import { OutboundDraftCard } from "./actionCard/OutboundDraftCard";
 import { billedPerToken, hasPersonCard, isCredentialTool, isQuestionTool, waitsInBackground, waitsOnCard, type ReasoningBlock, type TextBlock, type ToolBlock, type ToolReceipt, type TurnBlock, type TurnItem, type TurnStatus } from "./reduce";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { CredentialCard } from "./CredentialCard";
@@ -424,6 +425,7 @@ function Detail({ label, text }: { label: string; text: string }) {
 export const TraceTool = memo(function TraceTool({ block, status, onDecide }: { block: ToolBlock; status: TurnStatus; onDecide?: Decide }) {
   if (block.question) return <QuestionCard question={block.question} />;
   if (block.credential) return <CredentialCard credential={block.credential} />;
+  if (block.draft) return <OutboundDraftCard standalone={block.draft} />;
   // An open approval is the full card: the app's logo, the action in plain
   // words, exactly what will be sent or run, and the three answers.
   if (block.approval && block.approval.decision === null) {
@@ -765,7 +767,8 @@ function WorkTraceBody({ blocks: rawBlocks, status, startedMs, durationMs, error
     // in a bubble say it, and a reply being written says it by growing. The
     // line is then only read out by assistive technology.
     // A failed turn whose reason stands above needs no "Failed" under it.
-    const resting = messenger && (working || (outcome === "done" && answered) || (failed && Boolean(visibleError)));
+    const hasCard = blocks.some((block) => block.kind === "tool" && hasPersonCard(block));
+    const resting = messenger && (working || (outcome === "done" && (answered || hasCard)) || (failed && Boolean(visibleError)));
     // Read from the turn's own blocks: a thought is not drawn here, but the
     // model thinking after a message is the assistant typing again. A turn
     // that only waits for an agent it sent out is not typing, and neither is

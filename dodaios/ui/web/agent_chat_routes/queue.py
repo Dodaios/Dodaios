@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import (
     APIRouter,
     HTTPException,
     Request,
 )
+from pydantic import BaseModel, Field
 
 from dodaios.agent_chat import send_queue
 from dodaios.ui.web import agent_chat_routes as _r
@@ -111,3 +112,72 @@ async def side_thread_to_main(session_id: str, side_id: str, request: Request) -
     if not outcome:
         raise HTTPException(status_code=409, detail="the side thread has already ended")
     return {"outcome": outcome}
+
+
+class LoopChange(BaseModel):
+    operation: Literal["save", "pause", "resume", "remove"]
+    prompt: str = Field(default="", max_length=16384)
+    minutes: int = Field(default=60, ge=1, le=527040)
+
+
+async def _loop_context(session_id: str, request: Request) -> tuple[Any, Any, str]:
+    from dodaios.agent_chat.thread_loop import loop_id
+
+    svc = await _r._async_service(request)
+    if svc.store.get_session(session_id) is None:
+        raise HTTPException(404, "Session not found")
+    state = request.app.state
+    if getattr(state, "task_scheduler", None) is None:
+        raise HTTPException(503, "Scheduler unavailable")
+    return state.task_store, state.task_scheduler, str(loop_id(session_id))
+
+
+@router.get("/sessions/{session_id}/loop")
+async def thread_loop(session_id: str, request: Request) -> dict[str, Any]:
+    import json
+
+    store, _, key = await _loop_context(session_id, request)
+    row = await store.schedule_summary(key)
+    if not row:
+        return {"loop": None}
+    spec = json.loads(row["spec_json"])
+    return {"loop": {
+        "prompt": spec["action"]["prompt"],
+        "minutes": int(spec["trigger"]["interval_seconds"] / 60),
+        "state": row["state"],
+        "next": (row["due_at_ns"] or 0) // 1_000_000,
+    }}
+
+
+@router.post("/sessions/{session_id}/loop", openapi_extra={"x-jarvis-dangerous": True})
+async def change_loop(session_id: str, body: LoopChange, request: Request) -> dict[str, Any]:
+    from sqlite3 import IntegrityError
+
+    from dodaios.agent_chat.thread_loop import loop_spec
+    from dodaios.safety.stop_hold import stop_holds
+    from dodaios.tasks.scheduler import TaskNotFound, TaskStateConflict
+    from dodaios.tasks.schema import TERMINAL_STATES
+
+    store, scheduler, key = await _loop_context(session_id, request)
+    row = await store.schedule_summary(key)
+    try:
+        if body.operation == "save":
+            if not body.prompt.strip():
+                raise HTTPException(422, "Missing prompt")
+            spec = loop_spec(session_id, body.prompt.strip(), body.minutes)
+            if row:
+                await scheduler.update_task(key, spec)
+            else:
+                await scheduler.schedule(spec)
+        elif body.operation == "pause":
+            await scheduler.pause(key, owner_reason="thread-loop")
+        elif body.operation == "resume":
+            await scheduler.resume(key, owner=True)
+        elif row:
+            if row["state"] not in TERMINAL_STATES:
+                await scheduler.pause(key)
+            await store.delete(key)
+            stop_holds().release("routine", key)
+    except (IntegrityError, TaskNotFound, TaskStateConflict) as exc:
+        raise HTTPException(409, "Schedule changed or running") from exc
+    return await thread_loop(session_id, request)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import time
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -13,10 +14,10 @@ from pydantic import ValidationError
 
 from dodaios import __version__
 from dodaios.channels.ws_schema import (
-    WSAudioLevel,
     WSCommand,
     WSMessageIn,
     WSWelcome,
+    dumps_ws_json,
     event_to_ws_envelope,
 )
 from dodaios.core.events import (
@@ -42,6 +43,50 @@ else:
     _HostBase = object
 
 
+#: Below this normalized RMS level a sample counts as silence and is clamped to 0.
+_AUDIO_LEVEL_NOISE_FLOOR = 0.002
+#: Cap UI meter broadcasts to 15 Hz so active audio never saturates WS/Zod.
+_AUDIO_LEVEL_MIN_INTERVAL_S = 1.0 / 15.0
+#: Minimum audible delta required to resend while already streaming levels.
+_AUDIO_LEVEL_MIN_DELTA = 0.005
+
+
+_get_speech_pipeline_cached: Any = None
+
+
+def _voice_input_streaming_active() -> bool:
+    """True when the local speech pipeline is actively listening/dictating.
+
+    When no speech pipeline is registered (headless or unit tests), return True
+    so direct ``mic_level`` publishers still flow. While the pipeline is idle
+    waiting for a wake word, suppress ambient room noise from waking the event
+    loop and flooding connected browsers 31.25 times/sec.
+    """
+    global _get_speech_pipeline_cached
+    getter = _get_speech_pipeline_cached
+    if getter is None:
+        try:
+            from dodaios.core.runtime_refs import get_speech_pipeline  # noqa: PLC0415
+
+            getter = get_speech_pipeline
+            _get_speech_pipeline_cached = getter
+        except (ImportError, RuntimeError) as exc:
+            logger.debug("Speech pipeline lookup unavailable for audio level gate: {}", exc)
+            return True
+    try:
+        pipeline = getter()
+    except RuntimeError as exc:
+        logger.debug("Speech pipeline lookup unavailable for audio level gate: {}", exc)
+        return True
+    if pipeline is None:
+        return True
+    in_session = getattr(pipeline, "is_session_active", None)
+    if callable(in_session) and in_session():
+        return True
+    dictating = getattr(pipeline, "dictation_active", None)
+    return bool(callable(dictating) and dictating())
+
+
 class WebSocketMixin(_HostBase):
     """The ``/ws`` hub: client bookkeeping, level frames, and inbound frame routing."""
 
@@ -49,6 +94,87 @@ class WebSocketMixin(_HostBase):
         @app.websocket("/ws")
         async def ws_endpoint(ws: WebSocket) -> None:
             await self._handle_ws(ws)
+
+    def _ensure_ws_bus_forwarder(self) -> None:
+        """Attach one shared wildcard EventBus forwarder while any WS client is connected.
+
+        A single hub forwarder builds the envelope and serializes JSON once per
+        event instead of repeating both O(clients) times, then fans the encoded
+        text frame out in parallel under each client's own lock and timeout.
+        """
+        if getattr(self, "_ws_bus_forwarder_attached", False):
+            return
+        self._ws_bus_forwarder_attached = True
+        self.bus.subscribe_all(self._broadcast_bus_event)
+
+    def _maybe_detach_ws_bus_forwarder(self) -> None:
+        if self._clients or not getattr(self, "_ws_bus_forwarder_attached", False):
+            return
+        self._ws_bus_forwarder_attached = False
+        try:
+            self.bus._wildcard_subscribers.remove(self._broadcast_bus_event)
+        except ValueError:
+            pass
+
+    async def _send_ws_serialized(
+        self,
+        ws: WebSocket,
+        encoded: str,
+        payload: dict[str, Any],
+    ) -> None:
+        send_text = getattr(ws, "send_text", None)
+        if callable(send_text):
+            await send_text(encoded)
+        else:
+            await ws.send_json(payload)
+
+    async def _broadcast_bus_event(self, event: Event) -> None:
+        clients = tuple(self._clients.items())
+        if not clients:
+            self._maybe_detach_ws_bus_forwarder()
+            return
+        envelope = event_to_ws_envelope(event)
+        encoded = dumps_ws_json(envelope)
+        timeout_s = server_module()._WS_SEND_TIMEOUT_S
+        event_name = type(event).__name__
+
+        async def _send_one(session_id: str, ws: WebSocket) -> None:
+            send_lock = self._client_send_locks.get(session_id)
+            if send_lock is None or self._clients.get(session_id) is not ws:
+                return
+            try:
+                async with send_lock:
+                    if self._clients.get(session_id) is not ws:
+                        return
+                    # Bounded send: a stalled/half-open client must NEVER block
+                    # the bus (BUG-CU-STALL). On timeout we drop the client.
+                    await asyncio.wait_for(
+                        self._send_ws_serialized(ws, encoded, envelope),
+                        timeout=timeout_s,
+                    )
+            except WebSocketDisconnect:
+                self._remove_ws_client(session_id)
+            except TimeoutError:
+                logger.warning(
+                    "WS client dropped — send stalled >{}s (a wedged tab must "
+                    "never freeze the event bus) session_id={} event={}",
+                    timeout_s,
+                    session_id,
+                    event_name,
+                )
+                self._remove_ws_client(session_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.opt(exception=exc).warning(
+                    "WS forward failed",
+                    session_id=session_id,
+                    event=event_name,
+                )
+
+        if len(clients) == 1:
+            sid, ws = clients[0]
+            await _send_one(sid, ws)
+        else:
+            await asyncio.gather(*(_send_one(sid, ws) for sid, ws in clients))
 
     async def _handle_ws(self, ws: WebSocket) -> None:
         await ws.accept()
@@ -58,46 +184,7 @@ class WebSocketMixin(_HostBase):
         self._client_send_locks[session_id] = send_lock
 
         welcome = WSWelcome(session_id=session_id, version=__version__)
-
-        def _drop_stalled_client() -> None:
-            """Detach this WS client so a wedged socket cannot keep blocking
-            the event bus (AP-18). The receive loop's ``finally`` does the
-            same cleanup; doing it here too is idempotent and stops the bleed
-            immediately instead of waiting for the OS TCP timeout."""
-            self._remove_ws_client(session_id)
-            try:
-                self.bus._wildcard_subscribers.remove(_forward)  # type: ignore[attr-defined]
-            except ValueError:
-                pass
-
-        async def _forward(event: Event) -> None:
-            if session_id not in self._clients:
-                return
-            try:
-                envelope = event_to_ws_envelope(event)
-                async with send_lock:
-                    # Bounded send: a stalled/half-open client must NEVER block
-                    # the bus (BUG-CU-STALL). On timeout we drop the client.
-                    await asyncio.wait_for(ws.send_json(envelope), timeout=server_module()._WS_SEND_TIMEOUT_S)
-            except WebSocketDisconnect:
-                _drop_stalled_client()
-            except TimeoutError:
-                logger.warning(
-                    "WS client dropped — send stalled >{}s (a wedged tab must "
-                    "never freeze the event bus) session_id={} event={}",
-                    server_module()._WS_SEND_TIMEOUT_S,
-                    session_id,
-                    type(event).__name__,
-                )
-                _drop_stalled_client()
-            except Exception as exc:  # noqa: BLE001
-                logger.opt(exception=exc).warning(
-                    "WS forward failed",
-                    session_id=session_id,
-                    event=type(event).__name__,
-                )
-
-        self.bus.subscribe_all(_forward)
+        self._ensure_ws_bus_forwarder()
 
         try:
             async with send_lock:
@@ -170,11 +257,6 @@ class WebSocketMixin(_HostBase):
                 )
             )
         finally:
-            # Unsubscribe to avoid a memory leak.
-            try:
-                self.bus._wildcard_subscribers.remove(_forward)  # type: ignore[attr-defined]
-            except ValueError:
-                pass
             self._remove_ws_client(session_id)
             try:
                 await ws.close()
@@ -200,16 +282,36 @@ class WebSocketMixin(_HostBase):
         loop = asyncio.get_running_loop()
 
         def _receive(level: float) -> None:
+            norm = min(1.0, max(0.0, float(level))) if math.isfinite(level) else 0.0
+            if norm <= _AUDIO_LEVEL_NOISE_FLOOR or not _voice_input_streaming_active():
+                norm = 0.0
+            # Fast-path drop on the audio thread when already settled at silence:
+            # avoids 31.25 loop.call_soon_threadsafe() wakeups/sec at idle.
+            if (
+                norm == 0.0
+                and getattr(self, "_mic_level_latest", 0.0) == 0.0
+                and getattr(self, "_mic_level_last_sent", (0.0, 0.0))[0] == 0.0
+            ):
+                return
             try:
-                loop.call_soon_threadsafe(self._queue_mic_level, float(level))
+                loop.call_soon_threadsafe(self._queue_mic_level, norm)
             except RuntimeError as exc:
                 # Shutdown can close the event loop between the audio callback
                 # and this handoff. The subscriber is removed during teardown.
                 logger.opt(exception=exc).debug("Microphone level loop is closed")
 
         def _receive_tts(level: float) -> None:
+            norm = min(1.0, max(0.0, float(level))) if math.isfinite(level) else 0.0
+            if norm <= _AUDIO_LEVEL_NOISE_FLOOR:
+                norm = 0.0
+            if (
+                norm == 0.0
+                and getattr(self, "_tts_level_latest", 0.0) == 0.0
+                and getattr(self, "_mic_level_last_sent", (0.0, 0.0))[1] == 0.0
+            ):
+                return
             try:
-                loop.call_soon_threadsafe(self._queue_tts_level, float(level))
+                loop.call_soon_threadsafe(self._queue_tts_level, norm)
             except RuntimeError as exc:
                 logger.opt(exception=exc).debug("Output level loop is closed")
 
@@ -223,6 +325,8 @@ class WebSocketMixin(_HostBase):
         self._tts_level_unsub = None
         self._mic_level_latest = 0.0
         self._tts_level_latest = 0.0
+        self._mic_level_last_sent = (0.0, 0.0)
+        self._mic_level_last_sent_at = 0.0
         self._mic_level_revision += 1
         if unsubscribe is not None:
             unsubscribe()
@@ -240,39 +344,76 @@ class WebSocketMixin(_HostBase):
         self._mic_level_sessions.discard(session_id)
         if not self._mic_level_sessions:
             self._stop_mic_level_bridge()
+        self._maybe_detach_ws_bus_forwarder()
         return ws
+
+    def _schedule_mic_level_drain(self) -> None:
+        inp = getattr(self, "_mic_level_latest", 0.0)
+        out = getattr(self, "_tts_level_latest", 0.0)
+        last_inp, last_out = getattr(self, "_mic_level_last_sent", (0.0, 0.0))
+        if inp == 0.0 and out == 0.0 and last_inp == 0.0 and last_out == 0.0:
+            return
+        if (
+            inp > 0.0
+            and last_inp > 0.0
+            and abs(inp - last_inp) < _AUDIO_LEVEL_MIN_DELTA
+            and abs(out - last_out) < _AUDIO_LEVEL_MIN_DELTA
+        ):
+            return
+        self._mic_level_revision += 1
+        if self._mic_level_task is None or self._mic_level_task.done():
+            self._mic_level_task = asyncio.create_task(self._drain_mic_levels())
 
     def _queue_mic_level(self, level: float) -> None:
         """Coalesce audio-thread samples into at most one pending send task."""
         if not self._mic_level_sessions:
             return
-        self._mic_level_latest = min(1.0, max(0.0, level)) if math.isfinite(level) else 0.0
-        self._mic_level_revision += 1
-        if self._mic_level_task is None or self._mic_level_task.done():
-            self._mic_level_task = asyncio.create_task(self._drain_mic_levels())
+        norm = min(1.0, max(0.0, level)) if math.isfinite(level) else 0.0
+        if norm <= _AUDIO_LEVEL_NOISE_FLOOR or not _voice_input_streaming_active():
+            norm = 0.0
+        self._mic_level_latest = norm
+        self._schedule_mic_level_drain()
 
     def _queue_tts_level(self, level: float) -> None:
         """Same coalescing as the microphone, for the assistant's own voice."""
         if not self._mic_level_sessions:
             return
-        self._tts_level_latest = min(1.0, max(0.0, level)) if math.isfinite(level) else 0.0
-        self._mic_level_revision += 1
-        if self._mic_level_task is None or self._mic_level_task.done():
-            self._mic_level_task = asyncio.create_task(self._drain_mic_levels())
+        norm = min(1.0, max(0.0, level)) if math.isfinite(level) else 0.0
+        if norm <= _AUDIO_LEVEL_NOISE_FLOOR:
+            norm = 0.0
+        self._tts_level_latest = norm
+        self._schedule_mic_level_drain()
 
     async def _drain_mic_levels(self) -> None:
-        """Send only the freshest level; functional WS traffic has priority."""
+        """Send only the freshest level (<= 15 Hz, 0 Hz at idle)."""
         sent_revision = -1
         try:
             while self._mic_level_sessions and sent_revision != self._mic_level_revision:
+                last_sent_at = getattr(self, "_mic_level_last_sent_at", 0.0)
+                now = time.monotonic()
+                wait_s = _AUDIO_LEVEL_MIN_INTERVAL_S - (now - last_sent_at)
+                if wait_s > 0.0 and last_sent_at > 0.0:
+                    await asyncio.sleep(wait_s)
+                    if not self._mic_level_sessions:
+                        break
                 sent_revision = self._mic_level_revision
-                frame = WSAudioLevel(
-                    input=self._mic_level_latest,
-                    output=self._tts_level_latest,
-                ).model_dump()
+                inp = getattr(self, "_mic_level_latest", 0.0)
+                out = getattr(self, "_tts_level_latest", 0.0)
+                last_inp, last_out = getattr(self, "_mic_level_last_sent", (0.0, 0.0))
+                if inp == 0.0 and out == 0.0 and last_inp == 0.0 and last_out == 0.0:
+                    break
+                # Direct wire dict matches WSAudioLevel without 30 Hz Pydantic allocs.
+                frame = {
+                    "type": "audio.level",
+                    "input": round(inp, 4),
+                    "output": round(out, 4),
+                }
+                encoded = dumps_ws_json(frame)
+                self._mic_level_last_sent = (inp, out)
+                self._mic_level_last_sent_at = time.monotonic()
                 await asyncio.gather(
                     *(
-                        self._send_mic_level(session_id, frame)
+                        self._send_mic_level(session_id, frame, encoded=encoded)
                         for session_id in tuple(self._mic_level_sessions)
                     )
                 )
@@ -280,16 +421,36 @@ class WebSocketMixin(_HostBase):
             if self._mic_level_task is asyncio.current_task():
                 self._mic_level_task = None
 
-    async def _send_mic_level(self, session_id: str, frame: dict[str, Any]) -> None:
+    async def broadcast_bundle_changed(self, fingerprint: str) -> None:
+        """Push a frontend bundle fingerprint update to all connected WS clients."""
+        if not self._clients or not fingerprint:
+            return
+        frame = {"type": "bundle.changed", "fingerprint": str(fingerprint)}
+        encoded = dumps_ws_json(frame)
+        await asyncio.gather(
+            *(
+                self._send_mic_level(session_id, frame, encoded=encoded)
+                for session_id in tuple(self._clients)
+            )
+        )
+
+    async def _send_mic_level(
+        self,
+        session_id: str,
+        frame: dict[str, Any],
+        *,
+        encoded: str | None = None,
+    ) -> None:
         ws = self._clients.get(session_id)
         send_lock = self._client_send_locks.get(session_id)
         if ws is None or send_lock is None:
             return
+        text = encoded if encoded is not None else dumps_ws_json(frame)
 
         async def _send() -> None:
             async with send_lock:
                 if self._clients.get(session_id) is ws:
-                    await ws.send_json(frame)
+                    await self._send_ws_serialized(ws, text, frame)
 
         try:
             await asyncio.wait_for(_send(), timeout=server_module()._WS_LEVEL_SEND_TIMEOUT_S)

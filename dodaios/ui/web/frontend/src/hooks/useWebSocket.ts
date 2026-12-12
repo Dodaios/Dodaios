@@ -28,7 +28,6 @@ import { STT_FAILURE_REASONS } from "@/hooks/useDictation";
 import { useMicrophoneToast } from "@/hooks/useMicrophoneToast";
 import { usePermissionToast } from "@/hooks/usePermissionToast";
 import { handleAppshotEditRequest } from "@/store/appshotEditor";
-import { useDeckStore } from "@/store/deck";
 import { useDesignsStore } from "@/store/designs";
 import { MEMORY_WRITE_EVENT, useMemoryWrites } from "@/store/memoryWrites";
 import { useHomeStore } from "@/store/home";
@@ -36,7 +35,7 @@ import { useAgentChatStore } from "@/store/agentChat";
 import { invalidateAgentChatSessions } from "@/lib/agentChatApi";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { PANE_ACTIVITY_EVENT } from "@/store/workspacePanes";
-import { WSAudioLevel, WSEventEnvelope, WSWelcome } from "@/schema/ws";
+import { WSEventEnvelope, WSWelcome } from "@/schema/ws";
 import {
   useI18nStore,
   hydrateUiLanguage,
@@ -112,8 +111,44 @@ export function useWebSocket(): void {
         clearVoiceOutputLevel("native");
       },
       onMessage: (raw) => {
-        const welcome = WSWelcome.safeParse(raw);
-        if (welcome.success) {
+        if (!raw || typeof raw !== "object") return;
+        const frame = raw as {
+          type?: unknown;
+          input?: unknown;
+          output?: unknown;
+          event_name?: unknown;
+        };
+
+        // Fast-path 30 Hz audio level frames: zero allocations and zero
+        // validator overhead. Skip redundant writes when already silent.
+        if (frame.type === "audio.level") {
+          const input = frame.input;
+          if (typeof input === "number" && Number.isFinite(input) && input >= 0 && input <= 1) {
+            const output = frame.output;
+            if (output === undefined) {
+              setVoiceInputLevel(input, "native");
+            } else if (
+              typeof output === "number" &&
+              Number.isFinite(output) &&
+              output >= 0 &&
+              output <= 1
+            ) {
+              setVoiceInputLevel(input, "native");
+              setVoiceOutputLevel(output, "native");
+            }
+          }
+          return;
+        }
+
+        // Fast-path bundle hot-reload push event (avoids polling GET / every 5s).
+        if (frame.type === "bundle_changed") {
+          window.dispatchEvent(new CustomEvent("dodaios:bundle-changed", { detail: raw }));
+          return;
+        }
+
+        if (frame.type === "welcome") {
+          const welcome = WSWelcome.safeParse(raw);
+          if (!welcome.success) return;
           // The real app sends `welcome` immediately after accepting the socket;
           // this — not the raw open — is the authoritative "connected" signal.
           setConnected(true);
@@ -153,19 +188,17 @@ export function useWebSocket(): void {
           return;
         }
 
-        const audioLevel = WSAudioLevel.safeParse(raw);
-        if (audioLevel.success) {
-          setVoiceInputLevel(audioLevel.data.input, "native");
-          // Absent (older backend) leaves the tap where it was rather than
-          // asserting silence — see lib/voiceOutputLevel on 0 vs null.
-          const out = audioLevel.data.output;
-          if (out !== undefined) setVoiceOutputLevel(out, "native");
-          return;
-        }
+        if (frame.type !== "event") return;
 
         const parsed = WSEventEnvelope.safeParse(raw);
         if (!parsed.success) return;
         const env = parsed.data;
+
+        if (env.event_name === "BundleChanged" || env.event_name === "bundle_changed") {
+          window.dispatchEvent(new CustomEvent("dodaios:bundle-changed", { detail: env.payload }));
+        }
+
+        const tsMs = Math.floor(env.timestamp_ns / 1_000_000);
 
         pushEvent({
           id: `${env.timestamp_ns}-${env.trace_id.slice(0, 8)}`,
@@ -173,7 +206,7 @@ export function useWebSocket(): void {
           layer: env.source_layer,
           // Backend sends wall-clock nanoseconds (time.time_ns()); JS Date wants
           // milliseconds. Without this divide new Date(ts) is "Invalid Date".
-          ts: Math.floor(env.timestamp_ns / 1_000_000),
+          ts: tsMs,
           trace_id: env.trace_id,
           payload: env.payload,
         });
@@ -203,11 +236,7 @@ export function useWebSocket(): void {
         // store, so this is a cheap no-op for every other event.
         useEventStore
           .getState()
-          .ingestThinkingEvent(
-            env.event_name,
-            env.payload,
-            Math.floor(env.timestamp_ns / 1_000_000),
-          );
+          .ingestThinkingEvent(env.event_name, env.payload, tsMs);
 
         // Live shell-command activity: the ToolExecutor's run_shell events
         // become lines on the deck's Terminals card. Pre-filtered on the
@@ -215,12 +244,7 @@ export function useWebSocket(): void {
         if (COMMAND_ACTIVITY_EVENTS.has(env.event_name)) {
           useCommandActivityStore
             .getState()
-            .ingest(
-              env.event_name,
-              env.trace_id,
-              env.payload,
-              Math.floor(env.timestamp_ns / 1_000_000),
-            );
+            .ingest(env.event_name, env.trace_id, env.payload, tsMs);
         }
 
         // A feature a macOS permission stopped: ONE toast with one button, only
@@ -280,19 +304,12 @@ export function useWebSocket(): void {
           }
         }
 
-        // Mission deck: cost, computer-use, capture, terminals, wiki, words.
-        // The reducer hands back the same object for every event it does not
-        // read, so this is one cheap call, not a re-render per event.
-        useDeckStore
-          .getState()
-          .ingest(env.event_name, env.payload, Math.floor(env.timestamp_ns / 1_000_000));
-
         // Front page: the live transcript (heard words, spoken answers,
         // typed turns) the voice stage shows. Same shape of call; the
         // reducer ignores everything but the four text events.
         useHomeStore
           .getState()
-          .ingest(env.event_name, env.payload, Math.floor(env.timestamp_ns / 1_000_000));
+          .ingest(env.event_name, env.payload, tsMs);
 
         // Jarvis-Agents dashboard: build the live tree from the Phase-5.5 events.
         if (SUB_AGENT_EVENT_NAMES.has(env.event_name)) {
@@ -353,11 +370,10 @@ export function useWebSocket(): void {
               role: p.role,
               content: p.text,
               // ns → ms (see EventItem mapping above).
-              ts: Math.floor(env.timestamp_ns / 1_000_000),
+              ts: tsMs,
               thread_id: p.thread_id,
             };
             pushMessage(msg);
-            console.log("[ChatThinking] MessageSent role=", p.role);
             // Brain reply (or system diagnostic) has arrived — thinking off.
             // The "preamble" role is the Flash-Brain pre-ack; it does NOT end
             // the thinking state because the assistant's main reply is still
@@ -366,10 +382,8 @@ export function useWebSocket(): void {
               // Snapshot the live reasoning trace onto this reply so the
               // "Thought for Xs" disclosure can replay it. Also clears the flag.
               useEventStore.getState().finishThinking(msg.id);
-              console.log("[ChatThinking] reply → false");
             } else if (p.role === "system") {
               setChatThinking(false);
-              console.log("[ChatThinking] reply → false");
             }
           }
         }
@@ -385,7 +399,6 @@ export function useWebSocket(): void {
           };
           if (p.layer === "brain" || p.source_layer === "brain") {
             setChatThinking(false);
-            console.log("[ChatThinking] brain-error → false");
           }
           // A realtime provider failed or crossed families mid-call. This is
           // the ONLY channel that reaches the desktop surface, where the
@@ -499,7 +512,7 @@ export function useWebSocket(): void {
               text: p.text,
               threadId: p.thread_id ?? "",
               done: Boolean(p.done),
-              ts: Math.floor(env.timestamp_ns / 1_000_000),
+              ts: tsMs,
             });
           }
         }

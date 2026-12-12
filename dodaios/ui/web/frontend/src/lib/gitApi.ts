@@ -48,6 +48,7 @@ export interface GitRepoInfo {
   git_available: boolean;
   gh_available: boolean;
   is_repo: boolean;
+  local_only?: boolean;
   root: string;
   main_root: string;
   is_worktree: boolean;
@@ -182,10 +183,14 @@ export function deleteBranch(
 /** Open a pull request for the workspace's current branch, or for `branch`. */
 export function openBranchPullRequest(
   workspaceId: string,
-  options: { title?: string; draft?: boolean; branch?: string } = {},
+  options: { title?: string; body?: string; draft?: boolean; branch?: string } = {},
 ): Promise<{ url: string }> {
   return post("/branch/pull-request", {
-    workspace_id: workspaceId, branch: options.branch ?? "", title: options.title ?? "", draft: options.draft ?? false,
+    workspace_id: workspaceId,
+    branch: options.branch ?? "",
+    title: options.title ?? "",
+    body: options.body ?? "",
+    draft: options.draft ?? false,
   });
 }
 
@@ -193,8 +198,31 @@ export function fetchRemotes(folder: string): Promise<{ ok: boolean }> {
   return post("/fetch", { folder });
 }
 
-export function openPullRequest(folder: string, options: { title?: string; draft?: boolean } = {}): Promise<{ url: string }> {
-  return post("/pull-request", { folder, title: options.title ?? "", draft: options.draft ?? false });
+export interface GeneratedPullRequestCopy {
+  ok: boolean;
+  title: string;
+  body: string;
+  used_ai: boolean;
+}
+
+export function generatePullRequestCopy(
+  folder: string,
+  branch = "",
+  base = "",
+): Promise<GeneratedPullRequestCopy> {
+  return post<GeneratedPullRequestCopy>("/pull-request/generate", { folder, branch, base });
+}
+
+export function openPullRequest(
+  folder: string,
+  options: { title?: string; body?: string; draft?: boolean } = {},
+): Promise<{ url: string }> {
+  return post("/pull-request", {
+    folder,
+    title: options.title ?? "",
+    body: options.body ?? "",
+    draft: options.draft ?? false,
+  });
 }
 
 export function mergeBack(folder: string, into = ""): Promise<{ commit: string }> {

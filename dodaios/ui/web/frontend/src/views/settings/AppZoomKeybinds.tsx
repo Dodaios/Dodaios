@@ -49,17 +49,18 @@ export function AppZoomChordRow({ intent, title }: { intent: AppZoomIntent; titl
   const enabled = useAppZoomSettings((s) => s.enabled);
   const bindings = useAppZoomSettings((s) => s.bindings);
   const setBinding = useAppZoomSettings((s) => s.setBinding);
-  const quickSwitch = useQuickSwitchSettings();
+  const quickSwitchEnabled = useQuickSwitchSettings((s) => s.enabled);
+  const quickSwitchCombo = useQuickSwitchSettings((s) => s.combo);
 
   const problemFor = useCallback(
     (next: string) => {
       const others = APP_ZOOM_INTENTS.filter((other) => other !== intent).map((other) => bindings[other]);
       const problem = appZoomComboProblem(next, others);
       if (problem) return t(PROBLEM_KEY[problem]);
-      if (quickSwitch.enabled && sameChord(next, quickSwitch.combo)) return t(PROBLEM_KEY.quick_switch);
+      if (quickSwitchEnabled && sameChord(next, quickSwitchCombo)) return t(PROBLEM_KEY.quick_switch);
       return null;
     },
-    [intent, bindings, quickSwitch.enabled, quickSwitch.combo, t],
+    [intent, bindings, quickSwitchEnabled, quickSwitchCombo, t],
   );
   const onChange = useCallback((combo: string) => setBinding(intent, combo), [intent, setBinding]);
 

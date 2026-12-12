@@ -89,7 +89,7 @@ describe("SectionNavButtons", () => {
     expect(useNavSidebarStore.getState().collapsed).toBe(false);
   });
 
-  it.each(["plugins", "mcps", "skills", "settings", "profile"] as const)(
+  it.each(["settings", "profile"] as const)(
     "is Home in full-window overlay section %s so the sidebar cannot be collapsed behind it",
     (section) => {
       useNavSidebarStore.setState({ collapsed: false, narrow: false, widenNonce: 0 });
@@ -101,6 +101,29 @@ describe("SectionNavButtons", () => {
       fireEvent.click(home);
       expect(useEventStore.getState().activeSection).toBe("chats");
       expect(useNavSidebarStore.getState().collapsed).toBe(false);
+    },
+  );
+
+  it.each(["plugins", "mcps", "skills"] as const)(
+    "keeps the sidebar toggle on %s and toggles the Extensions sidebar without touching the chat sidebar",
+    (section) => {
+      useNavSidebarStore.setState({
+        collapsed: false,
+        narrow: false,
+        widenNonce: 0,
+        extensionsCollapsed: false,
+      });
+      useEventStore.setState({ activeSection: section });
+      render(<SectionNavButtons />);
+      expect(screen.queryByTestId("section-nav-home")).toBeNull();
+      const button = screen.getByTestId("section-nav-sidebar");
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      fireEvent.click(button);
+      expect(useNavSidebarStore.getState().extensionsCollapsed).toBe(true);
+      expect(useNavSidebarStore.getState().collapsed).toBe(false);
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(button);
+      expect(useNavSidebarStore.getState().extensionsCollapsed).toBe(false);
     },
   );
 
@@ -130,6 +153,21 @@ describe("SectionNavButtons", () => {
 
     fireEvent.click(forwardButton());
     expect(useEventStore.getState().activeSection).toBe("costs");
+  });
+
+  it("leaves Extensions in one click after switching tabs and reopens the last tab on forward", () => {
+    useEventStore.setState({ activeSection: "dictation" });
+    render(<SectionNavButtons />);
+
+    act(() => useEventStore.getState().setActiveSection("plugins"));
+    act(() => useEventStore.getState().setActiveSection("mcps"));
+    act(() => useEventStore.getState().setActiveSection("skills"));
+
+    fireEvent.click(backButton());
+    expect(useEventStore.getState().activeSection).toBe("dictation");
+
+    fireEvent.click(forwardButton());
+    expect(useEventStore.getState().activeSection).toBe("skills");
   });
 
   it("enables forward only after going back, and only for visited sections", () => {

@@ -1,4 +1,6 @@
-import { createContext, type ComponentType } from "react";
+import { createContext, type ComponentType, type DragEvent } from "react";
+import { setWorkspaceDragPaths, type ChatDragRef } from "@/components/agentic/paneDrop";
+import { CHAT_FILE_DRAG_MIME } from "@/components/agentic/threads/fileMentions";
 
 /**
  * Opens a file or folder an answer names, beside the conversation, at `line`
@@ -12,12 +14,63 @@ import { createContext, type ComponentType } from "react";
  */
 export const ChatPathOpener = createContext<((path: string, line?: number, folders?: string[]) => void) | null>(null);
 
+/** Drag payload for a file or folder reference inside a chat answer. */
+export interface ChatDragInfo {
+  /** Best-known filesystem path written into the workspace drag receipt. */
+  path: string;
+  /** Optional unresolved reference when `path` may need project lookup on drop. */
+  chatRef?: ChatDragRef;
+}
+
+/**
+ * Resolves a file reference inside a thread's answer into a draggable workspace
+ * path, so dragging a file chip or local link out of chat output attaches it to
+ * a composer or terminal pane.
+ */
+export const ChatPathDrag = createContext<((path: string, folders?: string[]) => ChatDragInfo | null) | null>(null);
+
+/** Start a workspace file drag for a file link inside chat output. */
+export function startChatPathDrag(event: DragEvent, info: ChatDragInfo): void {
+  if (!setWorkspaceDragPaths(event.dataTransfer, [info.path], info.chatRef)) {
+    event.preventDefault();
+    return;
+  }
+  const folder = /[\\/]$/.test(info.chatRef?.rawPath ?? info.path);
+  event.dataTransfer.setData(
+    CHAT_FILE_DRAG_MIME,
+    JSON.stringify({
+      path: info.path,
+      ...(folder ? { folder: true } : {}),
+      ...(info.chatRef ? { chatRef: info.chatRef } : {}),
+    }),
+  );
+  event.dataTransfer.setData("text/plain", info.path);
+  event.dataTransfer.effectAllowed = "copy";
+}
+
+/** True when `path` is already rooted (drive letter, leading slash, or `~`). */
+export function isAbsoluteChatPath(path: string): boolean {
+  return /^(?:[a-z]:[\\/]|[\\/]|~(?:[\\/]|$))/i.test(path.trim());
+}
+
 /**
  * The coloured file-type glyph a thread draws in front of a file an answer
  * names. The thread hands it in, so the glyph sheet loads with the IDE and not
  * with every chat that shows Markdown; without it a plain file mark stands in.
  */
 export const ChatFileIcon = createContext<ComponentType<{ path: string; className?: string }> | null>(null);
+
+/** Line counts (`+added −removed`) for a changed file an answer names. */
+export interface FileChangeStat {
+  added: number;
+  removed: number;
+}
+
+/**
+ * Resolves added/removed line counts for a file reference inside a thread's
+ * answer when that file changed, or null when unchanged.
+ */
+export const ChatFileStat = createContext<((path: string, folders?: string[]) => FileChangeStat | null) | null>(null);
 
 /** Where in a file a reference points: a line, a column, the last line of a range. */
 export interface FileLocation {

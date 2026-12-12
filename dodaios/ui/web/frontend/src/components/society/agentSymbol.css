@@ -162,8 +162,8 @@
 }
 .society-agent-figure[data-ready="true"] > .agent-figure-ground { opacity: 1; }
 @keyframes agent-figure-ground {
-  0%, 46%, 61%, 100% { transform: scale(1); filter: opacity(1); }
-  54% { transform: scale(0.74); filter: opacity(0.55); }
+  0%, 46%, 61%, 100% { transform: scale(1); opacity: 1; }
+  54% { transform: scale(0.74); opacity: 0.55; }
 }
 /* The picture and what is blended onto it: flowing colours meet the picture only, never the page behind. */
 .agent-figure-body > .agent-figure-picture {

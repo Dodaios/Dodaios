@@ -17,7 +17,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -27,11 +28,36 @@ from dodaios.board.evaluator import AchievementEvaluator
 from dodaios.board.profile import BioGenerator, BioStore
 from dodaios.board.store import BoardStore
 from dodaios.core.events import BioFeedbackRecorded
+from dodaios.core.swr_cache import SwrCache
 
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/board/personal", tags=["board"])
 board_router = APIRouter(prefix="/api/board", tags=["board"])
+
+_BOARD_SWR: SwrCache[tuple[Any, ...], Any] = SwrCache(maxsize=32, name="board")
+_BOARD_STALE_S = 30.0
+_BOARD_EXPIRE_S = 600.0
+_BOARD_REFRESH_GEN = 0
+
+
+def _db_stat_sig(path: Any) -> tuple[int, int, int, int]:
+    if not path:
+        return (0, 0, 0, 0)
+    p = Path(path)
+    out: list[int] = []
+    for cand in (p, Path(f"{p}-wal")):
+        try:
+            st = cand.stat()
+            out.extend((st.st_mtime_ns, st.st_size))
+        except OSError:  # missing db or wal yields zeros
+            out.extend((0, 0))
+    return (out[0], out[1], out[2], out[3])
+
+
+def _store_sig(store: BoardStore) -> tuple[Any, ...]:
+    db_path = getattr(store, "db_path", None) or getattr(store, "_db_path", None)
+    return (id(store), _db_stat_sig(db_path), _BOARD_REFRESH_GEN)
 
 
 def _require_store(request: Request) -> BoardStore:
@@ -195,9 +221,16 @@ async def personal_summary(
     window_days: int = Query(30, ge=1, le=365),
 ) -> SummaryResponse:
     store = _require_store(request)
-    await _freshen(request)
-    data = await asyncio.to_thread(store.summary, window_days=window_days)
-    return SummaryResponse.model_validate(data)
+    cache_key = ("summary", _store_sig(store), window_days)
+
+    async def _compute() -> SummaryResponse:
+        await _freshen(request)
+        data = await asyncio.to_thread(store.summary, window_days=window_days)
+        return SummaryResponse.model_validate(data)
+
+    return await _BOARD_SWR.get_or_compute_async(
+        cache_key, _compute, stale_after_s=_BOARD_STALE_S, hard_expire_s=_BOARD_EXPIRE_S
+    )
 
 
 @router.get("/heatmap", response_model=HeatmapResponse)
@@ -206,9 +239,16 @@ async def personal_heatmap(
     days: int = Query(365, ge=7, le=730),
 ) -> HeatmapResponse:
     store = _require_store(request)
-    await _freshen(request)
-    data = await asyncio.to_thread(store.heatmap, days=days)
-    return HeatmapResponse.model_validate(data)
+    cache_key = ("heatmap", _store_sig(store), days)
+
+    async def _compute() -> HeatmapResponse:
+        await _freshen(request)
+        data = await asyncio.to_thread(store.heatmap, days=days)
+        return HeatmapResponse.model_validate(data)
+
+    return await _BOARD_SWR.get_or_compute_async(
+        cache_key, _compute, stale_after_s=_BOARD_STALE_S, hard_expire_s=_BOARD_EXPIRE_S
+    )
 
 
 @router.get("/tools", response_model=ToolsResponse)
@@ -250,9 +290,12 @@ async def personal_refresh(request: Request) -> RefreshResponse:
     the request only returns once the DB is current. For <10k events
     that's a fraction of a second.
     """
+    global _BOARD_REFRESH_GEN
     agg = _require_aggregator(request)
     try:
         await asyncio.to_thread(agg.run)
+        _BOARD_REFRESH_GEN += 1
+        _BOARD_SWR.invalidate()
         return RefreshResponse(ok=True, triggered=True)
     except Exception as exc:  # noqa: BLE001
         log.exception("manual board refresh failed")
@@ -377,10 +420,17 @@ async def board_insights(request: Request) -> InsightsResponse:
     if insights is None:
         raise HTTPException(status_code=503, detail="Board insights not available")
     store = _require_store(request)
-    await _freshen(request)
-    picture = await asyncio.to_thread(insights.get)
-    categories = await asyncio.to_thread(store.categories, window_days=None)
-    return InsightsResponse.model_validate({**picture, "categories": categories})
+    cache_key = ("insights", id(insights), _store_sig(store))
+
+    async def _compute() -> InsightsResponse:
+        await _freshen(request)
+        picture = await asyncio.to_thread(insights.get)
+        categories = await asyncio.to_thread(store.categories, window_days=None)
+        return InsightsResponse.model_validate({**picture, "categories": categories})
+
+    return await _BOARD_SWR.get_or_compute_async(
+        cache_key, _compute, stale_after_s=_BOARD_STALE_S, hard_expire_s=_BOARD_EXPIRE_S
+    )
 
 
 # ----------------------------------------------------------------------

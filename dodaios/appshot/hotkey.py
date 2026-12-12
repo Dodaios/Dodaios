@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import sys
 from dataclasses import dataclass
 from typing import Any
@@ -272,8 +273,11 @@ class AppshotShortcut:
                 )
             from dodaios.appshot.recording import warm_recording_service
 
+            boot_prewarm = os.environ.get("JARVIS_APPSHOT_BOOT_PREWARM") == "1"
             await warm_recording_service(
-                owns and bool(getattr(getattr(config, "screen_context", None), "enabled", False))
+                boot_prewarm
+                and owns
+                and bool(getattr(getattr(config, "screen_context", None), "enabled", False))
             )
         except Exception as exc:  # noqa: BLE001 - a bad shortcut must not break boot
             log.warning("appshot: shortcut could not be armed", exc_info=True)
@@ -328,6 +332,16 @@ class AppshotShortcut:
         from dodaios.appshot.picker_host import get_picker_host
         from dodaios.cu.indicator.controller import wire_cu_indicator
 
+        boot_prewarm = os.environ.get("JARVIS_APPSHOT_BOOT_PREWARM") == "1"
+        if not boot_prewarm:
+            # Defer spawning resident PySide6 sidecars (~218 MB idle RAM) until
+            # first capture/mission; wiring the CU bus listener itself is free.
+            if effect:
+                try:
+                    wire_cu_indicator(self._bus)
+                except (ImportError, RuntimeError, OSError):
+                    log.debug("appshot: indicator wiring skipped", exc_info=True)
+            return
         try:
             await get_picker_host().prewarm()
         except Exception:

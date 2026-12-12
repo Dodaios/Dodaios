@@ -752,6 +752,7 @@ def build_index(root: str | Path) -> FileIndex:
 # from ITS tree — a shared slot would hand the agent in one workspace the file
 # list of another. Small on purpose: entries are dropped when their workspace
 # closes, so this never grows into a stale index of every folder ever browsed.
+_CACHE_MAX_WORKSPACES = 16
 _CACHE: dict[str, FileIndex] = {}
 _BUILDING: set[str] = set()
 _LOCK = threading.Lock()
@@ -759,8 +760,13 @@ _LOCK = threading.Lock()
 
 def cached_index(root: str | Path) -> FileIndex | None:
     """The index for ``root`` if it is already built, else ``None``."""
+    key = str(Path(root).expanduser())
     with _LOCK:
-        return _CACHE.get(str(Path(root).expanduser()))
+        entry = _CACHE.get(key)
+        if entry is not None:
+            # Refresh LRU insertion order so active workspaces stay resident.
+            _CACHE[key] = _CACHE.pop(key)
+        return entry
 
 
 def prime_index(root: str | Path) -> None:
@@ -783,7 +789,10 @@ def prime_index(root: str | Path) -> None:
         except Exception:  # noqa: BLE001 - an index is a convenience, never fatal
             built = FileIndex(root=key)
         with _LOCK:
+            _CACHE.pop(key, None)
             _CACHE[key] = built
+            while len(_CACHE) > _CACHE_MAX_WORKSPACES:
+                _CACHE.pop(next(iter(_CACHE)), None)
             _BUILDING.discard(key)
 
     threading.Thread(target=_run, name="agentic-ide-file-index", daemon=True).start()

@@ -929,7 +929,12 @@ async def test_google_voice_tools_auth_admit_invoke_and_revoke(tmp_path, monkeyp
         "mcp(dodaios/get_weather)",
         "mcp(dodaios/send_mail)",
     ]
-    assert opts["permissions"]["deny"] == ["command(*)", "write_file(*)"]
+    assert {
+        "command(*)",
+        "write_file(*)",
+        "read_file(*)",
+        "edit_file(*)",
+    }.issubset(opts["permissions"]["deny"])
     # Plan mode drafted a plan instead of calling a tool.
     assert opts["agentMode"] == ""
     rules = (workspace / "AGENTS.md").read_text(encoding="utf-8")

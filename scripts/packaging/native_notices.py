@@ -79,6 +79,9 @@ def collect_native_notices(
             if safe_destination is not None:
                 native_paths.setdefault(Path(source).resolve(), set()).add(str(safe_destination))
 
+    # No distribution can own a file in an empty analysis. Still emit an empty inventory.
+    if not graph:
+        distributions = ()
     installed = list(metadata.distributions() if distributions is None else distributions)
     prepared = []
     discovered_modules: dict[str, set[str]] = {}

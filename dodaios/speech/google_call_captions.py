@@ -13,12 +13,41 @@ keeps of the call is exactly what the client wrote down.
 
 from __future__ import annotations
 
-import re
 import time
 from typing import Any
 
 from dodaios.core.events import VoiceTranscriptUpdated
 from dodaios.core.redact import redact_secrets
+from dodaios.core.speech_sync import (
+    DEFAULT_WEIGHT_PER_S as _DEFAULT_WEIGHT_PER_S,
+)
+from dodaios.core.speech_sync import (
+    best_sentence_end as _best_sentence_end,
+)
+from dodaios.core.speech_sync import (
+    calibrate_rate as _calibrate_rate,
+)
+from dodaios.core.speech_sync import (
+    char_index_from_utf16 as _char_index_from_utf16,
+)
+from dodaios.core.speech_sync import (
+    combine_said_and_heard as _combine_said_and_heard,
+)
+from dodaios.core.speech_sync import (
+    heard_is_stale_tail as _heard_is_stale_tail,
+)
+from dodaios.core.speech_sync import (
+    merge_heard as _merge_heard,
+)
+from dodaios.core.speech_sync import (
+    spoken_utf16_for_elapsed as _spoken_utf16_for_elapsed,
+)
+from dodaios.core.speech_sync import (
+    utf16_len as _utf16_len,
+)
+from dodaios.core.speech_sync import (
+    word_spans as _word_spans,
+)
 
 _LAYER = "realtime.gemini-live.captions"
 
@@ -36,60 +65,181 @@ class CallCaptions:
         self._answered = False
         self._tracking = ""
         self._cursor: int | None = None
+        #: Character index (Python str) in the tracked answer where the active
+        #: audio utterance began. Keeps multi-utterance turns advancing smoothly
+        #: when ``played_seconds`` resets to 0 for each new spoken piece.
+        self._utterance_anchor = 0
+        self._utterance_id: int | None = None
+        #: Adaptive speaking-rate estimate (punctuation-weighted chars/sec at 1x).
+        self._rate = _DEFAULT_WEIGHT_PER_S
+        #: Stitched live status-row transcript for the person's active speech.
+        self._heard_buf = ""
+        #: Raw status-row string observed when the previous turn committed, so a
+        #: lingering ellipsized tail does not open a spurious next turn.
+        self._stale_heard = ""
+        #: True from when a turn's line/answer settles until ``heard`` clears.
+        self._can_linger_heard = False
         #: segment id -> (revision, text, start_ms)
         self._shown: dict[str, tuple[int, str, int]] = {}
+        #: segment id -> latest end_ms observed for that segment
+        self._last_ms: dict[str, int] = {}
+
+    async def observe_user(
+        self, heard: str, said: str, *, has_answer: bool = False,
+    ) -> int:
+        """Update the person's caption for this tick without splitting an active answer.
+
+        Returns the active user turn index (0-based). Callers that need to run
+        host-owned hang-up checks before revealing ``answer`` call this first,
+        then conditionally call :meth:`show_answer` and :meth:`show_heard`.
+        """
+        clean_said = " ".join(said.split())
+        if not clean_said:
+            if heard:
+                await self.show_heard(heard, said="")
+            return max(0, len(self._said) - 1)
+        new_turn = (
+            not self._said
+            or (self._answered and (clean_said != self._said[-1] or not has_answer))
+        )
+        if not heard:
+            self._stale_heard = ""
+            self._can_linger_heard = False
+        if new_turn:
+            self._tracking = ""
+            self._cursor = None
+            self._utterance_anchor = 0
+            self._utterance_id = None
+            self._said.append(clean_said)
+            self._answered = False
+            self._heard_buf = ""
+            self._stale_heard = " ".join(heard.split()) if heard else ""
+            self._can_linger_heard = bool(heard)
+        elif not self._answered:
+            # The client extends the line while the person goes on
+            # ("What's up?", then "What's up? Okay."): the same turn.
+            if clean_said != self._said[-1] and heard:
+                self._can_linger_heard = True
+            self._said[-1] = clean_said
+        turn = len(self._said) - 1
+        display_user = clean_said
+        if not self._answered and heard:
+            if not _heard_is_stale_tail(
+                heard, clean_said, self._stale_heard, can_linger=self._can_linger_heard,
+            ):
+                self._can_linger_heard = False
+                self._heard_buf = _merge_heard(self._heard_buf, heard)
+                display_user = _combine_said_and_heard(clean_said, self._heard_buf)
+        elif not self._answered:
+            self._heard_buf = ""
+        await self._caption(turn, "user", display_user)
+        return turn
+
+    async def show_answer(self, turn: int, answer: str, *, timed: bool = False) -> None:
+        """Show or extend the assistant's answer for ``turn``."""
+        clean_answer = " ".join(answer.split())
+        if not clean_answer:
+            return
+        if timed and not self._answered:
+            self._tracking = f"{self._call_id}:a{turn}"
+            self._cursor = 0
+            self._utterance_anchor = 0
+            self._utterance_id = None
+        self._answered = True
+        await self._caption(turn, "assistant", clean_answer)
+
+    async def show_heard(self, heard: str, *, said: str = "") -> None:
+        """Show live speech from the client's status row, stitched across ``…`` windows."""
+        clean_heard = " ".join(heard.split())
+        if not clean_heard:
+            return
+        clean_said = " ".join(said.split())
+        if self._said and not self._answered:
+            # Continuing the current uncommitted user turn (handled in observe_user too).
+            if _heard_is_stale_tail(
+                clean_heard, self._said[-1], self._stale_heard,
+                can_linger=self._can_linger_heard,
+            ):
+                return
+            self._can_linger_heard = False
+            self._heard_buf = _merge_heard(self._heard_buf, clean_heard)
+            combined = _combine_said_and_heard(self._said[-1], self._heard_buf)
+            await self._caption(len(self._said) - 1, "user", combined)
+            return
+        if self._said and _heard_is_stale_tail(
+            clean_heard, clean_said or self._said[-1], self._stale_heard,
+            can_linger=self._can_linger_heard,
+        ):
+            return
+        # Speaking again after an answer (or before the first committed line):
+        # the next turn's live caption, stitched across sliding status-row frames.
+        self._tracking = ""
+        self._stale_heard = ""
+        self._can_linger_heard = False
+        self._heard_buf = _merge_heard(self._heard_buf, clean_heard)
+        await self._caption(len(self._said), "user", self._heard_buf)
 
     async def show(self, heard: str, said: str, answer: str, *, timed: bool = False) -> None:
         """What the client draws now: words being heard, the last line, its answer."""
-        if said:
-            if not self._said or (self._answered and (said != self._said[-1] or not answer)):
-                self._tracking = ""
-                self._cursor = None
-                self._said.append(said)
-                self._answered = False
-            else:
-                # The client extends the line while the person goes on
-                # ("What's up?", then "What's up? Okay."): the same turn.
-                self._said[-1] = said
-            turn = len(self._said) - 1
-            await self._caption(turn, "user", said)
-            if answer:
-                if timed and not self._answered:
-                    self._tracking = f"{self._call_id}:a{turn}"
-                    self._cursor = 0
-                self._answered = True
-                await self._caption(turn, "assistant", answer)
-        if heard and heard != said and (not self._said or self._answered):
-            # Speaking again after an answer: the next turn's line, until the
-            # client has it.
-            self._tracking = ""
-            await self._caption(len(self._said), "user", heard)
+        has_answer = bool(" ".join(answer.split()))
+        if " ".join(said.split()):
+            turn = await self.observe_user(heard, said, has_answer=has_answer)
+            if has_answer:
+                await self.show_answer(turn, answer, timed=timed)
+            if heard and self._answered:
+                await self.show_heard(heard, said=said)
+        elif heard:
+            await self.show_heard(heard, said="")
 
     async def show_assistant(self, turn: int, text: str) -> None:
         """Record a host-owned assistant prompt (such as hang-up confirmation) for ``turn``."""
         self._answered = True
         await self._caption(turn, "assistant", text)
 
-    async def advance(self, seconds: float) -> None:
-        """Estimate word boundaries from device-written audio; Google supplies no alignment."""
+    async def advance(self, seconds: float, *, utterance_id: int | None = None) -> None:
+        """Estimate word boundaries from device-played audio; Google supplies no alignment."""
         known = self._shown.get(self._tracking)
         if known is None or seconds <= 0:
             return
         text = redact_secrets(known[1])
-        words = re.finditer(r"[\u3400-\u9fff\u3040-\u30ff]|[^\s\u3400-\u9fff\u3040-\u30ff]+", text)
-        weight = 0
-        end = 0
-        for word in words:
-            weight += max(2, len(word.group()))
-            if weight > seconds * 14 or word.end() == len(text):
-                break
-            end = word.end()
-        await self._move(len(text[:end].encode("utf-16-le")) // 2)
+        if (
+            utterance_id is not None
+            and self._utterance_id is not None
+            and utterance_id != self._utterance_id
+        ):
+            self._utterance_anchor = max(
+                self._utterance_anchor,
+                _char_index_from_utf16(text, self._cursor or 0),
+            )
+        if utterance_id is not None:
+            self._utterance_id = utterance_id
+        anchor = min(self._utterance_anchor, len(text))
+        next_cursor = _spoken_utf16_for_elapsed(
+            text, seconds, rate=self._rate, anchor=anchor, current_utf16=self._cursor or 0,
+        )
+        await self._move(next_cursor)
 
-    async def complete(self) -> None:
+    async def complete(self, audio_seconds: float | None = None) -> None:
+        """Finish highlighting the utterance that just drained on the speaker."""
         known = self._shown.get(self._tracking)
-        if known is not None:
-            await self._move(len(redact_secrets(known[1]).encode("utf-16-le")) // 2)
+        if known is None:
+            return
+        text = redact_secrets(known[1])
+        anchor = min(self._utterance_anchor, len(text))
+        remaining = text[anchor:]
+        spans = _word_spans(remaining)
+        target = len(text)
+        if audio_seconds is not None and audio_seconds > 0.25 and spans:
+            total_w = spans[-1][3]
+            expected_w = audio_seconds * self._rate
+            if total_w > expected_w * 1.45 + 16.0:
+                sentence_end = _best_sentence_end(remaining, expected_w)
+                if sentence_end is not None:
+                    target = anchor + sentence_end
+            else:
+                self._rate = _calibrate_rate(self._rate, total_w, audio_seconds)
+        await self._move(_utf16_len(text[:target]))
+        self._utterance_anchor = target
 
     async def _move(self, cursor: int) -> None:
         if self._cursor is not None and cursor > self._cursor:
@@ -132,12 +282,22 @@ class CallCaptions:
             if not tag[1:].isdigit():
                 continue
             index = int(tag[1:])
+            end_ms = self._last_ms.get(segment, start_ms)
             row = by_turn.setdefault(
                 index,
-                {"user": "", "voice": "", "started_ns": self._began_ns + start_ms * 1_000_000},
+                {
+                    "user": "",
+                    "voice": "",
+                    "started_ns": self._began_ns + start_ms * 1_000_000,
+                    "ended_ns": self._began_ns + end_ms * 1_000_000,
+                },
             )
+            seg_end_ns = self._began_ns + end_ms * 1_000_000
+            if seg_end_ns > row["ended_ns"]:
+                row["ended_ns"] = seg_end_ns
             if role == "u":
                 row["user"] = clean
+                row["started_ns"] = min(row["started_ns"], self._began_ns + start_ms * 1_000_000)
             elif role == "a":
                 row["voice"] = clean
         return tuple(
@@ -145,7 +305,7 @@ class CallCaptions:
                 user=row["user"],
                 voice=row["voice"],
                 started_ns=row["started_ns"],
-                ended_ns=0,
+                ended_ns=max(row["started_ns"], row["ended_ns"]),
             )
             for _idx, row in sorted(by_turn.items())
             if row["user"] or row["voice"]
@@ -163,6 +323,8 @@ class CallCaptions:
         if not text or (known is not None and known[1] == text
                         and (start_ms is None or known[2] == start_ms)):
             return
+        if segment == self._tracking and self._cursor is not None:
+            self._cursor = min(self._cursor, _utf16_len(redact_secrets(text)))
         now_ms = (time.time_ns() - self._began_ns) // 1_000_000
         if start_ms is None:
             # A turn's answer follows its line on the call's own clock.
@@ -175,9 +337,11 @@ class CallCaptions:
     ) -> None:
         self._shown[segment] = (revision, text, start_ms)
         now_ms = (time.time_ns() - self._began_ns) // 1_000_000
+        end_ms = max(start_ms, now_ms)
+        self._last_ms[segment] = end_ms
         await self._publish(VoiceTranscriptUpdated(
             session_id=self._call_id, segment_id=segment, role=role,  # type: ignore[arg-type]
-            text=redact_secrets(text), start_ms=start_ms, end_ms=max(start_ms, now_ms),
+            text=redact_secrets(text), start_ms=start_ms, end_ms=end_ms,
             revision=revision, source_layer=_LAYER,
             estimated_spoken_chars=self._cursor if segment == self._tracking else None,
         ))

@@ -1,5 +1,6 @@
 import type { ChatAttachment } from "@/lib/agentChatApi";
-import type { TimelineItem, UserItem } from "./reduce";
+import type { ReplyToMeta, TimelineItem, UserItem } from "./reduce";
+import { sentPreviewFor } from "./sentPreviews";
 
 /**
  * A message the person sent that the conversation has not recorded yet.
@@ -30,7 +31,13 @@ const CLOCK_ROOM_MS = 2_000;
 let counter = 0;
 
 /** The drawn message for a send, built from what the composer held. */
-export function outboxEntry(sessionId: string | null, text: string, attachments: readonly ChatAttachment[], nowMs: number): OutboxEntry {
+export function outboxEntry(
+  sessionId: string | null,
+  text: string,
+  attachments: readonly ChatAttachment[],
+  nowMs: number,
+  replyTo?: ReplyToMeta,
+): OutboxEntry {
   counter += 1;
   const id = `local-send-${nowMs}-${counter}`;
   return {
@@ -40,7 +47,16 @@ export function outboxEntry(sessionId: string | null, text: string, attachments:
       type: "user",
       id,
       text,
-      attachments: attachments.map((file) => ({ name: file.name, kind: file.kind, describedBy: file.described_by })),
+      attachments: attachments.map((file) => {
+        const preview = sentPreviewFor(file.name);
+        return {
+          name: file.name,
+          kind: file.kind,
+          describedBy: file.described_by,
+          ...(preview ? { url: preview } : {}),
+        };
+      }),
+      ...(replyTo ? { replyTo } : {}),
       tsMs: nowMs,
     },
   };

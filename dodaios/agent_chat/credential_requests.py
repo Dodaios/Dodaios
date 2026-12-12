@@ -181,17 +181,20 @@ class CredentialRequests:
     async def open(
         self, session_id: str, spec: CredentialSpec, save: Save, *, asker: str = "",
         timeout_s: float = CREDENTIAL_TIMEOUT_S, renew: bool = False,
+        turn_id: str | None = None,
     ) -> str:
         """Show a field; legacy ``timeout_s`` deliberately has no closing effect.
 
         ``renew``: a field an earlier turn left open is closed and shown again
         in the running turn, so the person finds it under the newest message
-        instead of further up in the conversation.
+        instead of further up in the conversation. ``turn_id`` allows an active
+        voice call (with no running typed turn) to anchor its own card cleanly.
         """
         await self.restore(session_id)
-        turn_id = self._running_turn(session_id)
-        if not turn_id:
+        resolved_turn = str(turn_id or "").strip() or self._running_turn(session_id)
+        if not resolved_turn:
             raise RuntimeError("this chat has no running turn to ask in")
+        turn_id = resolved_turn
         # Repeated asks for the same variable reuse the person's existing field.
         for rid, card in list(self._open.items()):
             if (

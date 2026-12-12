@@ -4,7 +4,14 @@ import animate from "tailwindcss-animate";
 
 const config: Config = {
   darkMode: ["class"],
-  content: ["./index.html", "./src/**/*.{ts,tsx}"],
+  content: [
+    "./index.html",
+    "./src/**/*.{ts,tsx}",
+    "!./src/**/*.test.{ts,tsx}",
+    "!./src/**/*.spec.{ts,tsx}",
+    "!./src/**/__tests__/**",
+    "!./src/test-setup/**",
+  ],
   theme: {
     container: {
       center: true,

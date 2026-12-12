@@ -62,7 +62,7 @@ interface WorkspaceTerminalProps {
    * Typed into the shell once, the first time it is ready — a project action
    * ("npm run dev") opened in a fresh terminal. End it with "\r" to run it.
    */
-  initialInput?: string;
+  initialInput?: string | (() => string | undefined);
   /** No header or frame: the host draws its own tabs around the terminal. */
   bare?: boolean;
   active?: boolean;
@@ -288,9 +288,10 @@ export function WorkspaceTerminal({
           everLive = true;
           setStatus("live");
           if (activeRef.current) term.focus();
-          const input = initialInputRef.current;
-          if (firstReady && input && ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ t: "i", d: input }));
+          if (firstReady && !disposed && ws && ws.readyState === WebSocket.OPEN) {
+            const initial = initialInputRef.current;
+            const input = typeof initial === "function" ? initial() : initial;
+            if (input) ws.send(JSON.stringify({ t: "i", d: input }));
           }
         } else if (msg.t === "exit") {
           setStatus("exited");

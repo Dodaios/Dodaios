@@ -2126,15 +2126,15 @@ async def get_pane_file_diff(
     response_model=WorkspaceFileDiffResponse,
     summary="How one workspace file differs from the last commit",
 )
-async def get_workspace_file_diff(workspace_id: str, path: str) -> WorkspaceFileDiffResponse:
-    """Removed and added lines of one file, for the explorer's diff view.
-
-    ``path`` may be workspace-relative or an absolute path inside the workspace
-    (what a terminal printed). Anything outside the workspace is refused.
-    """
+async def get_workspace_file_diff(
+    workspace_id: str, path: str, commits: str = "", since_ms: int = 0
+) -> WorkspaceFileDiffResponse:
+    """Removed and added lines of one file (or optional landed commits/turn)."""
     folder = await _workspace_folder(workspace_id)
     try:
-        diff = await asyncio.to_thread(git_changes.file_diff, folder, path)
+        diff = await asyncio.to_thread(
+            git_changes.file_diff, folder, path, commits=commits, since_ms=since_ms
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
     return WorkspaceFileDiffResponse(workspace_id=workspace_id, **asdict(diff))

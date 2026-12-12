@@ -112,9 +112,12 @@ class DropAnalysis:
     note: str = ""
     """Why ``detail`` is empty or partial. Empty on the happy path."""
 
+    image_ref: str = ""
+    """Visual reference ID when forwarded from a lead/voice handoff."""
+
     def to_dict(self) -> dict[str, str]:
         """Wire shape — the same keys the frontend and the CLI receive."""
-        return {
+        out = {
             "name": self.name,
             "reference": self.reference,
             "kind": self.kind,
@@ -122,6 +125,9 @@ class DropAnalysis:
             "described_by": self.described_by,
             "note": self.note,
         }
+        if self.image_ref:
+            out["image_ref"] = self.image_ref
+        return out
 
     @classmethod
     def from_dict(cls, raw: dict) -> DropAnalysis:
@@ -144,6 +150,7 @@ class DropAnalysis:
             detail=_text("detail")[:MAX_TEXT_CHARS],
             described_by=_text("described_by") or BY_NONE,
             note=_text("note"),
+            image_ref=_text("image_ref"),
         )
 
 

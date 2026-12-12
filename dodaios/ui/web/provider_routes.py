@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -37,6 +38,7 @@ from dodaios.brain.model_catalog import ModelInfo, catalog_spec, classify_model
 from dodaios.codex_auth import CodexAuthService
 from dodaios.core import config as cfg_mod
 from dodaios.core.events import SecretConfigured
+from dodaios.core.swr_cache import SwrCache
 
 # The canonical slug is re-exported even though this module no longer uses it
 # directly: the anti-drift parity test pins BOTH names to the single source
@@ -56,6 +58,7 @@ from dodaios.missions.worker_runtime.provider_map import (
 from dodaios.setup.wizard import SECRETS as WIZARD_SECRETS
 from dodaios.speech.local_models import whisper_card_model
 
+from . import realtime_switch_access as _rt_access
 from .provider_spec import (
     DICTATION_SPEC_ID_BY_FAMILY,
     PROVIDERS,
@@ -378,16 +381,13 @@ def _codex_brain_usable() -> bool:
         return False
 
 
-def _stored_base_url(spec: ProviderSpec) -> str | None:
-    """The persisted ``[brain.providers.<id>].base_url`` override, or ``None``.
-
-    Only read for cards that expose the URL field; "" (the cleared state the
-    writer leaves behind) reports as ``None`` so the UI shows the placeholder.
-    """
+def _stored_base_url(spec: ProviderSpec, *, cfg: Any | None = None) -> str | None:
+    """The persisted ``[brain.providers.<id>].base_url`` override, or ``None``."""
     if not spec.supports_base_url:
         return None
     try:
-        prov = cfg_mod.load_config().brain.providers.get(spec.id)
+        resolved = cfg if cfg is not None else cfg_mod.load_config()
+        prov = resolved.brain.providers.get(spec.id)
     except Exception:  # noqa: BLE001 — a card list must never 500 on config trouble
         return None
     value = (getattr(prov, "base_url", None) or "").strip()
@@ -589,6 +589,8 @@ def _spec_to_payload(
     active_dictation: str | None = None,
     local_model_override: str | None = None,
     local_requested_device: str = "cpu",
+    google_live_subscription_ready: bool | None = None,
+    cfg: Any | None = None,
 ) -> dict[str, Any]:
     if spec.tier == "brain":
         active = spec.id == active_brain
@@ -651,7 +653,7 @@ def _spec_to_payload(
     }
     codex_status = None
     if spec.auth_mode == "codex":
-        codex_status = CodexAuthService(_codex_binary_path()).status().to_dict()
+        codex_status = CodexAuthService(_codex_binary_path(cfg=cfg)).status().to_dict()
     antigravity_status = None
     if spec.id == "antigravity":
         from dodaios.google_cli.auth_service import GoogleCliAuthService
@@ -663,6 +665,14 @@ def _spec_to_payload(
 
         grok_build_status = GrokBuildAuthService().status().to_dict()
 
+    configured_override = _rt_access.spec_configured_override(
+        spec.id,
+        antigravity_status=antigravity_status,
+        grok_build_status=grok_build_status,
+        codex_status=codex_status,
+        has_secret_keys=bool(spec.secret_keys),
+        google_live_subscription_ready=google_live_subscription_ready,
+    )
     payload = {
         "id": spec.id,
         "label": spec.label,
@@ -693,7 +703,7 @@ def _spec_to_payload(
         # (PUT /providers/{id}/base-url); None base_url = vendor default.
         "supports_base_url": spec.supports_base_url,
         "default_base_url": spec.default_base_url,
-        "base_url": _stored_base_url(spec),
+        "base_url": _stored_base_url(spec, cfg=cfg),
         # Whether this card's server can be TOLD to fetch a model
         # (POST /providers/{id}/pull). A capability flag, so the UI renders the
         # download panel without knowing a provider name (AP-21).
@@ -748,18 +758,10 @@ def _spec_to_payload(
             else None
         ),
         "configured": (
-            bool(antigravity_status["connected"])
-            if antigravity_status is not None
-            else bool(
-                grok_build_status["connected"]
-                and grok_build_status["mode"] == "subscription"
-            )
-            if grok_build_status is not None
-            else bool(codex_status["connected"] and codex_status["mode"] == "chatgpt")
-            if codex_status is not None and not spec.secret_keys
+            configured_override
+            if configured_override is not None
             else _is_credential_present(
-                spec,
-                _codex_binary_path() if spec.auth_mode == "codex" else None,
+                spec, _codex_binary_path() if spec.auth_mode == "codex" else None
             )
         ),
         "active": active,
@@ -1046,19 +1048,16 @@ def _resolve_cfg(request: Request):
         return None
 
 
-def _codex_binary_path(request: Request | None = None) -> str | None:
-    cfg = _resolve_cfg(request) if request is not None else None
+def _codex_binary_path(request: Request | None = None, *, cfg: Any | None = None) -> str | None:
+    if cfg is None:
+        cfg = _resolve_cfg(request) if request is not None else None
     if cfg is None:
         try:
             cfg = cfg_mod.load_config()
         except Exception as exc:  # noqa: BLE001 — fall back to PATH resolution
-            # Same trap: without the log, a broken config silently becomes
-            # "no pinned binary path", which reads downstream as a missing CLI.
             log.warning(
-                "Codex binary path unavailable — configuration could not be "
-                "loaded (%s: %s); falling back to PATH resolution",
-                type(exc).__name__,
-                exc,
+                "Codex binary path unavailable (%s: %s); falling back to PATH resolution",
+                type(exc).__name__, exc,
             )
             cfg = None
     return getattr(getattr(cfg, "codex", None), "binary_path", "") or None
@@ -1271,77 +1270,78 @@ def _bus_from_brain(request: Request):
 # ----------------------------------------------------------------------
 
 
-@router.get("/providers")
-async def list_providers(request: Request) -> dict[str, Any]:
-    """Return every provider with its current configured and active status."""
+_PROVIDERS_CACHE_GEN: int = 0
+_PROVIDERS_LIST_SWR: SwrCache[tuple[Any, ...], list[dict[str, Any]]] = SwrCache(
+    maxsize=16, name="providers-list"
+)
+_FAMILIES_LIST_SWR: SwrCache[tuple[Any, ...], list[dict[str, Any]]] = SwrCache(
+    maxsize=16, name="providers-families"
+)
+_PROVIDERS_STALE_S, _PROVIDERS_EXPIRE_S = 20.0, 600.0
+
+
+def _build_providers_snapshot(request: Request) -> list[dict[str, Any]]:
     active_brain = _active_brain(request)
     active_tts = _active_tts(request)
     active_stt = _active_stt(request)
-    # Subscription discovery can invoke the Codex CLI. Keep that synchronous
-    # login probe off FastAPI's event loop just like the credential payload
-    # build below.
-    active_realtime = await asyncio.to_thread(_active_realtime, request)
+    active_realtime = _active_realtime(request)
     active_computer_use = _active_computer_use(request)
-    # Resolved in a worker thread first (keyring + config file); the read that
-    # follows is then a memo hit. See ``_warm_active_polish``.
-    await _warm_active_polish(request)
     active_dictation = _active_polish(request)
-    # When a local STT provider is ALREADY the active one, its card must report
-    # on the checkpoint the config names — not the catalog default. Otherwise a
-    # user who pinned a different Whisper size in jarvis.toml would read a
-    # reassuring "ready" about a model their install never loads.
     local_model_override: str | None = None
-    # The device the config asks the local recognizer for. Read regardless of
-    # the active provider: the local card shows GPU truth even while a cloud
-    # provider is active, because that is when a person decides to switch.
     local_requested_device = "cpu"
+    cfg = None
     try:
         cfg = _resolve_cfg(request)
         stt_cfg = getattr(cfg, "stt", None)
         local_model_override = whisper_card_model(cfg)
-        local_requested_device = (
-            (getattr(stt_cfg, "device", "") or "cpu").strip().lower() or "cpu"
-        )
+        local_requested_device = (getattr(stt_cfg, "device", "") or "cpu").strip().lower() or "cpu"
     except Exception as exc:  # noqa: BLE001 — the provider list must never 500
         log.debug("Local STT model override lookup failed (%s); using the default.", exc)
 
-    # Off the event loop: building the payload reads every secret slot from the
-    # OS keyring and probes the Codex/Google CLI status — all synchronous. On the
-    # loop it stalled EVERY concurrent request for seconds each time the UI
-    # refetched after a key save / switch / test (the "whole screen feels stuck"
-    # complaint); in a worker thread the loop stays responsive.
-    def _build() -> list[dict[str, Any]]:
-        return [
-            _spec_to_payload(
-                spec,
-                active_brain=active_brain,
-                active_tts=active_tts,
-                active_stt=active_stt,
-                active_realtime=active_realtime,
-                active_computer_use=active_computer_use,
-                active_dictation=active_dictation,
-                local_model_override=local_model_override,
-                local_requested_device=local_requested_device,
-            )
-            for spec in PROVIDERS
-            # A hidden spec is withdrawn from the catalog: no card, no CLI
-            # row. Its runtime plumbing stays live for an existing selection.
-            if not spec.hidden
-        ]
+    cache_key = (
+        id(cfg), cfg_mod.secret_generation(), _PROVIDERS_CACHE_GEN,
+        active_brain, active_tts, active_stt, active_realtime,
+        active_computer_use, active_dictation, local_model_override,
+        local_requested_device, os.environ.get("PATH", ""),
+        id(cfg_mod.get_secret), id(CodexAuthService),
+    )
 
-    return {"providers": await asyncio.to_thread(_build)}
+    def _compute() -> list[dict[str, Any]]:
+        kw = dict(
+            active_brain=active_brain, active_tts=active_tts, active_stt=active_stt,
+            active_realtime=active_realtime, active_computer_use=active_computer_use,
+            active_dictation=active_dictation, local_model_override=local_model_override,
+            local_requested_device=local_requested_device,
+            google_live_subscription_ready=_rt_access.google_live_subscription_ready(cfg), cfg=cfg,
+        )
+        return [_spec_to_payload(spec, **kw) for spec in PROVIDERS if not spec.hidden]
+
+    return _PROVIDERS_LIST_SWR.get_or_compute(
+        cache_key, _compute, stale_after_s=_PROVIDERS_STALE_S, hard_expire_s=_PROVIDERS_EXPIRE_S
+    )
+
+
+@router.get("/providers")
+async def list_providers(request: Request) -> dict[str, Any]:
+    """Return every provider with its current configured and active status."""
+    await _warm_active_polish(request)
+    return {"providers": await asyncio.to_thread(_build_providers_snapshot, request)}
 
 
 @router.get("/providers/families")
 async def list_provider_families() -> dict[str, Any]:
-    """The catalog folded into one entry per company (see ``provider_families``).
-
-    Presence only — never a key value. Built off the event loop: every family
-    reads its key slots from the OS keyring.
-    """
+    """The catalog folded into one entry per company (presence only)."""
     from dodaios.providers.families import build_families
 
-    return {"families": await asyncio.to_thread(build_families)}
+    cache_key = (
+        cfg_mod.secret_generation(), _PROVIDERS_CACHE_GEN,
+        id(build_families), id(cfg_mod.get_secret),
+    )
+    families = await _FAMILIES_LIST_SWR.get_or_compute_async(
+        cache_key, build_families,
+        stale_after_s=_PROVIDERS_STALE_S, hard_expire_s=_PROVIDERS_EXPIRE_S,
+    )
+    return {"families": families}
 
 
 # Belt-and-suspenders ceiling for the whole /test call. run_provider_test's own
@@ -1698,10 +1698,16 @@ async def _tier_section_health(
             detail=f"{spec.label}: local, no key needed",
             subject_id=spec.id,
         )
+    google_live_sub_ready = (
+        await asyncio.to_thread(_rt_access.google_live_subscription_ready, cfg)
+        if spec.id == "gemini-live"
+        else None
+    )
     try:
-        configured = await _provider_credential_present_for_binary_async(
-            spec,
-            binary_path,
+        configured = (
+            google_live_sub_ready
+            if google_live_sub_ready is not None
+            else await _provider_credential_present_for_binary_async(spec, binary_path)
         )
     except Exception as exc:  # noqa: BLE001 — a failed presence check is "not set up", not a crash
         log.info("section-health credential check for %s failed: %s", spec.id, exc)
@@ -1735,7 +1741,7 @@ async def _tier_section_health(
         credential = await asyncio.to_thread(_current_credential_fingerprint, spec)
     outcome = _health_ledger.effective_outcome(spec.id, modality, credential=credential)
     if outcome is None:
-        if getattr(spec, "auth_mode", None) != "api_key":
+        if getattr(spec, "auth_mode", None) != "api_key" or google_live_sub_ready is not None:
             return SectionHealth(
                 status=_section_health.OK,
                 reason="connected",
@@ -2080,6 +2086,7 @@ def _section_health_fingerprint(
         ("stt-model", str(getattr(stt, "model", None) or "")),
         ("realtime-model", _provider_value("realtime", "model")),
         ("realtime-voice", _provider_value("realtime", "voice")),
+        *_rt_access.realtime_health_fingerprint_entries(cfg),
         ("jarvis-agent-model", str(getattr(worker, "model", None) or "")),
         ("dictation-polish", "1" if _polish_enabled(cfg) else "0"),
         ("dictation-provider", str(getattr(dictation, "polish_provider", None) or "")),
@@ -2094,7 +2101,11 @@ def _section_health_fingerprint(
 
 
 def _invalidate_section_health_state(request: Request) -> None:
-    """Discard cached and in-flight health work after a configuration change."""
+    """Discard cached provider lists and in-flight health work after a config change."""
+    global _PROVIDERS_CACHE_GEN
+    _PROVIDERS_CACHE_GEN += 1
+    _PROVIDERS_LIST_SWR.invalidate()
+    _FAMILIES_LIST_SWR.invalidate()
     request.app.state._section_health_cache = None
     tasks = getattr(request.app.state, "_section_health_tasks", None)
     if not isinstance(tasks, dict):
@@ -4233,6 +4244,7 @@ async def codex_logout(request: Request) -> dict[str, Any]:
     # A deliberate sign-out ends subscription mode for background work now,
     # not after the 30-day memory in background_policy.
     await asyncio.to_thread(background_policy.forget, "codex")
+    _invalidate_section_health_state(request)
     return {"ok": True, "message": "Codex was disconnected"}
 
 
@@ -4258,6 +4270,7 @@ async def codex_subscription_voice_logout(request: Request) -> dict[str, Any]:
             status_code=500,
             detail=error or "Subscription voice logout failed.",
         )
+    _invalidate_section_health_state(request)
     return {"ok": True, "message": "Subscription voice was disconnected."}
 
 
@@ -4875,7 +4888,9 @@ async def tts_read_aloud(body: ReadAloudBody, request: Request) -> Response:
     detected language comes back in ``X-Read-Language`` so the next stretch of
     the same answer keeps the same voice.
     """
-    text = body.text.strip()
+    from dodaios.plugins.tts.reasoning_strip import strip_reasoning_markup
+
+    text = strip_reasoning_markup(body.text)
     if not text:
         raise HTTPException(status_code=400, detail="There is no text to read aloud.")
     cfg = _resolve_cfg(request)
@@ -5090,32 +5105,10 @@ async def realtime_switch(body: SwitchBody, request: Request) -> dict[str, Any]:
     access_status = await _verify_realtime_access(spec, body, request)
     cfg = _resolve_cfg(request)
     if body.persist:
-        try:
-            from dodaios.core.config_writer import set_realtime_provider
-            from dodaios.core.google_access import set_google_live_access
-
-            if body.gemini_access is not None:
-                set_google_live_access(body.gemini_access)
-            else:
-                set_realtime_provider(body.provider)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(status_code=500, detail=f"TOML write failed: {exc}") from exc
-
-    if cfg is not None and getattr(cfg, "brain", None) is not None:
-        try:
-            if body.gemini_access is not None:
-                cfg.google.live_access = body.gemini_access
-            realtime_cfg = getattr(cfg.brain, "realtime", None)
-            if realtime_cfg is None:
-                from dodaios.core.config import BrainTierConfig
-
-                cfg.brain.realtime = BrainTierConfig(provider=body.provider)
-            else:
-                realtime_cfg.provider = body.provider
-        except Exception as exc:  # noqa: BLE001 — frozen/detached cfg is not an error
-            log.debug("In-memory realtime.provider update skipped: %s", exc)
+        _rt_access.persist_realtime_switch(body.provider, body.gemini_access)
+    _rt_access.apply_realtime_switch_state(
+        cfg, provider=body.provider, gemini_access=body.gemini_access
+    )
     await _emit(request, SecretConfigured(key="brain.realtime.provider", action="set"))
 
     from dodaios.ui.web.voice_runtime import reconnect_realtime, voice_engine_status

@@ -10,6 +10,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
 import { releaseWebglContext } from "@/hooks/useWebglSurface";
+import { isWindowPaused, subscribeWindowActivity } from "@/lib/windowActivity";
 
 import { recall, remember } from "../data/memory";
 import type { FactoryOrder } from "../data/orders";
@@ -82,6 +83,8 @@ export interface PerfReport {
 
 const FOG = 0x170704;
 const MAX_FPS = 60;
+const IDLE_ACTIVE_FPS = 20;
+const IDLE_SETTLE_MS = 3_000;
 const FROZEN_HERO_TIME = 12.4;
 
 function buildEnvironment(renderer: WebGLRenderer): Texture {
@@ -180,6 +183,8 @@ export class FactoryEngine {
   private readonly resize: ResizeObserver | null = null;
   private readonly frameTimes: number[] = [];
   private readonly keyHandler: (e: KeyboardEvent) => void;
+  private readonly pointerActivityHandler: () => void;
+  private readonly unsubscribeWindowActivity: () => void;
 
   private chasm: ChasmWorld | null = null;
   private rails: RailNetwork | null = null;
@@ -218,6 +223,7 @@ export class FactoryEngine {
   private prevQuestionCount = 0;
   private pendingOrderBind = false;
   private ordersBoundOnce = false;
+  private lastActivityAt = performance.now();
   rate = 1;
   frameCap = MAX_FPS;
   /** Milliseconds from construction to each stage of building the world. */
@@ -231,7 +237,7 @@ export class FactoryEngine {
     this.say = options.say;
 
     this.renderer = new WebGLRenderer({ antialias: this.spec.antialias, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.spec.pixelRatio));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.spec.pixelRatio, 1.5));
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
@@ -283,14 +289,23 @@ export class FactoryEngine {
 
     this.followed = recall().followed;
     this.keyHandler = (e: KeyboardEvent) => this.onKeyDown(e);
+    this.pointerActivityHandler = () => this.bumpActivity();
     window.addEventListener("keydown", this.keyHandler);
+    host.addEventListener("pointerdown", this.pointerActivityHandler, { passive: true });
+    host.addEventListener("pointermove", this.pointerActivityHandler, { passive: true });
+    host.addEventListener("wheel", this.pointerActivityHandler, { passive: true });
+    this.unsubscribeWindowActivity = subscribeWindowActivity(() => {
+      if (isWindowPaused()) this.stopLoop();
+      else this.bumpActivity();
+    });
     if (typeof ResizeObserver !== "undefined") {
       this.resize = new ResizeObserver(() => this.fit());
       this.resize.observe(host);
     }
     this.fit();
     this.last = performance.now();
-    this.frame = requestAnimationFrame(this.loop);
+    this.lastActivityAt = this.last;
+    this.scheduleFrame();
     void this.initWorld();
   }
 
@@ -416,6 +431,10 @@ export class FactoryEngine {
     this.emitHud(true);
     mark("ready");
     if (this.frozen) this.auditRenderNow();
+    else if (!isWindowPaused() && this.awake) {
+      this.renderFrame(0);
+      this.bumpActivity();
+    }
   }
 
   private handlePick(hit: PickHit): void {
@@ -436,19 +455,46 @@ export class FactoryEngine {
 
   private onKeyDown(e: KeyboardEvent): void {
     if (!this.inputEnabled || this.disposed) return;
+    this.bumpActivity();
     const el = e.target as HTMLElement | null;
     if (el && typeof el.closest === "function" && el.closest("input, textarea, select, [contenteditable]")) return;
     if (e.code === "Tab") { e.preventDefault(); this.callbacks.onHandheld(); return; }
     if (e.code === "KeyM" && !e.repeat) this.setSoundEnabled(!this.sound.enabled);
   }
 
-  setAwake(awake: boolean): void { this.awake = awake; if (awake) this.last = performance.now(); }
-  setStill(still: boolean): void { this.still = still; if (still && this.sound.enabled) this.sound.setEnabled(false); }
-  setSay(say: Say): void { this.say = say; this.bindOrdersToScene(); }
+  private scheduleFrame(): void {
+    if (this.disposed || this.frame !== 0 || !this.awake || this.frozen || isWindowPaused()) return;
+    this.last = performance.now();
+    this.frame = requestAnimationFrame(this.loop);
+  }
+
+  private stopLoop(): void {
+    if (this.frame !== 0) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    }
+  }
+
+  private bumpActivity(): void {
+    this.lastActivityAt = performance.now();
+    this.scheduleFrame();
+  }
+
+  setAwake(awake: boolean): void {
+    this.awake = awake;
+    if (awake) this.bumpActivity();
+    else this.stopLoop();
+  }
+  setStill(still: boolean): void {
+    this.still = still;
+    if (still && this.sound.enabled) this.sound.setEnabled(false);
+    this.bumpActivity();
+  }
+  setSay(say: Say): void { this.say = say; this.bindOrdersToScene(); this.bumpActivity(); }
   followedId(): string | null { return this.followed; }
   getCameraMode(): CameraMode { return this.cameraRig?.getMode() ?? "walk"; }
   isSoundEnabled(): boolean { return this.sound.enabled; }
-  callTram(stop: number): void { this.tram?.callTo(stop); }
+  callTram(stop: number): void { this.tram?.callTo(stop); this.bumpActivity(); }
   ordersNow(): FactoryOrder[] { return this.orders; }
   abandon(): void { this.discard = true; }
 
@@ -456,12 +502,14 @@ export class FactoryEngine {
     this.inputEnabled = enabled;
     this.cameraRig?.setEnabled(enabled);
     this.picker?.setEnabled(enabled);
+    if (enabled) this.bumpActivity();
   }
 
   setFollowed(sessionId: string | null): void {
     this.followed = sessionId;
     this.cameraRig?.setFollowedOrder(sessionId);
     if (sessionId && this.cameraRig?.getMode() === "follow") this.cameraRig.followOrder(sessionId);
+    this.bumpActivity();
   }
 
   setCameraMode(mode: CameraMode): void {
@@ -473,6 +521,7 @@ export class FactoryEngine {
     this.cameraRig.setMode(mode);
     this.tram?.setPassenger(mode === "tram");
     this.emitHud(true);
+    this.bumpActivity();
   }
 
   /** Take the person to a workshop: they stand on its deck, looking in. */
@@ -481,12 +530,14 @@ export class FactoryEngine {
     this.tram?.setPassenger(false);
     this.cameraRig?.travelTo(id);
     this.emitHud(true);
+    this.bumpActivity();
   }
 
   /** Switch between seeing the figure from behind and through its eyes. */
   toggleView(): void {
     this.cameraRig?.toggleWalkView();
     this.emitHud(true);
+    this.bumpActivity();
   }
 
   setSoundEnabled(on: boolean): void {
@@ -521,7 +572,10 @@ export class FactoryEngine {
     } else {
       this.bindOrdersToScene();
     }
-    if (!this.frozen) this.emitHud(true);
+    if (!this.frozen) {
+      this.emitHud(true);
+      this.bumpActivity();
+    }
   }
 
   private matchWorkshopOrders(wsId: WorkshopId, byId: Map<string, FactoryOrder>) {
@@ -563,17 +617,34 @@ export class FactoryEngine {
     }
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.bumpActivity();
+  }
+
+  private hasActiveMotion(): boolean {
+    if (this.cameraRig?.isLooking()) return true;
+    const mode = this.getCameraMode();
+    if (mode === "tram" || mode === "follow") return true;
+    return this.orders.some((o) => o.state === "working" || o.state === "question");
   }
 
   private readonly loop = (now: number): void => {
-    if (this.disposed) return;
-    this.frame = requestAnimationFrame(this.loop);
-    if (!this.awake || this.frozen) {
+    this.frame = 0;
+    if (this.disposed || !this.awake || this.frozen || isWindowPaused()) {
       this.last = now;
       return;
     }
+    const idleForMs = now - this.lastActivityAt;
+    const settled = this.ready && this.renderedOnce && idleForMs > IDLE_SETTLE_MS;
+    if (settled && (this.still || !this.hasActiveMotion())) {
+      this.last = now;
+      return;
+    }
+    const effectiveCap = settled ? Math.min(this.frameCap, IDLE_ACTIVE_FPS) : this.frameCap;
     const elapsed = now - this.last;
-    if (elapsed < 1000 / this.frameCap - 1.5) return;
+    if (elapsed < 1000 / effectiveCap - 1.5) {
+      this.frame = requestAnimationFrame(this.loop);
+      return;
+    }
     this.last = now;
     const dt = Math.min(0.05, elapsed / 1000);
     this.time += dt;
@@ -581,6 +652,7 @@ export class FactoryEngine {
     if (this.frameTimes.length > 1800) this.frameTimes.shift();
     this.stepScene(dt, now);
     this.renderFrame(dt);
+    this.frame = requestAnimationFrame(this.loop);
   };
 
   private stepForBatch(time: number): void {
@@ -671,8 +743,13 @@ export class FactoryEngine {
   auditSetFrozen(frozen: boolean): void {
     this.frozen = frozen;
     this.last = performance.now();
-    if (frozen) this.time = FROZEN_HERO_TIME;
-    else if (this.pendingOrderBind) this.bindOrdersToScene();
+    if (frozen) {
+      this.stopLoop();
+      this.time = FROZEN_HERO_TIME;
+    } else {
+      if (this.pendingOrderBind) this.bindOrdersToScene();
+      this.bumpActivity();
+    }
     this.stepScene(0, this.last);
   }
   auditSetAngle(presetId: string): boolean {
@@ -764,8 +841,12 @@ export class FactoryEngine {
     if (this.disposed) return;
     if (!this.discard) remember({ ...recall(), followed: this.followed });
     this.disposed = true;
-    cancelAnimationFrame(this.frame);
+    this.stopLoop();
+    this.unsubscribeWindowActivity();
     window.removeEventListener("keydown", this.keyHandler);
+    this.host.removeEventListener("pointerdown", this.pointerActivityHandler);
+    this.host.removeEventListener("pointermove", this.pointerActivityHandler);
+    this.host.removeEventListener("wheel", this.pointerActivityHandler);
     this.resize?.disconnect();
     this.picker?.dispose();
     this.cameraRig?.dispose();

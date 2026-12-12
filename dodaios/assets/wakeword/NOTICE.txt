@@ -1,0 +1,18 @@
+openWakeWord feature extraction models, David Scripka and contributors
+https://github.com/dscripka/openWakeWord/releases/tag/v0.5.1
+
+Unmodified release assets (SHA-256)
+embedding_model.onnx
+70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f
+melspectrogram.onnx
+ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f
+
+The project distinguishes Apache-2.0 code from pre-trained models under
+Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
+https://github.com/dscripka/openWakeWord#license
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+Whether the model terms apply to these two shared feature extractors
+remains a separate question. See https://github.com/dscripka/openWakeWord/issues/338
+and the license texts in external-licenses/THIRD_PARTY_NOTICES.txt.
+No commercial permission is asserted. No named wake classifier is included.

@@ -25,6 +25,7 @@ without git gets ``git_available=False`` from :func:`inspect` and a readable
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -127,6 +128,17 @@ def _run(
         raise GitError(f"{program} did not answer in time.", code="timeout") from exc
 
 
+def local_only(root: Path) -> bool:
+    """A missing setting permits normal operation. Invalid settings fail closed."""
+    result = _run(["config", "--bool", "--get", "dodaios.localOnly"], root)
+    return result.returncode != 1 and (result.returncode != 0 or result.stdout.strip() != "false")
+
+
+def require_remote_access(root: Path) -> None:
+    if local_only(root):
+        raise GitError("Remote operations are disabled for this repository.", code="local_only")
+
+
 def _reason(result: subprocess.CompletedProcess[str]) -> str:
     """The last meaningful line git printed — usually the one that says why."""
     lines = [
@@ -216,6 +228,7 @@ class RepoInfo:
     git_available: bool = True
     gh_available: bool = False
     is_repo: bool = False
+    local_only: bool = False
     root: str = ""
     # The main checkout (the one that owns ``.git``) — equal to ``root`` unless
     # the folder is inside a linked worktree.
@@ -384,6 +397,7 @@ def inspect(folder: str | Path) -> RepoInfo:
         return info
     info.is_repo = True
     info.root = str(root)
+    info.local_only = local_only(root)
 
     # No optional locks: this is read while agents run their own git here.
     status = _run(
@@ -631,6 +645,72 @@ def _require_commit(root: Path) -> None:
         )
 
 
+def _read_active_preview_registry(main_root: Path) -> dict[str, Any] | None:
+    """Return the local-preview registry when ``main`` matches its managed tip, else ``None``."""
+    common = _run(["rev-parse", "--path-format=absolute", "--git-common-dir"], main_root)
+    if common.returncode != 0 or not common.stdout.strip():
+        return None
+    reg_path = Path(common.stdout.strip()) / "dodaios-local-main.json"
+    if not reg_path.is_file():
+        return None
+    try:
+        reg = json.loads(reg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.debug("Agentic IDE git: ignoring unreadable preview registry {}: {}", reg_path, exc)
+        return None
+    if not isinstance(reg, dict) or not reg.get("branches"):
+        return None
+    managed_tip = str(reg.get("managed_tip") or "")
+    main_head = _run(["rev-parse", "--verify", "--quiet", "refs/heads/main"], main_root)
+    if not managed_tip or main_head.returncode != 0 or main_head.stdout.strip() != managed_tip:
+        return None
+    return reg
+
+
+def _first_valid_commit(main_root: Path, candidates: tuple[str, ...]) -> str | None:
+    for candidate in candidates:
+        if not candidate:
+            continue
+        probe = _run(["rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}"], main_root)
+        if probe.returncode == 0:
+            return candidate
+    return None
+
+
+def _managed_preview_worktree_base(main_root: Path, info: RepoInfo, base_ref: str) -> str:
+    """Cut new IDE worktrees off ``origin/main`` when local ``main`` holds active preview merges.
+
+    Without this, starting a second parallel worktree chat from ``main`` while
+    ``dodaios-local-main.json`` tracks unapproved preview merges would bake chat 1's
+    unapproved commits into chat 2's pull request.
+    """
+    fallback = base_ref or "HEAD"
+    wants_main = base_ref == "main" or (base_ref in ("", "HEAD") and info.branch == "main")
+    if not wants_main:
+        return fallback
+    if local_only(main_root):
+        return fallback
+    reg = _read_active_preview_registry(main_root)
+    if reg is None:
+        return fallback
+    resolved = _first_valid_commit(main_root, ("origin/main", str(reg.get("base_sha") or "")))
+    return resolved or fallback
+
+
+def _worktree_setup_message(target: Path, main_root: Path, name: str) -> str:
+    from dodaios.agentic_ide.project_scripts import run_worktree_setup
+
+    setup_res = run_worktree_setup(target, source_root=main_root)
+    if setup_res.source and setup_res.steps:
+        if setup_res.ok:
+            return f"Created a worktree for {name} and ran setup from {setup_res.source}."
+        return (
+            f"Created a worktree for {name}, but setup from {setup_res.source} "
+            "exited with an error."
+        )
+    return f"Created a worktree for {name}."
+
+
 def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: str = "") -> Prepared:
     """Do the git half of opening a workspace/agent in ``folder``; say where to run it."""
     path = _folder(folder)
@@ -707,14 +787,15 @@ def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: st
         if existing:
             args = ["worktree", "add", str(target), name]
         else:
-            args = ["worktree", "add", "-b", name, str(target), base_ref or "HEAD"]
+            start_ref = _managed_preview_worktree_base(main_root, info, base_ref)
+            args = ["worktree", "add", "-b", name, str(target), start_ref]
         _ok(args, main_root, what="create the worktree")
         logger.info("Agentic IDE git: created worktree {} on {}", target, name)
         return Prepared(
             folder=str(_sub_folder(path, root, target)),
             branch=name,
             created=True,
-            message=f"Created a worktree for {name}.",
+            message=_worktree_setup_message(target, main_root, name),
         )
     raise GitError(f"Unknown git option {mode!r}.", code="invalid")
 
@@ -745,6 +826,7 @@ def push(folder: str | Path, branch: str = "") -> str:
     info = inspect(path)
     if not info.is_repo:
         raise GitError(f"{path.name} is not a git repository.", code="not_repo")
+    require_remote_access(path)
     other = normalize_branch(branch)
     if other and other != info.branch:
         return _push_other(info, other)
@@ -805,6 +887,7 @@ def pull(folder: str | Path, *, rebase: bool = False) -> str:
             f"{info.branch} has no branch on the remote to pull from.", code="no_upstream"
         )
     root = Path(info.root)
+    require_remote_access(root)
     if not rebase:
         # --no-rebase: a configured pull.rebase must not turn this into a rewrite.
         result = _run(["pull", "--ff-only", "--no-rebase"], root, timeout=_NETWORK_TIMEOUT_S)
@@ -1002,16 +1085,20 @@ def fetch(folder: str | Path) -> None:
     root = repo_root(path)
     if root is None:
         raise GitError(f"{path.name} is not a git repository.", code="not_repo")
+    require_remote_access(root)
     _ok(["fetch", "--all", "--prune"], root, timeout=_NETWORK_TIMEOUT_S, what="fetch")
 
 
-def create_pull_request(folder: str | Path, *, title: str = "", draft: bool = False) -> str:
+def create_pull_request(
+    folder: str | Path, *, title: str = "", body: str = "", draft: bool = False
+) -> str:
     """Push if needed, then open a PR with the GitHub CLI. Returns its URL."""
+    path = _folder(folder)
+    require_remote_access(path)
     if not gh_available():
         raise GitError(
             "Install the GitHub CLI (gh) to open pull requests from here.", code="missing"
         )
-    path = _folder(folder)
     info = inspect(path)
     if not info.is_repo or not info.branch:
         raise GitError("Check out a branch before opening a pull request.", code="detached")
@@ -1022,7 +1109,14 @@ def create_pull_request(folder: str | Path, *, title: str = "", draft: bool = Fa
     if not info.upstream or info.ahead:
         push(path)
     args = ["pr", "create", "--base", info.default_branch, "--head", info.branch]
-    args += ["--title", title.strip(), "--body", ""] if title.strip() else ["--fill"]
+    clean_title = title.strip()
+    clean_body = body.strip()
+    if clean_title:
+        args += ["--title", clean_title, "--body", clean_body]
+    elif clean_body:
+        args += ["--fill", "--body", clean_body]
+    else:
+        args += ["--fill"]
     if draft:
         args.append("--draft")
     result = _run(args, Path(info.root), timeout=_NETWORK_TIMEOUT_S, program="gh")

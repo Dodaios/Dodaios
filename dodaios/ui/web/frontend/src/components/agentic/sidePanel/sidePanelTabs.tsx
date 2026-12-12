@@ -1,25 +1,37 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { Activity, Bot, CreditCard, FileCode2, FileDiff, Files, FolderTree, GitBranch, Globe, MessageSquare, Search, type LucideIcon } from "lucide-react";
 import type { SidePanelTabId } from "@/store/ideSidePanel";
-import { AgentsOverview } from "./AgentsOverview";
-import { BrowserTab } from "./browser/BrowserTab";
-import { SideChatTab } from "./chat/SideChatTab";
-import { ExplorerPanel } from "./explorer/ExplorerPanel";
-import { GitOverviewTab } from "./git/GitOverviewTab";
-import { SearchPanel } from "./search/SearchPanel";
-import { SkillsTab } from "./skills/SkillsTab";
-import { SubscriptionsTab } from "./subscriptions/SubscriptionsTab";
 
-/**
- * The resource view draws charts, and the charting library is large. Loaded
- * with the tab, it stays out of the side panel's own chunk for everyone who
- * never opens it.
- */
+// Every side-panel surface loads lazily in its own chunk so opening one tab
+// (or keeping the panel closed) never parses Explorer icons, Browser canvas,
+// Skills markdown editor, Git overview, Search, SideChat, or charts upfront.
+const BrowserTab = lazy(() =>
+  import("./browser/BrowserTab").then((module) => ({ default: module.BrowserTab })),
+);
+const AgentsOverview = lazy(() =>
+  import("./AgentsOverview").then((module) => ({ default: module.AgentsOverview })),
+);
+const ExplorerPanel = lazy(() =>
+  import("./explorer/ExplorerPanel").then((module) => ({ default: module.ExplorerPanel })),
+);
+const SearchPanel = lazy(() =>
+  import("./search/SearchPanel").then((module) => ({ default: module.SearchPanel })),
+);
+const GitOverviewTab = lazy(() =>
+  import("./git/GitOverviewTab").then((module) => ({ default: module.GitOverviewTab })),
+);
+const SkillsTab = lazy(() =>
+  import("./skills/SkillsTab").then((module) => ({ default: module.SkillsTab })),
+);
+const SideChatTab = lazy(() =>
+  import("./chat/SideChatTab").then((module) => ({ default: module.SideChatTab })),
+);
+const SubscriptionsTab = lazy(() =>
+  import("./subscriptions/SubscriptionsTab").then((module) => ({ default: module.SubscriptionsTab })),
+);
 const ResourcesTab = lazy(() =>
   import("./resources/ResourcesTab").then((module) => ({ default: module.ResourcesTab })),
 );
-
-/** The file a thread pointed at; it pulls in the code highlighter's wrapper only when opened. */
 const FileTab = lazy(() =>
   import("./file/FileTab").then((module) => ({ default: module.FileTab })),
 );
@@ -56,7 +68,11 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.browser",
     icon: Globe,
     shortcut: "B",
-    render: () => <BrowserTab />,
+    render: () => (
+      <Suspense fallback={null}>
+        <BrowserTab />
+      </Suspense>
+    ),
     keepAlive: true,
   },
   {
@@ -64,49 +80,77 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.agents",
     shortcut: "A",
     icon: Bot,
-    render: () => <AgentsOverview />,
+    render: () => (
+      <Suspense fallback={null}>
+        <AgentsOverview />
+      </Suspense>
+    ),
   },
   {
     id: "changes",
     labelKey: "ide_side_panel.tabs.changes",
     shortcut: "C",
     icon: FileDiff,
-    render: () => <ExplorerPanel view="changes" />,
+    render: () => (
+      <Suspense fallback={null}>
+        <ExplorerPanel view="changes" />
+      </Suspense>
+    ),
   },
   {
     id: "files",
     labelKey: "ide_side_panel.tabs.files",
     shortcut: "F",
     icon: FolderTree,
-    render: () => <ExplorerPanel view="files" />,
+    render: () => (
+      <Suspense fallback={null}>
+        <ExplorerPanel view="files" />
+      </Suspense>
+    ),
   },
   {
     id: "search",
     labelKey: "ide_side_panel.tabs.search",
     shortcut: "S",
     icon: Search,
-    render: () => <SearchPanel />,
+    render: () => (
+      <Suspense fallback={null}>
+        <SearchPanel />
+      </Suspense>
+    ),
   },
   {
     id: "git",
     labelKey: "ide_side_panel.tabs.git",
     shortcut: "G",
     icon: GitBranch,
-    render: () => <GitOverviewTab />,
+    render: () => (
+      <Suspense fallback={null}>
+        <GitOverviewTab />
+      </Suspense>
+    ),
   },
   {
     id: "skills",
     labelKey: "ide_side_panel.tabs.skills",
     shortcut: "K",
     icon: Files,
-    render: () => <SkillsTab />,
+    render: () => (
+      <Suspense fallback={null}>
+        <SkillsTab />
+      </Suspense>
+    ),
   },
   {
     id: "chat",
     labelKey: "ide_side_panel.tabs.chat",
     shortcut: "H",
     icon: MessageSquare,
-    render: () => <SideChatTab />,
+    render: () => (
+      <Suspense fallback={null}>
+        <SideChatTab />
+      </Suspense>
+    ),
     // The conversation, its socket and a streaming answer survive a tab switch.
     keepAlive: true,
   },
@@ -115,7 +159,11 @@ export const SIDE_PANEL_TABS: readonly SidePanelTabDef[] = [
     labelKey: "ide_side_panel.tabs.subscriptions",
     shortcut: "U",
     icon: CreditCard,
-    render: () => <SubscriptionsTab />,
+    render: () => (
+      <Suspense fallback={null}>
+        <SubscriptionsTab />
+      </Suspense>
+    ),
   },
   {
     id: "resources",

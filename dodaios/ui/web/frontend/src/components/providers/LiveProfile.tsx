@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useT } from "@/i18n";
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Segmented, SettingsGroup, SettingsRow, SettingsSection } from "@/views/apikeys/settingsUi";
 import { ProviderLogo } from "./ProviderLogo";
 import { fetchAgentAccounts } from "@/lib/agentAccountsApi";
+import { SUBSCRIPTION_CHANGED } from "@/lib/providerFamilies";
 import { LiveSubscriptionAccount } from "./LiveSubscriptionAccount";
 import { useRestartApp } from "@/hooks/useRestartApp";
 
@@ -95,8 +96,9 @@ const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slic
  * tools — the Voice tab of the API Keys page, in the page's compact row
  * grammar.
  */
-export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyField, preferConnectedSubscription }: {
+export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyField, preferConnectedSubscription, autoActivate = false }: {
   preferConnectedSubscription?: boolean;
+  autoActivate?: boolean;
   onSaved?: () => void;
   /** The API-key row, shown under the access choice while the key route is picked. */
   keyField?: ReactNode;
@@ -110,6 +112,8 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
   const profile = useQuery(liveProfileQuery);
   const [draft, setDraft] = useState<LiveProfileValue | null>(null);
   const [saving, setSaving] = useState(false);
+  const [autoSaveQueued, setAutoSaveQueued] = useState(autoActivate);
+  const autoSaveAttemptRef = useRef<string | null>(null);
   // Custom instructions are rarely touched; they open on request.
   const [showInstructions, setShowInstructions] = useState(false);
   const [message, setMessage] = useState("");
@@ -156,52 +160,45 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
     const credentialsChanged = () => {
       void queryClient.invalidateQueries({ queryKey: ["live-profile"] });
     };
+    const subscriptionChanged = () => {
+      void queryClient.invalidateQueries({ queryKey: ["live-profile"] });
+      void queryClient.invalidateQueries({ queryKey: ["live-subscription-accounts"] });
+      void queryClient.invalidateQueries({ queryKey: ["live-options", "chatgpt_subscription"] });
+    };
     window.addEventListener("jarvis:secret-configured", credentialsChanged);
-    return () => window.removeEventListener("jarvis:secret-configured", credentialsChanged);
+    window.addEventListener(SUBSCRIPTION_CHANGED, subscriptionChanged);
+    return () => {
+      window.removeEventListener("jarvis:secret-configured", credentialsChanged);
+      window.removeEventListener(SUBSCRIPTION_CHANGED, subscriptionChanged);
+    };
   }, [queryClient]);
-  if (!value)
-    return (
-      <p role="status" className="px-1 text-sm text-muted-foreground">
-        {profile.error?.message ?? t("live.loading")}
-      </p>
-    );
-  const update = (patch: Partial<LiveProfileValue>) => {
-    setDraft({ ...value, ...patch });
-    setMessage("");
-    setError("");
-  };
   const saved = profile.data?.profile;
-  const dirty = saved && JSON.stringify(value) !== JSON.stringify(saved);
-  const sameCredentials = authMode === (saved?.auth_mode ?? "api_key") &&
-    (!subscription || (value.subscription_account_id ?? "") === (saved?.subscription_account_id ?? ""));
+  const dirty = Boolean(value && saved && JSON.stringify(value) !== JSON.stringify(saved));
+  const sameCredentials = Boolean(
+    value &&
+      authMode === (saved?.auth_mode ?? "api_key") &&
+      (!subscription || (value.subscription_account_id ?? "") === (saved?.subscription_account_id ?? "")),
+  );
   const ready = Boolean(profile.data?.active && saved?.configured && sameCredentials);
   const credentialReady = subscription
     ? Boolean(supportsSubscription && account?.connected && account.mode === "subscription" && !accounts.isError)
     : Boolean(profile.data?.key_ready);
-  const voice = subscription ? value.subscription_voice ?? "cove" : value.voice;
-  const backendModel = subscription ? value.subscription_backend_model ?? "" : value.backend_model;
-  const reasoningEffort = subscription ? value.subscription_reasoning_effort ?? "medium" : value.reasoning_effort;
+  const voice = value ? (subscription ? value.subscription_voice ?? "cove" : value.voice) : "";
+  const backendModel = value ? (subscription ? value.subscription_backend_model ?? "" : value.backend_model) : "";
+  const reasoningEffort = value ? (subscription ? value.subscription_reasoning_effort ?? "medium" : value.reasoning_effort) : "";
   const models = options.data?.models ?? [];
   const selectedModel = models.find((model) => model.id === backendModel);
   const efforts = subscription && selectedModel?.efforts
     ? ["", ...selectedModel.efforts.filter(Boolean)]
     : options.data?.efforts ?? ["", reasoningEffort];
   const effortAvailable = !subscription || efforts.includes(reasoningEffort);
-  const modelOptions = models.map((model) => ({
-    value: model.id,
-    label: model.label,
-    hint: model.label === model.id ? undefined : model.id,
-  }));
-  if (
-    !subscription && backendModel &&
-    !modelOptions.some((model) => model.value === backendModel)
-  ) {
-    modelOptions.unshift({
-      value: backendModel,
-      label: backendModel,
-      hint: "",
-    });
-  }
+  const canSave = Boolean(
+    value &&
+      backendModel.trim() &&
+      credentialReady &&
+      effortAvailable &&
+      (!subscription || (options.data && !options.isError && models.some((model) => model.id === backendModel))),
+  );
   async function refresh() {
     // A settings save must not re-fetch every background query in the app.
     await Promise.all([
@@ -211,22 +208,6 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
     window.dispatchEvent(new CustomEvent("jarvis:realtime-switched"));
     onSaved?.();
   }
-  // Once Live is set up, a picker change applies at once: a changed dropdown
-  // that silently reverts when the page closes left users billed for a model
-  // they believed they had replaced. Free-text prompts still use the button.
-  const choose = (patch: Partial<LiveProfileValue>) => {
-    const next = { ...value, ...patch };
-    setDraft(next);
-    if (ready && credentialReady && !saving && (effortAvailable || patch.subscription_reasoning_effort !== undefined)) void save(next);
-  };
-  const chooseModel = (selected: string) => {
-    if (!subscription) { choose({ backend_model: selected }); return; }
-    const model = models.find((entry) => entry.id === selected);
-    const nextEffort = reasoningEffort && model?.efforts && !model.efforts.includes(reasoningEffort)
-      ? model.default_effort && model.efforts.includes(model.default_effort) ? model.default_effort : ""
-      : reasoningEffort;
-    choose({ subscription_backend_model: selected, subscription_reasoning_effort: nextEffort });
-  };
   async function save(next?: LiveProfileValue) {
     const chosen = next ?? value;
     if (!chosen) return;
@@ -245,6 +226,62 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
       setSaving(false);
     }
   }
+  useEffect(() => {
+    if (!autoSaveQueued || saving || !value || !canSave) return;
+    if (ready && !dirty) {
+      setAutoSaveQueued(false);
+      return;
+    }
+    const key = JSON.stringify(value);
+    if (autoSaveAttemptRef.current === key) return;
+    autoSaveAttemptRef.current = key;
+    setAutoSaveQueued(false);
+    void save(value);
+  }, [autoSaveQueued, saving, value, canSave, ready, dirty]);
+  if (!value)
+    return (
+      <p role="status" className="px-1 text-sm text-muted-foreground">
+        {profile.error?.message ?? t("live.loading")}
+      </p>
+    );
+  const update = (patch: Partial<LiveProfileValue>) => {
+    setDraft({ ...value, ...patch });
+    setMessage("");
+    setError("");
+  };
+  const modelOptions = models.map((model) => ({
+    value: model.id,
+    label: model.label,
+    hint: model.label === model.id ? undefined : model.id,
+  }));
+  if (
+    !subscription && backendModel &&
+    !modelOptions.some((model) => model.value === backendModel)
+  ) {
+    modelOptions.unshift({
+      value: backendModel,
+      label: backendModel,
+      hint: "",
+    });
+  }
+  // Picker and access changes save automatically as soon as the selection is
+  // complete; free-text prompts keep an explicit Save button.
+  const choose = (patch: Partial<LiveProfileValue>) => {
+    const next = { ...value, ...patch };
+    setDraft(next);
+    setMessage("");
+    setError("");
+    autoSaveAttemptRef.current = null;
+    setAutoSaveQueued(true);
+  };
+  const chooseModel = (selected: string) => {
+    if (!subscription) { choose({ backend_model: selected }); return; }
+    const model = models.find((entry) => entry.id === selected);
+    const nextEffort = reasoningEffort && model?.efforts && !model.efforts.includes(reasoningEffort)
+      ? model.default_effort && model.efforts.includes(model.default_effort) ? model.default_effort : ""
+      : reasoningEffort;
+    choose({ subscription_backend_model: selected, subscription_reasoning_effort: nextEffort });
+  };
   async function useForAgents() {
     setSaving(true);
     setError("");
@@ -262,10 +299,9 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
       setSaving(false);
     }
   }
-  // The save button only exists while there is something to save. A greyed
-  // "Saved & active" button read as a broken control; the saved state is a
-  // quiet line instead.
-  const showSave = !ready || dirty;
+  // The save button only exists for free-text edits, failed saves, or an
+  // initial unactivated screen where auto-save has not been queued yet.
+  const showSave = (!ready || dirty) && (!autoSaveQueued || Boolean(error));
   // The server's verdict on the saved account. A connected account the voice
   // route refused is not "Saved & active": no call can start with it.
   const savedSubscription = subscription && profile.data?.subscription?.account_id === accountId
@@ -310,7 +346,7 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
                   disabled={saving}
                   label={t("live.billing_method")}
                   testId="live-access"
-                  onChange={(mode) => update({ auth_mode: mode })}
+                  onChange={(mode) => choose({ auth_mode: mode })}
                   options={[
                     { value: "chatgpt_subscription", label: t("providers_page.access_subscription") },
                     { value: "api_key", label: t("providers_page.access_api_key") },
@@ -332,11 +368,13 @@ export function LiveProfile({ onSaved, onAuthModeChange, selectedAuthMode, keyFi
                 voiceStatus={savedSubscription?.voice_status ?? "unverified"}
                 voiceCode={savedSubscription?.voice_code ?? ""}
                 plan={savedSubscription?.plan ?? ""}
-                onAccountChange={(subscription_account_id) => update({ subscription_account_id })}
+                onAccountChange={(subscription_account_id) => choose({ subscription_account_id })}
                 onConnected={() => {
                   void queryClient.invalidateQueries({ queryKey: ["live-subscription-accounts"] });
                   void queryClient.invalidateQueries({ queryKey: ["live-profile"] });
                   void queryClient.invalidateQueries({ queryKey: ["live-options", "chatgpt_subscription"] });
+                  window.dispatchEvent(new CustomEvent(SUBSCRIPTION_CHANGED, { detail: { kind: "codex" } }));
+                  window.dispatchEvent(new CustomEvent("jarvis:realtime-switched"));
                 }} />
               {accounts.isError ? <p role="alert" className="mt-2 text-xs text-destructive">{t("live.subscription_accounts_failed")}</p> : null}
             </div>

@@ -13,15 +13,19 @@
 @import "@fontsource/jetbrains-mono/500.css";
 @import "@fontsource/jetbrains-mono/600.css";
 @import "@fontsource/jetbrains-mono/700.css";
-/* The island's display face. `components/society/world/world.css` has asked for
-   it since M3 and silently got Inter, because nothing ever shipped the file;
-   the agent card wants it for real. Two weights, same offline rule. */
-@import "@fontsource/pixelify-sans/400.css";
-@import "@fontsource/pixelify-sans/600.css";
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Pause every CSS animation/pseudo-element while the desktop window is hidden
+   or minimized (`windowActivity.ts` toggles `data-window-paused` on <html>) so
+   idle background windows burn zero GPU/compositor ticks. */
+html[data-window-paused="true"] *,
+html[data-window-paused="true"] *::before,
+html[data-window-paused="true"] *::after {
+  animation-play-state: paused !important;
+}
 
 /* App-wide scrollbars — PLAIN (non-@layer) CSS on purpose, same reason as the
    xterm rules below: a `@layer` rule keyed on an element rather than a class
@@ -77,7 +81,9 @@ label,
 [data-dodaios-shell="electron"] .pywebview-drag-region button,
 [data-dodaios-shell="electron"] .pywebview-drag-region a,
 [data-dodaios-shell="electron"] .pywebview-drag-region input,
-[data-dodaios-shell="electron"] .pywebview-drag-region [role="button"] {
+[data-dodaios-shell="electron"] .pywebview-drag-region [role="button"],
+[data-dodaios-shell="electron"] [data-testid="window-caption"] button,
+[data-dodaios-shell="electron"] [data-testid="window-controls"] {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
@@ -98,7 +104,6 @@ label,
     @apply pointer-events-none absolute inset-2 rounded-full border border-primary/40;
     opacity: 0;
     transform: scale(0.94);
-    will-change: transform, opacity;
   }
 
   .agentic-voice-orb-stage[data-state="listening"] .agentic-voice-orb-ring-a {
@@ -980,61 +985,50 @@ label,
 
        At base 4 and contrast 1 the ladder lands exactly on the values it had
        when it was hand-written, so nothing visibly moves. */
-    --theme-base: 4;
+    --theme-base: 9;
     --theme-contrast: 1;
 
-    /* --- The surface ladder ---------------------------------------------- */
-    --background: 0 0% calc(var(--theme-base) * 1%); /* #0A0A0A — the room, every full-bleed region */
-    --sidebar: 0 0% calc((var(--theme-base) + 2 * var(--theme-contrast)) * 1%); /* #0F0F0F — the rail, one step up, with a visible edge */
-    --card: 0 0% calc((var(--theme-base) + 5 * var(--theme-contrast)) * 1%); /* #171717 — an OBJECT: card, bubble, composer, panel */
-    --card-foreground: 0 0% 98%;
-    --secondary: 0 0% calc((var(--theme-base) + 8 * var(--theme-contrast)) * 1%); /* #1F1F1F — the LIFT: hover, selected, tile, field */
-    --secondary-foreground: 0 0% 98%; /* a selected label is ink-strong */
+    /* --- The surface ladder (Deep Milky Charcoal + Dodaios Blue) --------- */
+    --background: 220 5% calc(var(--theme-base) * 1%); /* #161719 — deep milky matte charcoal room */
+    --sidebar: 220 5% calc((var(--theme-base) - 2 * var(--theme-contrast)) * 1%); /* #111214 — deeper matte sidebar */
+    --card: 220 5% calc((var(--theme-base) + 4 * var(--theme-contrast)) * 1%); /* #1F2125 — elevated milky composer, card, panel */
+    --card-foreground: 210 12% 94%;
+    --secondary: 220 5% calc((var(--theme-base) + 7 * var(--theme-contrast)) * 1%); /* #27292E — hover, pill, selected row */
+    --secondary-foreground: 210 15% 96%;
     --muted: var(--secondary); /* = --secondary: the ~65 hover:bg-muted sites read this */
     --input: var(--secondary); /* a field is a lift surface */
-    --popover: 0 0% calc((var(--theme-base) + 7 * var(--theme-contrast)) * 1%); /* #1C1C1C — the floating layer, plus .shadow-float */
-    --popover-foreground: 0 0% 98%;
-    --user-bubble: 0 0% 16%; /* #292929 — the speaker: a quiet, legible lift */
-    --user-bubble-foreground: 0 0% 98%;
+    --popover: 220 5% calc((var(--theme-base) + 5 * var(--theme-contrast)) * 1%); /* #222429 — floating layer */
+    --popover-foreground: 210 12% 94%;
+    --user-bubble: 220 5% 16%; /* #27292E — quiet milky lift */
+    --user-bubble-foreground: 210 15% 96%;
     --chat-bubble-out: 212 100% 56%;
     --chat-bubble-out-foreground: 0 0% 100%;
-    --lead-bubble-out: 0 0% 20%; /* #333333 — see :root */
-    --lead-bubble-out-foreground: 0 0% 98%;
-    --chat-bubble-in: 0 0% 15%; /* #262626 — see :root */
-    --chat-bubble-in-foreground: 0 0% 95%;
+    --lead-bubble-out: 220 5% 18%; /* #2C2E35 — see :root */
+    --lead-bubble-out-foreground: 210 15% 96%;
+    --chat-bubble-in: 220 5% 13%; /* #1F2125 — see :root */
+    --chat-bubble-in-foreground: 210 10% 92%;
     --soul-from: 347 86% 56%;
     --soul-to: 14 94% 58%;
     --memory-from: 226 92% 60%;
     --memory-to: 194 96% 50%;
     --vivid-card-foreground: 0 0% 100%;
 
-    /* --- Rims. A rim is LIGHTER than the fill it encloses ------------------
-       On near-black a dark border around a dark fill reads as a wireframe
-       with nothing inside it. Cursor's rims cover 0.2 % of its window — a
-       composer outline and a few dividers, not an edge around every card. */
-    --surface-raised: 0 0% calc((var(--theme-base) + 11 * var(--theme-contrast)) * 1%); /* #262626 — pressed/selected rows, code blocks */
-    --border: 0 0% calc((var(--theme-base) + 11 * var(--theme-contrast)) * 1%); /* #262626 — a hairline visible on room, rail AND card */
-    --border-strong: 0 0% calc((var(--theme-base) + 18 * var(--theme-contrast)) * 1%); /* #383838 — input borders, focused card, float rim */
+    /* --- Rims. Soft cool-neutral hairlines that separate sidebar and frame composer */
+    --surface-raised: 220 5% calc((var(--theme-base) + 10 * var(--theme-contrast)) * 1%); /* #2E3138 — pressed/selected rows, code blocks */
+    --border: 220 5% calc((var(--theme-base) + 8 * var(--theme-contrast)) * 1%); /* #292C32 — hairline visible on room, sidebar AND card */
+    --border-strong: 220 5% calc((var(--theme-base) + 14 * var(--theme-contrast)) * 1%); /* #383B43 — composer outline, focused card, float rim */
 
-    /* --- Ink -------------------------------------------------------------- */
-    /* The three quieter inks sit a few points brighter than they used to
-       (63 → 67, 72 → 76, 48 → 54): grey labels and icons on a card were the
-       hardest thing to read in dark mode. Measured on the card (#171717):
-       muted 7.8:1 (was 6.9), secondary 10:1, faint 5.2:1 (was 4.2, below
-       AA) — every step now clears AA on every surface it sits on. */
-    --foreground-strong: 0 0% 100%; /* #FFFFFF — headings, headline numbers */
-    --foreground: 0 0% 98%; /* #FAFAFA — body, labels, running text */
-    --muted-foreground: 0 0% 67%; /* #ABABAB — labels, meta, table heads, icons */
-    --faint-foreground: 0 0% 54%; /* #8A8A8A — placeholder + disabled ONLY */
+    /* --- Ink (crisp cool-neutral ladder; clears AA/AAA on #1F2125 card) --- */
+    --foreground-strong: 210 15% 98%; /* #F9FAFB — headings, headline numbers */
+    --foreground: 210 12% 94%; /* #EDF0F2 — body, labels, running text */
+    --muted-foreground: 215 7% 70%; /* #AEB2B9 — labels, meta, table heads, icons */
+    --faint-foreground: 215 6% 56%; /* #898E96 — placeholder + disabled ONLY */
     --foreground-faint: var(--faint-foreground); /* the Tailwind name */
-    --foreground-secondary: 0 0% 76%; /* #C2C2C2 — body on cards, descriptions */
+    --foreground-secondary: 215 8% 79%; /* #C6C9CE — body on cards, descriptions */
 
-    /* #FFFFFF, and a FILL. It sits one step past --foreground because a
-       near-black ground has headroom above the ink ceiling; the light theme
-       has none above `ink` and keeps the two equal. 19.8:1. */
-    --primary: 0 0% 98%;
-    --primary-foreground: 0 0% 4%; /* the room */
-    --accent: 212 100% 62%; /* #3D8BFF — the SIGNAL: links, focus, active, selected, info */
+    --primary: 210 15% 96%;
+    --primary-foreground: 220 5% 9%;
+    --accent: 212 100% 62%; /* #3D8BFF — Dodaios signal blue: links, focus, send action, active */
     --accent-foreground: 0 0% 100%;
     --ring: 212 100% 62%;
     --success: 142 70% 45%; /* #22C35E — life: running, live, passed */
@@ -1055,9 +1049,9 @@ label,
     --accent-rgb: 61 139 255;
     --scrim-rgb: 0 0 0;
     --sheen-rgb: 255 255 255;
-    --shell-rgb: 10 10 10; /* the room, as channels */
+    --shell-rgb: 22 23 25; /* the room, as channels */
 
-    --stage-bg: 0 0% 4%;
+    --stage-bg: 220 5% 9%;
     --stage-dot-rgb: 255 255 255;
     --stage-dot-strong: 0.5;
     --stage-dot-soft: 0.35;
@@ -1143,6 +1137,12 @@ label,
        the caret, focus rings, and (on WebView2) the parts of a scrollbar that
        CSS cannot reach. Without it a light app keeps dark native dropdowns. */
     color-scheme: light;
+    /* The app shell fills the viewport (`h-screen w-screen overflow-hidden`)
+       and every scrollable region owns its own scroller. Locking the root
+       document to `overflow: hidden` prevents transient body portals or
+       offscreen measurement nodes from flashing a root viewport scrollbar
+       that shifts `fixed inset-x-0` chrome (TopBar) horizontally. */
+    overflow: hidden;
   }
 
   .dark {
@@ -1155,7 +1155,11 @@ label,
        rather than html so rem-based spacing keeps its 16 px root. */
     font-size: 14px;
     line-height: 20px;
-    overflow-x: hidden;
+    overflow: hidden;
+  }
+
+  .font-display-serif {
+    font-family: Georgia, "Iowan Old Style", "Apple Garamond", Cambria, "Times New Roman", serif;
   }
 }
 
@@ -1795,7 +1799,6 @@ textarea:not(:focus)::selection {
     width: 100%;
     height: 100%;
     transform-origin: 50% 50%;
-    will-change: transform;
     animation: gigi-float 5.4s ease-in-out infinite;
   }
   .gigi-svg {
@@ -2246,663 +2249,6 @@ textarea:not(:focus)::selection {
     }
   }
 
-  /* -----------------------------------------------------------
-     The orb moves with the voice (DeckOrb.tsx, DodaiosOrb.tsx).
-     `--orb-level` is ONE number, 0..1, on the orb's root — the real
-     microphone while listening, a speech-shaped envelope while the
-     assistant speaks, a heartbeat while it thinks (lib/orbLevel.ts)
-     — smoothed once, written once per frame. Everything below
-     reads it: the sun's size and brightness, the glow, the corona's
-     rays, the rings, the level arc on the bezel. Transform, opacity
-     and a GPU brightness only, so it all moves as one and costs
-     the main thread one style write.
-     ----------------------------------------------------------- */
-  .deck-orb-root {
-    --orb-level: 0;
-  }
-  .deck-orb-glow {
-    background: radial-gradient(
-      circle,
-      rgba(225, 225, 225, 0.5) 0%,
-      rgba(197, 197, 197, 0.28) 38%,
-      rgba(152, 152, 152, 0.1) 58%,
-      rgba(152, 152, 152, 0) 70%
-    );
-    opacity: calc(0.6 + var(--orb-level, 0) * 0.4);
-    transform: translate(-50%, -50%) scale(calc(1 + var(--orb-level, 0) * 0.18));
-    will-change: transform, opacity;
-  }
-  /* at rest the glow breathes slowly — alive, not busy */
-  .deck-orb-glow[data-voice="idle"] {
-    animation: deck-orb-glow-idle 5.5s ease-in-out infinite;
-  }
-  /* the sun itself: bigger and brighter with the voice */
-  .deck-orb-reactor {
-    transform: scale(calc(1 + var(--orb-level, 0) * 0.09));
-    filter: brightness(calc(1 + var(--orb-level, 0) * 0.55));
-    will-change: transform, filter;
-  }
-  /* the corona: slow-turning rays behind the sun, seen only in the voice */
-  .deck-orb-corona {
-    inset: -18%;
-    background: repeating-conic-gradient(
-      from 0deg,
-      hsl(var(--primary) / 0) 0deg 5deg,
-      hsl(var(--primary) / 0.55) 8deg,
-      hsl(var(--primary) / 0) 11deg 20deg
-    );
-    -webkit-mask-image: radial-gradient(circle, transparent 30%, #000 42%, #000 58%, transparent 68%);
-    mask-image: radial-gradient(circle, transparent 30%, #000 42%, #000 58%, transparent 68%);
-    opacity: calc(var(--orb-level, 0) * 0.9);
-    animation: deck-orb-turn 30s linear infinite;
-    will-change: transform, opacity;
-  }
-  /* the level arc on the bezel: two half-circles from the top, drawn as far
-     as the level goes; nothing at 0 */
-  .deck-orb-vu path {
-    stroke-dasharray: 1;
-    stroke-dashoffset: calc(1 - var(--orb-level, 0));
-    opacity: 0.9;
-  }
-  .deck-orb-vu {
-    filter: drop-shadow(0 0 4px hsl(var(--primary) / 0.6));
-  }
-  /* a ripple: one ring from the sun to the bezel per word landing */
-  .deck-orb-ripple {
-    width: 78%;
-    height: 78%;
-    border: 1.5px solid hsl(var(--primary) / 0.85);
-    box-shadow: 0 0 8px hsl(var(--primary) / 0.4);
-    animation: deck-orb-ripple 800ms cubic-bezier(0.1, 0.6, 0.3, 1) forwards;
-    will-change: transform, opacity;
-  }
-  @keyframes deck-orb-ripple {
-    0% {
-      transform: scale(0.92);
-      opacity: 0.75;
-    }
-    100% {
-      transform: scale(1.24);
-      opacity: 0;
-    }
-  }
-  @keyframes deck-orb-glow-idle {
-    0%,
-    100% {
-      opacity: 0.5;
-    }
-    50% {
-      opacity: 0.74;
-    }
-  }
-
-  /* -----------------------------------------------------------
-     The standby's big ring turns its inner scale slowly
-     (DeckStandby.tsx). It is a root <svg> of its own, so the CSS
-     rotation is compositor work. The deck orb's reticle used to
-     have scenery of the same kind — two counter-turning orbits, a
-     satellite on the bezel, an idle ping — and lost it with the
-     orb PNG (2026-08-20): the mascot in the middle is the living
-     thing now, the instruments hold still until they measure
-     something.
-     ----------------------------------------------------------- */
-  .deck-ring-orbit {
-    transform-origin: 50% 50%;
-    will-change: transform;
-    /* the same readability halo the still reticle gets from its SVG filter */
-    filter: drop-shadow(0 0 1.2px hsl(var(--background) / 0.85));
-    animation: deck-orb-turn 90s linear infinite reverse;
-  }
-  /* The orb's sweep: one arc that turns while the deck has something
-     running (DeckOrb.tsx). It used to take its angle from an
-     animation-frame loop through React state — sixty renders a second of
-     the whole centre, each one rewriting the arc's `d` inside the halo
-     filter, so the filter rastered again on the CPU at every frame. It was
-     doing that exactly while a person waited for an answer, and on a
-     four-core laptop the deck fell to a frame a second. Same arc, same
-     speed (a turn every 10.8 s), same halo — as a transform the compositor
-     owns, so a busy deck costs the main thread NOTHING now.
-
-     It sits outside the halo filter for that reason: a filtered group is
-     rastered again whenever anything in it moves. */
-  .deck-orb-sweep {
-    transform-box: view-box;
-    transform-origin: 50% 50%;
-    will-change: transform;
-    filter: drop-shadow(0 0 1.2px hsl(var(--background) / 0.85));
-    animation: deck-orb-turn 10.8s linear infinite;
-  }
-  @keyframes deck-orb-turn {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .deck-orb-glow,
-    .deck-orb-corona,
-    .deck-orb-ripple,
-    .deck-orb-sweep,
-    .deck-ring-orbit {
-      animation: none !important;
-    }
-    .deck-orb-corona,
-    .deck-orb-ripple {
-      display: none;
-    }
-  }
-
-  /* ===========================================================
-     Deck standby — the boot sequence and the listening ring
-     (components/deck/DeckStandby.tsx). Everything animated here is
-     a fact moving: the ring's ticks light clockwise while the app
-     comes up, a gate's arc draws in when that gate turns true, the
-     sweep turns only while the wake word is really being listened
-     for, and the ping fires once at the moment the boot is done.
-     Colours are theme tokens (the accent on both grounds). Reduced motion
-     stops all of it — the still picture carries the same facts.
-     =========================================================== */
-  .deck-ring-tick[data-ignite="true"] {
-    /* `both`: the tick's own opacity is inline, and only a filling animation
-       outranks it — so the tick is dark until its turn comes. */
-    animation: deck-ring-ignite 420ms ease-out both;
-  }
-  @keyframes deck-ring-ignite {
-    0% {
-      opacity: 0;
-    }
-    35% {
-      opacity: 1;
-    }
-    100% {
-      opacity: var(--tick-opacity, 0.4);
-    }
-  }
-  .deck-ring-bezel[data-ignite="true"] {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 1;
-    animation: deck-ring-draw 1400ms cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
-  }
-  @keyframes deck-ring-draw {
-    to {
-      stroke-dashoffset: 0;
-    }
-  }
-  /* a gate's arc draws in from its start the moment the gate turns true */
-  .deck-gate-arc[data-state="ok"][data-fresh="true"] {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 1;
-    animation: deck-ring-draw 520ms cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
-  }
-  /* the sweep: one turn every 14 s — the wake-word listener made visible */
-  .deck-ring-sweep {
-    /* view-box, not fill-box: the sweep is a short arc, and its own box's
-       centre is nowhere near the ring's — it must turn about the ring. */
-    transform-box: view-box;
-    transform-origin: 50% 50%;
-    animation: deck-ring-sweep 14s linear infinite;
-  }
-  @keyframes deck-ring-sweep {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  /* the ping: once, when the boot completes — a ring leaves the orb and dies at the bezel */
-  .deck-ring-ping {
-    transform-box: view-box;
-    transform-origin: 50% 50%;
-    animation: deck-ring-ping 1100ms cubic-bezier(0.1, 0.6, 0.3, 1) forwards;
-  }
-  @keyframes deck-ring-ping {
-    0% {
-      transform: scale(0.35);
-      opacity: 0.85;
-    }
-    100% {
-      transform: scale(1);
-      opacity: 0;
-    }
-  }
-  /* boot console: a line types itself in; the cursor blinks */
-  .deck-boot-line[data-fresh="true"] {
-    overflow: hidden;
-    white-space: nowrap;
-    animation: deck-boot-type 360ms steps(28, end) both;
-  }
-  @keyframes deck-boot-type {
-    from {
-      max-width: 0;
-    }
-    to {
-      max-width: 100%;
-    }
-  }
-  .deck-boot-caret {
-    animation: deck-boot-caret 1s steps(2, end) infinite;
-  }
-  @keyframes deck-boot-caret {
-    50% {
-      opacity: 0;
-    }
-  }
-  /* pending gate: three dots walking */
-  .deck-boot-dots span {
-    animation: deck-boot-dot 1.2s ease-in-out infinite;
-  }
-  .deck-boot-dots span:nth-child(2) {
-    animation-delay: 0.2s;
-  }
-  .deck-boot-dots span:nth-child(3) {
-    animation-delay: 0.4s;
-  }
-  @keyframes deck-boot-dot {
-    0%,
-    100% {
-      opacity: 0.25;
-    }
-    40% {
-      opacity: 1;
-    }
-  }
-  /* boot title: letters arrive one after another */
-  .deck-boot-letter {
-    display: inline-block;
-    opacity: 0;
-    animation: deck-boot-letter 320ms ease-out forwards;
-  }
-  @keyframes deck-boot-letter {
-    from {
-      opacity: 0;
-      transform: translateY(4px);
-    }
-    to {
-      opacity: 1;
-      transform: none;
-    }
-  }
-  /* ===========================================================
-     The hand-off — the standby's launch and the board's power-on
-     (lib/deckStandby.ts::HANDOFF; DeckStandby, DeckReveal,
-     MissionDeckView). The standby's whole burst lives HERE, keyed
-     on `data-leaving`: the stage flash, the orb's flare, the two
-     shockwaves, the ring's breath-and-burst, the ticks flaring
-     clockwise and the sweep spinning up. CSS on purpose — transform
-     and opacity run on the compositor, so the launch plays even
-     while the main thread is busy mounting the board (the framer
-     beats froze and jumped there, seen 2026-08-19). The timings
-     mirror HANDOFF: flare 0.6 s, wave 0.95 s (+0.14 s echo), ring
-     0.62 s. The accent from the theme tokens on both grounds.
-     =========================================================== */
-  /* the stage flashes with the accent for a blink */
-  .deck-launch-flash {
-    opacity: 0;
-  }
-  [data-leaving="true"] .deck-launch-flash {
-    animation: deck-launch-flash 500ms ease-out both;
-  }
-  @keyframes deck-launch-flash {
-    0% {
-      opacity: 0;
-    }
-    20% {
-      opacity: 0.14;
-    }
-    100% {
-      opacity: 0;
-    }
-  }
-  /* the ring draws breath, then bursts past the camera, turning */
-  .deck-launch-ring {
-    transform-origin: 50% 50%;
-  }
-  [data-leaving="true"] .deck-launch-ring {
-    animation: deck-launch-ring 620ms cubic-bezier(0.35, 0, 0.15, 1) both;
-    will-change: transform, opacity;
-  }
-  @keyframes deck-launch-ring {
-    0% {
-      transform: scale(1) rotate(0deg);
-      opacity: 1;
-    }
-    22% {
-      transform: scale(0.95) rotate(-4deg);
-      opacity: 1;
-    }
-    100% {
-      transform: scale(1.42) rotate(14deg);
-      opacity: 0;
-    }
-  }
-  /* the orb's flare: a burst of light from the centre */
-  .deck-handoff-flare {
-    background: radial-gradient(
-      circle,
-      hsl(var(--primary) / 0.95) 0%,
-      hsl(var(--primary) / 0.55) 28%,
-      hsl(var(--primary) / 0.18) 52%,
-      hsl(var(--primary) / 0) 70%
-    );
-    opacity: 0;
-    transform: scale(0.4);
-  }
-  [data-leaving="true"] .deck-handoff-flare {
-    animation: deck-handoff-flare 600ms ease-out both;
-    will-change: transform, opacity;
-  }
-  @keyframes deck-handoff-flare {
-    0% {
-      opacity: 0;
-      transform: scale(0.4);
-    }
-    18% {
-      opacity: 0.95;
-      transform: scale(1);
-    }
-    100% {
-      opacity: 0;
-      transform: scale(2.6);
-    }
-  }
-  /* a shockwave: a bright hairline ring with a glow on both sides. Also
-     the orb's landing ring on the board (framer drives that one). */
-  .deck-handoff-wave {
-    border: 2px solid hsl(var(--primary) / 0.95);
-    box-shadow:
-      0 0 14px 2px hsl(var(--primary) / 0.55),
-      inset 0 0 14px 2px hsl(var(--primary) / 0.35);
-  }
-  .deck-handoff-wave-echo {
-    border-width: 1px;
-    box-shadow:
-      0 0 8px 1px hsl(var(--primary) / 0.4),
-      inset 0 0 8px 1px hsl(var(--primary) / 0.25);
-  }
-  /* a wave rests invisible (framer's inline values win for the landing
-     ring) and fires on leaving; `--wave-scale` (set inline from the
-     measured stage) takes it past the far corner */
-  .deck-handoff-wave {
-    opacity: 0;
-    transform: scale(0.6);
-  }
-  [data-leaving="true"] .deck-handoff-wave {
-    animation: deck-handoff-wave 950ms cubic-bezier(0.1, 0.7, 0.2, 1) both;
-    will-change: transform, opacity;
-  }
-  [data-leaving="true"] .deck-handoff-wave-echo {
-    animation-name: deck-handoff-wave-echo;
-    animation-delay: 140ms;
-  }
-  @keyframes deck-handoff-wave {
-    0% {
-      opacity: 0;
-      transform: scale(0.6);
-    }
-    10% {
-      opacity: 0.9;
-      transform: scale(1.2);
-    }
-    55% {
-      opacity: 0.5;
-      transform: scale(calc(var(--wave-scale, 6) * 0.7));
-    }
-    100% {
-      opacity: 0;
-      transform: scale(var(--wave-scale, 6));
-    }
-  }
-  @keyframes deck-handoff-wave-echo {
-    0% {
-      opacity: 0;
-      transform: scale(0.6);
-    }
-    10% {
-      opacity: 0.6;
-      transform: scale(1.1);
-    }
-    55% {
-      opacity: 0.3;
-      transform: scale(calc(var(--wave-scale, 6) * 0.65));
-    }
-    100% {
-      opacity: 0;
-      transform: scale(var(--wave-scale, 6));
-    }
-  }
-  /* the stage is leaving: every tick flares bright, clockwise, in 0.3 s */
-  [data-leaving="true"] .deck-ring-tick {
-    animation: deck-ring-flare 360ms ease-out both;
-    animation-delay: calc(var(--tick-i, 0) * 2.5ms);
-  }
-  @keyframes deck-ring-flare {
-    0% {
-      opacity: var(--tick-opacity, 0.4);
-    }
-    30% {
-      opacity: 1;
-    }
-    100% {
-      opacity: var(--tick-opacity, 0.4);
-    }
-  }
-  /* … the sweep spins up from one turn in 14 s to one in 0.5 s … */
-  [data-leaving="true"] .deck-ring-sweep {
-    animation-duration: 0.5s;
-  }
-  /* … and the gate arcs flash once, thick and bright */
-  [data-leaving="true"] .deck-gate-arc[data-state="ok"] {
-    animation: deck-arc-flash 480ms ease-out both;
-  }
-  @keyframes deck-arc-flash {
-    0% {
-      opacity: 0.95;
-      stroke-width: 2.5;
-    }
-    25% {
-      opacity: 1;
-      stroke-width: 5;
-    }
-    100% {
-      opacity: 0.95;
-      stroke-width: 2.5;
-    }
-  }
-
-  /* the scan bar riding the wipe front when a board card powers on —
-     horizontal for a top-down wipe, vertical for a sideways one */
-  .deck-scan-bar {
-    position: absolute;
-    pointer-events: none;
-    will-change: transform, opacity;
-  }
-  .deck-scan-bar-h {
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 2px;
-    background: linear-gradient(
-      90deg,
-      hsl(var(--primary) / 0),
-      hsl(var(--primary) / 0.9) 20%,
-      hsl(var(--primary) / 0.9) 80%,
-      hsl(var(--primary) / 0)
-    );
-    box-shadow: 0 0 10px 1px hsl(var(--primary) / 0.45);
-  }
-  .deck-scan-bar-v {
-    left: 0;
-    top: 0;
-    bottom: 0;
-    width: 2px;
-    background: linear-gradient(
-      180deg,
-      hsl(var(--primary) / 0),
-      hsl(var(--primary) / 0.9) 20%,
-      hsl(var(--primary) / 0.9) 80%,
-      hsl(var(--primary) / 0)
-    );
-    box-shadow: 0 0 10px 1px hsl(var(--primary) / 0.45);
-  }
-  /* the launch's last beat: one scan down the whole board, brighter */
-  .deck-board-sweep {
-    height: 3px;
-    z-index: 5;
-    box-shadow: 0 0 18px 2px hsl(var(--primary) / 0.55);
-  }
-  /* the targeting frame's corner brackets, before a card fills in */
-  .deck-reveal-bracket {
-    border: 0 solid hsl(var(--primary));
-    filter: drop-shadow(0 0 3px hsl(var(--primary) / 0.6));
-  }
-  .deck-reveal-bracket[data-corner="tl"] {
-    border-top-width: 1.5px;
-    border-left-width: 1.5px;
-  }
-  .deck-reveal-bracket[data-corner="tr"] {
-    border-top-width: 1.5px;
-    border-right-width: 1.5px;
-  }
-  .deck-reveal-bracket[data-corner="bl"] {
-    border-bottom-width: 1.5px;
-    border-left-width: 1.5px;
-  }
-  .deck-reveal-bracket[data-corner="br"] {
-    border-bottom-width: 1.5px;
-    border-right-width: 1.5px;
-  }
-
-  /*
-   * The board as a display case (lib/deckDepth.ts). The board element sets
-   * the perspective; each slot's wrapper carries its depth as custom
-   * properties and ONE transform rule turns them into a plane in front of
-   * (or behind) the back wall, turned toward the centre, swayed by the
-   * pointer (`--deck-px/--deck-py`, written by useDeckParallax) and scaled
-   * back so neighbours never overlap. Cards inside the case are glass slabs
-   * — a ground of the theme's card colour, blurred, with a shadow that
-   * lands on the floor — because a hairline frame alone has no depth to
-   * show. Transform, opacity and filter only: nothing here reaches layout.
-   */
-  .deck-board-3d {
-    perspective: 1400px;
-    perspective-origin: 50% 42%;
-    --deck-px: 0px;
-    --deck-py: 0px;
-  }
-  .deck-slot-3d {
-    transform: translate3d(
-        calc(var(--slot-dx, 0px) + var(--deck-px) * var(--slot-par, 1)),
-        calc(var(--slot-dy, 0px) + var(--deck-py) * var(--slot-par, 1)),
-        var(--slot-z, 0px)
-      )
-      rotateY(var(--slot-ry, 0deg)) scale(var(--slot-scale, 1));
-    transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
-    will-change: transform;
-  }
-  .deck-board-3d .deck-card {
-    background: hsl(var(--card) / 0.5);
-    backdrop-filter: blur(14px) saturate(1.05);
-    -webkit-backdrop-filter: blur(14px) saturate(1.05);
-    border-radius: 6px;
-    box-shadow:
-      0 18px 34px -18px rgb(var(--scrim-rgb) / 0.55),
-      0 2px 0 -1px hsl(var(--primary) / 0.08) inset;
-  }
-  :root:not(.dark) .deck-board-3d .deck-card {
-    background: hsl(var(--card) / 0.62);
-    box-shadow:
-      0 18px 30px -18px rgb(var(--scrim-rgb) / 0.35),
-      0 1px 0 0 rgb(255 255 255 / 0.5) inset;
-  }
-  /* Cards behind the wall's plane read softer, like things further away. */
-  .deck-slot-far .deck-card {
-    background: hsl(var(--card) / 0.34);
-  }
-  /* The floor: a plane laid flat, receding from the viewer to the wall. */
-  .deck-floor {
-    position: absolute;
-    left: -12%;
-    right: -12%;
-    top: 46%;
-    height: 120%;
-    transform-origin: 50% 0;
-    transform: rotateX(76deg);
-    pointer-events: none;
-    z-index: -1;
-    overflow: hidden;
-    border-radius: 50% / 6%;
-    mask-image: linear-gradient(180deg, transparent, rgb(0 0 0 / 0.85) 14%, rgb(0 0 0 / 0.5) 50%, transparent 92%);
-    -webkit-mask-image: linear-gradient(180deg, transparent, rgb(0 0 0 / 0.85) 14%, rgb(0 0 0 / 0.5) 50%, transparent 92%);
-  }
-  .deck-floor-sheen {
-    position: absolute;
-    inset: 0;
-    background:
-      radial-gradient(ellipse at 50% 0%, hsl(var(--primary) / 0.18), transparent 55%),
-      linear-gradient(180deg, hsl(var(--background) / 0.35), hsl(var(--background) / 0.75));
-  }
-  :root:not(.dark) .deck-floor-sheen {
-    background:
-      radial-gradient(ellipse at 50% 0%, hsl(var(--primary) / 0.1), transparent 55%),
-      linear-gradient(180deg, hsl(var(--background) / 0.45), hsl(var(--background) / 0.85));
-  }
-  /* The mascot's ground shadow: it stands on the floor, not in the air. */
-  .deck-orb-ground {
-    position: absolute;
-    left: 14%;
-    right: 14%;
-    bottom: 2%;
-    height: 9%;
-    border-radius: 50%;
-    /* One shadow for both themes: the scrim channel already flips. */
-    background: radial-gradient(
-      ellipse at 50% 50%,
-      rgb(var(--scrim-rgb) / 0.45),
-      transparent 70%
-    );
-    filter: blur(6px);
-    z-index: -1;
-    pointer-events: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .deck-slot-3d {
-      transition: none;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .deck-ring-tick[data-ignite="true"],
-    .deck-ring-bezel[data-ignite="true"],
-    .deck-gate-arc,
-    .deck-ring-sweep,
-    .deck-ring-ping,
-    .deck-boot-line,
-    .deck-boot-caret,
-    .deck-boot-dots span,
-    .deck-boot-letter,
-    [data-leaving="true"] .deck-ring-tick,
-    [data-leaving="true"] .deck-gate-arc,
-    .deck-launch-flash,
-    .deck-launch-ring,
-    .deck-handoff-flare,
-    .deck-handoff-wave {
-      animation: none !important;
-    }
-    .deck-ring-tick[data-ignite="true"] {
-      opacity: var(--tick-opacity, 0.4);
-    }
-    .deck-ring-bezel[data-ignite="true"],
-    .deck-gate-arc[data-state="ok"][data-fresh="true"] {
-      stroke-dasharray: none;
-      stroke-dashoffset: 0;
-    }
-    .deck-boot-letter,
-    .deck-boot-dots span {
-      opacity: 1;
-    }
-    .deck-ring-ping {
-      display: none;
-    }
-  }
 }
 
 @layer components {
@@ -3139,6 +2485,14 @@ textarea:not(:focus)::selection {
    animation start and finish.
    ---------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
+  .thread-title-skeleton {
+    background-image: none;
+    background-color: hsl(var(--foreground) / 0.11);
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
@@ -3317,4 +2671,87 @@ textarea:not(:focus)::selection {
 @keyframes live-window-in {
   from { transform: translateX(32px); opacity: 0; }
   to { transform: none; opacity: 1; }
+}
+
+/* Profile view: crisp staggered entrance for stats, weekly activity bars and
+   insights. GPU-only (opacity + transform); globally disabled under
+   prefers-reduced-motion above. */
+.profile-stat-in {
+  animation: profile-stat-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.profile-bar-in {
+  transform-origin: bottom;
+  animation: profile-bar-in 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.profile-insight-in {
+  animation: profile-stat-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes profile-stat-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes profile-bar-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.15);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+/* Coding thread title: sleek skeleton bar while waiting for the coding CLI
+   to generate its native title, and a slim fading caret during the hand-typed
+   title reveal. */
+.thread-title-skeleton {
+  display: block;
+  width: min(62%, 152px);
+  min-width: 88px;
+  height: 10px;
+  border-radius: 9999px;
+  background-image: linear-gradient(
+    90deg,
+    hsl(var(--foreground) / 0.08) 0%,
+    hsl(var(--foreground) / 0.18) 50%,
+    hsl(var(--foreground) / 0.08) 100%
+  );
+  background-size: 220% 100%;
+  background-position: 100% 0;
+  animation: thread-title-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes thread-title-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+.thread-title-caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 0.95em;
+  margin-left: 1px;
+  vertical-align: -0.12em;
+  border-radius: 1px;
+  background-color: currentColor;
+  opacity: 0.65;
+  transition: opacity 180ms ease-out;
+}
+
+.thread-title-caret-done {
+  opacity: 0;
 }

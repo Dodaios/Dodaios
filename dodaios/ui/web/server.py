@@ -14,15 +14,30 @@ Explicitly NOT here:
 from __future__ import annotations
 
 import asyncio
-import mimetypes
+import gzip
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, MutableMapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from loguru import logger
+
+try:
+    import orjson as _orjson_module
+except ImportError:  # The base install uses the standard fallback.
+    _orjson = None
+else:
+    _orjson = _orjson_module
+
+try:
+    import brotli as _brotli_module
+except ImportError:  # The base install uses the standard fallback.
+    _brotli = None
+else:
+    _brotli = _brotli_module
 
 from dodaios import __version__
 from dodaios.core.bus import EventBus, get_default_bus
@@ -35,11 +50,6 @@ from dodaios.core.events import (
 from dodaios.terminal import PtyManager
 
 from .fast_bootstrap import dist_file  # noqa: F401 -- patched via this module
-from .spa_build import (
-    missing_build_watch,  # noqa: F401 -- patched via this module
-    )
-from .surface_security import SurfaceSecurity, set_browser_login_required
-
 from .server_parts.app_setup import AppSetupMixin
 from .server_parts.background import BackgroundServicesMixin, _follow_main_saved  # noqa: F401
 from .server_parts.boot_stacks import BootStacksMixin
@@ -51,6 +61,10 @@ from .server_parts.static_assets import (  # noqa: F401
     _SpaFallbackRoute,
 )
 from .server_parts.websocket import WebSocketMixin
+from .spa_build import (
+    missing_build_watch,  # noqa: F401 -- patched via this module
+)
+from .surface_security import SurfaceSecurity, set_browser_login_required
 
 if TYPE_CHECKING:
     import uvicorn
@@ -60,14 +74,167 @@ DIST_DIR = WEB_DIR / "dist"
 INDEX_FILE = DIST_DIR / "index.html"
 ASSETS_DIR = DIST_DIR / "assets"
 
-# The app ships 3D models and AVIF images; Windows' MIME registry does not
-# know these types, and a wrong type makes the WebView refuse them.
-for _suffix, _media_type in (
-    (".avif", "image/avif"),
-    (".glb", "model/gltf-binary"),
-    (".hdr", "image/vnd.radiance"),
-):
-    mimetypes.add_type(_media_type, _suffix)
+# Minimum uncompressed payload size for dynamic HTTP compression.
+_COMPRESS_MIN_BYTES = 1024
+_COMPRESSIBLE_PREFIXES = (
+    "application/json",
+    "text/",
+    "application/javascript",
+    "image/svg+xml",
+    "application/xml",
+)
+
+
+class _FastJSONResponse(JSONResponse):
+    """``JSONResponse`` backed by ``orjson`` when installed, stdlib fallback otherwise."""
+
+    def render(self, content: Any) -> bytes:
+        if _orjson is not None:
+            return _orjson.dumps(
+                content,
+                option=_orjson.OPT_NON_STR_KEYS,
+                default=str,
+            )
+        return super().render(content)
+
+
+def _select_encoding(accept_encoding: str) -> str | None:
+    if not accept_encoding:
+        return None
+    lower = accept_encoding.lower()
+    if _brotli is not None and "br" in lower and "br;q=0" not in lower:
+        return "br"
+    if "gzip" in lower and "gzip;q=0" not in lower:
+        return "gzip"
+    return None
+
+
+def _is_compressible_type(content_type: str) -> bool:
+    ct = content_type.split(";", 1)[0].strip().lower()
+    if not ct or ct == "text/event-stream":
+        return False
+    return ct.startswith(_COMPRESSIBLE_PREFIXES)
+
+
+def _compress_bytes(body: bytes, encoding: str) -> bytes:
+    if encoding == "br" and _brotli is not None:
+        return _brotli.compress(body, quality=1)
+    return gzip.compress(body, compresslevel=1)
+
+
+def _compress_start_headers(
+    headers: list[tuple[bytes, bytes]], encoding: str, length: int
+) -> list[tuple[bytes, bytes]]:
+    out: list[tuple[bytes, bytes]] = []
+    has_vary_ae = False
+    for name, value in headers:
+        lname = name.lower()
+        if lname == b"content-length":
+            continue
+        if lname == b"etag" and not value.startswith((b"W/", b"w/")):
+            out.append((name, b"W/" + value))
+            continue
+        if lname == b"vary":
+            if b"accept-encoding" in value.lower():
+                has_vary_ae = True
+                out.append((name, value))
+            else:
+                has_vary_ae = True
+                out.append((name, value + b", Accept-Encoding"))
+            continue
+        out.append((name, value))
+    out.append((b"content-encoding", encoding.encode("ascii")))
+    out.append((b"content-length", str(length).encode("ascii")))
+    if not has_vary_ae:
+        out.append((b"vary", b"Accept-Encoding"))
+    return out
+
+
+class _CompressionMiddleware:
+    """Pure-ASGI selective Brotli/GZip compression for non-streaming text/JSON responses.
+
+    Skips WebSockets, SSE, already-encoded bodies, non-compressible binary MIME types,
+    multi-chunk streaming responses, and payloads smaller than ``_COMPRESS_MIN_BYTES``.
+    """
+
+    def __init__(
+        self, app: Callable[[MutableMapping[str, Any], Any, Any], Awaitable[None]]
+    ) -> None:
+        self.app = app
+
+    async def __call__(
+        self, scope: MutableMapping[str, Any], receive: Any, send: Any
+    ) -> None:
+        if scope.get("type") != "http" or scope.get("method") == "HEAD":
+            await self.app(scope, receive, send)
+            return
+
+        accept = ""
+        for raw_name, raw_val in scope.get("headers", ()):
+            if bytes(raw_name).lower() == b"accept-encoding":
+                accept = bytes(raw_val).decode("latin-1", errors="ignore")
+                break
+        encoding = _select_encoding(accept)
+        if encoding is None:
+            await self.app(scope, receive, send)
+            return
+
+        held_start: dict[str, Any] | None = None
+        passthrough = False
+
+        async def wrapped_send(message: dict[str, Any]) -> None:
+            nonlocal held_start, passthrough
+            msg_type = message.get("type")
+            if msg_type == "http.response.start":
+                status = int(message.get("status", 200))
+                raw_headers = [(bytes(k), bytes(v)) for k, v in message.get("headers", ())]
+                ctype = ""
+                already_encoded = False
+                for k, v in raw_headers:
+                    lk = k.lower()
+                    if lk == b"content-encoding":
+                        already_encoded = True
+                        break
+                    if lk == b"content-type":
+                        ctype = v.decode("latin-1", errors="ignore")
+                if (
+                    already_encoded
+                    or status in (204, 304)
+                    or not _is_compressible_type(ctype)
+                ):
+                    passthrough = True
+                    await send(message)
+                    return
+                held_start = {**message, "headers": raw_headers}
+                return
+
+            if msg_type == "http.response.body" and held_start is not None:
+                start_msg = held_start
+                held_start = None
+                body = bytes(message.get("body", b""))
+                more_body = bool(message.get("more_body", False))
+                if more_body or len(body) < _COMPRESS_MIN_BYTES:
+                    passthrough = True
+                    await send(start_msg)
+                    await send(message)
+                    return
+                compressed = _compress_bytes(body, encoding)
+                if len(compressed) >= len(body):
+                    await send(start_msg)
+                    await send(message)
+                    return
+                new_headers = _compress_start_headers(
+                    start_msg["headers"], encoding, len(compressed)
+                )
+                await send({**start_msg, "headers": new_headers})
+                await send({**message, "body": compressed})
+                return
+
+            await send(message)
+
+        await self.app(scope, receive, wrapped_send)
+        if held_start is not None and not passthrough:
+            await send(held_start)
 
 # Max time a single WS push to one browser client may take. A healthy
 # localhost ``send_json`` is sub-50 ms; exceeding this means the client is
@@ -294,6 +461,7 @@ class WebServer(
         app = FastAPI(
             title="Dodaios — Admin/UI API",
             version=__version__,
+            default_response_class=_FastJSONResponse,
             # Swagger UI on ``/api/_swagger`` — the semantic ``/api/docs``
             # path belongs to the doc-browser router (see docs_routes.py).
             # Development only, and no ReDoc page at all: both stock pages
@@ -303,6 +471,9 @@ class WebServer(
             redoc_url=None,
             openapi_url="/api/openapi.json",
         )
+        # Inner compression layer (runs inside SurfaceSecurity so hostile hosts
+        # and unauthenticated requests are rejected before any compression work).
+        app.add_middleware(_CompressionMiddleware)
 
         # CORS only for the Vite dev server — production serves the frontend
         # from dist/ and needs no cross-origin requests.

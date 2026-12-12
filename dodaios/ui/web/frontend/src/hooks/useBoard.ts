@@ -94,10 +94,36 @@ export interface BoardRecords {
 // Fetchers
 // ----------------------------------------------------------------------
 
+const SUMMARY_CACHE_KEY = "dodaios.board.summary.v1";
+
+function readCachedSummary(): BoardSummary | undefined {
+  try {
+    const raw = window.localStorage.getItem(SUMMARY_CACHE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as Partial<BoardSummary> | null;
+    if (!parsed || !parsed.totals || typeof parsed.streak_days !== "number") {
+      return undefined;
+    }
+    return parsed as BoardSummary;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeCachedSummary(data: BoardSummary): void {
+  try {
+    window.localStorage.setItem(SUMMARY_CACHE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota / private-mode errors.
+  }
+}
+
 async function fetchSummary(): Promise<BoardSummary> {
   const res = await fetch("/api/board/personal/summary");
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+  const data: BoardSummary = await res.json();
+  writeCachedSummary(data);
+  return data;
 }
 
 async function fetchHeatmap(days = 365): Promise<BoardHeatmap> {
@@ -144,15 +170,19 @@ async function triggerRefresh(): Promise<{ ok: boolean; triggered: boolean }> {
  * pull-to-refresh, NO slot-machine UX — just deterministic polling
  * plus a manual refresh button that invalidates the same query.
  */
+export const boardSummaryQuery = {
+  queryKey: ["board", "summary"] as const,
+  queryFn: fetchSummary,
+  initialData: readCachedSummary,
+  initialDataUpdatedAt: 0,
+  // Live indicators: poll fast so spoken words climb visibly. The backend
+  // re-aggregates on read (TTL-gated), so each poll reflects sessions.db.
+  refetchInterval: 8_000,
+  staleTime: 4_000,
+};
+
 export function useBoardSummary() {
-  return useQuery({
-    queryKey: ["board", "summary"],
-    queryFn: fetchSummary,
-    // Live indicators: poll fast so spoken words climb visibly. The backend
-    // re-aggregates on read (TTL-gated), so each poll reflects sessions.db.
-    refetchInterval: 8_000,
-    staleTime: 4_000,
-  });
+  return useQuery(boardSummaryQuery);
 }
 
 export function useBoardHeatmap(days = 365) {

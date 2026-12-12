@@ -112,6 +112,8 @@ async function startShell(appUrl, cdpPort, profile) {
     env: {
       ...process.env,
       DODAIOS_APP_URL: appUrl,
+      // Only the isolated test profile needs a loopback debugging endpoint.
+      DODAIOS_ALLOW_CDP: "1",
       DODAIOS_ELECTRON_CDP_PORT: String(cdpPort),
       DODAIOS_ELECTRON_USER_DATA: profile,
       DODAIOS_ELECTRON_NO_SANDBOX: process.platform === "linux" ? "1" : "0",

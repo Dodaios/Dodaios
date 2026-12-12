@@ -29,11 +29,14 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Protocol
 
+from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 from dodaios.rsi import domains
 
 __all__ = [
@@ -182,6 +185,11 @@ class DiskFiles:
         return _files_with(self.root, word, stop_at)
 
 
+_HOUSE_CHECKS_TTL_S: Final[float] = 60.0
+_HOUSE_CHECKS_CACHE: dict[str, tuple[float, list[str]]] = {}
+_HOUSE_CHECKS_LOCK = threading.Lock()
+
+
 def house_checks(folder: str | Path, *, files: RepoFiles | None = None) -> list[str]:
     """The commands a project's own files call the check of a change.
 
@@ -190,6 +198,14 @@ def house_checks(folder: str | Path, *, files: RepoFiles | None = None) -> list[
     only; no command is run. ``files``: read there instead of the folder on disk.
     """
     root = Path(folder).expanduser()
+    use_cache = files is None
+    cache_key = str(root)
+    if use_cache:
+        now = time.monotonic()
+        with _HOUSE_CHECKS_LOCK:
+            cached = _HOUSE_CHECKS_CACHE.get(cache_key)
+            if cached is not None and now - cached[0] < _HOUSE_CHECKS_TTL_S:
+                return list(cached[1])
     files = files if files is not None else DiskFiles(root)
     found: list[str] = []
 
@@ -212,6 +228,9 @@ def house_checks(folder: str | Path, *, files: RepoFiles | None = None) -> list[
             add(commands.shown(list(argv)))
     except Exception:  # noqa: BLE001 - no detectable test command is an answer too
         log.debug("brief facts: test command detection failed for %s", root, exc_info=True)
+    if use_cache:
+        with _HOUSE_CHECKS_LOCK:
+            _HOUSE_CHECKS_CACHE[cache_key] = (time.monotonic(), list(found))
     return found
 
 
@@ -270,7 +289,13 @@ def _files_with(root: Path, word: str, stop_at: float) -> list[str] | None:
     try:
         got = subprocess.run(  # noqa: S603 - fixed argv, a read-only search
             ["git", "-C", str(root), "grep", "-I", "-i", "-l", "-F", "-e", word],  # noqa: S607
-            capture_output=True, text=True, timeout=min(_GREP_TIMEOUT_S, left), check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+            timeout=min(_GREP_TIMEOUT_S, left),
+            check=False,
         )
     except (OSError, subprocess.SubprocessError):  # no git or too slow: no answer
         return None
@@ -297,6 +322,29 @@ def _scan_for(
     return found
 
 
+def _collect_word_hits(
+    files: RepoFiles, words: list[str], paths: frozenset[str], stop_at: float
+) -> dict[str, list[str]]:
+    """Map each search word to matching paths, running disk git-grep calls concurrently."""
+    if isinstance(files, DiskFiles) and len(words) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(words))) as pool:
+            futures = {word: pool.submit(files.files_with, word, stop_at) for word in words}
+            raw_hits = {word: fut.result() for word, fut in futures.items()}
+        if any(found is None for found in raw_hits.values()):
+            return _scan_for(files, words, paths, stop_at)
+        return {
+            word: list(filter(paths.__contains__, found or ()))
+            for word, found in raw_hits.items()
+        }
+    hits: dict[str, list[str]] = {}
+    for word in words:
+        found = files.files_with(word, stop_at)
+        if found is None:
+            return _scan_for(files, words, paths, stop_at)
+        hits[word] = list(filter(paths.__contains__, found))
+    return hits
+
+
 def _content_candidates(
     files: RepoFiles, text: str, paths: frozenset[str], *, deadline_s: float
 ) -> list[str]:
@@ -313,14 +361,7 @@ def _content_candidates(
     words = terms.search_words(text, limit=_MAX_SEARCH_WORDS)
     if not words or not paths or deadline_s <= 0:
         return []
-    stop_at = time.monotonic() + deadline_s
-    hits: dict[str, list[str]] = {}
-    for word in words:
-        found = files.files_with(word, stop_at)
-        if found is None:
-            hits = _scan_for(files, words, paths, stop_at)
-            break
-        hits[word] = list(filter(paths.__contains__, found))
+    hits = _collect_word_hits(files, words, paths, time.monotonic() + deadline_s)
     scores: dict[str, float] = {}
     matched: dict[str, int] = {}
     for word, holding in hits.items():

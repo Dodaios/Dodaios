@@ -6,7 +6,7 @@
 .factory-root {
   --factory-ink: #f3e2c2;
   --factory-dim: #a8926e;
-  --factory-glass: rgba(18, 12, 8, 0.82);
+  --factory-glass: rgba(18, 12, 8, 0.9);
   --factory-edge: rgba(190, 140, 70, 0.34);
   --factory-amber: #ffbf3d;
   --factory-good: #74e39b;
@@ -73,7 +73,6 @@
   border-radius: 8px;
   background: var(--factory-glass);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(10px);
 }
 
 .factory-beta-badge {
@@ -109,9 +108,8 @@
   overflow: hidden;
   border: 1.5px solid rgba(255, 196, 66, 0.85);
   border-radius: 10px;
-  background: rgba(20, 12, 6, 0.92);
+  background: rgba(20, 12, 6, 0.95);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.65), 0 0 28px rgba(255, 180, 40, 0.18);
-  backdrop-filter: blur(12px);
 }
 
 .factory-beta-stripe {
@@ -185,7 +183,6 @@
   font-size: 12px;
   font-weight: 600;
   line-height: 1.2;
-  backdrop-filter: blur(6px);
   transition: background-color 0.12s, border-color 0.12s;
 }
 
@@ -285,7 +282,6 @@
   background: var(--factory-glass);
   font-size: 13px;
   font-weight: 600;
-  backdrop-filter: blur(6px);
 }
 
 .factory-hint {
@@ -323,7 +319,6 @@
   border-radius: 8px;
   background: var(--factory-glass);
   color: var(--factory-ink);
-  backdrop-filter: blur(8px);
   animation: factory-buzz 0.5s ease-out 1;
 }
 
@@ -610,9 +605,8 @@
   flex-direction: column;
   border: 1px solid rgba(230, 170, 90, 0.5);
   border-radius: 10px;
-  background: rgba(12, 8, 5, 0.94);
+  background: rgba(12, 8, 5, 0.96);
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(10px);
 }
 
 .factory-viewer-head {
@@ -705,7 +699,6 @@
   border: 1px solid var(--factory-edge);
   border-radius: 8px;
   background: var(--factory-glass);
-  backdrop-filter: blur(8px);
 }
 
 .factory-cam-btn {
@@ -744,7 +737,6 @@
   border: 1px solid var(--factory-edge);
   border-radius: 8px;
   background: var(--factory-glass);
-  backdrop-filter: blur(8px);
   pointer-events: auto;
 }
 

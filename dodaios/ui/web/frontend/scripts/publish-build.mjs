@@ -2,7 +2,16 @@ import { copyFile, mkdir, open, readFile, readdir, rename, rm, writeFile } from 
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
-export const ASSET_GRACE_MS = 24 * 60 * 60 * 1000;
+/**
+ * How long retired hashed chunks stay on disk after a rebuild so open windows
+ * can finish lazy-loading chunks before reloading. Capped to 15 minutes AND at
+ * most 2 retired build generations so `dist/assets/` stays lean (~215 MB) rather
+ * than hoarding dozens of redundant multi-megabyte builds over 24 hours.
+ */
+export const ASSET_GRACE_MS = 15 * 60 * 1000;
+export const MAX_RETIRED_GENERATIONS = 2;
+
+const HASHED_ASSET_RE = /-[A-Za-z0-9_-]{8}\.[a-z0-9]+(?:\.(?:br|gz))?$/;
 
 async function filesIn(directory, prefix = "") {
   const files = [];
@@ -65,7 +74,8 @@ async function publishLocked(staging, destination, now) {
   await replaceFile(path.join(staging, "index.html"), path.join(destination, "index.html"));
 
   // Start the grace period when an asset is retired, not at its original build
-  // time. Even a month-old window can finish a call across today's first build.
+  // time. Keep at most MAX_RETIRED_GENERATIONS retirement timestamps within
+  // ASSET_GRACE_MS so rapid rebuilds never hoard hundreds of megabytes.
   const ledgerPath = path.join(path.dirname(destination), ".frontend-retired-assets.json");
   let retired = {};
   try {
@@ -74,18 +84,33 @@ async function publishLocked(staging, destination, now) {
   } catch (error) {
     if (error.code !== "ENOENT") console.warn("Resetting unreadable retired-asset ledger", error);
   }
-  const next = {};
-  for (const file of await readdir(path.join(destination, "assets"), { withFileTypes: true })) {
-    // Only generated hashed files; public assets and nested directories stay.
-    if (!file.isFile() || !/-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/.test(file.name)) continue;
+
+  const assetsDir = path.join(destination, "assets");
+  const candidates = [];
+  for (const file of await readdir(assetsDir, { withFileTypes: true })) {
+    // Only generated hashed files (plus their .br/.gz sidecars); public assets stay.
+    if (!file.isFile() || !HASHED_ASSET_RE.test(file.name)) continue;
     if (names.has(`assets/${file.name}`)) continue;
     const since = Number.isFinite(retired[file.name]) ? retired[file.name] : now;
-    if (now - since >= ASSET_GRACE_MS) {
-      await rm(path.join(destination, "assets", file.name), { force: true });
+    candidates.push({ name: file.name, since });
+  }
+
+  const freshGenerations = [...new Set(
+    candidates
+      .filter((entry) => now - entry.since < ASSET_GRACE_MS)
+      .map((entry) => entry.since),
+  )].sort((a, b) => b - a);
+  const keptGenerations = new Set(freshGenerations.slice(0, MAX_RETIRED_GENERATIONS));
+
+  const next = {};
+  for (const entry of candidates) {
+    if (now - entry.since >= ASSET_GRACE_MS || !keptGenerations.has(entry.since)) {
+      await rm(path.join(assetsDir, entry.name), { force: true });
     } else {
-      next[file.name] = since;
+      next[entry.name] = entry.since;
     }
   }
+
   const temporaryLedger = `${ledgerPath}.${randomUUID()}.tmp`;
   try {
     await writeFile(temporaryLedger, JSON.stringify(next));

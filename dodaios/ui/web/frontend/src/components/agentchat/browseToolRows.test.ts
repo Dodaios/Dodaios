@@ -27,11 +27,13 @@ function row(id: string, category: ToolChoice["category"], extra: Partial<ToolCh
 }
 
 const CATALOG: ToolChoice[] = [
-  row("plugin:gmail", "plugins", { brand: "gmail", label: "Gmail" }),
+  row("plugin:gitlab", "plugins", { brand: "gitlab", label: "GitLab" }),
   row("plugin:notion", "plugins", { brand: "notion", label: "Notion", available: false }),
   row("skill:humanizer", "skills"),
   row("skill:t-gliche-github-triage", "skills"),
-  row("skill:gmail", "skills"),
+  row("skill:peer-build", "skills"),
+  row("skill:planner-builder", "skills"),
+  row("skill:gitlab", "skills"),
   row("skill:memory-save", "skills", { description: "DEPRECATED since B5 and disabled." }),
   row("skill:plugin-shopify", "skills"),
   row("skill:cli-gcloud", "skills"),
@@ -54,9 +56,11 @@ describe("browseToolRows", () => {
   it("keeps connectors, the person's skills and the tools worth naming, in plain words", () => {
     const shown = browseToolRows(CATALOG);
     expect(shown.map((r) => r.id)).toEqual([
-      "plugin:gmail",
+      "plugin:gitlab",
       "skill:humanizer",
       "skill:t-gliche-github-triage",
+      "skill:peer-build",
+      "skill:planner-builder",
       "tool:society_browser",
       "tool:search_web",
       "tool:memory-search",

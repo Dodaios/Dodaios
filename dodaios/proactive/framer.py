@@ -268,6 +268,7 @@ def deterministic_frame(
         fingerprint=candidate.fingerprint,
         material_state_hash=candidate.material_state_hash,
         score_summary=_score_summary(decision),
+        draft=dict(candidate.draft) if candidate.draft is not None else None,
     )
 
 

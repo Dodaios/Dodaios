@@ -50,7 +50,6 @@ from dodaios.agent_chat.runner_cli.agy import (
 from dodaios.agent_chat.runner_cli.base import (
     _CLAUDE_CODE_RUNNERS,
     _REMOTE_PLANNING,
-    _TURN_SEATS,
     CLI_BINARIES,
     CliPlan,
     CliUnavailable,
@@ -90,8 +89,12 @@ from dodaios.agent_chat.runner_cli.cursor import _CursorState, translate_cursor_
 from dodaios.agent_chat.runner_cli.kimi import _KimiState, translate_kimi_line
 from dodaios.agent_chat.runner_cli.opencode import _OpenCodeState, translate_opencode_line
 from dodaios.agent_chat.runner_cli.plans import _PLANNERS, _release_plan
+from dodaios.agent_chat.runner_cli.titles import (
+    _CliTitleTracker,
+    _finish_cli_title,
+    _sync_cli_title,
+)
 from dodaios.agent_chat.speed import apply_speed
-from dodaios.agent_chat.thread_model import ModelWatch
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _READLINE_LIMIT: Final[int] = 16 * 1024 * 1024
@@ -191,6 +194,24 @@ class _Outcome:
     #: words: a 429 a tool hit is not the model's limit.
     tool_error: bool = False
 
+    def merged_with(self, later: _Outcome) -> _Outcome:
+        """Combine usage, cost, and vendor session across a resumed run."""
+        usage = dict(self.usage)
+        for key, value in later.usage.items():
+            usage[key] = usage.get(key, 0) + value
+        cost: float | None = None
+        if self.cost_usd is not None or later.cost_usd is not None:
+            cost = (self.cost_usd or 0.0) + (later.cost_usd or 0.0)
+        return _Outcome(
+            later.status,
+            later.error,
+            usage,
+            cost,
+            later.vendor_session or self.vendor_session,
+            later.limit,
+            later.tool_error,
+        )
+
 
 def _note_lead_input(
     plan: CliPlan,
@@ -232,9 +253,7 @@ async def _turn_model_ladder(
     """Check the selected coding-thread model against the launching account's catalog."""
     model_ladder: list[str] | tuple[str, ...] | None = None
     if runner == "codex-cli" and placement is None:
-        models = await asyncio.to_thread(
-            _rc.read_codex_models, required_model=session.model
-        )
+        models = await asyncio.to_thread(_rc.read_codex_models, required_model=session.model)
         if session.model and (
             models is None or not any(row["id"] == session.model for row in models)
         ):
@@ -398,10 +417,20 @@ async def _run_cli_once(
             "your workspace on the main computer.\n</jarvis_remote_context>\n\n" + user_text
         )
 
+    mcp_proxy_base: str | None = None
+    if placement is None and _survives_restart(handle, identity):
+        from dodaios.agent_chat import turn_host_client
+
+        mcp_proxy_base = await turn_host_client.ensure_mcp_proxy(dodaios_harness.direct_base_url())
+
     try:
-        with cli_catalog_scope(
-            cwd=cwd,
-            ignore_user_config=identity is not None or bool(getattr(handle, "gateway_only", False)),
+        with (
+            dodaios_harness.use_mcp_base(mcp_proxy_base),
+            cli_catalog_scope(
+                cwd=cwd,
+                ignore_user_config=identity is not None
+                or bool(getattr(handle, "gateway_only", False)),
+            ),
         ):
             model_ladder = await _turn_model_ladder(runner, session, placement, handle)
             plan: CliPlan
@@ -468,10 +497,12 @@ async def _run_cli_once(
                 # A thread that plans may go on in "Bypass permissions".
                 allow_bypass_after_plan(plan.argv, runner, session)
                 if runner in _CLAUDE_CODE_RUNNERS:
+                    from dodaios.agent_chat.draft_cards import tell_claude_code as tell_drafts
                     from dodaios.agent_chat.thread_visuals import tell_claude_code
 
-                    # A coding thread draws pictures; its agent is told so.
+                    # A coding thread draws pictures and outbound draft cards; its agent is told so.
                     tell_claude_code(plan.argv, session)
+                    tell_drafts(plan.argv)
                     from dodaios.briefs import standing
 
                     # A thread an agent opened takes work orders: the rules for them.
@@ -523,18 +554,6 @@ async def _run_cli_once(
     tree = None
     #: Where a remote thread's folder went for this turn (``remote.Placement``).
     moved: Any = None
-    if (
-        placement is None
-        and plan.proc is None
-        and (
-            getattr(handle, "goal_turn", False)
-            or (session.surface == "society" and session.permission_mode == "plan")
-            or plan.acp is not None
-        )
-    ):
-        from dodaios.core.process_tree import make_process_tree
-
-        tree = make_process_tree("chat-controlled-cli")
     proc: Any
     if plan.proc is not None:
         proc = plan.proc
@@ -556,30 +575,31 @@ async def _run_cli_once(
             return _Outcome("error", remote_err, {}, None, None)
     else:
         hosted = None
-        if tree is None and plan.acp is None and _survives_restart(handle, identity):
+        if _survives_restart(handle, identity):
             from dodaios.agent_chat import turn_host_client
+            from dodaios.agent_chat.runner_cli.turn import hosted_spawn_args, hosted_turn_meta
 
+            hosted_stdin, close_on = hosted_spawn_args(plan)
             hosted = await turn_host_client.spawn(
                 plan.argv,
                 cwd=str(cwd),
                 env=plan.env,
-                # The host writes the handshake and the prompt itself, so a
-                # restart between spawn and feed cannot leave the CLI waiting.
-                stdin=(
-                    (plan.control_init or "") + plan.stdin_text
-                    if plan.stdin_text is not None
-                    else None
-                ),
+                stdin=hosted_stdin,
                 keep_stdin=plan.keep_stdin,
-                meta=_hosted_meta(handle, runner, plan, cwd, started_at),
-                # Claude Code keeps reading stdin after its result line. This
-                # process closes it once the turn is over; the host does when
-                # no app has read the turn for a while, so the CLI still ends.
-                close_stdin_on="result" if plan.keep_stdin and plan.shape == "claude" else "",
+                meta=hosted_turn_meta(handle, runner, plan, cwd, started_at, identity=identity),
+                close_stdin_on=close_on,
             )
         if hosted is not None:
             proc = hosted
         else:
+            if (
+                getattr(handle, "goal_turn", False)
+                or (session.surface == "society" and session.permission_mode == "plan")
+                or plan.acp is not None
+            ):
+                from dodaios.core.process_tree import make_process_tree
+
+                tree = make_process_tree("chat-controlled-cli")
             proc = await _rc._spawn_child(plan, cwd, tree, runner)
             if isinstance(proc, _Outcome):
                 return proc
@@ -593,6 +613,8 @@ async def _run_cli_once(
         placement=placement,
         tree=tree,
         bridge=bridge,
+        title_prompt=user_text,
+        is_identity=identity is not None,
     )
     if moved is not None:
         from dodaios.agent_chat import remote_thread_sync
@@ -605,16 +627,22 @@ async def _run_cli_once(
 def _survives_restart(handle: TurnHandle, identity: Any) -> bool:
     """Whether this turn's CLI runs in the turn host and outlives an app restart.
 
-    Threads in the Agentic IDE (surface ``agent``) only: their CLI is a plain
-    coding agent whose whole turn is its own process. A turn running AS
-    Jarvis (``identity``), a goal or a tool-less helper turn depends on state
-    that lives in this process (MCP tool context, approval bridge, goal
-    control) and would lose it across a restart, so it stays a child here.
+    Coding threads (surface ``agent``, no assistant identity) and lead-assistant
+    CLI turns (surface ``jarvis``, including side threads) run in the turn host
+    so an app restart carries them on instead of aborting them. Native goal
+    turns, tool-less helper turns, and gateway-only task turns still run as
+    children of this process.
     """
     session = handle.session
+    surface = getattr(session, "surface", "")
+    if surface == "agent":
+        surface_ok = identity is None
+    elif surface == "jarvis":
+        surface_ok = True
+    else:
+        surface_ok = False
     return (
-        getattr(session, "surface", "") == "agent"
-        and identity is None
+        surface_ok
         and not getattr(handle, "goal_turn", False)
         and not getattr(handle, "tools_disabled", False)
         and not getattr(handle, "gateway_only", False)
@@ -624,21 +652,9 @@ def _survives_restart(handle: TurnHandle, identity: Any) -> bool:
 def _hosted_meta(
     handle: TurnHandle, runner: str, plan: CliPlan, cwd: Path, started_at: float
 ) -> dict[str, Any]:
-    """What a hosted turn needs to be carried on after an app restart."""
-    return {
-        "session_id": handle.session.session_id,
-        "turn_id": handle.turn_id,
-        "runner": runner,
-        "shape": plan.shape,
-        "keep_stdin": plan.keep_stdin,
-        "control": plan.control_init is not None,
-        "vendor_session": plan.vendor_session,
-        "discover": plan.discover is not None,
-        "codex_home": plan.env.get("CODEX_HOME", ""),
-        "seats": dict(_TURN_SEATS.get() or {}),
-        "cwd": str(cwd),
-        "started_at": started_at,
-    }
+    from dodaios.agent_chat.runner_cli.turn import hosted_turn_meta
+
+    return hosted_turn_meta(handle, runner, plan, cwd, started_at)
 
 
 async def _spawn_child(
@@ -700,6 +716,43 @@ def _remember_cli_commands(handle: TurnHandle, runner: str, obj: dict[str, Any])
         log.debug("agent chat %s: command list not kept: %s", handle.turn_id, exc)
 
 
+def _init_cli_state(
+    handle: TurnHandle,
+    proc: Any,
+    plan: CliPlan,
+    runner: str,
+    vendor_session: str | None,
+) -> tuple[Any, Any]:
+    """Build and attach telemetry to the stream translator or ACP state for one turn."""
+    from dodaios.agent_chat.usage_watch import configure_state_telemetry
+
+    if plan.acp is not None:
+        state: Any = plan.acp
+        translate: Any = None
+        # A planner does not know the turn it plans for.
+        state.turn_id = state.turn_id or handle.turn_id
+        state.run = run_tag(proc)
+        if state.on_commands is None:
+            from dodaios.agent_chat import typeahead as _typeahead
+
+            state.on_commands = lambda cmds, _r=runner, _cwd=handle.session.cwd: (
+                _typeahead.remember_cli_commands(_r, _cwd, cmds)
+            )
+    else:
+        make_state, translate = _SHAPES[plan.shape]
+        state = make_state(handle.turn_id, vendor_session)
+        if isinstance(state, _CodexState):
+            state.run = run_tag(proc)
+        if runner == "grok-cli" and isinstance(state, _ClaudeState):
+            state.grok = True
+        elif runner == "claude-cli" and isinstance(state, _ClaudeState):
+            state.usage_home = plan.env.get("CLAUDE_CONFIG_DIR", "")
+    configure_state_telemetry(
+        state, runner, str(getattr(handle.session, "model", "") or ""), handle.turn_id
+    )
+    return state, translate
+
+
 async def _drive_cli(
     handle: TurnHandle,
     proc: Any,
@@ -712,6 +765,8 @@ async def _drive_cli(
     tree: Any,
     bridge: Any | None,
     timeout_s: float | None = _TURN_TIMEOUT_S,
+    title_prompt: str = "",
+    is_identity: bool = False,
 ) -> _Outcome:
     """Read a started CLI to its end: translate, answer, and judge the outcome.
 
@@ -739,34 +794,24 @@ async def _drive_cli(
         and plan.shape == "claude"
         and bool(getattr(proc, "stdin_after_result", not hosted))
     )
-    if plan.acp is not None:
-        state: Any = plan.acp
-        translate: Any = None
-        # A planner does not know the turn it plans for.
-        state.turn_id = state.turn_id or handle.turn_id
-        state.run = run_tag(proc)
-        if state.on_commands is None:
-            from dodaios.agent_chat import typeahead as _typeahead
+    state, translate = _init_cli_state(handle, proc, plan, runner, vendor_session)
+    from dodaios.agent_chat.usage_watch import TurnTelemetry
 
-            state.on_commands = lambda cmds, _r=runner, _cwd=handle.session.cwd: (
-                _typeahead.remember_cli_commands(_r, _cwd, cmds)
-            )
-    else:
-        make_state, translate = _SHAPES[plan.shape]
-        state = make_state(handle.turn_id, vendor_session)
-        if isinstance(state, _CodexState):
-            state.run = run_tag(proc)
-        if runner == "grok-cli" and isinstance(state, _ClaudeState):
-            state.grok = True
-        elif runner == "claude-cli" and isinstance(state, _ClaudeState):
-            state.usage_home = plan.env.get("CLAUDE_CONFIG_DIR", "")
-    model_watch = ModelWatch(handle, runner, plan.env, state, local=placement is None)
+    telemetry = TurnTelemetry(
+        handle,
+        runner,
+        plan.env,
+        state,
+        resume=plan.vendor_session,
+        local=placement is None,
+    )
     # Lines that are not the CLI's JSON — a banner, a warning, the whole
     # answer of a plain-text CLI — shown as they come, and kept as the answer
     # of last resort when the stream said nothing else.
     plain: list[str] = []
     plain_id = f"plain-{handle.turn_id}"
     stderr_tail: list[str] = []
+    grace_kill: asyncio.TimerHandle | None = None
 
     def _provider_error() -> str | None:
         signal = plan.provider_failure
@@ -801,9 +846,16 @@ async def _drive_cli(
                 {"turn_id": handle.turn_id, "message_id": plain_id, "text": line + "\n"},
             )
         )
+        await telemetry.note_plain(line + "\n")
 
     #: The conversation id the session row already holds.
     kept_conversation = [getattr(session, "vendor_session", None)]
+    title_tracker = _CliTitleTracker(
+        handle, session, plan, runner,
+        title_prompt=title_prompt, is_identity=is_identity, local=placement is None,
+    )
+    title_tracker.start()
+    kept_title = title_tracker.kept
 
     def _keep_conversation() -> None:
         # The CLI names its conversation in its first lines. The session takes
@@ -811,10 +863,19 @@ async def _drive_cli(
         # left the thread without it, and the next message then started a new
         # conversation that knew nothing of the work so far (2026-11-12).
         named = getattr(state, "vendor_session", None)
-        if not named or named == kept_conversation[0] or handle.on_conversation is None:
+        if not named:
+            return
+        title_tracker.note_vendor_session(str(named))
+        if named == kept_conversation[0] or handle.on_conversation is None:
             return
         kept_conversation[0] = named
         handle.on_conversation(str(named))
+
+    def _arm_acp_exit() -> None:
+        nonlocal grace_kill
+        _close_stdin()
+        if grace_kill is None:
+            grace_kill = asyncio.get_running_loop().call_later(_rc._ACP_EXIT_GRACE_S, _kill, proc)
 
     async def _pump_stdout() -> None:
         nonlocal grace_kill, status, error_text
@@ -864,10 +925,20 @@ async def _drive_cli(
             if not isinstance(obj, dict):
                 continue
             if replay:
-                if obj.get("type") not in ("control_request", "control_response"):
-                    translate(obj, state)
-                    _keep_conversation()
-                    _note_settled()
+                await replay_hosted_object(
+                    obj,
+                    plan=plan,
+                    state=state,
+                    translate=translate,
+                    replay_acp_io=replay_acp_io,
+                    title_tracker=title_tracker,
+                    keep_conversation=_keep_conversation,
+                    sync_title=lambda: _sync_cli_title(
+                        handle, session, kept_title, getattr(state, "cli_title", "")
+                    ),
+                    note_settled=_note_settled,
+                    on_acp_result=_arm_acp_exit,
+                )
                 continue
             if plan.acp is not None:
                 if _provider_error() or handle.cancel.is_set():
@@ -876,19 +947,14 @@ async def _drive_cli(
                     continue
                 await plan.acp.on_message(obj, acp_io)
                 _keep_conversation()
+                await _sync_cli_title(handle, session, kept_title, getattr(state, "cli_title", ""))
                 if plan.acp.saw_result:
                     if tracker is not None:
                         # Last look at its children while the runtime still
                         # lives: once it exits, detached ones are orphans.
                         tracker.snapshot()
                     # The prompt answered; closing stdin lets the runtime exit.
-                    # One that keeps running anyway (a child holding the pipe)
-                    # is ended so the chat is not held busy by a finished turn.
-                    _close_stdin()
-                    if grace_kill is None:
-                        grace_kill = asyncio.get_running_loop().call_later(
-                            _rc._ACP_EXIT_GRACE_S, _kill, proc
-                        )
+                    _arm_acp_exit()
                     _note_settled()
                 continue
             if plan.control_init is not None:
@@ -896,16 +962,22 @@ async def _drive_cli(
                     await _answer_control_request(obj)
                     continue
                 if obj.get("type") == "control_response":
-                    # The CLI's answer to our handshake (its command list):
-                    # kept for the thread's "/" picker, never shown on the
-                    # timeline and not a line to translate.
-                    _remember_cli_commands(handle, runner, obj)
+                    await title_tracker.on_control_response(
+                        obj,
+                        state,
+                        handle,
+                        session,
+                        _note_settled,
+                        on_handshake=lambda frame: _remember_cli_commands(handle, runner, frame),
+                    )
                     continue
             if obj.get("type") == "system" and obj.get("subtype") in ("init", "commands_changed"):
                 _remember_cli_commands(handle, runner, obj)
             for ev in translate(obj, state):
                 await handle.emit(ev)
             _keep_conversation()
+            await _sync_cli_title(handle, session, kept_title, getattr(state, "cli_title", ""))
+            await title_tracker.maybe_request(obj, _write_stdin)
             if (
                 plan.keep_stdin
                 and not stdin_outlives_result
@@ -920,6 +992,14 @@ async def _drive_cli(
         # end without waiting for the process (``_RESULT_EXIT_GRACE_S``). A
         # task opened again (a woken agent starts one) takes that back.
         if _answer_settled(state):
+            if title_tracker.should_hold_stdin(
+                stdin_outlives_result=stdin_outlives_result,
+                cancelled=handle.cancel.is_set(),
+                proc=proc,
+                note_settled=_note_settled,
+            ):
+                settled.clear()
+                return
             if plan.keep_stdin and plan.acp is None:
                 # Nothing is left to say to it; closing stdin lets the CLI
                 # exit. Until here it stayed open: an agent that waits for
@@ -1184,7 +1264,12 @@ async def _drive_cli(
         if plan.provider_failure is not None:
             # Revoke inference before waiting for the runtime to acknowledge stop.
             plan.provider_failure.cancel()
-        if plan.acp is None or hosted or proc.returncode is not None:
+        if (
+            plan.acp is None
+            or proc.returncode is not None
+            or getattr(proc, "detached", False)
+            or getattr(proc, "handed_over", False)
+        ):
             return
         frame = plan.acp.cancel_frame()
         if frame is None:
@@ -1285,7 +1370,10 @@ async def _drive_cli(
                 bridge.note_cli_approval(chat_ref, name)
             return str(decision)
 
+    from dodaios.agent_chat.runner_cli.turn import ReplayAcpIO, replay_hosted_object
+
     acp_io = _AcpIO()
+    replay_acp_io = ReplayAcpIO()
     gate_decider = None
     if plan.acp is not None:
         from dodaios.agent_runtimes import native_gate
@@ -1302,7 +1390,6 @@ async def _drive_cli(
             )
 
         native_gate.register(handle.session.session_id, gate_decider)
-    grace_kill: asyncio.TimerHandle | None = None
     settled = asyncio.Event()
 
     async def _watch_missing_wake() -> None:
@@ -1396,7 +1483,7 @@ async def _drive_cli(
     stall_watcher = asyncio.create_task(_watch_stall())
     hint_watcher = asyncio.create_task(_watch_grok_idle())
     wake_watcher = asyncio.create_task(_watch_missing_wake())
-    model_watch.start()
+    await telemetry.start()
     natural: asyncio.Task[None] | None = None
     #: The turn ended on its answer, maybe before the process exited.
     ended_on_answer = False
@@ -1442,7 +1529,7 @@ async def _drive_cli(
         stall_watcher.cancel()
         hint_watcher.cancel()
         wake_watcher.cancel()
-        await model_watch.stop()
+        await telemetry.stop()
         # Nothing the process prints from here on reaches this turn: lines
         # after its answer can no longer change what was translated.
         for task in (natural, pump, drain, feeder):
@@ -1458,38 +1545,19 @@ async def _drive_cli(
         )
         if grace_kill is not None:
             grace_kill.cancel()
+        title_tracker.cancel()
 
-        def _cleanup() -> None:
-            if tracker is not None:
-                tracker.close()
-            if tree is not None:
-                tree.close()
-            _release_plan(plan)
-
-        detached = bool(getattr(proc, "detached", False))
-        reap_later = (
-            ended_on_answer
-            and proc.returncode is None
-            and not detached
-            # Another app process carries a handed-over turn on: never reap it.
-            and not getattr(proc, "handed_over", False)
+        reap_later = await _finalize_cli_proc(
+            proc,
+            session_id=session.session_id,
+            turn_id=handle.turn_id,
+            runner=runner,
+            hosted=hosted,
+            ended_on_answer=ended_on_answer,
+            plan=plan,
+            tracker=tracker,
+            tree=tree,
         )
-        if reap_later:
-            # The answer is in: the turn ends now, the CLI finishes its own
-            # shutdown (or is killed after a grace) behind it.
-            _linger(
-                session.session_id,
-                lambda hurry: _reap_after_answer(
-                    hurry, proc, handle.turn_id, runner, hosted, _cleanup
-                ),
-            )
-        else:
-            if proc.returncode is None and not detached:
-                _kill(proc)
-                if not await _exited_within(proc, _KILL_WAIT_S):
-                    log.warning("Agent CLI did not reap after cancellation")
-            _cleanup()
-            _close_pipes(proc)
 
     if hosted and getattr(proc, "handed_over", False):
         from dodaios.agent_chat.turn_host_client import TurnHandedOver
@@ -1563,9 +1631,6 @@ async def _drive_cli(
             if probed:
                 status, error_text = "error", probed
 
-    await model_watch.finish()
-    usage = dict(state.usage)
-    cost_usd = getattr(state, "cost_usd", None)
     vendor_session = state.vendor_session or vendor_session
     if (
         vendor_session is None
@@ -1575,30 +1640,19 @@ async def _drive_cli(
     ):
         # A CLI that never said which conversation it opened: ask its store.
         vendor_session = await asyncio.to_thread(plan.discover, cwd, started_at)
-    result_text = str(getattr(state, "result_text", "") or "")
-    plain_tail = "".join(plain)
-    if not state.emitted_text and result_text.strip():
-        await handle.emit(
-            make_event(
-                "assistant_text",
-                {
-                    "turn_id": handle.turn_id,
-                    "message_id": f"result-{handle.turn_id}",
-                    "text": result_text,
-                },
-            )
-        )
-    elif not state.emitted_text and plain_tail.strip():
-        await handle.emit(
-            make_event(
-                "assistant_text",
-                {
-                    "turn_id": handle.turn_id,
-                    "message_id": plain_id,
-                    "text": plain_tail.strip(),
-                },
-            )
-        )
+    await telemetry.finish(vendor_session)
+    usage = dict(state.usage)
+    cost_usd = getattr(state, "cost_usd", None)
+    await _finish_cli_title(
+        handle,
+        session,
+        kept_title,
+        state,
+        vendor_session,
+        local=placement is None,
+        tracker=title_tracker,
+    )
+    await _emit_fallback_text(handle, state, plain, plain_id)
 
     if plan.shape == "codex" and vendor_session:
         delivered = await _deliver_codex_images(handle, plan.env, vendor_session, started_at)
@@ -1617,6 +1671,80 @@ async def _drive_cli(
         signal if isinstance(signal, LimitSignal) and signal.hit else None,
         tool_error=bool(error_text) and error_text in not_the_cli,
     )
+
+
+async def _finalize_cli_proc(
+    proc: Any,
+    *,
+    session_id: str,
+    turn_id: str,
+    runner: str,
+    hosted: bool,
+    ended_on_answer: bool,
+    plan: CliPlan,
+    tracker: Any,
+    tree: Any,
+) -> bool:
+    """Reap, detach, or linger the CLI process after its stream ends; return ``reap_later``."""
+
+    def _cleanup() -> None:
+        if tracker is not None:
+            tracker.close()
+        if tree is not None:
+            tree.close()
+        _release_plan(plan)
+
+    detached = bool(getattr(proc, "detached", False))
+    handed_over = bool(getattr(proc, "handed_over", False))
+    reap_later = ended_on_answer and proc.returncode is None and not detached and not handed_over
+    if reap_later:
+        _linger(
+            session_id,
+            lambda hurry: _reap_after_answer(hurry, proc, turn_id, runner, hosted, _cleanup),
+        )
+        return True
+    if proc.returncode is None and not detached and not handed_over:
+        _kill(proc)
+        if not await _exited_within(proc, _KILL_WAIT_S):
+            log.warning("Agent CLI did not reap after cancellation")
+    if detached or handed_over:
+        if tracker is not None:
+            tracker.close()
+        if tree is not None:
+            tree.close()
+    else:
+        _cleanup()
+    _close_pipes(proc)
+    return False
+
+
+async def _emit_fallback_text(
+    handle: TurnHandle, state: Any, plain: list[str], plain_id: str
+) -> None:
+    """Emit final result or captured plain text when no stream chunks arrived."""
+    if state.emitted_text:
+        return
+    result_text = str(getattr(state, "result_text", "") or "")
+    if result_text.strip():
+        await handle.emit(
+            make_event(
+                "assistant_text",
+                {
+                    "turn_id": handle.turn_id,
+                    "message_id": f"result-{handle.turn_id}",
+                    "text": result_text,
+                },
+            )
+        )
+        return
+    plain_tail = "".join(plain).strip()
+    if plain_tail:
+        await handle.emit(
+            make_event(
+                "assistant_text",
+                {"turn_id": handle.turn_id, "message_id": plain_id, "text": plain_tail},
+            )
+        )
 
 
 def _answer_settled(state: Any) -> bool:

@@ -1,0 +1,680 @@
+{
+  "credits": {
+    "npm:dlv@1.1.3": "Jason Miller (developit/dlv)",
+    "npm:guid-typescript@1.0.9": "nicolas (NicolasDeveloper/guid-typescript)",
+    "npm:stackback@0.0.2": "Roman Shtylman (shtylman/node-stackback)",
+    "npm:stats-gl@2.4.2": "Renaud Rohlinger (RenaudRohlinger/stats-gl)",
+    "pypi:browser-use-sdk@3.4.2": "Browser Use Cloud Python SDK (https://browser-use.com)",
+    "pypi:fetch-use@0.4.0": "Browser-Use (browser-use/fetch-use)"
+  },
+  "documents": {
+    "dodaios/assets/browser/LICENSE.browser-use": "Browser automation helper (https://github.com/browser-use/browser-use)",
+    "dodaios/assets/lexicon/SOURCES.txt": "Speech dictionary",
+    "dodaios/assets/vad/LICENSE": "Silero voice activity detection (https://github.com/snakers4/silero-vad)",
+    "dodaios/assets/wakeword/NOTICE.txt": "Wake-word feature extractors",
+    "dodaios/skills/builtin/skill-creator/LICENSE.txt": "Skill creation reference guide (https://github.com/anthropics/skills/tree/main/skills/skill-creator). Dodaios added local usage notes.",
+    "external-licenses/sources/CC-BY-4.0.txt": "https://github.com/spdx/license-list-data/blob/v3.26.0/text/CC-BY-4.0.txt",
+    "external-licenses/sources/CC-BY-NC-SA-4.0.txt": "https://github.com/spdx/license-list-data/blob/v3.26.0/text/CC-BY-NC-SA-4.0.txt",
+    "external-licenses/sources/CC0-1.0.txt": "https://github.com/spdx/license-list-data/blob/v3.26.0/text/CC0-1.0.txt",
+    "external-licenses/sources/Unlicense.txt": "https://github.com/spdx/license-list-data/blob/v3.26.0/text/Unlicense.txt",
+    "unreal/FjordWorks/SourceArt/Station/SOURCES.md": "Station source art (repository only)",
+    "unreal/FjordWorks/SourceArt/Terrain/NOTICE.txt": "Terrain source art (repository only)"
+  },
+  "identify": {
+    "npm:fuzzy@0.1.3": "MIT",
+    "npm:khroma@2.1.0": "MIT",
+    "npm:webgl-constants@1.1.1": "MIT",
+    "pypi:clr-loader@0.3.1": "MIT",
+    "pypi:mypy-extensions@1.1.0": "MIT",
+    "pypi:pocket-tts@2.1.0": "MIT",
+    "pypi:pocket-tts@3.3.0": "MIT",
+    "pypi:pycaw@20251023": "MIT"
+  },
+  "local": [
+    "dodaios",
+    "dodaios-sdk"
+  ],
+  "notices": [
+    "Adapted code and icons retain the licenses in NOTICE, third_party/ and the frontend notices.",
+    "Speech server 0.2.12 (speech-to-speech on PyPI, Apache-2.0). Local patches adjust",
+    "manual response control and voice language selection. No upstream endorsement is implied.",
+    "KayKit Character Pack: Adventurers 1.0, Kay Lousberg, CC0-1.0. Modified rigs, clips and",
+    "meshes are documented under frontend/src/assets/society/figures/SOURCES.md.",
+    "CC0 artwork collections include Simple Icons, gilbarbara/logos and Poly Haven.",
+    "Trademarks remain with their owners. No permission for unrelated use is implied.",
+    "The Creative Commons texts below include terms under review for models.",
+    "The inventory identifies registry archives. An archive can omit its own notices.",
+    "The MIT and ISC author credits identified as standard terms use package metadata.",
+    "They are not original copyright statements. See the review list for missing notices.",
+    "Python Xlib port, LiuLang, based on work by Peter Liljenberg and contributors.",
+    "MouseInfo, Al Sweigart, GPL version 3 or later. See the GPL text indexed below."
+  ],
+  "open": {
+    "marks": "Confirm the redistribution basis for Cal.com, Higgsfield, Cartesia, Inworld and LiteLLM artwork.",
+    "media": "Confirm rights records for demo media, original art, ringback and benchmark clips before external reuse.",
+    "models": "Verify each downloaded voice, translation and stop detection model, including CC BY attribution and disabled NC entries, before caching in a release.",
+    "native": "Check exact FFmpeg, codec, eSpeak, Qt, GPU, system, browser and interpreter binaries, corresponding sources and relinking rights for each platform.",
+    "wakeword": "Confirm the license of both shared feature models before commercial use."
+  },
+  "pinned_assets": {
+    "dodaios/assets/vad/silero_vad.onnx": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
+    "dodaios/assets/wakeword/embedding_model.onnx": "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f",
+    "dodaios/assets/wakeword/melspectrogram.onnx": "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f"
+  },
+  "review": {
+    "npm:@vscode/codicons@0.0.40": {
+      "declared": "CC-BY-4.0",
+      "reasons": [
+        "Review terms: CC-BY-4.0"
+      ]
+    },
+    "npm:caniuse-lite@1.0.30001813": {
+      "declared": "CC-BY-4.0",
+      "reasons": [
+        "Review terms: CC-BY-4.0"
+      ]
+    },
+    "npm:dlv@1.1.3": {
+      "declared": "MIT",
+      "reasons": [
+        "Archive lacks original notice. Standard terms and author credit only. Confirm copyright."
+      ]
+    },
+    "npm:dompurify@3.5.1": {
+      "declared": "(MPL-2.0 OR Apache-2.0)",
+      "reasons": [
+        "Review terms: (MPL-2.0 OR Apache-2.0)"
+      ]
+    },
+    "npm:electron@45.6.1": {
+      "declared": "MIT",
+      "reasons": [
+        "On-demand desktop runtime. Preserve upstream Chromium notices and inspect FFmpeg."
+      ]
+    },
+    "npm:guid-typescript@1.0.9": {
+      "declared": "ISC",
+      "reasons": [
+        "Archive lacks original notice. Standard terms and author credit only. Confirm copyright."
+      ]
+    },
+    "npm:stackback@0.0.2": {
+      "declared": "MIT",
+      "reasons": [
+        "Archive lacks original notice. Standard terms and author credit only. Confirm copyright."
+      ]
+    },
+    "npm:stats-gl@2.4.2": {
+      "declared": "MIT",
+      "reasons": [
+        "Archive lacks original notice. Standard terms and author credit only. Confirm copyright."
+      ]
+    },
+    "pypi:asyncssh@2.24.0": {
+      "declared": "EPL-2.0 OR GPL-2.0-or-later",
+      "reasons": [
+        "Review terms: EPL-2.0 OR GPL-2.0-or-later"
+      ]
+    },
+    "pypi:av@15.1.0": {
+      "declared": "BSD-3-Clause",
+      "reasons": [
+        "Review FFmpeg and codec build terms separately."
+      ]
+    },
+    "pypi:av@17.1.0": {
+      "declared": "BSD-3-Clause",
+      "reasons": [
+        "Review FFmpeg and codec build terms separately."
+      ]
+    },
+    "pypi:browser-use-sdk@3.4.2": {
+      "declared": "MIT",
+      "reasons": [
+        "Archive lacks original notice. Standard terms and author credit only. Confirm copyright."
+      ]
+    },
+    "pypi:certifi@2026.10.23": {
+      "declared": "MPL-2.0",
+      "reasons": [
+        "Review terms: MPL-2.0"
+      ]
+    },
+    "pypi:fetch-use@0.4.0": {
+      "declared": "MIT",
+      "reasons": [
+        "Archive lacks original notice. Standard terms and author credit only. Confirm copyright."
+      ]
+    },
+    "pypi:hypothesis@6.156.9": {
+      "declared": "MPL-2.0",
+      "reasons": [
+        "Review terms: MPL-2.0"
+      ]
+    },
+    "pypi:mouseinfo@0.1.3": {
+      "declared": "GPLv3+",
+      "reasons": [
+        "Review terms: GPLv3+",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives",
+        "GPL-3.0-or-later, Al Sweigart. Standard GPL text supplied separately."
+      ]
+    },
+    "pypi:num2words@0.5.14": {
+      "declared": "LGPL",
+      "reasons": [
+        "Review terms: LGPL",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:numpy@2.1.3": {
+      "declared": "BSD License",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:numpy@2.3.5": {
+      "declared": "BSD License",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:numpy@2.5.3": {
+      "declared": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:nvidia-cublas-cu12@12.9.2.10": {
+      "declared": "LicenseRef-NVIDIA-Proprietary",
+      "reasons": [
+        "Review terms: LicenseRef-NVIDIA-Proprietary"
+      ]
+    },
+    "pypi:nvidia-cuda-nvrtc-cu12@12.9.86": {
+      "declared": "LicenseRef-NVIDIA-Proprietary",
+      "reasons": [
+        "Review terms: LicenseRef-NVIDIA-Proprietary"
+      ]
+    },
+    "pypi:nvidia-cudnn-cu12@9.24.0.43": {
+      "declared": "UNKNOWN",
+      "reasons": [
+        "Review terms: UNKNOWN",
+        "NVIDIA SDK agreement in wheel. Review redistribution grant."
+      ]
+    },
+    "pypi:opencv-python@5.0.0.93": {
+      "declared": "Apache 2.0",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives",
+        "Review FFmpeg and codec build terms separately."
+      ]
+    },
+    "pypi:paho-mqtt@2.1.0": {
+      "declared": "EPL-2.0 OR BSD-3-Clause",
+      "reasons": [
+        "Review terms: EPL-2.0 OR BSD-3-Clause"
+      ]
+    },
+    "pypi:pathspec@1.1.1": {
+      "declared": "Mozilla Public License 2.0 (MPL 2.0)",
+      "reasons": [
+        "Review terms: Mozilla Public License 2.0 (MPL 2.0)"
+      ]
+    },
+    "pypi:pillow@12.3.0": {
+      "declared": "MIT-CMU",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:pillow@13.0.0": {
+      "declared": "MIT-CMU",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:proxy-tools@0.1.0": {
+      "declared": "MIT",
+      "reasons": [
+        "Metadata says MIT. Source and upstream text say BSD. Confirm terms."
+      ]
+    },
+    "pypi:pyinstaller-hooks-contrib@2026.6": {
+      "declared": "Apache Software License / GNU General Public License v2 (GPLv2)",
+      "reasons": [
+        "Review terms: Apache Software License / GNU General Public License v2 (GPLv2)",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:pyinstaller@6.21.0": {
+      "declared": "GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+      "reasons": [
+        "Review terms: GPLv2-or-later with a special exception which allows to use PyInstaller to build and distribute non-free programs (including commercial ones)",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:pymsgbox@2.0.1": {
+      "declared": "GNU General Public License v3 or later (GPLv3+)",
+      "reasons": [
+        "Review terms: GNU General Public License v3 or later (GPLv3+)",
+        "GPL classifier conflicts with BSD license file. Confirm terms."
+      ]
+    },
+    "pypi:pynput@1.8.2": {
+      "declared": "LGPLv3",
+      "reasons": [
+        "Review terms: LGPLv3",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:pypiwin32@223": {
+      "declared": "UNKNOWN",
+      "reasons": [
+        "Review terms: UNKNOWN",
+        "Missing full license evidence"
+      ]
+    },
+    "pypi:pyside6-addons@6.11.2": {
+      "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "reasons": [
+        "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+      ]
+    },
+    "pypi:pyside6-essentials@6.11.2": {
+      "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "reasons": [
+        "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+      ]
+    },
+    "pypi:pystray@0.19.5": {
+      "declared": "LGPLv3",
+      "reasons": [
+        "Review terms: LGPLv3",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:python-dateutil@2.9.0.post0": {
+      "declared": "Dual License",
+      "reasons": [
+        "Review terms: Dual License"
+      ]
+    },
+    "pypi:python-telegram-bot@22.8": {
+      "declared": "LGPL-3.0-only",
+      "reasons": [
+        "Review terms: LGPL-3.0-only",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:python-xlib@0.33": {
+      "declared": "LGPLv2+",
+      "reasons": [
+        "Review terms: LGPLv2+",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:python3-xlib@0.15": {
+      "declared": "GPLv2",
+      "reasons": [
+        "Review terms: GPLv2",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives",
+        "GPLv2 metadata. Some source headers permit later versions. Verify all files."
+      ]
+    },
+    "pypi:pywin32@312": {
+      "declared": "PSF",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:scipy@1.17.1": {
+      "declared": "BSD License",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:scipy@1.18.0": {
+      "declared": "BSD License",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:scipy@1.18.1": {
+      "declared": "BSD License",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:setuptools@84.1.0": {
+      "declared": "MIT",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:setuptools@84.2.1": {
+      "declared": "MIT",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:sherpa-onnx-core@1.13.4": {
+      "declared": "Apache-2.0",
+      "reasons": [
+        "Review eSpeak integration and GPL source obligations."
+      ]
+    },
+    "pypi:sherpa-onnx-core@1.13.8": {
+      "declared": "Apache-2.0",
+      "reasons": [
+        "Review eSpeak integration and GPL source obligations."
+      ]
+    },
+    "pypi:sherpa-onnx@1.13.4": {
+      "declared": "Apache licensed, as found in the LICENSE file",
+      "reasons": [
+        "Review eSpeak integration and GPL source obligations."
+      ]
+    },
+    "pypi:sherpa-onnx@1.13.8": {
+      "declared": "Apache licensed, as found in the LICENSE file",
+      "reasons": [
+        "Review eSpeak integration and GPL source obligations."
+      ]
+    },
+    "pypi:shiboken6@6.11.2": {
+      "declared": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "reasons": [
+        "Review terms: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+      ]
+    },
+    "pypi:soxr@1.1.0": {
+      "declared": "LGPL-2.1-or-later",
+      "reasons": [
+        "Review terms: LGPL-2.1-or-later",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:torch@2.13.0": {
+      "declared": "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT",
+      "reasons": [
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    },
+    "pypi:tqdm@4.68.3": {
+      "declared": "MPL-2.0 AND MIT",
+      "reasons": [
+        "Review terms: MPL-2.0 AND MIT"
+      ]
+    },
+    "pypi:tqdm@4.70.0": {
+      "declared": "MPL-2.0 AND MIT",
+      "reasons": [
+        "Review terms: MPL-2.0 AND MIT"
+      ]
+    },
+    "pypi:tqdm@4.70.1": {
+      "declared": "MPL-2.0 AND MIT",
+      "reasons": [
+        "Review terms: MPL-2.0 AND MIT"
+      ]
+    },
+    "pypi:win10toast-click@0.1.2": {
+      "declared": "GNU General Public License v3 (GPLv3)",
+      "reasons": [
+        "Review terms: GNU General Public License v3 (GPLv3)",
+        "Check embedded copyleft or use restrictions, exceptions and alternatives"
+      ]
+    }
+  },
+  "risks": {
+    "npm:dlv@1.1.3": "Archive lacks original notice. Standard terms and author credit only. Confirm copyright.",
+    "npm:electron@45.6.1": "On-demand desktop runtime. Preserve upstream Chromium notices and inspect FFmpeg.",
+    "npm:guid-typescript@1.0.9": "Archive lacks original notice. Standard terms and author credit only. Confirm copyright.",
+    "npm:stackback@0.0.2": "Archive lacks original notice. Standard terms and author credit only. Confirm copyright.",
+    "npm:stats-gl@2.4.2": "Archive lacks original notice. Standard terms and author credit only. Confirm copyright.",
+    "pypi:av@15.1.0": "Review FFmpeg and codec build terms separately.",
+    "pypi:av@17.1.0": "Review FFmpeg and codec build terms separately.",
+    "pypi:browser-use-sdk@3.4.2": "Archive lacks original notice. Standard terms and author credit only. Confirm copyright.",
+    "pypi:fetch-use@0.4.0": "Archive lacks original notice. Standard terms and author credit only. Confirm copyright.",
+    "pypi:mouseinfo@0.1.3": "GPL-3.0-or-later, Al Sweigart. Standard GPL text supplied separately.",
+    "pypi:nvidia-cudnn-cu12@9.24.0.43": "NVIDIA SDK agreement in wheel. Review redistribution grant.",
+    "pypi:opencv-python@5.0.0.93": "Review FFmpeg and codec build terms separately.",
+    "pypi:proxy-tools@0.1.0": "Metadata says MIT. Source and upstream text say BSD. Confirm terms.",
+    "pypi:pymsgbox@2.0.1": "GPL classifier conflicts with BSD license file. Confirm terms.",
+    "pypi:python3-xlib@0.15": "GPLv2 metadata. Some source headers permit later versions. Verify all files.",
+    "pypi:sherpa-onnx-core@1.13.4": "Review eSpeak integration and GPL source obligations.",
+    "pypi:sherpa-onnx-core@1.13.8": "Review eSpeak integration and GPL source obligations.",
+    "pypi:sherpa-onnx@1.13.4": "Review eSpeak integration and GPL source obligations.",
+    "pypi:sherpa-onnx@1.13.8": "Review eSpeak integration and GPL source obligations."
+  },
+  "samples": {
+    "pynacl": "1.6.2",
+    "sqlalchemy": "2.1.10",
+    "torch": "2.13.0",
+    "torchaudio": "2.11.0"
+  },
+  "standard": [
+    "(Apache-2.0 AND BSD-3-Clause)",
+    "(BSD-3-Clause AND Apache-2.0)",
+    "(MIT AND Zlib)",
+    "0BSD",
+    "3-Clause BSD License",
+    "Apache 2",
+    "Apache 2.0",
+    "Apache License 2.0",
+    "Apache License, Version 2.0",
+    "Apache Software License",
+    "Apache licensed, as found in the LICENSE file",
+    "Apache-2.0",
+    "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT",
+    "Apache-2.0 AND BSD-2-Clause",
+    "Apache-2.0 AND MIT",
+    "Apache-2.0 OR BSD-2-Clause",
+    "Apache-2.0 OR BSD-3-Clause",
+    "BSD",
+    "BSD 3-Clause License",
+    "BSD 3-Clause OR Apache-2.0",
+    "BSD 3-clause",
+    "BSD License",
+    "BSD license (see license.txt for details), Copyright (c) 2000-2025, ReportLab Inc.",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+    "BlueOak-1.0.0",
+    "CC0-1.0",
+    "ISC",
+    "ISC License",
+    "ISC License (ISCL)",
+    "MIT",
+    "MIT AND ISC",
+    "MIT AND PSF-2.0",
+    "MIT License",
+    "MIT OR Apache-2.0",
+    "MIT license",
+    "MIT-0",
+    "MIT-CMU",
+    "OFL-1.1",
+    "PSF",
+    "PSF-2.0",
+    "Unlicense"
+  ],
+  "supplements": [
+    {
+      "file": "external-licenses/sources/pywinrt.txt",
+      "packages": [
+        "pypi:winrt-*@3.2.1"
+      ],
+      "source": "https://github.com/pywinrt/pywinrt/blob/v3.2.1/LICENSE"
+    },
+    {
+      "file": "external-licenses/sources/loguru.txt",
+      "packages": [
+        "pypi:loguru@0.7.3"
+      ],
+      "source": "https://github.com/Delgan/loguru/blob/0.7.3/LICENSE"
+    },
+    {
+      "file": "external-licenses/sources/primp.txt",
+      "packages": [
+        "pypi:primp@1.3.1"
+      ],
+      "source": "https://github.com/deedy5/primp/blob/v1.3.1/LICENSE"
+    },
+    {
+      "file": "external-licenses/sources/ctranslate2.txt",
+      "packages": [
+        "pypi:ctranslate2@4.8.1"
+      ],
+      "source": "https://github.com/OpenNMT/CTranslate2/blob/v4.8.1/LICENSE"
+    },
+    {
+      "file": "external-licenses/sources/proxy.txt",
+      "packages": [
+        "pypi:proxy-tools@0.1.0"
+      ],
+      "source": "https://github.com/jtushman/proxy_tools/blob/master/LICENSE.txt"
+    },
+    {
+      "file": "external-licenses/sources/pygetwindow.txt",
+      "packages": [
+        "pypi:pygetwindow@0.0.9"
+      ],
+      "source": "https://github.com/asweigart/PyGetWindow/blob/master/LICENSE.txt"
+    },
+    {
+      "file": "external-licenses/sources/saxes.txt",
+      "packages": [
+        "npm:saxes@6.0.0"
+      ],
+      "source": "https://github.com/lddubeau/saxes/blob/v6.0.0/LICENSE"
+    },
+    {
+      "file": "external-licenses/sources/paho.txt",
+      "packages": [
+        "pypi:paho-mqtt@2.1.0"
+      ],
+      "source": "https://github.com/eclipse-paho/paho.mqtt.python/blob/v2.1.0/edl-v10"
+    },
+    {
+      "file": "external-licenses/sources/paho-epl.txt",
+      "packages": [
+        "pypi:paho-mqtt@2.1.0"
+      ],
+      "source": "https://github.com/eclipse-paho/paho.mqtt.python/blob/v2.1.0/epl-v20"
+    },
+    {
+      "file": "external-licenses/sources/uri.txt",
+      "packages": [
+        "pypi:uritemplate@4.2.0"
+      ],
+      "source": "https://github.com/python-hyper/uritemplate/blob/4.2.0/LICENSE.BSD"
+    },
+    {
+      "file": "external-licenses/sources/nano.txt",
+      "packages": [
+        "pypi:nano-parakeet@0.2.1"
+      ],
+      "source": "https://github.com/andimarafioti/nano-parakeet/blob/main/LICENSE"
+    },
+    {
+      "file": "external-licenses/sources/cython.txt",
+      "packages": [
+        "pypi:cython@3.3.0"
+      ],
+      "source": "https://github.com/cython/cython/blob/3.3.0/LICENSE.txt"
+    },
+    {
+      "file": "external-licenses/sources/pyobjc-core-12.1.txt",
+      "packages": [
+        "pypi:pyobjc*@12.1"
+      ],
+      "source": "https://files.pythonhosted.org/packages/b8/b6/d5612eb40be4fd5ef88c259339e6313f46ba67577a95d86c3470b951fce0/pyobjc_core-12.1.tar.gz#License.txt"
+    },
+    {
+      "file": "external-licenses/sources/pyobjc-core-12.2.1.txt",
+      "packages": [
+        "pypi:pyobjc*@12.2.1"
+      ],
+      "source": "https://files.pythonhosted.org/packages/b4/b1/729f7458a63758bd21716648a8abcd9a0c8f2d2e9897763c8a1a1c7fd31b/pyobjc_core-12.2.1.tar.gz#License.txt"
+    },
+    {
+      "file": "external-licenses/sources/strictdom.txt",
+      "packages": [
+        "npm:strictdom@1.0.1"
+      ],
+      "source": "https://registry.npmjs.org/strictdom/-/strictdom-1.0.1.tgz#README.md"
+    },
+    {
+      "file": "external-licenses/sources/GPL-2.0-only.txt",
+      "packages": [
+        "pypi:python3-xlib@0.15"
+      ],
+      "source": "https://github.com/spdx/license-list-data/blob/v3.26.0/text/GPL-2.0-only.txt"
+    },
+    {
+      "file": "LICENSE",
+      "packages": [
+        "npm:@mediapipe/tasks-vision@0.10.17",
+        "npm:draco3d@1.5.7",
+        "pypi:sherpa-onnx-core@1.13.4",
+        "pypi:sherpa-onnx-core@1.13.8",
+        "pypi:flatbuffers@25.12.19",
+        "pypi:sentencepiece@0.2.2",
+        "pypi:tokenizers@0.23.2",
+        "pypi:tokenizers@0.22.2",
+        "pypi:tflite-runtime@2.14.0",
+        "pypi:vosk@0.3.44",
+        "pypi:uritemplate@4.2.0",
+        "pypi:python-dateutil@2.9.0.post0"
+      ],
+      "source": "Apache-2.0 (standard text, see package source for additional materials)"
+    },
+    {
+      "file": "third_party/radix-ui/LICENSE",
+      "packages": [
+        "npm:@radix-ui/rect@1.1.0",
+        "npm:@radix-ui/react-use-rect@1.1.0"
+      ],
+      "source": "https://github.com/radix-ui/primitives/blob/fcef0668a5c827e5a4baac405474d75680f9a4eb/LICENSE"
+    },
+    {
+      "from": "npm:rollup@4.60.2",
+      "packages": [
+        "npm:@rollup/rollup-*@4.60.2"
+      ]
+    },
+    {
+      "from": "npm:esbuild@0.25.12",
+      "packages": [
+        "npm:@esbuild/*@0.25.12"
+      ]
+    },
+    {
+      "file": "external-licenses/sources/GPL-3.0.txt",
+      "packages": [
+        "pypi:mouseinfo@0.1.3"
+      ],
+      "source": "https://github.com/asweigart/mouseinfo/blob/master/LICENSE.txt"
+    }
+  ],
+  "watch": [
+    "NOTICE",
+    "LICENSE",
+    "docs/legal/LICENSE-MIT-5.7.0.txt",
+    "dodaios/ui/web/frontend/public/THIRD_PARTY_NOTICES.txt",
+    "dodaios/ui/web/frontend/src/assets/octicons-LICENSE.txt",
+    "dodaios/voice_engine/models.py",
+    "dodaios/realtime/local_server/model_catalog.py",
+    "dodaios/realtime/local_server/install.py",
+    "dodaios/realtime/local_server/patches/service_create_response_0.2.12.patch",
+    "dodaios/realtime/local_server/patches/pocket_language_0.2.12.patch",
+    "scripts/figures/sources/kaykit-adventurers.json",
+    ".github/stargazer-map/gazetteer.json",
+    "dodaios/ui/electron_runtime.py",
+    "dodaios/skills/builtin/dodaios-doc-author/references/templates.md",
+    "dodaios/skills/builtin/dodaios-doc-author/references/diataxis-quadrants.md",
+    "assets/art/studies/gigi-hover-companion/references/manifest.json"
+  ]
+}

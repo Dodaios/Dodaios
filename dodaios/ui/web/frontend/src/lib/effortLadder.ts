@@ -5,7 +5,7 @@
 import type { CuratedModel } from "@/lib/agentChatApi";
 
 /** The universal ordering (effort.py `ORDER`); every ladder is a sub-sequence. */
-export const EFFORT_ORDER: readonly string[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "ultracode"];
+export const EFFORT_ORDER: readonly string[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "ultra", "ultracode"];
 
 /**
  * The levels on offer for `modelId`: the model's own when the catalog lists
@@ -43,9 +43,50 @@ export function snapEffort(level: string, ladder: readonly string[], fallback: s
   return lower.length ? lower[lower.length - 1] : offered[0];
 }
 
+/**
+ * The default effort for `modelId`: the model's own when the catalog or live
+ * CLI metadata declares one, else the provider's default.
+ */
+export function modelDefaultEffort(
+  provider: { default_effort?: string } | null | undefined,
+  models: readonly Pick<CuratedModel, "id" | "default_effort">[],
+  modelId: string,
+): string {
+  const own = models.find((m) => m.id === modelId)?.default_effort;
+  return own || provider?.default_effort || "";
+}
+
 /** A stored pick as `ladder` takes it: kept when it is on it (or it is empty), else `fallback`. */
 export function onLadder(value: string, ladder: readonly string[], fallback: string): string {
   if (!value) return fallback;
   if (ladder.length === 0) return value;
   return ladder.includes(value) ? value : fallback;
+}
+
+/** Human-readable localized label for a canonical effort level. */
+export function effortLabel(level: string, t: (key: string) => string): string {
+  switch (level) {
+    case "":
+      return t("agent_chat.effort_default");
+    case "none":
+      return t("agent_chat.effort_none");
+    case "minimal":
+      return t("agent_chat.effort_minimal");
+    case "low":
+      return t("agent_chat.effort_low");
+    case "medium":
+      return t("agent_chat.effort_medium");
+    case "high":
+      return t("agent_chat.effort_high");
+    case "xhigh":
+      return t("agent_chat.effort_xhigh");
+    case "max":
+      return t("agent_chat.effort_max");
+    case "ultra":
+      return t("agent_chat.effort_ultra");
+    case "ultracode":
+      return t("agent_chat.effort_ultracode");
+    default:
+      return level;
+  }
 }

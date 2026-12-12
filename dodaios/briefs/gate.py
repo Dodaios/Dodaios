@@ -189,12 +189,19 @@ def _overlap(a: frozenset[str], b: frozenset[str]) -> float:
     return len(a & b) / len(a | b) if a and b else 0.0
 
 
-def _take_pending(order: Order, words: frozenset[str]) -> _Pending | None:
+def _take_pending(
+    order: Order, words: frozenset[str], *, arrived_at: float | None = None
+) -> _Pending | None:
     """The brief this one revises, removed from the waiting list; ``None`` for a new order."""
     now = time.monotonic()
+    arrival = now if arrived_at is None else arrived_at
     with _LOCK:
         waiting = [p for p in _PENDING.get(_key(order), []) if now - p.at < _PENDING_TTL_S]
-        ripe = [p for p in waiting if now - p.at >= _REVISION_MIN_AGE_S]
+        # Compare against arrival time, not post-lookup completion time, so a
+        # sibling agent dispatched in the same batch cannot age past the minimum
+        # revision delay while its own repository lookup runs and steal a bounced
+        # brief's pending revision slot.
+        ripe = [p for p in waiting if arrival - p.at >= _REVISION_MIN_AGE_S]
         match = max(ripe, key=lambda p: _overlap(p.words, words), default=None)
         if match is not None:
             waiting.remove(match)
@@ -295,6 +302,7 @@ def review(
     lets the brief through.
     """
     mode = mode if mode in MODES else MODE_REVISE
+    arrived_at = time.monotonic()
     families = list(profiles) or [profile_for(order.recipient.cli, order.recipient.model)]
     text = order.draft.text()
     passed = _passed_before(order, text)
@@ -328,7 +336,7 @@ def review(
             findings=findings, mode=mode,
         )
     # Only now, with the answer in hand, is this brief matched to one that waits.
-    pending = _take_pending(order, words) if mode == MODE_REVISE else None
+    pending = _take_pending(order, words, arrived_at=arrived_at) if mode == MODE_REVISE else None
     brief_id = pending.brief_id if pending is not None else log_module.new_brief_id()
     decision = Decision(
         send=True,

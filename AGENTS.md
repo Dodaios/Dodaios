@@ -10,13 +10,26 @@ All code, comments, logs, docs and commits are in **English**. Exceptions: the l
 catalogs and speech-recognition vocabulary. Every supported locale is equal; runtime
 output follows the one language resolver, never a hard-coded language.
 
+## Local-only mode during a GitHub outage
+
+If `git config --bool dodaios.localOnly` returns `true`, work and land **locally**
+until GitHub is restored. Otherwise use the normal landing flow below.
+- Never call `gh`, never run `git fetch origin`, and never run `git push`.
+- Still keep the shared checkout on `main`; create your worktree from local `main`:
+  `git worktree add -b <agent>/<topic> <path> main`.
+- Land finished work locally with `python scripts/agent_land.py` (rebases onto local
+  `main`, runs static gates and tests, and fast-forwards local `main`).
+- `python scripts/agent_done_gate.py` verifies local landing onto `main`.
+- When GitHub is unflagged, run `git config --local --unset dodaios.localOnly` to resume.
+
 ## Commands
 
 ```bash
 python scripts/ci/select_tests.py --changed-from <paths-file> --out sel.txt   # tests a diff can reach
 python scripts/ci/run_tests_parallel.py --files-from sel.txt                  # run them in parallel
 python scripts/ci/run_gates.py [--pr] [--only a,b]                            # static gates, same set as CI
-python scripts/agent_land.py                                                  # rebase, gates, tests, PR with auto-merge
+python scripts/agent_land.py                                                  # check, push draft PR (CI deferred), merge local main
+python scripts/agent_land.py --approve                                        # mark ready + auto-merge -> starts CI & merge queue
 python scripts/dev_preview.py <PR number>                                     # try a PR in the Dodaios Dev app
 python scripts/agent_done_gate.py                                             # verdict: DONE or what is left
 cd dodaios/ui/web/frontend && npm ci && npm run build                         # frontend bundle into dist
@@ -29,8 +42,9 @@ cd dodaios/ui/web/frontend && npm ci && npm run build                         # 
 
 - **The shared checkout stays on `main`.** Other sessions and the desktop app use it.
   Never edit, checkout, stash or commit there. Start every task in your own worktree:
-  `git worktree add -b <agent>/<topic> <path> origin/main`. Local `main` only
-  fast-forwards to `origin/main`; hooks refuse a commit on it.
+  `git worktree add -b <agent>/<topic> <path> origin/main`. Hooks refuse direct commits
+  on `main`; only `scripts/agent_land.py` integrates active preview branches into local
+  `main` and resyncs it back to `origin/main` after merges.
 - **Never `pip install -e` from a worktree.** That pin is the person's desktop app and
   its next restart would boot your branch with an empty `data/`.
 - **The person's own Dodaios app always runs `main`.** Never run a branch in it. Try a
@@ -81,9 +95,16 @@ own build (docs/ci-pipeline.md, "Frontend bundle").
 ## Landing
 
 Run `python scripts/agent_land.py` from your worktree. It never stashes or
-force-pushes. If the gate `shell-bash32` cannot run on a Windows box, run
-`python scripts/ci/run_gates.py` yourself and use `--skip-gates` only when everything
-else passes. Once the PR has auto-merge, stop; do not poll CI.
+force-pushes: it updates against `origin/main` (rebase before first push; on
+follow-up prompts in the same chat it keeps commits intact and pushes
+fast-forward to the same PR), runs gates and relevant tests, opens/updates a
+**draft** PR (`awaiting-approval`; GitHub CI skips drafts to save runners), and
+merges the branch into local `main` for live testing. Run
+`python scripts/agent_land.py --approve` only after the user approves (or let
+them mark Ready + `auto-merge` on GitHub) to start CI and enter the merge queue;
+use `--discard` to drop a preview branch.
+If `shell-bash32` cannot run on Windows, run `python scripts/ci/run_gates.py`
+yourself and use `--skip-gates` only when everything else passes.
 
 Check open PRs (`gh pr list --state open`) before you touch shared infrastructure.
 
