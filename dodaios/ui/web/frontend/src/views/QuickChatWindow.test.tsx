@@ -12,7 +12,7 @@ vi.mock("@/components/nodes/peek/NodePeekHost", () => ({ NodePeekHost: () => nul
 vi.mock("@/components/EditContextMenu", () => ({ EditContextMenu: () => null }));
 vi.mock("@/components/ToastLayer", () => ({ ToastLayer: () => null }));
 vi.mock("@/components/home/AssistantChat", () => ({
-  AssistantChat: () => <textarea data-jarvis-chat-input="" />,
+  AssistantChat: () => <textarea className="dodaios-composer-textarea" />,
 }));
 
 beforeEach(() => {
@@ -37,6 +37,8 @@ it("folds into the bar and keeps the original composer and unsent text", async (
   await act(() => vi.advanceTimersByTimeAsync(220));
   expect(screen.getByRole("main").dataset.phase).toBe("closed");
   fireEvent.click(container.querySelector(".quick-chat-pill")!);
+  await act(() => vi.advanceTimersByTimeAsync(32));
+  expect(document.activeElement).toBe(field);
   expect(screen.getByRole("textbox")).toBe(field);
   expect(screen.getByDisplayValue("draft")).toBe(field);
 });
@@ -45,9 +47,10 @@ it("lets Escape dismiss a menu first and only minimizes its own window", async (
   embedded.mockReturnValue(true);
   render(<QuickChatWindow />);
   const menu = render(<div role="menu" />);
-  fireEvent.keyDown(window, { key: "Escape" });
+  document.addEventListener("keydown", () => menu.unmount(), { once: true });
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
   expect(screen.getByRole("main").dataset.phase).toBe("opening");
-  menu.unmount();
   fireEvent.keyDown(window, { key: "Escape" });
   await act(() => vi.advanceTimersByTimeAsync(220));
   expect(fetch).toHaveBeenCalledWith("/api/window/command", expect.objectContaining({

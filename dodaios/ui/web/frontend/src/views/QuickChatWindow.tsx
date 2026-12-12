@@ -85,12 +85,25 @@ export default function QuickChatWindow() {
     return () => window.clearTimeout(timer);
   }, [phase]);
   useEffect(() => {
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing &&
-          !document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) collapse();
+    if (phase === "closed" || phase === "closing") return;
+    // The message menu can disappear in its document listener before
+    // Escape reaches window. Remember who owned the key before it bubbled.
+    let menuEscape: KeyboardEvent | undefined;
+    const capture = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) {
+        menuEscape = event;
+      }
     };
-    if (phase !== "closed") window.addEventListener("keydown", keydown);
-    return () => window.removeEventListener("keydown", keydown);
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && event !== menuEscape && !event.defaultPrevented &&
+          !event.isComposing && !event.repeat) collapse();
+    };
+    window.addEventListener("keydown", capture, true);
+    window.addEventListener("keydown", keydown);
+    return () => {
+      window.removeEventListener("keydown", capture, true);
+      window.removeEventListener("keydown", keydown);
+    };
   }, [phase, collapse]);
 
   const expand = useCallback(async (section: SectionId) => {

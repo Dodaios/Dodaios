@@ -96,79 +96,60 @@ html:has(.quick-chat[data-browser]) {
 }
 .quick-chat-caption button:last-child { order: 2; }
 
-/* Conversation density is local to this tool window, including the composer. */
-.quick-chat [data-select-all] {
-  padding: 12px 16px 14px;
-  gap: 14px;
-}
-.quick-chat [data-testid="agent-time-stamp"] { padding-top: 1px; }
-.quick-chat [data-testid="agent-time-stamp"] span,
-.quick-chat [data-testid="agent-message-receipt"] {
-  font-size: 10.5px;
-  line-height: 14px;
-  color: var(--quiet);
-}
-.quick-chat .lead-turn { display: block; }
-.quick-chat .lead-face-lane { display: none; }
-.quick-chat .lead-bubble-own, .quick-chat .lead-bubble .prose,
-.quick-chat .composer-pill-field {
+/* Use the home chat's own bubbles, grouping, replies and working status.
+   Only the available space and type scale change in the bar. */
+.quick-chat .dodaios-chat-root {
+  background: transparent;
   font-size: 13px;
-  line-height: 20px;
 }
-.quick-chat .lead-bubble-own {
-  background: color-mix(in srgb, hsl(var(--foreground)) 8%, var(--panel));
-  border-radius: 15px 15px 5px 15px;
-  padding: 7px 12px;
-  max-width: 86%;
-  color: inherit;
+.quick-chat .dodaios-chat-column[data-select-all] {
+  padding: 14px;
+  gap: 12px;
 }
-.quick-chat .lead-bubble.jarvis-chat-in {
-  padding: 0 3px;
-  background: transparent;
-  max-width: 96%;
+.quick-chat .dodaios-chat-root[data-empty="false"] > .dodaios-chat-column {
+  padding: 6px 10px 10px;
 }
-.quick-chat .lead-bubble[data-note] { padding: 10px 12px; }
-.quick-chat .lead-bubble .prose :is(h1, h2, h3, h4) { font-size: 14px; line-height: 21px; }
-.quick-chat .lead-bubble .prose pre { font-size: 12px; line-height: 18px; }
-.quick-chat .call-dock { padding: 6px 10px 10px; }
-.quick-chat .composer-pill .winter-composer-hat,
-.quick-chat .composer-pill .winter-composer-ice { display: none; }
-html.bar-chat-window .quick-chat .composer-pill[data-winter-composer] {
-  padding: 0;
-  border-radius: 15px;
-  border: 1px solid color-mix(in srgb, currentColor 13%, transparent);
-  background: color-mix(in srgb, hsl(var(--foreground)) 4%, var(--panel));
-  box-shadow: none;
-}
-html.bar-chat-window .quick-chat .composer-pill:focus-within {
-  border-color: color-mix(in srgb, currentColor 27%, transparent);
-}
-html.bar-chat-window .quick-chat .composer-pill .composer-chat-card {
-  border-radius: inherit;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-}
-.quick-chat .composer-pill-field {
-  min-height: 34px;
-  max-height: min(28vh, 156px);
-  padding: 10px 12px 4px;
-}
-.quick-chat .composer-chat-bar { padding: 2px 6px 6px; gap: 3px; }
-.quick-chat .composer-chat-bar button { font-size: 11.5px; height: 28px; }
-.quick-chat .composer-chat-bar :is([data-testid="composer-send"], [data-testid="composer-voice-mode"]) {
-  width: 28px;
-}
-.quick-chat .composer-chat-bar svg { max-width: 15px; max-height: 15px; }
-.quick-chat [data-testid="chat-stage"][data-empty="true"] > .flex-1 {
-  min-height: 0;
+.quick-chat .dodaios-chat-root[data-empty="true"] {
   overflow-y: auto;
   justify-content: safe center;
-  padding: 14px;
+  padding: 14px 10px;
 }
-.quick-chat [data-testid="home-greeting"] > :first-child { margin-bottom: 10px; }
 .quick-chat [data-testid="home-greeting"] h1 { font-size: 18px; line-height: 24px; }
-.quick-chat [data-testid="binary-cursor-field"] { display: none; }
+.quick-chat .dodaios-user-bubble,
+.quick-chat .dodaios-assistant-bubble {
+  min-width: 0;
+  padding: 8px 13px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.quick-chat .dodaios-prose { font-size: 13px; }
+/* The home chat centers its popovers on the hover buttons. At bar width
+   they need the whole row as their containing block to fit at either edge. */
+.quick-chat .dodaios-msg-line { position: relative; }
+.quick-chat .dodaios-msg-actions { position: static; gap: 0; padding-inline: 0; }
+.quick-chat .dodaios-msg-popover.top-full { top: calc(50% + 14px); }
+.quick-chat .dodaios-msg-popover.bottom-full { bottom: calc(50% + 14px); }
+.quick-chat .dodaios-msg-action-btn { width: 25px; height: 26px; }
+.quick-chat .dodaios-status-shimmer { font-size: 13px; }
+.quick-chat .dodaios-composer-textarea {
+  font-size: 13px;
+  line-height: 20px;
+  padding: 10px 13px 4px;
+  min-height: 36px;
+  max-height: min(28vh, 156px);
+}
+.quick-chat [data-testid="dodaios-composer-bar"] {
+  padding: 3px 7px 7px;
+  gap: 4px;
+}
+.quick-chat [data-testid="dodaios-composer-bar"] > div { gap: 2px; }
+.quick-chat [data-testid="dodaios-composer-bar"] button {
+  height: 28px;
+  font-size: 11.5px;
+}
+.quick-chat [data-testid="dodaios-composer-bar"] > :first-child { flex-shrink: 0; }
+.quick-chat [data-testid="dodaios-composer-bar"] > :first-child button,
+.quick-chat [data-testid="dodaios-composer-send"] { width: 28px; }
 
 /* Only the transition and the standalone browser preview draw this pill.
    The desktop returns control to its native bar once the fold finishes. */
