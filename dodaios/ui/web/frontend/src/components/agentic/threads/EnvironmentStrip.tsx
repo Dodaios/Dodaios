@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Laptop, Plus, RefreshCw, Server } from "lucide-react";
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { pairedServersApi } from "@/lib/computersApi";
+import { openExternalUrl } from "@/lib/openExternal";
 import { FOCUS_RING } from "./threadTreeParts";
 
 export interface EnvironmentSummary {
   id: string;
   name: string;
   kind: "local" | "remote";
+  transport: "local" | "ssh" | "paired";
+  enabled: boolean;
   address: string;
   online: boolean;
   latency_ms: number | null;
@@ -17,6 +21,7 @@ export interface EnvironmentSummary {
 }
 
 export interface RemoteProjectSummary {
+  id: string;
   name: string;
   path: string;
 }
@@ -35,12 +40,9 @@ export interface EnvironmentOverview {
 
 export interface RemoteThreadResult {
   env_id: string;
-  env_name: string;
-  address: string;
-  session_id: string;
+  project_id: string;
   cwd: string;
-  provider: string;
-  title: string;
+  url?: string;
 }
 
 export type EnvironmentFilter = "all" | "local" | string;
@@ -71,168 +73,71 @@ export async function fetchEnvironmentOverview(envId: string): Promise<Environme
   return (await res.json()) as EnvironmentOverview;
 }
 
-export async function startRemoteThread(
-  envId: string,
-  body: { cwd: string; prompt?: string; runner?: string },
-): Promise<RemoteThreadResult> {
-  const res = await fetch(`/api/environments/${encodeURIComponent(envId)}/threads`, {
+export async function startRemoteThread(envId: string, projectId: string): Promise<RemoteThreadResult> {
+  const res = await fetch('/api/environments/' + encodeURIComponent(envId) + '/threads', {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      cwd: body.cwd,
-      prompt: body.prompt ?? "",
-      runner: body.runner ?? "",
-    }),
+    body: JSON.stringify({ project_id: projectId }),
     cache: "no-store",
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as RemoteThreadResult;
-}
-
-function remoteUiHref(address: string): string {
-  const trimmed = address.trim().replace(/\/+$/, "");
-  if (!trimmed) return "#";
-  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed;
-  return `http://${trimmed}`;
+  if (!res.ok) throw new Error(String(res.status));
+  const result = await res.json() as RemoteThreadResult;
+  if (result.env_id !== envId || result.project_id !== projectId) throw new Error("Target changed");
+  return result;
 }
 
 interface EnvironmentStripProps {
   selected: EnvironmentFilter;
   onSelect: (envId: EnvironmentFilter) => void;
   onRemoteThreadCreated?: (result: RemoteThreadResult) => void;
+  onPairedChange?: (paired: boolean) => void;
 }
 
-/**
- * Compact multi-environment switcher and remote overview bar for the IDE sidebar.
- *
- * Stays hidden when only the local host exists so single-machine workspaces
- * remain uncluttered. Once paired remote servers are present, offers quick
- * filtering across "All", "This PC", and each remote server, plus a compact
- * remote overview bar with project count, live latency, "Open Remote UI", and
- * a one-click "New remote thread" action.
- */
 export function EnvironmentStrip({
-  selected,
-  onSelect,
-  onRemoteThreadCreated,
+  selected, onSelect, onRemoteThreadCreated, onPairedChange,
 }: EnvironmentStripProps) {
   const t = useT();
   const [environments, setEnvironments] = useState<EnvironmentSummary[]>([]);
   const [probing, setProbing] = useState(false);
-  const [overview, setOverview] = useState<EnvironmentOverview | null>(null);
-  const [overviewLoading, setOverviewLoading] = useState(false);
-  const [creatingThread, setCreatingThread] = useState(false);
-  const [threadStatus, setThreadStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-
-  const loadOverview = useCallback(async (envId: string) => {
-    setOverviewLoading(true);
+  const [failed, setFailed] = useState(false);
+  const generation = useRef(0);
+  const load = useCallback(async (probe: boolean) => {
+    const current = ++generation.current;
+    setProbing(probe);
     try {
-      const data = await fetchEnvironmentOverview(envId);
-      setOverview(data);
+      const items = await fetchEnvironments(probe);
+      if (current !== generation.current) return;
+      setEnvironments(items);
+      setFailed(false);
     } catch {
-      setOverview(null);
+      if (current === generation.current) setFailed(true);
     } finally {
-      setOverviewLoading(false);
+      if (current === generation.current) setProbing(false);
     }
   }, []);
-
-  const load = useCallback(
-    async (probe: boolean) => {
-      if (probe) setProbing(true);
-      try {
-        const items = await fetchEnvironments(probe);
-        setEnvironments(items);
-        if (probe && selected !== "all" && selected !== "local") {
-          void loadOverview(selected);
-        }
-      } catch {
-        // Offline or test environments without the endpoint degrade quietly.
-      } finally {
-        if (probe) setProbing(false);
-      }
-    },
-    [loadOverview, selected],
-  );
-
   useEffect(() => {
-    let active = true;
-    void fetchEnvironments(false)
-      .then((items) => {
-        if (active) setEnvironments(items);
-      })
-      .catch(() => {
-        // Degrade quietly when the endpoint is unavailable.
-      });
+    void load(false);
+    const refresh = () => void load(false);
+    window.addEventListener("computers-changed", refresh);
     return () => {
-      active = false;
+      generation.current++;
+      window.removeEventListener("computers-changed", refresh);
     };
-  }, []);
+  }, [load]);
 
   const localEnv = environments.find((env) => env.kind === "local") ?? null;
-  const remoteEnvs = environments.filter((env) => env.kind === "remote");
-  const selectedRemote =
-    selected !== "all" && selected !== "local"
-      ? remoteEnvs.find((env) => env.id === selected) ?? null
-      : null;
-
+  const remoteEnvs = environments.filter((env) => env.kind === "remote" && env.transport !== undefined);
+  const selectedRemote = remoteEnvs.find((env) => env.id === selected);
+  const paired = selectedRemote?.transport === "paired";
   useEffect(() => {
-    setThreadStatus(null);
-    if (!selectedRemote) {
-      setOverview(null);
-      setOverviewLoading(false);
-      return;
-    }
-    let active = true;
-    setOverviewLoading(true);
-    void fetchEnvironmentOverview(selectedRemote.id)
-      .then((data) => {
-        if (active) setOverview(data);
-      })
-      .catch(() => {
-        if (active) setOverview(null);
-      })
-      .finally(() => {
-        if (active) setOverviewLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [selectedRemote]);
+    onPairedChange?.(paired);
+    if (environments.length && selected !== "all" && selected !== "local" && !selectedRemote) onSelect("all");
+  }, [environments, selectedRemote, paired, onPairedChange, onSelect, selected]);
 
-  if (remoteEnvs.length === 0) {
-    return null;
-  }
-
-  const handleNewRemoteThread = async () => {
-    if (!selectedRemote || creatingThread) return;
-    setCreatingThread(true);
-    setThreadStatus(null);
-    try {
-      const defaultCwd = overview?.projects[0]?.path ?? "";
-      const created = await startRemoteThread(selectedRemote.id, { cwd: defaultCwd });
-      setThreadStatus({ kind: "ok", text: t("ide_threads.environments.thread_created") });
-      onRemoteThreadCreated?.(created);
-    } catch {
-      setThreadStatus({ kind: "err", text: t("ide_threads.environments.thread_failed") });
-    } finally {
-      setCreatingThread(false);
-    }
-  };
-
-  const effectiveOnline = overview ? overview.online : (selectedRemote?.online ?? false);
-  const effectiveLatency = overview ? overview.latency_ms : (selectedRemote?.latency_ms ?? null);
-  const effectiveAddress = overview?.address || selectedRemote?.address || "";
-  const effectiveProjectCount = overview
-    ? overview.project_count
-    : (selectedRemote?.project_count ?? 0);
-
+  if (!remoteEnvs.length) return null;
   return (
-    <div
-      data-testid="ide-environment-strip"
-      role="region"
-      aria-label={t("ide_threads.environments.label")}
-      className="mb-2 flex flex-col gap-1.5 px-1.5 pt-1"
-    >
+    <div data-testid="ide-environment-strip" role="region" aria-label={t("ide_threads.environments.label")}
+      className="mb-2 flex flex-col gap-1.5 px-1.5 pt-1">
       <div className="flex items-center gap-1">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
           <button
@@ -342,91 +247,98 @@ export function EnvironmentStrip({
         </button>
       </div>
 
-      {selectedRemote && (
-        <div
-          data-testid="remote-env-overview-bar"
-          className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2 py-1.5 text-micro"
-        >
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span
-                className={cn(
-                  "h-1.5 w-1.5 shrink-0 rounded-full",
-                  overviewLoading
-                    ? "animate-pulse bg-amber-400"
-                    : effectiveOnline
-                      ? "bg-emerald-500"
-                      : "bg-muted-foreground/40",
-                )}
-              />
-              <span className="truncate font-medium text-foreground">
-                {overviewLoading
-                  ? t("ide_threads.environments.loading_overview")
-                  : effectiveOnline
-                    ? fill(t("ide_threads.environments.projects_count"), {
-                        count: effectiveProjectCount,
-                      })
-                    : t("ide_threads.environments.unreachable")}
-              </span>
-            </div>
-            {effectiveOnline && effectiveLatency !== null && (
-              <span
-                data-testid="remote-env-overview-latency"
-                className="shrink-0 tabular-nums text-[10px] text-muted-foreground"
-              >
-                {fill(t("ide_threads.environments.latency"), { ms: effectiveLatency })}
-              </span>
-            )}
-          </div>
+      {failed && <span role="alert" className="text-xs text-destructive">{t("computers.load_failed")}</span>}
+      {selectedRemote && <HostOverview key={selectedRemote.id} host={selectedRemote} onCreated={onRemoteThreadCreated} />}
+    </div>
+  );
+}
 
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              data-testid="remote-env-new-thread"
-              disabled={creatingThread || (!overviewLoading && !effectiveOnline)}
-              onClick={() => void handleNewRemoteThread()}
-              className={cn(
-                "inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-primary/15 px-2 py-1 font-medium text-foreground-strong transition-colors hover:bg-primary/25 disabled:cursor-not-allowed disabled:opacity-50",
-                FOCUS_RING,
-              )}
-            >
-              <Plus aria-hidden className="h-3 w-3 shrink-0" strokeWidth={2} />
-              <span className="truncate">
-                {creatingThread
-                  ? t("ide_threads.environments.creating_thread")
-                  : t("ide_threads.environments.new_remote_thread")}
-              </span>
-            </button>
+/** Remount per owner so late replies, project choices and tickets stay scoped to one host. */
+function HostOverview({ host, onCreated }: {
+  host: EnvironmentSummary;
+  onCreated?: (result: RemoteThreadResult) => void;
+}) {
+  const t = useT();
+  const [overview, setOverview] = useState<EnvironmentOverview | null>(null);
+  const [project, setProject] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [link, setLink] = useState("");
+  const current = useRef(0);
+  const paired = host.transport === "paired";
 
-            <a
-              data-testid="remote-env-open-ui"
-              href={remoteUiHref(effectiveAddress)}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={effectiveAddress}
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded-md border border-border/60 bg-background/60 px-2 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-                FOCUS_RING,
-              )}
-            >
-              <ExternalLink aria-hidden className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-              <span>{t("ide_threads.environments.open_remote_ui")}</span>
-            </a>
-          </div>
+  useEffect(() => {
+    const version = ++current.current;
+    setBusy(false);
+    setOverview(null);
+    setFailed(false);
+    setLink("");
+    if (!host.enabled) return;
+    void fetchEnvironmentOverview(host.id).then((data) => {
+      if (version !== current.current || data.env_id !== host.id) return;
+      setOverview(data);
+      setProject((old) => data.projects.some((p) => p.id === old) ? old : data.projects[0]?.id ?? "");
+    }).catch(() => { if (version === current.current) setFailed(true); });
+    return () => { current.current++; };
+  }, [host]);
 
-          {threadStatus && (
-            <div
-              data-testid="remote-env-thread-status"
-              className={cn(
-                "truncate text-[10px]",
-                threadStatus.kind === "ok" ? "text-emerald-600 dark:text-emerald-400" : "text-destructive",
-              )}
-            >
-              {threadStatus.text}
-            </div>
-          )}
-        </div>
-      )}
+  const start = async (openOnly: boolean) => {
+    if (busy) return;
+    const version = current.current;
+    setBusy(true);
+    setLink("");
+    setFailed(false);
+    try {
+      const result = openOnly ? null : await startRemoteThread(host.id, project);
+      if (version !== current.current) return;
+      if (!paired && result) {
+        onCreated?.(result);
+        return;
+      }
+      const url = result ? result.url : (await pairedServersApi.open(host.id)).url;
+      if (version !== current.current) return;
+      if (!url || new URL(url).origin !== new URL(host.address).origin) throw new Error("Invalid origin");
+      if (!await openExternalUrl(url) && version === current.current) setLink(url);
+    } catch {
+      if (version === current.current) setFailed(true);
+    } finally {
+      if (version === current.current) setBusy(false);
+    }
+  };
+
+  const status = !host.enabled ? t("computers.row_switched_off")
+    : overview?.error === "pair_again" ? t("computers.pair_again")
+    : overview?.error ? t("ide_threads.environments.unreachable")
+    : !overview ? t("ide_threads.environments.loading_overview")
+    : paired ? fill(t("ide_threads.environments.projects_count"), { count: overview.project_count })
+    : t("computers.ssh_project");
+  return (
+    <div data-testid="remote-env-overview-bar" className="flex flex-col gap-1.5 rounded-lg border border-border/60 px-2 py-2 text-micro">
+      <div className="flex items-center justify-between gap-2 text-muted-foreground">
+        <span>{status}</span>
+        {overview?.latency_ms != null && <span data-testid="remote-env-overview-latency" className="shrink-0 tabular-nums">
+          {fill(t("ide_threads.environments.latency"), { ms: overview.latency_ms })}
+        </span>}
+      </div>
+      {Boolean(overview?.projects.length) && <select value={project} disabled={busy}
+        className="w-full min-w-0 rounded border border-border bg-background px-1 py-1 text-xs"
+        aria-label={t("ide_threads.projects")} onChange={(e) => { setProject(e.target.value); setLink(""); }}>
+        {overview?.projects.map((p) => <option key={p.id} value={p.id} title={p.path}>{p.name}</option>)}
+      </select>}
+      {host.enabled && <div className="flex flex-wrap gap-1">
+        <button type="button" disabled={busy || !project || !overview || Boolean(overview.error)}
+          className={cn("inline-flex items-center gap-1 rounded bg-primary/15 px-2 py-1 hover:bg-primary/25 disabled:opacity-50", FOCUS_RING)}
+          data-testid="remote-env-new-thread" onClick={() => void start(false)}>
+          <Plus aria-hidden className="h-3 w-3" />{t("ide_threads.environments.new_remote_thread")}
+        </button>
+        {paired && <button type="button" disabled={busy} data-testid="remote-env-open-ui"
+          className={cn("inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-muted", FOCUS_RING)}
+          onClick={() => void start(true)}>
+          <ExternalLink aria-hidden className="h-3 w-3" />{t("computers.paired_open")}
+        </button>}
+      </div>}
+      {failed && <span role="alert" className="text-destructive">{t("ide_threads.environments.thread_failed")}</span>}
+      {link && <a rel="noopener noreferrer" target="_blank" href={link} className="underline">{t("computers.paired_open")}</a>}
     </div>
   );
 }

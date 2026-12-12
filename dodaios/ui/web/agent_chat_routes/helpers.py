@@ -198,9 +198,11 @@ def _lookup_computer(value: str) -> str:
     from dodaios.computers.service import get_service
 
     try:
-        get_service().get(value)
+        computer = get_service().get(value)
     except Exception as exc:
         raise HTTPException(400, "Unknown computer") from exc
+    if not computer.enabled or computer.health.status == "provisioning":
+        raise HTTPException(409, "This computer is switched off or still being prepared.")
     return value
 
 

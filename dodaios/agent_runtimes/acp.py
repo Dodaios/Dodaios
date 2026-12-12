@@ -487,6 +487,15 @@ class AcpTurn:
 
     # ------------------------------------------------------------------ frames
 
+    def place_remote(self, cwd: str) -> None:
+        """Bind session/new and session/load to the actual host before initialize."""
+        if self.initialized is not None or self.open_session:
+            raise ValueError("A warm runtime cannot be moved to another computer.")
+        self.cwd = cwd
+        # The local process's stdio commands and loopback URLs are not
+        # transferable. Remote tools have their own authenticated bridge.
+        self.mcp_servers = []
+
     def opening_frame(self) -> str:
         """The first request, written as soon as the process is there.
 

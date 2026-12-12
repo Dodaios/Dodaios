@@ -492,6 +492,7 @@ export function ThreadView({ onScreen, column }: {
   // The bar tucks under the composer card, so it must come right after it.
   const strip = <ThreadBranchBar caption={!column && onScreen && !covered && !computerId && (isDraft || Boolean(session))} folder={folder} project={project} projects={visible}
     onProject={handleProjectPick} onConnect={connectProject}
+    remoteSessionId={isRemoteComputer ? session?.session_id : undefined}
     computerId={computerId} provider={activeProvider} platform={platform} contextSessionId={contextSessionId} context={timeline.context}
     contextBreakdownSupported={contextBreakdownSupported}
     onComputer={(nextComputerId) => {

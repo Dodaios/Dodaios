@@ -28,6 +28,7 @@ export function ServerAddressForm({ onConnected }: { onConnected: () => void }) 
     try {
       await pairedServersApi.add(host.trim(), code.trim());
       setCode("");
+      window.dispatchEvent(new Event("computers-changed"));
       await queryClient.invalidateQueries({ queryKey: pairedServerKey });
       onConnected();
     } catch (cause) { setError(errorText(cause)); }

@@ -213,7 +213,11 @@ def _target_problem(target: str, session: Any, runner: str) -> str:
     from dodaios.computers.service import ComputerError, get_service
 
     try:
-        get_service().get(target)
+        computer = get_service().get(target)
+        if not computer.enabled:
+            return "That computer is switched off."
+        if computer.health.status == "provisioning":
+            return "That computer is still being prepared."
     except (ComputerError, OSError) as exc:  # the computer is gone or unreadable
         log.info("thread move: computer %s unavailable (%s)", target, exc)
         return "That computer is no longer connected."
@@ -328,14 +332,14 @@ async def _bring_here(
 
 
 async def _send_there(
-    runner: str, conversation: str, target: str, cwd: Path, home: Path | None
+    runner: str, conversation: str, target: str, cwd: Path, home: Path | None, thread_id: str
 ) -> bool:
     """Copy the conversation from ``home`` on this computer to computer ``target``."""
     from dodaios.agentic_ide import remote
     from dodaios.computers.remote_terminal import pool_for
 
     pool = pool_for(target)
-    folder = await remote.remote_folder_of(pool, cwd)
+    folder = await remote.remote_folder_of(pool, cwd, thread_id=thread_id)
     return await remote.push_conversation(
         pool, CONVERSATION_FILES[runner], conversation, folder, home
     )
@@ -388,7 +392,7 @@ async def carry_for_turn(
             # The newest copy across this computer's seats goes up.
             seat_env = {_seat_variable(runner): str(home)} if home is not None else {}
             await asyncio.to_thread(_carry_thread_conversation, runner, resume, seat_env)
-            if not await _send_there(runner, resume, target, folder, home):
+            if not await _send_there(runner, resume, target, folder, home, session.session_id):
                 raise LookupError(f"no conversation {resume} on this computer")
     except Exception as exc:  # noqa: BLE001  # broad-except: SSH, SFTP and file errors all start fresh
         log.warning(

@@ -40,6 +40,9 @@ class RemotePool(FakePtyManager):
         self.commands.append(command)
         return 0, "", ""
 
+    async def confirm_running(self, terminal_id: str) -> None:
+        assert self.has(terminal_id)
+
     async def host(self) -> remote_os.RemoteHost:
         return remote_os.RemoteHost()
 
@@ -363,7 +366,13 @@ async def test_keep_working_on_quit_moves_running_workspaces(
     from dodaios.agentic_ide import offload_on_quit
 
     local, far, _moves = pools
-    monkeypatch.setattr(offload_on_quit, "target", lambda: "c_1")
+    from dodaios.computers.models import Computer
+    from dodaios.computers.store import ComputerStore
+
+    monkeypatch.setattr(offload_on_quit, "_path", lambda: tmp_path / "offload.json")
+    monkeypatch.setattr("dodaios.computers.store.default_path", lambda: tmp_path / "hosts.json")
+    ComputerStore().add(Computer(id="c_1", name="Host", host="example.test", created_at=1))
+    offload_on_quit.set_target("c_1")
     registry = ide.Registry(pty_manager=local)
     session = await registry.start(str(tmp_path), [{"agent": "claude"}])
     term = session.terminals[0]

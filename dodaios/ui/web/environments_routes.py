@@ -1,83 +1,79 @@
-"""REST API for the multi-environment sidebar switcher.
-
-    GET  /api/environments?probe=false    list local + paired remote environments
-    POST /api/environments/{env_id}/probe probe one environment and return its summary
-    GET  /api/environments/{env_id}/overview  live project & reachability overview
-    POST /api/environments/{env_id}/threads   forward a new-thread request to a remote host
-
-Plain ``def`` handlers run on FastAPI's worker threadpool so short HTTP probes
-and remote forwards never block the main asyncio event loop.
-"""
+"""Environment catalog, explicit connectivity checks and host-owned project drafts."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from dodaios.computers.environments import (
-    fetch_environment_overview,
-    list_environments,
-    probe_environment,
-    start_remote_thread,
-)
+from dodaios.computers import environments as env
+from dodaios.computers.pairing import get_pairing
+from dodaios.computers.pairing_errors import PairingError
 
 router = APIRouter(prefix="/api/environments", tags=["environments"])
 
 
 class StartRemoteThreadBody(BaseModel):
-    """Request payload for creating a coding thread on a paired remote environment."""
+    """The host creates a draft. Sending a turn always requires the composer."""
 
-    cwd: str = Field(default="", max_length=1024)
-    prompt: str = Field(default="", max_length=4000)
-    runner: str = Field(default="", max_length=120)
+    project_id: str = Field(default="", max_length=128)
+    cwd: str = Field(default="", max_length=4096)
+
+
+async def _find(env_id: str) -> env.EnvironmentSummary:
+    items = await asyncio.to_thread(env.list_environments)
+    for item in items:
+        if item.id == env_id:
+            return item
+    raise HTTPException(404, "Unknown environment")
 
 
 @router.get("")
-def get_environments(probe: bool = False) -> dict[str, Any]:
-    """List the local machine and every paired remote environment."""
-    items = list_environments(check_health=probe)
-    return {"environments": [item.model_dump(mode="json") for item in items]}
+async def get_environments(probe: bool = False) -> dict[str, Any]:
+    items = await asyncio.to_thread(env.list_environments)
+    return {"environments": await env.probe_all(items) if probe else items}
 
 
 @router.post("/{env_id}/probe")
-def post_probe_environment(env_id: str) -> dict[str, Any]:
-    """Run a lightweight health probe against one environment."""
-    summary = probe_environment(env_id)
-    if summary is None:
-        raise HTTPException(
-            status_code=404,
-            detail={"message": f"Unknown environment: {env_id}"},
-        )
-    return summary.model_dump(mode="json")
+async def post_probe_environment(env_id: str) -> env.EnvironmentSummary:
+    return await env.probe_environment(await _find(env_id))
 
 
 @router.get("/{env_id}/overview")
-def get_environment_overview(env_id: str) -> dict[str, Any]:
-    """Return a live overview of one environment's reachability and projects."""
-    overview = fetch_environment_overview(env_id)
-    if overview is None:
-        raise HTTPException(
-            status_code=404,
-            detail={"message": f"Unknown environment: {env_id}"},
-        )
-    return overview.model_dump(mode="json")
+async def get_environment_overview(env_id: str) -> env.EnvironmentOverview:
+    return await env.overview(await _find(env_id))
 
 
 @router.post("/{env_id}/threads")
-def post_start_remote_thread(env_id: str, body: StartRemoteThreadBody) -> dict[str, Any]:
-    """Forward a new-thread creation request to a paired remote environment."""
-    try:
-        return start_remote_thread(
-            env_id,
-            cwd=body.cwd,
-            prompt=body.prompt,
-            runner=body.runner,
-        )
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail={"message": str(exc)}) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail={"message": str(exc)}) from exc
+async def post_start_remote_thread(
+    env_id: str, body: StartRemoteThreadBody, response: Response
+) -> dict[str, Any]:
+    """Open the draft on its owning server. Never dispatch a prompt during navigation."""
+    item = await _find(env_id)
+    if item.transport == "local":
+        raise HTTPException(400, "Choose a remote computer.")
+    if not item.enabled:
+        raise HTTPException(409, "This computer is switched off or still being prepared.")
+    overview = await env.overview(item)
+    if overview.error:
+        raise HTTPException(502, "Cannot read the server's projects.")
+    project = next(
+        (
+            p
+            for p in overview.projects
+            if (p.id == body.project_id if body.project_id else p.path == body.cwd)
+        ),
+        None,
+    )
+    if project is None:
+        raise HTTPException(409, "This project is no longer available.")
+    response.headers["Cache-Control"] = "no-store"
+    result = {"env_id": item.id, "project_id": project.id, "cwd": project.path}
+    if item.transport == "paired":
+        try:
+            result["url"] = await get_pairing().launch(item.id, project_id=project.id)
+        except PairingError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+    return result

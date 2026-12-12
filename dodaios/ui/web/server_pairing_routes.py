@@ -31,6 +31,10 @@ class ConnectBody(BaseModel):
     code: str = Field(min_length=1, max_length=128, repr=False)
 
 
+class LaunchBody(BaseModel):
+    project_id: str = Field(default="", max_length=128)
+
+
 class TicketBody(BaseModel):
     ticket: str = Field(min_length=43, max_length=43, repr=False)
 
@@ -77,21 +81,36 @@ def redeem_pairing_code(request: Request, body: CodeBody) -> JSONResponse:
 
 
 @router.get("/status", operation_id="computer_pairing_status")
-def paired_server_status(request: Request) -> JSONResponse:
+def paired_server_status(request: Request, overview: bool = False) -> JSONResponse:
     """Prove this server accepts the saved pairing credential without calling a model."""
     try:
         service = get_pairing()
         service.authenticate(_credential(request))
-        return _json(service.identity().model_dump())
+        result = service.identity().model_dump()
+        if overview:
+            from dodaios.computers.environments import local_overview
+
+            result["overview"] = local_overview().model_dump()
+        return _json(result)
     except PairingError as exc:
         raise _failure(exc) from exc
 
 
 @router.post("/launch", operation_id="computer_pairing_launch")
-def create_server_ticket(request: Request) -> JSONResponse:
+def create_server_ticket(request: Request, body: LaunchBody | None = None) -> JSONResponse:
     """Create a single-use browser opening ticket, valid for one minute."""
     try:
-        return _json({"ticket": get_pairing().issue_ticket(_credential(request))})
+        service = get_pairing()
+        credential = _credential(request)
+        project_id = body.project_id if body else ""
+        if project_id:
+            from dodaios.computers.environments import local_projects
+
+            service.authenticate(credential)
+            if not any(project.id == project_id for project in local_projects()):
+                raise HTTPException(404, "This project is no longer available.")
+        ticket = service.issue_ticket(credential, project_id=project_id)
+        return _json({"ticket": ticket, "project_id": project_id})
     except PairingError as exc:
         raise _failure(exc) from exc
 
@@ -172,7 +191,9 @@ _ENTER_SCRIPT = """const ticket=location.hash.slice(1);
 history.replaceState(null,'',location.pathname);
 fetch(location.pathname,{
 method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket})
-}).then(r=>{if(!r.ok)throw Error();location.replace('/');})
+}).then(async r=>{if(!r.ok)throw Error();
+const {project_id}=await r.json();
+location.replace(project_id?'/?view=agentic-ide&pairedProject='+encodeURIComponent(project_id):'/');})
 .catch(()=>{document.getElementById('state').textContent=
 'This link expired or could not connect. Open the server again from Computers.';});"""
 
@@ -208,9 +229,11 @@ def enter_server(request: Request, body: TicketBody) -> JSONResponse:
 
     _secure(request)
     try:
-        get_pairing().consume_ticket(body.ticket)
+        project_id = get_pairing().consume_ticket(body.ticket)
     except PairingError as exc:
         raise _failure(exc) from exc
     return append_session_cookie(
-        _json({"connected": True}), issue_token(), request.url.scheme == "https"
+        _json({"connected": True, "project_id": project_id}),
+        issue_token(),
+        request.url.scheme == "https",
     )

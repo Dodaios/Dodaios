@@ -3,7 +3,9 @@
 Portions adapted from pingdotgg/t3code @ 12069ee (apps/web
 LoadBalancingSettings.tsx: one share per switched-on machine, offered once at
 least two machines can take work), MIT License, Copyright (c) 2026 T3 Tools
-Inc. Full text: third_party/t3code/LICENSE.
+Inc. Resource scoring adapted from packages/client-runtime/src/load-balancing.ts
+at 55644d739447a21fed03846d40cc4d30ec3efc26. This implementation uses normalized
+one-minute load when the host only reports that measurement. Full text: third_party/t3code/LICENSE.
 
 Opt-in: off by default. When on, the new-workspace dialog offers "Automatic"
 and :func:`pick` chooses among this PC and every switched-on computer that is
@@ -14,14 +16,21 @@ and the switch live in ``<user data>/computers/placement.json``.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import math
 import os
 import random
 import tempfile
 import threading
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from dodaios.computers.service import ComputerService
 
 from dodaios.computers.models import Computer
 from dodaios.core.paths import user_data_dir
@@ -105,3 +114,91 @@ def pick(
     ids = [machine for machine, _weight in pool]
     weights = [weight for _machine, weight in pool]
     return chooser.choices(ids, weights=weights, k=1)[0]
+
+
+_FRESH_S = 15.0
+
+
+def capacity(weight: int, cpus: int, busy: float, memory_used: float) -> float:
+    """Weighted spare CPU scaled by free memory. Exclude saturated hosts."""
+    if not (cpus > 0 and 0 <= busy < 0.95 and 0 <= memory_used < 95):
+        return 0.0
+    return WEIGHTS.get(weight, 0) * cpus * (1 - busy) * (1 - memory_used / 100)
+
+
+def _local_capacity(weight: int) -> float:
+    if not weight:
+        return 0.0
+    try:
+        import psutil
+
+        return capacity(
+            weight,
+            os.cpu_count() or 1,
+            psutil.cpu_percent(interval=0.1) / 100,
+            psutil.virtual_memory().percent,
+        )
+    except (ImportError, OSError, RuntimeError) as exc:
+        log.info("No local resource measurements: %s", exc)
+        return float(WEIGHTS[weight])
+
+
+def _fresh(machine: Computer) -> bool:
+    age = time.time() - (machine.health.checked_at or 0)
+    return machine.health.status == "online" and -5 <= age <= _FRESH_S
+
+
+def score(machine: Computer) -> float:
+    if not (machine.enabled and machine.placement_weight and _fresh(machine)):
+        return 0.0
+    cpus = (machine.facts.cpu_count if machine.facts else None) or 1
+    reading = machine.health
+    if reading.disk_used_pct is not None and not 0 <= reading.disk_used_pct < 98:
+        return 0.0
+    # Some systems expose no load average or available memory. Still allow
+    # them with a conservative estimate after a successful live runner check.
+    load = reading.load_1m / cpus if reading.load_1m is not None else 0.5
+    memory = reading.mem_used_pct if reading.mem_used_pct is not None else 50.0
+    return capacity(machine.placement_weight, cpus, load, memory)
+
+
+async def pick_live(
+    settings: PlacementSettings,
+    service: ComputerService,
+    commands: dict[str, str],
+) -> str | None:
+    """Bound the entire decision. Never transfer files to a candidate while ranking it."""
+    from dodaios.agentic_ide.remote import preflight
+    from dodaios.computers.remote_terminal import pool_for
+
+    if not settings.enabled:
+        return None
+    slots = asyncio.Semaphore(4)
+
+    async def rank(machine: Computer) -> float:
+        try:
+            async with asyncio.timeout(8.0), slots:
+                if not _fresh(machine):
+                    machine = await service.check(machine.id)
+                if score(machine) <= 0:
+                    return 0.0
+                await preflight(pool_for(machine.id), {"git": "git", **commands}, machine.name)
+                return score(service.get(machine.id))
+        except Exception as exc:  # noqa: BLE001 - a single offline host must not veto others
+            log.info("Automatic placement skipped %s: %s", machine.id, exc)
+            return 0.0
+
+    machines = [
+        c
+        for c in service.all()
+        if c.enabled and c.placement_weight and c.health.status != "provisioning"
+    ]
+    scores = await asyncio.gather(
+        asyncio.to_thread(_local_capacity, settings.local_weight),
+        *(rank(machine) for machine in machines),
+    )
+    best = max(range(len(scores)), key=scores.__getitem__)
+    if not best or not math.isfinite(scores[best]) or not scores[best]:
+        return None
+    chosen = service.get(machines[best - 1].id)
+    return chosen.id if score(chosen) > 0 else None

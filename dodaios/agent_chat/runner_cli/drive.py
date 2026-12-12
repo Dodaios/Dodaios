@@ -50,7 +50,6 @@ from dodaios.agent_chat.runner_cli.agy import (
 from dodaios.agent_chat.runner_cli.base import (
     _CLAUDE_CODE_RUNNERS,
     _REMOTE_PLANNING,
-    CLI_BINARIES,
     CliPlan,
     CliUnavailable,
     _carry_thread_conversation,
@@ -559,12 +558,17 @@ async def _run_cli_once(
         proc = plan.proc
     elif placement is not None:
         from dodaios.agent_chat.remote_cli_detached import spawn_remote_turn
+        from dodaios.agent_chat.runner_cli.plans import remote_binary
 
+        binary = remote_binary(runner, plan)
+        if not binary:
+            _release_plan(plan)
+            return _Outcome("error", "This agent has no remote command.", {}, None, None)
         proc, moved, remote_err = await spawn_remote_turn(
             handle,
             placement=placement,
             runner=runner,
-            binary=CLI_BINARIES[runner][0],
+            binary=binary,
             plan=plan,
             cwd=cwd,
             meta=_hosted_meta(handle, runner, plan, cwd, started_at),
@@ -572,6 +576,7 @@ async def _run_cli_once(
             identity=identity,
         )
         if remote_err is not None:
+            _release_plan(plan)
             return _Outcome("error", remote_err, {}, None, None)
     else:
         hosted = None
@@ -616,7 +621,10 @@ async def _run_cli_once(
         title_prompt=user_text,
         is_identity=identity is not None,
     )
-    if moved is not None:
+    if (
+        moved is not None and not getattr(proc, "detached", False)
+        and not getattr(proc, "host_lost", False)
+    ):
         from dodaios.agent_chat import remote_thread_sync
 
         # However the turn ended, what it wrote over there comes back here.

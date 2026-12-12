@@ -312,9 +312,13 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:32] or "workspace"
 
 
-def remote_folder_for(home: str, local_folder: Path) -> str:
-    """Stable per local folder: ``~/jarvis-workspaces/<name>-<hash>``."""
+def remote_folder_for(home: str, local_folder: Path, *, thread_id: str = "") -> str:
+    """Stable per local folder and optional thread: ``~/jarvis-workspaces/<name>-<hash>``."""
     digest = hashlib.sha1(str(local_folder.resolve()).encode("utf-8")).hexdigest()[:6]  # noqa: S324
+    # A thread can outlive the SSH connection and the app. A second thread (or
+    # a pane) must never reset its live checkout, even through a subdirectory.
+    if thread_id:
+        digest += "-" + hashlib.sha256(thread_id.encode("utf-8")).hexdigest()[:20]
     return str(PurePosixPath(home) / REMOTE_ROOT / f"{_slug(local_folder.name)}-{digest}")
 
 
@@ -414,7 +418,9 @@ async def preflight(pool: SshPtyPool, commands: Mapping[str, str], where: str) -
         f"{shlex.quote('missing:' + label)};"
         for label, command in commands.items()
     )
-    _code, out, _err = await pool.run(checks, timeout_s=30)
+    code, out, _err = await pool.run(checks, timeout_s=30)
+    if code != 0:
+        raise MoveError(f"{where} did not complete the readiness check. Check the connection.")
     missing = [
         line.strip()[len("missing:") :]
         for line in out.splitlines()
@@ -589,7 +595,9 @@ def _folder_in_copy(remote_top: str, local_folder: Path, top: Path) -> str:
     return str(PurePosixPath(remote_top) / relative) if relative not in ("", ".") else remote_top
 
 
-async def remote_folder_of(pool: SshPtyPool, local_folder: Path) -> str:
+async def remote_folder_of(
+    pool: SshPtyPool, local_folder: Path, *, thread_id: str = ""
+) -> str:
     """Where :func:`push_code` puts ``local_folder`` on the server, without sending it.
 
     The folder a CLI runs in there, so the one a conversation copied ahead of
@@ -598,14 +606,14 @@ async def remote_folder_of(pool: SshPtyPool, local_folder: Path) -> str:
     home = await pool.home()
     top = await asyncio.to_thread(git_toplevel, local_folder)
     if top is None:
-        return remote_folder_for(home, local_folder)
+        return remote_folder_for(home, local_folder, thread_id=thread_id)
     return await asyncio.to_thread(
-        _folder_in_copy, remote_folder_for(home, top), local_folder, top
+        _folder_in_copy, remote_folder_for(home, top, thread_id=thread_id), local_folder, top
     )
 
 
 async def push_code(
-    pool: SshPtyPool, local_folder: Path, *, progress: Progress | None = None
+    pool: SshPtyPool, local_folder: Path, *, progress: Progress | None = None, thread_id: str = ""
 ) -> Placement:
     """Put ``local_folder`` (as it is right now) onto the server.
 
@@ -617,11 +625,11 @@ async def push_code(
         raise MoveError("This computer needs git first. Open Computers, then Prepare.")
     top = await asyncio.to_thread(git_toplevel, local_folder)
     if top is None:
-        remote = remote_folder_for(home, local_folder)
+        remote = remote_folder_for(home, local_folder, thread_id=thread_id)
         held = await _push_tarball(pool, local_folder, remote, progress)
         return Placement(remote_folder=remote, offload_snapshot=None, left_behind=tuple(held))
 
-    remote_top = remote_folder_for(home, top)
+    remote_top = remote_folder_for(home, top, thread_id=thread_id)
     remote_folder = await asyncio.to_thread(_folder_in_copy, remote_top, local_folder, top)
     transfer = uuid.uuid4().hex[:12]
     ref = f"refs/jarvis/offload/{transfer}"
@@ -855,13 +863,28 @@ async def pull_code(
         await asyncio.to_thread(_git, top, "fetch", "-q", str(bundle), f"{ref}:{ref}")
     # The work is in this repository now (under ``ref``), whatever happens to
     # it next, so the server may count it as handed back.
-    await pool.run(
-        f"rm -f {shlex.quote(remote_bundle)}; cd {shlex.quote(remote_top)} && "
-        f"git update-ref {SYNCED_REF} {remote_snap}",
-        timeout_s=30,
-    )
+    # Do not advance the remote marker before the work has a durable local
+    # destination. If delivery fails the next connection can still recover it.
     if per_turn:
-        return await _apply_turn_work(top, offload_snapshot, remote_snap, computer_name)
+        outcome = await _apply_turn_work(top, offload_snapshot, remote_snap, computer_name)
+    else:
+        outcome = await _apply_workspace_work(top, offload_snapshot, remote_snap, computer_name)
+    try:
+        status, _, _ = await pool.run(
+            f"rm -f {shlex.quote(remote_bundle)}; cd {shlex.quote(remote_top)} && "
+            f"git update-ref {SYNCED_REF} {remote_snap} {shlex.quote(offload_snapshot)}",
+            timeout_s=30,
+        )
+        if status:
+            log.warning("Remote copy changed before its return could be acknowledged")
+    except Exception as exc:  # noqa: BLE001 - the local branch or patch is already durable
+        log.warning("Remote return acknowledgement failed: %s", exc)
+    return outcome
+
+
+async def _apply_workspace_work(
+    top: Path, offload_snapshot: str, remote_snap: str, computer_name: str
+) -> Return:
     branch = await asyncio.to_thread(_free_branch, top, f"jarvis/{_slug(computer_name)}")
     await asyncio.to_thread(_git, top, "branch", branch, remote_snap)
     offload_tree = await asyncio.to_thread(_git, top, "rev-parse", f"{offload_snapshot}^{{tree}}")
@@ -920,7 +943,7 @@ async def _apply_turn_work(top: Path, base: str, work: str, computer_name: str) 
 
 
 async def pull_unreturned(
-    pool: SshPtyPool, local_folder: Path, computer_name: str
+    pool: SshPtyPool, local_folder: Path, computer_name: str, *, thread_id: str = ""
 ) -> Return | None:
     """Bring back work a turn left on the server without handing it over.
 
@@ -933,7 +956,7 @@ async def pull_unreturned(
     top = await asyncio.to_thread(git_toplevel, local_folder)
     if top is None:
         return None
-    remote_top = remote_folder_for(await pool.home(), top)
+    remote_top = remote_folder_for(await pool.home(), top, thread_id=thread_id)
     code, out, _err = await pool.run(
         f"cd {shlex.quote(remote_top)} 2>/dev/null && git rev-parse -q --verify {SYNCED_REF}",
         timeout_s=30,

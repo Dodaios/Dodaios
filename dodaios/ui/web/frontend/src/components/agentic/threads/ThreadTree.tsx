@@ -138,7 +138,17 @@ export function ThreadTree() {
   // Whatever the list opens or starts shows in the main area, from any page.
   const act = useIdeThreadsStore.getState;
   const openThread = (sessionId: string, projectId: string) => { act().openThread(sessionId, projectId); showCodingThreads(); };
-  const newThread = (projectId: string) => { act().newThread(projectId); showCodingThreads(); };
+  const newThread = (projectId: string, target?: string) => {
+    const computerId = target ?? (envFilter === "local" ? "" : envFilter === "all" || paired ? undefined : envFilter);
+    if (computerId !== undefined) {
+      // Clear the old selection first. setDraft on a live thread would move it.
+      const chat = useThreadChatStore.getState();
+      chat.newChat();
+      void useThreadChatStore.getState().setDraft({ computerId, cloudRepo: "", cloudBranch: "" });
+    }
+    act().newThread(projectId);
+    showCodingThreads();
+  };
   const openTeam = (teamId: string, projectId: string) => { act().openTeam(teamId, projectId); showCodingThreads(); };
   const newTeam = (projectId: string) => { act().newTeam(projectId); showCodingThreads(); };
   // Answered by the coding view itself, so it comes on screen first while keeping the active layout.
@@ -182,6 +192,20 @@ export function ThreadTree() {
   const [renamingProject, setRenamingProject] = useState<{ id: string; name: string } | null>(null);
   const [projectBusy, setProjectBusy] = useState<string | null>(null);
   const [envFilter, setEnvFilter] = useState<EnvironmentFilter>("all");
+  const [paired, setPaired] = useState(false);
+  useEffect(() => {
+    if (!projectsLoaded) return;
+    const url = new URL(window.location.href);
+    const projectId = url.searchParams.get("pairedProject");
+    if (!projectId) return;
+    url.searchParams.delete("pairedProject");
+    window.history.replaceState(window.history.state, "", url);
+    if (projects.some((p) => p.id === projectId && !p.archived && !p.scratch)) {
+      newThread(projectId, "");
+    } else {
+      pushToast("error", t("ide_threads.environments.thread_failed"));
+    }
+  }, [projectsLoaded, projects]);
 
   useEffect(() => {
     const store = useThreadChatStore.getState();
@@ -802,10 +826,11 @@ export function ThreadTree() {
   return <div data-testid="ide-thread-tree" className="flex-1 select-none pb-3 pl-2">
     <ThreadSearch open={searchOpen} onClose={() => setSearchOpen(false)} projects={visible}
       onOpened={(projectId) => setProjectOpen(projectId, true)} />
-    <EnvironmentStrip selected={envFilter} onSelect={setEnvFilter} />
+    {!isGrid && <EnvironmentStrip selected={envFilter} onSelect={setEnvFilter} onPairedChange={setPaired}
+      onRemoteThreadCreated={(draft) => newThread(draft.project_id, draft.env_id)} />}
     {/* Both Chat threads and Grid workspaces stay mounted so switching between
         Chat and Grid is instantaneous with zero layout jump or lazy flash. */}
-    <div data-testid="sidebar-chat-list" hidden={isGrid} className={cn(isGrid && "hidden")}>
+    <div data-testid="sidebar-chat-list" hidden={isGrid || paired} className={cn((isGrid || paired) && "hidden")}>
     {/* Pinned stands first, and only while something is pinned; a thread row dropped on it joins it. */}
     {pinnedRows.length > 0 && <div data-testid="thread-tree-pinned" data-drop-active={pinDrop || undefined}
       onDragOver={(event) => {
