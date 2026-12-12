@@ -18,7 +18,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
@@ -1631,10 +1631,13 @@ class DodaiosActionRegistry:
         async def _ui_toast(params: dict[str, Any], app: FastAPI | None) -> Any:
             text = _require_str(params, "text")
             kind = str(params.get("kind") or "info")
+            if kind not in ("preamble", "completion", "subagent", "info", "progress"):
+                raise ActionError("invalid_params", "Unknown announcement kind.")
             from dodaios.core.events import AnnouncementRequested
 
             bus = _resolve_bus(app)
-            await bus.publish(AnnouncementRequested(text=text, kind=kind))
+            validated = cast(Literal["preamble", "completion", "subagent", "info", "progress"], kind)
+            await bus.publish(AnnouncementRequested(text=text, kind=validated))
             return {"sent": True, "text": text, "kind": kind}
 
         async def _ui_state(params: dict[str, Any], app: FastAPI | None) -> Any:

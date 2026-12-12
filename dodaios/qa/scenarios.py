@@ -73,7 +73,7 @@ def _matches_name(scenario: Scenario, needle: str) -> bool:
 def load_scenarios(
     paths: Path | Iterable[Path],
     *,
-    surface: Surface | Literal["all"] = "all",  # type: ignore[name-defined]
+    surface: Surface | Literal["all"] = "all",
     providers: Iterable[str] | None = None,
     tags: Iterable[str] | None = None,
     name_filter: str = "",

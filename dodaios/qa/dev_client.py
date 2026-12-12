@@ -157,7 +157,7 @@ def check_dev_ui_view(
     if not dev.cdp_http:
         return "", console_errors, ["Dev WebView CDP port not available"], 0.0
     try:
-        import websocket  # type: ignore[import-untyped]
+        import websocket
     except ImportError:  # The caller receives an explicit dependency error below.
         return "", console_errors, ["websocket-client package not installed for CDP"], 0.0
 

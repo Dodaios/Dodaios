@@ -3331,8 +3331,8 @@ def load_config(config_file: Path | None = None, profile: str | None = None) -> 
     with _TOML_CACHE_LOCK:
         entry = _CONFIG_CACHE.get((key_head, _jarvis_env_snapshot()))
     if entry is not None:
-        prof_path, prof_id, cached_cfg = entry
-        if prof_path is None or _file_stat_id(prof_path) == prof_id:
+        cached_path, cached_id, cached_cfg = entry
+        if cached_path is None or _file_stat_id(cached_path) == cached_id:
             return cached_cfg
 
     data: dict[str, Any] = _load_toml(config_file) if cfg_id is not None else {}

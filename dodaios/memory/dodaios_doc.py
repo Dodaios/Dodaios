@@ -186,9 +186,14 @@ def _format_user_identity_lines(ident: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _metadata_section(meta: dict[str, Any], key: str) -> dict[str, Any]:
+    value = meta.get(key)
+    return value if isinstance(value, dict) else {}
+
+
 def _format_user_comm_and_style_lines(meta: dict[str, Any]) -> list[str]:
     lines: list[str] = []
-    comm = meta.get("communication") if isinstance(meta.get("communication"), dict) else {}
+    comm = _metadata_section(meta, "communication")
     comm_parts: list[str] = []
     if comm.get("directness") is not None:
         comm_parts.append(f"directness={comm['directness']}/5")
@@ -203,7 +208,7 @@ def _format_user_comm_and_style_lines(meta: dict[str, Any]) -> list[str]:
     if comm_parts:
         lines.append(f"- **Communication Preferences:** {', '.join(comm_parts)}")
 
-    ws = meta.get("work_style") if isinstance(meta.get("work_style"), dict) else {}
+    ws = _metadata_section(meta, "work_style")
     ws_parts = [
         part
         for part in (
@@ -220,12 +225,12 @@ def _format_user_comm_and_style_lines(meta: dict[str, Any]) -> list[str]:
 
 def _format_user_values_lines(meta: dict[str, Any]) -> list[str]:
     lines: list[str] = []
-    vals = meta.get("values") if isinstance(meta.get("values"), dict) else {}
+    vals = _metadata_section(meta, "values")
     if vals.get("top_values"):
         lines.append(f"- **Values:** {', '.join(str(x) for x in vals['top_values'])}")
     if vals.get("pet_peeves"):
         lines.append(f"- **Pet Peeves:** {', '.join(str(x) for x in vals['pet_peeves'])}")
-    rel = meta.get("relationship") if isinstance(meta.get("relationship"), dict) else {}
+    rel = _metadata_section(meta, "relationship")
     if rel.get("feedback_pref"):
         lines.append(f"- **Feedback Preference:** {rel['feedback_pref']}")
     return lines
@@ -236,7 +241,7 @@ def _parse_legacy_user_md(path: Path) -> tuple[list[str], list[str]]:
     text = path.read_text(encoding="utf-8")
     meta, body = parse_frontmatter(text)
 
-    ident = meta.get("identity") if isinstance(meta.get("identity"), dict) else {}
+    ident = _metadata_section(meta, "identity")
     owner_lines = [
         *_format_user_identity_lines(ident),
         *_format_user_comm_and_style_lines(meta),
@@ -297,7 +302,7 @@ def _parse_legacy_person_md(path: Path) -> dict[str, Any]:
     """Parse a legacy ``people/<slug>.md`` file into a structured record."""
     text = path.read_text(encoding="utf-8")
     meta, body = parse_frontmatter(text)
-    ident = meta.get("identity") if isinstance(meta.get("identity"), dict) else {}
+    ident = _metadata_section(meta, "identity")
     name = str(meta.get("name") or ident.get("name") or path.stem).strip()
     relationship = str(meta.get("relationship") or "").strip()
 
