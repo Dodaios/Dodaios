@@ -12,6 +12,12 @@ under the Apache License, Version 2.0. The MIT copyright and permission
 notices from version 5.7.0 accompany material previously distributed under
 MIT in docs/legal/LICENSE-MIT-5.7.0.txt.
 
+The external-licenses/ directory contains the consolidated third-party
+notices and inventory, including attribution for the bundled openWakeWord
+feature models. See dodaios/assets/wakeword/NOTICE.txt before redistribution.
+The local speech server patches modify response control and voice language
+selection in speech-to-speech 0.2.12 under the Apache License, Version 2.0.
+
 Bundled third-party components keep their own licenses and notices - see
 docs/licensing.md and the license files shipped beside them, for example
 dodaios/assets/vad/LICENSE for the Silero VAD model, and

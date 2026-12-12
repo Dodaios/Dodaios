@@ -21,6 +21,8 @@ license = "Apache-2.0"
 license-files = [
     "LICENSE",
     "NOTICE",
+    "external-licenses/THIRD_PARTY_NOTICES.txt",
+    "external-licenses/inventory.json",
     "docs/legal/LICENSE-MIT-5.7.0.txt",
     "third_party/*/LICENSE",
     "third_party/*/NOTICE*",
