@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field, field_validator
 from dodaios.agent_chat.team import SeatPick, TeamError, TeamThreads, TeamThreadStore
 from dodaios.agent_chat.team.engine import MAX_MEMBERS, MIN_MEMBERS
 from dodaios.agent_chat.team.store import MODES, ROLES
+from dodaios.agent_chat.thread_commands import register_team_starter
 
 log = logging.getLogger(__name__)
 
@@ -161,6 +162,49 @@ def team_sessions(state: Any) -> dict[str, str]:
     """``session_id -> team_id`` for the thread list; empty before first use."""
     engine = _engine_if_used(state)
     return engine.session_teams() if engine is not None else {}
+
+
+async def start_default_team_for_service(
+    service: Any,
+    *,
+    task: str,
+    cwd: str,
+    mode: str = "peers",
+) -> dict[str, Any]:
+    """Start a team thread on the default ready seats for a coding-thread slash command."""
+    from dodaios.agent_chat.team.port import ChatTurns
+
+    from .agent_chat_routes import _validate_cwd
+
+    validated = await asyncio.to_thread(_validate_cwd, cwd)
+    if validated is None:
+        raise TeamError("A team thread needs a project folder.")
+    rows = await _seats()
+    chosen = default_team(rows)
+    if len(chosen) < MIN_MEMBERS:
+        raise TeamError("No coding agent or provider is ready. Connect one first.")
+    picks = [
+        SeatPick(
+            provider=row["provider"],
+            model=row["model"],
+            fallback_model=row.get("fallback", ""),
+            effort="",
+            name=row["label"],
+            model_label="",
+            family=row["family"],
+        )
+        for row in chosen
+    ]
+    engine = getattr(service, "_team_threads", None)
+    if engine is None:
+        raw_db = getattr(getattr(service, "store", None), "db_path", "data/agent_chat.db")
+        db_dir = Path(raw_db).parent
+        engine = TeamThreads(TeamThreadStore(db_dir / "team_threads.db"), ChatTurns(service))
+        service._team_threads = engine
+    return await engine.start(task=task, cwd=validated, seats=picks, mode=mode)
+
+
+register_team_starter(start_default_team_for_service)
 
 
 def _refused(exc: Exception) -> HTTPException:

@@ -11499,7 +11499,10 @@
       "blocking_other": "{count} bloqueantes",
       "objections_one": "{count} objeción",
       "objections_other": "{count} objeciones"
-    }
+    },
+    "show_members": "Mostrar {count} miembros del equipo en {title}",
+    "hide_members": "Ocultar {count} miembros del equipo en {title}",
+    "members_of": "Miembros del equipo de {title}"
   },
   "self_build_badge": {
     "label": "Hecho por {name}",

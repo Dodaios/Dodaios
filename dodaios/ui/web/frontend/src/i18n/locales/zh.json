@@ -11499,7 +11499,10 @@
       "blocking_other": "{count} 个阻塞",
       "objections_one": "{count} 条异议",
       "objections_other": "{count} 条异议"
-    }
+    },
+    "show_members": "显示 {title} 中的 {count} 名团队成员",
+    "hide_members": "隐藏 {title} 中的 {count} 名团队成员",
+    "members_of": "{title} 的团队成员"
   },
   "self_build_badge": {
     "label": "由 {name} 构建",

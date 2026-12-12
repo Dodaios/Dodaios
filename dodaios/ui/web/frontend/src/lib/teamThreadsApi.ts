@@ -254,7 +254,10 @@ export interface TeamThreadRow {
   reason: string;
   created_ms: number;
   updated_ms: number;
-  members: Pick<TeamMember, "member_id" | "name" | "provider" | "family" | "state">[];
+  members: Pick<
+    TeamMember,
+    "member_id" | "name" | "provider" | "model" | "family" | "session_id" | "state" | "working" | "waiting" | "role"
+  >[];
 }
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
@@ -329,7 +332,7 @@ export function useTeamSeats(enabled = true) {
 export function startTeamThread(input: {
   task: string;
   cwd: string;
-  seats: TeamSeatPick[];
+  seats?: TeamSeatPick[];
   limits?: Partial<TeamLimits>;
   mode?: TeamThreadMode;
 }) {

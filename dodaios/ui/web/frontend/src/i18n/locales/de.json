@@ -11499,7 +11499,10 @@
       "blocking_other": "{count} blockierend",
       "objections_one": "{count} Einwand",
       "objections_other": "{count} Einwände"
-    }
+    },
+    "show_members": "{count} Team-Mitglieder in {title} anzeigen",
+    "hide_members": "{count} Team-Mitglieder in {title} ausblenden",
+    "members_of": "Team-Mitglieder von {title}"
   },
   "self_build_badge": {
     "label": "Gebaut von {name}",

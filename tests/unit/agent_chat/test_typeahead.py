@@ -368,8 +368,8 @@ def test_typeahead_route_resolves_the_seat_and_reads_the_folder(
         ).json()
         assert seen == [("claude-api", "agent")]
         assert body["trigger"] == "/"
-        # ``/btw`` and ``/handover`` are Dodaios' own coding-thread commands, listed first.
-        assert [i["value"] for i in body["items"]] == ["btw", "handover", "deploy"]
+        # ``/btw``, ``/handover`` and ``/teamwork`` are Dodaios' own coding-thread commands, listed first.
+        assert [i["value"] for i in body["items"]] == ["btw", "handover", "teamwork", "deploy"]
 
         # A folder that does not exist is a 400, not a walk of nothing.
         res = client.get(

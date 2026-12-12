@@ -200,10 +200,16 @@ def suggest(
                     for r in rows
                 ]
                 handover_row = thread_commands.handover_suggestion()
+                teamwork_row = thread_commands.teamwork_suggestion()
                 rows = [
                     aside.suggestion(),
                     handover_row,
-                    *[r for r in rows if r.value not in {aside.COMMAND, handover_row.value}],
+                    teamwork_row,
+                    *[
+                        r
+                        for r in rows
+                        if r.value not in {aside.COMMAND, handover_row.value, teamwork_row.value}
+                    ],
                 ]
         else:
             rows = _provider_slash(runner, folder, surface=surface)

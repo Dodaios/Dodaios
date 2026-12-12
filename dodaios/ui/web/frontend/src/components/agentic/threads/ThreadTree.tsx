@@ -21,6 +21,7 @@ import { ProjectMenu, type ProjectMenuActions } from "./ProjectMenu";
 import { ThreadRowMenu } from "./ThreadRowMenu";
 import { TerminalsGroup } from "../TerminalsGroup";
 import { SubagentFoldToggle, ThreadTreeSubagents } from "./ThreadTreeSubagents";
+import { TeamFoldToggle, ThreadTreeTeamMembers } from "./ThreadTreeTeamMembers";
 import { ThreadPullRequests } from "./ThreadPullRequests";
 import { ThreadFlagMark } from "./ThreadFlags";
 import { useThreadFlagsStore } from "@/store/threadFlags";
@@ -40,6 +41,7 @@ import { THREAD_DRAG_MIME, THREAD_PROJECT_DRAG_MIME, projectIdFor, setDraggedThr
  * half a day on 2026-12-01 and taken out again: it said everything twice).
  */
 const EXPANSION_KEY = "jarvis.ide.threadExpansion.v2";
+const TEAM_EXPANSION_KEY = "jarvis.ide.teamExpansion.v1";
 /** Threads a project shows before "Show more": enough to fill a tall sidebar. */
 const FOLDED_COUNT = 20;
 /** How often the list asks for fresh session rows while a coding view is in the main area. */
@@ -78,16 +80,16 @@ function useReadAhead() {
   };
 }
 
-function readExpansion(): Record<string, boolean> {
+function readExpansion(key = EXPANSION_KEY): Record<string, boolean> {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(EXPANSION_KEY) ?? "{}");
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
     if (!value || typeof value !== "object" || Array.isArray(value)) return {};
     return Object.fromEntries(Object.entries(value).filter(([, open]) => typeof open === "boolean")) as Record<string, boolean>;
   } catch { return {}; /* an optional preference: the defaults stay usable */ }
 }
 
-function saveExpansion(value: Record<string, boolean>): void {
-  try { localStorage.setItem(EXPANSION_KEY, JSON.stringify(value)); }
+function saveExpansion(value: Record<string, boolean>, key = EXPANSION_KEY): void {
+  try { localStorage.setItem(key, JSON.stringify(value)); }
   catch { /* storage blocked — the choice holds for this session only */ }
 }
 
@@ -144,7 +146,10 @@ export function ThreadTree() {
   const threadOrder = useIdeThreadsStore((state) => state.threadOrder);
   const setThreadOrder = useIdeThreadsStore((state) => state.setThreadOrder);
   const restoreThread = useIdeThreadsStore((state) => state.restoreThread);
-  const [expansion, setExpansion] = useState(readExpansion);
+  const [expansion, setExpansion] = useState(() => readExpansion(EXPANSION_KEY));
+  // Team rows start collapsed so multi-agent work never floods the sidebar;
+  // expanding one (or opening a member inside it) reveals its nested members.
+  const [teamExpansion, setTeamExpansion] = useState(() => readExpansion(TEAM_EXPANSION_KEY));
   const [showAll, setShowAll] = useState<Record<string, boolean>>({});
   // A thread row is over "Pinned": dropped there, it is pinned.
   const [pinDrop, setPinDrop] = useState(false);
@@ -229,7 +234,13 @@ export function ThreadTree() {
 
   const setProjectOpen = (id: string, open: boolean) => setExpansion((previous) => {
     const next = { ...previous, [id]: open };
-    saveExpansion(next);
+    saveExpansion(next, EXPANSION_KEY);
+    return next;
+  });
+
+  const setTeamOpen = (id: string, open: boolean) => setTeamExpansion((previous) => {
+    const next = { ...previous, [id]: open };
+    saveExpansion(next, TEAM_EXPANSION_KEY);
     return next;
   });
 
@@ -382,27 +393,62 @@ export function ThreadTree() {
     remove: removeProject,
   };
 
-  /** A team thread's row in its project. */
+  const openTeamMember = (sessionId: string, projectId: string, teamId: string) => {
+    useIdeThreadsStore.getState().openMemberThread(sessionId, projectId, teamId);
+    showCodingThreads();
+  };
+
+  /** A team thread's bundled row in its project, expandable to its members. */
   const teamRow = (team: TeamThreadRow, projectId: string, list: RowList) => {
-    // A member's own thread, opened from the team, keeps its team marked.
-    const selected = staged !== null && !paneOpen && (staged.team === team.team_id || staged.fromTeam === team.team_id);
-    return <button key={team.team_id} type="button" aria-current={selected ? "page" : undefined}
-      data-testid={`team-thread-${listTag(list)}row-${team.team_id}`}
-      onClick={() => openTeam(team.team_id, projectId)} title={team.title}
+    const onMember = staged !== null && !paneOpen && staged.fromTeam === team.team_id && Boolean(staged.sessionId);
+    const selected = staged !== null && !paneOpen && (staged.team === team.team_id || onMember);
+    const members = team.members ?? [];
+    const hasMembers = members.length > 0;
+    const expanded = hasMembers && (teamExpansion[team.team_id] ?? onMember);
+    const activeCount = members.filter((m) => m.state !== "left").length || members.length;
+    const workingCount = members.filter((m) => m.working).length;
+    const memberWaiting = members.some((m) => m.waiting);
+    const needsAttention = team.state === "needs_input" || memberWaiting;
+    const countLabel = workingCount > 0 ? `${workingCount}/${activeCount}` : `${activeCount}`;
+    return <Fragment key={team.team_id}><div
+      data-testid={`team-thread-${listTag(list)}group-${team.team_id}`}
       className={cn(
-        ROW, "transition-colors hover:bg-muted hover:text-foreground", FOCUS_RING,
-        selected ? "bg-muted text-foreground-strong" : "text-foreground-secondary",
+        "group/team relative flex min-h-[30px] items-center rounded-lg transition-colors hover:bg-muted",
+        selected && !onMember && "bg-muted",
       )}>
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center"><TeamThreadIcon className="h-3.5 w-3.5 text-muted-foreground" /></span>
-      <span className="min-w-0 flex-1 truncate">{team.title}</span>
-      {team.state === "running"
-        ? <Loader2 aria-label={t("team_threads.state.running")} className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
-        : team.state === "needs_input"
+      {hasMembers && <TeamFoldToggle open={expanded} count={members.length} title={team.title}
+        onToggle={() => setTeamOpen(team.team_id, !expanded)} />}
+      <button type="button" aria-current={selected ? (onMember ? "true" : "page") : undefined}
+        data-testid={`team-thread-${listTag(list)}row-${team.team_id}`}
+        onClick={() => openTeam(team.team_id, projectId)} title={team.title}
+        className={cn(
+          ROW, "flex-1 transition-colors hover:text-foreground", FOCUS_RING,
+          selected ? "text-foreground-strong" : "text-foreground-secondary",
+        )}>
+        <span className="flex h-4 w-4 shrink-0 items-center justify-center"><TeamThreadIcon className="h-3.5 w-3.5 text-muted-foreground" /></span>
+        <span className="min-w-0 flex-1 truncate">{team.title}</span>
+        {hasMembers && <span data-testid={`team-thread-${listTag(list)}count-${team.team_id}`}
+          className="shrink-0 rounded-full bg-secondary/70 px-1.5 py-px text-micro tabular-nums text-muted-foreground">
+          {countLabel}
+        </span>}
+        {needsAttention
           ? <span aria-label={t("team_threads.state.needs_input")} className="h-2 w-2 shrink-0 rounded-full bg-warning" />
-          : team.state === "done"
-            ? <Check aria-label={t("team_threads.state.done")} className="h-3.5 w-3.5 shrink-0 text-success" />
-            : <span className="text-micro tabular-nums text-muted-foreground">{shortAge(team.updated_ms)}</span>}
-    </button>;
+          : team.state === "running"
+            ? <Loader2 aria-label={t("team_threads.state.running")} className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
+            : team.state === "done"
+              ? <Check aria-label={t("team_threads.state.done")} className="h-3.5 w-3.5 shrink-0 text-success" />
+              : team.state === "failed"
+                ? <span aria-label={t("team_threads.state.failed")} className="h-2 w-2 shrink-0 rounded-full bg-destructive" />
+                : <span className="text-micro tabular-nums text-muted-foreground">{shortAge(team.updated_ms)}</span>}
+      </button>
+    </div>
+    {expanded && <ThreadTreeTeamMembers
+      team={team}
+      openSessionId={onMember ? staged?.sessionId ?? null : null}
+      agentOf={agentOf}
+      onOpenMember={(sessionId) => openTeamMember(sessionId, projectId, team.team_id)}
+    />}
+    </Fragment>;
   };
 
   /**
@@ -592,7 +638,8 @@ export function ThreadTree() {
     // A pinned chat stands under Pinned instead, so no chat is listed (or lit) twice.
     const inFolder = threads.filter((thread) => !(thread.session_id in pinned));
     const shown = showAll[project.id] ? inFolder : inFolder.slice(0, FOLDED_COUNT);
-    const running = threads.filter((thread) => thread.running).length;
+    const running = threads.filter((thread) => thread.running).length
+      + teamRows.filter((team) => team.state === "running").length;
     const dropBefore = projectDrop?.id === project.id && projectDrop.before;
     const dropAfter = projectDrop?.id === project.id && !projectDrop.before;
     const menuOpenHere = projectMenu?.projectId === project.id;

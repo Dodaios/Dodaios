@@ -436,10 +436,13 @@ class TeamThreads(PlannedWork):
     def threads(self) -> list[dict[str, Any]]:
         rows = []
         for team in self._store.list():
-            members = self._store.members(team["team_id"])
+            team_id = team["team_id"]
+            members = self._store.members(team_id)
+            working = self._working.get(team_id, {})
+            roles = dict(team["work"].get("roles") or {})
             rows.append(
                 {
-                    "team_id": team["team_id"],
+                    "team_id": team_id,
                     "title": team["title"],
                     "cwd": team["cwd"],
                     "mode": team["mode"],
@@ -453,8 +456,14 @@ class TeamThreads(PlannedWork):
                             "member_id": m["member_id"],
                             "name": m["name"],
                             "provider": m["provider"],
+                            "model": m["model"],
                             "family": m["family"],
+                            "session_id": m["session_id"],
                             "state": m["state"],
+                            "working": m["member_id"] in working,
+                            "waiting": (m["member_id"] in working)
+                            and self._waiting(m["session_id"]),
+                            "role": roles.get(m["member_id"], ""),
                         }
                         for m in members
                     ],
