@@ -723,6 +723,13 @@ async def delete_session(session_id: str, request: Request) -> dict[str, Any]:
 # ------------------------------------------------------------------ turns
 
 
+def _message_dispatch_kwargs(body: MessageBody) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {"tool_choices": body.tool_choices}
+    if body.reply_to is not None:
+        kwargs["reply_to"] = body.reply_to.model_dump()
+    return kwargs
+
+
 @router.post("/sessions/{session_id}/messages", status_code=202)
 async def post_message(session_id: str, body: MessageBody, request: Request) -> dict[str, Any]:
     from dodaios.tasks.calendar import calendar_zone
@@ -752,6 +759,7 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
         aside_id = await _r._ask_aside(svc, session_id, body.text, has_files=bool(body.attachments))
         if aside_id:
             return {"turn_id": "", "session_id": session_id, "aside": aside_id}
+        dispatch_kwargs = _message_dispatch_kwargs(body)
         # A coding thread whose running CLI takes a message mid-turn is steered:
         # the text goes into the turn like typing into a terminal.
         # The person may ask for the other way: wait for the agent to finish.
@@ -760,8 +768,8 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
             session_id,
             body.text,
             body.attachments,
-            tool_choices=body.tool_choices,
             overtake=body.delivery == "now",
+            **dispatch_kwargs,
         ):
             return {"turn_id": "", "session_id": session_id, "steered": True}
         from dodaios.agent_chat import side_threads
@@ -776,13 +784,13 @@ async def post_message(session_id: str, body: MessageBody, request: Request) -> 
             and svc.is_running(session_id)
         ):
             side_id = await side_threads.start(
-                svc, session_id, body.text, body.attachments, tool_choices=body.tool_choices
+                svc, session_id, body.text, body.attachments, **dispatch_kwargs
             )
             return {"turn_id": "", "session_id": session_id, "side_thread": side_id}
         # A created agent's chat queues a message behind its running turn
         # instead of refusing it; every other chat answers 409 as before.
         turn_id, queue_id = await send_or_queue(
-            svc, session_id, body.text, body.attachments, tool_choices=body.tool_choices
+            svc, session_id, body.text, body.attachments, **dispatch_kwargs
         )
     except NoSuchSession as exc:
         raise HTTPException(status_code=404, detail="session not found") from exc

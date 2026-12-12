@@ -120,6 +120,15 @@ class PatchSessionBody(BaseModel):
     cloud_branch: str | None = Field(default=None, max_length=200)
 
 
+class ReplyToBody(BaseModel):
+    """Inline reply/quote target attached from the chat composer."""
+
+    message_id: str = Field(default="", max_length=200)
+    author: Literal["assistant", "user"] = "assistant"
+    text: str = Field(default="", max_length=8000)
+    excerpt: str = Field(default="", max_length=400)
+
+
 class MessageBody(BaseModel):
     timezone: str | None = Field(default=None, max_length=100)
     #: May be empty when files are attached — dropping a screenshot and
@@ -134,6 +143,9 @@ class MessageBody(BaseModel):
     #: running turn when its CLI takes one (ahead of waiting messages),
     #: ``after`` waits and starts as the next turn, ``auto`` steers when it can.
     delivery: Literal["auto", "now", "after"] = "auto"
+    #: Specific earlier message the person clicked Reply on; prepended into the
+    #: model prompt while keeping ``typed`` clean in the chat UI.
+    reply_to: ReplyToBody | None = None
 
 
 class PlanCommentBody(BaseModel):
