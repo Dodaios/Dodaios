@@ -110,6 +110,43 @@ def _patch(root: Path, before: str, tip: str, path: str) -> dict[str, Any]:
     return {"hunks": [asdict(h) for h in hunks], "binary": binary, "truncated": truncated}
 
 
+def _uncommitted(root: Path, ref: str) -> tuple[Path, list[git_changes.ChangedFile], bool]:
+    """Only read pending changes from the same repository's checkout of this branch."""
+    checkout = root
+    for entry in _text(root, "worktree", "list", "--porcelain", "-z").split("\0\0"):
+        parts = entry.split("\0")
+        if f"branch {ref}" in parts and parts[0].startswith("worktree "):
+            checkout = Path(parts[0].removeprefix("worktree "))
+            break
+    if checkout.is_dir() and _text(checkout, "symbolic-ref", "-q", "HEAD") == ref:
+        common = _text(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if common and common == _text(
+            checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"
+        ):
+            changes = git_changes.workspace_changes(checkout)
+            return checkout, changes.files, changes.truncated
+    return root, [], False
+
+
+def _reviewed_patch(
+    root: Path,
+    checkout: Path,
+    base: str,
+    tip: str,
+    files: list[branch_contents.BranchFile],
+    dirty: list[git_changes.ChangedFile],
+    file: str,
+    pending: bool,
+) -> dict[str, Any]:
+    """Restrict the file picker to the displayed revision's own paths."""
+    candidates = dirty if pending else files
+    if not any(item.path == file for item in candidates):
+        raise github_link.GitHubError("Unknown file.", code="stale")
+    if pending:
+        return asdict(git_changes.file_diff(checkout, file))
+    return _patch(root, base, tip, file)
+
+
 def snapshot(
     record: session_branches.PaneBranchRecord,
     *,
@@ -134,35 +171,16 @@ def snapshot(
         raise github_link.GitHubError("Revision changed.", code="stale")
     commits, base, limited = _history(root, ref, max(record.started_at, branch.called_at))
     files, more = branch_contents._files(root, f"{base}..{tip}") if commits else ([], False)
-    checkout = root
-    for entry in _text(root, "worktree", "list", "--porcelain", "-z").split("\0\0"):
-        parts = entry.split("\0")
-        if f"branch {ref}" in parts and parts[0].startswith("worktree "):
-            checkout = Path(parts[0].removeprefix("worktree "))
-            break
-    dirty: list[git_changes.ChangedFile] = []
-    if checkout.is_dir() and _text(checkout, "symbolic-ref", "-q", "HEAD") == ref:
-        common = _text(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-        if common and common == _text(
-            checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"
-        ):
-            changes = git_changes.workspace_changes(checkout)
-            dirty = changes.files
-            more = more or changes.truncated
+    checkout, dirty, unlisted = _uncommitted(root, ref)
     if file:
-        candidates = dirty if pending else files
-        if not any(item.path == file for item in candidates):
-            raise github_link.GitHubError("Unknown file.", code="stale")
-        if pending:
-            return asdict(git_changes.file_diff(checkout, file))
-        return _patch(root, base, tip, file)
+        return _reviewed_patch(root, checkout, base, tip, files, dirty, file, pending)
     return {
         "branch": branch.branch,
         "head": tip,
         "commits": commits,
         "files": [asdict(item) for item in files],
         "pending": [asdict(item) for item in dirty],
-        "partial": limited or more,
+        "partial": limited or more or unlisted,
         "localMain": in_main(root, tip) if commits else None,
         "repo": github_link.bound_repository(root) or github_link.remote_repository(root),
     }
