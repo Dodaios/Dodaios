@@ -71,6 +71,8 @@ describe("threadStatus", () => {
   it("puts an open question first, then a waiting approval, then work, then news", () => {
     const base = session("s", "/code", { updated_ms: 10 });
     expect(threadStatus({ ...base, running: true, pending_questions: ["q"], pending_approvals: ["a"] }, {}, null)).toBe("question");
+    expect(threadStatus({ ...base, running: false, pending_questions: [], needs: "question" }, {}, null)).toBe("question");
+    expect(threadStatus({ ...base, running: false, pending_questions: [], needs: "reply" }, {}, null)).toBe("idle");
     expect(threadStatus({ ...base, running: true, pending_questions: [] }, {}, null)).toBe("running");
     expect(threadStatus({ ...base, running: true, pending_approvals: ["a"] }, {}, null)).toBe("approval");
     expect(threadStatus({ ...base, running: true }, {}, null)).toBe("running");
