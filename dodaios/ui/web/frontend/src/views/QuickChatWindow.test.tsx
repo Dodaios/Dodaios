@@ -35,8 +35,8 @@ it("folds into the bar and keeps the original composer and unsent text", async (
   fireEvent.click(screen.getByTestId("collapse-chat"));
   expect(screen.getByRole("main").dataset.phase).toBe("closing");
   await act(() => vi.advanceTimersByTimeAsync(220));
-  expect(screen.getByRole("main").dataset.phase).toBe("closed");
-  fireEvent.click(container.querySelector(".quick-chat-pill")!);
+  expect(screen.getByTestId("quick-chat").dataset.phase).toBe("closed");
+  fireEvent.click(container.querySelector(".quick-chat-reopen")!);
   await act(() => vi.advanceTimersByTimeAsync(32));
   expect(document.activeElement).toBe(field);
   expect(screen.getByRole("textbox")).toBe(field);
@@ -53,9 +53,50 @@ it("lets Escape dismiss a menu first and only minimizes its own window", async (
   expect(screen.getByRole("main").dataset.phase).toBe("opening");
   fireEvent.keyDown(window, { key: "Escape" });
   await act(() => vi.advanceTimersByTimeAsync(220));
+  expect(screen.getByTestId("quick-chat").querySelector("button.quick-chat-reopen")).toBeNull();
   expect(fetch).toHaveBeenCalledWith("/api/window/command", expect.objectContaining({
     body: JSON.stringify({ action: "minimize", view: "quick-chat" }),
   }));
   fireEvent(window, new Event("dodaios:bar-expand"));
   expect(screen.getByRole("main").dataset.phase).toBe("opening");
+});
+
+it("leaves no substitute bar on desktop and keeps the draft across repeated native handoffs", async () => {
+  embedded.mockReturnValue(true);
+  const windowCommand = vi.fn(async () => ({ ok: true }));
+  vi.stubGlobal("dodaiosDesktop", { shell: "electron", windowCommand });
+  render(<QuickChatWindow />);
+  const chat = screen.getByTestId("quick-chat");
+  const field = screen.getByRole("textbox");
+  fireEvent.change(field, { target: { value: "draft" } });
+
+  for (let count = 1; count <= 3; count++) {
+    fireEvent.click(screen.getByTestId("collapse-chat"));
+    expect(chat.querySelector(".quick-chat-pill, .quick-chat-reopen")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(220));
+    expect(windowCommand).toHaveBeenCalledTimes(count);
+    expect(windowCommand).toHaveBeenCalledWith("minimize", "quick-chat");
+    expect(chat.dataset.phase).toBe("closed");
+    expect(chat.querySelector(".quick-chat-pill, .quick-chat-reopen")).toBeNull();
+    fireEvent(document, new Event("visibilitychange"));
+    expect(chat.dataset.phase).toBe("closed");
+    fireEvent(window, new Event("dodaios:bar-expand"));
+    await act(() => vi.advanceTimersByTimeAsync(32));
+    expect(chat.dataset.phase).toBe("opening");
+    expect(screen.getByDisplayValue("draft")).toBe(field);
+  }
+  expect(fetch).not.toHaveBeenCalledWith("/api/window/command", expect.anything());
+});
+
+it("does not close a reopened chat when the previous hide completes late", async () => {
+  embedded.mockReturnValue(true);
+  let finish!: () => void;
+  const delayed = new Promise((resolve) => { finish = () => resolve({ ok: true }); });
+  vi.stubGlobal("dodaiosDesktop", { shell: "electron", windowCommand: () => delayed });
+  render(<QuickChatWindow />);
+  fireEvent.click(screen.getByTestId("collapse-chat"));
+  await act(() => vi.advanceTimersByTimeAsync(220));
+  fireEvent(window, new Event("dodaios:bar-expand"));
+  await act(async () => { finish(); });
+  expect(screen.getByTestId("quick-chat").dataset.phase).toBe("opening");
 });

@@ -151,58 +151,56 @@ html:has(.quick-chat[data-browser]) {
 .quick-chat [data-testid="dodaios-composer-bar"] > :first-child button,
 .quick-chat [data-testid="dodaios-composer-send"] { width: 28px; }
 
-/* Only the transition and the standalone browser preview draw this pill.
-   The desktop returns control to its native bar once the fold finishes. */
-.quick-chat-pill {
-  position: absolute;
-  top: var(--pill-top);
-  left: var(--pill-left);
-  width: var(--pill-w);
-  height: var(--pill-h);
-  display: flex;
-  justify-content: space-evenly;
-  align-items: center;
-  background: #0c0c0c;
-  border: 1px solid #969696;
-  border-radius: 99px;
-  color: #f4f4f4;
-  opacity: 0;
+/* No second bar. Even the last frame before the native window hides
+   must be fully clear, including while the desktop command is in flight. */
+.quick-chat[data-phase="closed"] {
+  visibility: hidden;
   pointer-events: none;
+  background: transparent;
 }
-.quick-chat-pill svg { width: 10%; height: 50%; }
-.quick-chat-pill i {
-  width: 32%;
-  height: 3px;
-  background: radial-gradient(circle, currentColor 1px, transparent 1.4px) center / 10% 100%;
-  opacity: 0.6;
+.quick-chat[data-phase="closed"]:not([data-browser]) { opacity: 0; }
+
+/* Only an ordinary browser tab lacks the native bar. Give it a small
+   handle to reopen the still-mounted draft, without imitation controls. */
+.quick-chat[data-browser] .quick-chat-reopen {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 64px;
+  height: 24px;
+  pointer-events: auto;
+  visibility: visible;
 }
+.quick-chat-reopen::before {
+  content: "";
+  display: block;
+  width: 44px;
+  height: 9px;
+  margin: auto;
+  border-radius: 99px;
+  background: hsl(var(--foreground) / 0.6);
+}
+
 .quick-chat[data-phase="opening"] { animation: bar-unfold 320ms cubic-bezier(.2,.82,.22,1) both; }
 .quick-chat[data-phase="closing"] { animation: bar-unfold 210ms cubic-bezier(.3,0,.65,.25) reverse both; }
 .quick-chat[data-phase="opening"] .quick-chat-panel { animation: bar-content 300ms ease-out both; }
 .quick-chat[data-phase="closing"] .quick-chat-panel { animation: bar-content 170ms reverse both; }
-.quick-chat[data-phase="opening"] .quick-chat-pill { animation: bar-pill 200ms both; }
-.quick-chat[data-phase="closing"] .quick-chat-pill { animation: bar-pill 150ms 60ms reverse both; }
-.quick-chat[data-phase="closed"] { clip-path: var(--pill-mask); }
-.quick-chat[data-phase="closed"] .quick-chat-panel { visibility: hidden; }
-.quick-chat[data-phase="closed"] .quick-chat-pill { opacity: 1; pointer-events: auto; }
 @keyframes bar-unfold {
-  from { clip-path: var(--pill-mask); background: #0c0c0c; }
-  to { clip-path: var(--panel-mask); background: var(--panel); }
+  from { clip-path: var(--pill-mask); opacity: 0; }
+  30% { opacity: 1; }
+  to { clip-path: var(--panel-mask); opacity: 1; }
 }
 @keyframes bar-content {
   0%, 36% { opacity: 0; transform: translateY(6px); }
   100% { opacity: 1; transform: none; }
-}
-@keyframes bar-pill {
-  0% { opacity: 1; }
-  45%, 100% { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   /* The global 1ms transition on inherited visibility can blur the composer
      just after the bar returns focus. Show the whole panel in one frame. */
   .quick-chat .quick-chat-panel,
   .quick-chat .quick-chat-panel * { transition-property: none; }
-  .quick-chat[data-phase], .quick-chat[data-phase] :is(.quick-chat-panel, .quick-chat-pill) {
+  .quick-chat[data-phase], .quick-chat[data-phase] .quick-chat-panel {
     animation-duration: 1ms;
     animation-delay: 0ms;
   }

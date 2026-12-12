@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
-import { ArrowUpRight, ChevronDown, Loader2, MessageCircle, Mic, Volume2 } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Loader2 } from "lucide-react";
 
 import { AssistantChat } from "@/components/home/AssistantChat";
 import { EditContextMenu } from "@/components/EditContextMenu";
@@ -12,11 +12,33 @@ import { useWebSocket } from "@/hooks/useWebSocket";
 import { hydrateReplyLanguage, hydrateUiLanguage, useT } from "@/i18n";
 import { installDictationFocusTracker } from "@/lib/dictationTarget";
 import { focusChatComposer } from "@/lib/newChat";
+import { getElectronDesktopBridge } from "@/lib/electronBrowser";
 import { hasEmbeddedDesktopBridge } from "@/lib/embeddedDesktop";
 import { showMainWindow } from "@/lib/quickChat";
 import { useAgentChatStore } from "@/store/agentChat";
 import { useEventStore, type SectionId } from "@/store/events";
 import "./quickChat.css";
+
+/** The native bar owns the collapsed state. Hide this window through its
+ * shell, without a network round trip. Other desktop hosts use the API. */
+async function hideChatWindow(): Promise<void> {
+  const desktop = getElectronDesktopBridge();
+  if (desktop?.windowCommand) {
+    try {
+      const result = await desktop.windowCommand("minimize", "quick-chat");
+      if ((result as { ok?: boolean } | null)?.ok) return;
+    } catch (error) {
+      console.warn("Native chat collapse failed, trying the desktop API", error);
+    }
+  }
+  const response = await fetch("/api/window/command", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "minimize", view: "quick-chat" }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok || !(await response.json()).ok) throw new Error("Cannot collapse chat");
+}
 
 /** A second view of the lead session. AssistantChat owns its usual socket,
  * transcript and composer. The main window remains the sole call broker. */
@@ -48,7 +70,9 @@ export default function QuickChatWindow() {
   const collapse = useCallback(() => setPhase("closing"), []);
   useLayoutEffect(() => {
     const restore = () => {
-      if (document.visibilityState === "visible" && hasEmbeddedDesktopBridge()) {
+      // Electron explicitly signals bar-expand. An unrelated visibility
+      // change (e.g. unlocking the screen) must not resurrect its hidden chat.
+      if (document.visibilityState === "visible" && !getElectronDesktopBridge() && hasEmbeddedDesktopBridge()) {
         setPhase((value) => value === "closed" ? "opening" : value);
       }
     };
@@ -68,12 +92,7 @@ export default function QuickChatWindow() {
         return;
       }
       try {
-        const response = await fetch("/api/window/command", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "minimize", view: "quick-chat" }),
-        });
-        if (!response.ok || !(await response.json()).ok) throw new Error("Cannot collapse chat");
+        await hideChatWindow();
         setPhase((value) => value === "closing" ? "closed" : value);
       } catch (error) {
         console.warn("Could not return to the bar", error);
@@ -142,7 +161,7 @@ export default function QuickChatWindow() {
         if (event.target === event.currentTarget && phase === "opening") setPhase("open");
       }}
     >
-      <div className="quick-chat-panel" aria-hidden={phase === "closed"}>
+      <div className="quick-chat-panel">
         <header className="quick-chat-caption">
           <div className="pywebview-drag-region quick-chat-brand">
             <img alt="" draggable={false} src="/dodaios-gigi-256.png" />
@@ -164,10 +183,10 @@ export default function QuickChatWindow() {
         <ToastLayer />
         <EditContextMenu />
       </div>
-      <button type="button" className="quick-chat-pill" aria-label={t("nav.chat_workspace")}
-        tabIndex={phase === "closed" ? 0 : -1} aria-hidden={phase !== "closed"} onClick={reveal}>
-        <Mic /><i /><Volume2 /><MessageCircle />
-      </button>
+      {phase === "closed" && !hasEmbeddedDesktopBridge() && (
+        <button type="button" className="quick-chat-reopen" aria-label={t("nav.chat_workspace")}
+          title={t("nav.chat_workspace")} onClick={reveal} />
+      )}
     </main>
   );
 }
