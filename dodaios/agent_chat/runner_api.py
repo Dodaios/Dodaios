@@ -226,7 +226,8 @@ def _stored_tool_call_ids(events: list[dict[str, Any]]) -> set[str]:
 
 
 def _paired_history_events(
-    events: list[dict[str, Any]], start: int,
+    events: list[dict[str, Any]],
+    start: int,
 ) -> list[dict[str, Any]]:
     """Make legacy call ids unique and attach each result to its own turn's call."""
     seen = _stored_tool_call_ids(events[:start])
@@ -294,9 +295,7 @@ def _foreign_tool_summary(kind: str, payload: dict[str, Any]) -> str:
     return f"\n{prefix}{output}"
 
 
-def _tool_call_block(
-    payload: dict[str, Any], *, foreign: bool
-) -> dict[str, Any] | None:
+def _tool_call_block(payload: dict[str, Any], *, foreign: bool) -> dict[str, Any] | None:
     if foreign:
         note = _foreign_tool_summary("tool_call", payload)
         return {"type": "text", "text": note} if note else None
@@ -600,9 +599,7 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     brain_window, active_model = _api_window_and_model(brain, session)
 
     await _maybe_emit_api_handover(handle, provider, cwd, user_text)
-    messages = messages_from_events(
-        handle.history, target_provider=provider, target_runner="api"
-    )
+    messages = messages_from_events(handle.history, target_provider=provider, target_runner="api")
     used_call_ids = _stored_tool_call_ids(handle.history) | history_tool_call_ids(messages)
     messages.append(
         BrainMessage(role="user", content=user_text, images=await _plain_images(handle, brain))
@@ -630,6 +627,8 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
     )
     status = "done"
     error_text: str | None = None
+    offline_episodes = 0
+    transient_retries = 0
 
     from dodaios.core.config import get_jarvis_agent_secret, override_provider_secrets
 
@@ -651,43 +650,29 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
                     stream=True,
                     reasoning_effort=effort or None,  # type: ignore[arg-type]
                 )
-                message_id = uuid.uuid4().hex
-                text_parts: list[str] = []
-                tool_calls: list[dict[str, Any]] = []
-                round_usage: dict[str, int] = {}
-                try:
-                    async for delta in _stream(brain, req, handle.cancel):
-                        if delta.content:
-                            text_parts.append(delta.content)
-                            await handle.emit(
-                                make_event(
-                                    "text_delta",
-                                    {
-                                        "turn_id": handle.turn_id,
-                                        "message_id": message_id,
-                                        "text": delta.content,
-                                    },
-                                )
-                            )
-                        if delta.tool_call:
-                            tool_calls.append(dict(delta.tool_call))
-                        if delta.usage:
-                            last_context_used, usage_ev = _merge_api_delta_usage(
-                                handle.turn_id,
-                                usage_total,
-                                round_usage,
-                                delta.usage,
-                                last_context_used,
-                                brain_window=brain_window,
-                                active_model=active_model,
-                            )
-                            await handle.emit(usage_ev)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:  # noqa: BLE001 — provider error ends the turn honestly
-                    status = "error"
-                    error_text = f"{type(exc).__name__}: {exc}"
-                    log.warning("agent chat turn %s: provider error: %s", handle.turn_id, exc)
+                (
+                    round_status,
+                    error_text,
+                    message_id,
+                    text_parts,
+                    tool_calls,
+                    last_context_used,
+                    offline_episodes,
+                    transient_retries,
+                ) = await _stream_round_with_network_retry(
+                    handle,
+                    brain,
+                    req,
+                    provider=provider,
+                    usage_total=usage_total,
+                    last_context_used=last_context_used,
+                    brain_window=brain_window,
+                    active_model=active_model,
+                    offline_episodes=offline_episodes,
+                    transient_retries=transient_retries,
+                )
+                if round_status != "done":
+                    status = round_status
                     break
 
                 text = "".join(text_parts)
@@ -818,6 +803,101 @@ async def run_api_turn(handle: TurnHandle, user_text: str) -> None:
 _PERMISSION_UPGRADED: Final[str] = "\0permission-upgraded\0"
 
 
+async def _stream_round_with_network_retry(
+    handle: TurnHandle,
+    brain: Any,
+    req: BrainRequest,
+    *,
+    provider: str,
+    usage_total: dict[str, int],
+    last_context_used: int,
+    brain_window: int | None,
+    active_model: str,
+    offline_episodes: int,
+    transient_retries: int,
+) -> tuple[str, str | None, str, list[str], list[dict[str, Any]], int, int, int]:
+    """Stream one API round, waiting for internet and retrying on network drops."""
+    from dodaios.agent_chat.network_resume import recover_api_network_error
+
+    while True:
+        message_id = uuid.uuid4().hex
+        text_parts: list[str] = []
+        tool_calls: list[dict[str, Any]] = []
+        round_usage: dict[str, int] = {}
+        try:
+            async for delta in _stream(brain, req, handle.cancel):
+                if delta.content:
+                    text_parts.append(delta.content)
+                    await handle.emit(
+                        make_event(
+                            "text_delta",
+                            {
+                                "turn_id": handle.turn_id,
+                                "message_id": message_id,
+                                "text": delta.content,
+                            },
+                        )
+                    )
+                if delta.tool_call:
+                    tool_calls.append(dict(delta.tool_call))
+                if delta.usage:
+                    last_context_used, usage_ev = _merge_api_delta_usage(
+                        handle.turn_id,
+                        usage_total,
+                        round_usage,
+                        delta.usage,
+                        last_context_used,
+                        brain_window=brain_window,
+                        active_model=active_model,
+                    )
+                    await handle.emit(usage_ev)
+            return (
+                "done",
+                None,
+                message_id,
+                text_parts,
+                tool_calls,
+                last_context_used,
+                offline_episodes,
+                transient_retries,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — provider error ends the turn honestly
+            err = f"{type(exc).__name__}: {exc}"
+            action, offline_episodes, transient_retries = await recover_api_network_error(
+                handle,
+                err,
+                provider=provider,
+                offline_episodes=offline_episodes,
+                transient_retries=transient_retries,
+            )
+            if action == "retry":
+                continue
+            if action == "cancelled":
+                return (
+                    "cancelled",
+                    None,
+                    message_id,
+                    text_parts,
+                    tool_calls,
+                    last_context_used,
+                    offline_episodes,
+                    transient_retries,
+                )
+            log.warning("agent chat turn %s: provider error: %s", handle.turn_id, exc)
+            return (
+                "error",
+                err,
+                message_id,
+                text_parts,
+                tool_calls,
+                last_context_used,
+                offline_episodes,
+                transient_retries,
+            )
+
+
 def _api_window_and_model(brain: Any, session: Any) -> tuple[int | None, str]:
     raw_win = getattr(brain, "context_window", 0)
     window = int(raw_win) if isinstance(raw_win, int | float) and raw_win > 0 else None
@@ -850,11 +930,7 @@ def _merge_api_delta_usage(
     round_ctx = usage_context_tokens(
         normalize_usage(round_usage), explicit_total=round_usage.get("total_tokens")
     )
-    ctx_used = (
-        round_ctx
-        if is_plausible_context(round_ctx, brain_window)
-        else last_context_used
-    )
+    ctx_used = round_ctx if is_plausible_context(round_ctx, brain_window) else last_context_used
     payload: dict[str, Any] = {"turn_id": turn_id, "usage": dict(usage_total)}
     if ctx_used > 0:
         payload["context"] = {"used": ctx_used, "window": brain_window, "model": active_model}

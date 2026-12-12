@@ -46,7 +46,10 @@ NETWORK_RESUMED_KIND: Final[str] = "network_resumed"
 CONTINUE_PROMPT: Final[str] = (
     "Continue where you left off. Your previous run was interrupted because "
     "the internet connection dropped, and connectivity is now back. Do not "
-    "start over and do not repeat what you already wrote or completed."
+    "start over and do not repeat what you already wrote or completed. If any "
+    "subagents or delegated tasks were interrupted by the disconnect, check "
+    "their progress and continue or resume them autonomously until the task "
+    "is complete."
 )
 
 #: DNS-resolved HTTPS endpoints raced to verify both DNS and outbound routing.
@@ -267,6 +270,16 @@ def _loop_monitor() -> _ConnectivityMonitor:
     return monitor
 
 
+def is_waiting_for_internet() -> bool:
+    """Whether any coding agent or subagent on this loop is currently waiting for internet."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    monitor = _MONITORS.get(loop)
+    return bool(monitor is not None and monitor._waiters > 0)
+
+
 async def wait_for_internet(
     cancel: asyncio.Event,
     *,
@@ -469,3 +482,42 @@ async def continue_after_network_drop(
         current_resume = outcome.vendor_session or current_resume
 
     return outcome
+
+
+async def recover_api_network_error(
+    handle: Any,
+    error: str,
+    *,
+    provider: str,
+    offline_episodes: int,
+    transient_retries: int,
+) -> tuple[str, int, int]:
+    """Handle a provider stream error in ``runner_api`` when offline or on a network blip.
+
+    Returns ``(action, next_offline_episodes, next_transient_retries)`` where
+    ``action`` is ``"retry"`` (internet is back / backoff elapsed), ``"cancelled"``
+    (user hit Stop while waiting), or ``"fail"`` (not a recoverable network error).
+    """
+    if handle.cancel.is_set() or is_local_provider(provider) or is_non_network_error(error):
+        return "fail", offline_episodes, transient_retries
+
+    looks_network = looks_like_network_error(error)
+    online = await check_online()
+
+    if not online:
+        if offline_episodes >= MAX_OFFLINE_EPISODES:
+            return "fail", offline_episodes, transient_retries
+        next_offline = offline_episodes + 1
+        fake_out = _Outcome("error", error, {}, None, None)
+        if not await _wait_for_offline_recovery(handle, fake_out, "api", next_offline):
+            return "cancelled", next_offline, 0
+        return "retry", next_offline, 0
+
+    if looks_network and transient_retries < MAX_TRANSIENT_RETRIES:
+        next_transient = transient_retries + 1
+        fake_out = _Outcome("error", error, {}, None, None)
+        if not await _wait_for_transient_retry(handle, fake_out, "api", next_transient):
+            return "cancelled", offline_episodes, next_transient
+        return "retry", offline_episodes, next_transient
+
+    return "fail", offline_episodes, transient_retries

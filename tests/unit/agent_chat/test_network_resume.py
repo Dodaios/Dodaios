@@ -434,5 +434,150 @@ async def test_hosted_failover_resumes_after_network_drop(
     assert kinds == [network_resume.NETWORK_WAITING_KIND, network_resume.NETWORK_RESUMED_KIND]
 
 
+async def test_delegation_wait_and_subagents_survive_offline_past_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Parent DelegationWait stays alive past WAIT_TIMEOUT_SECONDS while subagents wait offline."""
+    from dodaios.agent_chat import delegation_wait
+    from dodaios.core.delegated_work import DelegatedWork
+
+    monkeypatch.setattr(network_resume, "INITIAL_POLL_DELAY_S", 0.01)
+    monkeypatch.setattr(network_resume, "MAX_POLL_DELAY_S", 0.02)
+    monkeypatch.setattr(delegation_wait, "POLL_SECONDS", 0.02)
+    monkeypatch.setattr(delegation_wait, "WAIT_TIMEOUT_SECONDS", 0.08)
+
+    online = False
+
+    async def fake_probe() -> bool:
+        return online
+
+    monkeypatch.setattr(network_resume, "probe_internet", fake_probe)
+
+    subagent_state: dict[str, str] = {"sub-claude": "running", "sub-codex": "running"}
+
+    async def run_subagent(key: str, runner: str) -> None:
+        attempts = 0
+
+        async def run_again(prompt: str, conversation: str | None) -> _Outcome:
+            del conversation
+            nonlocal attempts
+            attempts += 1
+            assert "subagents" in prompt.lower()
+            subagent_state[key] = "done"
+            return _Outcome("done", None, {}, None, f"{key}-vs")
+
+        sub_handle, _ = _make_handle(tmp_path, vendor_session=f"{key}-vs")
+        initial = _Outcome("error", "ECONNRESET", {}, None, f"{key}-vs")
+        out = await network_resume.continue_after_network_drop(
+            sub_handle,
+            initial,
+            runner,
+            started_work=lambda: True,
+            run_again=run_again,
+            user_text=f"Subagent task for {key}",
+            resume=f"{key}-vs",
+        )
+        assert out.status == "done"
+        assert attempts == 1
+
+    parent_handle, _ = _make_handle(tmp_path)
+    waiter = delegation_wait.DelegationWait(parent_handle)
+
+    async def probe_sub(key: str) -> dict[str, Any]:
+        if subagent_state[key] == "done":
+            return {"status": "done", "report": f"{key} finished after reconnect"}
+        return {"status": "running", "progress": "paused"}
+
+    waiter.add(
+        DelegatedWork(key="sub-claude", name="Claude Sub", probe=lambda: probe_sub("sub-claude"))
+    )
+    waiter.add(
+        DelegatedWork(key="sub-codex", name="Codex Sub", probe=lambda: probe_sub("sub-codex"))
+    )
+
+    sub_tasks = [
+        asyncio.create_task(run_subagent("sub-claude", "claude-cli")),
+        asyncio.create_task(run_subagent("sub-codex", "codex-cli")),
+    ]
+    collect_task = asyncio.create_task(waiter.collect())
+
+    # Stay offline LONGER than WAIT_TIMEOUT_SECONDS (0.08s) to prove deadline pauses.
+    await asyncio.sleep(0.18)
+    assert network_resume.is_waiting_for_internet() is True
+    assert not collect_task.done()
+
+    # Restore internet ("green light"): both subagents resume and parent receives both reports.
+    online = True
+    rows = await asyncio.wait_for(collect_task, timeout=2.0)
+    await asyncio.wait_for(asyncio.gather(*sub_tasks), timeout=2.0)
+
+    assert len(rows) == 2
+    assert {r["task_id"] for r in rows} == {"sub-claude", "sub-codex"}
+    assert all(r["status"] == "done" for r in rows)
+    assert network_resume.is_waiting_for_internet() is False
+
+
+async def test_api_runner_waits_for_internet_and_resumes_same_round(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """API-backed coding agents and subagents wait offline and resume seamlessly."""
+    from dodaios.agent_chat import runner_api
+    from dodaios.core.protocols import BrainDelta
+
+    monkeypatch.setattr(network_resume, "INITIAL_POLL_DELAY_S", 0.01)
+    monkeypatch.setattr(network_resume, "MAX_POLL_DELAY_S", 0.02)
+    probes = iter([False, True])
+    monkeypatch.setattr(network_resume, "probe_internet", lambda: _async_val(next(probes, True)))
+
+    calls = 0
+
+    class FakeApiBrain:
+        context_window = 128_000
+        model = "gpt-test"
+
+        async def complete(self, _req: Any):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise ConnectionError("ENOTFOUND api.openai.com")
+            yield BrainDelta(content="Recovered after internet returned.")
+
+    monkeypatch.setattr(runner_api, "build_brain", lambda _p, _m: FakeApiBrain())
+    handle, events = _make_handle(tmp_path, provider="openai")
+
+    await runner_api.run_api_turn(handle, "Check status")
+
+    assert calls == 2
+    notices = [ev["payload"]["kind"] for ev in events if ev["kind"] == "notice"]
+    assert notices == [network_resume.NETWORK_WAITING_KIND, network_resume.NETWORK_RESUMED_KIND]
+    finished = [ev["payload"] for ev in events if ev["kind"] == "turn_finished"]
+    assert finished[-1]["status"] == "done"
+    texts = [ev["payload"]["text"] for ev in events if ev["kind"] == "assistant_text"]
+    assert texts == ["Recovered after internet returned."]
+
+
+async def test_real_tcp_probe_connects_and_detects_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify the real TCP probe succeeds on a listening socket and returns False when closed."""
+
+    async def handle_client(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(handle_client, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        monkeypatch.setattr(network_resume, "PROBE_ENDPOINTS", (("127.0.0.1", port),))
+        assert await network_resume._default_probe_internet(timeout_s=1.0) is True
+    finally:
+        server.close()
+        await server.wait_closed()
+
+    # After server closes, the same endpoint is unreachable.
+    monkeypatch.setattr(network_resume, "PROBE_ENDPOINTS", (("127.0.0.1", port),))
+    assert await network_resume._default_probe_internet(timeout_s=0.3) is False
+
+
 async def _async_val(value: bool) -> bool:
     return value
