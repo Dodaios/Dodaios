@@ -12,10 +12,13 @@ const props = {
   folder, projectPath: "/work/main", refresh: vi.fn(), locked: false,
   info: { is_repo: true, git_available: true, branch: "feature", dirty: true, remotes: ["origin"] } as GitRepoInfo,
 };
-const status = {
-  available: true, branch: "feature", head: "abc", staged: [{ path: "one" }], changes: [{ path: "two" }],
+const status: ScmStatus = {
+  available: true, reason: "", root: folder, prefix: "", branch: "feature", head: "abc", head_message: "",
+  detached: false, unborn: false, truncated: false, operation: "", stashes: 0,
+  staged: [{ path: "one", letter: "M", status: "index_modified", original: "" }],
+  changes: [{ path: "two", letter: "M", status: "modified", original: "" }],
   merge: [], remotes: ["origin"], upstream: "origin/feature", ahead: 0, behind: 0,
-} as ScmStatus;
+};
 const button = (name: string) => screen.getByRole("button", { name });
 
 beforeEach(() => {
