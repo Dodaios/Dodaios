@@ -19,24 +19,28 @@ NEW_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAInew personal-jarvis@test"
 OLD_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIold"
 
 
-def _run(home: Path) -> None:
-    shell_dir = Path(str(SH)).parent
-    paths = [str(shell_dir)]
+def _shell_env(home: Path) -> dict[str, str]:
+    env = {
+        "HOME": str(home),
+        "PATH": os.pathsep.join((str(Path(str(SH)).parent), os.defpath)),
+    }
     if os.name == "nt":
-        # Utilities in Git for Windows can depend on DLLs in the matching runtime.
-        git_root = shell_dir.parent.parent if shell_dir.parent.name == "usr" else shell_dir.parent
-        paths.extend(str(git_root / part / "bin") for part in ("usr", "mingw64", "clangarm64"))
-    paths.append(os.defpath)
+        # The shell and each utility must see the same path. On Windows,
+        # a drive-qualified HOME can be translated differently in a child.
+        env.update(HOME=".", USERPROFILE=str(home), TEMP=str(home), TMP=str(home), LC_ALL="C")
+        if "SystemRoot" in os.environ:
+            env["SystemRoot"] = os.environ["SystemRoot"]
+    return env
+
+
+def _run(home: Path) -> None:
     subprocess.run(  # noqa: S603 — fixed argv
         [str(SH), "-c", authorize_key_command(NEW_KEY)],
-        env={
-            # Git for Windows utilities need the OS runtime paths in a clean environment.
-            **{name: os.environ[name] for name in ("SystemRoot", "WINDIR", "TEMP", "TMP")
-               if os.name == "nt" and name in os.environ},
-            "HOME": str(home),
-            "PATH": os.pathsep.join(paths),
-            "LC_ALL": "C",
-        },
+        cwd=home,
+        env=_shell_env(home),
+        # Do not inherit the Windows test runner's redirected file handles.
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
         check=True,
         encoding="utf-8",
         creationflags=NO_WINDOW_CREATIONFLAGS,
