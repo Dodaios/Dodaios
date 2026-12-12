@@ -98,3 +98,26 @@ it("marks a thread that runs in its provider's cloud at the right of its row, an
   expect(screen.getByTestId("thread-started-by-s2")).toBeTruthy();
   expect(screen.queryByTestId("thread-cloud-s3")).toBeNull();
 });
+
+it("links the cloud mark to the session's page in its cloud's web app", () => {
+  useThreadChatStore.setState({
+    catalog: { providers: [
+      { id: "claude", cloud: { label: "Claude Cloud", mode: "session", portal_url: "https://claude.ai/code",
+        session_url_prefix: "https://claude.ai/code/" } },
+      { id: "codex", cloud: { label: "Codex Cloud", mode: "task", portal_url: "https://chatgpt.com/codex",
+        session_url_prefix: "https://chatgpt.com/codex/tasks/" } },
+    ] } as never,
+    sessions: [
+      { ...session("s1", "Fix login"), computer_id: "cloud", vendor_session: "session_01ABC" },
+      { ...session("s2", "Ship docs"), provider: "codex", computer_id: "cloud", vendor_session: "task_e_42" },
+      // Not started yet: the cloud's home page.
+      { ...session("s3", "New idea"), computer_id: "cloud" },
+    ] });
+  render(<ThreadTree />);
+  expect(screen.getByTestId("thread-cloud-s1").getAttribute("href")).toBe("https://claude.ai/code/session_01ABC");
+  expect(screen.getByTestId("thread-cloud-s1").getAttribute("title")).toBe("Open in Claude Cloud");
+  expect(screen.getByTestId("thread-cloud-s2").getAttribute("href")).toBe("https://chatgpt.com/codex/tasks/task_e_42");
+  expect(screen.getByTestId("thread-cloud-s3").getAttribute("href")).toBe("https://claude.ai/code");
+  // The link stands outside the row's button: a click there never opens the thread.
+  expect(screen.getByTestId("thread-cloud-s1").closest("button")).toBeNull();
+});

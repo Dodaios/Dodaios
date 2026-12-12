@@ -778,3 +778,210 @@ def test_gateway_metered_runtime_turns_are_billed_once(tmp_path: Path) -> None:
     ]
     assert all(e.role == "agent" for e in agent)
 
+
+# ---------------------------------------------------------------------------
+# Cumulative CLI reporting, index deduplication, and subscription providers
+# ---------------------------------------------------------------------------
+
+
+def test_claude_cli_cumulative_total_cost_is_not_summed_per_turn(tmp_path: Path) -> None:
+    """Persistent claude-cli sessions report cumulative total_cost_usd on every turn."""
+    chat = tmp_path / "agent_chat.db"
+    conn = sqlite3.connect(chat)
+    conn.executescript(
+        """
+        CREATE TABLE agent_chat_sessions (
+            session_id TEXT PRIMARY KEY, title TEXT, provider TEXT, model TEXT,
+            created_ms INTEGER, updated_ms INTEGER, surface TEXT
+        );
+        CREATE TABLE agent_chat_events (
+            session_id TEXT, seq INTEGER, ts_ms INTEGER, kind TEXT, payload TEXT
+        );
+        """
+    )
+    conn.execute(
+        "INSERT INTO agent_chat_sessions VALUES (?,?,?,?,?,?,?)",
+        ("s-lead", "Main chat", "claude-api", "claude-opus-5-5", T0, T0, "jarvis"),
+    )
+    rows = [
+        ("s-lead", 1, T0, "turn_started", json.dumps({
+            "turn_id": "t1", "runner": "claude-cli", "provider": "claude-api",
+            "model": "claude-opus-5-5",
+        })),
+        ("s-lead", 2, T0 + 1_000, "turn_finished", json.dumps({
+            "turn_id": "t1", "status": "done", "cost_usd": 300.0,
+            "usage": {
+                "input_tokens": 100_000,
+                "output_tokens": 2_000,
+                "cache_read_input_tokens": 500_000,
+            },
+        })),
+        ("s-lead", 3, T0 + 2_000, "turn_started", json.dumps({
+            "turn_id": "t2", "runner": "claude-cli", "provider": "claude-api",
+            "model": "claude-opus-5-5",
+        })),
+        # Aborted zero-token turn still echoes cumulative session cost.
+        ("s-lead", 4, T0 + 3_000, "turn_finished", json.dumps({
+            "turn_id": "t2", "status": "error", "cost_usd": 300.0,
+            "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0},
+        })),
+    ]
+    conn.executemany("INSERT INTO agent_chat_events VALUES (?,?,?,?,?)", rows)
+    conn.commit()
+    conn.close()
+
+    entries = collect_entries(CostSources(agent_chat_db=chat))
+    assert len(entries) == 1
+    assert entries[0].price_source == "subscription"
+    # Derived from tokens (~$0.64), never the $300 cumulative total.
+    assert entries[0].cost_usd < 2.0
+
+
+def test_agy_cli_cumulative_usage_uses_per_turn_deltas(tmp_path: Path) -> None:
+    """agy-cli emits running session totals in result.usage; each turn gets its delta."""
+    chat = tmp_path / "agent_chat.db"
+    conn = sqlite3.connect(chat)
+    conn.executescript(_AGENT_CHAT_DDL)
+    conn.execute(
+        "INSERT INTO agent_chat_sessions VALUES (?,?,?,?,?,?)",
+        ("s-agy", "Agy chat", "antigravity", "gemini-4-neon", T0, T0),
+    )
+    rows = [
+        ("s-agy", 1, T0, "turn_started", json.dumps({
+            "turn_id": "t1", "runner": "agy-cli", "provider": "antigravity",
+            "model": "gemini-4-neon",
+        })),
+        ("s-agy", 2, T0 + 1_000, "turn_finished", json.dumps({
+            "turn_id": "t1", "usage": {"input_tokens": 100_000, "output_tokens": 1_000},
+        })),
+        ("s-agy", 3, T0 + 2_000, "turn_started", json.dumps({
+            "turn_id": "t2", "runner": "agy-cli", "provider": "antigravity",
+            "model": "gemini-4-neon",
+        })),
+        ("s-agy", 4, T0 + 3_000, "turn_finished", json.dumps({
+            "turn_id": "t2", "usage": {"input_tokens": 120_000, "output_tokens": 1_500},
+        })),
+    ]
+    conn.executemany("INSERT INTO agent_chat_events VALUES (?,?,?,?,?)", rows)
+    conn.commit()
+    conn.close()
+
+    entries = collect_entries(CostSources(agent_chat_db=chat))
+    assert [(e.tokens_in, e.tokens_out) for e in entries] == [
+        (100_000, 1_000),
+        (20_000, 500),
+    ]
+
+
+def test_agent_chat_indexed_cli_sessions_are_not_double_counted(tmp_path: Path) -> None:
+    """A session present in both agent_chat.db and cli_usage_index.db is counted once."""
+    from dodaios.costs.cli_usage_index import DB_NAME as CLI_DB_NAME
+
+    data = tmp_path / "data"
+    data.mkdir()
+    chat = data / "agent_chat.db"
+    conn = sqlite3.connect(chat)
+    conn.executescript(
+        """
+        CREATE TABLE agent_chat_sessions (
+            session_id TEXT PRIMARY KEY, title TEXT, provider TEXT, model TEXT,
+            created_ms INTEGER, updated_ms INTEGER, surface TEXT, vendor_session TEXT
+        );
+        CREATE TABLE agent_chat_events (
+            session_id TEXT, seq INTEGER, ts_ms INTEGER, kind TEXT, payload TEXT
+        );
+        """
+    )
+    conn.execute(
+        "INSERT INTO agent_chat_sessions VALUES (?,?,?,?,?,?,?,?)",
+        (
+            "chat-ide", "Refactor billing", "claude-api", "claude-opus-5-5",
+            T0, T0, "agent", "vendor-1",
+        ),
+    )
+    conn.execute(
+        "INSERT INTO agent_chat_sessions VALUES (?,?,?,?,?,?,?,?)",
+        (
+            "chat-lead", "Ask George", "claude-api", "claude-opus-5-5",
+            T0, T0, "jarvis", "vendor-2",
+        ),
+    )
+    conn.executemany(
+        "INSERT INTO agent_chat_events VALUES (?,?,?,?,?)",
+        [
+            ("chat-ide", 1, T0, "turn_started", json.dumps({
+                "turn_id": "t1", "runner": "claude-cli", "provider": "claude-api",
+                "model": "claude-opus-5-5",
+            })),
+            ("chat-ide", 2, T0 + 1_000, "turn_finished", json.dumps({
+                "turn_id": "t1", "cost_usd": 99.0,
+                "usage": {"input_tokens": 5_000, "output_tokens": 500},
+            })),
+            ("chat-lead", 1, T0, "turn_started", json.dumps({
+                "turn_id": "t2", "runner": "claude-cli", "provider": "claude-api",
+                "model": "claude-opus-5-5",
+            })),
+            ("chat-lead", 2, T0 + 1_000, "turn_finished", json.dumps({
+                "turn_id": "t2", "cost_usd": 50.0,
+                "usage": {"input_tokens": 3_000, "output_tokens": 300},
+            })),
+        ],
+    )
+    conn.commit()
+    conn.close()
+
+    idx = sqlite3.connect(data / CLI_DB_NAME)
+    idx.executescript(
+        """
+        CREATE TABLE cli_turns (
+            agent TEXT, dedup_key TEXT, path TEXT, session_id TEXT, ts_ms INTEGER,
+            model TEXT, tokens_in INTEGER, tokens_out INTEGER, tokens_cached INTEGER,
+            cwd TEXT, label TEXT, cost_usd REAL
+        );
+        """
+    )
+    idx.executemany(
+        "INSERT INTO cli_turns VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        [
+            (
+                "claude-cli", "k1", "/a.jsonl", "vendor-1", T0 + 1_000,
+                "claude-opus-5-5", 5_000, 500, 0, "/repo", "", 0.0,
+            ),
+            (
+                "claude-cli", "k2", "/b.jsonl", "vendor-2", T0 + 1_000,
+                "claude-opus-5-5", 3_000, 300, 0, "/repo", "", 0.0,
+            ),
+        ],
+    )
+    idx.commit()
+    idx.close()
+
+    entries = collect_entries(CostSources(agent_chat_db=chat, cli_index_dir=data))
+    assert len(entries) == 2
+    by_ref = {e.ref_id: e for e in entries}
+    assert by_ref["vendor-1"].surface == "agentic-ide"
+    assert by_ref["vendor-1"].agent == ""
+    assert by_ref["vendor-1"].label == "Refactor billing"
+    assert by_ref["vendor-2"].surface == "agent-chat"
+    assert by_ref["vendor-2"].agent == "jarvis"
+    assert by_ref["vendor-2"].label == "Ask George"
+
+
+def test_openai_chatgpt_subscription_is_classified_as_subscription() -> None:
+    cost, source = price_entry(
+        provider="openai-chatgpt-subscription",
+        model="gpt-6.2-astra",
+        tokens_in=10_000,
+        tokens_out=500,
+        recorded_usd=0.0,
+    )
+    assert cost > 0
+    assert source == "subscription"
+
+
+def test_gemini_4_argon_trial_has_known_rate() -> None:
+    from dodaios.brain.cost import resolve_rates
+
+    assert resolve_rates("gemini-4-argon-trial") == (2.0, 10.0)
+
+

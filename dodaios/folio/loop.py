@@ -26,9 +26,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection
 from pathlib import Path
-from typing import Any, Final, TypeVar
+from typing import Any, Final
 
 from loguru import logger
 
@@ -75,24 +75,18 @@ MAX_AUTO_RUNS_PER_DAY: Final[int] = 4
 MODES: Final[tuple[int, ...]] = (1, 2, 3)
 CHOICES: Final[tuple[str, ...]] = ("auto", "on", "off")
 _DAY_MS: Final[int] = 86_400_000
-#: The newest proposals and runs, over every project, the page gets; the runs a kind of
-#: work names as its last ones come with them, however old (:meth:`Folio._overview`).
+#: The newest proposals and runs, over every project, the page gets. The runs a kind of
+#: work names as its last ones and this window lacks come apart, as ``named_runs``
+#: (:meth:`Folio._overview`): at most ``record.LAST_RUNS`` per kind of work.
 PAGE_PROPOSALS: Final[int] = 300
 PAGE_RUNS: Final[int] = 120
+#: What only the detail of a run in work or in review reads. A settled run is an entry
+#: of the history, which shows none of it, so the page does not carry it for one.
+REVIEW_FACTS: Final[tuple[str, ...]] = ("tests", "changed", "critic", "journal")
 
 Publish = Callable[[Any], Awaitable[None]]
-_Held = TypeVar("_Held", Proposal, Run)
 
 _current: Folio | None = None
-
-
-def _with_named(
-    newest: list[_Held], learned: Mapping[str, dict[str, Any]], field: str
-) -> list[_Held]:
-    """``newest`` and, once each, what every project's record names under ``field``."""
-    held = {item.id for item in newest}
-    named = {item.id: item for known in learned.values() for item in known[field]}
-    return newest + [item for key, item in named.items() if key not in held]
 
 
 def current() -> Folio | None:
@@ -833,10 +827,11 @@ class Folio:
         }
 
     def run_json(self, run: Run) -> dict[str, Any]:
+        """A run as the page reads it. A settled run is an entry of the history: it comes
+        without the journal and the review facts (:data:`REVIEW_FACTS`), and its journal
+        is not read."""
         data = run.data
-        judged = data.get("critic")
-        verdict: dict[str, Any] = judged if isinstance(judged, dict) else {}
-        return {
+        shown = {
             "id": run.id,
             "proposal": run.proposal,
             "project": run.project,
@@ -851,18 +846,25 @@ class Folio:
             # The coding CLI's id ("codex", "claude-code"), so the page can draw its mark.
             "agent_id": str(data.get("provider") or ""),
             "nudges": int(data.get("nudges") or 0),
+            "summary": str(data.get("summary") or ""),
+            "started_ms": run.started_ms,
+            "updated_ms": run.updated_ms,
+            "note": run.note or str(data.get("merge_refused") or ""),
+        }
+        if run.state in RUN_SETTLED:
+            return shown
+        judged = data.get("critic")
+        verdict: dict[str, Any] = judged if isinstance(judged, dict) else {}
+        review = {
             "tests": str(data.get("tests") or ""),
             "changed": [str(path) for path in data.get("changed") or []],
-            "summary": str(data.get("summary") or ""),
             "critic": {
                 "verdict": str(verdict.get("verdict") or ""),
                 "findings": [str(f) for f in verdict.get("findings") or []],
             },
             "journal": self.store.journal(run.id),
-            "started_ms": run.started_ms,
-            "updated_ms": run.updated_ms,
-            "note": run.note or str(data.get("merge_refused") or ""),
         }
+        return {**shown, **review}
 
     async def overview(self) -> dict[str, Any]:
         """The page. It never waits for the library to be read: a first visit starts
@@ -890,18 +892,16 @@ class Folio:
         runs, proposals = self._facts(project.key)
         rests = record.resting(self.store, project.key, stamp)
         known = record.to_json(runs, proposals, rests)
-        # The runs a kind of work names as its last ones, with their proposals: the page
-        # names and opens each of them, however far back in the history it lies.
+        by_id = {p.id: p for p in proposals}
+        # The runs a kind of work names as its last ones: the page names and opens each of
+        # them, however far back in the history it lies, by the title of its work.
         named = {entry["id"] for cell in known["cells"] for entry in cell["last"]}
-        named_runs = [run for run in runs if run.id in named]
-        of_named = {run.proposal for run in named_runs}
         return {
-            "level": int(capability.level(runs, {p.id: p for p in proposals})["now"]),
+            "level": int(capability.level(runs, by_id)["now"]),
             "rested": frozenset(rests),
             "record": {"project": project.key, **known},
             "goals": goals.page(self.store, project.key, runs, proposals),
-            "named_runs": named_runs,
-            "named_proposals": [p for p in proposals if p.id in of_named],
+            "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
         }
 
     def _overview(self) -> dict[str, Any]:
@@ -910,11 +910,21 @@ class Folio:
         by_key = {p.key: p for p in projects}
         stamp = now_ms()
         learned = {p.key: self._learned(p, stamp) for p in projects if p.enabled}
-        # The newest of everything, and every run a kind of work names, with its proposal.
-        proposals = _with_named(store.proposals(limit=PAGE_PROPOSALS), learned, "named_proposals")
+        # The newest of everything: the list, its history a whole slice of the newest runs.
+        proposals = store.proposals(limit=PAGE_PROPOSALS)
         proposals.sort(key=lambda p: (p.state not in PROPOSAL_OPEN, -p.updated_ms))
-        runs = _with_named(store.runs(limit=PAGE_RUNS), learned, "named_runs")
+        runs = store.runs(limit=PAGE_RUNS)
         runs.sort(key=lambda r: (r.state in RUN_SETTLED, -r.updated_ms))
+        # Apart from it, the runs a kind of work names that the window lacks: settled runs,
+        # each as its entry of the history with the title of its work. The list does not
+        # show them; a kind of work's detail opens them.
+        held = {run.id for run in runs}
+        named = [
+            {**self.run_json(run), "title": title}
+            for known in learned.values()
+            for run, title in known["named_runs"]
+            if run.id not in held
+        ]
 
         def shown(proposal: Proposal) -> dict[str, Any]:
             known = learned.get(proposal.project, {})
@@ -939,6 +949,7 @@ class Folio:
             "projects": [self.project_json(p) for p in projects],
             "proposals": [shown(p) for p in proposals],
             "runs": [self.run_json(r) for r in runs],
+            "named_runs": named,
             "checks": [checks.to_json(c) for c in store.checks()],
             "lessons": store.lessons(limit=40),
             "record": [known["record"] for known in learned.values()],
