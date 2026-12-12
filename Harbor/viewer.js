@@ -185,4 +185,3 @@ async function poll() {
   } finally { setTimeout(poll, ready ? 2000 : 700); }
 }
 poll();
-

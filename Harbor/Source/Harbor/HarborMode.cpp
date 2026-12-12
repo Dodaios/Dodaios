@@ -516,4 +516,3 @@ AHarborMode::AHarborMode() { PrimaryActorTick.bCanEverTick = true; DefaultPawnCl
 void AHarborMode::BeginPlay(){ Super::BeginPlay(); Scene=MakeShared<FHarborScene>(GetWorld()); }
 void AHarborMode::Tick(float Dt){ Super::Tick(Dt); if(Scene) Scene->Tick(Dt); }
 void AHarborMode::EndPlay(const EEndPlayReason::Type Reason){ Scene.Reset(); Super::EndPlay(Reason); }
-
