@@ -103,6 +103,7 @@ TEXT_SELECTABLE: dict[str, Any] = {"text_select": True}
 DETACHABLE_VIEWS: dict[str, str] = {
     "appshot-editor": "Appshot Editor",
     "call-transcript": "Call Transcript",
+    "quick-chat": "Chat",
     # The Jarvis X annotation editor. Never a section of the main window: it
     # opens from a capture's thumbnail card or the library, always on one
     # item (``&item=<id>``), and ONE editor window is reused — opening another
@@ -997,6 +998,8 @@ def detached_window_size(view: str, screen: tuple[int, int] | None) -> tuple[int
     never goes below the size its whole toolbar needs. Every other view keeps
     the compact default.
     """
+    if view == "quick-chat":
+        return 424, 476
     if view != "appshot-editor" or not screen:
         return 1100, 750
     screen_w, screen_h = screen
@@ -4118,13 +4121,22 @@ class DesktopApp:
             import webview  # noqa: PLC0415 — [desktop] extra, never module-level
 
             title = self._detached_title(view)
-            width, height = detached_window_size(view, _primary_screen_size(webview))
+            screen = _primary_screen_size(webview)
+            width, height = detached_window_size(view, screen)
+            position = {}
+            if view == "quick-chat" and screen:
+                position = {
+                    "x": max(0, (screen[0] - width) // 2),
+                    "y": max(0, screen[1] - height - 108),
+                }
             window = webview.create_window(
                 title,
                 f"{self._url()}{fallback}",
+                **position,
                 width=width,
                 height=height,
-                min_size=(800, 520),
+                min_size=(340, 360) if view == "quick-chat" else (800, 520),
+                on_top=view == "quick-chat",
                 resizable=True,
                 frameless=sys.platform != "darwin" and view != "call-transcript",
                 easy_drag=False,

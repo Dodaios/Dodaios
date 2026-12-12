@@ -860,7 +860,6 @@ class BackendBoot:
         server = self.server
         _await_brain_ready = self.await_brain_ready
         ShowWindowRequested = self.heavy.ShowWindowRequested
-        ComposeRequested = self.heavy.ComposeRequested
         try:
             from dodaios.brain.drop_context import items_from_paths
             from dodaios.overlay.drop_bridge import (
@@ -933,10 +932,24 @@ class BackendBoot:
             from loguru import logger as _alog
 
             _alog.opt(exception=exc).debug("appshot editor window wiring skipped")
-        # The bar's pen asks for a fresh chat: the window comes up through the
-        # very same off-loop path; the frontend opens the new chat itself.
-        server.bus.subscribe(ComposeRequested, app._on_show_window_requested)
+        # Keep the workspace where it is while the bar opens the assistant.
+        server.bus.subscribe(self.heavy.ComposeRequested, self._on_compose_requested)
         app._install_focus_route(server)
+
+    async def _on_compose_requested(self, event: Any) -> None:
+        if event.source == "bar_fallback":
+            await asyncio.to_thread(self.app._focus_window_now)
+            return
+        if event.source != "jarvis_bar":
+            await self.app._on_show_window_requested(event)
+            return
+        result = await asyncio.to_thread(self.app.open_detached_window, "quick-chat")
+        if not result.get("ok"):
+            # A host without secondary windows can still show the conversation.
+            from loguru import logger
+
+            logger.warning("Quick chat unavailable: {}", result.get("reason"))
+            await self.server.bus.publish(self.heavy.ComposeRequested(source="bar_fallback"))
 
     def setup_workflows(self) -> None:
         """Workflow store, runner and scheduler (not fatal on failure)."""

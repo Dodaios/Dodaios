@@ -64,7 +64,7 @@ def resolve_click(
     controls are exactly the ones drawn under the pointer:
 
     - microphone → ``"mute"``, speaker → ``"speaker"``, sparkle →
-      ``"prompt_mode_toggle"``, pencil → ``"compose"``;
+      ``"prompt_mode_toggle"``, chat bubble → ``"compose"``;
     - the centre of an idle bar → ``"talk"`` (start a conversation);
     - the X of a running conversation → ``"hangup"``; the centre of a running
       conversation does nothing, so a stray click never ends a call;

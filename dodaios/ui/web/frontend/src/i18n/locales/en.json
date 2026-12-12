@@ -331,6 +331,9 @@
     "nav_forward": "Go forward",
     "sidebar_show": "Show sidebar",
     "sidebar_hide": "Hide sidebar",
+    "main_chat": "Main chat",
+    "main_chat_open": "Open chat in the main window",
+    "main_chat_failed": "Could not open the main window. Try again.",
     "nav_home": "Home"
   },
   "nav": {

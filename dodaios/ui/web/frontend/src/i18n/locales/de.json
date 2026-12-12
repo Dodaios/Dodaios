@@ -331,6 +331,9 @@
     "nav_forward": "Vor",
     "sidebar_show": "Seitenleiste einblenden",
     "sidebar_hide": "Seitenleiste ausblenden",
+    "main_chat": "Hauptchat",
+    "main_chat_open": "Chat im Hauptfenster öffnen",
+    "main_chat_failed": "Das Hauptfenster ließ sich nicht öffnen. Versuch es erneut.",
     "nav_home": "Startseite"
   },
   "nav": {
