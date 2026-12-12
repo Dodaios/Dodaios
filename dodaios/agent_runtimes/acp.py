@@ -1174,7 +1174,14 @@ class AcpTurn:
     async def _tool_finish_if_done(self, update: dict[str, Any], io: AcpIO) -> None:
         call_id = str(update.get("toolCallId") or "")
         status = str(update.get("status") or "")
-        if status not in {"completed", "failed"} or call_id in self._finished_tools:
+        from dodaios.agent_chat.image_activity import acp_images, preview_event
+
+        if call_id in self._finished_tools:
+            return
+        images = acp_images(update, self._tool_names.get(call_id, ""))
+        if status not in {"completed", "failed", "cancelled", "canceled"}:
+            if images and (frame := preview_event(self.turn_id, call_id, images[-1])):
+                await io.emit(frame)
             return
         self._finished_tools.add(call_id)
         diffs = _acp_diff_blocks(update.get("content"))
@@ -1189,7 +1196,11 @@ class AcpTurn:
         raw = update.get("rawOutput")
         if not output and raw is not None:
             output = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
-        is_error = status == "failed"
+        is_error = status != "completed"
+        output = output[:20_000]
+        if images and not is_error:
+            # Keep structured images intact until the shared archiver consumes them.
+            output = json.dumps({"text": output, "content": images}, ensure_ascii=False)
         started = self._tool_started.get(call_id)
         duration_ms = int((time.perf_counter() - started) * 1000) if started else None
         await io.emit(
@@ -1198,7 +1209,7 @@ class AcpTurn:
                 {
                     "turn_id": self.turn_id,
                     "call_id": call_id,
-                    "output": (output or ("failed" if is_error else "done"))[:20_000],
+                    "output": output or ("failed" if is_error else "done"),
                     "is_error": is_error,
                     "duration_ms": duration_ms,
                 },

@@ -65,7 +65,7 @@ def _module_constant(relative_path: str, name: str) -> object:
 
 @pytest.mark.parametrize(
     "relative_path",
-    ["dodaios/plugins/stt/deepgram_api.py", "dodaios/plugins/stt/groq_api.py"],
+    [],
 )
 def test_a_plugin_reads_keys_from_the_hosts_keyring_services(relative_path: str) -> None:
     assert _module_constant(relative_path, "_KEYRING_SERVICE") == branding.KEYRING_SERVICE_NAME
@@ -84,7 +84,6 @@ def test_a_plugin_reads_keys_from_the_hosts_keyring_services(relative_path: str)
     [
         "dodaios/plugins/brain/openrouter.py",
         "dodaios/plugins/stt/openrouter_stt.py",
-        "dodaios/plugins/tts/openrouter_tts.py",
     ],
 )
 def test_a_plugin_attributes_requests_to_the_official_repository(relative_path: str) -> None:
@@ -167,8 +166,6 @@ def test_the_pyinstaller_spec_restates_the_bundle_names() -> None:
 # Python is a second definition. Each allowed file says why it has one.
 _RESTATEMENTS_ALLOWED = {
     "dodaios/core/branding.py": "the single source",
-    "dodaios/plugins/stt/deepgram_api.py": "plugin without dodaios.* imports, pinned above",
-    "dodaios/plugins/stt/groq_api.py": "plugin without dodaios.* imports, pinned above",
     "packaging/pyinstaller_rthook_frozen.py": "runtime hook, no dodaios.* imports, pinned above",
     "dodaios/agent_runtimes/acp.py": "ACP client name, an identifier of its own",
     "dodaios/agentic_ide/github_link.py": "HTTP user agent, an identifier of its own",

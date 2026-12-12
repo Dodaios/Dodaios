@@ -8533,6 +8533,11 @@
     "subtitle_document": "Link externo"
   },
   "chat_media": {
+    "inspecting": "Analisando imagem",
+    "generating": "Criando imagem",
+    "draft": "Prévia",
+    "inspected": "Imagem analisada",
+    "created": "Imagem criada",
     "unavailable": "Este conteúdo multimédia não pode ser carregado nem reproduzido. Ainda podes abrir o ficheiro.",
     "expand": "Ampliar {file}",
     "open_file": "Abrir ficheiro",

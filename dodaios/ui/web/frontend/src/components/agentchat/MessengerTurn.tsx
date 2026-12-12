@@ -1,3 +1,4 @@
+import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { BookmarkPlus, CircleAlert, Clock3, Feather, NotebookPen, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { ActionLinkCards } from "./ActionLinkCards";
@@ -55,6 +56,7 @@ export const MessengerTurn = memo(function MessengerTurn({ turn, avatar, color, 
   author?: string;
 }) {
   const t = useT();
+  const images = useImageActivity(turn);
   const textLength = useMemo(() => turn.blocks.reduce((n, block) => n + (block.kind === "text" ? block.text.length : 0), 0), [turn.blocks]);
   const hasText = textLength > 0 && turn.blocks.some((block) => block.kind === "text" && block.text.trim());
   const hasCard = turn.blocks.some((block) => block.kind === "tool" && Boolean(block.credential || block.question || block.approval || block.draft));
@@ -66,7 +68,7 @@ export const MessengerTurn = memo(function MessengerTurn({ turn, avatar, color, 
   const work = onShowWork ? <WorkDisclosure turn={turn} open={workOpen} onOpen={onShowWork} /> : null;
   let noteIndex = 0;
   return <div className="flex min-w-0 flex-col gap-1.5" data-testid="messenger-turn" data-status={turn.status}>
-    {turn.blocks.map((block) => {
+    {images.visible.map((block) => {
       if (block.kind === "text") {
         return block.text.trim() ? (
           <MessageBubble
@@ -106,6 +108,7 @@ export const MessengerTurn = memo(function MessengerTurn({ turn, avatar, color, 
       const link = notice.icon === "note" ? memoryLinks?.[noteIndex++] : undefined;
       return <ActionLine key={block.callId} notice={notice} link={link} />;
     })}
+    {images.strip}
     {memoryLinks?.slice(noteIndex).map((link) => <ActionLine key={`memory:${link.key}`} notice={NOTED} link={link} />)}
     {/* While it works: the face and one paced phrase for the step it is on,
         with the live work one click away. Once done: a short flourish. */}

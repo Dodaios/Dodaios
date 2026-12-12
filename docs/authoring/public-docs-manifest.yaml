@@ -374,7 +374,6 @@ pages:
       - dodaios/ui/web/frontend/src/views/settings/LanguagesGroup.tsx
       - dodaios/ui/web/frontend/src/views/ApiKeysView.tsx
       - dodaios/core/turn_language.py
-      - dodaios/plugins/tts/grok_voice_tts.py
       - dodaios/realtime/factory.py
     related:
       - voice-conversations
@@ -462,7 +461,6 @@ pages:
       - dodaios/speech/local_install.py
       - dodaios/plugins/brain/ollama.py
       - dodaios/plugins/brain/local_openai.py
-      - dodaios/plugins/stt/nemotron_local.py
       - dodaios/plugins/tts/piper_local.py
     related:
       - providers-and-api-keys

@@ -1607,10 +1607,10 @@ async def _drive_cli(
     await _emit_fallback_text(handle, state, plain, plain_id)
 
     if plan.shape == "codex" and vendor_session:
-        delivered = await _deliver_codex_images(handle, plan.env, vendor_session, started_at)
-        if not delivered and status == "done":
-            status = "error"
-            error_text = "A generated image could not be added to the chat artifacts."
+        if not await _deliver_codex_images(
+            handle, plan.env, vendor_session, started_at, state.delivered_images
+        ) and status == "done":
+            status, error_text = "error", "A generated image could not be added to the chat."
 
     signal = getattr(state, "limit", None)
     not_the_cli = {getattr(state, "last_tool_error", None), stderr_said} - {None, ""}
