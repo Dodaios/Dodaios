@@ -689,7 +689,8 @@
       "failed": "Der Lauf ist gescheitert: {reason}",
       "held": "Der Lauf wurde zurückgestellt: {reason}",
       "declined": "Der Agent hat nichts geändert und gesagt, warum: {reason}",
-      "declined_silent": "Der Agent hat nichts geändert und keinen Grund genannt."
+      "declined_silent": "Der Agent hat nichts geändert und keinen Grund genannt.",
+      "prototype_kept": "Der Prototyp bleibt auf dem Branch {branch}. Er wird nie gemergt."
     },
     "choice": {
       "sealed": "Gestartet, weil du es freigegeben hast.",
@@ -709,6 +710,16 @@
     "note": {
       "refused": "Noch nicht gemergt. Der Grund steht im Journal dieses Laufs.",
       "waits_for_checks": "Freigegeben. Es wird gemergt, sobald die Prüfungen bestanden sind."
+    },
+    "bet": {
+      "prototype_title": "Prototyp: {title}",
+      "prototype_why": "Eine Wette, die du bei ihrem Fall freigegeben hast. Sie wird auf einem eigenen Branch gebaut und nie gemergt.",
+      "trial_title": "Erprobung: {title}",
+      "trial_why": "Eine Wette, die du in die Erprobung geschickt hast. Sie wird hinter dem Schalter {switch} gemergt, aus für alle außer dir.",
+      "removal_title": "Entfernen: {title}",
+      "removal_why": "Ihre Erprobung erreichte {count} von {at_least} in {days} Tagen, deshalb läuft jetzt die Entfernung, die sie seit ihrem Fall mitträgt.",
+      "restore_title": "Wiederherstellen: {title}",
+      "restore_why": "Du hast die Entfernung dieser Wette zurückgenommen."
     }
   },
   "proactive": {

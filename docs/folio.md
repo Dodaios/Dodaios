@@ -253,6 +253,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
+| `bets` | feature bets: the case, the measure (fixed once the trial started), the stage, the removal prepared with the case, the person's decisions, and how the bet ended with its counts (`bets.py` owns this table) |
 
 **Reusable checks.** A `CHECK:` command that passed is stored as a candidate
 with the folder its change lived in. When a change it passed is merged, the
@@ -678,6 +679,107 @@ Limits fixed in code (`charter.py`): 6 drafted lines per list, 12 lines per
 list in all, 240 characters per line, 12,000 characters read per file (3,000
 per decision record).
 
+## Feature bets (`bets.py`)
+
+A new capability reaches a project as a bet with a stated end, never as an
+open-ended feature. A bet passes four stages, and the person decides at the
+first two:
+
+```
+case ──(the person: go)──> prototype ──(the person: go)──> trial ──(used)──> kept
+ │                            │                              │
+ └─(the person: no)─> dropped └─(the person: stop)─> shelved └─(unused at its end)─> removing
+                                                                                        │
+                                kept <── restoring <──(the person: undo)── removed <────┘
+```
+
+**The case** is one page. It says the problem, for whom, why now, the smallest
+proof, what would end the bet, what it costs to run (naming every service or
+server it needs), what it adds to the product's surface, and what it replaces
+or which existing place it moves into. It also says whether it adds a new
+top-level place to the product (yes or no; a yes is marked on the bet), the
+name of the switch its trial hides behind, and the measure of its trial. A
+case that leaves any of them empty is refused with the first one it lacks
+(`bet_case_replaces`, `bet_case_ends`, ...). A case that names a service needs
+a charter in force; one whose service a hard limit or a "not" line of the
+charter names is refused (`bet_crosses_limit`). Every bet carries its removal
+from the case on: the prompt of the run that would take it out again.
+
+**Nothing starts by itself.** A case queues no work, in any mode. The person's
+go at the case queues the prototype; the person's go after seeing the
+prototype queues the trial. Each is a sealed proposal of source `bet`, built by
+Folio's ordinary runs; a bet's proposal that goes back to the list waits for
+the person again, in every mode.
+
+**The prototype** is one run on its own branch and is never merged: its run is
+opened in mode 1 whatever the project's mode, and an approval of it is refused
+(`bet_prototype_never_merges`). The person sees it in its pull request or, on a
+project that is not on GitHub, on its local branch with the diff, as any other
+run. When the person moves on to the trial or stops the bet, the prototype's
+run ends as stopped (it counts neither for the level nor in the record), its
+pull request is closed and its worktree removed, and its branch stays. A
+shelved prototype keeps its branch name and what it established; the next
+prototypes of the project are told about it.
+
+**The trial** builds the capability behind the switch, off by default for
+everyone but the person, and merges like any other change of the project's
+mode. Its measure is fixed from the person's go on: the case can still be
+edited before, never after (`bet_measure_fixed`), and `folio.db` refuses a
+change of it with a trigger. Its days count from the moment its change
+landed. A measure is one of two kinds, counted by code, never by a model:
+
+- `uses`: uses the person reports while the trial runs
+  (`POST /api/folio/bets/{id}/uses`); a report outside the trial is refused;
+- `references`: the lines that name the capability on the default branch,
+  counted by `git grep`, beyond those that were there when the trial landed.
+  Git is asked at most once an hour; when it cannot say, nothing is concluded
+  and the bet waits.
+
+Reached within its days, the bet is kept. Not reached when its days are over,
+the removal prepared with the case is queued, sealed by the person's go
+before the trial, with what the trial landed (branch, pull request, commits).
+Once it merged, the bet ends as `removed`, with the counts: "reached 1 of 2
+in 7 days". A removal that fails is queued again once, then waits for the
+person.
+
+**Undo.** The person can take a removal back. Not started yet, it is
+withdrawn and the bet is kept. In review, the person rejects it there and the
+bet is kept. Merged, a restore run reverts its commits; once that merged, the
+bet is kept again, and a restore that fails leaves it removed, to be asked
+again. A bet that ended stays as it ended (`folio.db` refuses anything else);
+only `removed` can move on, to `restoring`.
+
+**Guards against overload.** At most 3 cases wait per project
+(`bet_too_many_cases`), and at most 1 bet per project is past its case
+(`bet_one_at_a_time`): a second bet cannot get its prototype while another is
+in prototype, trial, removal or restore.
+
+**Shares of self-started work.** The person splits what Folio starts by itself,
+per project, into upkeep, improvement (research's proposals) and bets; 70, 20
+and 10 by default, whole numbers that make 100 (`PUT
+/api/folio/projects/{key}/shares`). The next run Folio starts by itself comes
+from the share furthest behind its part over the last 7 days; a share with
+nothing to start yields its turn, and a share of 0 starts nothing. Below 5
+starts in the window, `GET /api/folio/projects/{key}/bets` says the shares
+cannot be judged yet, with the starts so far of the 5 needed.
+A discovery round for new capabilities (#2358) counts against the bets share,
+and with a bets share of 0 none runs (`bets.may_discover`). What the person
+sealed, a bet's work included, is not self-started and is not counted.
+
+Drafting a case from an opportunity (`bets.draft`) asks the model once, through
+the background path research uses, and then applies the checks of a case a
+person writes. The opportunity is noted on the bet, so it is drafted once.
+
+Routes, all under `/api/folio`: `GET /projects/{key}/bets` (the bets, the
+cases waiting "x of 3", the bets past their case "x of 1", and the shares with
+their starts), `POST /projects/{key}/bets` (a new case), `PUT /bets/{id}` (the
+case, before its trial), `POST /bets/{id}/{step}` with `step` one of
+`prototype`, `trial`, `drop`, `shelve`, `restore`, `POST /bets/{id}/uses`, and
+`PUT /projects/{key}/shares`. A refusal answers 409 with its code.
+
+Limits fixed in code (`bets.py`): 600 characters per field of the case, 120 per
+title, 8 services, trials of 7 to 60 days, 2 tries of a removal.
+
 ## Who may do what
 
 The choice of projects, the mode, a seal, an approval and switching the loop
@@ -690,7 +792,18 @@ it and discarding what waits need the person at the app's window, like a seal.
 An agent with the control key can read it and ask for a draft, which is in
 force for nothing.
 
+A feature bet's decisions are the person's: the go at the case and before the
+trial, stopping or dropping a bet, taking a removal back, editing a case,
+reporting a use and setting the shares need the person at the app's window. An
+agent with the control key can read the bets and write a case, which starts
+nothing.
+
 ## Not built yet
+
+- Feature bets have no page yet (#2360): they are read and decided through
+  the routes above. Nothing proposes a case by itself yet either: the
+  discovery round that finds opportunities (#2358) calls `bets.draft`,
+  `bets.may_discover` and `bets.note_discovery`.
 
 - Work across several repositories in one run (level 4 work is proposed, and
   always waits for the person).
@@ -724,7 +837,10 @@ repositories. No model is asked and nothing reaches the network.
 The capability map is tested on a small Go service and on real git
 repositories built for each rule (`test_capabilities.py`), its collectors one
 at a time (`test_reachable.py`); its mutants in the `folio-mutants` gate (area
-`map`) are judged by those two files.
+`map`) are judged by those two files. Feature bets are tested on `folio.db` and
+once end to end on a project that is not on GitHub, from the case to the
+removal of an unused trial and back (`test_bets.py`); their mutants (area
+`bets`) are judged by that file.
 
 `tests/folio_world/` with `tests/unit/folio/test_folio_world_*.py`: the
 verification harness. Folio's own choice, goal, record, lesson, build and judge
