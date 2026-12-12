@@ -102,3 +102,10 @@ def test_explicit_downgrade_is_not_a_success():
     assert not access.speed_rejected(
         "codex-cli", {"type": "item.completed", "service_tier": "default"}, "priority.scope"
     )
+
+
+@pytest.mark.parametrize("runner", ["api", "brain", "acp", "glm-cli"])
+def test_a_changed_runner_cannot_bill_an_api_instead(runner):
+    access.require_speed_runner(runner, "")
+    with pytest.raises(ValueError, match="standard speed"):
+        access.require_speed_runner(runner, "fast.scope")

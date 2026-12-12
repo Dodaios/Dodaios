@@ -174,6 +174,12 @@ async def available(runner: str, model: str, env: dict[str, str]) -> Choices:
     return []
 
 
+def require_speed_runner(runner: str, speed: str) -> None:
+    """A changed subscription must never redirect a speed request to an API seat."""
+    if speed and runner not in PLATFORMS:
+        raise ValueError("This runner cannot use the selected speed. Select standard speed.")
+
+
 async def check_speed(plan: Any, runner: str, model: str, speed: str) -> None:
     from dodaios.agent_chat.runner_cli.base import CliUnavailable
 
