@@ -30,7 +30,7 @@ Frames travel over loopback and stay in memory.
 
 ## Verification
 
-Run `python -m pytest Harbor/test_activity.py`. For visual checks, launch with
+Run `python -m pytest tests/unit/harbor/test_harbor_activity.py`. For visual checks, launch with
 `--no-browser`, open the printed URL in a browser and wait for entry to unlock.
 Verify a colored logo head, the moving camera, the overview and a second desk.
 Generated project files and materials are local build outputs.

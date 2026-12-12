@@ -3,7 +3,7 @@
 import json
 import sqlite3
 
-from Harbor.activity import artifacts, fold, snapshot
+from Harbor.harbor_activity import artifacts, fold, snapshot
 
 
 def project(events, now=500):

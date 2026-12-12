@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS  # noqa: E402
 from dodaios.i18n import phrase_locale  # noqa: E402
-from Harbor.activity import MARKS, snapshot  # noqa: E402
+from Harbor.harbor_activity import MARKS, snapshot  # noqa: E402
 
 LOCAL = "127.0.0.1"
 ROOT = "/" + secrets.token_urlsafe(24) + "/"
@@ -144,7 +144,7 @@ class Viewer(BaseHTTPRequestHandler):
     def do_GET(self):
         global last_visit
         route = self.route()
-        if route in ("", "viewer.js"):
+        if route in ("", "harbor_viewer.js"):
             name = route or "index.html"
             mime = "text/javascript" if route else "text/html"
             self.send(mime + "; charset=utf-8", (HERE / name).read_bytes())
