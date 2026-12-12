@@ -17,8 +17,8 @@ related: [desktop-app-tour, audio-and-wake-word, permissions]
 
 Use **Settings** to choose how Dodaios starts, sounds, responds to
 keyboard shortcuts, and appears during voice activity. Toggles, sliders, and
-device choices save when you change them. Wake Word, System Prompt, and Voice
-Keybinds each have their own Save button. There is no page-wide Save button.
+device choices save when you change them. The wake switch does too. System
+Prompt and Voice Keybinds each have their own Save button.
 
 Most connected controls update a running feature immediately. When live update
 is unavailable, Dodaios saves the choice for the next compatible start. The

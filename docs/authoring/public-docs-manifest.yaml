@@ -65,7 +65,7 @@ pages:
     file: docs/product/start-here/first-run-setup.md
     title: Complete First-Run Setup
     diataxis: tutorial
-    summary: Your pet explains the app, then you add one key, connect a subscription, pick a wake word and try ten first steps.
+    summary: Your pet explains the app, then you add one key, connect a subscription, choose voice activation and try ten first steps.
     authoritative_sources:
       - dodaios/ui/web/frontend/src/components/onboarding/setup/SetupTour.tsx
       - dodaios/ui/web/frontend/src/components/onboarding/setup/setupSteps.ts
@@ -345,12 +345,12 @@ pages:
     file: docs/product/personalize-and-connect/audio-and-wake-word.md
     title: Audio Devices and Wake Word
     diataxis: howto
-    summary: Choose a microphone and speaker, set a wake phrase, and tune reliable hands-free listening.
+    summary: Choose a microphone and speaker, enable offline detection of Dodaios and check the microphone level.
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/settings/AudioDevicesGroup.tsx
       - dodaios/ui/web/frontend/src/views/SettingsView.tsx
       - dodaios/speech/wake_phrase.py
-      - dodaios/plugins/wake/openwakeword_provider.py
+      - dodaios/plugins/wake/dodaios_provider.py
       - docs/local-wakeword/USER-GUIDE-WAKE-WORD.md
     related:
       - voice-conversations

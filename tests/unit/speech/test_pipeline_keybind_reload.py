@@ -32,7 +32,7 @@ class _FakeTTS:
 
 
 def _pipe() -> SpeechPipeline:
-    return SpeechPipeline(tts=_FakeTTS(), bus=None, enable_whisper_wake=False)
+    return SpeechPipeline(tts=_FakeTTS(), bus=None)
 
 
 def test_set_keybinds_updates_only_passed_actions_and_flips_event():

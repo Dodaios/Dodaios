@@ -1,0 +1,89 @@
+"""Replay synthetic development clips through the shipped numerical path."""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from dodaios.core.protocols import AudioChunk
+from dodaios.plugins.wake.dodaios_provider import STRIDE, Detector, DodaiosWakeProvider
+
+FIXTURE = Path(__file__).resolve().parents[3] / "fixtures" / "dodaios-wake.npz"
+
+
+def clip(name):
+    with np.load(FIXTURE, allow_pickle=False) as data:
+        return data[name]
+
+
+async def chunks(pcm):
+    for i in range(0, len(pcm), 1024):
+        yield AudioChunk(pcm=pcm[i : i + 1024], sample_rate=16000, timestamp_ns=i * 31250)
+
+
+@pytest.mark.parametrize("gain", [0.02, 0.25, 1, 2])
+async def test_quiet_and_normal_microphones_trigger_only_dodaios(gain):
+    provider = DodaiosWakeProvider()
+    assert provider._model is None
+    assert provider.supported_keywords == ("Dodaios",)
+    pcm = (clip("target") * gain).astype("<i2").tobytes()
+    assert [word async for word in provider.detect(chunks(pcm))] == ["Dodaios"]
+    assert provider.stats()["triggers"] == 1
+    await provider.stop()
+    assert provider._model is None
+
+
+async def test_negatives_silence_and_fan_noise_stay_idle():
+    provider = DodaiosWakeProvider()
+    fan = np.random.default_rng(42).normal(0, 1000, 160000).astype("<i2")
+    for samples in (clip("close"), clip("other"), fan, np.zeros(48000, "<i2")):
+        assert not [word async for word in provider.detect(chunks(samples.tobytes()))]
+
+
+async def test_cooldown_survives_rearming(monkeypatch):
+    from dodaios.plugins.wake import dodaios_provider as mod
+
+    class Clock:
+        now = 1.0
+
+        @classmethod
+        def monotonic(cls):
+            return cls.now
+
+    monkeypatch.setattr(mod, "time", Clock)
+    provider = DodaiosWakeProvider(cooldown_s=2)
+    for now, expected in ((1.0, ["Dodaios"]), (2.9, []), (3.0, ["Dodaios"])):
+        Clock.now = now
+        assert [
+            word async for word in provider.detect(chunks(clip("target").tobytes()))
+        ] == expected
+
+
+def test_arbitrary_fragments_stream_identically_and_reset_discards_partial_word():
+    data = clip("target").tobytes()
+    whole, split = Detector(), Detector()
+    expected = whole.feed(data)
+    scores = []
+    for i in range(0, len(data), 339):
+        scores.extend(split.feed(data[i : i + 339]))
+    assert scores == expected
+    assert len(split.pending) < 2 * STRIDE
+    split.reset()
+    assert split.feed(bytes(2 * STRIDE)) == [0]
+    assert not split.pending
+
+
+def test_single_peak_is_not_an_activation(monkeypatch):
+    model = Detector()
+    sequence = iter((0.99, 0.01, 0.95, 0.96))
+    monkeypatch.setattr(model, "score", lambda x: next(sequence))
+    assert model.feed(bytes(8 * STRIDE)) == [0, 0.01, 0.01, 0.95]
+
+
+async def test_score_observer_shares_existing_capture_and_stops_cleanly():
+    provider = DodaiosWakeProvider()
+    observer = provider.stream()
+    assert not [word async for word in provider.detect(chunks(bytes(2 * STRIDE)))]
+    assert await anext(observer) == 0
+    await provider.stop()
+    assert await anext(observer, None) is None
