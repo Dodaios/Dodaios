@@ -82,11 +82,13 @@ def test_each_live_surface_has_its_authoritative_catalog(live_catalog, spec):
         assert payload["source"] == mode
         assert payload["models"] == [{"id": "plan-thinking", "label": "selected-account",
                                       "efforts": ["low", "high"], "default_effort": "low"}]
+        assert [m["id"] for m in payload["live_models"]] == ["gpt-live-1-codex"]
         assert state.accounts[0].account_id == "selected-account"
         assert state.accounts[0].closed and state.clients[0].closed
         assert state.api_calls == []
     else:
         assert payload["models"][0]["id"] == "api-thinking"
+        assert [m["id"] for m in payload["live_models"]] == ["gpt-live-1", "gpt-live-1.1"]
         assert state.api_calls == ["openai"]
         assert state.accounts == []
 

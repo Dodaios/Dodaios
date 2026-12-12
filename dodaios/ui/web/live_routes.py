@@ -66,7 +66,7 @@ async def get_live_options(
     account_id: str = "",
 ) -> dict:
     from dodaios.agent_chat.effort import effort_levels
-    from dodaios.brain.model_catalog import shared_catalog
+    from dodaios.brain.model_catalog import REALTIME_MODELS, shared_catalog
 
     if auth_mode == "chatgpt_subscription":
         from dodaios.live.subscription_auth import SubscriptionAuth, SubscriptionAuthError
@@ -74,7 +74,10 @@ async def get_live_options(
             SubscriptionReasoning,
             SubscriptionReasoningError,
         )
-        from dodaios.plugins.realtime.openai_subscription_live import SUBSCRIPTION_VOICES
+        from dodaios.plugins.realtime.openai_subscription_live import (
+            SUBSCRIPTION_MODEL,
+            SUBSCRIPTION_VOICES,
+        )
 
         auth = SubscriptionAuth(account_id)
         reasoning = SubscriptionReasoning(credentials=auth.credentials)
@@ -87,8 +90,12 @@ async def get_live_options(
         finally:
             await reasoning.aclose()
             await auth.aclose()
+        sub_live_models = REALTIME_MODELS.get("openai-live-subscription") or ()
         return {
             "models": models,
+            "live_models": [
+                {"id": m.id, "label": m.label} for m in sub_live_models
+            ] or [{"id": SUBSCRIPTION_MODEL, "label": SUBSCRIPTION_MODEL}],
             "source": "chatgpt_subscription",
             "efforts": ["", *effort_levels("openai")],
             "voices": list(SUBSCRIPTION_VOICES),
@@ -96,6 +103,9 @@ async def get_live_options(
     catalog = await shared_catalog().list_models("openai")
     return {
         "models": [{"id": m.id, "label": m.label} for m in catalog.models],
+        "live_models": [
+            {"id": m.id, "label": m.label} for m in REALTIME_MODELS.get("openai-live", [])
+        ],
         "source": catalog.source,
         "efforts": ["", *effort_levels("openai")],
         "voices": list(LIVE_API_VOICES),
@@ -124,6 +134,27 @@ def _config(request: Request):
     from dodaios.core.config import load_config
 
     return getattr(request.app.state, "config", None) or load_config()
+
+
+def resolve_realtime_display_model(cfg: Any, provider_id: str) -> str:
+    """Resolve the active realtime model id for status/sidebar display."""
+    providers = getattr(getattr(cfg, "brain", None), "providers", None)
+    pc = providers.get(provider_id) if isinstance(providers, dict) else None
+    model = (getattr(pc, "model", None) or "") if pc is not None else ""
+    if not model:
+        rt = getattr(getattr(cfg, "brain", None), "realtime", None)
+        if getattr(rt, "provider", None) == provider_id:
+            model = str(getattr(rt, "model", None) or "")
+    if not model and provider_id in {"openai-live", "openai-live-subscription"}:
+        live = getattr(cfg, "live", None)
+        if live is not None and hasattr(live, "for_session"):
+            model = str(getattr(live.for_session(), "model", None) or "")
+    if not model:
+        from dodaios.brain.model_catalog import REALTIME_MODELS
+
+        entries = REALTIME_MODELS.get(provider_id) or ()
+        model = entries[0].id if entries else ""
+    return model
 
 
 def _profile_for_runtime(cfg) -> LiveConfig:

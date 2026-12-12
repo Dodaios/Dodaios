@@ -7,9 +7,13 @@ import {
   type RealtimeOptionInfo,
 } from "@/hooks/useProviders";
 import { PreviewButton } from "@/components/OpenRouterTtsVoicePicker";
+import { BrandedSelect } from "@/components/ui/select";
+import { SettingsRow } from "@/views/apikeys/settingsUi";
 import { useEventStore } from "@/store/events";
 import { cn } from "@/lib/utils";
 import { useT, useUiLanguage } from "@/i18n";
+
+const capitalize = (value: string) => (value ? value.charAt(0).toUpperCase() + value.slice(1) : value);
 
 // "" always means "use the provider's own default" — mirrors the backend
 // contract (RealtimeOptionsResponse.current_model/current_voice empty when
@@ -37,9 +41,12 @@ const PROVIDER_DEFAULT = "";
 export function RealtimeOptionsControl({
   providerId,
   healthActive = false,
+  layout = "compact",
 }: {
   providerId: string;
   healthActive?: boolean;
+  /** "rows" matches the SettingsRow + BrandedSelect grammar used in the Live calls tab. */
+  layout?: "compact" | "rows";
 }) {
   const t = useT();
   const pushToast = useEventStore((s) => s.pushToast);
@@ -154,7 +161,10 @@ export function RealtimeOptionsControl({
       <div
         role="status"
         aria-live="polite"
-        className="flex items-center gap-2 py-1 text-xs text-muted-foreground"
+        className={cn(
+          "flex items-center gap-2 text-xs text-muted-foreground",
+          layout === "rows" ? "px-4 py-3" : "py-1",
+        )}
       >
         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
         {t("apikeys_view.realtime_options_loading")}
@@ -166,7 +176,10 @@ export function RealtimeOptionsControl({
     return (
       <div
         role="alert"
-        className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-xs"
+        className={cn(
+          "flex items-center justify-between gap-3 border-destructive/30 bg-destructive/10 text-xs",
+          layout === "rows" ? "px-4 py-3" : "rounded-md border px-2.5 py-2",
+        )}
       >
         <span className="flex min-w-0 items-center gap-2 text-destructive">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -179,6 +192,89 @@ export function RealtimeOptionsControl({
         >
           {t("apikeys_view.realtime_options_retry")}
         </button>
+      </div>
+    );
+  }
+
+  if (layout === "rows") {
+    const modelManaged = models.length === 1 && models[0].id === "auto";
+    const voiceManaged = voices.length === 1 && voices[0].id === "auto";
+    const activeModel = model || models[0]?.id || "";
+    const modelSelectOptions = models.map((option) => ({
+      value: option.id,
+      label: option.label,
+    }));
+    if (activeModel && !modelSelectOptions.some((option) => option.value === activeModel)) {
+      modelSelectOptions.unshift({ value: activeModel, label: activeModel });
+    }
+    const activeVoice = voice || voices[0]?.id || "";
+    const voiceSelectOptions = voices.map((option, index) => ({
+      value: option.id,
+      label:
+        index === 0 && !option.label.toLowerCase().includes("default")
+          ? `${capitalize(option.label)} (${t("live.default_tag")})`
+          : capitalize(option.label),
+    }));
+    if (activeVoice && !voiceSelectOptions.some((option) => option.value === activeVoice)) {
+      voiceSelectOptions.unshift({ value: activeVoice, label: capitalize(activeVoice) });
+    }
+    return (
+      <div
+        className="divide-y divide-border/50"
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        {voiceManaged ? (
+          <SettingsRow
+            title={t("live.voice")}
+            control={
+              <span className="text-sm text-muted-foreground" aria-label={t("live.voice")}>
+                {voices[0].label}
+              </span>
+            }
+          />
+        ) : voices.length > 0 ? (
+          <SettingsRow
+            title={t("live.voice")}
+            control={
+              <BrandedSelect
+                className="w-60"
+                testId={`realtime-voice-${providerId}`}
+                value={activeVoice}
+                disabled={savingField === "voice"}
+                onValueChange={(next) => void handleChange("voice", next)}
+                ariaLabel={t("live.voice")}
+                options={voiceSelectOptions}
+              />
+            }
+          />
+        ) : null}
+        {modelManaged ? (
+          <SettingsRow
+            title={t("live.live_model")}
+            description={t("apikeys_view.realtime_model_managed_hint")}
+            control={
+              <span className="text-sm text-muted-foreground" aria-label={t("live.live_model")}>
+                {models[0].label}
+              </span>
+            }
+          />
+        ) : models.length > 0 ? (
+          <SettingsRow
+            title={t("live.live_model")}
+            control={
+              <BrandedSelect
+                className="w-60"
+                testId={`realtime-model-${providerId}`}
+                value={activeModel}
+                disabled={savingField === "model"}
+                onValueChange={(next) => void handleChange("model", next)}
+                ariaLabel={t("live.live_model")}
+                options={modelSelectOptions}
+              />
+            }
+          />
+        ) : null}
       </div>
     );
   }
@@ -242,6 +338,7 @@ function RealtimePickerTrigger({
   saving,
   value,
   currentLabel,
+  defaultLabel,
   onToggle,
   trailing,
 }: {
@@ -251,13 +348,14 @@ function RealtimePickerTrigger({
   saving: boolean;
   value: string;
   currentLabel?: string;
+  defaultLabel?: string;
   onToggle: () => void;
   trailing?: ReactNode;
 }) {
   const t = useT();
   const displayText = value
     ? currentLabel || value
-    : t("apikeys_view.realtime_provider_default");
+    : defaultLabel || t("apikeys_view.realtime_provider_default");
   return (
     <div className="flex items-center gap-2">
       <span className="w-14 shrink-0 text-xs uppercase tracking-wide text-muted-foreground">
@@ -316,6 +414,7 @@ function RealtimeModelRow({
   const panelId = useId();
   const managed = options.length === 1 && options[0].id === "auto";
   const currentEntry = options.find((option) => option.id === value);
+  const defaultEntry = options[0];
 
   useDismissOnOutsideOrEscape(open, rootRef, () => setOpen(false));
 
@@ -359,6 +458,7 @@ function RealtimeModelRow({
         saving={saving}
         value={value}
         currentLabel={currentEntry?.label}
+        defaultLabel={defaultEntry?.label}
         onToggle={() => setOpen((current) => !current)}
       />
       {/* Inline-expanding model list so ancestor cards with overflow-hidden
@@ -523,6 +623,7 @@ function RealtimeVoiceRow({
   }
 
   const currentEntry = options.find((o) => o.id === value);
+  const defaultEntry = options[0];
 
   return (
     <div ref={rootRef} className="space-y-1.5">
@@ -533,6 +634,7 @@ function RealtimeVoiceRow({
         saving={saving}
         value={value}
         currentLabel={currentEntry?.label}
+        defaultLabel={defaultEntry?.label}
         onToggle={() => setOpen((o) => !o)}
         trailing={
           /* The provider-default pick ("") resolves server-side — there is no
