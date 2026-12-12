@@ -90,7 +90,7 @@ from dodaios.agent_chat.runner_cli.cursor import _CursorState, translate_cursor_
 from dodaios.agent_chat.runner_cli.kimi import _KimiState, translate_kimi_line
 from dodaios.agent_chat.runner_cli.opencode import _OpenCodeState, translate_opencode_line
 from dodaios.agent_chat.runner_cli.plans import _PLANNERS, _release_plan
-from dodaios.agent_chat.speed_access import check_speed
+from dodaios.agent_chat.speed_access import check_speed, speed_rejected
 from dodaios.agent_chat.thread_model import ModelWatch
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -706,6 +706,23 @@ def _remember_cli_commands(handle: TurnHandle, runner: str, obj: dict[str, Any])
         log.debug("agent chat %s: command list not kept: %s", handle.turn_id, exc)
 
 
+async def _drain_stderr(proc: Any, reads: list[int], stderr_tail: list[str]) -> None:
+    assert proc.stderr is not None
+    while True:
+        try:
+            line = await proc.stderr.readline()
+        except ValueError:
+            # A diagnostic line past the read limit: dropped, never fatal.
+            reads[0] += 1
+            continue
+        reads[0] += 1
+        if not line:
+            return
+        text = line.decode("utf-8", errors="replace").rstrip()
+        if text:
+            stderr_tail.append(text)
+            del stderr_tail[:-40]
+
 async def _drive_cli(
     handle: TurnHandle,
     proc: Any,
@@ -780,23 +797,6 @@ async def _drive_cli(
             return signal.result()
         return None
 
-    async def _drain_stderr() -> None:
-        assert proc.stderr is not None
-        while True:
-            try:
-                line = await proc.stderr.readline()
-            except ValueError:
-                # A diagnostic line past the read limit: dropped, never fatal.
-                reads[0] += 1
-                continue
-            reads[0] += 1
-            if not line:
-                return
-            text = line.decode("utf-8", errors="replace").rstrip()
-            if text:
-                stderr_tail.append(text)
-                del stderr_tail[:-40]
-
     async def _say_plain(line: str, *, replay: bool = False) -> None:
         plain.append(line + "\n")
         if replay:
@@ -821,6 +821,17 @@ async def _drive_cli(
             return
         kept_conversation[0] = named
         handle.on_conversation(str(named))
+
+    async def _handled_control(obj: dict[str, Any]) -> bool:
+        if plan.control_init is None:
+            return False
+        if obj.get("type") == "control_request":
+            await _answer_control_request(obj)
+            return True
+        if obj.get("type") == "control_response":
+            _remember_cli_commands(handle, runner, obj)
+            return True
+        return False
 
     async def _pump_stdout() -> None:
         nonlocal grace_kill, status, error_text
@@ -875,14 +886,11 @@ async def _drive_cli(
                     _keep_conversation()
                     _note_settled()
                 continue
-            if getattr(handle.session, "speed", ""):
-                from dodaios.agent_chat.speed_access import speed_rejected
-
-                if speed_rejected(runner, obj, handle.session.speed):
-                    status = "error"
-                    error_text = "The runner declined the requested speed. Select standard speed."
-                    _kill(proc)
-                    return
+            if speed_rejected(runner, obj, getattr(session, "speed", "")):
+                status = "error"
+                error_text = "The runner declined the requested speed. Select standard speed."
+                _kill(proc)
+                return
             if plan.acp is not None:
                 if _provider_error() or handle.cancel.is_set():
                     # Do not present a runtime's synthetic error prose as an
@@ -905,16 +913,8 @@ async def _drive_cli(
                         )
                     _note_settled()
                 continue
-            if plan.control_init is not None:
-                if obj.get("type") == "control_request":
-                    await _answer_control_request(obj)
-                    continue
-                if obj.get("type") == "control_response":
-                    # The CLI's answer to our handshake (its command list):
-                    # kept for the thread's "/" picker, never shown on the
-                    # timeline and not a line to translate.
-                    _remember_cli_commands(handle, runner, obj)
-                    continue
+            if await _handled_control(obj):
+                continue
             if obj.get("type") == "system" and obj.get("subtype") in ("init", "commands_changed"):
                 _remember_cli_commands(handle, runner, obj)
             for ev in translate(obj, state):
@@ -1403,7 +1403,7 @@ async def _drive_cli(
         handle.on_steer(_steer)
 
     pump = asyncio.create_task(_pump_stdout())
-    drain = asyncio.create_task(_drain_stderr())
+    drain = asyncio.create_task(_drain_stderr(proc, reads, stderr_tail))
     feeder = asyncio.create_task(_feed_stdin())
     watcher = asyncio.create_task(_watch_cancel())
     provider_watcher = asyncio.create_task(_watch_provider_failure())

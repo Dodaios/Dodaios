@@ -93,3 +93,9 @@ export function clearUnsupportedCloud(draft: ComposerDraft, hasCloud: boolean): 
   const wasCloud = Boolean(draft.computerId && (draft.computerId === "cloud" || draft.computerId.startsWith("cloud:")));
   return wasCloud && !hasCloud ? { computerId: "" } : {};
 }
+
+export function resetSpeedOnChange(draft: ComposerDraft, patch: Partial<ComposerDraft>) {
+  const changed = (["model", "accountId", "computerId", "provider"] as const)
+    .some((key) => patch[key] !== undefined && patch[key] !== draft[key]);
+  return changed ? { ...patch, speed: "" } : patch;
+}

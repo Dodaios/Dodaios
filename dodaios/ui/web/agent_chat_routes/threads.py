@@ -508,6 +508,16 @@ async def _announce_move(
     )
 
 
+def _patch_speed(current: Any, body: PatchSessionBody, fields: dict[str, Any]) -> None:
+    if any(
+        k in fields and fields[k] != getattr(current, k, "")
+        for k in ("provider", "model", "account_id", "computer_id")
+    ):
+        fields["speed"] = ""
+    elif body.speed is not None:
+        fields["speed"] = normalize_speed(body.speed)
+
+
 @router.patch("/sessions/{session_id}")
 async def patch_session(
     session_id: str, body: PatchSessionBody, request: Request
@@ -547,13 +557,7 @@ async def patch_session(
     )
     _reset_acp_vendor_on_model_change(runner, current, fields)
     _apply_computer_patch(svc, session_id, current, body.computer_id, runner, fields)
-    if any(
-        k in fields and fields[k] != getattr(current, k, "")
-        for k in ("provider", "model", "account_id", "computer_id")
-    ):
-        fields["speed"] = ""
-    elif body.speed is not None:
-        fields["speed"] = normalize_speed(body.speed)
+    _patch_speed(current, body, fields)
     ladder = ladder_key(current.surface, runner)
     if body.permission_mode is not None:
         if not is_permission_mode(ladder, body.permission_mode):

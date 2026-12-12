@@ -65,12 +65,7 @@ import "./composerPill.css";
  * reaches; the picks under the text box decide what Jarvis runs on for this
  * chat.
  *
- * One card (maintainer sketch, 2026-08-23): the text box on top and, under
- * it, the four picks that decide who answers and how —
- *
- *   Provider · Model · Reasoning effort │ Permission mode · Build | Plan
- *
- * — then dictation and Send on the right. The picks are the backend's
+ * Model, speed, effort and permission controls follow the backend's
  * catalog for this surface, never a list typed here: the provider column is
  * what that surface may be seated on (connected ones pickable, the rest
  * greyed with a "connect" hint), the model column is the provider's own list

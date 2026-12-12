@@ -191,6 +191,8 @@ async def check_speed(plan: Any, runner: str, model: str, speed: str) -> None:
 
 def speed_rejected(runner: str, event: dict[str, Any], speed: str) -> bool:
     """Only trust runner metadata, never tool output or assistant prose."""
+    if not speed:
+        return False
     if runner == "claude-cli" and event.get("request_id") == "jarvis-init":
         response = event.get("response")
         info = response.get("response") if isinstance(response, dict) else None
