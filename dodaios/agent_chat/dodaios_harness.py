@@ -148,14 +148,16 @@ CHAT_MESSAGES: Final[str] = (
 #: or recommendation first, plain short paragraphs, a list only for parallel
 #: items, one closing sentence.
 REPLY_SHAPE_LINE: Final[str] = (
-    "\nWrite this reply as a short chat message, not a document. The first sentence is the "
-    "answer or your recommendation. Then at most two short paragraphs with only what they "
-    "need to decide or do; leave out background, what you assumed and how you worked, and "
-    "say what you could not check in half a sentence. Do not open with their name. Keep "
-    "apart what you checked (say once where from), what you recommend and what is untested; "
-    "if you only looked, a few words say you changed nothing. No headings, no bold, no emoji "
-    "labels; a list only for several parallel items, one line each, at most five. End with "
-    "at most one sentence on the next step or one question. A longer answer goes into "
+    "\nWrite this reply as a short chat message, not a document: zero filler preambles, "
+    "zero sycophancy. Lead with the answer, outcome or recommendation; if a request has a "
+    "real flaw or hidden risk, flag the fact and consequence in one calm sentence. Keep "
+    "only what they need to decide or act on; leave out background, what you assumed and "
+    "how you worked, and say what you could not check in half a sentence. Do not open with "
+    "their name. Keep apart what you checked (say once where from), what you recommend and "
+    "what is untested; if you only looked, a few words say you changed nothing. No "
+    "headings, no bold, no emoji labels; a list only for several parallel items, one line "
+    "each, at most five. End with at most one sentence on the next step or one question — "
+    "never ask whether to continue an unfinished job. A longer answer goes into "
     "write_report, and the reply gives its gist."
 )
 
@@ -169,10 +171,9 @@ REPLY_SHAPE_LINE: Final[str] = (
 EFFORT_LINE: Final[str] = (
     "\nHow much to think and do is yours to judge from the task. A quick question or a small "
     "change gets a quick answer. Anything they will keep or use (a node, a report, code, a "
-    "plan, an analysis, research) is real work: take the time it needs, think it through, "
-    "gather real material, build it, look at the result and revise until you would hand it "
-    "over yourself. The lines below shape only your reply text, never how much you think "
-    "or do."
+    "plan, an analysis, research) is real work: finish every part of it, gather real "
+    "material, build it, look at the result and revise until you would hand it over "
+    "yourself. The lines below shape only your reply text, never how much you think or do."
 )
 
 #: Beside every message of the assistant's own chat, for the same reason as the
@@ -952,6 +953,8 @@ class Identity:
     path: Path | None = None
     #: The lead's "since your last turn" block, sent in front of a resumed prompt.
     catchup: str = ""
+    #: History alone for callers that cannot carry the assistant's private prompt layers.
+    transcript: str = ""
 
 
 def _brain() -> Any | None:
@@ -984,17 +987,34 @@ async def identity_prompt(
     resumes its own session already carries it, and repeating it there would
     tell the model the same story twice.
     """
+    text, _ = await _identity_parts(user_text, history, resume, prompt_override, session_id)
+    return text
+
+
+async def _identity_parts(
+    user_text: str,
+    history: list[dict[str, Any]],
+    resume: str | None,
+    prompt_override: str | None,
+    session_id: str,
+) -> tuple[str, str]:
+    """Render the transcript once and keep it separate from private prompt layers."""
+    transcript = ""
+    if not resume and history:
+        transcript = (
+            render_transcript(history)
+            if prompt_override
+            else _fresh_history_block(session_id, history)
+        )
     parts: list[str] = []
     if prompt_override:
         # A society agent's seat: ITS briefing is the identity. Jarvis' own
         # layers stay out so the CLI does not answer as Jarvis.
         parts.append(prompt_override.strip())
-        if not resume and history:
-            transcript = render_transcript(history)
-            if transcript:
-                parts.append(_TRANSCRIPT_HEADING + transcript)
+        if transcript:
+            parts.append(_TRANSCRIPT_HEADING + transcript)
         parts.append(SOCIETY_PREAMBLE)
-        return "\n\n".join(parts)
+        return "\n\n".join(parts), transcript
     brain = _brain()
     render = getattr(brain, "render_surface_prompt", None) if brain is not None else None
     if callable(render):
@@ -1010,12 +1030,10 @@ async def identity_prompt(
                 parts.append(turn_context.strip())
         except Exception:  # noqa: BLE001 — the addendum alone is still a working chat
             log.warning("agent chat: Dodaios' prompt layers unavailable this turn", exc_info=True)
-    if not resume and history:
-        transcript = _fresh_history_block(session_id, history)
-        if transcript:
-            parts.append(_TRANSCRIPT_HEADING + transcript)
+    if transcript:
+        parts.append(_TRANSCRIPT_HEADING + transcript)
     parts.append(SYSTEM_PREAMBLE)
-    return "\n\n".join(parts)
+    return "\n\n".join(parts), transcript
 
 
 def _transcript_lines(history: list[dict[str, Any]], *, recall_ids: bool = False) -> list[str]:
@@ -1332,14 +1350,15 @@ async def build_identity(
     prompt_override: str | None = None,
 ) -> Identity:
     """The identity for one CLI turn; ``with_file`` for a CLI that takes a file."""
-    text = await identity_prompt(
-        user_text=user_text,
-        history=history,
-        resume=resume,
-        prompt_override=prompt_override,
-        session_id=session_id,
+    text, transcript = await _identity_parts(
+        user_text, history, resume, prompt_override, session_id
     )
-    path = write_identity_file(text, turn_id=turn_id) if with_file else None
+    path = None
+    if with_file:
+        try:
+            path = write_identity_file(text, turn_id=turn_id)
+        except OSError:
+            log.warning("Chat identity file unavailable, sending history on stdin", exc_info=True)
     catchup = ""
     if resume and not prompt_override:
         from dodaios.agent_chat.recall import is_lead_session
@@ -1351,6 +1370,7 @@ async def build_identity(
         compact=compact_identity(text),
         path=path,
         catchup=catchup,
+        transcript=transcript,
     )
 
 

@@ -193,7 +193,8 @@ function ViewerBody({
   }, [gallery]);
 
   const active = gallery ? (gallery[index] ?? { src, label }) : { src, label };
-  if (!isDownloadableUrl(active.src)) return <Dialog.Title>{t("chat_media.unavailable")}</Dialog.Title>;
+  const visibleSrc = localMediaUrl(active.src);
+  if (!visibleSrc) return <Dialog.Title>{t("chat_media.unavailable")}</Dialog.Title>;
 
   return (
     <>
@@ -211,8 +212,8 @@ function ViewerBody({
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <a
-              href={active.src}
-              download={downloadAttr(active.src, active.label)}
+              href={visibleSrc}
+              download={downloadAttr(visibleSrc, active.label)}
               aria-label={`${t("chat_media.download")} · ${active.label}`}
               title={t("chat_media.download")}
               data-testid="chat-media-viewer-download"
@@ -230,7 +231,7 @@ function ViewerBody({
       </div>
 
       {kind === "video" ? (
-        <video src={active.src} aria-label={active.label} controls autoPlay playsInline className="mx-auto max-h-[80vh] max-w-full rounded bg-muted" />
+        <video src={visibleSrc} aria-label={active.label} controls autoPlay playsInline className="mx-auto max-h-[80vh] max-w-full rounded bg-muted" />
       ) : (
         <div className="relative flex items-center justify-center gap-2">
           {gallery ? (
@@ -245,7 +246,7 @@ function ViewerBody({
             </button>
           ) : null}
           <img
-            src={active.src}
+            src={visibleSrc}
             alt={active.label}
             className={cn(
               "mx-auto max-w-full rounded-lg object-contain",

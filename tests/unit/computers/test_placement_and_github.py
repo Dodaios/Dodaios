@@ -291,3 +291,46 @@ def test_unsharing_keeps_a_helper_the_user_set_themselves(tmp_path: Path) -> Non
         timeout=60,
     )
     assert kept.stdout.strip() == "store"
+
+
+async def test_live_pick_checks_capacity_freshness_and_runner_readiness(monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    from dodaios.agentic_ide import remote
+    from dodaios.computers.models import ComputerFacts
+
+    def host(name, load, memory, age=0, weight=2):
+        return _machine(name, weight=weight).model_copy(update={
+            "facts": ComputerFacts(cpu_count=8),
+            "health": ComputerHealth(status="online", checked_at=time.time()-age,
+                                     mem_used_pct=memory, load_1m=load),
+        })
+
+    machines = {c.id: c for c in [
+        host("busy", 8, 10), host("full", 0, 98), host("future", 0, 5, -50),
+        host("stale", 0, 5, 120), host("manual", 0, 1, weight=0),
+        host("good", 1, 25), host("missing", 0, 1), host("less", 4, 50),
+    ]}
+    checked, tried = [], []
+
+    async def check(cid):
+        checked.append(cid)
+        return machines[cid]
+
+    async def ready(_pool, commands, name):
+        tried.append(name)
+        assert commands == {"git": "git", "runner": "agent"}
+        if name == "missing":
+            raise remote.MoveError("unavailable")
+
+    monkeypatch.setattr(remote, "preflight", ready)
+    service = SimpleNamespace(all=lambda: list(machines.values()), check=check, get=machines.get)
+    commands = {"runner": "agent"}
+    assert await placement.pick_live(placement.PlacementSettings(), service, commands) is None
+    assert not checked and not tried
+    settings = placement.PlacementSettings(enabled=True, local_weight=0)
+    assert await placement.pick_live(settings, service, commands) == "good"
+    assert set(checked) == {"future", "stale"}
+    assert set(tried) == {"missing", "less", "good"}
+    assert placement.capacity(2, 8, 0.1, 20) > placement.capacity(1, 8, 0.1, 20)

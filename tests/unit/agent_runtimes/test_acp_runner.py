@@ -408,6 +408,7 @@ def _run_live(
     env: dict[str, str] | None = None,
     mode: str = "bypass",
     cancel_after: float | None = None,
+    cancel_on_work: bool = False,
     ask_delay: float = 0.0,
 ) -> tuple[list[dict[str, Any]], Path]:
     """One turn against the fake agent; returns its events and frame log."""
@@ -434,9 +435,14 @@ def _run_live(
 
     monkeypatch.setattr(runner_acp, "plan_runtime_turn", fake_plan)
     events: list[dict[str, Any]] = []
+    cancel = asyncio.Event()
 
     async def emit(event: dict[str, Any]) -> None:
         events.append(event)
+        # A cold worker can take longer than a timer to reach initialize.
+        # Only an open session can receive the cancellation frame under test.
+        if cancel_on_work and event["kind"] == "text_delta":
+            cancel.set()
 
     async def ask(call_id: str, name: str, args: dict[str, Any], summary: str) -> str:
         await asyncio.sleep(ask_delay)
@@ -448,7 +454,7 @@ def _run_live(
             turn_id="t-live",
             emit=emit,
             request_approval=ask,
-            cancel=asyncio.Event(),
+            cancel=cancel,
         )
         if cancel_after is not None:
             asyncio.get_running_loop().call_later(cancel_after, handle.cancel.set)
@@ -471,7 +477,7 @@ def _methods(frames: Path) -> list[str]:
 def test_stop_asks_the_runtime_to_cancel_before_killing_it(monkeypatch, tmp_path):
     """An OpenClaw run lives in its Gateway: killing the bridge alone never stops it."""
     started = time.monotonic()
-    events, frames = _run_live(monkeypatch, tmp_path, "SLOW please", cancel_after=1.5)
+    events, frames = _run_live(monkeypatch, tmp_path, "SLOW please", cancel_on_work=True)
     assert _finished(events)["status"] == "cancelled"
     assert "session/cancel" in _methods(frames)
     assert time.monotonic() - started < 15
@@ -480,7 +486,7 @@ def test_stop_asks_the_runtime_to_cancel_before_killing_it(monkeypatch, tmp_path
 def test_a_runtime_that_ignores_cancel_is_still_ended(monkeypatch, tmp_path):
     monkeypatch.setattr(rc, "_ACP_CANCEL_GRACE_S", 0.5)
     events, frames = _run_live(
-        monkeypatch, tmp_path, "SLOW", env={"FAKE_ACP_IGNORE_CANCEL": "1"}, cancel_after=1.0
+        monkeypatch, tmp_path, "SLOW", env={"FAKE_ACP_IGNORE_CANCEL": "1"}, cancel_on_work=True
     )
     assert _finished(events)["status"] == "cancelled"
     assert "session/cancel" in _methods(frames)

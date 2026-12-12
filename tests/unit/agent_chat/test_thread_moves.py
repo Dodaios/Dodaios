@@ -106,7 +106,10 @@ class _Computers:
     def get(self, computer_id: str) -> Any:
         if computer_id not in {"vps-1", "vps-2"}:
             raise ComputerError("This computer does not exist.", status=404)
-        return SimpleNamespace(id=computer_id, name=computer_id.upper())
+        return SimpleNamespace(
+            id=computer_id, name=computer_id.upper(), enabled=True,
+            health=SimpleNamespace(status="online"),
+        )
 
 
 @pytest.fixture
@@ -275,7 +278,10 @@ def copies(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
         done.append(("here", runner, conversation, source))
         return source != "dead-box"
 
-    async def send(runner: str, conversation: str, target: str, _cwd: Path, _home: Any) -> bool:
+    async def send(
+        runner: str, conversation: str, target: str, _cwd: Path, _home: Any, thread_id: str
+    ) -> bool:
+        assert thread_id
         done.append(("there", runner, conversation, target))
         return True
 

@@ -558,3 +558,13 @@ async def test_slash_handover_works_on_claude_and_codex_and_appears_in_typeahead
         )
         assert any(item["value"] == "handover" for item in result["items"]), runner
     store.close()
+
+
+def test_private_transcripts_do_not_collide_after_a_shared_prefix(tmp_path, monkeypatch):
+    monkeypatch.setattr("dodaios.core.private_tmp.private_temp_folder", lambda name: tmp_path)
+    prefix = "session_" * 12
+    first = context_handover._write_overflow_transcript(prefix + "1", [])
+    second = context_handover._write_overflow_transcript(prefix + "2", [])
+    assert first != second
+    assert Path(first).parent == tmp_path and Path(second).parent == tmp_path
+    assert not list(tmp_path.glob("*.tmp"))

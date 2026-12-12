@@ -117,3 +117,127 @@ async def test_late_cli_title_recheck_tracks_pending_and_clears_on_empty(
         and ev.get("payload") == {"title_pending": False}
         for sid, ev in emitted
     )
+
+
+@pytest.mark.parametrize(
+    ("provider", "expected"),
+    [
+        ("claude-api", True),
+        ("glm", True),
+        ("openai-codex", True),
+        ("grok-build", True),
+        ("opencode", True),
+        ("antigravity", True),
+        ("cursor", True),
+        ("devin", True),
+        ("deepseek-harness", False),
+        ("kimi", False),
+        ("custom-mycli", False),
+        ("openai", False),
+    ],
+)
+def test_title_pending_matches_all_coding_agent_capabilities(
+    provider: str, expected: bool
+) -> None:
+    svc = _make_svc(auto=True)
+    session = _make_session(session_id=f"sess-{provider}", provider=provider)
+    assert _title_pending(svc, session, cli_title="", running=True) is expected
+
+
+def test_title_pending_stays_false_once_settled_empty() -> None:
+    svc = _make_svc(auto=True)
+    session = _make_session(session_id="sess-settled", provider="openai-codex")
+    titles.clear_title_settled("sess-settled")
+    assert _title_pending(svc, session, cli_title="", running=True) is True
+    titles.mark_title_settled("sess-settled")
+    try:
+        assert _title_pending(svc, session, cli_title="", running=True) is False
+    finally:
+        titles.clear_title_settled("sess-settled")
+
+
+@pytest.mark.asyncio
+async def test_mid_turn_disk_watcher_emits_title_while_turn_is_still_running(
+    tmp_path: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pathlib import Path
+
+    from dodaios.agent_chat import runner_cli as rc
+    from dodaios.agent_chat.events import make_event
+    from dodaios.agent_chat.runner_api import TurnHandle
+    from dodaios.agent_chat.store import AgentChatStore
+    from dodaios.agentic_ide import cli_title as _cli_title
+
+    store = AgentChatStore(Path(str(tmp_path)) / "chat.sqlite")
+    session = store.create_session(
+        provider="opencode",
+        model="",
+        effort="",
+        cwd=str(tmp_path),
+        permission_mode="auto",
+        surface="agent",
+    )
+    store.append_event(session.session_id, make_event("user_message", {"text": "Audit auth"}))
+    fresh = store.get_session(session.session_id)
+    assert fresh is not None
+
+    monkeypatch.setattr(titles, "_MID_TURN_DISK_POLL_DELAYS_S", (0.01, 0.01))
+    monkeypatch.setattr(titles, "_MID_TURN_DISK_POLL_STEADY_S", 0.01)
+    calls = 0
+
+    def fake_read(agent: str, sid: str, account_id: str = "") -> str:
+        nonlocal calls
+        calls += 1
+        assert agent == "opencode"
+        assert sid == "oc-sess-42"
+        return "" if calls == 1 else "Auth Audit Summary"
+
+    monkeypatch.setattr(_cli_title, "read_session_title_now", fake_read)
+
+    emitted: list[dict[str, object]] = []
+
+    async def emit(ev: dict[str, object]) -> None:
+        emitted.append(ev)
+
+    async def ask(*_a: object, **_k: object) -> str:
+        return "allow"
+
+    handle = TurnHandle(
+        session=fresh,
+        turn_id="t-oc-1",
+        emit=emit,
+        request_approval=ask,
+        cancel=asyncio.Event(),
+        history=[],
+        control_service=SimpleNamespace(store=store),
+    )
+    plan = rc.CliPlan(
+        argv=["opencode"], env={}, stdin_text=None, shape="opencode", vendor_session=None
+    )
+    tracker = titles._CliTitleTracker(
+        handle,
+        fresh,
+        plan,
+        "opencode-cli",
+        title_prompt="Audit auth",
+        is_identity=False,
+        local=True,
+    )
+    tracker.start()
+    tracker.note_vendor_session("oc-sess-42")
+    try:
+        for _ in range(30):
+            if tracker.kept[0]:
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        tracker.cancel()
+
+    assert tracker.kept[0] == "Auth Audit Summary"
+    updated = store.get_session(fresh.session_id)
+    assert updated is not None and updated.cli_title == "Auth Audit Summary"
+    assert any(
+        ev.get("kind") == "session_updated"
+        and ev.get("payload") == {"cli_title": "Auth Audit Summary", "title_pending": False}
+        for ev in emitted
+    )

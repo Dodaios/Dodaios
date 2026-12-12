@@ -1,3 +1,4 @@
+import { BrandedSelect } from "@/components/ui/select";
 import { useEffect, useState } from "react";
 import { Check, Copy, FolderOpen, Pencil, Play, Plus, SquareTerminal, Trash2 } from "lucide-react";
 import { fill, useT } from "@/i18n";
@@ -102,13 +103,13 @@ function ProjectActions({ folder, projectPath }: { folder: string; projectPath: 
       }}>
         {adding && available.length > 0 && <label className="block space-y-1.5">
           <span>{scripts?.source}</span>
-          <select className={field} value="" onChange={(event) => {
-            const entry = available.find((a) => a.id === event.target.value);
-            if (entry) edit(-1, entry);
-          }}>
-            <option value="" disabled>{t("ide_threads.toolbar.import")}</option>
-            {available.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
-          </select>
+          <BrandedSelect className={field} value="" ariaLabel={t("ide_threads.toolbar.import")}
+            placeholder={t("ide_threads.toolbar.import")}
+            options={available.map(entry => ({ value: entry.id, label: entry.label }))}
+            onValueChange={value => {
+              const entry = available.find(item => item.id === value);
+              if (entry) edit(-1, entry);
+            }} />
         </label>}
         <label className="block space-y-1.5"><span>{t("ide_threads.toolbar.name")}</span>
           <input autoFocus className={field} maxLength={60} value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} />

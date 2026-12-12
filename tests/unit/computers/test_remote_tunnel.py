@@ -220,3 +220,35 @@ def test_tunnel_status_never_echoes_local_process_details(fails_to_spawn: bool) 
     assert caught.value.status_code == 500
     assert marker not in str(caught.value)
     assert marker not in str(manager.status())
+
+
+def test_dead_tunnel_drops_its_old_public_url():
+    process = _FakeCloudflaredProc(["https://example-test.trycloudflare.com"])
+    manager = RemoteTunnelManager(which=lambda _: "test", popen=lambda _: process)
+    assert manager.start("cloudflared")["public_url"]
+    process.terminate()
+    state = manager.status()
+    assert not state["running"] and not state["public_url"] and state["error"]
+
+
+def test_failed_funnel_stop_is_visible_and_blocks_replacement(monkeypatch):
+    outcomes = iter([1, 1, 0])
+
+    def command(cmd, _timeout):
+        if cmd[1:] == ["funnel", "off"]:
+            return subprocess.CompletedProcess(cmd, next(outcomes))
+        return subprocess.CompletedProcess(cmd, 0, stdout="{}")
+
+    manager = RemoteTunnelManager(which=lambda _: "test", run_cmd=command)
+    monkeypatch.setattr(remote_tunnel_routes, "get_remote_tunnel_manager", lambda: manager)
+    manager.start("tailscale_funnel")
+    app = FastAPI()
+    app.include_router(remote_tunnel_routes.router)
+    with TestClient(app) as client:
+        response = client.post("/api/remote-tunnel/stop")
+        assert response.status_code == 502 and response.json()["running"]
+        assert "Retry Stop" in response.json()["error"]
+        with pytest.raises(RemoteTunnelError):
+            manager.start("cloudflared")
+        assert manager.status()["provider"] == "tailscale_funnel"
+        assert not manager.stop()["running"]

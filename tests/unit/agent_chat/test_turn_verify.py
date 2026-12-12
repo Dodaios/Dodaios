@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from dodaios.agent_chat.turn_verify import claimed_actions, lead_loop_control, verify_answer
+from dodaios.agent_chat.turn_verify import (
+    claimed_actions,
+    lead_loop_control,
+    needs_quality_audit,
+    verify_answer,
+)
 from dodaios.brain.loop_control import ToolRecord, VerifyRequest
 
 
@@ -67,3 +72,73 @@ def test_the_lead_control_asks_for_one_revision_and_carries_the_inbox() -> None:
     control = lead_loop_control(lambda: ["x"])
     assert control.max_verify == 1 and control.verify is verify_answer
     assert list(control.drain_steer()) == ["x"]
+
+
+def test_needs_quality_audit_skips_trivial_and_retry_turns() -> None:
+    assert not needs_quality_audit(_req("All good."))
+    assert not needs_quality_audit(
+        VerifyRequest(
+            user_text="Research the top three vector databases and write a clean comparison report",
+            answer="Here is a summary.",
+            tool_log=(),
+            attempt=1,
+        )
+    )
+    assert needs_quality_audit(
+        VerifyRequest(
+            user_text="Research the top three vector databases and write a clean comparison report",
+            answer="Here is a summary.",
+            tool_log=(),
+        )
+    )
+    assert needs_quality_audit(
+        VerifyRequest(
+            user_text="check it",
+            answer="Done.",
+            tool_log=(ToolRecord("search_web", ok=True), ToolRecord("write_file", ok=True)),
+        )
+    )
+    assert needs_quality_audit(
+        VerifyRequest(
+            user_text="check it",
+            answer="Could not finish.",
+            tool_log=(ToolRecord("search_web", ok=False),),
+        )
+    )
+
+
+async def test_quality_audit_requests_revision_on_incomplete_substantive_turn() -> None:
+    calls: list[tuple[str, str]] = []
+
+    async def _revise(system: str, user: str) -> str:
+        calls.append((system, user))
+        return "REVISE: You skipped comparing pricing and only listed one database."
+
+    req = VerifyRequest(
+        user_text="Research the top three vector databases and compare their pricing cleanly",
+        answer="Pinecone is a popular vector database.",
+        tool_log=(ToolRecord("search_web", ok=True, preview="Pinecone, Qdrant, Weaviate"),),
+    )
+    out = await verify_answer(req, _revise)
+    assert len(calls) == 1
+    assert not out.accepted
+    assert "skipped comparing pricing" in out.instruction
+    assert "quality audit:" in out.detail
+
+
+async def test_quality_audit_accepts_on_pass_and_fails_open_on_error() -> None:
+    req = VerifyRequest(
+        user_text="Research the top three vector databases and compare their pricing cleanly",
+        answer="Pinecone starts at $70/mo, Qdrant is open source, Weaviate has a $25/mo tier.",
+        tool_log=(ToolRecord("search_web", ok=True),),
+    )
+
+    async def _pass(_system: str, _user: str) -> str:
+        return "PASS"
+
+    assert (await verify_answer(req, _pass)).accepted
+
+    async def _boom(_system: str, _user: str) -> str:
+        raise RuntimeError("provider timeout")
+
+    assert (await verify_answer(req, _boom)).accepted

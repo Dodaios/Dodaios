@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, AtSign, Hammer, ListChecks, Loader2, MessageCircleQuestion, ShieldAlert, Square } from "lucide-react";
+import { ArrowUp, AtSign, Hammer, ListChecks, Loader2, ShieldAlert, Square } from "lucide-react";
 import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
 import { userAttachments } from "@/components/agentchat/userAttachment";
 import { ChatMarkdown } from "@/components/agentchat/ChatMarkdown";
@@ -7,7 +7,7 @@ import { ComposerTypeahead } from "@/components/agentchat/ComposerTypeahead";
 import { DictationButton } from "@/components/agentchat/DictationButton";
 import { PlanDraftMarks, PlanReviewButton } from "@/components/agentchat/planReview/PlanReviewButton";
 import { planAnswer, planDraftOf, reviewOf, usePlanDraft, usePlanDrafts } from "@/components/agentchat/planReview/planDraft";
-import { runningTurn, waitsInBackground, type PendingApproval, type QuestionState, type Timeline, type ToolBlock, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
+import { runningTurn, waitsInBackground, type PendingApproval, type Timeline, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
 import { releaseHeldFiles, useChatAttachments, type HeldFiles } from "@/components/agentchat/useChatAttachments";
 import { rememberSentPreviews } from "@/components/agentchat/sentPreviews";
 import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
@@ -40,6 +40,7 @@ import {
   useBrowserAnnotationsStore,
   type BrowserAnnotationBundle,
 } from "../sidePanel/browser/browserAnnotations";
+import { QuestionPanel } from "./ThreadQuestionPanel";
 
 /**
  * Runners that take a message while their turn is open, at work or waiting
@@ -129,24 +130,6 @@ function recallableItem(timeline: Timeline, sent: SentMessage, sessionId: string
   if (turn.blocks.some((block) => block.kind === "tool")) return null;
   const working = turn.blocks.some((block) => block.kind !== "text" || block.text.trim());
   return !working || now - sent.sentMs <= RECALL_WINDOW_MS ? asked : null;
-}
-
-/**
- * The newest open question card of the newest turn, if any. A turn carried on
- * across an app restart asks again on a new card, and only the newest one is
- * still waited on.
- */
-function openQuestion(timeline: Timeline): { block: ToolBlock; question: QuestionState } | null {
-  for (let i = timeline.items.length - 1; i >= 0; i--) {
-    const item = timeline.items[i];
-    if (item.type !== "turn") continue;
-    for (let j = item.blocks.length - 1; j >= 0; j--) {
-      const block = item.blocks[j];
-      if (block.kind === "tool" && block.question && !block.question.closed) return { block, question: block.question };
-    }
-    return null;
-  }
-  return null;
 }
 
 const PLAN_PROSE = cn(
@@ -327,57 +310,6 @@ function PlanPanel({ timeline, provider, draft }: { timeline: Timeline; provider
         className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground hover:opacity-90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <Hammer aria-hidden className="h-3.5 w-3.5" />{t("ide_threads.build_it")}
       </button>
-    </div>
-  </div>;
-}
-
-function QuestionPanel({ timeline }: { timeline: Timeline }) {
-  const t = useT();
-  const chat = useThreadChat();
-  const open = openQuestion(timeline);
-  const [text, setText] = useState("");
-  const [error, setError] = useState("");
-  const [sending, setSending] = useState(false);
-  if (!open) return null;
-  const { question } = open;
-  const index = question.answers.findIndex((answer) => answer === null);
-  if (index < 0) return null;
-  const item = question.questions[index];
-  const answer = async (payload: { optionIndex: number } | { text: string }) => {
-    setSending(true);
-    setError("");
-    try {
-      await chat.getState().answerQuestion(question.questionId, index, payload);
-      setText("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSending(false);
-    }
-  };
-  return <div data-testid="thread-question" className="border-b border-border px-4 py-3">
-    <div className="flex items-start gap-2.5">
-      <MessageCircleQuestion aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-      <div className="min-w-0 flex-1">
-        <p className="text-xs text-muted-foreground">{fill(t("ide_threads.asks"), { asker: question.asker || t("ide_threads.the_agent") })}{question.questions.length > 1 ? ` · ${fill(t("ide_threads.n_of"), { index: index + 1, count: question.questions.length })}` : ""}</p>
-        <p className="mt-0.5 text-sm font-medium text-foreground-strong">{item.question}</p>
-        <div className="mt-2 flex flex-col gap-1">
-          {item.options.map((option, optionIndex) => <button key={optionIndex} type="button" disabled={sending}
-            onClick={() => void answer({ optionIndex })}
-            className="flex w-full items-start gap-2 rounded-lg border border-border px-3 py-2 text-left text-sm hover:bg-secondary disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <span className="min-w-0 flex-1"><span className="text-foreground">{option.label}</span>
-              {option.description && <span className="block text-xs text-muted-foreground">{option.description}</span>}</span>
-            {optionIndex < item.recommendedCount && <span className="shrink-0 text-xs text-accent">{t("ide_git.recommended")}</span>}
-          </button>)}
-        </div>
-        <form className="mt-2 flex gap-2" onSubmit={(event) => { event.preventDefault(); if (text.trim()) void answer({ text: text.trim() }); }}>
-          <input value={text} onChange={(event) => setText(event.target.value)} placeholder={t("ide_threads.own_answer")} disabled={sending}
-            className="min-w-0 flex-1 rounded-lg border border-input bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring" />
-          <button type="button" disabled={sending} onClick={() => void chat.getState().skipQuestion(question.questionId).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))}
-            className="rounded-lg px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary">{t("ide_threads.skip")}</button>
-        </form>
-        {error && <p role="alert" className="mt-1 text-xs text-destructive">{error}</p>}
-      </div>
     </div>
   </div>;
 }

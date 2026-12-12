@@ -134,6 +134,9 @@ async def test_claude_cloud_survives_clean_shutdown_and_cold_reboot_with_traces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Closing Dodaios and rebooting keeps Claude Cloud alive and restores all missed traces."""
+    # The fixture has no linked projects. Do not scan unrelated local worktrees
+    # inside the five-second budget for the first stream batch.
+    monkeypatch.setattr("dodaios.agentic_ide.library.list_projects", lambda: [])
     auth = claude_cloud_stream.ClaudeCloudAuth(
         access_token="tok-cloud",  # noqa: S106
         org_uuid="org-cloud",

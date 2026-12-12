@@ -88,3 +88,17 @@ def test_force_exit_outwaits_cleanup_and_preserves_longer_requested_deadline(mon
     assert delays[0] >= 12 + _SOCIETY_SHUTDOWN_TIMEOUT_S + 3
     assert delays[1] == 60
     assert exits == [0, 0]
+
+
+def test_only_configured_offload_extends_the_quit_watchdog_and_relaunch_grace(monkeypatch):
+    from dodaios.agentic_ide import offload_on_quit
+
+    monkeypatch.setattr(offload_on_quit, "target", lambda: None)
+    normal = desktop_app._quit_budget()
+    monkeypatch.setattr(offload_on_quit, "target", lambda: "host")
+    assert desktop_app._quit_budget() == normal + desktop_app._OFFLOAD_WAIT_S
+    monkeypatch.setattr(desktop_app, "time", SimpleNamespace(time=lambda: 60))
+    marker = {"pid": 42, "quitting_at": 1.0}
+    assert desktop_app._quitting_grace_remaining(marker, 42) == 0
+    marker["offload_on_quit"] = True
+    assert desktop_app._quitting_grace_remaining(marker, 42) > 0

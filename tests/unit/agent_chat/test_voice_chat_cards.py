@@ -413,14 +413,18 @@ def test_call_message_notice_normalizes_local_image(tmp_path: Path) -> None:
 
 
 def test_all_voice_engine_prompts_teach_chat_delivery_and_spoken_announcement() -> None:
+    from dodaios.core.live_config import LiveConfig
+    from dodaios.live.config import build_session_config
     from dodaios.live.coordination import ON_SCREEN_RULE, conversation_rules
-    from dodaios.realtime import session as rt_session
     from dodaios.speech import google_voice_tools
 
+    config = build_session_config(
+        LiveConfig(configured=True, backend_model="fixture"), language="en", tools=[]
+    )
     for text in (
         ON_SCREEN_RULE,
         google_voice_tools._RULES,  # noqa: SLF001
-        rt_session._HYBRID_ROLE_DIRECTIVE,  # noqa: SLF001
+        config["delegation"]["responses"]["instructions"],
     ):
         low = text.lower()
         assert "show_on_screen" in low

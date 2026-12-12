@@ -63,7 +63,8 @@ describe("thread caption", () => {
       source: "dodaios.json", actions: [{ id: "check", label: "Check", command: "npm test" }],
     }));
     fireEvent.click(button("Add action"));
-    fireEvent.change(await screen.findByRole("combobox"), { target: { value: "check" } });
+    fireEvent.click(await screen.findByRole("combobox"));
+    fireEvent.click(await screen.findByRole("option", { name: "Check" }));
     expect((screen.getByLabelText("Command") as HTMLTextAreaElement).value).toBe("npm test");
     expect(useThreadTerminalsStore.getState().shells).toEqual([]);
   });

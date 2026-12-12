@@ -19,6 +19,7 @@ from typing import Any, Final
 
 from dodaios.agent_chat import dodaios_harness
 from dodaios.agent_chat import runner_cli as _rc
+from dodaios.agent_runtimes import RUNNER_RUNTIMES
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli")
 
@@ -35,6 +36,11 @@ class CliUnavailable(RuntimeError):
 #: panes' launch picks — three readers of one fact, so a CLI added here is
 #: offerable everywhere at once.
 CLI_BINARIES: Final[dict[str, tuple[str, ...]]] = {
+    # ACP runtime ids name the executable on the host. A user-defined
+    # runner has no fixed executable, so the SSH launcher resolves argv[0]
+    # from that turn's expanded plan when the command name is empty.
+    **{runner: (name,) for runner, name in RUNNER_RUNTIMES.items()},
+    "custom-cli": ("",),
     "claude-cli": ("claude", "claude.cmd", "claude.exe"),
     "codex-cli": ("codex", "codex.cmd", "codex.exe"),
     "agy-cli": ("agy", "agy.exe"),
@@ -116,7 +122,8 @@ def cli_installed(runner: str) -> bool:
         from dodaios.workspace.cursor_cli import resolve_cursor_binary
 
         return resolve_cursor_binary() is not None
-    return _rc._which(*CLI_BINARIES.get(runner, ())) is not None
+    names = CLI_BINARIES.get(runner)
+    return bool(names and names[0] and _rc._which(*names))
 
 
 def _is_batch(binary: str) -> bool:
@@ -649,23 +656,29 @@ def _identity_message(
     prompt: str,
     identity: dodaios_harness.Identity | None,
     resume: str | None,
+    *,
+    tools: bool = True,
 ) -> str:
     """The message a planner hands its CLI, with the identity's part in it.
 
-    Claude Code (and GLM, which is Claude Code) take the identity as a
-    system-prompt file; only a resumed lead conversation gets its catch-up in
-    front of the message (what landed in the chat outside this CLI session:
-    spoken turns, reports, side threads). Every other seat carries the
-    identity in the message (:func:`_with_identity`), the compact cut where
-    the prompt travels on argv. DeepSeek Harness keeps no session, so each of
-    its messages opens a fresh conversation. A custom CLI gets none.
+    A fresh chat carries its history once, in the system file or the message.
+    A custom command or a missing system file gets only the conversation,
+    without private prompt layers. A resumed chat needs only the catch-up.
     """
-    if runner in _CLAUDE_CODE_RUNNERS:
-        society = identity is not None and identity.session_id.startswith("society:")
-        if identity is not None and resume and not society and identity.catchup:
+    if runner in _CLAUDE_CODE_RUNNERS or runner == "custom-cli":
+        if identity is None:
+            return prompt
+        if resume:
+            if identity.session_id.startswith("society:"):
+                return prompt
             return identity.catchup + prompt
-        return prompt
-    if runner == "custom-cli":
+        if runner in _CLAUDE_CODE_RUNNERS and tools and identity.path is not None:
+            return prompt
+        history = identity.transcript
+        if runner == "custom-cli":
+            history = history[-dodaios_harness.COMPACT_MAX_CHARS :]
+        if history:
+            return f"<conversation_history>\n{history}\n</conversation_history>\n\n{prompt}"
         return prompt
     if runner == "dsh-cli":
         resume = None
@@ -719,7 +732,7 @@ def lead_model_input(
         model=model,
         effort=effort,
         system=system,
-        message=_identity_message(runner, prompt, identity, resume),
+        message=_identity_message(runner, prompt, identity, resume, tools=tools),
     )
 
 

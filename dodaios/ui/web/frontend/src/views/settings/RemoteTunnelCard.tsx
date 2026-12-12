@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, Globe, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useEventStore } from "@/store/events";
@@ -51,6 +51,7 @@ export function RemoteTunnelCard() {
   const t = useT();
   const pushToast = useEventStore((s) => s.pushToast);
 
+  const generation = useRef(0);
   const [status, setStatus] = useState<RemoteTunnelStatus | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<TunnelProvider>("cloudflared");
   const [loading, setLoading] = useState(true);
@@ -76,16 +77,18 @@ export function RemoteTunnelCard() {
   }, [t]);
 
   const fetchStatus = useCallback(async () => {
+    const token = ++generation.current;
     try {
       const res = await fetch("/api/remote-tunnel/status");
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
       const data = (await res.json()) as RemoteTunnelStatus;
+      if (generation.current !== token) return;
       applyStatus(data);
       setRequestError(null);
     } catch (e) {
-      setRequestError((e as Error).message);
+      if (generation.current === token) setRequestError((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -93,7 +96,13 @@ export function RemoteTunnelCard() {
 
   useEffect(() => {
     void fetchStatus();
+    return () => { generation.current++; };
   }, [fetchStatus]);
+  useEffect(() => {
+    if (!status?.running || busy) return;
+    const timer = window.setTimeout(() => void fetchStatus(), status.public_url ? 15000 : 2000);
+    return () => window.clearTimeout(timer);
+  }, [status, busy, fetchStatus]);
 
   const available = status?.available_providers ?? {
     cloudflared: false,
@@ -105,6 +114,7 @@ export function RemoteTunnelCard() {
   const displayError = requestError || status?.error || null;
 
   async function onStart() {
+    generation.current++;
     setBusy(true);
     setRequestError(null);
     try {
@@ -120,7 +130,7 @@ export function RemoteTunnelCard() {
       if (data && typeof data.running === "boolean") {
         applyStatus(data);
       }
-      if (!res.ok) {
+      if (!res.ok || !data?.running) {
         const msg = data?.detail || data?.error || `HTTP ${res.status}`;
         setRequestError(msg);
         pushToast("error", msg);
@@ -137,6 +147,7 @@ export function RemoteTunnelCard() {
   }
 
   async function onStop() {
+    generation.current++;
     setBusy(true);
     setRequestError(null);
     try {
@@ -145,8 +156,8 @@ export function RemoteTunnelCard() {
       if (data && typeof data.running === "boolean") {
         applyStatus(data);
       }
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+      if (!res.ok || !data || data.running) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
       }
       pushToast("success", t("settings_view.remote_tunnel.stopped_toast"));
     } catch (e) {
