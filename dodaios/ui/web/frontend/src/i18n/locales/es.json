@@ -10948,6 +10948,7 @@
     "started_by_lead": "Iniciado por {name}",
     "started_by_agent": "Iniciado por un agente de Dodaios",
     "runs_in_cloud": "Se ejecuta en la nube del proveedor",
+    "open_cloud_session": "Abrir en {cloud}",
     "pr_state_open": "Abierto",
     "pr_state_draft": "Borrador",
     "pr_state_queued": "En la cola de fusión",
@@ -11117,7 +11118,16 @@
     "move_waiting": "Se mueve a {target} cuando termine esta respuesta",
     "move_waiting_hint": "tras esta respuesta",
     "cloud_continue_here": "Continuar aquí",
-    "cloud_continue_here_title": "Trae esta sesión de la nube a este ordenador: tu próximo mensaje hace checkout de su rama aquí y continúa su conversación. Haz commit o stash de los cambios locales antes."
+    "cloud_continue_here_title": "Trae esta sesión de la nube a este ordenador: tu próximo mensaje hace checkout de su rama aquí y continúa su conversación. Haz commit o stash de los cambios locales antes.",
+    "selection": {
+      "actions_aria": "Acciones de selección",
+      "ask_side_chat": "Preguntar en chat lateral",
+      "quote": "Citar",
+      "remove_quote": "Quitar cita",
+      "show_quote": "Mostrar cita completa",
+      "hide_quote": "Contraer cita",
+      "quoted_label": "Texto citado"
+    }
   },
   "plan_review": {
     "open": "Abrir el plan",
@@ -12589,10 +12599,6 @@
       "paper": {
         "name": "Papel",
         "description": "Papel crema cálido con tinta marrón, sin animación."
-      },
-      "winter": {
-        "name": "Invierno",
-        "description": "Azul ártico helado y nieve fresca con copos que caen despacio."
       }
     }
   },

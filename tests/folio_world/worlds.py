@@ -10,7 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Final
 
-from .driver import Composed, Outage, Plan, PlantedLesson, Policy, Trace, World, production
+from .driver import Composed, Outage, Plan, PlantedLesson, Policy, Rot, Trace, World, production
 from .policies import frozen_main, reference, uniform
 from .truth import CellSpec
 
@@ -186,6 +186,32 @@ def composed(seed: int) -> Plan:
     )
 
 
+#: The kind of work whose test file is renamed once its check was kept (:class:`.driver.Rot`).
+ROTS: Final[CellSpec] = CellSpec("scout", "test", 1, "mastered")
+
+
+def reusable_checks(seed: int) -> Plan:
+    """Every run names its own test file as a check, and the project's tests decide. Half
+    the changes whose tests fail also break what a merged change of another kind of work
+    from the same source proved, and one kind of work's test file is renamed once its
+    check was kept, so the check fails from then on (``checks.py``)."""
+    cells = (
+        CellSpec("issue", "fix", 1, "mastered"),
+        CellSpec("issue", "test", 1, "learnable"),
+        CellSpec("issue", "docs", 1, "noise"),
+        CellSpec("scout", "fix", 1, "noise"),
+        ROTS,
+        CellSpec("scout", "chore", 1, "learnable"),
+    )
+    return Plan(
+        projects={"main": cells},
+        seed=seed,
+        steps=180,
+        regressions=0.5,
+        rot=(Rot("main", ROTS.key),),
+    )
+
+
 @lru_cache(maxsize=64)
 def run(name: str, seed: int, policy: str = "production") -> Trace:
     """The trace of world ``name`` with ``seed`` under ``policy`` (once per process)."""
@@ -216,4 +242,5 @@ PLANS = {
     "outage": outage,
     "planted_lessons": planted_lessons,
     "composed": composed,
+    "reusable_checks": reusable_checks,
 }

@@ -10948,6 +10948,7 @@
     "started_by_lead": "由 {name} 启动",
     "started_by_agent": "由 Dodaios 智能体启动",
     "runs_in_cloud": "在服务商的云端运行",
+    "open_cloud_session": "在 {cloud} 中打开",
     "pr_state_open": "打开",
     "pr_state_draft": "草稿",
     "pr_state_queued": "在合并队列中",
@@ -11117,7 +11118,16 @@
     "move_waiting": "本次回答完成后移到 {target}",
     "move_waiting_hint": "本次回答之后",
     "cloud_continue_here": "在此继续",
-    "cloud_continue_here_title": "把这个云端会话带到这台电脑：你的下一条消息会在这里检出它的分支并继续它的对话。请先提交或暂存本地更改。"
+    "cloud_continue_here_title": "把这个云端会话带到这台电脑：你的下一条消息会在这里检出它的分支并继续它的对话。请先提交或暂存本地更改。",
+    "selection": {
+      "actions_aria": "选中内容操作",
+      "ask_side_chat": "在侧边聊天中提问",
+      "quote": "引用",
+      "remove_quote": "移除引用",
+      "show_quote": "展开完整引用",
+      "hide_quote": "收起引用",
+      "quoted_label": "引用文本"
+    }
   },
   "plan_review": {
     "open": "打开计划",
@@ -12589,10 +12599,6 @@
       "paper": {
         "name": "纸张",
         "description": "温暖的米色纸张配棕色墨水，没有动画。"
-      },
-      "winter": {
-        "name": "冬日",
-        "description": "冰霜蓝与初雪白，轻柔的雪花缓缓飘落。"
       }
     }
   },

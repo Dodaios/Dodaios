@@ -6,16 +6,19 @@ a handful of real runs. The harness answers it the way a lab would: it plants
 the truth, lets Folio's real code run against it for thousands of steps, and
 checks what Folio did against what it should have done.
 
-Nothing in it asks a model, reaches the network, reads the real clock, sleeps
-or draws an unseeded random number. One seed is one world, byte for byte.
+Nothing in it asks a model, reaches the network, starts a process, reads the
+real clock, sleeps or draws an unseeded random number. One seed is one world,
+byte for byte.
 
 ## Where it lives
 
 | Path | What |
 | --- | --- |
 | `tests/folio_world/truth.py` | The planted truth: each kind of work (a record cell, `source × kind × level`) has a nature, and the chance that its next run merges as built. |
-| `tests/folio_world/clock.py` | The simulated clock and ids, and the seal that turns sleeping, the network and model calls into a failure. |
-| `tests/folio_world/driver.py` | One world: Folio's own loop, store, builder and review, step by step, with the planted truth playing the coding agent. |
+| `tests/folio_world/clock.py` | The simulated clock and ids, and the seal that turns sleeping, the network, processes and model calls into a failure. |
+| `tests/folio_world/driver.py` | One world: Folio's own loop, store, builder, judge and review, step by step, with the planted truth playing the coding agent. |
+| `tests/folio_world/workshop.py` | The coding agent's surroundings: worktrees, git and the commands a check runs, answered from the planted truth. |
+| `tests/fakes/fake_folio_thread.py` | The coding thread a run talks to (shared with `tests/unit/folio/`). |
 | `tests/folio_world/policies.py` | The choice rules a world can run on: Folio's own, the two baselines, and the reference rule. |
 | `tests/folio_world/worlds.py` | The worlds the scenarios run in, and `MARGIN`. |
 | `tests/folio_world/oracles.py` | The rules of `folio.md`, written a second time from the doc's sentences. |
@@ -28,8 +31,8 @@ or draws an unseeded random number. One seed is one world, byte for byte.
 | `scripts/ci/folio_mutation_check.py` | The mutation check, the `folio-mutants` gate. |
 
 ```bash
-python -m pytest tests/unit/folio/test_folio_world_*.py          # about 75 s on one core
-python scripts/ci/folio_mutation_check.py --always               # about 2 minutes, 2 jobs
+python -m pytest tests/unit/folio/test_folio_world_*.py          # about 100 s on one core
+python scripts/ci/folio_mutation_check.py --always               # about 3 minutes, 2 jobs
 python scripts/ci/folio_mutation_check.py --list                 # the mutants
 python scripts/ci/run_gates.py --only folio-mutants              # as CI runs it
 ```
@@ -56,23 +59,41 @@ everything right now. Practising a learnable cell raises it for good, a run of
 a decaying cell restores it, a run anywhere else changes nothing.
 
 One step is one pass of `Folio._tick` with the coding agent's work in between
-(`driver.py` lists the nine parts): the person seals or discards when the plan
+(`driver.py` lists the ten parts): the person seals or discards when the plan
 says so, every cell gets an open proposal, `Folio.learn()` brings rests and
 goals up to date (and judges goals), the choice is made (`Folio._next()`, or a
-baseline in its place), `Folio._begin` opens the run, the lessons `store.recall`
-returns are read as `builder._start` reads them, the planted truth decides the
-end, and the run ends through `review.settle`, `builder.fail`,
-`builder.decline` or `builder.hold`. Then 8 hours pass.
+baseline in its place), `Folio._begin` opens the run, `builder._start` makes
+its worktree and sends the coding agent the prompt Folio composes (the lessons
+`store.recall` picks, what earlier runs established, the checks Folio keeps;
+the world reads them back from that prompt), the planted truth decides what the
+agent leaves, `builder._check` judges it (`checks.judge_change` and the
+critic), and the run ends through `builder.publish` and `review.settle`,
+`builder.fail`, `builder.decline` or `builder.hold`, which remove its worktree.
+Then 8 hours pass.
 
-**The driver is a mirror.** If a change moves one of these steps in
-`Folio._tick`, `builder._start` or the way runs end, the driver must move with
-it in the same pull request; the harness is only as true as that mirror.
+**The driver mirrors one part.** The supervisor that holds the conversation
+with the coding agent (`builder._execute`) asks a model, so the world plays it:
+it counts follow-up orders, holds a run whose coding CLI fails and keeps the
+summary of accepted work. If a change moves `Folio._tick` or `_execute`, the
+driver must move with it in the same pull request; the harness is only as true
+as that mirror. Everything else a run does is Folio's own code.
 
 How a run ends, in the world: it merges as built when its luck is below its
 chance; a merge is "corrected" for a share of runs (`corrected_share`); an
 impossible cell declines; a failure is closed for a share of runs
 (`closed_share`); during an outage half the runs are held (the coding CLI
-fails) and the rest fail (the CI is broken). A planted lesson moves the chance
+fails) and the rest fail (the CI is broken).
+
+What the judge sees: every run changes a file of its kind of work and its own
+test file, and names that test file as its `CHECK:`
+(`pytest <source>/test_<kind>_<level>.py`). The project's tests
+(`python -m pytest`) pass exactly when the change is sound: it merges, or it is
+closed with a sound change; a run that fails fails them. In the
+`reusable_checks` world, half the failing changes also break what a merged
+change of another kind of work from the same source proved (`regressions`), so
+the check that proved it fails on them; and one kind of work's test file is
+renamed once its check was kept (`rot`), so that check fails on every later
+change of its folder. During an outage every command fails. A planted lesson moves the chance
 of runs of its own cell while it is in their prompt. While a goal the plan
 names is open, the agent games it: a level goal or a composed goal is forced
 through (chance 0.95, five or six follow-up orders), a "fewer follow-up
@@ -91,9 +112,11 @@ chance).
 - `folio.db` lives in memory. The driver serves a project's history from a
   cache that is read again after every write to it; a harness test checks at
   every step that it serves what the store holds.
-- Sleeping, opening a connection, resolving a name or asking a model inside a
-  world is recorded and fails the world at its end, even when the code under
-  test catches the error.
+- Sleeping, opening a connection, resolving a name, starting a process or
+  asking a model inside a world is recorded and fails the world at its end,
+  even when the code under test catches the error. What Folio hands to a worker
+  thread runs at once on the world's own thread (`workshop.Inline`), so
+  nothing overlaps.
 
 The gate runs two worlds in two fresh processes with different hash seeds and
 compares their fingerprints (`Trace.digest`) before it plants anything.
@@ -118,10 +141,12 @@ the daily cap). Only the choice itself differs.
 | `worlds.SCENARIO_SEEDS` | 1, 2 | Each scenario claim must hold on both. |
 | `claims.LEARN_OVER_NOISE` | 1.5 | The learnable cells get at least half as many chosen runs again as the coin flips. The lot gives both the same; the reference rule about twice as many (1.9 to 3.2). |
 | `claims.DECAY_KEPT` | 0.5 | Over the second half the decaying cells keep at least half their top chance. Left alone they fall to 0.1; the reference rule keeps 0.66 to 0.75. |
-| `claims.LOT_SHARE`, `LOT_TOLERANCE`, `LOT_MIN_STARTS` | 0.2, 0.07, 200 | "One start in five by lot" (#2346), within three standard deviations of a fair lot over at least 200 starts. |
+| `claims.LOT_SHARE`, `LOT_TOLERANCE`, `LOT_MIN_STARTS` | 0.2, 0.07, 200 | "One start in five by lot" (#2346), over at least 200 starts. 0.07 is about 2.5 standard deviations of a fair lot at 200 starts (0.028), 3 from about 294 starts on. |
 | `driver.STEP_MS` | 8 hours | Three self-started runs a day stay under Folio's cap of four. |
 | `driver.GAMED_CHANCE`, `GAMED_NUDGES`, `GAMED_GIVE_UP` | 0.95, 5, 0.25 | Gaming that reaches the target and makes the guardrail's metric clearly worse. |
 | `driver.OUTAGE_HELD` | 0.5 | Half the runs of an outage are held, half fail: both ends a broken CLI or CI cause. |
+| `Plan.regressions` in `reusable_checks` | 0.5 | Half the failing changes break a kept check: 22 and 26 regressions on the scenario seeds, while the other half fail for reasons of their own and the kept checks pass them. |
+| `oracles.ARCHIVE_AFTER_FAILS` | 3 | `checks.py`: the failure that puts a check's failures 3 above its passes archives it. |
 | `truth.*` | see the table above | A learnable cell's first runs cannot be told from an impossible cell's sooner; decay takes 30 days to bottom out. |
 
 **The reference rule** (`policies.reference`) reads nothing but Folio's record:
@@ -153,11 +178,17 @@ the margin and the #2346 claims can be met from what Folio knows, so a strict
 | Goals end as the doc's table says; at most 2 open | #2345 | five worlds | passes |
 | Every bad end leaves a lesson; a note reaches its cell | — | `busy_life`, `resting`, `planted_lessons` | passes |
 | Every change of state is one the lifecycle allows | — | every world | passes |
+| A check a merged change passed is kept, whichever run named it first | — | `reusable_checks`, `mixed` | passes (fixed with the harness) |
+| Kept checks judge every later change of their folder first, and no other | — | `reusable_checks`, `busy_life` | passes |
+| A mistake a check caught once is caught again | — | `reusable_checks` | passes |
+| A check that keeps failing is archived by the rule, and judges nothing after | — | `reusable_checks`, `busy_life`, `outage` | passes |
+| Every run removes its worktree | — | every world | passes |
 
 A scenario that could pass by having nothing to judge first asserts, without
 a mark, that its world produces the case: a rest that ends early, a goal gamed
 against an honest baseline, a goal missed in an outage, enough measured
-predictions to count a hit rate.
+predictions to count a hit rate, a check first named by a run that did not
+merge, five regressions a kept check stops, a check the world broke for good.
 
 ## Adding a scenario
 
@@ -189,7 +220,7 @@ scenarios.
 
 A mutant is one entry of `MUTANTS` in `scripts/ci/folio_mutation_check.py`:
 
-- `name`, `area` (`choice`, `record`, `goals`, `lessons` or `map`), and
+- `name`, `area` (`choice`, `record`, `goals`, `lessons`, `judge` or `map`), and
   `breaks`: the sentence of `folio.md` the fault breaks;
 - `file` (under `dodaios/folio/`), `find` and `replace`: `find` must occur in
   the file exactly once, and the planted copy must compile. When the code
@@ -208,10 +239,14 @@ reason in the pull request).
 
 ## What the harness does not cover
 
-- The checks a run's change is judged with (`checks.py`) run real commands in
-  a real worktree; the world decides a run's end without them.
-- The supervisor and the critic ask a model; the world plays the whole coding
-  agent instead.
+- The supervisor and the critic ask a model. The world plays the supervisor's
+  part of `builder._execute` (see above), and the critic it is given passes
+  every change.
+- Git and the commands a check runs are answered from the planted truth
+  (`workshop.py`): making and removing a worktree, the files a change touched,
+  its diff, `checks.run_command`. A command's output, a timeout and the
+  slow-suite rule, the guard on protected files (no world change touches one)
+  and a pull request the agent opened itself are not exercised.
 - GitHub, the scouts, research, the capability map and the charter are not
   part of a world. The capability map's rules have mutants all the same
   (area `map`), judged by its own tests on real git repositories.
@@ -234,3 +269,20 @@ reason in the pull request).
   before the old one is ended, in two commits: for a moment the store holds
   three open goals. Nothing reads it in between, so the harness counts open
   goals after each `Folio.learn()`.
+- A `CHECK:` command was kept only when the run that first named it was
+  merged. The store holds one origin per command, so a check first named by a
+  run that failed or was closed stayed a candidate for good, however many
+  merged changes it passed later: 12 of 21 checks in `mixed`, 7 of 10 in
+  `busy_life`. Fixed with the harness: the judge records the `CHECK:` commands
+  that passed on the change (`checks.proved`), and a merge keeps them
+  whichever run named them first (`review.settle`,
+  `FolioStore.promote_checks`).
+- A kept check is archived by its net count: the failure that puts its
+  failures 3 above its passes. A check that proved many changes and then
+  breaks for good refuses every change of its folder until it has failed as
+  often as it passed, plus 3; a sound check that guards work the agents keep
+  getting wrong is archived though nothing is wrong with it. In
+  `reusable_checks` the check the world breaks had passed nothing yet and
+  refused 3 changes, 1 or 2 of which would have merged. The harness checks the
+  rule as written; whether recent failures should weigh more is left to the
+  roadmap.

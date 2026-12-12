@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ArchiveRestore, Check, ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, GitBranch, Loader2, MoreHorizontal, Pin, PinOff, Plus, SquarePen, X } from "lucide-react";
 import { AgentMark } from "@/components/agentic/AgentMark";
 import { patchAgentChatSession, type AgentChatSession } from "@/lib/agentChatApi";
-import { isCloudTarget } from "@/lib/agentCloudApi";
+import { cloudSessionUrl, isCloudTarget, type CloudCapability } from "@/lib/agentCloudApi";
 import { removeWorkspace, renameWorkspace, type IdeProject } from "@/lib/agenticIdeApi";
 import { cn } from "@/lib/utils";
 import { fill, useT } from "@/i18n";
@@ -199,6 +199,13 @@ export function ThreadTree() {
     const map = new Map<string, { agent: string; label: string }>();
     for (const provider of catalog?.providers ?? []) {
       if (provider.agent) map.set(provider.id, { agent: provider.agent, label: provider.label });
+    }
+    return map;
+  }, [catalog]);
+  const cloudOf = useMemo(() => {
+    const map = new Map<string, CloudCapability>();
+    for (const provider of catalog?.providers ?? []) {
+      if (provider.cloud) map.set(provider.id, provider.cloud);
     }
     return map;
   }, [catalog]);
@@ -414,6 +421,8 @@ export function ThreadTree() {
     const dayLine = day && <DayLine label={day} />;
     const status = threadStatus(session, seen, openSessionId);
     const mark = agentOf.get(session.provider);
+    const inCloud = isCloudTarget(session.computer_id);
+    const cloud = inCloud ? cloudOf.get(session.provider) : undefined;
     const worktree = threadWorktree(session.cwd, project.path);
     const menuOpen = menu?.sessionId === session.session_id && menu.list === list;
     if (renaming?.sessionId === session.session_id && renaming.list === list) {
@@ -531,14 +540,17 @@ export function ThreadTree() {
           className="flex shrink-0 items-center">
           <GitBranch aria-hidden className="h-3.5 w-3.5 text-muted-foreground" strokeWidth={1.75} />
         </span>}
-        {/* A thread in its provider's cloud says so at the far right, like the worktree mark. */}
-        {isCloudTarget(session.computer_id) && <CloudMark testId={`thread-${tag}cloud-${session.session_id}`} />}
         <span className={cn("flex w-3.5 shrink-0 items-center justify-center", menuOpen ? "hidden" : ROW_HOVER_HIDDEN)}>
           {busy === session.session_id
             ? <Loader2 aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
             : <StatusMark status={status} />}
         </span>
       </button>
+      {/* A thread in its provider's cloud says so at the far right; a click opens
+          the session in that cloud's web app. It stands outside the row's button,
+          so the click opens the cloud page and not the thread. */}
+      {inCloud && <CloudMark testId={`thread-${tag}cloud-${session.session_id}`}
+        href={cloudSessionUrl(cloud, session.vendor_session) || undefined} cloudLabel={cloud?.label} />}
       <div data-testid={`thread-${tag}actions-${session.session_id}`} className={cn(
         "flex shrink-0 items-center overflow-hidden",
         menuOpen ? "w-auto pr-1" : ROW_HOVER_SHOWN,
