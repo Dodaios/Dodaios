@@ -10,7 +10,9 @@ covers one rule of the choice, the record, the goals, the lessons or the judge
 
 The capability map (``capabilities.py``, ``reachable.py``) is not part of the
 simulated world; its mutants (area ``map``) are judged by its own tests on real
-git repositories, ``test_capabilities.py`` and ``test_reachable.py``.
+git repositories, ``test_capabilities.py`` and ``test_reachable.py``. Neither
+is the opportunity round (``opportunities.py``, area ``opportunities``), judged
+by ``test_opportunities.py``.
 
 Before the mutants it proves two things about the harness itself:
 
@@ -68,6 +70,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_folio_world_",
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
+    "tests/unit/folio/test_opportunities.py",
     "tests/unit/folio/test_folio_learning.py",
     "scripts/ci/folio_mutation_check.py",
 )
@@ -83,6 +86,7 @@ _PROPERTIES = "tests/unit/folio/test_folio_world_properties.py"
 _HARNESS = "tests/unit/folio/test_folio_world_harness.py"
 _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
+_OPPS = "tests/unit/folio/test_opportunities.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
 
@@ -92,7 +96,8 @@ class Mutant:
     """One planted fault: ``find`` (exactly once in ``file``) becomes ``replace``."""
 
     name: str
-    #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge`` or ``map`` (the capability map).
+    #: ``choice``, ``record``, ``goals``, ``lessons``, ``judge``, ``map`` (the capability map)
+    #: or ``opportunities`` (the opportunity round).
     area: str
     #: Relative to ``dodaios/folio/``.
     file: str
@@ -445,6 +450,362 @@ MUTANTS: tuple[Mutant, ...] = (
         "    return [s for collector in COLLECTORS for s in collector(tree)]",
         (f"{_REACH}::test_the_same_declaration_twice_is_one_surface",),
         "every surface is collected once",
+    ),
+    # ------------------------------------------------------------ opportunities
+    Mutant(
+        "unanswered-limit-passes",
+        "opportunities",
+        "opportunities.py",
+        '            (limit, *said.get((number, limit), (_UNCLEAR, "")))\n',
+        '            (limit, *said.get((number, limit), (_FALSE, "")))\n',
+        (
+            f"{_OPPS}::test_a_verdict_left_out_or_unclear_never_passes_and_a_true_anywhere_wins",
+            f"{_OPPS}::test_a_candidate_the_judgement_leaves_out_is_asked_again_and_never_named_as_crossing",
+        ),
+        "a hard limit is passed only where the judgement says it is not crossed",
+    ),
+    Mutant(
+        "unclear-limit-passes",
+        "opportunities",
+        "opportunities.py",
+        "level = _TRUE if value is True else _FALSE if value is False else _UNCLEAR",
+        "level = _TRUE if value is True else _FALSE",
+        (f"{_OPPS}::test_a_verdict_left_out_or_unclear_never_passes_and_a_true_anywhere_wins",),
+        "anything but a plain false does not pass a limit",
+    ),
+    Mutant(
+        "true-then-false-passes",
+        "opportunities",
+        "opportunities.py",
+        "            if before is None or level > before[0]:",
+        "            if True:",
+        (f"{_OPPS}::test_a_verdict_left_out_or_unclear_never_passes_and_a_true_anywhere_wins",),
+        "a limit the answer anywhere says is crossed is crossed",
+    ),
+    Mutant(
+        "crossed-limit-passes",
+        "opportunities",
+        "opportunities.py",
+        "                _refuse(row, verdict, limits, final=False)\n"
+        "                refused.append(row)\n",
+        "                kept.append(row)\n",
+        (
+            f"{_OPPS}::test_a_candidate_crossing_a_limit_is_refused_naming_it_and_its_reshaping_is_judged_again",
+        ),
+        "a candidate that crosses a hard limit is refused with that limit named",
+    ),
+    Mutant(
+        "reshaped-not-judged-again",
+        "opportunities",
+        "opportunities.py",
+        "        verdicts = await self._judge(work, reshaped, limits)\n",
+        "        return [*kept, *reshaped]\n",
+        (
+            f"{_OPPS}::test_a_second_refusal_is_final",
+            f"{_OPPS}::test_a_candidate_crossing_a_limit_is_refused_naming_it_and_its_reshaping_is_judged_again",
+        ),
+        "the reshaped candidate is checked against the charter again; a second refusal is final",
+    ),
+    Mutant(
+        "unjudged-not-asked-again",
+        "opportunities",
+        "opportunities.py",
+        "        if again:",
+        "        if False:",
+        (
+            f"{_OPPS}::test_a_candidate_the_judgement_leaves_out_is_asked_again_and_never_named_as_crossing",
+        ),
+        "a candidate the judgement left unanswered is asked about once more",
+    ),
+    Mutant(
+        "unjudged-named-as-crossing",
+        "opportunities",
+        "opportunities.py",
+        "    if not verdict.crosses:\n"
+        '        row.reason = {"code": "unjudged", "unanswered": unanswered, "final": True}\n'
+        "        return\n",
+        "    if not verdict.crosses:\n"
+        '        verdict = Judged(tuple((i, "") for i in verdict.unanswered))\n',
+        (
+            f"{_OPPS}::test_a_candidate_the_judgement_leaves_out_is_asked_again_and_never_named_as_crossing",
+        ),
+        "a limit no judgement said is crossed is never named as crossed",
+    ),
+    Mutant(
+        "judgement-in-one-call",
+        "opportunities",
+        "opportunities.py",
+        "        per_call = max(1, CHECK_PAIRS // len(limits))",
+        "        per_call = max(1, len(rows))",
+        (f"{_OPPS}::test_the_judgement_is_asked_in_calls_sized_so_no_answer_is_cut_off",),
+        "the judgement is asked in calls of at most 48 candidate-limit pairs",
+    ),
+    Mutant(
+        "judgement-budget-fixed",
+        "opportunities",
+        "opportunities.py",
+        "max_tokens=CHECK_BASE_TOKENS + CHECK_TOKENS_PER_PAIR * len(batch) * len(limits),",
+        "max_tokens=2_600,",
+        (f"{_OPPS}::test_the_judgement_is_asked_in_calls_sized_so_no_answer_is_cut_off",),
+        "each judgement call has a budget sized to what it is asked",
+    ),
+    Mutant(
+        "need-from-anyone",
+        "opportunities",
+        "opportunities.py",
+        "        if not candidate.refs or foreign:",
+        "        if not candidate.refs:",
+        (f"{_OPPS}::test_need_evidence_from_anything_but_the_persons_own_actions_is_refused",),
+        "evidence for a need from anything but the person's own actions is refused",
+    ),
+    Mutant(
+        "strangers-issues-are-needs",
+        "opportunities",
+        "opportunities.py",
+        "mine = [i for i in snap.issues if login and str(i.author).casefold() == login]",
+        "mine = list(snap.issues)",
+        (f"{_OPPS}::test_need_evidence_from_anything_but_the_persons_own_actions_is_refused",),
+        "only the issues the person wrote are needs",
+    ),
+    Mutant(
+        "noticed-once-is-a-need",
+        "opportunities",
+        "opportunities.py",
+        "        if len(turns) >= NOTICED_TIMES:",
+        "        if len(turns) >= 1:",
+        (f"{_OPPS}::test_the_requests_the_self_build_loop_counted_more_than_once_are_needs",),
+        "the requests the self-build loop counted more than once are needs",
+    ),
+    Mutant(
+        "adjacent-one-capability",
+        "opportunities",
+        "opportunities.py",
+        "        if len({ref for ref in candidate.refs if ref in capability}) < 2:",
+        "        if len({ref for ref in candidate.refs if ref in capability}) < 1:",
+        (f"{_OPPS}::test_each_source_and_the_move_invert_keep_their_evidence_rule",),
+        "an adjacent candidate cites two different capabilities of the map",
+    ),
+    Mutant(
+        "invert-principle-zero",
+        "opportunities",
+        "opportunities.py",
+        "not 1 <= number <= len(principles)",
+        "not number <= len(principles)",
+        (f"{_OPPS}::test_each_source_and_the_move_invert_keep_their_evidence_rule",),
+        "the move invert names one of the charter's principles by number",
+    ),
+    Mutant(
+        "invert-a-limit",
+        "opportunities",
+        "opportunities.py",
+        "        if _norm(principle) in {_norm(limit) for limit in limits}:",
+        "        if False:",
+        (f"{_OPPS}::test_inverting_a_principle_that_is_also_a_limit_is_refused",),
+        "the move invert turns a principle around, never a hard limit",
+    ),
+    Mutant(
+        "restatement-passes",
+        "opportunities",
+        "opportunities.py",
+        "            if distance < MIN_DISTANCE:",
+        "            if distance < 0:",
+        (f"{_OPPS}::test_a_candidate_that_restates_a_capability_is_dropped_as_a_duplicate",),
+        "a candidate that restates an existing capability is dropped as a duplicate",
+    ),
+    Mutant(
+        "stale-capability-counts",
+        "opportunities",
+        "opportunities.py",
+        '            if found.entry.state == "current"',
+        "            if True",
+        (f"{_OPPS}::test_a_capability_the_project_lost_is_not_a_duplicate",),
+        "a stale entry is a capability the project lost and does not count",
+    ),
+    Mutant(
+        "earlier-candidates-forgotten",
+        "opportunities",
+        "opportunities.py",
+        "        compared = [(row.id, row.job) for row in earlier]",
+        "        compared = []",
+        (f"{_OPPS}::test_a_candidate_that_restates_a_capability_is_dropped_as_a_duplicate",),
+        "a candidate near an earlier candidate is a duplicate",
+    ),
+    Mutant(
+        "top-without-spread",
+        "opportunities",
+        "opportunities.py",
+        "        if (candidate.source, candidate.move) in pairs:\n            continue\n",
+        "",
+        (f"{_OPPS}::test_spread_comes_first_and_no_two_top_candidates_share_a_source_and_move",),
+        "no two of the top candidates come from the same source and move",
+    ),
+    Mutant(
+        "nearer-ranks-first",
+        "opportunities",
+        "opportunities.py",
+        "                -c.distance,",
+        "                0,",
+        (f"{_OPPS}::test_spread_comes_first_and_no_two_top_candidates_share_a_source_and_move",),
+        "among equals the more distant ranks first",
+    ),
+    Mutant(
+        "more-than-three",
+        "opportunities",
+        "opportunities.py",
+        "        if len(out) >= PASS_ON:",
+        "        if len(out) > PASS_ON:",
+        (f"{_OPPS}::test_at_most_three_go_on_and_the_bets_read_them_best_first",),
+        "at most three candidates of a round go on to become bets",
+    ),
+    Mutant(
+        "chosen-from-every-round",
+        "opportunities",
+        "opportunities.py",
+        'states=("chosen",), round_id=str(last.get("id") or "")',
+        'states=("chosen",)',
+        (f"{_OPPS}::test_at_most_three_go_on_and_the_bets_read_them_best_first",),
+        "the feature bets read what the newest round chose",
+    ),
+    Mutant(
+        "runs-without-a-charter",
+        "opportunities",
+        "opportunities.py",
+        "        if lines is None:\n            return False\n",
+        "        if lines is None:\n            lines = {}\n",
+        (f"{_OPPS}::test_with_no_charter_in_force_nothing_runs_and_nothing_fails",),
+        "a round runs only for a project with a confirmed charter",
+    ),
+    Mutant(
+        "runs-without-a-seat",
+        "opportunities",
+        "opportunities.py",
+        "        if not await asyncio.to_thread(self.seat_free):\n            return False\n",
+        "",
+        (f"{_OPPS}::test_with_no_free_seat_nothing_runs_and_nothing_fails",),
+        "with no free seat nothing runs",
+    ),
+    Mutant(
+        "no-seat-fails",
+        "opportunities",
+        "opportunities.py",
+        "        except CapacityDeferred as exc:",
+        "        except KeyError as exc:",
+        (f"{_OPPS}::test_a_seat_that_stops_answering_half_way_stores_nothing_and_the_round_waits",),
+        "a seat that stops answering half way stores nothing, and the round waits",
+    ),
+    Mutant(
+        "deferred-round-not-noted",
+        "opportunities",
+        "opportunities.py",
+        "            until = await asyncio.to_thread(defer, self.store, project.key, now_ms())",
+        "            until = now_ms()",
+        (f"{_OPPS}::test_a_seat_that_stops_answering_half_way_stores_nothing_and_the_round_waits",),
+        "a round that could not finish waits an hour before it runs again",
+    ),
+    Mutant(
+        "deferred-round-swallowed",
+        "opportunities",
+        "opportunities.py",
+        "            raise\n        return True\n",
+        "        return True\n",
+        (
+            f"{_OPPS}::test_a_round_no_seat_finishes_backs_research_off_and_discovery_takes_the_next_pass",
+        ),
+        "research backs off as for a discovery the seat did not answer",
+    ),
+    Mutant(
+        "waiting-round-runs",
+        "opportunities",
+        "opportunities.py",
+        '    return stamp >= deferred(store, project).get("at_ms", 0)',
+        "    return True",
+        (f"{_OPPS}::test_a_seat_that_stops_answering_half_way_stores_nothing_and_the_round_waits",),
+        "the passes in between go to discovery",
+    ),
+    Mutant(
+        "wait-does-not-double",
+        "opportunities",
+        "opportunities.py",
+        "RETRY_MS * 2 ** min(times - 1, 16)",
+        "RETRY_MS",
+        (f"{_OPPS}::test_a_seat_that_stops_answering_half_way_stores_nothing_and_the_round_waits",),
+        "the wait doubles with every such round in a row, up to a day",
+    ),
+    Mutant(
+        "wait-never-ends",
+        "opportunities",
+        "opportunities.py",
+        'conn.execute("DELETE FROM meta WHERE key = ?", (_META_RETRY + summary["project"],))',
+        'conn.execute("SELECT 1")',
+        (f"{_OPPS}::test_a_seat_that_stops_answering_half_way_stores_nothing_and_the_round_waits",),
+        "a round that finishes ends the wait",
+    ),
+    Mutant(
+        "foreground-swallowed",
+        "opportunities",
+        "opportunities.py",
+        "            raise  # the person took the seat: the loop waits, as for research",
+        "            return True",
+        (
+            f"{_OPPS}::test_the_person_taking_the_seat_mid_round_stores_nothing_and_leaves_the_round_due",
+        ),
+        "when the person takes the seat the loop waits for them, and the round is still due",
+    ),
+    Mutant(
+        "unreadable-proposal-is-a-round",
+        "opportunities",
+        "opportunities.py",
+        '        if not isinstance(raw.get("candidates"), list):',
+        "        if False:",
+        (f"{_OPPS}::test_a_proposal_that_cannot_be_read_is_not_counted_as_a_round_and_runs_again",),
+        "a proposal that cannot be read is not a round in which the model proposed nothing",
+    ),
+    Mutant(
+        "runs-with-a-full-queue",
+        "opportunities",
+        "opportunities.py",
+        "        if room <= 0 or project.blocked:",
+        "        if project.blocked:",
+        (f"{_OPPS}::test_a_round_runs_once_a_week_never_with_a_full_queue_nor_an_unfinished_map",),
+        "a round never runs while the build queue is full",
+    ),
+    Mutant(
+        "blocked-project-runs",
+        "opportunities",
+        "opportunities.py",
+        "        if room <= 0 or project.blocked:",
+        "        if room <= 0:",
+        (f"{_OPPS}::test_a_round_runs_once_a_week_never_with_a_full_queue_nor_an_unfinished_map",),
+        "a round never runs for a project Folio cannot work on",
+    ),
+    Mutant(
+        "runs-every-pass",
+        "opportunities",
+        "opportunities.py",
+        '    if last and stamp - int(last["at_ms"]) < ROUND_EVERY_MS:\n        return False\n',
+        "",
+        (f"{_OPPS}::test_a_round_runs_once_a_week_never_with_a_full_queue_nor_an_unfinished_map",),
+        "a round runs at most once a week per project",
+    ),
+    Mutant(
+        "unfinished-map-runs",
+        "opportunities",
+        "opportunities.py",
+        '        return bool(status["revision"]) and status["sorted"] >= status["of"]',
+        "        return True",
+        (f"{_OPPS}::test_a_round_runs_once_a_week_never_with_a_full_queue_nor_an_unfinished_map",),
+        "novelty is measured against a complete map, so a round waits for one",
+    ),
+    Mutant(
+        "private-word-searched",
+        "opportunities",
+        "opportunities.py",
+        "    pool = list(dict.fromkeys(chosen_before)) or list(sources.SUBJECTS)",
+        "    pool = [project, *sources.SUBJECTS]",
+        (
+            f"{_OPPS}::test_no_private_name_path_or_thread_text_leaves_the_machine_in_a_public_search",
+        ),
+        "no private name, path or thread text leaves the machine in a public search",
     ),
     Mutant(
         "prompt-without-lessons",
