@@ -235,12 +235,6 @@ def check_text_clipboard(report: Report) -> None:
             os.environ.update(saved)
 
 
-def check_jarvisx_copy(report: Report) -> None:
-    from dodaios.dodaiosx.clipboard import copy_png
-
-    ok, message = copy_png(_png(alpha=False))
-    expected = _session() != "headless"
-    report.add("Jarvis X copy", ok is expected, message)
 
 
 def _appshot(png: bytes):
@@ -447,7 +441,6 @@ def check_headless_imports(report: Report) -> None:
         "dodaios.appshot.card_actions",
         "dodaios.appshot.library",
         "dodaios.ui.web.appshot_routes",
-        "dodaios.dodaiosx.service",
         "dodaios.platform.clipboard_image",
     ):
         try:
@@ -476,7 +469,6 @@ def main() -> int:
         check_headless_imports,
         check_image_clipboard,
         check_text_clipboard,
-        check_jarvisx_copy,
     ]
     steps += [check_markup_burn, check_library_and_downloads, check_shift_digit_shortcut]
     steps += [check_macos_gesture_permission, check_both_shift_gesture, check_gtk_shadow_trim]

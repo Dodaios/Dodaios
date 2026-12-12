@@ -51,15 +51,6 @@ _Generated from the curated command tree by `scripts/ci/gen_cli_reference.py` �
 - `dodaios computer-use show <mission_id>` — Show one run: status, goal, exit code, final output.
 - `dodaios computer-use start <goal> --timeout-s --yes --dry-run` — Start a desktop goal in the background; prints the mission id.
 
-## conductor
-
-- `dodaios conductor add --def --yes --dry-run` — Add a job from a Job JSON document.
-- `dodaios conductor delete <job_id> --yes --dry-run` — Delete a job.
-- `dodaios conductor list` — List Conductor jobs + a run summary.
-- `dodaios conductor run <job_id> --yes --dry-run` — Manually trigger a job run.
-- `dodaios conductor show <job_id>` — Show one job + recent runs.
-- `dodaios conductor toggle <job_id> --enabled --yes --dry-run` — Enable or disable a job.
-
 ## config
 
 - `dodaios config confirm <pending_id> --yes --dry-run` — Confirm and apply a pending ASK-tier config mutation (destructive: --yes).

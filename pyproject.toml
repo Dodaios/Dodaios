@@ -523,9 +523,7 @@ dodaios = "dodaios.__main__:main"
 jarvis = "dodaios.__main__:main"
 personal-jarvis = "dodaios.__main__:main"
 # Phase 8.5 — Review-Pipeline-Run-GC (Plan §6.5).
-jarvis-review-gc = "dodaios.cli.review_gc:main"
 # Phase 8.6 — Review-Pipeline-Eval-Harness (Plan §6.6).
-jarvis-review-eval = "dodaios.cli.review_eval:main"
 # dodaiosctl — control CLI for a running Dodaios instance. `jarvisctl` and
 # `jctl` are its earlier names and stay.
 dodaiosctl = "dodaios.cli_ctl.__main__:main"
@@ -962,7 +960,6 @@ call-contact = "dodaios.plugins.tool.call_contact:CallContactTool"
 
 [tool.setuptools.package-data]
 # Read via Path(__file__) by conductor.core.store / conductor.core.seed.
-conductor = ["core/schema.sql", "seed/*.yaml"]
 dodaios = [
     "ui/web/dist/**/*",
     "ui/web/dist/*",
