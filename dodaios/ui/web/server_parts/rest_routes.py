@@ -40,6 +40,16 @@ else:
     _HostBase = object
 
 
+def _redacted_config_dump(cfg: Any) -> dict[str, Any]:
+    """Return a config snapshot with password hashes redacted."""
+    data = cfg.model_dump()
+    sec = data.get("security")
+    if isinstance(sec, dict) and "admin_password_hash" in sec:
+        sec["admin_password_set"] = bool(sec["admin_password_hash"])
+        sec["admin_password_hash"] = ""
+    return data
+
+
 class RestRoutesMixin(_HostBase):
     """The REST routes registered inline on the app."""
 
@@ -76,8 +86,7 @@ class RestRoutesMixin(_HostBase):
 
         @app.get("/api/config")
         async def get_config() -> dict[str, Any]:
-            # Read-only snapshot — secrets are, by design, never in the config.
-            return cfg.model_dump()
+            return _redacted_config_dump(cfg)
 
         @app.get("/api/plugins")
         async def get_plugins() -> dict[str, list[str]]:

@@ -694,21 +694,32 @@ async def import_skill(body: SkillImportBody, request: Request) -> dict[str, Any
 
     # The download runs server-side, so the pasted link (and every redirect it
     # takes) must not reach the loopback API, the LAN or a metadata endpoint.
+    max_bytes = 512 * 1024
+    chunks: list[bytes] = []
+    total = 0
     async with httpx.AsyncClient(
         follow_redirects=True,
         timeout=httpx.Timeout(20.0),
         **public_only_async(schemes=("http", "https")),
     ) as client:
         try:
-            resp = await client.get(raw_url)
-            resp.raise_for_status()
+            async with client.stream("GET", raw_url) as resp:
+                resp.raise_for_status()
+                async for chunk in resp.aiter_bytes():
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Skill file exceeds maximum allowed size (512 KiB).",
+                        )
+                    chunks.append(chunk)
         except httpx.HTTPError as exc:
             raise HTTPException(
                 status_code=400,
                 detail=f"Download failed: {exc}",
             ) from exc
 
-    content = resp.text
+    content = b"".join(chunks).decode("utf-8", errors="replace")
     if "---" not in content[:200]:
         raise HTTPException(
             status_code=400,

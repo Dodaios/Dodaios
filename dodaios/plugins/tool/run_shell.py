@@ -213,7 +213,17 @@ class RunShellTool:
         (``dodaios/society/lead_shell.py``); nothing else sets them.
         """
         command = (args.get("command") or "").strip()
-        timeout_s = float(args.get("timeout_s", 30))
+        import math
+
+        raw_timeout = args.get("timeout_s", 30)
+        try:
+            timeout_val = float(raw_timeout)
+        except (TypeError, ValueError):
+            log.debug("run_shell: invalid timeout_s=%r, defaulting to 30s", raw_timeout)
+            timeout_val = 30.0
+        if not math.isfinite(timeout_val):
+            timeout_val = 30.0
+        timeout_s = min(max(timeout_val, 1.0), 300.0)
         cwd = args.get("cwd") or None
         if not command:
             return ToolResult(success=False, output=None, error="command is missing")

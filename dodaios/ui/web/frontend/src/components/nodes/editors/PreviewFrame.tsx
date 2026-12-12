@@ -41,9 +41,17 @@ export function preparePreviewHtml(html: string, theme: string, script?: string)
   const meta = `<meta http-equiv="Content-Security-Policy" content="${previewCsp()}">`;
   const extra = script ? `<script>${script.replace(/<\/script/gi, "<\\/script")}</script>` : "";
   let out = html;
-  // The policy must come before anything it governs: first thing in <head>.
-  if (/<head[^>]*>/i.test(out)) out = out.replace(/<head[^>]*>/i, (head) => `${head}${meta}`);
-  else out = `${meta}${out}`;
+  // The policy must come before anything it governs: first thing in the real
+  // <head> (skipping HTML comments so `<!-- <head> -->` cannot neutralize it).
+  let injected = false;
+  out = out.replace(/<!--[\s\S]*?-->|<head\b[^>]*>/gi, (match) => {
+    if (!injected && !match.startsWith("<!--")) {
+      injected = true;
+      return `${match}${meta}`;
+    }
+    return match;
+  });
+  if (!injected) out = `${meta}${out}`;
   if (theme === "light" || theme === "dark") {
     out = /<html[^>]*>/i.test(out)
       ? out.replace(/<html([^>]*)>/i, (_m, attrs: string) => `<html${attrs.replace(/\sdata-theme="[^"]*"/i, "")} data-theme="${theme}">`)

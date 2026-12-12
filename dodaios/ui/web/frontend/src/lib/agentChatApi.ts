@@ -1087,8 +1087,8 @@ export async function pickAgentChatFolder(start?: string): Promise<string | null
   return data.cancelled ? null : data.path;
 }
 
-export function agentChatSocketUrl(sessionId: string, afterSeq = 0): string {
+export function agentChatSocketUrl(sessionId: string, afterSeq = 0, ticket?: string | null): string {
   const proto = window.location.protocol === "https:" ? "wss" : "ws";
-  const after = afterSeq > 0 ? `?after=${afterSeq}` : "";
-  return `${proto}://${window.location.host}/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/ws${after}`;
+  const qs = [afterSeq > 0 ? `after=${afterSeq}` : "", ticket ? `ticket=${encodeURIComponent(ticket)}` : ""].filter(Boolean).join("&");
+  return `${proto}://${window.location.host}/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/ws${qs ? `?${qs}` : ""}`;
 }

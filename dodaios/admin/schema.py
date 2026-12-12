@@ -36,7 +36,12 @@ class InstallWingetOp(_AdminOpBase):
     type: Literal["install_winget"] = "install_winget"
     package_id: str = Field(min_length=1, max_length=256,
                             pattern=r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,254}[A-Za-z0-9]$")
-    version: str | None = None
+    version: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._+\-]{0,63}$",
+    )
     silent: bool = True
 
 
@@ -142,14 +147,22 @@ class WriteRegistryHklmOp(_AdminOpBase):
 
 class AddScheduledTaskOp(_AdminOpBase):
     type: Literal["add_scheduled_task"] = "add_scheduled_task"
-    task_name: str = Field(min_length=1, max_length=128)
+    task_name: str = Field(
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9_\\][A-Za-z0-9_\\.\- ]{0,127}$",
+    )
     schedule_xml: str = Field(max_length=8192)   # Task Scheduler XML definition
     run_as: Literal["current_user", "system"] = "current_user"
 
 
 class RemoveScheduledTaskOp(_AdminOpBase):
     type: Literal["remove_scheduled_task"] = "remove_scheduled_task"
-    task_name: str = Field(min_length=1, max_length=128)
+    task_name: str = Field(
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9_\\][A-Za-z0-9_\\.\- ]{0,127}$",
+    )
 
 
 # ---------------------------------------------------------------------

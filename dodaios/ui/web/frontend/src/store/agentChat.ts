@@ -3,10 +3,10 @@ import { clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
 import { discardHeldFiles, moveHeldFiles } from "@/components/agentchat/useChatAttachments";
+import { handleAgentChatClose, tryOpenAgentChatSocket } from "./agentChatSocket";
 
 import {
   AgentChatApiError,
-  agentChatSocketUrl,
   cancelAgentChatTurn,
   createAgentChatSession,
   deleteAgentChatSession,
@@ -54,7 +54,6 @@ import { CONVERSATION_CLEARED, EMPTY_TIMELINE, localStopEvent, markApprovalAnswe
 import { isClearCommand } from "@/lib/threadClear";
 import { markAnswered } from "@/components/society/attention/attentionStore";
 import { openQuestionOf } from "@/components/agentchat/questions/questionModel";
-import { jitteredDelay, requestConnect } from "../lib/connectBudget";
 import { HISTORY_CHANGED, reuseHistoryRows } from "@/lib/historyRequests";
 import { outboxEntry, recordedEntries, type OutboxEntry } from "@/components/agentchat/outbox";
 import { bestModelId } from "@/lib/modelRanking";
@@ -639,57 +638,54 @@ export function createAgentChatStore(
       if (outbox.some((entry) => entry.id === id)) set({ outbox: outbox.filter((entry) => entry.id !== id) });
     }
 
-    function connect(sessionId: string, afterSeq: number): void {
+    let authRetries = 0;
+
+    function connect(sessionId: string, afterSeq: number, ticket?: string | null): void {
       if (typeof WebSocket === "undefined") return;
       closeSocket();
       joinPeers(peer);
       socketSession = sessionId;
       set({ socketState: "connecting" });
-      const ws = new WebSocket(agentChatSocketUrl(sessionId, afterSeq));
+      const retry = () => {
+        cancelReconnect = null;
+        const st = get();
+        if (st.activeSessionId === sessionId && socketSession === sessionId) connect(sessionId, st.timeline.lastSeq);
+      };
+      const onClose = (ev?: CloseEvent) => {
+        const next = handleAgentChatClose(ev, {
+          authRetries, reconnectAttempt, baseMs: RECONNECT_MS, maxMs: RECONNECT_MAX_MS,
+          onTicket: (t) => { const st = get(); if (st.activeSessionId === sessionId && socketSession === sessionId && socket === null) connect(sessionId, st.timeline.lastSeq, t); },
+          onReconnect: retry,
+        });
+        ({ authRetries, reconnectAttempt, cancelReconnect } = next);
+      };
+      const ws = tryOpenAgentChatSocket(sessionId, afterSeq, ticket);
+      if (!ws) { set({ socketState: "closed" }); onClose(); return; }
       socket = ws;
       armFrameWatchdog(ws, sessionId);
       ws.onopen = () => {
         if (socket !== ws) return;
-        // A socket that opened is proof the backend is back: the next outage
-        // starts its backoff from the fast end again.
         reconnectAttempt = 0;
+        authRetries = 0;
         armFrameWatchdog(ws, sessionId);
         set({ socketState: "open" });
       };
       ws.onmessage = (msg) => {
         if (socket !== ws) return;
-        // Every frame counts as life, pings included.
         armFrameWatchdog(ws, sessionId);
         let frame: { type?: string; session?: AgentChatSession; events?: AgentChatEvent[]; event?: AgentChatEvent };
-        try {
-          frame = JSON.parse(String(msg.data));
-        } catch {
-          return;
-        }
+        try { frame = JSON.parse(String(msg.data)); } catch { return; }
         if (frame.type === "snapshot" && frame.session) {
           const prev = get();
-          // A snapshot after a reconnect only carries events past `after`;
-          // fold them onto what is already there, else start fresh. The
-          // timeline on hand must be this session's and reach `after`, or
-          // the events in between would be missing: then read it all again.
           const resumable = prev.activeSessionId === sessionId && prev.timeline.lastSeq >= afterSeq;
-          if (afterSeq > 0 && !resumable) {
-            connect(sessionId, 0);
-            return;
-          }
-          const base = afterSeq > 0 ? prev.timeline : EMPTY_TIMELINE;
-          const tl = reduceEvents(base, frame.events ?? []);
+          if (afterSeq > 0 && !resumable) { connect(sessionId, 0); return; }
+          const tl = reduceEvents(afterSeq > 0 ? prev.timeline : EMPTY_TIMELINE, frame.events ?? []);
           const session = aligned(frame.session, tl);
-          const sessions = prev.sessions.map((row) => {
-            if (row.session_id !== session.session_id) return row;
-            return surface === "agent" ? { ...row, ...session } : aligned(row, tl);
-          });
+          const sessions = prev.sessions.map((row) => row.session_id !== session.session_id ? row : surface === "agent" ? { ...row, ...session } : aligned(row, tl));
           set({
             activeSession: session,
             sessions: sessions.some((row, index) => row !== prev.sessions[index]) ? sessions : prev.sessions,
-            timeline: { ...tl, sessionPatch: null },
-            opening: false,
-            draft: draftFromSession(session),
+            timeline: { ...tl, sessionPatch: null }, opening: false, draft: draftFromSession(session),
           });
           if (surface !== "jarvis") writeDraft(DRAFT_KEY, get().draft);
           if (typeof session.running === "boolean") announceRunning(session.session_id, session.running);
@@ -698,32 +694,13 @@ export function createAgentChatStore(
         }
         if (frame.type === "event" && frame.event) get().ingest(frame.event);
       };
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         if (socket !== ws) return;
         socket = null;
         set({ socketState: "closed" });
-        // Reconnect while this session is still the open one; the backend
-        // replays what was missed from the last seq.
-        // Jittered, escalating and paid for out of the shared connect budget.
-        // It used to be a flat 1.5 s with no cap and no spread: every window
-        // holding this session retried in the same millisecond, forever, which
-        // is one of the loops that emptied the machine's socket pool when the
-        // backend went away for a while (BUG-215, AP-33).
-        reconnectAttempt += 1;
-        cancelReconnect = requestConnect(
-          () => {
-            cancelReconnect = null;
-            const st = get();
-            if (st.activeSessionId === sessionId && socketSession === sessionId) {
-              connect(sessionId, st.timeline.lastSeq);
-            }
-          },
-          jitteredDelay(reconnectAttempt - 1, RECONNECT_MS, RECONNECT_MAX_MS),
-        );
+        onClose(ev);
       };
-      ws.onerror = () => {
-        /* onclose follows and schedules the reconnect */
-      };
+      ws.onerror = () => { /* onclose follows and schedules the reconnect */ };
     }
 
     /** Patch one row's running flag; the session open here follows its own timeline instead. */
@@ -1490,7 +1467,9 @@ export function createAgentChatStore(
         }
         const sid = st.activeSessionId;
         if (sid && event.kind === "turn_started") sentAt.delete(sid);
-        if (sid) {
+        const isPureDelta =
+          (event.kind === "text_delta" || event.kind === "reasoning_delta") && !tl.sessionPatch;
+        if (sid && !isPureDelta) {
           if (session && session.session_id === sid) {
             const next = aligned(session, tl);
             if (next !== session) patch.activeSession = next;

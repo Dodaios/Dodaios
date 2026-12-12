@@ -336,7 +336,11 @@ def pull(body: PullBody) -> dict:
     return _ok()
 
 
-@router.post("/push", summary="Push the current branch")
+@router.post(
+    "/push",
+    summary="Push the current branch",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 def push(body: PushBody) -> dict:
     try:
         upstream = scm.push(
@@ -347,7 +351,11 @@ def push(body: PushBody) -> dict:
     return _ok(upstream=upstream)
 
 
-@router.post("/push-tags", summary="Push every tag")
+@router.post(
+    "/push-tags",
+    summary="Push every tag",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 def push_tags(body: PushBody) -> dict:
     try:
         scm.push_tags(_folder(body.workspace_id), remote=body.remote)
@@ -365,7 +373,11 @@ def sync(body: SyncBody) -> dict:
     return _ok()
 
 
-@router.post("/remote/add", summary="Add a remote")
+@router.post(
+    "/remote/add",
+    summary="Add a remote",
+    openapi_extra={"x-jarvis-dangerous": True},
+)
 def add_remote(body: RemoteBody) -> dict:
     try:
         scm.add_remote(_folder(body.workspace_id), body.name, body.url)

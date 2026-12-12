@@ -400,13 +400,23 @@ class _TurnPauseMixin(_HostBase):
         """Remember that a provider input item has had its response requested."""
         if not input_item_id:
             return
-        self._response_requested_input_ids.add(input_item_id)
-        if len(self._response_requested_input_ids) > _s._ANSWERED_INPUT_ID_MAX:
-            # Bounded: a long call must not accumulate one entry per
-            # utterance for its whole lifetime.
-            self._response_requested_input_ids = set(
-                tuple(self._response_requested_input_ids)[-_s._ANSWERED_INPUT_ID_MAX:]
-            )
+        from collections import deque
+
+        order: deque[str] | None = getattr(self, "_response_requested_input_order", None)
+        if order is None:
+            order = deque(self._response_requested_input_ids)
+            setattr(self, "_response_requested_input_order", order)
+        elif not self._response_requested_input_ids and order:
+            order.clear()
+        if input_item_id not in self._response_requested_input_ids:
+            self._response_requested_input_ids.add(input_item_id)
+            order.append(input_item_id)
+        while len(self._response_requested_input_ids) > _s._ANSWERED_INPUT_ID_MAX:
+            if order:
+                oldest = order.popleft()
+                self._response_requested_input_ids.discard(oldest)
+            else:
+                self._response_requested_input_ids.pop()
 
     def owes_the_user_a_reply(self) -> bool:
         """True while a turn is being worked on and nothing is audible yet.

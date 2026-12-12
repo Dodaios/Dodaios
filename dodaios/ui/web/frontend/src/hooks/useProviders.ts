@@ -1301,7 +1301,7 @@ export async function ollamaRuntime(providerId: string): Promise<{
   status: OllamaRuntimeStatus;
   install: OllamaRuntimeInstallProgress;
 }> {
-  const res = await fetch(`/api/providers/${providerId}/ollama-runtime`);
+  const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/ollama-runtime`);
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.detail ?? `HTTP ${res.status}`);
   return body as {
@@ -1313,7 +1313,7 @@ export async function ollamaRuntime(providerId: string): Promise<{
 export async function ollamaRuntimeInstall(
   providerId: string,
 ): Promise<OllamaRuntimeInstallProgress> {
-  const res = await fetch(`/api/providers/${providerId}/ollama-runtime/install`, {
+  const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/ollama-runtime/install`, {
     method: "POST",
   });
   const body = await res.json().catch(() => ({}));
@@ -1324,7 +1324,7 @@ export async function ollamaRuntimeInstall(
 export async function ollamaRuntimeStart(
   providerId: string,
 ): Promise<OllamaRuntimeStatus | null> {
-  const res = await fetch(`/api/providers/${providerId}/ollama-runtime/start`, {
+  const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/ollama-runtime/start`, {
     method: "POST",
   });
   const body = await res.json().catch(() => ({}));

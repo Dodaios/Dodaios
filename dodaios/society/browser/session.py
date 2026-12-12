@@ -265,6 +265,7 @@ class BrowserJobs:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=16 * 1024 * 1024,
             creationflags=NO_WINDOW_CREATIONFLAGS,
         )
         self._procs[agent_id] = proc
@@ -338,6 +339,24 @@ class BrowserJobs:
             )
             if sensitive_data:
                 request["sensitive_data"] = sensitive_data
+            stderr_chunks: list[bytes] = []
+            stderr_bytes = 0
+            stderr_cap = 32 * 1024
+
+            async def _drain_stderr() -> None:
+                nonlocal stderr_bytes
+                if proc.stderr is None:
+                    return
+                while True:
+                    chunk = await proc.stderr.read(4096)
+                    if not chunk:
+                        break
+                    stderr_chunks.append(chunk)
+                    stderr_bytes += len(chunk)
+                    while stderr_bytes > stderr_cap and len(stderr_chunks) > 1:
+                        stderr_bytes -= len(stderr_chunks.pop(0))
+
+            stderr_task = asyncio.create_task(_drain_stderr())
             try:
                 await self._send(proc, request)
                 done = await self._read_lines(proc, wall_s=wall_s, on_line=on_step)
@@ -348,9 +367,14 @@ class BrowserJobs:
                         proc.kill()
                 with contextlib.suppress(ProcessLookupError, OSError, TimeoutError):
                     await asyncio.wait_for(proc.wait(), timeout=10)
-                if proc.stderr is not None:
-                    with contextlib.suppress(Exception):
-                        stderr_tail = (await proc.stderr.read()).decode("utf-8", "replace")[-800:]
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(stderr_task, timeout=2)
+                if not stderr_task.done():
+                    stderr_task.cancel()
+                    with contextlib.suppress(BaseException):
+                        await stderr_task
+                if stderr_chunks:
+                    stderr_tail = b"".join(stderr_chunks).decode("utf-8", "replace")[-800:]
                 self._procs.pop(agent.agent_id, None)
             if done is None:
                 return BrowserOutcome(

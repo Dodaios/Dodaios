@@ -1585,7 +1585,7 @@ def put_preferred_opener(body: PreferredOpenerBody, request: Request) -> dict[st
     return {"opener": opener}
 
 
-@router.post("/{slug}/files/{path:path}/open-with")
+@router.post("/{slug}/files/{path:path}/open-with", openapi_extra={"x-jarvis-exclude": True})
 async def open_artifact_with(
     slug: str, path: str, body: OpenWithBody, request: Request
 ) -> dict[str, Any]:
@@ -1609,7 +1609,9 @@ async def open_artifact_with(
 
     kind, value = resolved
     if kind == "default":
-        opened = await asyncio.to_thread(open_path.open_file, target)
+        program = await asyncio.to_thread(open_path.is_program_like, target)
+        launcher = open_path.reveal_in_folder if program else open_path.open_file
+        opened = await asyncio.to_thread(launcher, target)
     else:
         opened = await asyncio.to_thread(open_path.open_file_with, target, kind, value)
     return {"opened": bool(opened), "opener": opener}

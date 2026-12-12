@@ -226,6 +226,12 @@ export function ClipPreview({
       pending.current = 0;
       post(live.current.active, { type: FILM_SEEK_MESSAGE, t: live.current.at, play: false });
     });
+    return () => {
+      if (pending.current) {
+        cancelAnimationFrame(pending.current);
+        pending.current = 0;
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [at]);
 
