@@ -27,7 +27,6 @@ from dodaios.cli_ctl.commands import brain as brain_cmd
 from dodaios.cli_ctl.commands import clis as clis_cmd
 from dodaios.cli_ctl.commands import commands as commands_cmd
 from dodaios.cli_ctl.commands import computer_use as computer_use_cmd
-from dodaios.cli_ctl.commands import conductor as conductor_cmd
 from dodaios.cli_ctl.commands import config as config_cmd
 from dodaios.cli_ctl.commands import contacts as contacts_cmd
 from dodaios.cli_ctl.commands import costs as costs_cmd
@@ -158,7 +157,6 @@ app.add_typer(outputs_cmd.app, name="outputs")
 app.add_typer(permissions_cmd.app, name="permissions")
 app.add_typer(board_cmd.app, name="board")
 app.add_typer(workflows_cmd.app, name="workflows")
-app.add_typer(conductor_cmd.app, name="conductor")
 app.add_typer(contacts_cmd.app, name="contacts")
 app.add_typer(friends_cmd.app, name="friends")
 app.add_typer(socials_cmd.app, name="socials")
