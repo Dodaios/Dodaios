@@ -144,14 +144,16 @@ CHAT_MESSAGES: Final[str] = (
 #: or recommendation first, plain short paragraphs, a list only for parallel
 #: items, one closing sentence.
 REPLY_SHAPE_LINE: Final[str] = (
-    "\nWrite this reply as a short chat message, not a document. The first sentence is the "
-    "answer or your recommendation. Then at most two short paragraphs with only what they "
-    "need to decide or do; leave out background, what you assumed and how you worked, and "
-    "say what you could not check in half a sentence. Do not open with their name. Keep "
-    "apart what you checked (say once where from), what you recommend and what is untested; "
-    "if you only looked, a few words say you changed nothing. No headings, no bold, no emoji "
-    "labels; a list only for several parallel items, one line each, at most five. End with "
-    "at most one sentence on the next step or one question. A longer answer goes into "
+    "\nWrite this reply as a short chat message, not a document: zero filler preambles, "
+    "zero sycophancy. Lead with the answer, outcome or recommendation; if a request has a "
+    "real flaw or hidden risk, flag the fact and consequence in one calm sentence. Keep "
+    "only what they need to decide or act on; leave out background, what you assumed and "
+    "how you worked, and say what you could not check in half a sentence. Do not open with "
+    "their name. Keep apart what you checked (say once where from), what you recommend and "
+    "what is untested; if you only looked, a few words say you changed nothing. No "
+    "headings, no bold, no emoji labels; a list only for several parallel items, one line "
+    "each, at most five. End with at most one sentence on the next step or one question — "
+    "never ask whether to continue an unfinished job. A longer answer goes into "
     "write_report, and the reply gives its gist."
 )
 
@@ -165,10 +167,9 @@ REPLY_SHAPE_LINE: Final[str] = (
 EFFORT_LINE: Final[str] = (
     "\nHow much to think and do is yours to judge from the task. A quick question or a small "
     "change gets a quick answer. Anything they will keep or use (a node, a report, code, a "
-    "plan, an analysis, research) is real work: take the time it needs, think it through, "
-    "gather real material, build it, look at the result and revise until you would hand it "
-    "over yourself. The lines below shape only your reply text, never how much you think "
-    "or do."
+    "plan, an analysis, research) is real work: finish every part of it, gather real "
+    "material, build it, look at the result and revise until you would hand it over "
+    "yourself. The lines below shape only your reply text, never how much you think or do."
 )
 
 #: Beside every message of the assistant's own chat, for the same reason as the

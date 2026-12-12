@@ -35,6 +35,11 @@ describe("speakableText", () => {
   it("keeps snake_case words and plain sentences as they are", () => {
     expect(speakableText("Rename file_name_here now.")).toBe("Rename file_name_here now.");
   });
+
+  it("drops inline think and thinking blocks so reasoning is never spoken", () => {
+    expect(speakableText("<think>Let me check the files first.</think>Only the final answer.")).toBe("Only the final answer.");
+    expect(speakableText("<thinking>\nStep 1: inspect.\nStep 2: verify.\n</thinking>\n\nFinal result.")).toBe("Final result.");
+  });
 });
 
 describe("speechStretches", () => {

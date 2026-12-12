@@ -35,6 +35,7 @@ Prefix ``/api/agent-chat``:
     GET    /factory/orders?limit=            each coding thread's current order (Factory)
     GET    /factory/orders/{id}/artifacts/{aid}  one file an order produced
     GET    /factory/orders/{id}/file?path=   one file an order changed
+    WS     /factory/stream?limit=            multiplexed live Factory token/tool stream
 
 The service lives on ``app.state.agent_chat`` (built in ``server.py``); a
 missing service answers 503 like every other optional subsystem.
@@ -52,6 +53,7 @@ from dodaios.ui.web.agent_chat_routes import (  # noqa: E402
     catalog,
     cloud,
     factory,
+    factory_stream,
     files,
     lead,
     prompts,
@@ -252,4 +254,5 @@ router.include_router(queue.router)
 router.include_router(prompts.router)
 router.include_router(files.router)
 router.include_router(factory.router)
+router.include_router(factory_stream.router)
 router.include_router(cloud.router)
