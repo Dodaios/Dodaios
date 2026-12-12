@@ -556,6 +556,26 @@
           "sha256": "50c0de64f5cd5e39859b43f7eca7f5843fb3c3d5ac7e34a453e27419ad51e08c"
         }
       ]
+    },
+    "@epicgames-ps/lib-pixelstreamingcommon-ue5.7": {
+      "version": "0.1.6",
+      "documents": [
+        {
+          "file": "third_party/epic-pixel-streaming/LICENSE",
+          "source": "https://raw.githubusercontent.com/EpicGamesExt/PixelStreamingInfrastructure/96c964f72ab570ee3e9d6af98fdd6611465a1923/LICENSE.md",
+          "sha256": "64cc3c15c799a5a75c92931a65ae253429b642563384797aa3ca9f2d3f1de26d"
+        }
+      ]
+    },
+    "@epicgames-ps/lib-pixelstreamingfrontend-ue5.7": {
+      "version": "0.3.4",
+      "documents": [
+        {
+          "file": "third_party/epic-pixel-streaming/LICENSE",
+          "source": "https://raw.githubusercontent.com/EpicGamesExt/PixelStreamingInfrastructure/e4e1b1c7b69c24d88c03f0fbbc59b9f11fbba3ff/LICENSE.md",
+          "sha256": "64cc3c15c799a5a75c92931a65ae253429b642563384797aa3ca9f2d3f1de26d"
+        }
+      ]
     }
   }
 }

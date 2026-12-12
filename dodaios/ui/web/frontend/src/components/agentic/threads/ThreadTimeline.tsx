@@ -1,15 +1,20 @@
-import { createContext, memo, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, PanelRight, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ThreadTimelineShowEarlier, useThreadTimelineWindow } from "./ThreadTimelineWindow";
+import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
+import { SkillIcon } from "@/components/icons/sectionIcons";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
 import { ChatMarkdown, MediaPreview } from "@/components/agentchat/ChatMarkdown";
-import { isRemoteMedia, MediaViewerContent } from "@/components/agentchat/MediaPreview";
-import * as Dialog from "@radix-ui/react-dialog";
-import { ChatFileIcon, ChatPathOpener } from "@/components/agentchat/chatPaths";
+import { isRemoteMedia, PictureLayoutContext, type GalleryImage } from "@/components/agentchat/MediaPreview";
+import { MediaImageStrip } from "@/components/agentchat/MediaImageStrip";
+import { standaloneImageOf } from "@/components/agentchat/mediaStrips";
+import { ChatFileIcon, ChatFileStat, ChatPathDrag, ChatPathOpener } from "@/components/agentchat/chatPaths";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
-import { ASIDE_ASKED, CONVERSATION_CLEARED, STEER_PREFIX, waitsOnCard, type NoticeItem, type SetupStep, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
-import { ClearedLine, quietNoticeLine } from "./ThreadNoticeLines";
+import { OutboundDraftCard } from "@/components/agentchat/actionCard/OutboundDraftCard";
+import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserItem } from "@/components/agentchat/reduce";
+import { SentFiles } from "./ThreadSentFiles";
+import { ClearedLine, filterThreadTimelineItems, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
 import { fill, useI18nStore, useT } from "@/i18n";
@@ -21,23 +26,29 @@ import { callPurpose, callWords, groupPurpose } from "./commandPurpose";
 import { ChatThought } from "./ChatThought";
 import { PetMark } from "@/components/pets/PetMark";
 import { formatTokens, inputTokens, outputTokens } from "@/components/agentchat/toolView";
-import { buildThreadRows, foldFinished, isFailed, isSteerRow, joinStretches, thoughtGist, type Stretch, type StretchItem, type ThreadRow } from "./threadWork";
+import { answerText, buildThreadRows, foldFinished, isFailed, isSteerRow, joinStretches, thoughtGist, type Stretch, type StretchItem, type ThreadRow } from "./threadWork";
 import { flattenMarks } from "@/lib/plainMarks";
 import { SubagentRun } from "./ThreadSubagents";
 import { listSubagents } from "./subagents";
 import { turnErrorText } from "@/components/agentchat/turnError";
 import { useSideFileStore } from "@/store/sideFile";
+import { collectThreadChanges } from "./chatFileDiff";
+import { openThreadChatPath, resolveThreadChatDrag } from "./chatPathDrag";
+import { useTurnFileStat } from "./useChatFileStats";
 import { DiffStat, DiffView } from "./ThreadDiff";
 import { FileTypeIcon } from "@/components/agentic/sidePanel/explorer/FileTypeIcon";
 import { MagicWordText } from "./MagicWordText";
 import { CodingAgentLink } from "./CodingAgentLink";
+import { FileRefChip } from "@/components/agentchat/FileRefChip";
+import { splitFileLinks } from "./fileMentions";
 import { splitThreadLinks } from "./threadMentions";
-import { projectPath, splitPath } from "./threadPaths";
+import { ChangedFiles, CHANGED_FILES_FOLDED, ThreadFolder } from "./ThreadChangedFiles";
+export { ChangedFiles, CHANGED_FILES_FOLDED, ThreadFolder };
 import { sentCommandSpan } from "@/components/agentchat/typeahead";
 import { PlanCard, PlanList, planParts, planText } from "./ThreadPlan";
 import { compactionInfo, isCompaction } from "@/components/agentchat/compaction";
 import "./threadCompaction.css";
-import { CopyButton, ReadAloudButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
+import { CopyButton, ForkButton, ReadAloudButton, RevertTurnButton, TurnDiffButton, useAnswerMenu, useMessageMenu } from "./threadMessageActions";
 import { SentQuoteBlocks } from "./ComposerQuoteStrip";
 import { SelectionActionBar } from "./SelectionActionBar";
 import { splitLeadingQuotes } from "./threadQuotes";
@@ -173,6 +184,8 @@ interface CallPictures {
 }
 
 const CallMedia = createContext<ReadonlyMap<string, string[]>>(new Map());
+/** Lazy reader of the full thread's items, read only on a click so streaming never re-renders turns. */
+const ThreadItemsGetter = createContext<(() => readonly TimelineItem[]) | null>(null);
 
 /**
  * The server posts each picture a tool returned (an image the agent viewed)
@@ -203,6 +216,11 @@ function CallDetails({ call, className = "mb-1.5 mt-0.5" }: { call: Call; classN
   const folder = useContext(ThreadFolder);
   const output = readableOutput(block).trim();
   if (pictures?.length) {
+    const fallback = t("chat_media.image_fallback");
+    const strip = pictures.map((text) => standaloneImageOf(text, fallback));
+    if (strip.length >= 2 && strip.every((item): item is GalleryImage => item !== null)) {
+      return <div className={cn(className, PROSE, THREAD_MEDIA)}><MediaImageStrip items={strip} /></div>;
+    }
     return <div className={cn(className, PROSE, THREAD_MEDIA)}>
       {pictures.map((text, index) => <ChatMarkdown key={index} text={text} />)}
     </div>;
@@ -251,32 +269,26 @@ function ThoughtSentence({ text }: { text: string }) {
 
 /**
  * A picture in the agent's words — an image it viewed or made — reads as a
- * small preview in the thread; a click opens it full size.
+ * compact preview in the thread; a click opens it full size.
  */
-export const THREAD_MEDIA = "[&_[data-kind=image]_img]:max-h-48 [&_[data-kind=image]_img]:max-w-sm [&_[data-kind=image]_img]:border [&_[data-kind=image]_img]:border-border";
+export const THREAD_MEDIA = "[&_[data-kind=image]:not([data-layout=strip])_img]:max-h-48 [&_[data-kind=image]:not([data-layout=strip])_img]:max-w-[min(100%,320px)] [&_[data-kind=image]:not([data-layout=compact]):not([data-layout=strip])_img]:border [&_[data-kind=image]:not([data-layout=compact]):not([data-layout=strip])_img]:border-border";
 
 /**
- * A picture the agent set into its answer itself (`![chart](…)`) is there to
- * be read, like a figure it drew: it shows larger than one the chat only
- * picked up from a mention or a tool result.
+ * A picture the agent set into its answer itself (`![chart](…)`) stays compact
+ * and bounded so visuals complement prose without flooding the timeline; a
+ * click opens the full-size lightbox.
  */
-export const THREAD_SHOWN = "[&_[data-kind=image]_img]:max-h-[360px] [&_[data-kind=image]_img]:border [&_[data-kind=image]_img]:border-border";
+export const THREAD_SHOWN = "[&_[data-kind=image]:not([data-layout=strip])_img]:max-h-[200px] [&_[data-kind=image]:not([data-layout=strip])_img]:max-w-[min(100%,320px)] [&_[data-kind=image]:not([data-layout=compact]):not([data-layout=strip])_img]:border [&_[data-kind=image]:not([data-layout=compact]):not([data-layout=strip])_img]:border-border";
+
+const STEP_ICONS: Partial<Record<Call["kind"], ReactNode>> = {
+  command: <SquareTerminal />, read: <FileText />, edit: <Pencil />, write: <FilePlus2 />,
+  list: <FolderOpen />, search: <Search />, image: <ImageIcon />, web: <Globe />, skill: <SkillIcon />,
+};
 
 /** The mark a step of an opened line wears: what kind of work it was. */
 function stepIcon(item: StretchItem): ReactNode {
   if (item.kind === "plan") return <ListTodo />;
-  if (item.kind !== "call") return <Lightbulb />;
-  switch (item.call.kind) {
-    case "command": return <SquareTerminal />;
-    case "read": return <FileText />;
-    case "edit": return <Pencil />;
-    case "write": return <FilePlus2 />;
-    case "list": return <FolderOpen />;
-    case "search": return <Search />;
-    case "image": return <ImageIcon />;
-    case "web": return <Globe />;
-    default: return <Wrench />;
-  }
+  return item.kind === "call" ? (STEP_ICONS[item.call.kind] ?? <Wrench />) : <Lightbulb />;
 }
 
 const STEP_ROW = "group/step flex w-full min-w-0 items-center gap-2 rounded-md py-[3px] text-left text-sm leading-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -334,15 +346,24 @@ function Target({ text, file = false, onOpen }: { text: string; file?: boolean; 
     className={cn(look, "cursor-pointer hover:text-foreground hover:decoration-foreground/60")}>{text}</span>;
 }
 
-/** The file a read, write or edit acted on, as the tool named it; "" for any other step. */
+/** The file a read, write, edit or skill load acted on, as the tool named it; "" for any other step. */
 export function callFilePath(call: Call): string {
-  if (call.kind !== "read" && call.kind !== "edit" && call.kind !== "write") return "";
+  if (call.filePath) return call.filePath;
+  if (call.kind !== "read" && call.kind !== "edit" && call.kind !== "write" && call.kind !== "skill") return "";
   const input = call.block.input;
   if (!input || typeof input !== "object" || Array.isArray(input)) return "";
   const record = input as Record<string, unknown>;
-  for (const key of ["file_path", "path", "notebook_path", "filename"]) {
+  for (const key of ["file_path", "path", "notebook_path", "filename", "filePath", "TargetFile", "Path", "target_file"]) {
     const value = record[key];
     if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  if (Array.isArray(record.changes)) {
+    for (const entry of record.changes) {
+      if (entry && typeof entry === "object" && typeof (entry as Record<string, unknown>).path === "string") {
+        const value = String((entry as Record<string, unknown>).path).trim();
+        if (value) return value;
+      }
+    }
   }
   return "";
 }
@@ -353,7 +374,7 @@ function callLine(call: Call, t: (key: string) => string, onOpenFile?: () => voi
   const target = call.target ?? "";
   const at = target ? call.text.indexOf(target) : -1;
   if (at >= 0) {
-    const file = call.kind === "read" || call.kind === "edit" || call.kind === "write" || call.kind === "list";
+    const file = call.kind === "read" || call.kind === "edit" || call.kind === "write" || call.kind === "list" || (call.kind === "skill" && Boolean(onOpenFile));
     return <>{call.text.slice(0, at)}<Target text={target} file={file} onOpen={file ? onOpenFile : undefined} />{call.text.slice(at + target.length)}</>;
   }
   const detail = call.detail || call.result;
@@ -364,6 +385,7 @@ function StepView({ item, running, lone = false }: { item: StretchItem; running:
   const t = useT();
   const media = useContext(CallMedia);
   const folder = useContext(ThreadFolder);
+  const getThreadItems = useContext(ThreadItemsGetter);
   if (item.kind === "said") {
     const gist = thoughtGist(item.text);
     return <StepRow icon={stepIcon(item)} words={gist} live={item.live && running} testId="thread-thought" startOpen={lone}>
@@ -389,6 +411,19 @@ function StepView({ item, running, lone = false }: { item: StretchItem; running:
   const openFile = filePath ? () => {
     const block = call.block;
     const diff = block.isError ? null : toolDiff(block.name, block.input, block.output);
+    const isEdit = (call.kind === "edit" || call.kind === "write") && !block.isError;
+    if (!diff?.length && isEdit) {
+      const commits = getThreadItems ? collectThreadChanges(getThreadItems()).commits : [];
+      useSideFileStore.getState().show({
+        path: filePath,
+        folder,
+        diff: null,
+        lookupGitDiff: true,
+        ...(commits.length ? { commits } : {}),
+        ...(block.startedMs > 0 ? { sinceMs: block.startedMs } : {}),
+      });
+      return;
+    }
     useSideFileStore.getState().show({ path: filePath, folder, diff: diff?.length ? diff : null });
   } : undefined;
   return <StepRow
@@ -514,9 +549,15 @@ function StretchView({ stretch, running }: { stretch: Stretch; running: boolean 
         {stretch.items.map((item) => <StepView key={item.id} item={item} running={running} lone={stretch.items.length === 1} />)}
       </div>
     </WorkRow>
-    {/* What the agent just saw, large, while the line itself stays one line. */}
+    {/* What the agent just saw, compact under the line, opening full size in the lightbox. */}
     {shot && !open && <div className="mt-3.5" data-testid="thread-line-picture">
-      <MediaPreview src={shot} label={t("chat_media.image_fallback")} kind="image" bare />
+      <MediaPreview
+        src={shot}
+        label={t("chat_media.image_fallback")}
+        kind="image"
+        bare
+        gallery={pictures.length > 1 ? pictures.map((url) => ({ src: url, label: t("chat_media.image_fallback") })) : undefined}
+      />
     </div>}
     {/* One short sentence of it, at reading size: the rest is in the opened list. */}
     {now && <p data-testid="thread-thought-live" title={flattenMarks(now.text)}
@@ -543,51 +584,31 @@ function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString(localeForUiLanguage(useI18nStore.getState().ui), { hour: "2-digit", minute: "2-digit" });
 }
 
-/** A picture sent with a message: a thumbnail that opens in full on a click. */
-function SentPicture({ src, name }: { src: string; name: string }) {
-  const t = useT();
-  return <Dialog.Root>
-    <Dialog.Trigger asChild>
-      <button type="button" aria-label={fill(t("chat_media.expand"), { file: name })} data-testid="thread-sent-picture"
-        className="block shrink-0 cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <img src={src} alt={name} draggable={false} className="h-24 max-w-[200px] rounded-lg border border-border object-cover" />
-      </button>
-    </Dialog.Trigger>
-    <MediaViewerContent src={src} label={name} />
-  </Dialog.Root>;
-}
-
-/** The files of one message inside its bubble: pictures as thumbnails, anything else as a chip. */
-function SentFiles({ files }: { files: readonly UserAttachment[] }) {
-  if (files.length === 0) return null;
-  return <div className="mb-2 flex flex-wrap justify-end gap-2">
-    {files.map((file) => file.url && file.kind === "image"
-      ? <SentPicture key={file.name} src={file.url} name={file.name} />
-      : <span key={file.name} className="inline-flex max-w-[240px] items-center gap-1.5 rounded-md border border-border bg-background/60 px-2 py-1 text-xs text-muted-foreground">
-        <FileText aria-hidden className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{file.name}</span>
-      </span>)}
-  </div>;
-}
-
 /** Whether this thread's agent acts on "ultrathink" / "ultracode" (Claude Code), so they show in its rainbow. */
 export const MagicWords = createContext(false);
 
 /** Whether this thread's agent reads slash commands, so a sent `/goal` shows in the command blue. */
 export const SlashCommands = createContext(false);
 
-/** A sent message naming other threads: each as that thread's link, inside the sentence. */
-function SentWithThreads({ text, magic }: { text: string; magic: boolean }) {
+/** A sent message naming other threads or files: each as its inline link, inside the sentence. */
+function SentWithLinks({ text, magic }: { text: string; magic: boolean }) {
+  const openBeside = useContext(ChatPathOpener);
+  const pathDrag = useContext(ChatPathDrag);
   return <>{splitThreadLinks(text).map((part, index) => "sessionId" in part
     ? <CodingAgentLink key={index} threadRef={part.sessionId} label={part.label} words={part.label} />
-    : <MagicWordText key={index} text={part.text} magic={magic} />)}</>;
+    : <span key={index}>{splitFileLinks(part.text).map((chunk, i) => "path" in chunk
+      ? <FileRefChip key={i} fileRef={{ path: chunk.path }} written={chunk.path}
+          dragInfo={pathDrag?.(chunk.path)} onOpen={() => openBeside?.(chunk.path)} />
+      : <MagicWordText key={i} text={chunk.text} magic={magic} />)}</span>)}</>;
 }
 
-function UserBubble({ item }: { item: UserItem }) {
+const UserBubble = memo(function UserBubble({ item }: { item: UserItem }) {
   const t = useT();
   const magic = useContext(MagicWords);
   const { quotes, body } = splitLeadingQuotes(item.text);
   const command = useContext(SlashCommands) ? sentCommandSpan(body) : null;
-  const threadLinked = splitThreadLinks(body).some((part) => "sessionId" in part);
+  const hasInlineLinks = splitThreadLinks(body).some((part) => "sessionId" in part)
+    || splitFileLinks(body).some((part) => "path" in part);
   const menuRef = useMessageMenu(item.text);
   return <div ref={menuRef} className="group flex flex-col items-end gap-1" data-testid="thread-user-message">
     {item.author && <div className="flex items-center gap-1.5 pr-1 text-xs text-muted-foreground" data-testid="thread-message-author">
@@ -595,10 +616,10 @@ function UserBubble({ item }: { item: UserItem }) {
       <span className="truncate">{t("society.chat.coding_thread_author").replace("{0}", item.author.name)}</span>
     </div>}
     <div className="max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-foreground">
-      <SentFiles files={item.attachments} />
+      <SentFiles files={item.attachments} hasBody={Boolean(body || quotes.length > 0)} />
       <SentQuoteBlocks quotes={quotes} />
-      {body && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{threadLinked
-        ? <SentWithThreads text={body} magic={magic} />
+      {body && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{hasInlineLinks
+        ? <SentWithLinks text={body} magic={magic} />
         : magic || command
           ? <MagicWordText text={body} magic={magic} commands={command ? [command] : []} />
           : body}</div>}
@@ -608,116 +629,7 @@ function UserBubble({ item }: { item: UserItem }) {
       {item.text && <CopyButton text={item.text} label={t("ide_threads.copy_message")} />}
     </div>
   </div>;
-}
-
-/** Every file the turn's edits touched, with the size of the change. */
-function changedFiles(turn: TurnItem): { path: string; added: number; removed: number; files: DiffFile[] }[] {
-  const byPath = new Map<string, { path: string; added: number; removed: number; files: DiffFile[] }>();
-  for (const block of turn.blocks) {
-    if (block.kind !== "tool" || block.isError || block.output === null) continue;
-    for (const file of toolDiff(block.name, block.input, block.output) ?? []) {
-      if (!file.path) continue;
-      const row = byPath.get(file.path) ?? { path: file.path, added: 0, removed: 0, files: [] };
-      row.added += file.added;
-      row.removed += file.removed;
-      row.files.push(file);
-      byPath.set(file.path, row);
-    }
-  }
-  return [...byPath.values()];
-}
-
-/** The thread's project folder, so changed files read relative to it. */
-export const ThreadFolder = createContext("");
-
-/** How many files a finished turn lists before the rest fold behind "Show all". */
-export const CHANGED_FILES_FOLDED = 3;
-
-/** Both counts, even a zero — the card's columns line up on them. */
-function ChangeCount({ added, removed, className }: { added: number; removed: number; className?: string }) {
-  return <span className={cn("shrink-0 tabular-nums", className)}>
-    <span className="text-success">+{added}</span> <span className="text-destructive">-{removed}</span>
-  </span>;
-}
-
-/**
- * The card under a finished turn: "2 files edited" on top, then one row per
- * file — the explorer's own file-type icon, the file name, the counts on the
- * right — and a last row "Show all" with the turn's totals. The name stands
- * alone; its folder shows (quieter) only when two changed files share a name.
- * Only the first few rows show; "Show all" lists every file with its diff
- * open, and "Show less" folds them again. A row opens to its own diff, and
- * the button beside its counts opens the file in the side panel.
- */
-export function ChangedFiles({ turn }: { turn: TurnItem }) {
-  const t = useT();
-  const lang = t("trace_report.locale");
-  const root = useContext(ThreadFolder);
-  const rows = useMemo(() => changedFiles(turn), [turn]);
-  const [openPaths, setOpenPaths] = useState<ReadonlySet<string>>(() => new Set());
-  const [expanded, setExpanded] = useState(false);
-  if (rows.length === 0) return null;
-  const added = rows.reduce((sum, row) => sum + row.added, 0);
-  const removed = rows.reduce((sum, row) => sum + row.removed, 0);
-  const shown = expanded ? rows : rows.slice(0, CHANGED_FILES_FOLDED);
-  // "Show all" lists every file with its diff open; once it did, the same row folds them again.
-  const allShown = expanded;
-  const named = rows.map((row) => splitPath(projectPath(row.path, root)));
-  const nameCount = new Map<string, number>();
-  for (const { name } of named) nameCount.set(name.toLowerCase(), (nameCount.get(name.toLowerCase()) ?? 0) + 1);
-  const togglePath = (path: string) => setOpenPaths((prev) => {
-    const next = new Set(prev);
-    if (next.has(path)) next.delete(path); else next.add(path);
-    return next;
-  });
-  const toggleAll = () => {
-    if (allShown) { setOpenPaths(new Set()); setExpanded(false); return; }
-    setOpenPaths(new Set(rows.map((row) => row.path)));
-    setExpanded(true);
-  };
-  const title = fill(t(`thread_turn.files_changed_${plural(lang, rows.length)}`), { count: rows.length });
-  return <section aria-label={t("thread_turn.changed_files")} data-testid="thread-changed-files" className="overflow-hidden rounded-xl border border-border bg-card text-sm">
-    <div className="border-b border-border px-4 py-3 text-foreground">{title}</div>
-    <ul className="pt-1">
-      {shown.map((row, index) => {
-        const { folder, name } = named[index];
-        const twin = (nameCount.get(name.toLowerCase()) ?? 0) > 1;
-        const open = openPaths.has(row.path);
-        return <li key={row.path}>
-          <div className="group/file relative flex items-center gap-2 px-4 py-1.5 hover:bg-secondary/60">
-            {/* The whole row toggles the diff; only the side-panel button sits above it. */}
-            <button type="button" aria-expanded={open} onClick={() => togglePath(row.path)} title={row.path}
-              className="flex min-w-0 flex-1 items-center gap-2.5 text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring">
-              <FileTypeIcon path={row.path} />
-              <span className="min-w-0 max-w-full shrink-0 truncate text-foreground">{name}</span>
-              {/* A twin's folder gives way first, cut from its left, so the name stays readable. */}
-              {twin && folder && <span dir="rtl" className="min-w-0 shrink-[999] truncate text-left text-muted-foreground">
-                <bdi dir="ltr">{folder.replace(/\/$/, "")}</bdi>
-              </span>}
-            </button>
-            <button type="button" aria-label={fill(t("thread_turn.open_file_beside"), { file: name })} title={t("thread_turn.open_beside")}
-              data-testid="thread-changed-file-open"
-              onClick={() => useSideFileStore.getState().show({ path: row.path, folder: root, diff: row.files })}
-              className="relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-secondary hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover/file:opacity-100">
-              <PanelRight aria-hidden className="h-3.5 w-3.5" />
-            </button>
-            <ChangeCount added={row.added} removed={row.removed} />
-          </div>
-          {open && <div className="px-4 pb-2 pt-0.5"><DiffView files={row.files.map((file) => ({ ...file, path: "" }))} /></div>}
-        </li>;
-      })}
-    </ul>
-    <button type="button" aria-expanded={allShown} onClick={toggleAll} data-testid="thread-changed-files-all"
-      className="mt-1 flex w-full items-center gap-2 px-4 pb-3 pt-1.5 text-left text-foreground hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-      <span className="min-w-0 flex-1 truncate">{t(allShown ? "thread_turn.show_less" : "thread_turn.show_all")}</span>
-      <ChangeCount added={added} removed={removed} />
-    </button>
-  </section>;
-}
-
-function answerText(turn: TurnItem): string {
-  return turn.blocks.filter((block): block is TextBlock => block.kind === "text" && !block.id.startsWith(STEER_PREFIX)).map((block) => block.text.trim()).filter(Boolean).join("\n\n");
-}
+});
 
 /** How a surface answers an approval: by its id, the person's decision and where an "always" lives. */
 export type Decide = ApprovalDecide;
@@ -934,6 +846,10 @@ export interface ThreadTurnProps {
    * list from its own calls.
    */
   plans?: ReadonlyMap<string, PlanView>;
+  /** Fork the conversation at this finished turn into a new thread. */
+  onFork?: (turnId: string) => Promise<void> | void;
+  /** Disable the fork action while the thread is busy or a fork is already running. */
+  forkDisabled?: boolean;
 }
 
 /**
@@ -941,32 +857,54 @@ export interface ThreadTurnProps {
  * threads and every agent chat draw their turns with it, so a turn looks and
  * behaves the same wherever it is read — streaming, finished or reloaded.
  */
-export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer", onDecide, extras, receipt, tone = "work", plans: shared }: ThreadTurnProps) {
+export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer", onDecide, extras, receipt, tone = "work", plans: shared, onFork, forkDisabled }: ThreadTurnProps) {
   const t = useT();
   const lang = t("trace_report.locale");
+  const parentOpener = useContext(ChatPathOpener);
+  const folder = useContext(ThreadFolder);
+  const getThreadItems = useContext(ThreadItemsGetter);
+  const turnRef = useRef(turn);
+  turnRef.current = turn;
+  const openTurnPath = useCallback(
+    (path: string, line?: number, folders?: string[]) =>
+      openThreadChatPath(path, folder, line, folders, turnRef.current, getThreadItems?.() ?? null),
+    [folder, getThreadItems],
+  );
+  const resolveTurnDrag = useCallback(
+    (path: string, folders?: string[]) =>
+      resolveThreadChatDrag(path, folder, folders, turnRef.current, getThreadItems?.() ?? null),
+    [folder, getThreadItems],
+  );
+  const turnOpener = parentOpener ? openTurnPath : null;
+  const turnDrag = parentOpener ? resolveTurnDrag : null;
+  const turnFileStat = useTurnFileStat(turn, folder, getThreadItems, Boolean(parentOpener));
   const running = turn.status === "running";
   const inline = prompts === "inline";
   const pictures = useMemo(() => callPictures(turn.blocks), [turn.blocks]);
   const plans = useMemo(() => shared ?? planViews(planOps([turn]), planSpans([turn])), [shared, turn]);
-  // Keep credential fields mounted while the surrounding work folds at turn end.
-  // The pasted value lives only in the field, so a remount would discard it.
   const credentials = turn.blocks.filter((block): block is ToolBlock => block.kind === "tool" && Boolean(block.credential));
+  const drafts = turn.blocks.filter((block): block is ToolBlock => block.kind === "tool" && Boolean(block.draft));
   const rows = useMemo(
-    () => buildThreadRows(turn.blocks, { t, lang, status: turn.status, plans }).filter((row) =>
-      !(row.kind === "text" && pictures.moved.has(row.block.id)) && !(row.kind === "pending" && row.block.credential)),
+    () => buildThreadRows(turn.blocks, { t, lang, status: turn.status, plans }).filter((row) => !(row.kind === "text" && pictures.moved.has(row.block.id)) && !(row.kind === "pending" && (row.block.credential || row.block.draft))),
     [turn.blocks, t, lang, turn.status, pictures, plans],
   );
-  const answer = answerText(turn);
-  const menuRef = useAnswerMenu(turn.id, answer, turn.status === "running");
-  const [workOpen, setWorkOpen] = useState(false);
   // Finished: every step and thought folds behind one "Worked for …" line; the answer stays.
   const { work, answer: tail } = useMemo(() => (running ? { work: rows, answer: [] } : foldFinished(rows)), [rows, running]);
+  const answer = useMemo(() => answerText(tone === "chat" ? rows : tail), [tone, rows, tail]);
+  const sessionId = useContext(ThreadSessionId);
+  const forkThisTurn = onFork && !forkDisabled ? () => onFork(turn.id) : undefined;
+  const menuRef = useAnswerMenu(turn.id, answer, running, forkThisTurn, sessionId);
+  const [workOpen, setWorkOpen] = useState(false);
   // The sub-agents it spawned stay in view under the fold: each opens its own conversation.
   const agents = useMemo(() => work.filter((row) => row.kind === "agent"), [work]);
   // What the person told it mid-turn stays in view under the fold too.
   const steers = useMemo(() => work.filter(isSteerRow), [work]);
   // A call that still waits for the person never folds away.
   const waiting = useMemo(() => work.filter((row) => row.kind === "pending" && waitsForPerson(row.block)), [work]);
+  const foldedWork = useMemo(
+    () => work.filter((row) => row.kind !== "agent" && !isSteerRow(row) && !waiting.includes(row)),
+    [work, waiting],
+  );
   const agentsWorking = useMemo(() => running ? listSubagents([turn]).filter((entry) => entry.status === "running").length : 0, [turn, running]);
   // The agent ended its message and waits for its background tasks: the answer
   // above reads finished, so the live line says what it still waits for.
@@ -974,7 +912,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const extraRows = extras ?? [];
   // A turn that only compacted the conversation (`/compact`): its line is the whole turn.
   const onlyCompaction = turn.blocks.length > 0 && turn.blocks.every(isCompaction);
-  const folded = !running && !onlyCompaction && (work.length > 0 || extraRows.length > 0);
+  const folded = !running && !onlyCompaction && (foldedWork.length > 0 || extraRows.length > 0);
   const duration = turn.durationMs != null ? traceDuration(turn.durationMs) : "";
   const timed = (key: string) => duration ? fill(t(`thread_turn.${key}_after`), { duration }) : t(`thread_turn.${key}`);
   const workedFor = duration ? fill(t("thread_turn.worked_for"), { duration }) : "";
@@ -984,9 +922,37 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const closing = turn.status === "cancelled" ? timed("stopped")
     : turn.status === "error" ? timed("failed")
       : answer || onlyCompaction ? workedFor : timed("no_answer");
-  const renderRows = (list: readonly ThreadRow[]) => joinStretches(joinAgentRuns(list), { t, lang, running, titles: turn.toolTitles, thoughtsApart: true }).map((row) =>
-    row.kind === "stretch" ? <StretchView key={row.id} stretch={row} running={running} />
-      : row.kind === "agents" ? <SubagentRun key={row.id} blocks={row.blocks} turn={turn} /> : renderRow(row));
+  const renderRows = (list: readonly ThreadRow[]) => {
+    const joined = joinStretches(joinAgentRuns(list), { t, lang, running, titles: turn.toolTitles, thoughtsApart: true });
+    const fallback = t("chat_media.image_fallback");
+    const nodes: ReactNode[] = [];
+    for (let i = 0; i < joined.length; i++) {
+      const entry = joined[i];
+      if (entry.kind === "text" && entry.block.id.startsWith("media-")) {
+        const first = standaloneImageOf(entry.text, fallback);
+        if (first) {
+          const images: GalleryImage[] = [first];
+          let j = i + 1;
+          while (j < joined.length) {
+            const next = joined[j];
+            if (next.kind !== "text" || !next.block.id.startsWith("media-")) break;
+            const img = standaloneImageOf(next.text, fallback);
+            if (!img) break;
+            images.push(img);
+            j++;
+          }
+          if (images.length >= 2) {
+            nodes.push(<div key={`media-strip:${entry.id}`} className={cn(PROSE, THREAD_MEDIA)}><MediaImageStrip items={images} /></div>);
+            i = j - 1;
+            continue;
+          }
+        }
+      }
+      nodes.push(entry.kind === "stretch" ? <StretchView key={entry.id} stretch={entry} running={running} />
+        : entry.kind === "agents" ? <SubagentRun key={entry.id} blocks={entry.blocks} turn={turn} /> : renderRow(entry));
+    }
+    return nodes;
+  };
   const renderRow = (row: ThreadRow) => {
     // Work is drawn as stretches (renderRows); a thought reads as one sentence between them.
     if (row.kind === "work") return null;
@@ -995,7 +961,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
       const steer = splitLeadingQuotes(row.text);
       return <div key={row.id} className="flex justify-end" data-testid="thread-steer-message">
         <div className="max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-foreground">
-          <SentFiles files={row.block.attachments ?? []} />
+          <SentFiles files={row.block.attachments ?? []} hasBody={Boolean(steer.body || steer.quotes.length > 0)} />
           <SentQuoteBlocks quotes={steer.quotes} />
           {steer.body && <div className="whitespace-pre-wrap text-base leading-6 [overflow-wrap:anywhere]">{steer.body}</div>}
         </div>
@@ -1005,7 +971,6 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     if (row.kind === "agent") return <SubagentRun key={row.id} blocks={[row.block]} turn={turn} />;
     if (row.kind === "plan") return <PlanCard key={row.id} plan={row.plan} running={running} />;
     if (row.kind === "compaction") return <CompactionLine key={row.id} block={row.block} running={running} />;
-    // A secret is pasted where it is asked for, never into a composer.
     if (row.block.credential) return <CredentialCard key={row.id} credential={row.block.credential} />;
     if (inline) {
       if (row.block.question) return <QuestionCard key={row.id} question={row.block.question} />;
@@ -1021,19 +986,27 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     const ending = turn.status === "cancelled" ? timed("stopped")
       : turn.status === "error" ? timed("failed")
         : !answer ? timed("no_answer") : "";
-    return <CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
+    return <ChatPathOpener.Provider value={turnOpener}><ChatPathDrag.Provider value={turnDrag}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
       <ChatThought turn={turn} answering={textRows.length > 0} />
       {textRows.map(renderRow)}
+      {drafts.map((block) => <OutboundDraftCard key={block.draft!.draftId} standalone={block.draft!} />)}
       {!running && <>
         <ActionLinkCards turn={turn} />
         {turn.status === "error" && turn.error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{turnErrorText(turn.error, t)}</p>}
         <div className="flex items-center gap-1.5 pt-1 text-xs text-muted-foreground" data-testid="thread-turn-closing">
           {ending && <span>{ending}</span>}
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
-          {answer && <ReadAloudButton id={turn.id} text={answer} />}
+          {answer && <ReadAloudButton id={turn.id} text={answer} sessionId={sessionId} />}
+          {onFork && <ForkButton onFork={() => onFork(turn.id)} disabled={forkDisabled} />}
+          {sessionId && !sessionId.startsWith("agent:") && turn.checkpoint && (
+            <>
+              <TurnDiffButton turnId={turn.id} sessionId={sessionId} disabled={forkDisabled} />
+              <RevertTurnButton turnId={turn.id} sessionId={sessionId} filesChanged={turn.checkpoint.filesChanged} disabled={forkDisabled} />
+            </>
+          )}
         </div>
       </>}
-    </div></CallMedia.Provider>;
+    </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathOpener.Provider>;
   }
   const extraNodes = extraRows.map((extra) => <div key={`extra:${extra.key}`} className="min-w-0">{extra.node}</div>);
   // A running turn's streaming answer is its tail; extra steps go above it.
@@ -1042,7 +1015,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   if (!folded) while (extraAt > 0 && shown[extraAt - 1].kind === "text") extraAt--;
   // One 20 px gap between every block of the turn: a paragraph, a line of
   // work, a card. Lines of work give some of it back (WorkRow).
-  return <CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
+  return <ChatPathOpener.Provider value={turnOpener}><ChatPathDrag.Provider value={turnDrag}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="flex min-w-0 flex-col gap-5" data-testid="thread-turn" data-status={turn.status}>
     {folded && <div>
       <button type="button" aria-expanded={workOpen} onClick={() => setWorkOpen((value) => !value)} data-testid="thread-worked-for"
         className="-my-1.5 flex items-center gap-1 rounded-lg py-[3.5px] text-[15px] leading-[21px] text-muted-foreground transition-colors duration-100 hover:text-foreground-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -1050,7 +1023,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         <ChevronRight aria-hidden strokeWidth={2.25} className={cn("h-3.5 w-3.5 transition-transform duration-100 ease-out motion-reduce:transition-none", workOpen && "rotate-90")} />
       </button>
       {workOpen && <div className="flex flex-col gap-5 pb-3 pt-6" data-testid="thread-worked-steps">
-        {renderRows(work.filter((row) => row.kind !== "agent" && !isSteerRow(row) && !waiting.includes(row)))}
+        {renderRows(foldedWork)}
         {extraNodes}
       </div>}
       <div aria-hidden className="mt-3 border-b border-border/70" />
@@ -1062,6 +1035,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {renderRows(shown.slice(0, extraAt))}
     {!folded && extraNodes}
     {renderRows(shown.slice(extraAt))}
+    {drafts.map((block) => <OutboundDraftCard key={block.draft!.draftId} standalone={block.draft!} />)}
     {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
     {running
       ? waitingOn.length > 0
@@ -1080,10 +1054,17 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
             {receipt}
           </span>}
           {answer && <CopyButton text={answer} label={t("thread_turn.copy_answer")} />}
-          {answer && <ReadAloudButton id={turn.id} text={answer} />}
+          {answer && <ReadAloudButton id={turn.id} text={answer} sessionId={sessionId} />}
+          {onFork && <ForkButton onFork={() => onFork(turn.id)} disabled={forkDisabled} />}
+          {sessionId && !sessionId.startsWith("agent:") && turn.checkpoint && (
+            <>
+              <TurnDiffButton turnId={turn.id} sessionId={sessionId} disabled={forkDisabled} />
+              <RevertTurnButton turnId={turn.id} sessionId={sessionId} filesChanged={turn.checkpoint.filesChanged} disabled={forkDisabled} />
+            </>
+          )}
         </div>
       </>}
-  </div></CallMedia.Provider>;
+  </div></CallMedia.Provider></PictureLayoutContext.Provider></ChatFileStat.Provider></ChatPathDrag.Provider></ChatPathOpener.Provider>;
 });
 
 function ErrorLine({ text }: { text: string }) {
@@ -1132,9 +1113,9 @@ function AsideCard({ item }: { item: NoticeItem }) {
 }
 
 /** One item of the conversation, drawn by its kind. */
-function ItemView({ item, tone, plans }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans">) {
+const ItemView = memo(function ItemView({ item, tone, plans, onFork, forkDisabled }: { item: TimelineItem } & Pick<ThreadTurnProps, "tone" | "plans" | "onFork" | "forkDisabled">) {
   if (item.type === "user") return <UserBubble item={item} />;
-  if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} />;
+  if (item.type === "turn") return <ThreadTurn turn={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />;
   if (item.type === "error") return <ErrorLine text={item.text} />;
   if (item.type === "notice") {
     const quiet = quietNoticeLine(item);
@@ -1147,7 +1128,7 @@ function ItemView({ item, tone, plans }: { item: TimelineItem } & Pick<ThreadTur
     <p className="mb-1 text-xs text-muted-foreground">Message from {item.message.sender_name}</p>
     <div className={PROSE}><ChatMarkdown text={item.message.text} /></div>
   </div>;
-}
+});
 
 /**
  * The agent's to-do list after each of its list calls, over the whole
@@ -1166,17 +1147,12 @@ export function usePlanViews(items: readonly TimelineItem[]): ReadonlyMap<string
   }, [items]);
 }
 
-/** How many of a just-opened thread's newest items paint before the rest. */
-const OPENING_TAIL = 6;
-/** No thread painted yet: the column just mounted. */
-const OPENING = Symbol("opening");
-
 /**
  * The scrolling column. It follows the newest line while the reader is at
  * the bottom and stays put once they scroll up to read; a button brings them
  * back down.
  */
-export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat }: {
+export const ThreadTimeline = memo(function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, folder = "", lead, tone, onQuote, onAskSideChat, onFork, forkDisabled }: {
   items: TimelineItem[]; sessionId: string | null; bottomInset: number;
   /** Room kept free on the right for the thread's overview card; the conversation moves over by it. */
   rightInset?: number;
@@ -1190,77 +1166,51 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
   onQuote?: (text: string) => void;
   /** Open the IDE Side Chat tab with a selected passage from this timeline. */
   onAskSideChat?: (text: string) => void;
+  /** Fork the conversation at a completed turn into a new thread. */
+  onFork?: (turnId: string) => Promise<void> | void;
+  /** Disable forking while the thread is busy or a fork is already running. */
+  forkDisabled?: boolean;
 }) {
   const t = useT();
   const scroller = useRef<HTMLDivElement | null>(null);
   const pinned = useRef(true);
   const [away, setAway] = useState(false);
+  const resetAway = useCallback(() => setAway(false), []);
   const plans = usePlanViews(items);
-
-  // A thread opened from another one (or from a new thread's page) paints its
-  // newest messages first and the older ones a moment later, out of the way
-  // of the click: drawing a long conversation at once held the window still
-  // for a good part of a second.
-  const [settled, setSettled] = useState<string | null | typeof OPENING>(OPENING);
-  const fresh = settled !== sessionId;
-  const hasItems = items.length > 0;
-  const shown = fresh && items.length > OPENING_TAIL ? items.slice(-OPENING_TAIL) : items;
-  useEffect(() => {
-    // An empty column is the thread still loading: the rest waits for its messages.
-    if (!fresh || !hasItems) return;
-    const frame = requestAnimationFrame(() => startTransition(() => setSettled(sessionId)));
-    return () => cancelAnimationFrame(frame);
-  }, [fresh, sessionId, hasItems]);
-
-  // A newly opened thread starts at its newest message.
-  useLayoutEffect(() => {
-    pinned.current = true;
-    setAway(false);
-    const box = scroller.current;
-    if (box) box.scrollTop = box.scrollHeight;
-  }, [sessionId]);
-
-  // Its messages come in with a short fade instead of a hard cut.
-  const revealed = useRef<string | null | typeof OPENING>(OPENING);
-  useLayoutEffect(() => {
-    if (!hasItems || revealed.current === sessionId) return;
-    revealed.current = sessionId;
-    const content = scroller.current?.firstElementChild;
-    if (!content || typeof content.animate !== "function") return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    content.animate(
-      [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
-      { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" },
-    );
-  }, [sessionId, hasItems]);
-
-  useLayoutEffect(() => {
-    const box = scroller.current;
-    if (box && pinned.current) box.scrollTop = box.scrollHeight;
+  const { shown, hiddenCount, expandEarlier, deferThreshold } = useThreadTimelineWindow({
+    items: useMemo(() => filterThreadTimelineItems(items), [items]),
+    sessionId,
+    scroller,
+    pinned,
+    bottomInset,
+    lead,
+    onResetAway: resetAway,
   });
 
-  useEffect(() => {
-    const box = scroller.current;
-    if (!box || typeof ResizeObserver === "undefined") return;
-    // Content that grows without a re-render (an image loading) keeps the pin too.
-    const observer = new ResizeObserver(() => { if (pinned.current) box.scrollTop = box.scrollHeight; });
-    const content = box.firstElementChild;
-    if (content) observer.observe(content);
-    return () => observer.disconnect();
-  }, []);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const getThreadItems = useCallback(() => itemsRef.current, []);
 
-  // A file or folder the answers name opens beside the conversation, at the line they name.
-  const openPath = useCallback((path: string, line?: number, folders?: string[]) => {
-    void import("./openPathBeside").then((module) => module.openPathBeside(path, folder, line, folders));
-  }, [folder]);
+  // A file or folder the answers name opens beside the conversation, showing its changes when edited.
+  const openPath = useCallback(
+    (path: string, line?: number, folders?: string[]) =>
+      openThreadChatPath(path, folder, line, folders, null, itemsRef.current),
+    [folder],
+  );
+  const resolveThreadDrag = useCallback(
+    (path: string, folders?: string[]) =>
+      resolveThreadChatDrag(path, folder, folders, null, itemsRef.current),
+    [folder],
+  );
 
-  return <ThreadFolder.Provider value={folder}><ChatPathOpener.Provider value={openPath}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1">
+  return <PictureLayoutContext.Provider value="compact"><ThreadFolder.Provider value={folder}><ThreadItemsGetter.Provider value={getThreadItems}><ChatPathOpener.Provider value={openPath}><ChatPathDrag.Provider value={resolveThreadDrag}><ChatFileIcon.Provider value={FileTypeIcon}><div className="relative min-h-0 flex-1" data-file-cwd={folder || undefined}>
     <div ref={scroller} data-testid="thread-timeline"
       onScroll={(event) => {
         const box = event.currentTarget;
         const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
         pinned.current = atBottom;
         setAway(!atBottom);
+        if (hiddenCount > 0 && box.scrollTop < 240) expandEarlier();
       }}
       // Positioned, so every absolute piece inside (a screen-reader-only
       // status line) is clipped here instead of stretching the column below.
@@ -1269,8 +1219,17 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
       {/* "Select all" outside a text field selects this conversation (lib/selectAllScope). */}
       <div data-select-all className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-5 pt-6" style={{ paddingBottom: bottomInset + 24 }}>
         {lead}
+        <ThreadTimelineShowEarlier hiddenCount={hiddenCount} onExpand={expandEarlier} />
         <ThreadSessionId.Provider value={sessionId}>
-          {shown.map((item) => <ItemView key={item.id} item={item} tone={tone} plans={plans} />)}
+          {shown.map((item, index) => (
+            index < deferThreshold ? (
+              <div key={item.id} className="[content-visibility:auto] [contain-intrinsic-size:auto_140px]">
+                <ItemView item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
+              </div>
+            ) : (
+              <ItemView key={item.id} item={item} tone={tone} plans={plans} onFork={onFork} forkDisabled={forkDisabled} />
+            )
+          ))}
         </ThreadSessionId.Provider>
       </div>
     </div>
@@ -1282,5 +1241,5 @@ export function ThreadTimeline({ items, sessionId, bottomInset, rightInset = 0, 
       className="absolute left-1/2 z-10 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground shadow-float hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <ArrowDown className="h-4 w-4" />
     </button>}
-  </div></ChatFileIcon.Provider></ChatPathOpener.Provider></ThreadFolder.Provider>;
-}
+  </div></ChatFileIcon.Provider></ChatPathDrag.Provider></ChatPathOpener.Provider></ThreadItemsGetter.Provider></ThreadFolder.Provider></PictureLayoutContext.Provider>;
+});

@@ -43,8 +43,12 @@
  *   lost and a fresh check goes out.
  */
 
-/** How often the served bundle is checked, while the window is visible. */
-export const POLL_MS = 5_000;
+/** Fallback poll cadence while the window is visible (60s instead of 5s;
+ *  live rebuild signals arrive immediately via `BUNDLE_CHANGED_EVENT`). */
+export const POLL_MS = 60_000;
+
+/** Custom window event dispatched when the backend signals a rebuilt bundle. */
+export const BUNDLE_CHANGED_EVENT = "dodaios:bundle-changed";
 
 /** Quiet time required before a reload is allowed to interrupt. */
 export const IDLE_MS = 2_000;
@@ -85,6 +89,8 @@ export interface BundleWatchDeps {
   every: (fn: () => void, ms: number) => number;
   /** Cancel a handle from {@link BundleWatchDeps.every}. */
   stop: (handle: number) => void;
+  /** Optional external push trigger (e.g. WS `bundle_changed` or tab wake). */
+  subscribeSignal?: (trigger: () => void) => () => void;
 }
 
 /**
@@ -188,11 +194,19 @@ export function installBundleWatch(deps: BundleWatchDeps): () => void {
       });
   };
 
-  check();
+  // When the caller already knows the loaded document's fingerprint (production
+  // `main.tsx`), do NOT immediately re-download the 30 KB `index.html` during
+  // the startup critical path. Callers without a baseline still probe once to
+  // learn their initial fingerprint.
+  if (!baseline) {
+    check();
+  }
   const handle = deps.every(check, POLL_MS);
+  const unsubscribeSignal = deps.subscribeSignal ? deps.subscribeSignal(check) : undefined;
   return () => {
     stopped = true;
     generation += 1;
     deps.stop(handle);
+    unsubscribeSignal?.();
   };
 }

@@ -73,6 +73,8 @@ class ForkSessionBody(BaseModel):
     name: str = Field(default="", max_length=120)
     #: The copy's title (the client words it in the person's language).
     title: str = Field(default="", max_length=120)
+    #: Copy up to and including this completed turn; empty = whole thread.
+    up_to_turn_id: str = Field(default="", max_length=120)
 
 
 class HandoverSessionBody(BaseModel):
@@ -221,6 +223,13 @@ class PlanBody(BaseModel):
     build_mode: str = Field(default="", max_length=64)
     #: The person's edits and comments from the plan's review window.
     review: PlanReviewBody | None = None
+
+
+class DraftResolveBody(BaseModel):
+    #: ``send``, ``save_draft`` (save to mail Drafts without sending), or ``discard``.
+    action: str
+    #: Inline edits of the draft fields (preview field key -> new text).
+    edits: dict[str, str] = Field(default_factory=dict)
 
 
 class PickFolderBody(BaseModel):

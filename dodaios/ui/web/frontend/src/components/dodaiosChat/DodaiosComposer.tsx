@@ -1,0 +1,435 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowUp, AudioLines, Plus } from "lucide-react";
+
+import { AgentMark } from "@/components/agentic/AgentMark";
+import { useAgentChat, useAgentChatApi } from "@/components/agentchat/AgentChatStoreContext";
+import { ChatAttachmentStrip } from "@/components/agentchat/ChatAttachmentStrip";
+import {
+  COMPOSER_CONTROL_CLASS,
+  ComposerBrainPicker,
+  type BrainSection,
+} from "@/components/agentchat/ComposerBrainPicker";
+import { DictationButton } from "@/components/agentchat/DictationButton";
+import { brainValue, shortModelLabel, splitBrainValue } from "@/components/agentchat/brainValue";
+import { effortLabel } from "@/components/agentchat/AgentComposer";
+import { rememberSentPreviews } from "@/components/agentchat/sentPreviews";
+import { releaseHeldFiles, restoreHeldFiles, useChatAttachments } from "@/components/agentchat/useChatAttachments";
+import { useComposerDictation } from "@/components/agentchat/useComposerDictation";
+import { useComposerEffort } from "@/components/agentchat/useComposerEffort";
+import { useVoiceModeSwitch } from "@/components/home/assistantStatus";
+import { ProviderLogo } from "@/components/providers/ProviderLogo";
+import { Combobox, type ComboboxGroup, type ComboboxOption } from "@/components/ui/combobox";
+import { useT } from "@/i18n";
+import { isApiRunner, preloadLocalModel, type CuratedModel } from "@/lib/agentChatApi";
+import { offeredModels, useSavedHiddenModels } from "@/lib/agentProviderPrefs";
+import { rankModels } from "@/lib/modelRanking";
+import { cn } from "@/lib/utils";
+import { warmVoiceCall } from "@/lib/voiceApi";
+import type { ProviderOption } from "@/store/agentChat";
+import { useEventStore } from "@/store/events";
+
+export interface DodaiosComposerProps {
+  autoFocus?: boolean;
+  className?: string;
+}
+
+/**
+ * Clean rounded bottom composer for Dodaios ("Message Dodaios...").
+ *
+ * Preserves all essential orchestrator controls:
+ *  - "+" attachment button (+ drag & drop)
+ *  - Dictation mic button
+ *  - Voice Call button (full Voice mode & live CallWindow)
+ *  - All models selector (ComposerBrainPicker)
+ *  - Reasoning effort selector
+ *  - Send button
+ */
+export function DodaiosComposer({ autoFocus = false, className }: DodaiosComposerProps) {
+  const t = useT();
+  const store = useAgentChatApi();
+  const activeSessionId = useAgentChat((s) => s.activeSessionId);
+  const surface = useAgentChat((s) => s.surface);
+  const catalog = useAgentChat((s) => s.catalog);
+  const catalogStale = useAgentChat((s) => s.catalogStale);
+  const catalogError = useAgentChat((s) => s.catalogError);
+  const connections = useAgentChat((s) => s.connections);
+  const liveModels = useAgentChat((s) => s.liveModels);
+  const draft = useAgentChat((s) => s.draft);
+  const lastError = useAgentChat((s) => s.lastError);
+  const locks = useAgentChat((s) => s.locks);
+  const setDraft = useAgentChat((s) => s.setDraft);
+  const loadModels = useAgentChat((s) => s.loadModels);
+  const loadCatalog = useAgentChat((s) => s.loadCatalog);
+  const send = useAgentChat((s) => s.send);
+
+  const savedHidden = useSavedHiddenModels((s) => s.hidden);
+  const connected = useEventStore((s) => s.connected);
+  const voiceMode = useVoiceModeSwitch();
+
+  const [value, setValue] = useState("");
+  const [attachError, setAttachError] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!catalog || catalogStale) void loadCatalog();
+  }, [catalog, catalogStale, loadCatalog]);
+
+  useEffect(() => {
+    if (autoFocus) textareaRef.current?.focus();
+  }, [autoFocus]);
+
+  // Auto-resize textarea cleanly up to max-height.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 192)}px`;
+  }, [value]);
+
+  const providers = useMemo<ProviderOption[]>(() => {
+    void catalog;
+    void connections;
+    return store.getState().providerOptions();
+  }, [catalog, connections, store]);
+  const provider = providers.find((p) => p.id === draft.provider) ?? null;
+
+  const onAttachProblem = useCallback(
+    (message: string, severity: "warning" | "error") => {
+      setAttachError(severity === "warning" ? t("agent_chat.attach_nothing") : message);
+    },
+    [t],
+  );
+
+  const files = useChatAttachments(
+    {
+      sessionId: activeSessionId,
+      cwd: draft.cwd,
+      provider: draft.provider,
+      surface,
+    },
+    onAttachProblem,
+    { owner: store, key: activeSessionId ?? "" },
+  );
+
+  const onSend = useCallback(async () => {
+    const content = value.trim();
+    if (!content && files.attachments.length === 0) return;
+    if (files.analyzing > 0) return;
+    const held = files.take();
+    if (!content && held.attachments.length === 0) return;
+    rememberSentPreviews(held.previews);
+
+    const prevText = value;
+    setValue("");
+    setAttachError("");
+
+    const result = await send(content, held.attachments);
+    if (result === "failed" || (result === undefined && store.getState().lastError)) {
+      setValue(prevText);
+      restoreHeldFiles(store, activeSessionId ?? "", held);
+    } else {
+      releaseHeldFiles(held);
+    }
+  }, [value, files, send, store, activeSessionId]);
+
+  const dictation = useComposerDictation(setValue, () => void onSend());
+
+  // Preload local model while typing or dictating.
+  const shouldPreload = dictation.dictating || value.trim().length > 0;
+  useEffect(() => {
+    if (shouldPreload) preloadLocalModel(draft.provider, draft.model);
+  }, [shouldPreload, draft.provider, draft.model]);
+
+  const providerMark = useCallback(
+    (p: ProviderOption) =>
+      p.agentMark ? (
+        <AgentMark agent={p.agentMark} label={p.label} logoUrl={p.logoUrl} variant="plain" size="sm" />
+      ) : (
+        <ProviderLogo providerId={p.id} label={p.label} size="sm" />
+      ),
+    [],
+  );
+
+  const brainProviders = useMemo<ProviderOption[]>(() => {
+    const anyConnected = providers.some((p) => p.connected);
+    return anyConnected ? providers.filter((p) => p.connected) : providers;
+  }, [providers]);
+
+  const brainSections = useMemo<BrainSection[]>(
+    () =>
+      brainProviders.map((p) => ({
+        id: p.id,
+        family: p.family,
+        access: p.keyless ? "local" : isApiRunner(p.runner) ? "api" : "subscription",
+        label: p.label,
+        icon: providerMark(p),
+        muted: !p.connected,
+      })),
+    [brainProviders, providerMark],
+  );
+
+  const brainGroups = useMemo<ComboboxGroup[]>(() => {
+    return brainProviders.map((p) => {
+      const liveList = liveModels[p.id];
+      const listed = p.models_source === "live" && liveList && liveList.length ? liveList : (p.curated_models ?? []);
+      const models = offeredModels(p, listed, p.id === draft.provider ? draft.model : "", savedHidden);
+      const disabled = !p.connected;
+      const hint = disabled
+        ? p.cli_installed === false
+          ? t("agent_chat.provider_not_installed")
+          : t("agent_chat.provider_connect")
+        : undefined;
+      const toOption = (m: CuratedModel): ComboboxOption => ({
+        value: brainValue(p.id, m.id),
+        label: m.label || m.id,
+        triggerLabel: shortModelLabel(m.label || m.id, p.label),
+        description: m.note ? `${p.label} · ${m.note}` : p.label,
+        hint,
+        disabled,
+        searchText: `${p.label} ${m.id}`,
+      });
+      const { current, older } = rankModels(models.filter((m) => m.id));
+      return {
+        id: p.id,
+        label: p.label,
+        options:
+          current.length || older.length
+            ? current.map(toOption)
+            : [{ value: brainValue(p.id, ""), label: p.label, hint, disabled, searchText: `${p.label} ${p.family}` }],
+        more: older.length ? { label: t("agent_chat.older_models"), options: older.map(toOption) } : undefined,
+      };
+    });
+  }, [brainProviders, liveModels, t, draft.provider, draft.model, savedHidden]);
+
+  const modelList = useMemo(() => {
+    if (!provider) return [];
+    const liveList = liveModels[provider.id];
+    return provider.models_source === "live" && liveList && liveList.length
+      ? liveList
+      : (provider.curated_models ?? []);
+  }, [provider, liveModels]);
+
+  const { showEffort, effortMenuGroups } = useComposerEffort({
+    provider,
+    modelList,
+    draftModel: draft.model,
+    draftEffort: draft.effort,
+    setDraft,
+    formatLabel: effortLabel,
+    t,
+  });
+
+  const handleBrowseModels = useCallback((id: string) => void loadModels(id), [loadModels]);
+  const handleBrainChange = useCallback(
+    (v: string) => {
+      const [nextProvider, nextModel] = splitBrainValue(v);
+      void setDraft(
+        nextProvider !== draft.provider ? { provider: nextProvider, model: nextModel } : { model: nextModel },
+      );
+    },
+    [draft.provider, setDraft],
+  );
+  const handleLocalModelReady = useCallback(
+    (model: string) => {
+      void setDraft({ provider: "ollama", model });
+      void loadCatalog();
+    },
+    [setDraft, loadCatalog],
+  );
+  const brainFallbackLabel = catalogError
+    ? t("agent_chat.catalog_unavailable")
+    : provider
+      ? draft.model || provider.label
+      : t("agent_chat.pick_provider");
+
+  const hasDraft = value.trim().length > 0 || files.attachments.length > 0 || dictation.awaitingText;
+  const canSend = connected && files.analyzing === 0 && hasDraft;
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      if (dictation.awaitingText) {
+        dictation.stopAndSend();
+      } else if (canSend) {
+        if (dictation.dictating) dictation.stop();
+        void onSend();
+      }
+    }
+  };
+
+  return (
+    <div
+      data-testid="dodaios-composer"
+      data-tour="chat-composer"
+      data-dragging={files.dragging ? "true" : undefined}
+      {...files.dragHandlers}
+      className={cn("dodaios-composer-card relative flex flex-col", className)}
+    >
+      {files.dragging && (
+        <div
+          data-testid="dodaios-composer-drop-overlay"
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-[inherit] border-2 border-dashed border-accent/70 bg-card/95 text-sm font-medium text-foreground"
+        >
+          {t("agent_chat.attach_drop_hint")}
+        </div>
+      )}
+
+      {(files.attachments.length > 0 || files.pending.length > 0 || files.analyzing > 0) && (
+        <div className="px-3 pt-2.5">
+          <ChatAttachmentStrip
+            attachments={files.attachments}
+            pending={files.pending}
+            analyzing={files.analyzing}
+            onRemove={files.remove}
+            onRemovePending={files.removePending}
+            previews={files.previews}
+            look="thumbnail"
+          />
+        </div>
+      )}
+
+      <textarea
+        ref={textareaRef}
+        rows={1}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={handleKeyDown}
+        onPaste={files.onPaste}
+        placeholder="Message Dodaios..."
+        aria-label="Message Dodaios"
+        data-testid="dodaios-composer-input"
+        className="dodaios-composer-textarea"
+      />
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="sr-only"
+        tabIndex={-1}
+        onChange={(event) => {
+          const picked = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          if (picked.length > 0) files.attachFiles(picked);
+        }}
+      />
+
+      <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1" data-testid="dodaios-composer-bar">
+        {/* Left controls: + attach, dictation mic, voice call */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={!connected}
+            aria-label={t("agent_chat.attach_file") || "Attach files"}
+            title="Attach files"
+            data-testid="dodaios-composer-attach"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+
+          {!voiceMode.live && (
+            <DictationButton
+              dictating={dictation.dictating}
+              transcribing={dictation.finishing}
+              sendQueued={dictation.sendQueued}
+              onToggle={dictation.toggle}
+              disabled={!connected || dictation.micHeld}
+              startLabel={t("chats_view.dictation_start")}
+              stopLabel={t("chats_view.dictation_stop")}
+              shape="round"
+              idleClassName="h-8 w-8 [&>svg]:h-4 [&>svg]:w-4"
+            />
+          )}
+
+          {!voiceMode.live && (
+            <button
+              type="button"
+              onClick={voiceMode.enter}
+              onPointerEnter={() => warmVoiceCall()}
+              onFocus={() => warmVoiceCall()}
+              disabled={voiceMode.busy}
+              aria-label={t("assistant_chat.voice_enter") || "Start voice call"}
+              title="Start voice call"
+              data-testid="dodaios-composer-voice"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground disabled:opacity-50"
+            >
+              <AudioLines className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        {/* Right controls: model picker, reasoning effort, send */}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <ComposerBrainPicker
+            value={brainValue(draft.provider, draft.model)}
+            groups={brainGroups}
+            sections={brainSections}
+            currentSection={draft.provider}
+            onBrowse={handleBrowseModels}
+            onChange={handleBrainChange}
+            ariaLabel={t("agent_chat.pick_model")}
+            fallbackLabel={brainFallbackLabel}
+            searchPlaceholder={t("agent_chat.search_models")}
+            triggerPrefix={provider ? providerMark(provider) : undefined}
+            disabled={!catalog || (Boolean(locks?.provider) && Boolean(locks?.model))}
+            title={locks?.model ?? locks?.provider}
+            chevron={!showEffort}
+            className="min-w-0 max-w-[210px]"
+            onLocalModelReady={handleLocalModelReady}
+          />
+
+          {showEffort && (
+            <span className="inline-flex shrink-0" title={locks?.effort}>
+              <Combobox
+                value={draft.effort}
+                groups={effortMenuGroups}
+                onChange={(v) => void setDraft({ effort: v })}
+                ariaLabel={t("agent_chat.pick_effort")}
+                fallbackLabel={effortLabel(draft.effort, t)}
+                disabled={Boolean(locks?.effort)}
+                testId="dodaios-composer-effort"
+                triggerHint={false}
+                panelMinWidth={200}
+                className={cn(COMPOSER_CONTROL_CLASS, "text-muted-foreground")}
+              />
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (dictation.awaitingText) dictation.stopAndSend();
+              else {
+                if (dictation.dictating) dictation.stop();
+                void onSend();
+              }
+            }}
+            disabled={!canSend}
+            aria-label={t("agent_chat.send") || "Send"}
+            title="Send"
+            data-testid="dodaios-composer-send"
+            className={cn(
+              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors",
+              canSend
+                ? "bg-foreground text-background hover:opacity-90"
+                : "bg-secondary text-muted-foreground/60",
+            )}
+          >
+            <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
+          </button>
+        </div>
+      </div>
+
+      {(attachError || lastError) && (
+        <div className="flex flex-col gap-1 px-3.5 pb-2.5 text-xs text-destructive" role="alert">
+          {attachError && <span data-testid="dodaios-composer-attach-error">{attachError}</span>}
+          {lastError && <span data-testid="dodaios-composer-error">{lastError}</span>}
+        </div>
+      )}
+    </div>
+  );
+}

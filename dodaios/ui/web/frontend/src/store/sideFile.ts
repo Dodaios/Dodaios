@@ -24,6 +24,14 @@ export interface SideFile {
   folders?: string[];
   /** Folder to return to after opening an entry from its listing. */
   parent?: SideFile;
+  /** Commit SHAs named or created by the clicked turn/thread, for diffing landed work. */
+  commits?: string[];
+  /** Turn start time (epoch ms) when an editing tool without inline lines touched this file. */
+  sinceMs?: number;
+  /** Read the file's git diff in the side tab when no inline tool diff was captured. */
+  lookupGitDiff?: boolean;
+  /** Prefer git diff (working tree or named commits) over `diff` when git has changes for this file. */
+  preferGitDiff?: boolean;
 }
 
 interface SideFileState {

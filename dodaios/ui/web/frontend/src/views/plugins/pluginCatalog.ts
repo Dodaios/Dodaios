@@ -83,6 +83,9 @@ export function adapt(p: CatalogPlugin): Plugin {
     publisher: p.publisher ?? undefined,
     sourceUrl: p.source_url ?? undefined,
     mcpUrl: typeof p.mcp_server?.url === "string" ? p.mcp_server.url : undefined,
+    readOnlySupported: p.read_only_supported ?? false,
+    readOnly: p.read_only ?? false,
+    grantReadOnly: p.grant_read_only ?? null,
   };
 }
 

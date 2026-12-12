@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
+import { isWindowPaused } from "@/lib/windowActivity";
+import { useEventStore } from "@/store/events";
 
 // Types only: the IDE API client is loaded on the first poll, so it stays out
 // of the startup bundle (check_frontend_bundle_budget.py).
@@ -153,7 +155,14 @@ export function useWorkspacePanes(enabled = true): WorkspacePaneRow[] {
     watchers += 1;
     if (timer === null) {
       void useWorkspacePanesStore.getState().load();
+      let lastLoadedAt = Date.now();
       timer = window.setInterval(() => {
+        if (typeof document !== "undefined" && (document.hidden || isWindowPaused())) return;
+        // When the WebSocket is live, PANE_ACTIVITY_EVENT patches rows in real
+        // time; stretch the full HTTP poll to a 16s safety net instead of 4s.
+        const wsLive = useEventStore.getState().connected;
+        if (wsLive && Date.now() - lastLoadedAt < REFRESH_MS * 4) return;
+        lastLoadedAt = Date.now();
         void useWorkspacePanesStore.getState().load();
       }, REFRESH_MS);
     }

@@ -87,8 +87,97 @@ class _TurnEventsMixin(_HostBase):
         except Exception:  # noqa: BLE001, S110
             pass
 
+    def _browser_timed_output(self) -> bool:
+        """True when browser PCM playback owns the hardware speech clock."""
+        return self._surface == "browser" and not bool(
+            getattr(self._provider, "requires_webrtc_offer", False)
+        )
+
+    def _cue_planner(self) -> Any:
+        planner = getattr(self, "_browser_cue_planner", None)
+        if planner is None:
+            from dodaios.core.speech_sync import AudioAnchoredCuePlanner
+
+            planner = AudioAnchoredCuePlanner()
+            self._browser_cue_planner = planner
+        return planner
+
+    def _attach_browser_timing_ready(self, ready: dict[str, Any], *, reset: bool = False) -> None:
+        if not self._browser_timed_output():
+            return
+        if reset:
+            self._cue_planner().on_clear(reset_timeline=True)
+        ready["output_transport"] = "timed_pcm"
+        ready["session_id"] = self.session_id
+
+    def _browser_reply_line_id(self) -> str:
+        turn = str(self._turn_id or "")
+        return f"rt:{self.session_id}:{turn}" if turn and self._browser_timed_output() else ""
+
+    async def _send_browser_speech_cues(self, cues: list[Any]) -> None:
+        if not cues or not self._browser_timed_output():
+            return
+        from dodaios.live.playback import SpeechTimingFrame, playback_frame
+
+        epoch = int(getattr(self, "_browser_playback_epoch", 0))
+        for cue in cues:
+            frame = playback_frame(
+                SpeechTimingFrame,
+                epoch=epoch,
+                line_id=cue.line_id,
+                text=cue.text,
+                char_start=cue.char_start,
+                char_end=cue.char_end,
+                start_ms=cue.start_ms,
+                end_ms=cue.end_ms,
+            )
+            if frame is not None:
+                await self._send_json(frame)
+
+    async def _deliver_audio_pcm(self, pcm: bytes, rate: int) -> None:
+        await self._send_binary(pcm)
+        await self._note_browser_audio_chunk(pcm, rate)
+
+    async def _note_browser_audio_chunk(self, pcm: bytes, rate: int) -> None:
+        if not self._browser_timed_output():
+            return
+        _s_ms, _e_ms, cues = self._cue_planner().on_audio(pcm, rate)
+        await self._send_browser_speech_cues(cues)
+
+    async def _flush_browser_turn_cues(self) -> None:
+        if not self._browser_timed_output():
+            return
+        await self._send_browser_speech_cues(self._cue_planner().on_turn_complete())
+
+    async def _emit_tts_cancel(self) -> None:
+        if self._browser_timed_output():
+            self._cue_planner().on_clear(reset_timeline=True)
+        await self._send_json({"type": "tts_cancel"})
+
+    def _schedule_browser_transcript_cues(self, text: str) -> None:
+        line_id = self._browser_reply_line_id()
+        if not line_id or not text:
+            return
+        cues = self._cue_planner().on_transcript(line_id, text)
+        if not cues:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            _s.log.debug("realtime[%s] browser cue skipped: no running loop", self.session_id)
+            return
+        pending = getattr(self, "_browser_cue_tasks", None)
+        if pending is None:
+            pending = set()
+            self._browser_cue_tasks = pending
+        task = loop.create_task(self._send_browser_speech_cues(cues))
+        pending.add(task)
+        task.add_done_callback(pending.discard)
+
     def _note_reply_delta(self) -> None:
         """Hand the UI the reply as it grows (word by word, coalesced)."""
+        text = "".join(self._output_transcript)
+        self._schedule_browser_transcript_cues(text)
         if self._bus is None:
             return
         try:
@@ -102,9 +191,10 @@ class _TurnEventsMixin(_HostBase):
                     thread_id=self.session_id,
                     trace_id=self._turn_trace_id,
                     source_layer=f"realtime.{self.active_provider}",
+                    line_id=self._browser_reply_line_id(),
                 )
                 self._reply_delta_turn = turn
-            self._reply_delta.set_text("".join(self._output_transcript))
+            self._reply_delta.set_text(text)
         except Exception:  # noqa: BLE001 — a live preview must never touch the turn
             _s.log.debug("realtime[%s] reply delta skipped", self.session_id, exc_info=True)
 

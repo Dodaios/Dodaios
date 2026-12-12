@@ -43,6 +43,7 @@ def test_read_terms_text_returns_versioned_body():
 
 
 def _assert_authentication_disclosure(text: str) -> None:
+    assert "token.dodaios.ai" in text
     assert "token.personaljarvis.ai" in text
     assert "Cloudflare" in text
     assert "Google and Slack" in text

@@ -392,7 +392,6 @@ pages:
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/SettingsView.tsx
       - dodaios/ui/web/frontend/src/views/settings/AppSettingsGroup.tsx
-      - dodaios/ui/web/frontend/src/views/settings/OverlayTaskbarGroup.tsx
       - dodaios/ui/web/frontend/src/views/settings/KeyboardMap.tsx
       - dodaios/ui/web/settings_routes.py
     related:
@@ -415,7 +414,6 @@ pages:
       - dodaios/brain/agent_instructions.py
       - dodaios/brain/persona_loader.py
       - dodaios/brain/DODAIOS_PERSONA.md
-      - dodaios/ui/web/frontend/src/views/settings/SystemPromptGroup.tsx
     related:
       - chats
       - profile-and-contacts
@@ -767,7 +765,7 @@ pages:
       - dodaios/ui/web/frontend/src/views/PluginsView.tsx
       - dodaios/ui/web/marketplace_routes.py
       - dodaios/marketplace/seed_catalog.json
-      - dodaios/marketplace/usage_cards/home_assistant.md
+      - dodaios/marketplace/usage_cards/github.md
       - dodaios/plugins/tool/home_assistant_rest.py
     related:
       - plugins

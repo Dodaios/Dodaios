@@ -98,7 +98,11 @@ AREAS: Final[tuple[Area, ...]] = (
     ),
     Area(
         "Team threads",
-        "several coding agents on different models plan, build and review one task together",
+        "several coding agents on different models plan, build and review one task together "
+        "in two modes: peers (mode='peers', skill:peer-build — independent plans, challenge, "
+        "build, review) or planner and builder / planner-worker (mode='planner_builder', "
+        "skill:planner-builder — one planner owns a living step-by-step plan, one builder "
+        "implements each step, reviewers check every step)",
         reads=("team_thread",),
         acts=("delegate", "team_thread"),
     ),

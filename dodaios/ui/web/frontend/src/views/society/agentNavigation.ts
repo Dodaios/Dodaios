@@ -1,7 +1,9 @@
 import { create } from "zustand";
 
-import { useAgentChatStore } from "@/store/agentChat";
+import { useRoutineNavigation } from "@/components/society/chat/routineNavigation";
+import { readLeadSessionId, useAgentChatStore } from "@/store/agentChat";
 import { useEventStore } from "@/store/events";
+import { useHomeStore } from "@/store/home";
 
 /**
  * One way to bring an agent (and one card in its chat) on screen, from
@@ -17,7 +19,7 @@ import { useEventStore } from "@/store/events";
 /** The roster's fixed lead id: the assistant, whose chat is the front page. */
 const LEAD_AGENT_ID = "jarvis";
 
-export type CardKind = "question" | "approval" | "credential" | "proposal";
+export type CardKind = "question" | "approval" | "credential" | "proposal" | "browser_takeover";
 
 export interface AgentNavigationRequest {
   agentId: string;
@@ -57,13 +59,44 @@ export function openAgent(
   opts: { sessionId?: string; cardRef?: string; kind?: CardKind } = {},
 ): void {
   if (!agentId) return;
-  useEventStore.getState().setActiveSection("chats");
-  // A `society:` id names the conversation itself, which is already the one on stage.
-  if (opts.sessionId && !opts.sessionId.startsWith("society:")) {
-    const chat = useAgentChatStore.getState();
-    if (chat.activeSessionId !== opts.sessionId) chat.openSession(opts.sessionId);
+  const events = useEventStore.getState();
+  const switchedSection = events.activeSection !== "chats";
+  events.setActiveSection("chats");
+  // Leave any archived voice chat, routine-run overlay or legacy agent chat so
+  // the conversation that holds the card is actually on stage.
+  const home = useHomeStore.getState();
+  if (home.agentChatId) home.openAgentChat(null);
+  if (home.continuedVoiceId) home.setContinuedVoiceId(null);
+  if (events.activeKind === "voice" && events.activeThreadId) {
+    events.setActiveConversation("text", null);
   }
-  void revealCard({ cardRef: opts.cardRef, kind: opts.kind });
+  const routine = useRoutineNavigation.getState();
+  if (routine.target) routine.close();
+
+  const chat = useAgentChatStore.getState();
+  const leadAlias = `society:${LEAD_AGENT_ID}`;
+  let switchedSession = false;
+  if (opts.sessionId && opts.sessionId !== leadAlias) {
+    if (chat.activeSessionId !== opts.sessionId) {
+      chat.openSession(opts.sessionId);
+      switchedSession = true;
+    }
+  } else {
+    const leadId = readLeadSessionId();
+    if (leadId && chat.activeSessionId !== leadId) {
+      chat.openSession(leadId);
+      switchedSession = true;
+    }
+  }
+
+  const target = { cardRef: opts.cardRef, kind: opts.kind };
+  if (switchedSection || switchedSession) {
+    // Wait one frame so React unmounts the previous section/session before we
+    // look up the card (otherwise a fallback by `kind` could match the old one).
+    window.setTimeout(() => void revealCard(target), 0);
+  } else {
+    void revealCard(target);
+  }
 }
 
 /** Take the pending request (once): the caller is about to honour it. */
@@ -92,10 +125,11 @@ export function isAgentOnScreen(agentId: string): boolean {
 /** The newest open card of each kind, as the chat cards mark themselves. */
 const OPEN_CARD: Record<CardKind, string> = {
   question: '[data-testid="question-card"][data-state="open"]',
-  approval: '[data-testid="thread-approval"]',
+  approval: ':is([data-testid="thread-approval"], [data-testid="approval-request-card"][data-state="open"])',
   // An agent asks for a secret, a login or a service to connect: three cards, one kind.
   credential: ':is([data-testid="credential-card"], [data-testid="login-card"], [data-testid="connect-card"])[data-state="open"]',
-  proposal: '[data-card-kind="proposal"]',
+  proposal: ':is([data-card-kind="proposal"], [data-testid="standing-proposal"][data-standing="open"])',
+  browser_takeover: '[data-testid="browser-takeover-card"][data-state="open"]',
 };
 
 /** How long a revealed card stays marked. */

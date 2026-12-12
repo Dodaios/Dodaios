@@ -1,4 +1,3 @@
-import { Group, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 
 import type { FactoryOrder, OrderArtifact, OrderCheck, OrderRevision } from "./orders";
@@ -9,25 +8,6 @@ import {
   routeOrderToWorkshops,
   type CheckKind,
 } from "./workshopRouter";
-import {
-  AUDIT_CAMERA_PRESETS,
-  AUDIT_CAMERA_PRESET_IDS,
-  HUB_DOCK_RADIUS,
-  HUB_DOCK_Y,
-  HUB_WALKWAY_OUTER,
-  SHAFT_WALL_RADIUS,
-  SPECIALIST_SITES,
-  TRAM_LOOP_RADIUS,
-  TRUNK_ANGLES_DEG,
-  WORKSHOP_EXIT_LOCAL,
-  WORKSHOP_SITES,
-  WORKSHOP_SITE_LIST,
-  buildTramLoopCurve,
-  buildViaductCurve,
-  siteToWorld,
-  trunkDockPoint,
-  type AuditCameraPresetId,
-} from "../world/topology";
 
 function makeOrder(id: string, over: Partial<FactoryOrder> = {}): FactoryOrder {
   return {
@@ -338,135 +318,5 @@ describe("workshopRouter: telemetry, snippets, checks, and aggregation", () => {
     expect(activity.w10.intensity).toBe(1);
     expect(activity.w05.activeCount).toBe(0);
     expect(activity.w05.intensity).toBe(0);
-  });
-});
-
-describe("topology: spatial layout, viaduct curves, tram loop, and audit cameras", () => {
-  it("defines all 10 workshops with exact coordinates and staggered elevations", () => {
-    expect(WORKSHOP_SITE_LIST).toHaveLength(10);
-    expect(WORKSHOP_SITES.w01.angleDeg).toBe(20);
-    expect(WORKSHOP_SITES.w01.radius).toBe(44);
-    expect(WORKSHOP_SITES.w01.y).toBe(6.0);
-    expect(WORKSHOP_SITES.w07.y).toBe(10.0);
-    expect(WORKSHOP_SITES.w09.trunkIndex).toBe(3);
-    expect(WORKSHOP_SITES.w10).toMatchObject({ x: 0, y: 0, z: 0, radius: 0 });
-  });
-
-  it("orients every specialist workshop so local +X faces radially inward matching Three.js rotation.y", () => {
-    for (const site of SPECIALIST_SITES) {
-      const originWorld = siteToWorld(site, 0, 0, 0);
-      const inwardWorld = siteToWorld(site, 10, 0, 0);
-      expect(Math.hypot(originWorld.x, originWorld.z)).toBeCloseTo(site.radius, 5);
-      expect(Math.hypot(inwardWorld.x, inwardWorld.z)).toBeCloseTo(site.radius - 10, 5);
-
-      // Verify exact equivalence with Three.js Group rotation.y
-      const group = new Group();
-      group.position.set(site.x, site.y, site.z);
-      group.rotation.y = site.yaw;
-      group.updateMatrixWorld();
-      const threeWorld = new Vector3(7.5, 0.35, -2.2).applyMatrix4(group.matrixWorld);
-      const helperWorld = siteToWorld(site, 7.5, 0.35, -2.2);
-      expect(helperWorld.distanceTo(threeWorld)).toBeLessThan(1e-6);
-    }
-  });
-
-  it("maintains generous non-overlapping clearances between all 10 workshop decks and the tram loop", () => {
-    for (let i = 0; i < SPECIALIST_SITES.length; i += 1) {
-      const a = SPECIALIST_SITES[i];
-      const radiusA = Math.hypot(a.deckWidth * 0.5, a.deckDepth * 0.5);
-
-      // Clearance from W10 outer walkway (R = 17 m)
-      expect(a.radius - a.deckWidth * 0.5).toBeGreaterThan(HUB_WALKWAY_OUTER + 15);
-      // Clearance inside outer tram loop (R = 59 m)
-      expect(a.radius + a.deckWidth * 0.5).toBeLessThan(TRAM_LOOP_RADIUS - 4);
-
-      for (let j = i + 1; j < SPECIALIST_SITES.length; j += 1) {
-        const b = SPECIALIST_SITES[j];
-        const radiusB = Math.hypot(b.deckWidth * 0.5, b.deckDepth * 0.5);
-        const horizontalDist = Math.hypot(a.x - b.x, a.z - b.z);
-        expect(horizontalDist).toBeGreaterThan(radiusA + radiusB + 5.0);
-      }
-    }
-  });
-
-  it("builds smooth viaduct curves from each specialist exit bay to its assigned W10 trunk apron", () => {
-    const [ex, ey, ez] = WORKSHOP_EXIT_LOCAL;
-    for (const id of SPECIALIST_WORKSHOP_IDS) {
-      const site = WORKSHOP_SITES[id];
-      const curve = buildViaductCurve(id);
-      const expectedStart = siteToWorld(site, ex, ey, ez);
-      const expectedEnd = trunkDockPoint(site.trunkIndex, HUB_DOCK_RADIUS, HUB_DOCK_Y);
-
-      expect(curve.getPoint(0).distanceTo(expectedStart)).toBeLessThan(1e-4);
-      expect(curve.getPoint(1).distanceTo(expectedEnd)).toBeLessThan(1e-4);
-
-      const trunkAngleRad = (TRUNK_ANGLES_DEG[site.trunkIndex] * Math.PI) / 180;
-      expect(expectedEnd.x).toBeCloseTo(Math.cos(trunkAngleRad) * HUB_DOCK_RADIUS, 4);
-      expect(expectedEnd.z).toBeCloseTo(Math.sin(trunkAngleRad) * HUB_DOCK_RADIUS, 4);
-
-      // Verify smooth radial inward convergence and a gentle grade (no erratic jumps). A rail
-      // may climb a little where it comes back up out of an underpass below a walk bridge.
-      let prev: Vector3 | null = null;
-      let prevR = Infinity;
-      for (let step = 0; step <= 24; step += 1) {
-        const pt = curve.getPoint(step / 24);
-        const r = Math.hypot(pt.x, pt.z);
-        expect(r).toBeLessThanOrEqual(prevR + 0.25);
-        if (prev) expect(Math.abs(pt.y - prev.y)).toBeLessThanOrEqual(0.6 * Math.hypot(pt.x - prev.x, pt.z - prev.z) + 0.05);
-        expect(r).toBeGreaterThanOrEqual(HUB_DOCK_RADIUS - 0.15);
-        prevR = r;
-        prev = pt;
-      }
-    }
-  });
-
-  it("builds a closed tram loop passing near every specialist platform with a South overlook dip", () => {
-    const loop = buildTramLoopCurve();
-    expect(loop.closed).toBe(true);
-    expect(loop.getPoint(0).distanceTo(loop.getPoint(1))).toBeLessThan(1e-5);
-
-    const samples = loop.getPoints(360);
-    let minY = Infinity;
-    for (const pt of samples) {
-      const r = Math.hypot(pt.x, pt.z);
-      expect(r).toBeGreaterThan(TRAM_LOOP_RADIUS - 3.0);
-      expect(r).toBeLessThan(TRAM_LOOP_RADIUS + 2.0);
-      if (pt.y < minY) minY = pt.y;
-    }
-    expect(minY).toBeLessThan(3.5);
-
-    for (const site of SPECIALIST_SITES) {
-      const platform = new Vector3(
-        Math.cos(site.angleRad) * TRAM_LOOP_RADIUS,
-        site.y,
-        Math.sin(site.angleRad) * TRAM_LOOP_RADIUS,
-      );
-      const nearestDist = Math.min(...samples.map((pt) => pt.distanceTo(platform)));
-      expect(nearestDist).toBeLessThan(0.75);
-    }
-  });
-
-  it("defines all 20 audit camera presets with valid framing inside the shaft", () => {
-    const expectedIds: AuditCameraPresetId[] = [
-      "w01", "w02", "w03", "w04", "w05", "w06", "w07", "w08", "w09", "w10",
-      "overview_high", "overview_low", "tram_vista_a", "tram_vista_b",
-      "catwalk_hub", "catwalk_north", "convergence_ne", "convergence_sw",
-      "approval_console", "follow_deliverable",
-    ];
-    expect(AUDIT_CAMERA_PRESET_IDS).toEqual(expectedIds);
-    expect(Object.keys(AUDIT_CAMERA_PRESETS)).toHaveLength(20);
-
-    for (const id of expectedIds) {
-      const preset = AUDIT_CAMERA_PRESETS[id];
-      expect(preset).toBeDefined();
-      const pos = new Vector3(...preset.position);
-      const tgt = new Vector3(...preset.target);
-      expect(pos.distanceTo(tgt)).toBeGreaterThan(4.0);
-      expect(Math.hypot(pos.x, pos.z)).toBeLessThan(SHAFT_WALL_RADIUS);
-      if (preset.fov !== undefined) {
-        expect(preset.fov).toBeGreaterThanOrEqual(35);
-        expect(preset.fov).toBeLessThanOrEqual(65);
-      }
-    }
   });
 });

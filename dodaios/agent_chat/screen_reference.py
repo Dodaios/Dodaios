@@ -223,10 +223,14 @@ async def screen_context_block(
     if saved:
         parts.append(f"The capture is saved in this chat's folder as {saved}; open it to look.")
     try:
-        from dodaios.core.image_references import get_store, instruction
+        from dodaios.core.image_references import chat_scope, get_store, instruction
 
         ref = get_store().add(
-            "chat:" + session_id, outcome.image, outcome.mime, source="screen"
+            chat_scope(session_id),
+            outcome.image,
+            outcome.mime,
+            source="screen",
+            fresh_scope="chat:" + session_id,
         )
         parts.append(instruction([ref]))
     except Exception:  # noqa: BLE001 — the reference id is a convenience for hand-offs

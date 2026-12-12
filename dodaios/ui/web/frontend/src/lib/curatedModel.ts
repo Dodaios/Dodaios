@@ -17,6 +17,8 @@ export interface CuratedModel {
    * provider ladder applies; [] = no effort pick for this model.
    */
   efforts?: string[];
+  /** Per-model default effort when it differs from the provider's default. */
+  default_effort?: string;
   /** A short note for the picker's hint ("retires 2026-08-31"). */
   note?: string;
   /** The model's family on a CLI that offers several vendors' models (Antigravity). */

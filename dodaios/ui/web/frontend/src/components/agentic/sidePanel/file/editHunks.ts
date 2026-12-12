@@ -4,11 +4,70 @@ import type { DiffHunk, DiffLine } from "@/components/agentic/sidePanel/explorer
 /** The marker a hunk shows when the file no longer holds the edited lines, so no line numbers are known. */
 export const UNPLACED_HUNK_HEADER = "⋯";
 
+/** Very large files stay as compact hunks so expanding them never stalls the panel. */
+const MAX_FULL_FILE_DIFF_LINES = 10_000;
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
 function fileLines(text: string): string[] {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   // A file ending in a newline has no empty last line.
   if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
   return lines;
+}
+
+/**
+ * Expand placed diff hunks into one continuous full-file view using the
+ * current text on disk, so the reader can scroll through the whole file while
+ * seeing removed and added lines in place. Falls back to `hunks` unchanged
+ * when any hunk is unplaced, overlaps, or exceeds the file length.
+ */
+export function expandFullFileHunks(hunks: DiffHunk[], text: string): DiffHunk[] {
+  if (!hunks.length) return hunks;
+  const lines = fileLines(text);
+  if (!lines.length || lines.length > MAX_FULL_FILE_DIFF_LINES) return hunks;
+
+  const parsed: Array<{ hunk: DiffHunk; oldStart: number; insertBefore: number; endNew: number }> = [];
+  for (const hunk of hunks) {
+    const match = HUNK_HEADER.exec(hunk.header);
+    if (!match) return hunks;
+    const oldStart = Number(match[1]);
+    const newStart = Number(match[3]);
+    const newCount = match[4] === undefined ? 1 : Number(match[4]);
+    const insertBefore = newCount === 0 ? newStart + 1 : newStart;
+    const endNew = newCount === 0 ? newStart : newStart + newCount - 1;
+    if (insertBefore < 1 || endNew > lines.length) return hunks;
+    parsed.push({ hunk, oldStart, insertBefore, endNew });
+  }
+  parsed.sort((a, b) => a.insertBefore - b.insertBefore || a.oldStart - b.oldStart);
+
+  const merged: DiffLine[] = [];
+  let cursorNew = 1;
+  let cursorOld = 1;
+  for (const { hunk, insertBefore } of parsed) {
+    if (insertBefore < cursorNew) return hunks;
+    while (cursorNew < insertBefore) {
+      merged.push({
+        kind: "ctx",
+        text: lines[cursorNew - 1],
+        old_no: cursorOld++,
+        new_no: cursorNew++,
+      });
+    }
+    for (const line of hunk.lines) {
+      merged.push(line);
+      if (line.kind !== "add") cursorOld = (line.old_no ?? cursorOld) + 1;
+      if (line.kind !== "del") cursorNew = (line.new_no ?? cursorNew) + 1;
+    }
+  }
+  while (cursorNew <= lines.length) {
+    merged.push({
+      kind: "ctx",
+      text: lines[cursorNew - 1],
+      old_no: cursorOld++,
+      new_no: cursorNew++,
+    });
+  }
+  return [{ header: "", lines: merged }];
 }
 
 /** Where `needle` starts in `lines`, looking from `from` first and then from the top; -1 when absent. */

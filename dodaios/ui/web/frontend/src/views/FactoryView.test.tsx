@@ -32,7 +32,6 @@ const source: OrderSource = {
 
 vi.mock("@/lib/graphDimension", () => ({ useWebglSupported: () => false, reportWebglLost: () => undefined }));
 vi.mock("@/components/factory/data/source", () => ({ fixtureWanted: () => true, orderSource: () => source }));
-vi.mock("@/components/factory/FactoryWorld", () => ({ FactoryWorld: () => { throw new Error("the world must not be built without WebGL"); } }));
 
 afterEach(() => {
   cleanup();

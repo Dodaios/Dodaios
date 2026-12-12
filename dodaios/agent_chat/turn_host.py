@@ -254,6 +254,9 @@ class TurnHost:
         # One kill-on-close container for every CLI: if the host dies, its
         # CLIs die with it instead of running on with nobody to read them.
         self._tree = make_process_tree("jarvis-turn-host")
+        from dodaios.agent_chat.turn_host_mcp_proxy import TurnHostMcpProxy
+
+        self._mcp_proxy = TurnHostMcpProxy()
 
     # ------------------------------------------------------------ lifecycle
     async def serve(self, state_path: Path) -> None:
@@ -261,24 +264,32 @@ class TurnHost:
             self._on_connect, host="127.0.0.1", port=0, limit=MAX_FRAME_BYTES
         )
         port = int(server.sockets[0].getsockname()[1])
+        mcp_proxy_port = await self._mcp_proxy.start()
         _write_state(
             state_path,
             {
                 "pid": os.getpid(),
                 "port": port,
+                "mcp_proxy_port": mcp_proxy_port,
                 "token": self._token,
                 "proto": PROTOCOL_VERSION,
                 "started_at": time.time(),
                 "boot_time": _boot_time(),
             },
         )
-        logger.info("Turn host listening on 127.0.0.1:{} (pid {})", port, os.getpid())
+        logger.info(
+            "Turn host listening on 127.0.0.1:{} (mcp proxy :{}, pid {})",
+            port,
+            mcp_proxy_port,
+            os.getpid(),
+        )
         idle = asyncio.create_task(self._idle_watch(), name="turn-host-idle")
         try:
             async with server:
                 await self._stop.wait()
         finally:
             idle.cancel()
+            await self._mcp_proxy.close()
             self._spool_unclaimed()
             _remove_state(state_path, os.getpid())
             for turn in self._turns.values():
@@ -293,7 +304,7 @@ class TurnHost:
             attached = self._client is not None and not self._client.closed
             now = time.monotonic()
             self._close_unwatched_stdin(now, attached)
-            if running or attached:
+            if running or attached or self._mcp_proxy.in_flight > 0:
                 self._idle_since = None
                 continue
             if self._idle_since is None:
@@ -373,6 +384,8 @@ class TurnHost:
         for turn in self._turns.values():
             turn.streaming = False
         self._client = client
+        if not self._turns:
+            self._mcp_proxy.set_app_connected(True)
         await client.send(
             {
                 "rid": hello.get("rid"),
@@ -380,6 +393,7 @@ class TurnHost:
                 "pid": os.getpid(),
                 "proto": PROTOCOL_VERSION,
                 "build": BUILD,
+                "mcp_proxy_port": self._mcp_proxy.port,
                 "turns": [turn.summary() for turn in self._turns.values()],
             }
         )
@@ -397,6 +411,7 @@ class TurnHost:
             client.close()
             if self._client is client:
                 self._client = None
+                self._mcp_proxy.set_app_connected(False)
                 for turn in self._turns.values():
                     turn.streaming = False
             logger.info(
@@ -404,44 +419,59 @@ class TurnHost:
                 sum(1 for turn in self._turns.values() if turn.alive),
             )
 
+    def _set_mcp_upstream(self, frame: dict[str, Any]) -> dict[str, Any]:
+        url = str(frame.get("url") or "")
+        ready = bool(frame.get("ready", True))
+        if url:
+            self._mcp_proxy.set_upstream(url, ready=ready)
+        elif ready:
+            self._mcp_proxy.set_app_connected(True)
+        return {"mcp_proxy_port": self._mcp_proxy.port}
+
+    async def _dispatch_op(
+        self, op: Any, frame: dict[str, Any], turn: HostedTurn | None
+    ) -> dict[str, Any] | None:
+        if op == "spawn":
+            return await self._spawn(frame)
+        if op == "write":
+            if turn is not None:
+                await _write_stdin(turn, str(frame.get("d", "")))
+            return {}
+        if op == "close_stdin":
+            if turn is not None:
+                _close_stdin(turn)
+            return {}
+        if op == "kill":
+            if turn is not None:
+                _kill(turn.proc)
+            return {}
+        if op == "ack":
+            if turn is not None:
+                turn.acked = max(turn.acked, int(frame.get("seq") or 0))
+            return None
+        if op == "release":
+            if turn is not None and not turn.alive:
+                self._turns.pop(turn.turn_id, None)
+            return {}
+        if op == "list":
+            return {"turns": [t.summary() for t in self._turns.values()]}
+        if op == "set_mcp_upstream":
+            return self._set_mcp_upstream(frame)
+        if op == "ping":
+            return {}
+        return {"ok": False, "error": f"unknown op {op!r}"}
+
     async def _handle(self, client: _Client, frame: dict[str, Any]) -> None:
         op = frame.get("op")
         rid = frame.get("rid")
         turn = self._turns.get(str(frame.get("id", "")))
         reply: dict[str, Any] | None
         try:
-            if op == "spawn":
-                reply = await self._spawn(frame)
-            elif op == "attach":
+            if op == "attach":
                 # Answers itself: the reply must precede the replayed lines.
                 await self._attach(client, rid, turn)
                 return
-            elif op == "write":
-                if turn is not None:
-                    await _write_stdin(turn, str(frame.get("d", "")))
-                reply = {}
-            elif op == "close_stdin":
-                if turn is not None:
-                    _close_stdin(turn)
-                reply = {}
-            elif op == "kill":
-                if turn is not None:
-                    _kill(turn.proc)
-                reply = {}
-            elif op == "ack":
-                if turn is not None:
-                    turn.acked = max(turn.acked, int(frame.get("seq") or 0))
-                reply = None
-            elif op == "release":
-                if turn is not None and not turn.alive:
-                    self._turns.pop(turn.turn_id, None)
-                reply = {}
-            elif op == "list":
-                reply = {"turns": [t.summary() for t in self._turns.values()]}
-            elif op == "ping":
-                reply = {}
-            else:
-                reply = {"ok": False, "error": f"unknown op {op!r}"}
+            reply = await self._dispatch_op(op, frame, turn)
         except Exception as exc:  # noqa: BLE001 - one bad request must not end the host
             logger.warning("Turn host: {} failed: {}", op, exc)
             reply = {"ok": False, "error": str(exc)}
@@ -458,6 +488,9 @@ class TurnHost:
         argv = [str(part) for part in frame.get("argv") or ()]
         if not argv:
             return {"ok": False, "error": "empty argv"}
+        upstream = str(frame.get("mcp_upstream") or "")
+        if upstream:
+            self._mcp_proxy.set_upstream(upstream, ready=True)
         # A turn host can outlive and be reattached by the desktop process that
         # created it.  In particular, an older host may still carry the PATH it
         # inherited before the Windows length guard was added.  Repair the
@@ -681,11 +714,29 @@ def claude_result_without_model_turn(obj: dict[str, Any]) -> bool:
     )
 
 
+def _acp_prompt_answer(text: str) -> bool:
+    """Whether ``text`` is an ACP JSON-RPC response to ``session/prompt`` (id 3)."""
+    if '"id"' not in text or '"method"' in text:
+        return False
+    try:
+        obj = json.loads(text)
+    except ValueError:  # a non-JSON line is not an ACP response
+        return False
+    return (
+        isinstance(obj, dict)
+        and obj.get("id") == 3
+        and "method" not in obj
+        and ("result" in obj or "error" in obj)
+    )
+
+
 def _is_answer(turn: HostedTurn, text: str) -> bool:
     """Whether this stdout line is the turn's answer (``close_stdin_on``).
 
     From it on, stdin is closed once no app reads the turn any more.
     """
+    if turn.close_stdin_on == "acp_prompt":
+        return _acp_prompt_answer(text)
     obj = _line_object(text)
     kind = str(obj.get("type") or "")
     if kind == "system" and obj.get("subtype") == "task_notification":

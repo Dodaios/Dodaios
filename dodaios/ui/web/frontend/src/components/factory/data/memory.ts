@@ -1,5 +1,4 @@
-import type { Carrier } from "../line/choreo";
-import type { ViewMode } from "../world/player";
+import type { Carrier, ViewMode } from "../types";
 
 /**
  * What the Factory remembers while the person is somewhere else in the app.

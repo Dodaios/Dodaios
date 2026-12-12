@@ -601,3 +601,178 @@ def test_refresh_offers_only_recent_pictures_inside_the_chat_folder(tmp_path, im
     assert len(refs) == 1
     [image] = image_store[0].resolve("chat:s", refs)
     assert image.data == png()
+
+
+async def test_side_thread_screenshot_resolves_across_side_and_parent_scopes(
+    delivery, monkeypatch, tmp_path, image_store
+):
+    """A screenshot attached in a side thread works under side, parent, or sibling scope."""
+    from dodaios.agent_chat import attachments, runner_brain, side_threads
+    from dodaios.agent_chat.service import AgentChatService
+    from dodaios.agent_chat.store import AgentChatStore
+    from dodaios.core.protocols import ChatTurn, current_chat_turn
+
+    async def describe(readable):
+        return [DropAnalysis(name, reference, "image") for name, _, reference in readable]
+
+    monkeypatch.setattr(attachments, "_analyze", describe)
+    monkeypatch.setattr(runner_brain, "brain_manager", lambda: None)
+    store, _now = image_store
+    tool, registry, ctx = delivery
+    data = png("green")
+    attached = await attachments.ingest(tmp_path, uploads=[("side.png", data)])
+
+    service = AgentChatService(AgentChatStore(tmp_path / "chat.sqlite"))
+    parent = service.store.create_session(
+        provider="fakeprov", model="", effort="", cwd=str(tmp_path), surface="jarvis",
+    )
+    service.store.set_lead_session_id(parent.session_id)
+    side_id = await side_threads.start(
+        service, parent.session_id, "Fix screenshot size", [a.to_dict() for a in attached]
+    )
+    await service.cancel(side_id)
+    side_events = service.store.list_events(side_id)
+    user_msg = next(ev["payload"] for ev in side_events if ev["kind"] == "user_message")
+    ref = re.search(r"img_[0-9a-f]{32}", user_msg["text"])[0]
+
+    # The side thread itself is asked to pick image_refs if it omits them.
+    side_ctx = ExecutionContext(
+        uuid4(), "Fix screenshot size", {"approval_ref": "agent-chat:" + side_id}, None
+    )
+    prompted = await tool.execute(
+        {"action": "create", "prompt": "Compact screenshots", "cli": "Codex"}, side_ctx
+    )
+    assert not prompted.success and prompted.output["status"] == "image_selection_required"
+
+    # A concurrent parent turn without its own screenshot is NOT blocked by the side thread's image.
+    parent_ctx = ExecutionContext(
+        uuid4(), "Unrelated task", {"approval_ref": "agent-chat:" + parent.session_id}, None
+    )
+    assert not store.available(
+        image_references.scope_for(parent_ctx.config),
+        fresh_only=True,
+        fresh_scope=image_references.fresh_scope_for(parent_ctx.config),
+    )
+
+    # Calling workspace-orchestrate with the side thread's image_ref succeeds under BOTH
+    # the side thread's own scope AND the parent's scope (e.g., workspace-file MCP runners).
+    parent_result, _ = await assignment(
+        delivery, parent_ctx, "create", [ref], prompt="Fix chat screenshot sizing via parent scope"
+    )
+    assert parent_result.success, parent_result
+    parent_img_path = Path(parent_result.output["deliveries"][0]["images"][0]["path"])
+    assert parent_img_path.read_bytes() == data  # noqa: ASYNC240 - tiny local test image
+
+    side_result, _ = await assignment(
+        delivery, side_ctx, "create", [ref], prompt="Fix chat screenshot sizing via side scope"
+    )
+    assert side_result.success, side_result
+    side_img_path = Path(side_result.output["deliveries"][0]["images"][0]["path"])
+    assert side_img_path.read_bytes() == data  # noqa: ASYNC240 - tiny local test image
+
+    # A sibling side thread of the same parent also resolves the image via current_chat_turn.
+    sibling_id = await side_threads.start(service, parent.session_id, "Sibling follow-up")
+    await service.cancel(sibling_id)
+    token = current_chat_turn.set(ChatTurn(sibling_id, "t-sib", "Sibling follow-up", True, "tr-1"))
+    try:
+        assert image_references.scope_for() == "chat:" + parent.session_id
+        resolved = store.resolve(image_references.scope_for(), [ref])
+        assert resolved[0].data == data
+    finally:
+        current_chat_turn.reset(token)
+
+    # A genuinely different conversation is still rejected.
+    other_ctx = ExecutionContext(
+        uuid4(), "Steal image", {"approval_ref": "agent-chat:completely-other-chat"}, None
+    )
+    rejected, _ = await assignment(delivery, other_ctx, "create", [ref], prompt="Try to reuse")
+    assert not rejected.success and "another conversation" in rejected.error
+    service.store.close()
+
+
+async def test_parent_and_side_thread_refresh_each_others_screenshots_after_restart(
+    delivery, monkeypatch, tmp_path, image_store
+):
+    """After a restart, parent and side threads both recover each other's screenshots and IDs."""
+    from dodaios.agent_chat import attachments, runner_brain, side_threads
+    from dodaios.agent_chat.service import AgentChatService
+    from dodaios.agent_chat.store import AgentChatStore
+
+    async def describe(readable):
+        return [DropAnalysis(name, reference, "image") for name, _, reference in readable]
+
+    monkeypatch.setattr(attachments, "_analyze", describe)
+    monkeypatch.setattr(runner_brain, "brain_manager", lambda: None)
+    _store, now = image_store
+    _tool, _registry, ctx = delivery
+    parent_png, side_png = png("red"), png("blue")
+    parent_att = await attachments.ingest(tmp_path, uploads=[("parent.png", parent_png)])
+    side_att = await attachments.ingest(tmp_path, uploads=[("side.png", side_png)])
+
+    service = AgentChatService(AgentChatStore(tmp_path / "chat.sqlite"))
+    parent = service.store.create_session(
+        provider="fakeprov", model="", effort="", cwd=str(tmp_path), surface="jarvis",
+    )
+    service.store.set_lead_session_id(parent.session_id)
+
+    await service.send(parent.session_id, "Parent screenshot", [a.to_dict() for a in parent_att])
+    await service.cancel(parent.session_id)
+    parent_msg = next(
+        ev["payload"] for ev in service.store.list_events(parent.session_id)
+        if ev["kind"] == "user_message"
+    )
+    parent_ref = re.search(r"img_[0-9a-f]{32}", parent_msg["text"])[0]
+
+    side_id = await side_threads.start(
+        service, parent.session_id, "Side screenshot", [a.to_dict() for a in side_att]
+    )
+    await service.cancel(side_id)
+    await side_threads._close(service, side_id, "done")
+    side_msg = next(
+        ev["payload"] for ev in service.store.list_events(side_id)
+        if ev["kind"] == "user_message"
+    )
+    side_ref = re.search(r"img_[0-9a-f]{32}", side_msg["text"])[0]
+
+    # Closing notice + replay carry the side thread's visual reference ID for later main turns.
+    finished = [
+        ev["payload"]
+        for ev in service.store.list_events(parent.session_id)
+        if ev["kind"] == "notice" and ev["payload"].get("kind") == side_threads.FINISHED
+    ]
+    assert finished and finished[-1].get("image_refs") == [side_ref]
+    assert side_ref in side_threads.replay(finished[-1])
+
+    # Simulate an app restart emptying both the image store and the in-memory parent cache.
+    now[0] += 300
+    fresh_store = image_references.ImageReferences(clock=lambda: now[0], schedule_expiry=False)
+    monkeypatch.setattr(image_references, "_STORE", fresh_store)
+    with image_references._SIDE_PARENTS_LOCK:
+        image_references._SIDE_PARENTS.clear()
+
+    # Even with the cache cleared, scope_for resolves the side thread through the store.
+    assert (
+        image_references.scope_for({"approval_ref": "agent-chat:" + side_id})
+        == "chat:" + parent.session_id
+    )
+
+    # Next message in the parent refreshes BOTH parent and side-thread screenshots.
+    await service.send(parent.session_id, "Spawn an agent for both screenshots")
+    await service.cancel(parent.session_id)
+    available_ids = {row["id"] for row in fresh_store.available("chat:" + parent.session_id)}
+    assert {parent_ref, side_ref} <= available_ids
+
+    # Both refs resolve cleanly from parent scope AND from a new side thread's scope.
+    parent_ctx = ExecutionContext(
+        ctx.trace_id, "Spawn for both", {"approval_ref": "agent-chat:" + parent.session_id}, None
+    )
+    res, _ = await assignment(
+        delivery, parent_ctx, "create", [parent_ref, side_ref], prompt="Fix both UI issues"
+    )
+    assert res.success, res
+    delivered = [
+        Path(row["path"]).read_bytes()  # noqa: ASYNC240 - tiny local test image
+        for row in res.output["deliveries"][0]["images"]
+    ]
+    assert delivered == [parent_png, side_png]
+    service.store.close()

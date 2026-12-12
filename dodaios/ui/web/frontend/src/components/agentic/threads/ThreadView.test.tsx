@@ -44,6 +44,7 @@ vi.mock("@/lib/chatLibraryApi", async (importOriginal) => ({
 }));
 
 import { ThreadView } from "./ThreadView";
+import { resetTypeaheadCache } from "@/components/agentchat/useComposerTypeahead";
 import { ThreadTree } from "./ThreadTree";
 import { setDraggedThread, useThreadChatStore } from "./threadModel";
 
@@ -79,6 +80,7 @@ function sessionRow(extra: Partial<AgentChatSession> = {}): AgentChatSession {
 }
 
 beforeEach(() => {
+  resetTypeaheadCache();
   localStorage.clear();
   vi.stubGlobal("WebSocket", FakeSocket);
   // The thread search's list (cmdk) measures itself; jsdom has no ResizeObserver.
@@ -471,6 +473,8 @@ describe("ThreadView", () => {
       store.ingest({ seq: 3, ts_ms: 1000, kind: "notice", payload: { kind: "message_queued", queue_id: "q1", text: "then update the docs" } });
     });
     expect((await screen.findByTestId("thread-queue")).textContent).toContain("1 queued");
+    // Queued follow-ups stay in the queue tray above the composer, never as a notice inside the transcript.
+    expect(screen.getByTestId("thread-timeline").textContent).not.toContain("then update the docs");
     fireEvent.click(screen.getByTestId("thread-queue-open"));
     const editor = screen.getByTestId("thread-queue-edit") as HTMLTextAreaElement;
     expect(editor.value).toBe("then update the docs");
@@ -486,6 +490,52 @@ describe("ThreadView", () => {
     const rows = screen.getAllByTestId("thread-queue-item");
     expect(rows).toHaveLength(1);
     expect(rows[0]?.textContent).toContain("then update the docs and the changelog");
+  });
+
+  it("shows attached images on queued messages when collapsed and expanded, and keeps them after editing", async () => {
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
+    api.fetchAgentChatSessions.mockResolvedValue([sessionRow()]);
+    api.fetchAgentChatQueue.mockResolvedValue({ paused: false, items: [] });
+    api.editQueuedMessage.mockResolvedValue(true);
+    render(<ThreadView onScreen />);
+    await waitFor(() => expect(useThreadChatStore.getState().draft.provider).toBe("claude-api"));
+    const store = useThreadChatStore.getState();
+    const attachment = { name: "shot.png", kind: "image", described_by: "vision", url: "/api/outputs/chat-media-1/shot.png" };
+    act(() => {
+      store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "refactor the parser" } });
+      store.ingest({ seq: 2, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t1", provider: "claude-api", model: "", effort: "high", runner: "claude-cli" } });
+      store.ingest({
+        seq: 3, ts_ms: 1000, kind: "notice",
+        payload: { kind: "message_queued", queue_id: "q1", text: "look at the red box", typed: "look at the red box", attachments: [attachment] },
+      });
+    });
+
+    // Collapsed row shows a compact thumbnail badge.
+    const badge = await screen.findByTestId("thread-queue-row-attachments");
+    expect(badge.querySelector("img")?.getAttribute("src")).toBe(attachment.url);
+
+    // Expanding shows the attachment strip above the editor and allows clearing text because the image stays.
+    fireEvent.click(screen.getByTestId("thread-queue-open"));
+    const thumb = screen.getByTestId("thread-queue-attachment-image");
+    expect(thumb.querySelector("img")?.getAttribute("src")).toBe(attachment.url);
+
+    const editor = screen.getByTestId("thread-queue-edit") as HTMLTextAreaElement;
+    expect(editor.value).toBe("look at the red box");
+    fireEvent.change(editor, { target: { value: "" } });
+    expect((screen.getByTestId("thread-queue-save") as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { fireEvent.click(screen.getByTestId("thread-queue-save")); });
+    expect(api.editQueuedMessage).toHaveBeenCalledWith("s1", "q1", "");
+
+    // Edited notice keeps the image and opens with empty typed text (not the filename fallback).
+    act(() => {
+      store.ingest({
+        seq: 4, ts_ms: 1100, kind: "notice",
+        payload: { kind: "message_queued", queue_id: "q1", text: "shot.png", typed: "", edited: true, attachments: [attachment] },
+      });
+    });
+    fireEvent.click(screen.getByTestId("thread-queue-open"));
+    expect((screen.getByTestId("thread-queue-edit") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.getByTestId("thread-queue-attachment-image").querySelector("img")?.getAttribute("src")).toBe(attachment.url);
   });
 
   it("puts an edit back into the box when its message started meanwhile", async () => {
@@ -886,5 +936,91 @@ describe("ThreadTree", () => {
     const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(before(screen.getByTestId("thread-row-s1"), lines[0])).toBe(true);
     expect(before(lines[0], screen.getByTestId("thread-row-s2"))).toBe(true);
+  });
+});
+
+describe("ThreadView switching smoothness", () => {
+  it("swaps between cached threads before paint and preserves overview layout when hidden at 0x0", async () => {
+    let width = 1600;
+    let height = 900;
+    let observerCallback: ResizeObserverCallback | null = null;
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => height);
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(cb: ResizeObserverCallback) { observerCallback = cb; }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+
+    const first = sessionRow({ session_id: "s1", title: "First chat" });
+    const second = sessionRow({ session_id: "s2", title: "Second chat" });
+    useThreadChatStore.setState({ sessions: [first, second] });
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" } });
+    useIdeSidePanelStore.setState({ open: false });
+
+    const view = render(<ThreadView onScreen />);
+    const store = useThreadChatStore.getState();
+    act(() => {
+      store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "hello from first" } });
+    });
+    expect(screen.getByText("hello from first")).toBeTruthy();
+    expect(screen.getByTestId("thread-overview")).toBeTruthy();
+
+    // Switch to second thread, populate it, then switch back to first:
+    // `useLayoutEffect` opens the cached session synchronously before paint.
+    act(() => { useIdeThreadsStore.getState().openThread("s2", "p1"); });
+    act(() => {
+      useThreadChatStore.getState().ingest({ seq: 1, ts_ms: 2000, kind: "user_message", payload: { text: "hello from second" } });
+    });
+    expect(screen.getByText("hello from second")).toBeTruthy();
+
+    act(() => { useIdeThreadsStore.getState().openThread("s1", "p1"); });
+    expect(useThreadChatStore.getState().activeSessionId).toBe("s1");
+    expect(screen.getByText("hello from first")).toBeTruthy();
+
+    // Hiding the view via display:none emits a 0x0 resize; it must be ignored
+    // so returning to Chat does not collapse and pop the overview card back in.
+    width = 0;
+    height = 0;
+    act(() => {
+      view.rerender(<ThreadView onScreen={false} />);
+      observerCallback?.([], {} as ResizeObserver);
+    });
+    expect(screen.getByTestId("thread-overview")).toBeTruthy();
+  });
+
+  it("forks the chat at a finished answer from the bottom action bar and opens the forked thread in the sidebar", async () => {
+    const src = sessionRow({ session_id: "s1", title: "Login work" });
+    const forked = sessionRow({ session_id: "s-fork", title: "Login work", forked_from: "s1" });
+    api.fetchAgentChatSessions.mockResolvedValue([forked, src]);
+    const origFetch = globalThis.fetch;
+    const forkCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/agent-chat/sessions/s1/fork" && init?.method === "POST") {
+        forkCalls.push({ url, body: JSON.parse(String(init.body ?? "{}")) as Record<string, unknown> });
+        return Promise.resolve(new Response(JSON.stringify(forked), { status: 201, headers: { "Content-Type": "application/json" } }));
+      }
+      return origFetch(input, init);
+    }));
+    useIdeThreadsStore.setState({ selection: { projectId: "p1", sessionId: "s1" }, projectOf: {} });
+    useThreadChatStore.setState({ activeSessionId: "s1", activeSession: src, sessions: [src] });
+    render(<ThreadView onScreen />);
+    const store = useThreadChatStore.getState();
+    act(() => {
+      store.ingest({ seq: 1, ts_ms: 1000, kind: "user_message", payload: { text: "Check login" } });
+      store.ingest({ seq: 2, ts_ms: 1000, kind: "turn_started", payload: { turn_id: "t1", provider: "claude-api", model: "", effort: "high", runner: "claude-cli" } });
+      store.ingest({ seq: 3, ts_ms: 1500, kind: "assistant_text", payload: { turn_id: "t1", message_id: "m1", text: "Looks good." } });
+      store.ingest({ seq: 4, ts_ms: 2000, kind: "turn_finished", payload: { turn_id: "t1", status: "done", duration_ms: 1000, usage: null, error: null } });
+    });
+
+    const forkBtn = await screen.findByTestId("thread-fork-turn");
+    fireEvent.click(forkBtn);
+
+    await waitFor(() => expect(useIdeThreadsStore.getState().selection).toEqual({ projectId: "p1", sessionId: "s-fork" }));
+    expect(forkCalls).toEqual([{ url: "/api/agent-chat/sessions/s1/fork", body: { title: "Login work", up_to_turn_id: "t1" } }]);
+    expect(useIdeThreadsStore.getState().projectOf["s-fork"]).toBe("p1");
+    expect(useThreadChatStore.getState().sessions.find((row) => row.session_id === "s-fork")?.forked_from).toBe("s1");
   });
 });

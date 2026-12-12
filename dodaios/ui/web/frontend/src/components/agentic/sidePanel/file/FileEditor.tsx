@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { Plus } from "lucide-react";
 
 import { SaveConflictError, saveTextFile, type LineEnding } from "@/components/agentic/editor/editorApi";
 import { languageFor } from "@/components/agentic/editor/editorModels";
@@ -6,6 +7,7 @@ import { EDITOR_OPTIONS, applyTheme, monaco } from "@/components/agentic/editor/
 import { fill, useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { discardDraft, getDraft, setDraft } from "./fileDrafts";
+import { InlineCommentComposer } from "./InlineCommentBox";
 
 /** What the editor hands back once a save reached the disk, so the tab's own copy stays current. */
 export interface SavedFile {
@@ -38,6 +40,7 @@ export default function FileEditor({
   line,
   onSaved,
   onReload,
+  review,
 }: {
   workspaceId: string;
   /** The path the server reads and writes the file by. */
@@ -51,6 +54,16 @@ export default function FileEditor({
   onSaved: (saved: SavedFile) => void;
   /** Read the file from disk again, dropping the unsaved text. */
   onReload: () => void;
+  review?: {
+    displayPath: string;
+    onAddComment: (input: {
+      startLine: number;
+      endLine: number;
+      side: "new";
+      codeSnippet: string;
+      comment: string;
+    }) => void;
+  };
 }) {
   const t = useT();
   const host = useRef<HTMLDivElement>(null);
@@ -66,6 +79,8 @@ export default function FileEditor({
   const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
+  const [hoverGutter, setHoverGutter] = useState<{ line: number; top: number; left: number } | null>(null);
+  const [commentRange, setCommentRange] = useState<{ startLine: number; endLine: number; snippet: string; rawCode: string } | null>(null);
   const save = useRef<(overwrite?: boolean) => Promise<void>>(async () => {});
 
   save.current = async (overwrite = false) => {
@@ -157,12 +172,23 @@ export default function FileEditor({
     });
     editorRef.current = editor;
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void save.current());
+    const moveListener = editor.onMouseMove((event) => {
+      const lineNumber = event.target.position?.lineNumber;
+      if (!lineNumber) return;
+      const top = editor.getTopForLineNumber(lineNumber) - editor.getScrollTop();
+      if (top < 0) { setHoverGutter(null); return; }
+      const left = Math.max(4, editor.getLayoutInfo().contentLeft - 22);
+      setHoverGutter((prev) => (prev && prev.line === lineNumber && prev.top === top && prev.left === left ? prev : { line: lineNumber, top, left }));
+    });
+    const scrollListener = editor.onDidScrollChange(() => setHoverGutter(null));
     if (line && line > 0) {
       const target = Math.min(line, model.getLineCount());
       editor.setPosition({ lineNumber: target, column: 1 });
       editor.revealLineInCenter(target);
     }
     return () => {
+      moveListener.dispose();
+      scrollListener.dispose();
       listener.dispose();
       editor.dispose();
       model.dispose();
@@ -201,7 +227,67 @@ export default function FileEditor({
           )}
         </div>
       )}
-      <div ref={host} onContextMenu={keepContextMenu} data-testid="side-file-editor-host" className="min-h-0 flex-1" />
+      {commentRange && review && (
+        <div className="shrink-0 border-b border-border/60 bg-background/80 py-1">
+          <InlineCommentComposer
+            displayPath={review.displayPath}
+            startLine={commentRange.startLine}
+            endLine={commentRange.endLine}
+            codeForSuggestion={commentRange.rawCode}
+            onCancel={() => setCommentRange(null)}
+            onSubmit={(comment) => {
+              review.onAddComment({
+                startLine: commentRange.startLine,
+                endLine: commentRange.endLine,
+                side: "new",
+                codeSnippet: commentRange.snippet,
+                comment,
+              });
+              setCommentRange(null);
+            }}
+          />
+        </div>
+      )}
+      <div
+        className="relative min-h-0 flex-1"
+        onMouseLeave={() => setHoverGutter(null)}
+      >
+        <div ref={host} onContextMenu={keepContextMenu} data-testid="side-file-editor-host" className="h-full w-full" />
+        {review && hoverGutter && (
+          <button
+            type="button"
+            data-testid="editor-line-comment-trigger"
+            aria-label={t("ide_side_panel.file_comments.add_line_aria")}
+            title={t("ide_side_panel.file_comments.add_line_title")}
+            style={{ top: hoverGutter.top, left: hoverGutter.left }}
+            onClick={() => {
+              const editor = editorRef.current;
+              const model = editor?.getModel();
+              const sel = editor?.getSelection();
+              let startLine = hoverGutter.line;
+              let endLine = hoverGutter.line;
+              if (sel && !sel.isEmpty() && hoverGutter.line >= sel.startLineNumber && hoverGutter.line <= sel.endLineNumber) {
+                startLine = sel.startLineNumber;
+                endLine = sel.endLineNumber;
+              }
+              const snippetLines: string[] = [];
+              const rawLines: string[] = [];
+              if (model) {
+                const max = Math.min(endLine, startLine + 11);
+                for (let n = startLine; n <= max; n++) {
+                  const content = model.getLineContent(n);
+                  snippetLines.push(`${n} | ${content}`);
+                  rawLines.push(content);
+                }
+              }
+              setCommentRange({ startLine, endLine, snippet: snippetLines.join("\n"), rawCode: rawLines.join("\n") });
+            }}
+            className="absolute z-10 inline-flex h-[19px] w-[19px] items-center justify-center rounded-[5px] bg-[#1f6feb] text-white shadow-sm transition-transform hover:scale-110 hover:bg-[#388bfd] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#388bfd]"
+          >
+            <Plus className="h-3 w-3 stroke-[2.75]" aria-hidden />
+          </button>
+        )}
+      </div>
     </div>
   );
 }

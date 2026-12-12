@@ -6,10 +6,7 @@ import { cn } from "@/lib/utils";
 
 import type { FactoryOrder } from "../data/orders";
 import { WORKSHOP_IDS, type WorkshopId } from "../data/workshopRouter";
-import type { Say } from "../line/plateArt";
-import type { CameraMode } from "../world/cameraRig";
-import type { HudState, Prompt } from "../world/engine";
-import { hashUnit } from "../world/textures";
+import { hashUnit, type CameraMode, type HudState, type Prompt, type Say } from "../types";
 
 export interface HudProps {
   say: Say;

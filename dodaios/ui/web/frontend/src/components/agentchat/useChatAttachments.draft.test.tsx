@@ -109,10 +109,17 @@ describe("held files across unmounts", () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { uploaded = resolve; })));
     const blank = renderHook(() => useChatAttachments(TARGET, () => {}, { owner, key: "" }));
     act(() => blank.result.current.attachFiles([png()]));
+    expect(blank.result.current.pending).toHaveLength(1);
+    expect(blank.result.current.pending[0].previewUrl).toBe("blob:shot");
     act(() => moveHeldFiles(owner, "", "created"));
     const assigned = renderHook(() => useChatAttachments({ ...TARGET, sessionId: "created" }, () => {}, { owner, key: "created" }));
+    expect(blank.result.current.pending).toEqual([]);
+    expect(assigned.result.current.pending).toHaveLength(1);
+    expect(assigned.result.current.pending[0].previewUrl).toBe("blob:shot");
     await act(async () => uploaded(new Response(JSON.stringify({ attachments: [SHOT], cwd: "C:\\work" }))));
     await waitFor(() => expect(assigned.result.current.attachments).toEqual([SHOT]));
+    expect(assigned.result.current.pending).toEqual([]);
+    expect(assigned.result.current.previews).toEqual({ "shot.png": "blob:shot" });
     expect(blank.result.current.attachments).toEqual([]);
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     const freshBlank = renderHook(() => useChatAttachments(TARGET, () => {}, { owner, key: "" }));

@@ -8670,6 +8670,22 @@ DODAIOS_INK = hexc("#111114")
 DODAIOS_WHITE = hexc("#f4f4f6")
 DODAIOS_SMOKE = hexc("#c9cdd6")
 DODAIOS_SMOKE_DARK = hexc("#8d95a6")
+DODAIOS_CYAN = hexc("#67e8f9")
+DODAIOS_CYAN_GLOW = hexc("#d8fbff")
+DODAIOS_MINT = hexc("#6ee7b7")
+DODAIOS_MINT_GLOW = hexc("#d1fae5")
+DODAIOS_GOLD = hexc("#ffd23f")
+DODAIOS_GOLD_CORE = hexc("#fff8d6")
+DODAIOS_GLASS = hexc("#93c5fd")
+DODAIOS_GLASS_LIGHT = hexc("#e0f2fe")
+DODAIOS_SCROLL = hexc("#eef2ff")
+DODAIOS_SCROLL_EDGE = hexc("#94a3b8")
+DODAIOS_WRENCH = hexc("#cbd5e1")
+DODAIOS_WRENCH_DARK = hexc("#64748b")
+DODAIOS_COFFEE = hexc("#7c4a2d")
+DODAIOS_MUG = hexc("#f4efe6")
+DODAIOS_MUG_SHADE = hexc("#c9c0b2")
+DODAIOS_MUG_BAND = hexc("#38bdf8")
 #: The left eye is the far one of a face turned a little away: a pixel shorter.
 DODAIOS_EYE_FAR = EyeStyle(w=3, h=5, iris=DODAIOS_WHITE, glint=None, lid=DODAIOS_WHITE)
 DODAIOS_EYE_NEAR = EyeStyle(w=4, h=6, iris=DODAIOS_WHITE, glint=None, lid=DODAIOS_WHITE)
@@ -8696,6 +8712,8 @@ _DODAIOS_LOOKS = {
     "up_left": (-1, -1),
     "up_right": (1, -1),
     "down": (-1, 1),
+    "down_left": (-2, 1),
+    "down_right": (0, 1),
 }
 
 #: Idle over the seven loop cells: the hood's tip twitches, the cape stirs.
@@ -8703,8 +8721,52 @@ _DODAIOS_IDLE_TIP = (0, 0, 0, -1, -1, 0, 0)
 _DODAIOS_IDLE_CAPE = (0, 0, 1, 1, 0, -1, 0)
 #: Listening: the tip perks up towards the sound and holds.
 _DODAIOS_LISTEN_TIP = (-1, -2, -3, -3, -2, -2)
-#: Thinking: the tip wags slowly up and down.
+#: Thinking: thoughtful sway, breathing lift, hood tip curling up and down.
 _DODAIOS_THINK_TIP = (0, -1, -2, -1, 0, 1, 2, 1)
+_DODAIOS_THINK_DX = (0, 0, -1, -1, 0, 1, 1, 0)
+_DODAIOS_THINK_STRETCH = (0, 0, 1, 1, 0, 0, 1, 0)
+_DODAIOS_THINK_CAPE = (0, -1, -1, 0, 1, 1, 0, 0)
+_DODAIOS_THINK_EYES = (
+    "up_left",
+    "up_left",
+    "up_left",
+    "up_right",
+    "up_right",
+    "up_right",
+    "open",
+    "up_left",
+)
+#: Working: rhythmic typing lean-in, keystroke squash-stretch, hood & cape flutter.
+_DODAIOS_WORK_DX = (4, 3, 3, 4, 4, 3, 3, 4)
+_DODAIOS_WORK_DY = (0, 1, 0, 0, 0, 1, 0, 0)
+_DODAIOS_WORK_STRETCH = (0, -1, 1, 0, 0, -1, 1, 0)
+_DODAIOS_WORK_TIP = (0, 1, -1, -2, 0, 1, -2, -1)
+_DODAIOS_WORK_CAPE = (0, -1, -3, -2, 0, -2, -4, -1)
+_DODAIOS_WORK_EYES = (
+    "down_left",
+    "down",
+    "down_left",
+    "down_right",
+    "down_left",
+    "down",
+    "down_right",
+    "down",
+)
+#: Searching: active lean with the magnifying glass and a perk-up on discovery.
+_DODAIOS_SEARCH_DX = (-2, -1, 0, 1, 2, 1, 0, -1)
+_DODAIOS_SEARCH_STRETCH = (0, 0, 1, 0, -1, 0, 1, 0)
+_DODAIOS_SEARCH_TIP = (1, 0, -1, -2, -3, -2, -1, 0)
+_DODAIOS_SEARCH_CAPE = (1, 0, -1, -2, -3, -2, -1, 0)
+_DODAIOS_SEARCH_EYES = (
+    "look_left",
+    "look_left",
+    "open",
+    "look_right",
+    "wide",
+    "look_right",
+    "open",
+    "look_left",
+)
 #: Success: a lower hop than the shared one (the hood is tall), and the cape
 #: trails it: still rising while the body falls, flapping down on landing.
 _DODAIOS_HOP = (0, -2, -3, -4, -3, -2, 0, 0)
@@ -8716,8 +8778,26 @@ _DODAIOS_TALK_CAPE = (0, 0, -1, -2)
 
 def dodaios_pose(state: str, i: int) -> Pose:
     pose = base_pose(state, i)
-    if state in ("thinking", "sleeping", "searching"):
+    if state == "thinking":
+        return Pose(
+            state,
+            i,
+            dx=_DODAIOS_THINK_DX[i],
+            eyes=_DODAIOS_THINK_EYES[i],
+            mouth="rest",
+            stretch=_DODAIOS_THINK_STRETCH[i],
+        )
+    if state == "sleeping":
         return replace(pose, mouth="rest")
+    if state == "searching":
+        return Pose(
+            state,
+            i,
+            dx=_DODAIOS_SEARCH_DX[i],
+            eyes=_DODAIOS_SEARCH_EYES[i],
+            mouth="rest",
+            stretch=_DODAIOS_SEARCH_STRETCH[i],
+        )
     if state == "success":
         return Pose(
             state,
@@ -8728,8 +8808,15 @@ def dodaios_pose(state: str, i: int) -> Pose:
             stretch=_DODAIOS_HOP_STRETCH[i],
         )
     if state == "working":
-        # Shifted right to make room for its laptop; eyes down on the screen.
-        return Pose(state, i, dx=3, dy=WORK_BOB[i], eyes="down", mouth="rest")
+        return Pose(
+            state,
+            i,
+            dx=_DODAIOS_WORK_DX[i],
+            dy=_DODAIOS_WORK_DY[i],
+            eyes=_DODAIOS_WORK_EYES[i],
+            mouth="rest",
+            stretch=_DODAIOS_WORK_STRETCH[i],
+        )
     if state == "held":
         return Pose(state, i, dx=HELD_SWAY[i], dy=-3, eyes="wide", mouth="open")
     return pose
@@ -8785,8 +8872,14 @@ def _dodaios_look(pose: Pose) -> tuple[int, int, int, int]:
     i = pose.i
     if pose.act:
         tips = _DODAIOS_ACT_TIP.get(pose.act)
-        lift = _DODAIOS_GUST_LIFT[i] if pose.act == "cape_gust" else 0
-        return (tips[i] if tips else 0, lift, 0, 0)
+        lifts = _DODAIOS_ACT_CAPE_LIFT.get(pose.act)
+        reaches = _DODAIOS_ACT_CAPE_REACH.get(pose.act)
+        return (
+            tips[i] if tips else 0,
+            lifts[i] if lifts else 0,
+            reaches[i] if reaches else 0,
+            0,
+        )
     if pose.state == "idle":
         if i >= len(_DODAIOS_IDLE_TIP):
             return (0, 0, 0, 0)
@@ -8794,7 +8887,7 @@ def _dodaios_look(pose: Pose) -> tuple[int, int, int, int]:
     if pose.state == "listening":
         return (_DODAIOS_LISTEN_TIP[i], 0, 0, 0)
     if pose.state == "thinking":
-        return (_DODAIOS_THINK_TIP[i], 0, 0, 0)
+        return (_DODAIOS_THINK_TIP[i], _DODAIOS_THINK_CAPE[i], 0, 0)
     if pose.state == "talking":
         return (0, _DODAIOS_TALK_CAPE[i], 0, 0)
     if pose.state == "success":
@@ -8804,7 +8897,9 @@ def _dodaios_look(pose: Pose) -> tuple[int, int, int, int]:
     if pose.state == "sleeping":
         return (3, 2, -1, 0)
     if pose.state == "working":
-        return (0, 1, -3, 0)
+        return (_DODAIOS_WORK_TIP[i], _DODAIOS_WORK_CAPE[i], -4, 0)
+    if pose.state == "searching":
+        return (_DODAIOS_SEARCH_TIP[i], _DODAIOS_SEARCH_CAPE[i], -2, 0)
     if pose.state == "held":
         # Picked up by the hood: the tip is pulled up, cape and feet hang.
         return (-3, 5, -4, 2)
@@ -8842,6 +8937,12 @@ def _dodaios_mouth(f: Frame, style: str) -> None:
     f.paint(from_rows(16, 30 - len(rows), rows), DODAIOS_WHITE)
 
 
+def _dodaios_mitten(f: Frame, cx: int, cy: int) -> None:
+    """A small hooded hand/mitten matching the figure's black-with-white-rim palette."""
+    hand = rounded_rect(cx - 2, cy - 1, cx + 1, cy + 1, 1)
+    f.part(hand, shade(hand, DODAIOS_INK, rim=DODAIOS_WHITE))
+
+
 def draw_dodaios(f: Frame, pose: Pose) -> None:
     tip, lift, reach, drop = _dodaios_look(pose)
     with f.offset(pose.dx, pose.dy):
@@ -8856,34 +8957,115 @@ def draw_dodaios(f: Frame, pose: Pose) -> None:
 
 
 def _dodaios_thinking_fx(f: Frame, pose: Pose) -> None:
-    """Three dots beside the hood, hopping up one after the other."""
-    up = pose.i // 2
+    """Three hopping thought dots beside the hood with a bright idea glint."""
+    i = pose.i
+    up = (i // 2) % 3
     for k in range(3):
-        x, y = 37 + 4 * k, 22 - (2 if k == up else 0)
+        x, y = 37 + 3 * k, 21 - (2 if k == up else 0)
         f.part(rect(x, y, x + 1, y + 1), FX_WHITE if k == up else FX_DIM)
+    # A small cyan thought spark drifts above the active dot.
+    sx = 37 + 3 * up
+    sy = 16 - (i % 2)
+    f.paint({(sx, sy), (sx + 1, sy)}, DODAIOS_CYAN if i % 2 == 0 else DODAIOS_CYAN_GLOW)
 
 
 def _dodaios_success_fx(f: Frame, pose: Pose) -> None:
     fx_sparkles(f, pose.i, DODAIOS_ANCHORS.sparkles, DODAIOS_SPARK)
 
 
-def _dodaios_working_fx(f: Frame, pose: Pose) -> None:
-    """A laptop at the figure's feet: key ticks above it, code chips rising beside it."""
-    i = pose.i
-    x, y = 4, 34
-    lid = rounded_rect(x, y, x + 11, y + 7, 1)
+#: Rising activity particles above the laptop (kept cleanly in the left air space,
+#: never overlapping the face): (x_offset, base_y, phase, color_a, color_b).
+_DODAIOS_SPARK_STREAMS = (
+    (2, 29, 0, DODAIOS_MINT, DODAIOS_MINT_GLOW),
+    (6, 27, 2, DODAIOS_CYAN, DODAIOS_CYAN_GLOW),
+    (9, 28, 4, DODAIOS_GOLD, DODAIOS_GOLD_CORE),
+    (4, 26, 6, DODAIOS_CYAN, FX_WHITE),
+)
+#: Alternating left/right typing mitten vertical positions right above the keyboard.
+_DODAIOS_HAND_L_Y = (32, 35, 33, 35, 32, 35, 34, 32)
+_DODAIOS_HAND_R_Y = (35, 32, 35, 33, 35, 32, 33, 35)
+
+
+def _draw_dodaios_laptop(f: Frame, i: int, *, turbo: bool = False) -> None:
+    """Crisp pixel laptop at the figure's feet with typing hands, screen glow, and sparks."""
+    x, y = 3, 34
+    # Animated hooded mittens tapping behind the laptop lid.
+    lh_y = _DODAIOS_HAND_L_Y[(i * 2) % 8] if turbo else _DODAIOS_HAND_L_Y[i]
+    rh_y = _DODAIOS_HAND_R_Y[(i * 2) % 8] if turbo else _DODAIOS_HAND_R_Y[i]
+    _dodaios_mitten(f, x + 9, lh_y)
+    _dodaios_mitten(f, x + 14, rh_y)
+
+    lid = rounded_rect(x, y, x + 12, y + 7, 1)
     f.part(lid, shade(lid, LAPTOP_LID, light=LAPTOP_LID_LIGHT, dark=LAPTOP_LID, dark_depth=1))
-    f.paint(rect(x + 5, y + 3, x + 6, y + 4), LAPTOP_LOGO if i % 4 != 3 else LAPTOP_LID_LIGHT)
-    base = rect(x - 2, y + 8, x + 13, y + 9)
+    # Glowing emblem on the lid back, pulsing brighter on active keystrokes.
+    active_tap = turbo or (i % 4 != 3)
+    logo_color = DODAIOS_CYAN_GLOW if (turbo and i % 2 == 0) else (
+        DODAIOS_CYAN if active_tap else LAPTOP_LID_LIGHT
+    )
+    f.paint(rect(x + 5, y + 3, x + 7, y + 4), logo_color)
+    base = rect(x - 1, y + 8, x + 14, y + 9)
     f.part(base, {p: (LAPTOP_BASE if p[1] == y + 8 else LAPTOP_BASE_DARK) for p in base})
+
+    # Screen glow spilling over the top rim of the lid.
     ticks = _KEY_TICKS[i % len(_KEY_TICKS)]
-    if ticks:
-        f.paint(rect(x + 2, y - 1, x + 9, y - 1), SCREEN_GLOW)
+    if active_tap or ticks:
+        glow = DODAIOS_CYAN_GLOW if turbo else SCREEN_GLOW
+        f.paint(rect(x + 2, y - 1, x + 10, y - 1), glow)
+    # Keystroke impact sparks popping right above the keyboard.
     for dx, dy in ticks:
-        tx = x + min(dx, 10)
+        tx = x + min(dx, 9)
         f.paint({(tx, y + dy - 1), (tx, y + dy - 2)}, FX_WHITE)
+    if turbo:
+        tx = x + 2 + ((i * 3) % 7)
+        f.paint({(tx, y - 3), (tx, y - 4)}, DODAIOS_GOLD_CORE)
+
+    # Multi-stream floating spark/activity particles rising cleanly in the left air space.
+    for sx_off, base_y, phase, col_a, col_b in _DODAIOS_SPARK_STREAMS:
+        age = (i + phase) % 8
+        if age >= 6 and not turbo:
+            continue
+        px = x + sx_off - (1 if age in (3, 4) else 0)
+        py = base_y - age * 2
+        if py < 6 or px < 2 or px > 12:
+            continue
+        if age in (1, 2):
+            # Crisp 3x3 cross sparkle at peak visibility.
+            f.paint({(px, py)}, col_b)
+            f.paint({(px - 1, py), (px + 1, py), (px, py - 1), (px, py + 1)}, col_a)
+        else:
+            f.paint({(px, py)}, col_a)
+
+    # Compact rising code chevron near the left edge (kept well inside bounds).
     glyph = _CODE_GLYPHS[(i // 4) % len(_CODE_GLYPHS)]
-    f.glyph(1, y - 5 - 2 * (i % 4), glyph, {"#": CODE_CHIP})
+    gx = 1 if i % 2 == 0 else 2
+    gy = y - 6 - 2 * (i % 4)
+    f.glyph(gx, gy, glyph, {"#": DODAIOS_MINT if not turbo else DODAIOS_CYAN})
+
+
+def _dodaios_working_fx(f: Frame, pose: Pose) -> None:
+    """Lively laptop typing with mittens, screen glow, and rising spark particles."""
+    _draw_dodaios_laptop(f, pose.i, turbo=False)
+
+
+def _dodaios_searching_fx(f: Frame, pose: Pose) -> None:
+    """High-contrast magnifying glass held by a little mitten, sweeping with a clue glint."""
+    i = pose.i
+    sweep = (-7, -5, -1, 3, 6, 3, -1, -5)
+    gx = 18 + sweep[i]
+    gy = 33 + (0 if i in (2, 4, 6) else 1)
+    # Little hand gripping the handle.
+    _dodaios_mitten(f, gx + 6, gy + 6)
+    handle = thick(line(gx + 3, gy + 3, gx + 6, gy + 6))
+    f.part(handle, MAGNIFIER_HANDLE)
+    lens = ellipse(gx, gy, 3.2, 3.2)
+    ring = ellipse(gx, gy, 4.4, 4.4) - lens
+    f.paint(lens, DODAIOS_GLASS)
+    f.paint({(gx - 2, gy - 1), (gx - 1, gy - 2), (gx - 1, gy - 1)}, DODAIOS_GLASS_LIGHT)
+    f.paint({(gx - 2, gy - 2)}, MAGNIFIER_GLINT)
+    f.part(ring, shade(ring, MAGNIFIER_RIM, light=FX_WHITE, dark=MAGNIFIER_RIM_DARK, dark_depth=1))
+    # Bright discovery star-sparkle when the magnifier spots a clue.
+    if i in (4, 5):
+        fx_sparkles(f, 1 if i == 4 else 2, ((gx + 5, gy - 6, 0),))
 
 
 def _dodaios_held_fx(f: Frame, pose: Pose) -> None:
@@ -8895,8 +9077,9 @@ def _dodaios_held_fx(f: Frame, pose: Pose) -> None:
     f.paint(line(x, 28, x, 33) | line(x + step, 29, x + step, 32), ARC_FADE)
 
 
-# Dodaios's idle acts: a gust takes the cape, the hood comes down over the
-# eyes, a look around, a smoke bomb, and nodding off for a second.
+# Dodaios's acts: five idle acts plus five dedicated working variations
+# (turbo typing, building with wrench & sparks, reading a glowing code scroll,
+# an "Aha!" lightbulb moment, and a cozy coffee sip break).
 
 _DODAIOS_GUST_LIFT = (0, -2, -5, -7, -7, -5, -2, 0)
 #: Hood tip per act frame.
@@ -8905,6 +9088,25 @@ _DODAIOS_ACT_TIP = {
     "peekaboo": (0, 1, 2, 2, 2, 1, -2, 0),
     "look_around": (1, 1, 0, -1, -1, -2, -2, 0),
     "nod_off": (0, 1, 2, 3, 4, -3, -1, 0),
+    "work_turbo": (-1, -2, -3, -2, -3, -2, -3, -1),
+    "work_build": (0, -2, 1, 0, -2, 1, -1, 0),
+    "work_read": (0, 1, 1, 0, 1, 1, 0, 0),
+    "work_eureka": (1, 1, -3, -4, -3, -2, -1, 0),
+    "work_sip": (0, 0, -1, -1, -1, 0, -2, 0),
+}
+_DODAIOS_ACT_CAPE_LIFT = {
+    "cape_gust": _DODAIOS_GUST_LIFT,
+    "work_turbo": (-2, -4, -5, -3, -5, -4, -5, -2),
+    "work_build": (0, -2, 1, 0, -3, 1, -1, 0),
+    "work_read": (0, 0, -1, -1, 0, 0, -1, 0),
+    "work_eureka": (0, 0, -3, -5, -5, -3, 0, 0),
+    "work_sip": (0, 0, 0, 1, 1, 0, -1, 0),
+}
+_DODAIOS_ACT_CAPE_REACH = {
+    "work_turbo": (-3, -2, -1, -2, -1, -2, -1, -3),
+    "work_build": (-3, -3, -3, -3, -3, -3, -3, -3),
+    "work_read": (-3, -3, -3, -3, -3, -3, -3, -3),
+    "work_sip": (-2, -2, -2, -2, -2, -2, -2, -2),
 }
 _DODAIOS_PEEK_EYES = ("open", "closed", "hidden", "hidden", "peek", "peek", "wide", "open")
 _DODAIOS_PEEK_STRETCH = (0, -1, -1, -1, -1, 0, 1, 0)
@@ -8981,6 +9183,252 @@ def _dodaios_nod_fx(f: Frame, pose: Pose) -> None:
         f.paint(line(38, 21, 41, 19) | line(38, 25, 42, 25), ARC)
 
 
+# -- Dedicated working acts ---------------------------------------------------
+
+_DODAIOS_TURBO_DX = (3, 2, 3, 2, 3, 2, 3, 4)
+_DODAIOS_TURBO_DY = (0, 1, 0, 1, 0, 1, 0, 0)
+_DODAIOS_TURBO_STRETCH = (-1, 1, -1, 1, -1, 1, 0, 0)
+_DODAIOS_TURBO_EYES = (
+    "down_left",
+    "down_right",
+    "down_left",
+    "wide",
+    "down_right",
+    "down_left",
+    "down",
+    "down_left",
+)
+
+
+def _dodaios_work_turbo_pose(i: int) -> Pose:
+    return Pose(
+        "idle",
+        i,
+        dx=_DODAIOS_TURBO_DX[i],
+        dy=_DODAIOS_TURBO_DY[i],
+        eyes=_DODAIOS_TURBO_EYES[i],
+        stretch=_DODAIOS_TURBO_STRETCH[i],
+    )
+
+
+def _dodaios_work_turbo_fx(f: Frame, pose: Pose) -> None:
+    """Rapid-fire typing burst at the laptop with speed lines behind the cape."""
+    i = pose.i
+    _draw_dodaios_laptop(f, i, turbo=True)
+    # Crisp cyan/white speed streaks trailing behind the cape.
+    y1 = 19 + (i % 3) * 2
+    y2 = 27 + ((i + 1) % 3) * 2
+    f.paint(rect(41, y1, 45, y1), DODAIOS_CYAN if i % 2 == 0 else FX_WHITE)
+    f.paint(rect(42, y2, 46, y2), DODAIOS_MINT if i % 2 == 1 else DODAIOS_CYAN_GLOW)
+
+
+_DODAIOS_BUILD_DX = (3, 4, 2, 3, 4, 2, 3, 3)
+_DODAIOS_BUILD_DY = (0, -1, 1, 0, -1, 1, 0, 0)
+_DODAIOS_BUILD_STRETCH = (0, 1, -1, 0, 1, -1, 1, 0)
+_DODAIOS_BUILD_EYES = (
+    "down_left",
+    "open",
+    "down",
+    "down_left",
+    "open",
+    "happy",
+    "happy",
+    "down_left",
+)
+
+
+def _dodaios_work_build_pose(i: int) -> Pose:
+    return Pose(
+        "idle",
+        i,
+        dx=_DODAIOS_BUILD_DX[i],
+        dy=_DODAIOS_BUILD_DY[i],
+        eyes=_DODAIOS_BUILD_EYES[i],
+        mouth="smile" if i in (5, 6) else "rest",
+        stretch=_DODAIOS_BUILD_STRETCH[i],
+    )
+
+
+def _dodaios_work_build_fx(f: Frame, pose: Pose) -> None:
+    """Tinkering on a glowing cube/module with a pixel wrench and bright weld sparks."""
+    i = pose.i
+    # Small glowing work block at bottom-left.
+    block = rounded_rect(3, 37, 11, 43, 1)
+    f.part(block, shade(block, LAPTOP_LID, light=LAPTOP_LID_LIGHT, dark=LAPTOP_LID, dark_depth=1))
+    core = DODAIOS_GOLD if i in (2, 5) else DODAIOS_CYAN
+    f.paint(rect(6, 39, 8, 41), core)
+
+    # Pixel wrench swinging up on frames 1 & 4, striking on frames 2 & 5.
+    raised = i in (1, 4)
+    strike = i in (2, 5)
+    if raised:
+        shaft = thick(line(12, 30, 16, 23))
+        head = rect(14, 20, 18, 23) - {(16, 20), (16, 21)}
+        _dodaios_mitten(f, 13, 31)
+    elif strike:
+        shaft = thick(line(8, 35, 14, 32))
+        head = rect(6, 33, 9, 36) - {(6, 34)}
+        _dodaios_mitten(f, 15, 33)
+    else:
+        shaft = thick(line(10, 33, 15, 28))
+        head = rect(9, 29, 12, 32) - {(9, 30)}
+        _dodaios_mitten(f, 15, 31)
+    wrench = shaft | head
+    f.part(
+        wrench,
+        shade(wrench, DODAIOS_WRENCH, light=FX_WHITE, dark=DODAIOS_WRENCH_DARK, dark_depth=1),
+    )
+
+    # Bright weld sparks bursting outward on each strike and fading on the next frame.
+    if strike:
+        fx_sparkles(f, 1, ((5, 30, 0), (8, 24, 0)))
+        f.paint({(3, 33), (2, 29), (9, 28)}, DODAIOS_CYAN_GLOW)
+    elif i in (3, 6):
+        f.paint({(2, 27), (5, 23), (8, 21)}, DODAIOS_GOLD)
+        f.paint({(6, 25)}, DODAIOS_CYAN)
+
+
+_DODAIOS_READ_EYES = (
+    "down_left",
+    "down_left",
+    "down_right",
+    "down_right",
+    "down_left",
+    "down_right",
+    "open",
+    "down_left",
+)
+_DODAIOS_READ_STRETCH = (0, 0, 1, 0, 0, 1, 0, 0)
+
+
+def _dodaios_work_read_pose(i: int) -> Pose:
+    return Pose(
+        "idle",
+        i,
+        dx=4,
+        dy=0 if i % 4 != 2 else -1,
+        eyes=_DODAIOS_READ_EYES[i],
+        stretch=_DODAIOS_READ_STRETCH[i],
+    )
+
+
+def _dodaios_work_read_fx(f: Frame, pose: Pose) -> None:
+    """Holding open a glowing blueprint/document whose code lines highlight row by row."""
+    i = pose.i
+    x, y = 3, 27 + (0 if i % 4 < 2 else 1)
+    page = rounded_rect(x, y, x + 11, y + 14, 1)
+    f.part(
+        page,
+        shade(page, DODAIOS_SCROLL, light=FX_WHITE, dark=DODAIOS_SCROLL_EDGE, dark_depth=1),
+    )
+    # Highlighted scan line moves down the page across the 8 frames.
+    active_row = i % 5
+    for line_idx in range(5):
+        ly = y + 2 + line_idx * 2
+        lw = 7 if line_idx % 2 == 0 else 5
+        col = DODAIOS_CYAN if line_idx == active_row else DODAIOS_SCROLL_EDGE
+        f.paint(rect(x + 2, ly, x + 2 + lw, ly), col)
+    # Two little mittens gripping the right edge of the document.
+    _dodaios_mitten(f, x + 12, y + 5)
+    _dodaios_mitten(f, x + 12, y + 11)
+    # Floating tiny insight glint above the page on scan peaks.
+    if i in (2, 5, 6):
+        f.paint({(x + 5, y - 3), (x + 6, y - 3), (x + 5, y - 4)}, DODAIOS_CYAN_GLOW)
+
+
+_DODAIOS_EUREKA_DY = (0, 0, -2, -3, -2, -1, 0, 0)
+_DODAIOS_EUREKA_STRETCH = (0, -1, 1, 0, 0, 1, -1, 0)
+_DODAIOS_EUREKA_EYES = ("down", "up_left", "wide", "happy", "happy", "happy", "open", "open")
+
+
+def _dodaios_work_eureka_pose(i: int) -> Pose:
+    return Pose(
+        "idle",
+        i,
+        dx=1 if 2 <= i <= 5 else 0,
+        dy=_DODAIOS_EUREKA_DY[i],
+        eyes=_DODAIOS_EUREKA_EYES[i],
+        mouth="smile" if 3 <= i <= 5 else "rest",
+        stretch=_DODAIOS_EUREKA_STRETCH[i],
+    )
+
+
+def _dodaios_work_eureka_fx(f: Frame, pose: Pose) -> None:
+    """A glowing golden lightbulb pops above the hood with sparkling rays."""
+    i = pose.i
+    if i < 2 or i > 6:
+        if i == 1:
+            f.paint({(40, 16), (41, 16)}, DODAIOS_GOLD)
+        return
+    cx, cy = 40, 13 - (1 if i in (3, 4) else 0)
+    bulb = ellipse(cx, cy, 3.2, 3.4)
+    f.part(
+        bulb,
+        shade(bulb, DODAIOS_GOLD, light=DODAIOS_GOLD_CORE, dark=DODAIOS_GOLD, dark_depth=1),
+    )
+    f.paint({(cx - 1, cy - 1), (cx, cy - 1)}, FX_WHITE)
+    base = rect(cx - 1, cy + 4, cx + 1, cy + 5)
+    f.part(base, MAGNIFIER_RIM_DARK)
+    # Radiating rays pulsing around the bulb.
+    if i in (3, 4, 5):
+        rays = {
+            (cx, cy - 6),
+            (cx - 5, cy - 4),
+            (cx + 5, cy - 4),
+            (cx - 6, cy),
+            (cx + 6, cy),
+        }
+        f.paint({p for p in rays if 0 <= p[0] < CELL and 0 <= p[1] < CELL}, DODAIOS_GOLD_CORE)
+
+
+_DODAIOS_SIP_EYES = ("open", "down_left", "happy", "happy", "happy", "open", "wide", "open")
+_DODAIOS_SIP_STRETCH = (0, 0, 1, 1, 1, 0, 1, 0)
+
+
+def _dodaios_work_sip_pose(i: int) -> Pose:
+    return Pose(
+        "idle",
+        i,
+        dx=2,
+        dy=0,
+        eyes=_DODAIOS_SIP_EYES[i],
+        mouth="smile" if i in (5, 6) else "rest",
+        stretch=_DODAIOS_SIP_STRETCH[i],
+    )
+
+
+def _dodaios_work_sip_fx(f: Frame, pose: Pose) -> None:
+    """Cozy fuel sip: raises a steaming pixel mug, takes a happy sip, perks up with a sparkle."""
+    i = pose.i
+    # Mug lifts toward the face on frames 2-4, then settles back.
+    mug_y_table = (36, 34, 31, 30, 31, 34, 36, 36)
+    mx = 6 if i in (2, 3, 4) else 5
+    my = mug_y_table[i]
+    mug = rounded_rect(mx, my, mx + 7, my + 6, 1) | {(mx, my), (mx + 7, my)}
+    f.part(mug, shade(mug, DODAIOS_MUG, light=FX_WHITE, dark=DODAIOS_MUG_SHADE, dark_depth=1))
+    # Coffee rim + cyan accent stripe + handle on the left.
+    f.paint(rect(mx + 1, my, mx + 6, my), DODAIOS_COFFEE)
+    f.paint(rect(mx + 1, my + 3, mx + 6, my + 3), DODAIOS_MUG_BAND)
+    handle = {
+        (mx - 1, my + 2),
+        (mx - 2, my + 2),
+        (mx - 2, my + 3),
+        (mx - 2, my + 4),
+        (mx - 1, my + 4),
+    }
+    f.part(handle, DODAIOS_MUG_SHADE)
+    # Little mitten holding the mug.
+    _dodaios_mitten(f, mx + 9, my + 3)
+    # Gentle rising steam curls above the cup.
+    if i < 6:
+        sy = my - 2 - (i % 3)
+        steam = {(mx + 2, sy), (mx + 3, sy - 1), (mx + 5, sy - 2)}
+        f.paint(steam, FX_WHITE if i % 2 == 0 else FX_DIM)
+    # Refreshed golden perk-up sparkle after the sip!
+    if i in (6, 7):
+        fx_sparkles(f, 1 if i == 6 else 2, ((7, 19, 0),))
+
+
 def dodaios_post(img: Image.Image, pose: Pose) -> Image.Image:
     if pose.act == "smoke_bomb" and _DODAIOS_VANISH[pose.i]:
         return gigi_vanish(img, _DODAIOS_VANISH[pose.i])
@@ -8993,6 +9441,11 @@ DODAIOS_ACTS = (
     IdleAct("look_around", 8, 5, _dodaios_around_pose),
     IdleAct("smoke_bomb", 8, 8, _dodaios_smoke_pose, _dodaios_smoke_fx),
     IdleAct("nod_off", 8, 5, _dodaios_nod_pose, _dodaios_nod_fx),
+    IdleAct("work_turbo", 8, 10, _dodaios_work_turbo_pose, _dodaios_work_turbo_fx),
+    IdleAct("work_build", 8, 9, _dodaios_work_build_pose, _dodaios_work_build_fx),
+    IdleAct("work_read", 8, 8, _dodaios_work_read_pose, _dodaios_work_read_fx),
+    IdleAct("work_eureka", 8, 9, _dodaios_work_eureka_pose, _dodaios_work_eureka_fx),
+    IdleAct("work_sip", 8, 7, _dodaios_work_sip_pose, _dodaios_work_sip_fx),
 )
 
 DODAIOS_ANCHORS = Anchors(
@@ -9015,6 +9468,7 @@ DODAIOS = PetDesign(
     draw=draw_dodaios,
     pose=dodaios_pose,
     anchors=DODAIOS_ANCHORS,
+    fps={"working": 10, "searching": 9},
     # Between the hood's lower edge and the feet: a breath lifts the head and
     # leaves the feet planted.
     waist=36,
@@ -9023,6 +9477,7 @@ DODAIOS = PetDesign(
         "thinking": _dodaios_thinking_fx,
         "success": _dodaios_success_fx,
         "working": _dodaios_working_fx,
+        "searching": _dodaios_searching_fx,
         "held": _dodaios_held_fx,
     },
     acts=DODAIOS_ACTS,

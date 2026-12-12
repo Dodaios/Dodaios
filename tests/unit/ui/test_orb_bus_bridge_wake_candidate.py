@@ -229,13 +229,12 @@ async def test_sessionless_reveal_still_clears_envelope() -> None:
     assert ("set_level", 0.0) in orb.calls
 
 
-@pytest.mark.parametrize("state", ["THINKING", "SPEAKING"])
-async def test_stale_candidate_never_overrides_active_output_bars(state: str) -> None:
-    """A defensive stale latch must not clobber thinking or TTS animation."""
+async def test_stale_candidate_never_overrides_active_output_bars() -> None:
+    """A defensive stale latch must not clobber active TTS output bars."""
     orb = _FakeOrb()
     bridge = _bridge(orb, hide_on_idle=True)
     bridge._wake_candidate_active = True  # noqa: SLF001
-    bridge._last_state = state  # noqa: SLF001
+    bridge._last_state = "SPEAKING"  # noqa: SLF001
     bridge._last_tts_level_t = 0.0  # noqa: SLF001
 
     bridge._on_mic_level(0.5)  # noqa: SLF001

@@ -44,9 +44,6 @@ vi.mock("@/hooks/useHotkey", () => ({
 }));
 
 // Silence settings sub-groups that hit their own endpoints.
-vi.mock("@/views/settings/OverlayTaskbarGroup", () => ({
-  OverlayTaskbarGroup: () => null,
-}));
 vi.mock("@/views/settings/LanguagesGroup", () => ({
   LanguagesGroup: () => null,
 }));

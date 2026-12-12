@@ -154,12 +154,12 @@ describe("the blank-window watchdog in index.html", () => {
     document.body.innerHTML = "";
   });
 
-  test("an app that mounts is left alone — and releases the guard for later", () => {
+  test("an app that mounts is left alone — and releases the guard for later", async () => {
     setRoot(SPLASH);
     const run = runWatchdog();
     run.store.set("jarvis:blank-reloaded", "1");
     setRoot("<main>the deck</main>");
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(run.reloads()).toBe(0);
     // A rebuild later in the same session gets its own reload again.
     expect(run.store.has("jarvis:blank-reloaded")).toBe(false);
@@ -286,15 +286,15 @@ describe("the blank-window watchdog in index.html", () => {
     expect(run.reloads()).toBe(1);
   });
 
-  test("a later crash that has already spent its reload explains itself", () => {
+  test("a later crash that has already spent its reload explains itself", async () => {
     setRoot(SPLASH);
     const run = runWatchdog();
     setRoot("<main>the deck</main>");
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     run.store.set("jarvis:blank-reloaded", "1");
 
     setRoot("");
-    vi.advanceTimersByTime(3_000);
+    await vi.advanceTimersByTimeAsync(3_000);
     expect(run.reloads()).toBe(0);
     expect(document.getElementById("root")!.textContent).toContain(
       "The interface did not load.",

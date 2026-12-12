@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import sys
 import threading
 import time
 from collections import deque
@@ -174,6 +175,80 @@ _CONFIRM_TAIL_S = 0.6
 _STAGE1_SLOW_RT = 2.0
 _STAGE1_SLOW_CALLS = 4
 _STAGE1_RT_WINDOW = 8
+
+# --- stage-1 adaptive RMS silence gate ---
+# Skips Kaldi stage-1 decoding on sustained room silence while preserving quiet wake speech:
+# 1.25 s startup calibration, 250 ms pre-roll replay on wake, and 600 ms trailing hangover.
+_STAGE1_CALIBRATION_S = 1.25
+_STAGE1_HANGOVER_S = 0.60
+_STAGE1_PREROLL_S = 0.25
+_STAGE1_SILENCE_MIN_RMS = 0.0025
+_STAGE1_SILENCE_SNR = 2.5
+_STAGE1_NOISE_FLOOR_MIN = 0.0005
+_STAGE1_NOISE_FLOOR_MAX = 0.012
+
+
+class _Stage1SilenceGate:
+    """Adaptive RMS silence gate with pre-roll and hangover for stage-1 wake spotting."""
+
+    def __init__(self, sample_rate: int = 16_000) -> None:
+        self._sample_rate = max(1, int(sample_rate))
+        self._preroll_max_bytes = int(_STAGE1_PREROLL_S * self._sample_rate) * 2
+        self._preroll: deque[bytes] = deque()
+        self._preroll_len = 0
+        self._noise_floor = _STAGE1_NOISE_FLOOR_MIN
+        self._elapsed_s = 0.0
+        self._hangover_s = 0.0
+        self._was_gated = False
+
+    def reset(self) -> None:
+        self._preroll.clear()
+        self._preroll_len = 0
+        self._noise_floor = _STAGE1_NOISE_FLOOR_MIN
+        self._elapsed_s = 0.0
+        self._hangover_s = 0.0
+        self._was_gated = False
+
+    def _push_preroll(self, pcm: bytes) -> None:
+        self._preroll.append(pcm)
+        self._preroll_len += len(pcm)
+        while self._preroll_len > self._preroll_max_bytes and self._preroll:
+            self._preroll_len -= len(self._preroll.popleft())
+
+    def filter(self, pcm: bytes, *, force_active: bool = False) -> bytes | None:
+        if not pcm:
+            return pcm
+        dur_s = len(pcm) / (2.0 * self._sample_rate)
+        self._elapsed_s += dur_s
+        samples = np.frombuffer(pcm, dtype=np.int16)
+        rms = (
+            float(np.sqrt(np.mean(samples.astype(np.float32) ** 2))) / 32768.0
+            if samples.size
+            else 0.0
+        )
+        speech_bar = max(_STAGE1_SILENCE_MIN_RMS, self._noise_floor * _STAGE1_SILENCE_SNR)
+        if rms > speech_bar:
+            self._hangover_s = _STAGE1_HANGOVER_S
+        else:
+            self._noise_floor = min(
+                _STAGE1_NOISE_FLOOR_MAX,
+                max(_STAGE1_NOISE_FLOOR_MIN, self._noise_floor * 0.95 + rms * 0.05),
+            )
+            self._hangover_s = max(0.0, self._hangover_s - dur_s)
+
+        if force_active or self._elapsed_s <= _STAGE1_CALIBRATION_S or self._hangover_s > 0.0:
+            if self._was_gated and self._preroll:
+                replay = b"".join(self._preroll) + pcm
+                self._preroll.clear()
+                self._preroll_len = 0
+                self._was_gated = False
+                return replay
+            self._was_gated = False
+            return pcm
+
+        self._push_preroll(pcm)
+        self._was_gated = True
+        return None
 
 def _folded(text: str) -> str:
     return " ".join(sound_fold(t) for t in normalize_phrase_for_match(text))
@@ -489,8 +564,9 @@ class VoskKwsProvider:
         self._target_peak = float(target_peak)
         self._max_gain = float(max_gain)
         self._models: dict[str, Any] = {}
-        # Guards the model CACHE only (never an inference); avoids double-loading a sibling model.
+        # Guards per-path lock table; distinct models load concurrently across threads.
         self._model_load_lock = threading.Lock()
+        self._model_path_locks: dict[str, threading.Lock] = {}
         # Set once ``start()`` has attempted every model load.
         self._load_attempted = False
         # Pre-warmed ONE-SHOT verify recognizers keyed (model_path, kind); each is used once, never
@@ -538,6 +614,8 @@ class VoskKwsProvider:
         self._stage1_rt: deque[float] = deque(maxlen=_STAGE1_RT_WINDOW)
         self._last_stage1_cost: tuple[float, float] = (0.0, 0.0)
         self._stat_stage1_demoted = 0
+        self._stat_stage1_silence_skipped = 0
+        self._silence_gate = _Stage1SilenceGate(sample_rate)
         # Rate limiter for verify-suppression logs: the first few, then every Nth.
         self._suppress_log_count = 0
         self._reported_unusable: set[tuple[str, str]] = set()
@@ -549,8 +627,16 @@ class VoskKwsProvider:
         model = self._models.get(key)
         if model is not None:
             return model
-        # Double-checked: the fast path stays lock-free; only the actual load serialises.
-        with self._model_load_lock:
+        # On Windows, each concurrent thread calling into libvosk's OpenBLAS
+        # permanently commits a 128 MB scratch buffer (see vosk_native.cap_loader_threads).
+        # Serialize model loads on win32 so only one buffer is allocated; keep
+        # concurrent per-path loads on macOS/Linux where untouched mappings are free.
+        if sys.platform == "win32":
+            path_lock = self._model_load_lock
+        else:
+            with self._model_load_lock:
+                path_lock = self._model_path_locks.setdefault(key, threading.Lock())
+        with path_lock:
             model = self._models.get(key)
             if model is not None:
                 return model
@@ -668,15 +754,19 @@ class VoskKwsProvider:
         return all(path in self._models for path in self._model_paths)
 
     async def start(self) -> None:
-        """Pre-load every model concurrently and fill the prewarmed stock; never breaks boot."""
-        async def _load_one(path: str) -> None:
-            try:
-                await asyncio.to_thread(self._ensure_model, path)
-            except Exception as exc:  # noqa: BLE001 — a broken model must not
-                # brick the working ones; _fresh_recs skips it too.
-                log.warning("vosk-kws: model %s failed to load (%s).", path, exc)
+        """Pre-load every model and fill the prewarmed stock; never breaks boot."""
+        loop = asyncio.get_running_loop()
+        # Windows serializes model loads to avoid a second 128 MB libvosk OpenBLAS buffer.
+        workers = 1 if sys.platform == "win32" else min(2, max(1, len(self._model_paths)))
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="vosk-load") as pool:
+            async def _load_one(path: str) -> None:
+                try:
+                    await loop.run_in_executor(pool, self._ensure_model, path)
+                except Exception as exc:  # noqa: BLE001 — a broken model must not
+                    # brick the working ones; _fresh_recs skips it too.
+                    log.warning("vosk-kws: model %s failed to load (%s).", path, exc)
 
-        await asyncio.gather(*(_load_one(path) for path in self._model_paths))
+            await asyncio.gather(*(_load_one(path) for path in self._model_paths))
         self._load_attempted = True
         # Await depth ONE per (model, kind) so the first verify runs warm; the rest tops up later.
         await asyncio.to_thread(self._replenish_stock, 1)
@@ -719,6 +809,7 @@ class VoskKwsProvider:
             "verify_stream_fallback": self._stat_verify_stream_fallback,
             "stage1_models": len(self._stage1_paths),
             "stage1_demoted": self._stat_stage1_demoted,
+            "stage1_silence_skipped": self._stat_stage1_silence_skipped,
         }
 
     # -- stage-1 CPU budget ----------------------------------------------------
@@ -882,6 +973,33 @@ class VoskKwsProvider:
             active = set(self._stage1_paths)
             recs = {path: rec for path, rec in recs.items() if path in active}
         return found, recs
+
+    async def _stage1_gated(
+        self,
+        recs: dict[str, Any],
+        pcm: bytes,
+        _in_pool: Callable[..., Awaitable[Any]],
+        *,
+        force_active: bool = False,
+    ) -> tuple[tuple[bool, float, str] | None, dict[str, Any]]:
+        """Run stage-1 decoding only when audio is above adaptive room silence or in hangover."""
+        gated_pcm = self._silence_gate.filter(pcm, force_active=force_active)
+        if gated_pcm is None:
+            self._stat_stage1_silence_skipped += 1
+            return None, recs
+        return await self._stage1(recs, gated_pcm, _in_pool)
+
+    async def _load_models_for_detect(
+        self, _in_pool: Callable[..., Awaitable[Any]]
+    ) -> None:
+        """Load every configured model concurrently via the detection pool."""
+        async def _load_one(path: str) -> None:
+            try:
+                await _in_pool(self._ensure_model, path)
+            except Exception as exc:  # noqa: BLE001 — skip a broken model
+                log.warning("vosk-kws: model %s failed to load (%s).", path, exc)
+
+        await asyncio.gather(*(_load_one(path) for path in self._model_paths))
 
     def _verify_candidate(
         self, window: np.ndarray, model_path: str | None = None
@@ -1367,14 +1485,11 @@ class VoskKwsProvider:
         _verify_pool: Callable[..., Awaitable[Any]],
     ) -> AsyncIterator[str]:
         """The detection loop proper; ``_in_pool`` runs native decode work."""
-        for path in self._model_paths:
-            try:
-                await _in_pool(self._ensure_model, path)
-            except Exception as exc:  # noqa: BLE001 — skip a broken model
-                log.warning("vosk-kws: model %s failed to load (%s).", path, exc)
+        await self._load_models_for_detect(_in_pool)
         # One streaming grammar per installed model (phrase language may differ from the speaker).
         self._stage1_paths = list(self._model_paths)
         self._stage1_rt.clear()
+        self._silence_gate.reset()
         recs = self._fresh_recs()
         # Start each session with an EMPTY ring: after a fire it still held the wake call, so the
         # next session's first candidate re-heard the phrase and fired again.
@@ -1416,7 +1531,9 @@ class VoskKwsProvider:
                             / 32768.0
                         )
                     # Keep every model's stream fed during the wait so decode state stays aligned.
-                    found, recs = await self._stage1(recs, pcm, _in_pool)
+                    found, recs = await self._stage1_gated(
+                        recs, pcm, _in_pool, force_active=True
+                    )
                     if backpressure_active:
                         if found is not None:
                             # A NEWER hit refreshes the latch (the old one used to hold the slot
@@ -1443,7 +1560,7 @@ class VoskKwsProvider:
                     pending = None
                 else:
                     # Feed every active model; the first hit wins the slot (one thread hop).
-                    found, recs = await self._stage1(recs, pcm, _in_pool)
+                    found, recs = await self._stage1_gated(recs, pcm, _in_pool)
                     if found is None:
                         continue
                     is_final, conf, hit_path = found
@@ -1603,7 +1720,7 @@ def vosk_model_supports_phrase(model_path: str, phrase: str) -> bool:
     old = None
     try:
         SetLogLevel(0)  # surface the OOV warning the app normally hides
-        tmp = tempfile.TemporaryFile(mode="w+")
+        tmp = tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace")
         old = os.dup(2)
         os.dup2(tmp.fileno(), 2)
         native_call(

@@ -97,7 +97,16 @@ class Rig:
     async def settle(self) -> None:
         for _ in range(400):
             await asyncio.sleep(0.01)
-            busy = self.service.running_session_ids() or self.orchestrator.threads._tasks
+            queues = getattr(self.service, "_society_send_queues", {})
+            queued = any(
+                q.items or q.starting or (q.drain is not None and not q.drain.done())
+                for q in queues.values()
+            )
+            busy = (
+                self.service.running_session_ids()
+                or self.orchestrator.threads._tasks
+                or queued
+            )
             if not busy:
                 return
         raise AssertionError("the threads did not settle")
@@ -109,11 +118,13 @@ async def rig(tmp_path, monkeypatch):
 
     from dodaios.agent_chat import launch_models
     from dodaios.agent_chat import service as chat_service
-    from dodaios.agentic_ide import activity
+    from dodaios.agentic_ide import activity, ui_prefs
     from dodaios.agentic_ide import session as session_mod
     from dodaios.society import coding_threads
 
     task_state.reset()
+    monkeypatch.setattr(ui_prefs, "_store_path", lambda: tmp_path / "ui_prefs.json")
+    ui_prefs.reset()
     monkeypatch.setattr(activity, "STAMP_FRESH_S", 3600.0)
     monkeypatch.setattr(library, "_root", lambda: tmp_path / "library")
     monkeypatch.setattr(resume_store, "_store_path", lambda: tmp_path / "snapshot.json")
@@ -1399,3 +1410,638 @@ async def test_without_a_run_recorder_the_brief_goes_out_as_the_lead_wrote_it(ri
     await create(rig)
     await rig.settle()
     assert [text for _sid, text in rig.service.prompts] == ["Fix the failing tests"]
+
+
+async def test_omitted_mode_follows_active_grid_view_and_spawns_pane(rig: Rig):
+    """When the person is in Grid view, an agent spawned without mode opens in Grid."""
+    from dodaios.agentic_ide import ui_prefs
+
+    panes = len(rig.workspace.terminals)
+    ui_prefs.set_ide_view("grid", on_screen=True)
+    result = await rig.orchestrator.run({"action": "create", "cli": "Codex"})
+    assert result["status"] == "created" and result["mode"] == "grid", result
+    assert len(rig.workspace.terminals) == panes + 1
+    assert all(a["terminal_id"].startswith("pane:") for a in result["agents"])
+    assert rig.threads() == []
+
+
+async def test_omitted_mode_follows_remembered_grid_view_when_away_from_ide(rig: Rig):
+    """When the person left Grid view for another page, new agents still open in Grid."""
+    from dodaios.agentic_ide import ui_prefs
+
+    panes = len(rig.workspace.terminals)
+    ui_prefs.set_ide_view("grid", on_screen=True)
+    ui_prefs.set_ide_view("grid", on_screen=False)
+    result = await rig.orchestrator.run({"action": "create", "cli": "Codex"})
+    assert result["status"] == "created" and result["mode"] == "grid", result
+    assert len(rig.workspace.terminals) == panes + 1
+    assert rig.threads() == []
+
+
+async def test_explicit_chat_mode_still_spawns_thread_while_in_grid_view(rig: Rig):
+    """Explicit mode='chat' opens a thread even when the user's active view is Grid."""
+    from dodaios.agentic_ide import ui_prefs
+
+    ui_prefs.set_ide_view("grid", on_screen=True)
+    result = await create(rig, mode="chat", prompt="Check the build in chat")
+    await rig.settle()
+    assert result["success"] is True
+    assert len(rig.threads()) == 1
+    assert str(result["agents"][0]["terminal_id"]).startswith("thread:")
+
+
+# ----------------------------------------- while_busy='queue' on chat threads
+
+
+def _make_png_ref(monkeypatch, *, scope: str = "scope-1") -> tuple[Any, str]:
+    import io
+
+    from PIL import Image
+
+    from dodaios.core import image_references
+
+    store = image_references.ImageReferences(schedule_expiry=False)
+    monkeypatch.setattr(image_references, "_STORE", store)
+    out = io.BytesIO()
+    Image.new("RGB", (24, 16), "blue").save(out, format="PNG")
+    ref = store.add(scope, out.getvalue(), "image/png", source="upload")
+    return store, ref
+
+
+async def test_busy_thread_refuse_still_refuses_and_advertises_queue_true(rig: Rig):
+    from dodaios.core.protocols import ExecutionContext
+
+    rig.service.hold = asyncio.Event()
+    result = await create(rig)
+    target = result["agents"][0]["terminal_id"]
+    await asyncio.sleep(0.05)
+
+    tool = WorkspaceOrchestrationTool(rig.orchestrator)
+    ctx = ExecutionContext("t-refuse", "follow up", {}, None)
+    tool_result = await tool.execute(
+        {
+            "action": "send",
+            "terminal_id": target,
+            "prompt": "Wait until done",
+            "while_busy": "refuse",
+        },
+        ctx,
+    )
+
+    assert tool_result.success is False
+    refused = tool_result.output
+    assert refused["status"] == "not_accepted"
+    assert refused["busy"] is True
+    assert refused["input_written"] is False
+    assert refused["completed"] is False
+    assert refused["while_busy_options"] == {"steer": False, "interrupt": True, "queue": True}
+    assert "while_busy='queue'" in refused["next"]
+
+    rig.service.hold.set()
+    await rig.settle()
+    assert [prompt for _sid, prompt in rig.service.prompts] == ["Fix the failing tests"]
+
+
+async def test_busy_thread_queue_with_image_refs_runs_after_active_turn(
+    rig: Rig, monkeypatch
+):
+    from dodaios.agent_chat import send_queue
+    from dodaios.core.protocols import ExecutionContext
+
+    monkeypatch.setattr(send_queue, "_POLL_S", 0.01)
+    store, ref = _make_png_ref(monkeypatch, scope="turn:t-queue")
+    rig.service.hold = asyncio.Event()
+    result = await create(rig)
+    target = result["agents"][0]["terminal_id"]
+    sid = target.removeprefix("thread:")
+    await asyncio.sleep(0.05)
+
+    request_id = uuid4().hex
+    tool = WorkspaceOrchestrationTool(rig.orchestrator)
+    ctx = ExecutionContext("t-queue", "queue this screenshot", {}, None)
+    tool_result = await tool.execute(
+        {
+            "action": "send",
+            "terminal_id": target,
+            "prompt": "Inspect the attached layout bug",
+            "image_refs": [ref],
+            "while_busy": "queue",
+            "request_id": request_id,
+        },
+        ctx,
+    )
+
+    assert tool_result.success is True
+    queued = tool_result.output
+    assert queued["status"] == "queued", queued
+    assert queued["input_written"] is False
+    assert queued["completed"] is False
+    assert queued["queue_id"]
+    assert send_queue.queue_state(rig.service, sid)["items"] == [
+        {"queue_id": queued["queue_id"], "text": "Inspect the attached layout bug"}
+    ]
+    # Even while waiting in the queue, the queued notice carries a renderable image URL.
+    queued_notices = [
+        e["payload"]
+        for e in rig.service.store.list_events(sid)
+        if e["kind"] == "notice" and e["payload"].get("kind") == "message_queued"
+    ]
+    assert queued_notices and queued_notices[-1]["attachments"][0]["kind"] == "image"
+    assert queued_notices[-1]["attachments"][0].get("url"), queued_notices[-1]
+
+    # Retrying the same request while queued reads the queued receipt without duplicating.
+    retry = await rig.orchestrator.run(
+        {
+            "action": "send",
+            "terminal_id": target,
+            "prompt": "Inspect the attached layout bug",
+            "image_refs": [ref],
+            "_image_scope": "turn:t-queue",
+            "while_busy": "queue",
+            "request_id": request_id,
+        }
+    )
+    assert retry["status"] == "queued"
+    assert len(send_queue.queue_state(rig.service, sid)["items"]) == 1
+
+    # Clearing the ephemeral image store while the active turn runs must not break delivery.
+    store.clear_scope("turn:t-queue")
+
+    # Release the active turn; the queued prompt runs automatically next.
+    rig.service.hold.set()
+    await rig.settle()
+
+    assert len(rig.service.prompts) == 2
+    assert rig.service.prompts[0] == (sid, "Fix the failing tests")
+    assert rig.service.prompts[1][0] == sid
+    assert rig.service.prompts[1][1].startswith("Inspect the attached layout bug")
+    assert "Open every listed file" in rig.service.prompts[1][1]
+
+    user_messages = [
+        e["payload"]
+        for e in rig.service.store.list_events(sid)
+        if e["kind"] == "user_message"
+    ]
+    assert len(user_messages) == 2
+    assert user_messages[1]["typed"] == "Inspect the attached layout bug"
+    assert user_messages[1]["attachments"][0]["kind"] == "image"
+
+    # The ledger receipt is updated from queued to accepted with image receipts.
+    final = await rig.orchestrator.run(
+        {
+            "action": "send",
+            "terminal_id": target,
+            "prompt": "Inspect the attached layout bug",
+            "image_refs": [ref],
+            "_image_scope": "turn:t-queue",
+            "while_busy": "queue",
+            "request_id": request_id,
+        }
+    )
+    assert final["status"] == "accepted" and final["queued"] is True
+    assert final["images"][0]["image_ref"] == ref
+    assert not rig.orchestrator._queued_threads
+
+
+async def test_multiple_queued_prompts_on_busy_thread_execute_in_fifo_order(
+    rig: Rig, monkeypatch
+):
+    from dodaios.agent_chat import send_queue
+
+    monkeypatch.setattr(send_queue, "_POLL_S", 0.01)
+    rig.service.hold = asyncio.Event()
+    result = await create(rig)
+    target = result["agents"][0]["terminal_id"]
+    sid = target.removeprefix("thread:")
+    await asyncio.sleep(0.05)
+
+    # Gate each queued turn so we prove they run strictly one-by-one in FIFO order.
+    gates = [asyncio.Event(), asyncio.Event(), asyncio.Event()]
+    started: list[str] = []
+
+    async def mark_and_wait(idx: int, label: str, _handle: Any) -> None:
+        started.append(label)
+        await gates[idx].wait()
+
+    rig.service.steps[sid] = [
+        "initial done",
+        [lambda h: mark_and_wait(0, "first", h), "done 1"],
+        [lambda h: mark_and_wait(1, "second", h), "done 2"],
+        [lambda h: mark_and_wait(2, "third", h), "done 3"],
+    ]
+
+    for prompt in ("First follow-up", "Second follow-up", "Third follow-up"):
+        queued = await rig.orchestrator.run(
+            {
+                "action": "send",
+                "terminal_id": target,
+                "prompt": prompt,
+                "while_busy": "queue",
+                "request_id": uuid4().hex,
+            }
+        )
+        assert queued["status"] == "queued", queued
+
+    # While items are waiting, while_busy='refuse' still refuses with queue=True.
+    refused = await rig.orchestrator.run(
+        {
+            "action": "send",
+            "terminal_id": target,
+            "prompt": "Should not overtake",
+            "while_busy": "refuse",
+            "request_id": uuid4().hex,
+        }
+    )
+    assert refused["status"] == "not_accepted"
+    assert refused["while_busy_options"]["queue"] is True
+
+    # Release initial turn -> only "first" starts.
+    rig.service.hold.set()
+    rig.service.hold = None
+    for idx, _label in enumerate(("first", "second", "third")):
+        for _ in range(200):
+            if started == ["first", "second", "third"][: idx + 1]:
+                break
+            await asyncio.sleep(0.01)
+        assert started == ["first", "second", "third"][: idx + 1]
+        gates[idx].set()
+
+    await rig.settle()
+    assert [prompt for _sid, prompt in rig.service.prompts] == [
+        "Fix the failing tests",
+        "First follow-up",
+        "Second follow-up",
+        "Third follow-up",
+    ]
+    assert not rig.orchestrator._queued_threads
+
+
+async def test_queue_on_idle_thread_delivers_immediately(rig: Rig, monkeypatch):
+    _, ref = _make_png_ref(monkeypatch, scope="scope-idle")
+    result = await create(rig)
+    target = result["agents"][0]["terminal_id"]
+    sid = target.removeprefix("thread:")
+    await rig.settle()
+
+    sent = await rig.orchestrator.run(
+        {
+            "action": "send",
+            "terminal_id": target,
+            "prompt": "Run immediately on idle thread",
+            "image_refs": [ref],
+            "_image_scope": "scope-idle",
+            "while_busy": "queue",
+            "request_id": uuid4().hex,
+        }
+    )
+
+    assert sent["status"] == "accepted", sent
+    assert sent["submitted"] is True
+    assert sent["input_written"] is True
+    assert sent["completed"] is False
+    assert sent["images"][0]["image_ref"] == ref
+    await rig.settle()
+    assert len(rig.service.prompts) == 2
+    assert rig.service.prompts[1][1].startswith("Run immediately on idle thread")
+    # Nothing was queued, so no message_queued notice was emitted.
+    notices = [
+        e["payload"]
+        for e in rig.service.store.list_events(sid)
+        if e["kind"] == "notice" and (e.get("payload") or {}).get("kind") == "message_queued"
+    ]
+    assert notices == []
+
+
+async def test_interrupting_thread_with_queued_prompts_cleans_up_without_hanging(
+    rig: Rig, monkeypatch
+):
+    from dodaios.agent_chat import send_queue
+
+    monkeypatch.setattr(send_queue, "_POLL_S", 0.01)
+    started = asyncio.Event()
+
+    async def wait_until_cancelled(handle: Any) -> None:
+        started.set()
+        await handle.cancel.wait()
+
+    result = await create(rig)
+    target = result["agents"][0]["terminal_id"]
+    sid = target.removeprefix("thread:")
+    await rig.settle()
+
+    # Start a live turn that responds to cancel like a real runner.
+    rig.service.steps[sid] = [[wait_until_cancelled, "cancelled"]]
+    running = await rig.orchestrator.run(
+        {
+            "action": "send",
+            "terminal_id": target,
+            "prompt": "Long running task",
+            "request_id": uuid4().hex,
+        }
+    )
+    assert running["status"] == "accepted"
+    await asyncio.wait_for(started.wait(), timeout=2.0)
+
+    first_req = uuid4().hex
+    for req_id, prompt in ((first_req, "Queued A"), (uuid4().hex, "Queued B")):
+        queued = await rig.orchestrator.run(
+            {
+                "action": "send",
+                "terminal_id": target,
+                "prompt": prompt,
+                "while_busy": "queue",
+                "request_id": req_id,
+            }
+        )
+        assert queued["status"] == "queued"
+
+    stopped = await asyncio.wait_for(
+        rig.orchestrator.run({"action": "interrupt", "terminal_id": target}),
+        timeout=3.0,
+    )
+    assert stopped["status"] == "interrupted"
+    assert stopped["stopped"] is True
+    assert stopped["dropped_queued"] == 2
+
+    await asyncio.wait_for(rig.settle(), timeout=3.0)
+
+    # Neither queued prompt ran, and all queue state was cleaned up.
+    assert [prompt for _sid, prompt in rig.service.prompts] == [
+        "Fix the failing tests",
+        "Long running task",
+    ]
+    assert send_queue.queue_state(rig.service, sid)["items"] == []
+    assert not rig.orchestrator._queued_threads
+    assert not getattr(rig.service, "_society_send_queues", {})
+
+    # The dropped request_id was recorded as expired (not delivered) and can be retried.
+    retried = await rig.orchestrator.run(
+        {
+            "action": "send",
+            "terminal_id": target,
+            "prompt": "Queued A",
+            "while_busy": "queue",
+            "request_id": first_req,
+        }
+    )
+    assert retried["status"] == "accepted"
+    await rig.settle()
+    assert [prompt for _sid, prompt in rig.service.prompts] == [
+        "Fix the failing tests",
+        "Long running task",
+        "Queued A",
+    ]
+
+
+async def test_closing_thread_with_queued_prompts_cleans_up_without_hanging(
+    rig: Rig, monkeypatch
+):
+    from dodaios.agent_chat import send_queue
+
+    monkeypatch.setattr(send_queue, "_POLL_S", 0.01)
+    rig.service.hold = asyncio.Event()
+    result = await create(rig)
+    target = result["agents"][0]["terminal_id"]
+    sid = target.removeprefix("thread:")
+    await asyncio.sleep(0.05)
+
+    for prompt in ("Queued before close 1", "Queued before close 2"):
+        queued = await rig.orchestrator.run(
+            {
+                "action": "send",
+                "terminal_id": target,
+                "prompt": prompt,
+                "while_busy": "queue",
+                "request_id": uuid4().hex,
+            }
+        )
+        assert queued["status"] == "queued"
+
+    # Simulate deleting/closing the thread even while its active turn is still held.
+    assert rig.service.store.delete_session(sid) is True
+    for _ in range(200):
+        if not rig.orchestrator._queued_threads and not getattr(
+            rig.service, "_society_send_queues", {}
+        ):
+            break
+        await asyncio.sleep(0.01)
+
+    assert not rig.orchestrator._queued_threads
+    assert not getattr(rig.service, "_society_send_queues", {})
+
+    rig.service.hold.set()
+    await asyncio.wait_for(rig.settle(), timeout=3.0)
+    assert [prompt for _sid, prompt in rig.service.prompts] == ["Fix the failing tests"]
+
+
+async def test_cancel_all_clears_queued_thread_prompts_without_hanging(rig: Rig, monkeypatch):
+    from dodaios.agent_chat import send_queue
+
+    monkeypatch.setattr(send_queue, "_POLL_S", 0.01)
+    started = asyncio.Event()
+
+    async def wait_until_cancelled(handle: Any) -> None:
+        started.set()
+        await handle.cancel.wait()
+
+    result = await create(rig)
+    target = result["agents"][0]["terminal_id"]
+    sid = target.removeprefix("thread:")
+    await rig.settle()
+
+    rig.service.steps[sid] = [[wait_until_cancelled, "cancelled"]]
+    running = await rig.orchestrator.run(
+        {
+            "action": "send",
+            "terminal_id": target,
+            "prompt": "Active work before shutdown",
+            "request_id": uuid4().hex,
+        }
+    )
+    assert running["status"] == "accepted"
+    await asyncio.wait_for(started.wait(), timeout=2.0)
+
+    queued = await rig.orchestrator.run(
+        {
+            "action": "send",
+            "terminal_id": target,
+            "prompt": "Queued before shutdown",
+            "while_busy": "queue",
+            "request_id": uuid4().hex,
+        }
+    )
+    assert queued["status"] == "queued"
+
+    await asyncio.wait_for(rig.service.cancel_all(), timeout=3.0)
+    await asyncio.wait_for(rig.settle(), timeout=3.0)
+
+    assert [prompt for _sid, prompt in rig.service.prompts] == [
+        "Fix the failing tests",
+        "Active work before shutdown",
+    ]
+    assert not rig.orchestrator._queued_threads
+    assert not getattr(rig.service, "_society_send_queues", {})
+
+
+async def test_delegate_and_workspace_forward_selected_images_with_ui_metadata(
+    rig: Rig, monkeypatch
+):
+    """End-to-end: delegate & workspace-orchestrate attach selected image_refs with UI URLs
+    and cleanly allow tasks with no relevant images (image_refs=[])."""
+    import io
+
+    from PIL import Image
+
+    from dodaios.brain.delegate_tool import DelegateTool
+    from dodaios.core import image_references
+    from dodaios.core.protocols import ExecutionContext
+
+    store = image_references.ImageReferences(schedule_expiry=False)
+    monkeypatch.setattr(image_references, "_STORE", store)
+    scope = "chat:lead-img-test"
+
+    def make_png(color: str) -> bytes:
+        buf = io.BytesIO()
+        Image.new("RGB", (24, 16), color).save(buf, format="PNG")
+        return buf.getvalue()
+
+    bug_ref = store.add(
+        scope, make_png("red"), "image/png", source="upload #1 (layout-bug.png)",
+        filename="layout-bug.png",
+    )
+    unrelated_ref = store.add(
+        scope, make_png("blue"), "image/png", source="upload #2 (lunch.png)",
+        filename="lunch.png",
+    )
+
+    workspace_tool = WorkspaceOrchestrationTool(rig.orchestrator)
+    delegate_tool = DelegateTool(lambda: {"workspace-orchestrate": workspace_tool})
+
+    def turn_ctx(utterance: str) -> ExecutionContext:
+        return ExecutionContext(
+            uuid4(), utterance, {"approval_ref": "agent-chat:lead-img-test"}, None
+        )
+
+    # 1. Spawn via delegate with only the relevant image_ref.
+    spawned = await delegate_tool.execute(
+        {
+            "target": "coding_agent:Claude Code",
+            "task": "Fix the header spacing shown in the screenshot",
+            "image_refs": [bug_ref],
+            "options": {"project": "Personal Jarvis"},
+        },
+        turn_ctx("Fix the layout bug"),
+    )
+    assert spawned.success, spawned
+    await rig.settle()
+    thread_id = spawned.output["detail"]["agents"][0]["terminal_id"]
+    sid = thread_id.removeprefix("thread:")
+    [first_msg] = [
+        e["payload"]
+        for e in rig.service.store.list_events(sid)
+        if e["kind"] == "user_message"
+    ]
+    assert first_msg["typed"] == "Fix the header spacing shown in the screenshot"
+    assert first_msg["author"]["name"]
+    [pic] = first_msg["attachments"]
+    assert pic["kind"] == "image"
+    assert pic["name"] == "layout-bug.png"
+    assert pic["image_ref"] == bug_ref
+    assert pic.get("url", "").startswith("/api/outputs/chat-media-"), pic
+    assert unrelated_ref not in first_msg["text"]
+
+    # 2. Follow-up in a subsequent turn via delegate target=pane:<thread_id> with an image_ref.
+    followup = await delegate_tool.execute(
+        {
+            "target": f"pane:{thread_id}",
+            "task": "Also check the spacing on mobile",
+            "image_refs": [bug_ref],
+        },
+        turn_ctx("Send follow-up with the screenshot"),
+    )
+    assert followup.success, followup
+    await rig.settle()
+    user_msgs = [
+        e["payload"]
+        for e in rig.service.store.list_events(sid)
+        if e["kind"] == "user_message"
+    ]
+    assert len(user_msgs) == 2
+    assert user_msgs[1]["typed"] == "Also check the spacing on mobile"
+    assert user_msgs[1]["attachments"][0]["name"] == "layout-bug.png"
+    assert user_msgs[1]["attachments"][0]["image_ref"] == bug_ref
+    assert user_msgs[1]["attachments"][0].get("url", "").startswith("/api/outputs/chat-media-")
+
+    # 3. Task with NO relevant images via delegate (options.image_refs=[]) succeeds cleanly.
+    no_img_delegate = await delegate_tool.execute(
+        {
+            "target": "coding_agent:Claude Code",
+            "task": "Update the changelog for the release",
+            "options": {"project": "Personal Jarvis", "image_refs": []},
+        },
+        turn_ctx("Update changelog"),
+    )
+    assert no_img_delegate.success, no_img_delegate
+    await rig.settle()
+    no_img_sid = no_img_delegate.output["detail"]["agents"][0]["terminal_id"].removeprefix(
+        "thread:"
+    )
+    [plain_msg] = [
+        e["payload"]
+        for e in rig.service.store.list_events(no_img_sid)
+        if e["kind"] == "user_message"
+    ]
+    assert not plain_msg.get("attachments")
+
+    # 4. Direct workspace-orchestrate create with image_refs=[] also succeeds cleanly.
+    no_img_ws = await workspace_tool.execute(
+        {
+            "action": "create",
+            "cli": "Claude Code",
+            "project": "Personal Jarvis",
+            "prompt": "Run the lint check",
+            "image_refs": [],
+        },
+        turn_ctx("Run lint check"),
+    )
+    assert no_img_ws.success, no_img_ws
+
+
+def test_acp_turn_attaches_image_blocks_when_agent_advertises_image_capability(tmp_path):
+    """ACP runtimes (including agy / Gemini Neon) send native image blocks when
+    promptCapabilities.image is true and stay text-only otherwise."""
+    import io
+
+    from PIL import Image
+
+    from dodaios.agent_chat import plain_chat
+    from dodaios.agent_chat.runner_cli.base import CliPlan
+    from dodaios.agent_runtimes.acp import AcpTurn
+
+    img_path = tmp_path / "shot.png"
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 12), "green").save(buf, format="PNG")
+    img_path.write_bytes(buf.getvalue())
+
+    acp = AcpTurn(turn_id="t1", cwd=str(tmp_path), prompt_text="Inspect this UI")
+    plan = CliPlan(["agy", "acp"], {}, None, "acp", None, keep_stdin=True, acp=acp)
+    assert plain_chat.attach_images(plan, "agy-cli", [img_path]) is True
+    assert len(acp.image_blocks) == 1
+
+    # Agent without promptCapabilities.image -> text-only prompt.
+    acp._take_initialize({"agentCapabilities": {"loadSession": True}})
+    acp._acp_session = "sess-1"
+    no_img_req = acp._prompt_request()
+    assert no_img_req["params"]["prompt"] == [{"type": "text", "text": "Inspect this UI"}]
+
+    # Agent with promptCapabilities.image: true -> image block before text.
+    acp._take_initialize(
+        {"agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True}}}
+    )
+    with_img_req = acp._prompt_request()
+    blocks = with_img_req["params"]["prompt"]
+    assert len(blocks) == 2
+    assert blocks[0]["type"] == "image"
+    assert blocks[0]["mimeType"] == "image/png"
+    assert blocks[0]["data"]
+    assert blocks[1] == {"type": "text", "text": "Inspect this UI"}

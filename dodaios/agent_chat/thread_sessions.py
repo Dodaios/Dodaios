@@ -25,8 +25,35 @@ if TYPE_CHECKING:
 
 FORK_PREFIX = "fork:"
 
-#: Runners whose CLI can fork a conversation in a headless turn.
-FORKING_RUNNERS = frozenset({"claude-cli"})
+#: Runners whose CLI can fork a conversation in a headless turn
+#: (Claude Code, plus GLM Coding Plan which drives the same binary).
+FORKING_RUNNERS = frozenset({"claude-cli", "glm-cli"})
+
+
+def fork_capability_for_runner(runner: str) -> dict[str, Any]:
+    """Capability descriptor advertised per runner row in the agent-chat catalog.
+
+    Every coding-agent runner supports thread forking:
+    * ``"native"`` — CLI has a headless fork flag used when forking a local
+      thread at its latest turn; mid-thread forks at an earlier turn use
+      portable context handover so later turns never leak in.
+    * ``"replay"`` — API runner replays the copied event log directly.
+    * ``"handover"`` — CLI and ACP runtimes without a headless fork flag start
+      a fresh native session seeded with a portable ``<context_handover>``
+      packet from the copied transcript.
+    """
+    if runner in FORKING_RUNNERS:
+        mode = "native"
+    elif runner == "api":
+        mode = "replay"
+    else:
+        mode = "handover"
+    return {
+        "supported": True,
+        "mode": mode,
+        "native": mode == "native",
+        "at_turn": True,
+    }
 #: Runners that resume a conversation by a plain UUID.
 _UUID_RUNNERS = frozenset({"claude-cli", "codex-cli"})
 _UUID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
@@ -70,13 +97,42 @@ def clean_vendor_session(runner: str, raw: str) -> str:
 _COPIED_NOTICE_KINDS = frozenset({"context_handover", "model_fallback"})
 
 
-def _copy_whole_turns(svc: Any, source_id: str, target_id: str) -> None:
-    """Copy completed turns from ``source_id`` into ``target_id``."""
-    events = svc.store.list_events(source_id)
-    # Only whole turns: a turn still running (or cut off) in the source would
-    # open a phantom turn in the copy.
+def select_fork_events(
+    events: list[dict[str, Any]], *, up_to_turn_id: str = ""
+) -> tuple[list[dict[str, Any]], bool]:
+    """Slice ``events`` up to the target completed turn and report whether it is the latest.
+
+    Returns ``(selected_events, is_latest)``. ``is_latest`` is True only when
+    the slice covers every completed turn in ``events`` and no later turn has
+    started, so a CLI's native fork flag will never carry unshown later turns.
+    """
     done = [i for i, e in enumerate(events) if e.get("kind") == "turn_finished"]
-    for event in events[: done[-1] + 1] if done else []:
+    target = (up_to_turn_id or "").strip()
+    if target:
+        match = next(
+            (
+                i
+                for i in done
+                if str((events[i].get("payload") or {}).get("turn_id") or "") == target
+            ),
+            None,
+        )
+        if match is None:
+            raise ValueError("Turn not found or not finished yet.")
+        cutoff = match
+        is_latest = bool(done) and cutoff == done[-1]
+    else:
+        cutoff = done[-1] if done else -1
+        is_latest = True
+    if cutoff >= 0 and any(e.get("kind") == "turn_started" for e in events[cutoff + 1 :]):
+        is_latest = False
+    selected = events[: cutoff + 1] if cutoff >= 0 else []
+    return selected, is_latest
+
+
+def _copy_selected_events(svc: Any, selected: list[dict[str, Any]], target_id: str) -> None:
+    """Append the copyable subset of ``selected`` into ``target_id``."""
+    for event in selected:
         kind = event.get("kind")
         payload = event.get("payload") or {}
         if kind in _COPIED_KINDS or (
@@ -92,6 +148,12 @@ def _copy_whole_turns(svc: Any, source_id: str, target_id: str) -> None:
             )
 
 
+def _copy_whole_turns(svc: Any, source_id: str, target_id: str) -> None:
+    """Copy completed turns from ``source_id`` into ``target_id``."""
+    selected, _ = select_fork_events(svc.store.list_events(source_id))
+    _copy_selected_events(svc, selected, target_id)
+
+
 def fork_session(
     svc: Any,
     source: AgentChatSession,
@@ -99,10 +161,15 @@ def fork_session(
     runner: str,
     cwd: str | None = None,
     title: str = "",
+    up_to_turn_id: str = "",
 ) -> AgentChatSession:
     """A new thread carrying ``source``'s picks, transcript and (when local) conversation."""
+    from dodaios.agent_chat.events import now_ms
     from dodaios.agent_chat.runner_cli.cloud import is_cloud_target
 
+    selected, is_latest = select_fork_events(
+        svc.store.list_events(source.session_id), up_to_turn_id=up_to_turn_id
+    )
     copy = svc.store.create_session(
         provider=source.provider,
         model=source.model,
@@ -119,16 +186,28 @@ def fork_session(
         computer_id=source.computer_id,
         cloud_repo=source.cloud_repo,
         cloud_branch=source.cloud_branch,
+        forked_from=source.session_id,
     )
-    _copy_whole_turns(svc, source.session_id, copy.session_id)
+    _copy_selected_events(svc, selected, copy.session_id)
     vendor = source.vendor_session or ""
-    if vendor and runner in FORKING_RUNNERS and not is_cloud_target(source.computer_id):
+    updates: dict[str, Any] = {
+        # Copying historical events rewinds last_message_ms and can inherit
+        # started_by from a copied turn-1 author. A newly forked thread is
+        # opened by the person now and belongs at the top of its project.
+        "last_message_ms": now_ms(),
+        "started_by": "",
+    }
+    if (
+        is_latest
+        and vendor
+        and runner in FORKING_RUNNERS
+        and not is_cloud_target(source.computer_id)
+    ):
         # An unforked source that is itself a pending fork forks its own source.
         _, pending = split_fork(vendor)
-        marker = FORK_PREFIX + (pending or vendor)
-        updated = svc.store.update_session(copy.session_id, vendor_session=marker)
-        return updated or copy
-    return svc.store.get_session(copy.session_id) or copy
+        updates["vendor_session"] = FORK_PREFIX + (pending or vendor)
+    updated = svc.store.update_session(copy.session_id, **updates)
+    return updated or copy
 
 
 def _local_folder_for(source: AgentChatSession) -> str:

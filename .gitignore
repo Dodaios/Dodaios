@@ -504,6 +504,7 @@ eval-results/
 # The Unreal Verse and its art pipeline left the repository. A checkout that
 # had them keeps local leftovers (build output, caches, third-party content
 # whose licence forbids redistribution); none of it may ever be committed.
-/unreal/
+/unreal/*
+!/unreal/FjordWorks/
 /assets/art/verse/
 /dodaios/ui/web/frontend/public/verse/

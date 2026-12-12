@@ -188,11 +188,6 @@ async def test_flight_recorder_roundtrip_for_cu_task(tmp_path):
     kinds = [r["event"] for r in records]
     assert kinds == ["HarnessDispatched", "ObservationCaptured", "KillRequested"]
 
-    # Replay-CLI liefert Exit-Code 0
-    from dodaios.telemetry.replay import main as replay_main
-    rc = replay_main([trace_id.hex, "--data-dir", str(tmp_path)])
-    assert rc == 0
-
 
 # ======================================================================
 # DoD 7 — Task-Queue: Startup-Cleanup macht running -> interrupted

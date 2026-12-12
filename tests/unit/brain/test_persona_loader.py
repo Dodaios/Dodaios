@@ -93,7 +93,8 @@ def test_load_persona_prompt_extracts_real_persona(monkeypatch) -> None:
     # must NOT bake in a fixed product name like "Jarvis". This guards against a
     # regression back to a hardcoded "You are JARVIS" opener.
     assert "JARVIS" not in prompt
-    assert "voice companion" in prompt
+    assert "Dodaios" in prompt
+    assert "orchestrator" in prompt.lower()
     assert "LANGUAGE POLICY" in prompt
     # The speech-transcript fact (merged from the router prompt): a sound-alike
     # name is the one under discussion.

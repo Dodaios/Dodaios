@@ -272,6 +272,7 @@ class _TransportRecoveryMixin(_HostBase):
                     or 24_000
                 ),
             }
+            self._attach_browser_timing_ready(ready, reset=True)
             answer_sdp = str(getattr(self._session, "answer_sdp", "") or "")
             if answer_sdp:
                 ready["webrtc_answer_sdp"] = answer_sdp

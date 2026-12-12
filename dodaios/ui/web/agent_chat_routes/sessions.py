@@ -42,20 +42,38 @@ def list_sessions(
     surface: SurfaceName | None = None,
 ) -> dict[str, Any]:
     svc = _r._service(request)
-    out = []
     teams = _r._team_sessions(request) if surface in (None, "agent") else {}
-    for s in svc.store.list_sessions(limit=limit, surface=surface):
-        if surface is None and s.surface in _r.HIDDEN_SURFACES:
-            continue
+    sessions = [
+        s
+        for s in svc.store.list_sessions(limit=limit, surface=surface)
+        if not (surface is None and s.surface in _r.HIDDEN_SURFACES)
+    ]
+    running_map = {s.session_id: _r._reported_running(svc, s.session_id) for s in sessions}
+    agent_sessions = [s for s in sessions if s.surface == "agent"]
+    states = (
+        _STATES.read_many(
+            svc.store,
+            agent_sessions,
+            {s.session_id for s in agent_sessions if running_map[s.session_id]},
+        )
+        if agent_sessions
+        else {}
+    )
+    out = []
+    for s in sessions:
         d = s.to_dict()
-        d["running"] = _r._reported_running(svc, s.session_id)
+        d["running"] = running_map[s.session_id]
         if s.surface == "agent":
             d["pending_approvals"] = svc.pending_approvals(s.session_id)
             # An open question card: the sidebar marks the thread as waiting for the person.
             d["pending_questions"] = svc.pending_questions(s.session_id)
             # What the agent waits for, what it needs the person for, how it ended.
-            d.update(_STATES.read(svc.store, s, running=d["running"]).to_dict())
-            d["cli_title"] = _r._cli_title(svc, s)
+            d.update(states[s.session_id].to_dict())
+            cli_title = _r._cli_title(svc, s)
+            d["cli_title"] = cli_title
+            d["title_pending"] = _title_pending(
+                svc, s, cli_title=cli_title, running=running_map[s.session_id]
+            )
             # What the person gives Dodaios to name this thread (``thread_finder``).
             d["code"] = thread_finder.thread_code(s.session_id)
             # A member of a team thread is listed under its team, not as a thread.
@@ -99,15 +117,56 @@ def _cli_title(svc: Any, session: Any) -> str:
     return thread_finder.cli_title_of(svc.store, session)
 
 
-def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None:
-    """Give the Jarvis chats and the IDE's threads a topic title, not their first words.
+#: Original reference so single-session routes can do a synchronous disk read
+#: while preserving 2-arg test monkeypatches on ``agent_chat_routes._cli_title``.
+_CLI_TITLE_IMPL = _cli_title
 
-    The ``jarvis`` surface — the front page's own history — and the ``agent``
-    surface — the IDE's threads — are retitled. A thread whose coding CLI named
-    the conversation itself keeps that name (``cli_title``); Claude Code in
-    print mode never writes one, so most threads are named here — right after
-    their first message, the way the CLI names a terminal pane. A title the
-    user typed is recognised by the titler and kept.
+
+def _title_pending(svc: Any, session: Any, *, cli_title: str, running: bool) -> bool:
+    """Whether a coding thread is still waiting for its coding CLI to generate a title."""
+    if session.surface != "agent" or cli_title:
+        return False
+    if int(getattr(session, "message_count", 0) or 0) <= 0:
+        return False
+    from dodaios.agent_chat.runner_cli import titles as _cli_titles
+
+    if not running and not _cli_titles.is_title_pending(session.session_id):
+        return False
+    is_auto = getattr(svc.store, "title_is_automatic", None)
+    return not callable(is_auto) or bool(is_auto(session))
+
+
+def _decorate_session_title(svc: Any, session: Any, row: dict[str, Any]) -> None:
+    """Give a single-session reply the same title fields and ``code`` as the session list.
+
+    Coding threads (``surface == "agent"``) only take native titles written by
+    the coding CLI itself — never Dodaios's own chat titler. Without the same
+    fields here, a WebSocket snapshot or ``PATCH`` reply omits ``cli_title`` and
+    overwrites the sidebar row until the next list poll.
+    """
+    if session.surface != "agent":
+        return
+    if _r._cli_title is _CLI_TITLE_IMPL:
+        cli_title = thread_finder.cli_title_of(svc.store, session, sync=True)
+    else:
+        cli_title = _r._cli_title(svc, session)
+    row["cli_title"] = cli_title
+    row["title_pending"] = _title_pending(
+        svc,
+        session,
+        cli_title=cli_title,
+        running=bool(row.get("running", False)),
+    )
+    row["code"] = thread_finder.thread_code(session.session_id)
+
+
+def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None:
+    """Give front-page Jarvis chats a topic title, not their first words.
+
+    Only the ``jarvis`` surface — the front page's own history — is retitled by
+    Dodaios. Coding threads (``surface == "agent"``) keep either the native
+    title written by their coding CLI (``cli_title``) or their untouched opening
+    message. A title the user typed is recognised by the titler and kept.
     """
     from dodaios.agent_chat.events import shown_text
     from dodaios.agent_chat.store import _title_from
@@ -116,8 +175,7 @@ def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None
     now = int(time.time() * 1000)
     requests: list[chat_titles.TitleRequest] = []
     for row in rows:
-        surface = row.get("surface")
-        if not (surface == "jarvis" or (surface == "agent" and not row.get("cli_title"))):
+        if row.get("surface") != "jarvis":
             continue
         sid = str(row["session_id"])
         seed = str(row.get("title") or "")
@@ -164,23 +222,19 @@ def _title_chats(request: Request, svc: Any, rows: list[dict[str, Any]]) -> None
                 seed=seed,
                 loader=load,
                 auto_title=auto_title,
-                # A thread is named a moment after its first message, as its CLI
-                # names a terminal pane — not only once the agent has gone quiet.
-                name_early=surface == "agent",
             )
         )
     if not requests:
         return
     try:
-        titles = chat_titles.titler_for_state(request.app.state).titles_for(requests)
+        state = getattr(getattr(request, "app", None), "state", None)
+        titles = chat_titles.titler_for_state(state).titles_for(requests)
     except Exception:  # noqa: BLE001 - the stored title is a fine answer; logged
         _r.log.warning("Dodaios chat titles unavailable, keeping the stored ones", exc_info=True)
         return
     for row in rows:
         key = (chat_titles.KIND_TYPED, str(row["session_id"]))
-        # A Jarvis chat with no topic shows as what it is ("Voice chat · 09:42");
-        # a thread keeps its first message rather than an empty row.
-        if key in titles and (titles[key] or row.get("surface") == "jarvis"):
+        if key in titles and row.get("surface") == "jarvis":
             row["title"] = titles[key]
 
 

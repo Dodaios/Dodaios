@@ -28,6 +28,7 @@ from dodaios.agent_chat.runner_cli.cloud import (
     _chatgpt_post_json,
     _codex_auth_tokens,
 )
+from dodaios.core.native_title import clean_native_title
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.codex_cloud_wham")
@@ -183,6 +184,23 @@ def _extract_reasoning_item(item: dict[str, Any]) -> list[str]:
     return out
 
 
+_WORKLOG_REASONING_TYPES = frozenset({"thoughts", "thought", "reasoning", "reasoning_recap"})
+
+
+def _worklog_assistant_parts(msg: dict[str, Any]) -> list[str]:
+    """Return non-reasoning assistant text parts from one WHAM worklog message."""
+    author = msg.get("author")
+    role = str(author.get("role") if isinstance(author, dict) else "").lower()
+    if role != "assistant":
+        return []
+    content = msg.get("content")
+    if not isinstance(content, dict):
+        return []
+    if str(content.get("content_type") or "").lower() in _WORKLOG_REASONING_TYPES:
+        return []
+    return _extract_content_texts(content.get("parts"))
+
+
 def _extract_turn_texts(turns: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
     """Return ``(assistant_messages, worklog_steps)`` deduplicated in order."""
     assistant_msgs: list[str] = []
@@ -219,14 +237,9 @@ def _extract_turn_texts(turns: list[dict[str, Any]]) -> tuple[list[str], list[st
             for msg in msgs:
                 if not isinstance(msg, dict):
                     continue
-                author = msg.get("author")
-                role = str(author.get("role") if isinstance(author, dict) else "").lower()
-                content = msg.get("content")
-                parts = content.get("parts") if isinstance(content, dict) else None
-                if role == "assistant":
-                    for text in _extract_content_texts(parts):
-                        _add_asst(text)
-                for text in _extract_worklog_content(content):
+                for text in _worklog_assistant_parts(msg):
+                    _add_asst(text)
+                for text in _extract_worklog_content(msg.get("content")):
                     _add_step(text)
     return assistant_msgs, worklog_steps
 
@@ -466,6 +479,23 @@ async def _emit_wham_worklog(
     return next_seen, last_reasoning
 
 
+async def _sync_wham_cli_title(handle: Any, kept_title: list[str], candidate: str) -> None:
+    """Persist and broadcast the native Codex Cloud task title on coding threads."""
+    session = getattr(handle, "session", None)
+    if session is None or getattr(session, "surface", "") != "agent":
+        return
+    named = clean_native_title(candidate)
+    if not named or named == kept_title[0]:
+        return
+    svc = getattr(handle, "control_service", None)
+    store = getattr(svc, "store", None)
+    set_cli = getattr(store, "set_cli_title", None)
+    if callable(set_cli) and not set_cli(session.session_id, named):
+        return
+    kept_title[0] = named
+    await handle.emit(make_event("session_updated", {"cli_title": named}))
+
+
 async def poll_wham_task(
     handle: Any,
     task_id: str,
@@ -489,6 +519,7 @@ async def poll_wham_task(
     last_reasoning = _existing_codex_reasoning(handle) if reattach else ""
     emitted_steps: set[str] = set()
     last_details: CodexTaskDetails | None = None
+    kept_title = [clean_native_title(getattr(getattr(handle, "session", None), "cli_title", ""))]
 
     async def _emit_step(step: str, **extra: str) -> None:
         if not parent_id and not reattach and step not in emitted_steps:
@@ -508,6 +539,7 @@ async def poll_wham_task(
             not parent_id or details.matches_followup(parent_id, submitted_id)
         ):
             last_details = details
+            await _sync_wham_cli_title(handle, kept_title, details.title)
             if details.turn_status == "in_progress" or len(details.worklog_steps) > seen_worklog:
                 # Still working: the limit counts from the last sign of life.
                 deadline = loop.time() + _POLL_LIMIT_S

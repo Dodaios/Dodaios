@@ -59,10 +59,28 @@ contextBridge.exposeInMainWorld("dodaiosDesktop", {
   },
   windowCommand: (action, view = null) =>
     ipcRenderer.invoke("dodaios:desktop:window-command", { action, view }),
+  getWindowChrome: () =>
+    ipcRenderer.invoke("dodaios:desktop:get-window-chrome"),
+  onWindowChromeChange: (listener) => {
+    if (typeof listener !== "function") return () => {};
+    const wrapped = (_event, chrome) => listener(chrome);
+    ipcRenderer.on("dodaios:desktop:window-chrome", wrapped);
+    return () => ipcRenderer.removeListener("dodaios:desktop:window-chrome", wrapped);
+  },
   setZoom: (factor, view = null) =>
     ipcRenderer.invoke("dodaios:desktop:set-zoom", { factor, view }),
   openExternal: (url) =>
     ipcRenderer.invoke("dodaios:desktop:open-external", { url }),
+  getWindowActivity: () =>
+    ipcRenderer.invoke("dodaios:desktop:get-window-activity"),
+  setAccessibility: (enabled) =>
+    ipcRenderer.invoke("dodaios:desktop:set-accessibility", { enabled: Boolean(enabled) }),
+  onWindowActivity: (listener) => {
+    if (typeof listener !== "function") return () => {};
+    const wrapped = (_event, state) => listener(state);
+    ipcRenderer.on("dodaios:desktop:window-activity", wrapped);
+    return () => ipcRenderer.removeListener("dodaios:desktop:window-activity", wrapped);
+  },
 });
 
 contextBridge.exposeInMainWorld("dodaiosBrowser", {
@@ -74,6 +92,7 @@ contextBridge.exposeInMainWorld("dodaiosBrowser", {
     ipcRenderer.invoke("dodaios:browser:set-visible", { surfaceId, visible }),
   setOccluded: (surfaceId, occluded) =>
     ipcRenderer.invoke("dodaios:browser:set-occluded", { surfaceId, occluded }),
+  hideAll: () => ipcRenderer.invoke("dodaios:browser:hide-all"),
   navigate: (surfaceId, url) =>
     ipcRenderer.invoke("dodaios:browser:navigate", { surfaceId, url }),
   newTab: (surfaceId, url = "") =>
@@ -86,6 +105,14 @@ contextBridge.exposeInMainWorld("dodaiosBrowser", {
     ipcRenderer.invoke("dodaios:browser:action", { surfaceId, op, args }),
   captureSnapshot: (surfaceId) =>
     ipcRenderer.invoke("dodaios:browser:capture-snapshot", { surfaceId }),
+  setAnnotateMode: (surfaceId, enabled, labels = {}) =>
+    ipcRenderer.invoke("dodaios:browser:set-annotate-mode", { surfaceId, enabled, labels }),
+  syncAnnotations: (surfaceId, annotations) =>
+    ipcRenderer.invoke("dodaios:browser:sync-annotations", { surfaceId, annotations }),
+  focusAnnotation: (surfaceId, annotationId) =>
+    ipcRenderer.invoke("dodaios:browser:focus-annotation", { surfaceId, annotationId }),
+  captureAnnotatedSnapshot: (surfaceId) =>
+    ipcRenderer.invoke("dodaios:browser:capture-annotated", { surfaceId }),
   getState: (surfaceId) =>
     ipcRenderer.invoke("dodaios:browser:get-state", { surfaceId }),
   getCdpTarget: (surfaceId) =>
@@ -103,5 +130,11 @@ contextBridge.exposeInMainWorld("dodaiosBrowser", {
     const wrapped = (_event, payload) => listener(payload);
     ipcRenderer.on("dodaios:browser:shortcut", wrapped);
     return () => ipcRenderer.removeListener("dodaios:browser:shortcut", wrapped);
+  },
+  onAnnotations: (listener) => {
+    if (typeof listener !== "function") return () => {};
+    const wrapped = (_event, payload) => listener(payload);
+    ipcRenderer.on("dodaios:browser:annotations", wrapped);
+    return () => ipcRenderer.removeListener("dodaios:browser:annotations", wrapped);
   },
 });

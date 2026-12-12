@@ -136,7 +136,23 @@ def is_silence_hallucination(text: str, duration_s: float) -> bool:
 # lookup and canonical keyword names. The matcher may still keep an explicit
 # prefix when the configured phrase includes one.
 WAKE_PREFIXES: frozenset[str] = frozenset(
-    {"hey", "hi", "ok", "okay", "hello", "hallo", "yo", "hej"}
+    {
+        "hey",
+        "hi",
+        "ok",
+        "okay",
+        "hello",
+        "hallo",
+        "yo",
+        "hej",
+        # Russian wake prefixes (speech-recognition vocabulary).
+        "привет",
+        "эй",
+        "окей",
+        "ок",
+        "алло",
+        "слушай",
+    }
 )
 
 # Quick-pick phrases the Settings UI could offer as one-click suggestions.
@@ -145,21 +161,39 @@ WAKE_PREFIXES: frozenset[str] = frozenset(
 # every phrase resolves through the generic engine chain.
 INSTANT_WAKE_PHRASES: tuple[str, ...] = ()
 
-_NORMALISE_RE = re.compile(r"[^0-9a-zäöüß]+")  # i18n-allow
-_MATCH_NORMALISE_RE = re.compile(r"[^0-9a-z]+")
+# Keep all Unicode letters and digits (Latin, Cyrillic, CJK, etc.) while
+# splitting on punctuation, whitespace and underscores.
+_NORMALISE_RE = re.compile(r"[\W_]+")
+_MATCH_NORMALISE_RE = re.compile(r"[\W_]+")
 
 
 def _strip_diacritics(text: str) -> str:
-    """Return an ASCII-ish form for STT matching, not display."""
-    decomposed = unicodedata.normalize("NFKD", text or "")
-    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
-    return stripped.replace("ß", "ss")  # i18n-allow
+    """Return a diacritic-folded form for STT matching, not display.
+
+    Folds Latin accents, German sharp-s (to ``ss``), and Russian ``ё -> е``
+    (which ASR lexicons treat interchangeably), while preserving distinct
+    Cyrillic letters such as ``й`` whose NFKD decomposition would otherwise
+    collapse onto ``и``.
+    """
+    out: list[str] = []
+    for ch in text or "":
+        if ch == "ß":  # i18n-allow
+            out.append("ss")
+        elif ch in ("ё", "Ё"):
+            out.append("е")
+        elif ch in ("й", "Й"):
+            out.append("й")
+        else:
+            decomposed = unicodedata.normalize("NFKD", ch)
+            out.extend(c for c in decomposed if not unicodedata.combining(c))
+    return "".join(out)
 
 
 def normalize_phrase(phrase: str) -> list[str]:
     """Lower-case, strip punctuation, split into word tokens.
 
-    Keeps German umlauts/ß. Empty/whitespace input returns ``[]``.  # i18n-allow
+    Preserves Unicode letters (accented Latin, sharp-s, Cyrillic, etc.).
+    Empty/whitespace input returns ``[]``.
     """
     cleaned = _NORMALISE_RE.sub(" ", (phrase or "").lower()).strip()
     return cleaned.split() if cleaned else []
