@@ -67,7 +67,10 @@ async def test_recheck_before_launch(monkeypatch, runner, tier, flag):
         with pytest.raises(CliUnavailable):
             await access.check_speed(plan, runner, "m", stale)
         assert plan.argv == ["cli", "-m", "m", "-"]
-    await access.check_speed(plan, runner, "m", choice["id"])
+    from dodaios.agent_chat.speed import apply_speed
+
+    selected = await access.check_speed(plan, runner, "m", choice["id"])
+    apply_speed(plan.argv, runner, selected)
     assert flag in plan.argv
     if runner == "codex-cli":
         assert plan.argv[-1] == "-"

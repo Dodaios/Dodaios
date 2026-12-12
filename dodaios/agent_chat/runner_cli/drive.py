@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from dodaios.agent_chat import dodaios_harness
+from dodaios.agent_chat import dodaios_harness, speed_access
 from dodaios.agent_chat import runner_cli as _rc
 from dodaios.agent_chat.approval_bridge import approval_ref
 from dodaios.agent_chat.effort import (
@@ -90,7 +90,7 @@ from dodaios.agent_chat.runner_cli.cursor import _CursorState, translate_cursor_
 from dodaios.agent_chat.runner_cli.kimi import _KimiState, translate_kimi_line
 from dodaios.agent_chat.runner_cli.opencode import _OpenCodeState, translate_opencode_line
 from dodaios.agent_chat.runner_cli.plans import _PLANNERS, _release_plan
-from dodaios.agent_chat.speed_access import check_speed, speed_rejected
+from dodaios.agent_chat.speed import apply_speed
 from dodaios.agent_chat.thread_model import ModelWatch
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
@@ -470,7 +470,8 @@ async def _run_cli_once(
                 if speed:
                     if placement is not None:
                         raise CliUnavailable("Select standard speed for remote execution.")
-                    await check_speed(plan, runner, session.model, speed)
+                    tier = await speed_access.check_speed(plan, runner, session.model, speed)
+                    apply_speed(plan.argv, runner, tier)
                 # A thread that plans may go on in "Bypass permissions".
                 allow_bypass_after_plan(plan.argv, runner, session)
                 if runner in _CLAUDE_CODE_RUNNERS:
@@ -692,20 +693,6 @@ async def _spawn_child(
     return proc
 
 
-def _remember_cli_commands(handle: TurnHandle, runner: str, obj: dict[str, Any]) -> None:
-    """Hand the commands Claude Code reports to the thread's "/" picker."""
-    if runner not in _CLAUDE_CODE_RUNNERS:
-        return
-    try:
-        from dodaios.agent_chat import typeahead
-
-        reported = claude_reported_commands(obj)
-        if reported:
-            typeahead.remember_cli_commands(runner, handle.session.cwd, reported)
-    except Exception as exc:  # noqa: BLE001 - the picker is a convenience
-        log.debug("agent chat %s: command list not kept: %s", handle.turn_id, exc)
-
-
 async def _drain_stderr(proc: Any, reads: list[int], stderr_tail: list[str]) -> None:
     assert proc.stderr is not None
     while True:
@@ -722,6 +709,20 @@ async def _drain_stderr(proc: Any, reads: list[int], stderr_tail: list[str]) -> 
         if text:
             stderr_tail.append(text)
             del stderr_tail[:-40]
+
+def _remember_cli_commands(handle: TurnHandle, runner: str, obj: dict[str, Any]) -> None:
+    """Hand the commands Claude Code reports to the thread's "/" picker."""
+    if runner not in _CLAUDE_CODE_RUNNERS:
+        return
+    try:
+        from dodaios.agent_chat import typeahead
+
+        reported = claude_reported_commands(obj)
+        if reported:
+            typeahead.remember_cli_commands(runner, handle.session.cwd, reported)
+    except Exception as exc:  # noqa: BLE001 - the picker is a convenience
+        log.debug("agent chat %s: command list not kept: %s", handle.turn_id, exc)
+
 
 async def _drive_cli(
     handle: TurnHandle,
@@ -797,6 +798,20 @@ async def _drive_cli(
             return signal.result()
         return None
 
+    async def _decode_output(line: str, replay: bool) -> Any:
+        if plan.shape == "text":
+            await _say_plain(line, replay=replay)
+            return None
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            if plan.acp is None:
+                await _say_plain(line, replay=replay)
+            else:
+                log.debug("agent chat %s: non-ACP stdout line skipped", handle.turn_id)
+            return None
+        return obj
+
     async def _say_plain(line: str, *, replay: bool = False) -> None:
         plain.append(line + "\n")
         if replay:
@@ -821,17 +836,6 @@ async def _drive_cli(
             return
         kept_conversation[0] = named
         handle.on_conversation(str(named))
-
-    async def _handled_control(obj: dict[str, Any]) -> bool:
-        if plan.control_init is None:
-            return False
-        if obj.get("type") == "control_request":
-            await _answer_control_request(obj)
-            return True
-        if obj.get("type") == "control_response":
-            _remember_cli_commands(handle, runner, obj)
-            return True
-        return False
 
     async def _pump_stdout() -> None:
         nonlocal grace_kill, status, error_text
@@ -867,17 +871,7 @@ async def _drive_cli(
             line = raw.decode("utf-8", errors="replace").strip()
             if not line:
                 continue
-            if plan.shape == "text":
-                await _say_plain(line, replay=replay)
-                continue
-            try:
-                obj = json.loads(line)
-            except ValueError:
-                if plan.acp is None:
-                    await _say_plain(line, replay=replay)
-                else:
-                    log.debug("agent chat %s: non-ACP stdout line skipped", handle.turn_id)
-                continue
+            obj = await _decode_output(line, replay)
             if not isinstance(obj, dict):
                 continue
             if replay:
@@ -886,7 +880,7 @@ async def _drive_cli(
                     _keep_conversation()
                     _note_settled()
                 continue
-            if speed_rejected(runner, obj, getattr(session, "speed", "")):
+            if speed_access.speed_rejected(runner, obj, getattr(session, "speed", "")):
                 status = "error"
                 error_text = "The runner declined the requested speed. Select standard speed."
                 _kill(proc)
@@ -913,8 +907,16 @@ async def _drive_cli(
                         )
                     _note_settled()
                 continue
-            if await _handled_control(obj):
-                continue
+            if plan.control_init is not None:
+                if obj.get("type") == "control_request":
+                    await _answer_control_request(obj)
+                    continue
+                if obj.get("type") == "control_response":
+                    # The CLI's answer to our handshake (its command list):
+                    # kept for the thread's "/" picker, never shown on the
+                    # timeline and not a line to translate.
+                    _remember_cli_commands(handle, runner, obj)
+                    continue
             if obj.get("type") == "system" and obj.get("subtype") in ("init", "commands_changed"):
                 _remember_cli_commands(handle, runner, obj)
             for ev in translate(obj, state):

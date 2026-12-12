@@ -445,6 +445,16 @@ def _apply_cloud_fields_patch(
             fields["vendor_session"] = ""
 
 
+def _patch_speed(current: Any, body: PatchSessionBody, fields: dict[str, Any]) -> None:
+    if any(
+        k in fields and fields[k] != getattr(current, k, "")
+        for k in ("provider", "model", "account_id", "computer_id")
+    ):
+        fields["speed"] = ""
+    elif body.speed is not None:
+        fields["speed"] = normalize_speed(body.speed)
+
+
 def _apply_provider_patch(
     svc: Any,
     session_id: str,
@@ -506,16 +516,6 @@ async def _announce_move(
             runner=runner,
         ),
     )
-
-
-def _patch_speed(current: Any, body: PatchSessionBody, fields: dict[str, Any]) -> None:
-    if any(
-        k in fields and fields[k] != getattr(current, k, "")
-        for k in ("provider", "model", "account_id", "computer_id")
-    ):
-        fields["speed"] = ""
-    elif body.speed is not None:
-        fields["speed"] = normalize_speed(body.speed)
 
 
 @router.patch("/sessions/{session_id}")

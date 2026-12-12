@@ -38,17 +38,6 @@ router = APIRouter()
 # ------------------------------------------------------------------ catalog
 
 
-@router.get("/speeds")
-async def get_speeds(
-    provider: str, model: str, surface: SurfaceName = "agent", account_id: str = ""
-) -> list[dict[str, str]]:
-    """Read only the chosen subscription. Never try another provider or key."""
-    from dodaios.agent_chat.runner_cli.plans import subscription_speeds
-
-    runner = _r.resolve_runner(provider, surface=surface, account_id=account_id)
-    return await subscription_speeds(runner, model, account_id)
-
-
 @router.get("/catalog")
 async def get_catalog(
     request: Request,
@@ -273,6 +262,17 @@ async def get_typeahead(
         surface=surface,
         agent_id=agent_id,
     )
+
+
+@router.get("/speeds")
+async def get_speeds(
+    provider: str, model: str, surface: SurfaceName = "agent", account_id: str = ""
+) -> list[dict[str, str]]:
+    """Read only the chosen subscription. Never try another provider or key."""
+    from dodaios.agent_chat.runner_cli.plans import subscription_speeds
+
+    runner = _r.resolve_runner(provider, surface=surface, account_id=account_id)
+    return await subscription_speeds(runner, model, account_id)
 
 
 def _cli_auth_status(runner: str) -> Any | None:

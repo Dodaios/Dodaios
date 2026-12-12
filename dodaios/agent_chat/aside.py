@@ -241,7 +241,8 @@ async def _plan(session: Any, runner: str, question: str) -> tuple[Any, Path]:
         if getattr(session, "speed", ""):
             from dodaios.agent_chat.speed_access import check_speed
 
-            await check_speed(plan, runner, session.model, session.speed)
+            tier = await check_speed(plan, runner, session.model, session.speed)
+            runner_cli.apply_speed(plan.argv, runner, tier)
         await asyncio.to_thread(runner_cli._carry_thread_conversation, runner, vendor, plan.env)
     _as_copy(plan.argv, has_conversation=bool(vendor))
     return plan, cwd

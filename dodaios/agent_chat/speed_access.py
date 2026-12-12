@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from dodaios.agent_chat.cli_catalog import _codex_models
-from dodaios.agent_chat.speed import apply_speed
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 log = logging.getLogger(__name__)
@@ -180,7 +179,7 @@ def require_speed_runner(runner: str, speed: str) -> None:
         raise ValueError("This runner cannot use the selected speed. Select standard speed.")
 
 
-async def check_speed(plan: Any, runner: str, model: str, speed: str) -> None:
+async def check_speed(plan: Any, runner: str, model: str, speed: str) -> str:
     from dodaios.agent_chat.runner_cli.base import CliUnavailable
 
     choices = await available(runner, model, plan.env)
@@ -191,8 +190,8 @@ async def check_speed(plan: Any, runner: str, model: str, speed: str) -> None:
         if plan.argv[index] != model:
             raise CliUnavailable("Speed unavailable for this model.")
         plan.argv[index] = "grok-4.7-build-fast"
-    else:
-        apply_speed(plan.argv, runner, speed.partition(".")[0])
+        return ""
+    return speed.partition(".")[0]
 
 
 def speed_rejected(runner: str, event: dict[str, Any], speed: str) -> bool:
