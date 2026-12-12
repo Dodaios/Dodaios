@@ -368,6 +368,7 @@ if [ -n "$HEAD_NOW" ]; then
   if [ "$HEAD_NOW" = "$BASE" ] && [ "$ON" = "$BRANCH" ] \
      && [ "$t" = "$(git rev-parse "$SNAP^{{tree}}")" ]; then
     git update-ref {synced} "$SNAP"
+    git update-ref refs/jarvis/uploaded "$SNAP"
     echo ok
     exit 0
   fi
@@ -387,6 +388,7 @@ fi
 git read-tree -u --reset "$SNAP"
 if [ -n "$BASE" ]; then git reset -q; fi
 git update-ref {synced} "$SNAP"
+git update-ref refs/jarvis/uploaded "$SNAP"
 echo ok
 """
 
@@ -877,7 +879,7 @@ async def pull_code(
         )
         if status:
             log.warning("Remote copy changed before its return could be acknowledged")
-    except Exception as exc:  # noqa: BLE001 - the local branch or patch is already durable
+    except Exception as exc:  # noqa: BLE001  # broad-except: delivery succeeded before the ACK
         log.warning("Remote return acknowledgement failed: %s", exc)
     return outcome
 

@@ -15,7 +15,7 @@ function routes() {
     const url = String(input);
     if (url.startsWith("/api/environments?")) return Response.json({ environments: [host, server] });
     const env_id = url.split("/")[3];
-    if (url.endsWith("/overview")) return Response.json({ env_id, online: true, latency_ms: 21, projects, project_count: 2 });
+    if (url.endsWith("/overview")) return Response.json({ env_id, online: true, latency_ms: 21, projects, project_count: 2, threads: [{ id: "session", project_id: "p1", title: "Review" }] });
     if (url.endsWith("/threads")) return Response.json({ env_id, ...JSON.parse(String(init?.body)), url: env_id === "s1" ? ticket : undefined });
     return new Response(null, { status: 404 });
   });
@@ -47,6 +47,17 @@ describe("EnvironmentStrip", () => {
     fireEvent.click(screen.getByTestId("remote-env-new-thread"));
     await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith(ticket));
     expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it("opens a recent thread only under its owning project", async () => {
+    const api = routes();
+    render(<EnvironmentStrip selected="s1" onSelect={vi.fn()} />);
+    fireEvent.click(await screen.findByText("Review"));
+    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith(ticket));
+    const call = api.mock.calls.find(([url]) => String(url).endsWith("/threads"));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ project_id: "p1", session_id: "session" });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "p2" } });
+    expect(screen.queryByText("Review")).toBeNull();
   });
 
   it("discards a late reply from the previously selected computer", async () => {

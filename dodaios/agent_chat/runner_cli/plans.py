@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from dodaios.agent_chat.runner_cli.agy import plan_agy
 from dodaios.agent_chat.runner_cli.base import CliPlan
@@ -14,6 +14,11 @@ from dodaios.agent_chat.runner_cli.devin import plan_devin
 from dodaios.agent_chat.runner_cli.grok import plan_grok
 from dodaios.agent_chat.runner_cli.kimi import plan_kimi
 from dodaios.agent_chat.runner_cli.opencode import plan_opencode
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from dodaios.agent_chat.runner_api import TurnHandle
 
 _PLANNERS: Final[dict[str, Any]] = {
     "claude-cli": plan_claude,
@@ -85,3 +90,36 @@ def supports_cli_runner(runner: str) -> bool:
     from dodaios.agent_chat.runner_acp import supports_runner
 
     return runner in _PLANNERS or supports_runner(runner)
+
+
+def _survives_restart(handle: TurnHandle, identity: Any) -> bool:
+    """Whether this turn's CLI runs in the turn host and outlives an app restart.
+
+    Coding threads (surface ``agent``, no assistant identity) and lead-assistant
+    CLI turns (surface ``jarvis``, including side threads) run in the turn host
+    so an app restart carries them on instead of aborting them. Native goal
+    turns, tool-less helper turns, and gateway-only task turns still run as
+    children of this process.
+    """
+    session = handle.session
+    surface = getattr(session, "surface", "")
+    if surface == "agent":
+        surface_ok = identity is None
+    elif surface == "jarvis":
+        surface_ok = True
+    else:
+        surface_ok = False
+    return (
+        surface_ok
+        and not getattr(handle, "goal_turn", False)
+        and not getattr(handle, "tools_disabled", False)
+        and not getattr(handle, "gateway_only", False)
+    )
+
+
+def _hosted_meta(
+    handle: TurnHandle, runner: str, plan: CliPlan, cwd: Path, started_at: float
+) -> dict[str, Any]:
+    from dodaios.agent_chat.runner_cli.turn import hosted_turn_meta
+
+    return hosted_turn_meta(handle, runner, plan, cwd, started_at)

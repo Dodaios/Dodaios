@@ -609,7 +609,7 @@ class DetachedRemoteCliProcess:
                 delay = min(delay * 1.5, _RECONNECT_MAX_S)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 - resolve both stream readers even on a driver fault
+        except Exception:  # noqa: BLE001  # broad-except: top-level follower owns both readers
             log.exception("remote detached follower failed for %s", self.turn_dir)
             self.host_lost = True
             self._on_exit(HOST_LOST_CODE)

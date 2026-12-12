@@ -91,4 +91,15 @@ describe("RemoteTunnelCard", () => {
       expect(screen.getByTestId("remote-tunnel-start-btn")).toBeTruthy();
     });
   });
+  it("keeps Stop available when the provider cannot confirm shutdown", async () => {
+    const status = { running: true, public_url: "https://example.test", local_port: 8765,
+      provider: "tailscale_funnel", available_providers: { tailscale_funnel: true, cloudflared: false } };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/stop")
+      ? Response.json({ ...status, error: "Could not confirm shutdown" }, { status: 502 })
+      : Response.json(status)));
+    render(<RemoteTunnelCard />);
+    fireEvent.click(await screen.findByTestId("remote-tunnel-stop-btn"));
+    await waitFor(() => expect(screen.getByTestId("remote-tunnel-error").textContent).toContain("Could not confirm shutdown"));
+    expect(screen.getByTestId("remote-tunnel-stop-btn").hasAttribute("disabled")).toBe(false);
+  });
 });

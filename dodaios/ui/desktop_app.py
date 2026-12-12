@@ -5905,24 +5905,9 @@ class DesktopApp:
 
             # Keep working when this PC closes (opt-in, Computers section):
             # running IDE panes move to the chosen computer before we exit.
-            async def _offload_panes() -> None:
-                from dodaios.agentic_ide import offload_on_quit
-                from dodaios.agentic_ide.session import get_registry
+            from dodaios.agentic_ide.offload_on_quit import finish_before_shutdown
 
-                if offload_on_quit.target():
-                    await offload_on_quit.offload_before_quit(get_registry())
-
-            try:
-                offload = asyncio.run_coroutine_threadsafe(_offload_panes(), loop)
-                try:
-                    offload.result(timeout=_OFFLOAD_WAIT_S)
-                except TimeoutError:
-                    offload.cancel()
-                    raise
-            except Exception as exc:  # noqa: BLE001 - quitting must go on
-                from loguru import logger as _logger
-
-                _logger.warning("Offload before quit did not finish: {}", exc)
+            finish_before_shutdown(loop, _OFFLOAD_WAIT_S)
 
             # Cleanly close PTY sessions — otherwise zombies remain
             async def _pty_cleanup() -> None:

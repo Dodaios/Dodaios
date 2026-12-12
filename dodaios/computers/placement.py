@@ -168,8 +168,12 @@ async def pick_live(
     commands: dict[str, str],
 ) -> str | None:
     """Bound the entire decision. Never transfer files to a candidate while ranking it."""
-    from dodaios.agentic_ide.remote import preflight
+    import asyncssh
+
+    from dodaios.agentic_ide.remote import MoveError, preflight
     from dodaios.computers.remote_terminal import pool_for
+    from dodaios.computers.service import ComputerError
+    from dodaios.computers.ssh import SshError
 
     if not settings.enabled:
         return None
@@ -184,7 +188,7 @@ async def pick_live(
                     return 0.0
                 await preflight(pool_for(machine.id), {"git": "git", **commands}, machine.name)
                 return score(service.get(machine.id))
-        except Exception as exc:  # noqa: BLE001 - a single offline host must not veto others
+        except (ComputerError, MoveError, SshError, OSError, asyncssh.Error) as exc:
             log.info("Automatic placement skipped %s: %s", machine.id, exc)
             return 0.0
 

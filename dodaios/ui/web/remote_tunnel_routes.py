@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter
@@ -45,6 +46,11 @@ def remote_tunnel_start(body: StartTunnelBody) -> JSONResponse:
 
 
 @router.post("/stop", operation_id="remote_tunnel_stop")
-def remote_tunnel_stop() -> dict[str, Any]:
+def remote_tunnel_stop() -> JSONResponse:
     """Stop the active remote tunnel, if one is running."""
-    return get_remote_tunnel_manager().stop()
+    mgr = get_remote_tunnel_manager()
+    try:
+        return JSONResponse(mgr.stop())
+    except RemoteTunnelError as exc:
+        logging.getLogger(__name__).warning("Could not stop the public tunnel: %s", exc)
+        return JSONResponse(mgr.status(), status_code=exc.status_code)

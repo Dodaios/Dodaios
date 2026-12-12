@@ -422,7 +422,7 @@ export const WorkspaceTerminalGrid = memo(function WorkspaceTerminalGrid({ sessi
         pane: terminal.history_id ? "pane:" + terminal.history_id : terminal.name }) },
       { label: t("ide_panes.grid.bring_back"), run: () => void place(terminal, null) },
     ];
-    return computers.filter((computer) => computer.health.status !== "provisioning")
+    return computers.filter((computer) => computer.enabled !== false && computer.health.status !== "provisioning")
       .map((computer) => ({ label: fill(t("ide_panes.grid.run_on"), { computer: computer.name }), run: () => void place(terminal, computer.id) }));
   };
   const computerName = (terminal: TerminalState) => terminal.computer_id

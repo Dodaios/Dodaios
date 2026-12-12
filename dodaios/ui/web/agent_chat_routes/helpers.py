@@ -143,6 +143,10 @@ def _validate_computer(raw: str | None, surface: str, *, runner: str = "") -> st
         return _validate_cloud_computer(value, surface, runner)
     if surface != "agent":
         raise HTTPException(400, "Only coding threads can run on another computer")
+    from dodaios.agent_chat.runner_cli.plans import supports_cli_runner
+
+    if runner and not supports_cli_runner(runner):
+        raise HTTPException(409, "Select a coding CLI to run on another computer.")
     return _lookup_computer(value)
 
 

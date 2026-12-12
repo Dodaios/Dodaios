@@ -861,3 +861,22 @@ async def test_failed_recovery_prevents_replacement(project, thread_sync, monkey
     monkeypatch.setattr(remote, "pull_unreturned", fail)
     with pytest.raises(remote.MoveError, match="cannot recover"):
         await thread_sync.send_folder(_Turn(), "vps-1", project)
+
+
+async def test_live_remote_diff_includes_commits_and_edits_since_upload(project, tmp_path, copies):
+    from dodaios.agentic_ide.remote_inspect import _changes
+
+    server = tmp_path / "host"
+    server.mkdir()
+    pool = LocalPool(server)
+    sent = await remote.push_code(pool, project, thread_id="one")
+    there = Path(sent.remote_folder)
+    (there / "app.py").write_text("committed\n", encoding="utf-8")
+    _git(there, "add", "app.py")
+    _git(there, "commit", "-m", "remote work")
+    (there / "app.py").write_text("committed\nedited\n", encoding="utf-8")
+    (there / ".env").write_text("hidden", encoding="utf-8")
+    result = await _changes(pool, sent.remote_folder, "")
+    assert "+committed" in result["text"] and "+edited" in result["text"]
+    assert ".env" not in result["text"] and not result["truncated"]
+    assert "committed" not in (project / "app.py").read_text(encoding="utf-8")

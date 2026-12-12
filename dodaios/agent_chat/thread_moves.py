@@ -210,8 +210,11 @@ def _target_problem(target: str, session: Any, runner: str) -> str:
             log.info("thread move: cloud target %s no longer fits (%s)", target, exc)
             return str(exc)
         return ""
+    from dodaios.agent_chat.runner_cli.plans import supports_cli_runner
     from dodaios.computers.service import ComputerError, get_service
 
+    if not supports_cli_runner(runner):
+        return "Select a coding CLI to run on another computer."
     try:
         computer = get_service().get(target)
         if not computer.enabled:

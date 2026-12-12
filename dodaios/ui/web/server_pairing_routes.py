@@ -32,6 +32,7 @@ class ConnectBody(BaseModel):
 
 
 class LaunchBody(BaseModel):
+    session_id: str = Field(default="", max_length=128)
     project_id: str = Field(default="", max_length=128)
 
 
@@ -103,14 +104,21 @@ def create_server_ticket(request: Request, body: LaunchBody | None = None) -> JS
         service = get_pairing()
         credential = _credential(request)
         project_id = body.project_id if body else ""
-        if project_id:
-            from dodaios.computers.environments import local_projects
+        session_id = body.session_id if body else ""
+        if project_id or session_id:
+            from dodaios.computers.environments import local_projects, recent_threads
 
             service.authenticate(credential)
-            if not any(project.id == project_id for project in local_projects()):
+            projects = local_projects()
+            if session_id and not any(
+                row.id == session_id and row.project_id == project_id
+                for row in recent_threads(projects)
+            ):
+                raise HTTPException(404, "This thread is no longer available.")
+            if not any(project.id == project_id for project in projects):
                 raise HTTPException(404, "This project is no longer available.")
-        ticket = service.issue_ticket(credential, project_id=project_id)
-        return _json({"ticket": ticket, "project_id": project_id})
+        ticket = service.issue_ticket(credential, project_id=project_id, session_id=session_id)
+        return _json({"ticket": ticket, "project_id": project_id, "session_id": session_id})
     except PairingError as exc:
         raise _failure(exc) from exc
 
@@ -192,8 +200,10 @@ history.replaceState(null,'',location.pathname);
 fetch(location.pathname,{
 method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticket})
 }).then(async r=>{if(!r.ok)throw Error();
-const {project_id}=await r.json();
-location.replace(project_id?'/?view=agentic-ide&pairedProject='+encodeURIComponent(project_id):'/');})
+const {project_id,session_id}=await r.json();
+const query=new URLSearchParams({view:"agentic-ide",pairedProject:project_id});
+if(session_id)query.set("pairedThread",session_id);
+location.replace(project_id?'/?'+query:'/');})
 .catch(()=>{document.getElementById('state').textContent=
 'This link expired or could not connect. Open the server again from Computers.';});"""
 
@@ -229,11 +239,11 @@ def enter_server(request: Request, body: TicketBody) -> JSONResponse:
 
     _secure(request)
     try:
-        project_id = get_pairing().consume_ticket(body.ticket)
+        project_id, session_id = get_pairing().consume_ticket(body.ticket)
     except PairingError as exc:
         raise _failure(exc) from exc
     return append_session_cookie(
-        _json({"connected": True, "project_id": project_id}),
+        _json({"connected": True, "project_id": project_id, "session_id": session_id}),
         issue_token(),
         request.url.scheme == "https",
     )

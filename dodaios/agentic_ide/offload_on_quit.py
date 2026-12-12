@@ -66,6 +66,7 @@ def last_run() -> dict[str, Any] | None:
     try:
         record = json.loads(_path().with_name("last_offload.json").read_text(encoding="utf-8"))
     except FileNotFoundError:
+        logger.debug("Agentic IDE: no prior transfer result")
         return None
     except (OSError, ValueError) as exc:
         logger.warning("Agentic IDE: unreadable offload outcome: {}", exc)
@@ -73,10 +74,40 @@ def last_run() -> dict[str, Any] | None:
     return record if isinstance(record, dict) else None
 
 
-async def offload_before_quit(registry: Any, *, timeout_s: float = 170.0) -> list[str]:
-    """Move running local panes within one budget, counting confirmed workspaces only."""
+def finish_before_shutdown(loop: asyncio.AbstractEventLoop, wait_s: float) -> None:
+    """Finish the opt-in move on the owning event loop before closing any PTYs."""
+    if not target():
+        return
+    from dodaios.agentic_ide.session import get_registry
+
+    async def transfer() -> None:
+        await offload_before_quit(get_registry(), timeout_s=max(1.0, wait_s - 10.0))
+
+    try:
+        job = asyncio.run_coroutine_threadsafe(transfer(), loop)
+        try:
+            job.result(timeout=wait_s)
+        except TimeoutError:
+            job.cancel()
+            raise
+    except Exception as exc:  # noqa: BLE001  # broad-except: desktop teardown must still close PTYs
+        logger.warning("Agentic IDE: offload before quit did not finish: {}", exc)
+
+
+def _can_offload(computer_id: str) -> bool:
     from dodaios.computers.store import ComputerStore
 
+    computer = ComputerStore().get(computer_id)
+    return bool(
+        computer
+        and computer.enabled
+        and computer.health.status != "provisioning"
+        and not (computer.facts and computer.facts.os_id == "windows")
+    )
+
+
+async def offload_before_quit(registry: Any, *, timeout_s: float = 170.0) -> list[str]:
+    """Move running local panes within one budget, counting confirmed workspaces only."""
     computer_id = target()
     if not computer_id:
         return []
@@ -87,15 +118,9 @@ async def offload_before_quit(registry: Any, *, timeout_s: float = 170.0) -> lis
     pending = [(ws, terms) for ws, terms in pending if terms]
     if not pending:
         return []
-    computer = ComputerStore().get(computer_id)
     moved: list[str] = []
     try:
-        if (
-            computer is None
-            or not computer.enabled
-            or computer.health.status == "provisioning"
-            or (computer.facts and computer.facts.os_id == "windows")
-        ):
+        if not _can_offload(computer_id):
             logger.warning("Agentic IDE: unavailable quit target {}", computer_id)
             return []
         async with asyncio.timeout(timeout_s):

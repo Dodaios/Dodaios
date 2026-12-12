@@ -4551,10 +4551,7 @@ class Registry:
             term.replay.feed(text)
             term.last_output_at = time.time()
             term.terminal_queries.feed(text, term.last_output_at)
-            # To EVERY viewer, not only the newest one. A pane open in two
-            # places has two screens and both are supposed to show the same
-            # agent; sending to one of them is how a window ends up frozen
-            # while the work behind it runs on.
+            # Every viewer must receive the output, including secondary windows.
             for viewer in _viewers(term):
                 await viewer(text)
 
@@ -5860,87 +5857,19 @@ class Registry:
             async with term.attach_lock:
                 if term.computer_id or term.placing:
                     raise PlacementError("This pane has already moved. Refresh its location.")
-                message = await self._move_out(session, term, target, {})
+                from dodaios.agentic_ide.workspace_placement import move_out
+
+                message = await move_out(self, session, term, target, {})
         finally:
             await self._persist()
         return {"moved": True, "message": message, "terminal": term.to_dict()}
 
-    async def _move_out(
-        self, session: Session, term: Terminal, target: str,
-        placements: dict[str, tuple[remote.Placement, str]], *, checked: bool = False,
-    ) -> str:
-        """Caller holds attach_lock. Save the new owner even if the viewer fails."""
-        was_live = bool(term.pty_id)
-        term.placing = self._placing_note(target)
-        try:
-            message = await self._offload_locked(session, term, target, placements, checked=checked)
-        finally:
-            term.placing = ""
-        if was_live:
-            term.was_running = True
-            term.status = "pending"
-            await self._persist()
-            await self._restart_in_place(session, term)
-            if not term.pty_id:
-                raise PlacementError(
-                    f"{term.name} moved to {self._computer_label(target)} but could not start. "
-                    f"Open the pane to retry. {term.error}"
-                )
-        return message
-
     async def place_workspace(
         self, workspace_id: str, *, computer_id: str | None, running_only: bool = False
     ) -> dict[str, Any]:
-        """Preflight the whole group before moving the first pane. Keep partial progress."""
-        session = self.get(workspace_id)
-        if session is None:
-            raise SessionError("Unknown workspace.")
-        target = computer_id or ""
-        if not target:
-            return await self._bring_workspace_back(session)
-        placements: dict[str, tuple[remote.Placement, str]] = {}
-        moved: list[str] = []
-        messages: list[str] = []
-        terms: list[Terminal] = []
-        for term in list(session.terminals):
-            if term.computer_id == target or term.placing or (running_only and not term.pty_id):
-                continue
-            if term.computer_id:
-                messages.append(
-                    f"{term.name} stays on {self._computer_label(term.computer_id)}; "
-                    "bring it back first to move it."
-                )
-            else:
-                terms.append(term)
-        if terms:
-            from dodaios.computers.remote_terminal import pool_for
+        from dodaios.agentic_ide.workspace_placement import place_workspace
 
-            pool = pool_for(target)
-            try:
-                if running_only and (await pool.host()).windows:
-                    raise PlacementError("Windows panes cannot stay attached after quit.")
-                await remote.preflight(
-                    pool, pane_launch.remote_commands([t.agent for t in terms]),
-                    self._computer_label(target),
-                )
-            except Exception as exc:  # noqa: BLE001 - all setup errors leave the group untouched
-                raise PlacementError(str(exc)) from exc
-        try:
-            for term in terms:
-                async with term.attach_lock:
-                    if term.computer_id or term.placing or self._owner_of(term) is not session:
-                        continue
-                    if running_only and not term.pty_id:
-                        continue
-                    message = await self._move_out(session, term, target, placements, checked=True)
-                    if running_only and term.pty_id:
-                        await pool.confirm_running(term.pty_id)
-                moved.append(term.key)
-                if message and message not in messages:
-                    messages.append(message)
-        finally:
-            await self._persist()
-        return {"moved": moved, "messages": messages}
+        return await place_workspace(self, workspace_id, computer_id, running_only)
 
     async def _bring_workspace_back(self, session: Session) -> dict[str, Any]:
         """Bring every remote pane of ``session`` home (see :meth:`_bring_back_group`).

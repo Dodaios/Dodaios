@@ -198,10 +198,13 @@ export function ThreadTree() {
     const url = new URL(window.location.href);
     const projectId = url.searchParams.get("pairedProject");
     if (!projectId) return;
+    const threadId = url.searchParams.get("pairedThread");
     url.searchParams.delete("pairedProject");
+    url.searchParams.delete("pairedThread");
     window.history.replaceState(window.history.state, "", url);
     if (projects.some((p) => p.id === projectId && !p.archived && !p.scratch)) {
-      newThread(projectId, "");
+      if (threadId) openThread(threadId, projectId);
+      else newThread(projectId, "");
     } else {
       pushToast("error", t("ide_threads.environments.thread_failed"));
     }

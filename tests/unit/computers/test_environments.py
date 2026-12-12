@@ -166,3 +166,22 @@ def test_environment_routes_resolve_projects_on_the_correct_machine(tmp_path, mo
             assert (
                 client.post(base + f"/{target}/threads", json={"cwd": "/else"}).status_code == code
             )
+
+
+def test_recent_threads_are_scoped_to_the_paired_project(tmp_path, monkeypatch):
+    from dodaios.agent_chat.store import AgentChatStore
+    from dodaios.computers.environments import RemoteProjectSummary, recent_threads
+
+    monkeypatch.setattr("dodaios.core.paths.user_data_dir", lambda: tmp_path)
+    store = AgentChatStore(tmp_path / "agent_chat.db")
+    try:
+        for folder in ("project", "unlisted"):
+            store.create_session(
+                provider="fixture", cwd=str(tmp_path / folder), effort="", model="",
+                surface="agent", title=folder,
+            )
+        project = RemoteProjectSummary(id="p", name="Project", path=str(tmp_path / "project"))
+        rows = recent_threads([project])
+        assert [(row.title, row.project_id) for row in rows] == [("project", "p")]
+    finally:
+        store.close()

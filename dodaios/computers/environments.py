@@ -55,6 +55,14 @@ class RemoteProjectSummary(BaseModel):
     path: str = Field(max_length=4096)
 
 
+class RemoteThreadSummary(BaseModel):
+    """Navigation only. No transcript, draft, account or tool arguments."""
+
+    id: str = Field(min_length=1, max_length=128)
+    project_id: str = Field(min_length=1, max_length=128)
+    title: str = Field(max_length=180)
+
+
 class EnvironmentOverview(BaseModel):
     """Live overview of one environment's reachability and projects."""
 
@@ -68,6 +76,7 @@ class EnvironmentOverview(BaseModel):
     projects: list[RemoteProjectSummary] = Field(default_factory=list)
     project_count: int = 0
     thread_count: int | None = None
+    threads: list[RemoteThreadSummary] = Field(default_factory=list, max_length=100)
     error: str | None = None
 
 
@@ -116,6 +125,37 @@ def _local_thread_count() -> int:
         return 0
 
 
+def recent_threads(projects: list[RemoteProjectSummary]) -> list[RemoteThreadSummary]:
+    """Only coding threads belonging to an explicitly registered project on this host."""
+    import os
+    import sqlite3
+    from contextlib import closing
+
+    from dodaios.core.paths import user_data_dir
+
+    db = user_data_dir() / "agent_chat.db"
+    if not projects or not db.exists():
+        return []
+    by_path = {os.path.normcase(os.path.normpath(p.path)): p.id for p in projects}
+    try:
+        with closing(
+            sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.5)
+        ) as connection:
+            rows = connection.execute(
+                "SELECT session_id, cwd, substr(title, 1, 180) FROM agent_chat_sessions "
+                "WHERE surface='agent' AND cwd<>'' ORDER BY updated_ms DESC LIMIT 100"
+            )
+            return [
+                RemoteThreadSummary(id=sid, project_id=project, title=title)
+                for sid, cwd, title in rows
+                if (project := by_path.get(os.path.normcase(os.path.normpath(cwd))))
+                and 0 < len(sid) <= 128
+            ]
+    except (sqlite3.Error, OSError) as exc:
+        log.info("Could not read recent coding threads: %s", exc)
+        return []
+
+
 def local_environment() -> EnvironmentSummary:
     """Return the summary for the machine running this Dodaios instance."""
     hostname = platform.node().strip()[:120] or "This PC"
@@ -143,6 +183,7 @@ def local_overview() -> EnvironmentOverview:
         projects=projects,
         project_count=len(projects),
         thread_count=_local_thread_count(),
+        threads=recent_threads(projects),
     )
 
 
@@ -242,6 +283,7 @@ async def overview(item: EnvironmentSummary) -> EnvironmentOverview:
             projects=remote.projects,
             project_count=len(remote.projects),
             thread_count=remote.thread_count,
+            threads=remote.threads,
         )
     except (PairingError, ValueError, TimeoutError) as exc:
         log.info("Cannot read project overview for %s: %s", item.id, type(exc).__name__)

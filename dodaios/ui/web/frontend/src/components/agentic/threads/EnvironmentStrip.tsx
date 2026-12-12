@@ -35,6 +35,7 @@ export interface EnvironmentOverview {
   projects: RemoteProjectSummary[];
   project_count: number;
   thread_count?: number | null;
+  threads?: { id: string; project_id: string; title: string }[];
   error: string | null;
 }
 
@@ -73,11 +74,11 @@ export async function fetchEnvironmentOverview(envId: string): Promise<Environme
   return (await res.json()) as EnvironmentOverview;
 }
 
-export async function startRemoteThread(envId: string, projectId: string): Promise<RemoteThreadResult> {
+export async function startRemoteThread(envId: string, projectId: string, sessionId?: string): Promise<RemoteThreadResult> {
   const res = await fetch('/api/environments/' + encodeURIComponent(envId) + '/threads', {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ project_id: projectId }),
+    body: JSON.stringify({ project_id: projectId, session_id: sessionId }),
     cache: "no-store",
   });
   if (!res.ok) throw new Error(String(res.status));
@@ -283,14 +284,14 @@ function HostOverview({ host, onCreated }: {
     return () => { current.current++; };
   }, [host]);
 
-  const start = async (openOnly: boolean) => {
+  const start = async (openOnly: boolean, sessionId?: string) => {
     if (busy) return;
     const version = current.current;
     setBusy(true);
     setLink("");
     setFailed(false);
     try {
-      const result = openOnly ? null : await startRemoteThread(host.id, project);
+      const result = openOnly ? null : await startRemoteThread(host.id, project, sessionId);
       if (version !== current.current) return;
       if (!paired && result) {
         onCreated?.(result);
@@ -326,6 +327,15 @@ function HostOverview({ host, onCreated }: {
         aria-label={t("ide_threads.projects")} onChange={(e) => { setProject(e.target.value); setLink(""); }}>
         {overview?.projects.map((p) => <option key={p.id} value={p.id} title={p.path}>{p.name}</option>)}
       </select>}
+      {paired && overview?.threads?.some((row) => row.project_id === project) &&
+        <div className="max-h-44 overflow-y-auto">
+          {overview.threads.filter((row) => row.project_id === project).map((row) =>
+            <button type="button" key={row.id} disabled={busy} onClick={() => void start(false, row.id)}
+              className={cn("flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-start text-xs hover:bg-muted", FOCUS_RING)}>
+              <ExternalLink aria-hidden className="size-3 shrink-0" />
+              <bdi className="truncate">{row.title || row.id}</bdi>
+            </button>)}
+        </div>}
       {host.enabled && <div className="flex flex-wrap gap-1">
         <button type="button" disabled={busy || !project || !overview || Boolean(overview.error)}
           className={cn("inline-flex items-center gap-1 rounded bg-primary/15 px-2 py-1 hover:bg-primary/25 disabled:opacity-50", FOCUS_RING)}

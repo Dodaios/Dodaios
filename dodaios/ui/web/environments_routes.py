@@ -20,6 +20,7 @@ class StartRemoteThreadBody(BaseModel):
 
     project_id: str = Field(default="", max_length=128)
     cwd: str = Field(default="", max_length=4096)
+    session_id: str = Field(default="", max_length=128)
 
 
 async def _find(env_id: str) -> env.EnvironmentSummary:
@@ -73,7 +74,9 @@ async def post_start_remote_thread(
     result = {"env_id": item.id, "project_id": project.id, "cwd": project.path}
     if item.transport == "paired":
         try:
-            result["url"] = await get_pairing().launch(item.id, project_id=project.id)
+            result["url"] = await get_pairing().launch(
+                item.id, project_id=project.id, session_id=body.session_id
+            )
         except PairingError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
     return result

@@ -116,6 +116,9 @@ class RemoteTunnelManager:
         self._run_cmd = run_cmd
         self._startup_wait_s = startup_wait_s
         self._lock = threading.Lock()
+        # Serialize ownership changes without blocking status or callbacks
+        # while a provider starts, stops or supplies its public address.
+        self._lifecycle = threading.Lock()
         self._running = False
         self._provider: TunnelProvider | None = None
         self._public_url: str | None = None
@@ -154,33 +157,42 @@ class RemoteTunnelManager:
         if type(port) is not int or port < 1 or port > 65535:
             raise RemoteTunnelError(f"Invalid local port: {port!r}.", status_code=400)
 
-        self.stop()
-        if provider == "cloudflared":
-            return self._start_cloudflared(port)
-        return self._start_tailscale_funnel(port)
+        with self._lifecycle:
+            self._stop()
+            if provider == "cloudflared":
+                return self._start_cloudflared(port)
+            return self._start_tailscale_funnel(port)
 
     def stop(self) -> dict[str, Any]:
-        """Stop the active tunnel, if any, and return the updated status."""
-        proc: Any = None
-        reader: threading.Thread | None = None
-        provider: TunnelProvider | None = None
+        """Retain ownership on failed shutdown so Stop can safely be retried."""
+        with self._lifecycle:
+            return self._stop()
+
+    def _stop(self) -> dict[str, Any]:
         with self._lock:
-            proc = self._proc
-            reader = self._reader_thread
-            provider = self._provider
+            proc, reader, provider = self._proc, self._reader_thread, self._provider
+        stopped = True
+        if proc is not None:
+            self._terminate_process(proc)
+            stopped = proc.poll() is not None
+        if provider == "tailscale_funnel":
+            stopped = self._stop_tailscale_funnel()
+        if not stopped:
+            message = (
+                "Could not confirm tunnel shutdown. The address may still be public. Retry Stop."
+            )
+            with self._lock:
+                self._error = message
+            raise RemoteTunnelError(message, status_code=502)
+        if reader is not None and reader.is_alive():
+            reader.join(timeout=1.0)
+        with self._lock:
             self._proc = None
             self._reader_thread = None
             self._running = False
             self._provider = None
             self._public_url = None
             self._error = None
-
-        if proc is not None:
-            self._terminate_process(proc)
-        if reader is not None and reader.is_alive():
-            reader.join(timeout=1.0)
-        if provider == "tailscale_funnel":
-            self._stop_tailscale_funnel()
         return self.status()
 
     def _start_cloudflared(self, port: int) -> dict[str, Any]:
@@ -224,7 +236,7 @@ class RemoteTunnelManager:
         stream = getattr(proc, "stdout", None)
         try:
             if stream is not None:
-                for raw_line in iter(stream.readline, ""):
+                while raw_line := stream.readline():
                     line = (
                         raw_line.decode("utf-8", errors="replace")
                         if isinstance(raw_line, bytes)
@@ -244,15 +256,9 @@ class RemoteTunnelManager:
             ready_event.set()
 
     def _handle_cloudflared_exit(self, proc: Any) -> None:
-        exit_code = proc.poll()
         with self._lock:
-            if self._proc is not proc:
-                return
-            if exit_code is not None:
-                self._running = False
-                self._proc = None
-                if not self._public_url:
-                    self._error = f"cloudflared exited with code {exit_code}."
+            if self._proc is proc:
+                self._refresh_process_locked()
 
     def _start_tailscale_funnel(self, port: int) -> dict[str, Any]:
         exe = self._which("tailscale")
@@ -297,14 +303,16 @@ class RemoteTunnelManager:
             return None
         return parse_tailscale_self_url(res.stdout or "")
 
-    def _stop_tailscale_funnel(self) -> None:
+    def _stop_tailscale_funnel(self) -> bool:
         exe = self._which("tailscale")
         if exe is None:
-            return
+            return False
         try:
-            self._run_cmd([exe, "funnel", "off"], _TAILSCALE_CMD_TIMEOUT_S)
+            result = self._run_cmd([exe, "funnel", "off"], _TAILSCALE_CMD_TIMEOUT_S)
+            return result.returncode == 0
         except (OSError, subprocess.TimeoutExpired) as exc:
             log.warning("remote_tunnel: tailscale funnel off failed: %s", exc)
+            return False
 
     def _refresh_process_locked(self) -> None:
         if self._proc is None:
@@ -313,7 +321,8 @@ class RemoteTunnelManager:
         if exit_code is not None:
             self._running = False
             self._proc = None
-            if not self._public_url and not self._error:
+            self._public_url = None
+            if not self._error:
                 self._error = f"cloudflared exited with code {exit_code}."
 
     @staticmethod
@@ -327,7 +336,7 @@ class RemoteTunnelManager:
             try:
                 proc.kill()
                 proc.wait(timeout=1.0)
-            except OSError as exc:
+            except (OSError, subprocess.TimeoutExpired) as exc:
                 log.debug("remote_tunnel: kill after timeout failed: %s", exc)
         except OSError as exc:
             log.debug("remote_tunnel: terminate failed: %s", exc)
@@ -351,5 +360,5 @@ def _shutdown_singleton() -> None:
     if _manager is not None:
         try:
             _manager.stop()
-        except OSError as exc:
-            log.debug("remote_tunnel: atexit stop failed: %s", exc)
+        except (OSError, RemoteTunnelError) as exc:
+            log.warning("remote_tunnel: atexit stop failed: %s", exc)

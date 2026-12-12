@@ -590,3 +590,29 @@ async def test_group_readiness_failure_leaves_every_live_pane_here(pools, tmp_pa
         await registry.place_workspace(session.id, computer_id="c_1")
     assert first.pty_id and not second.pty_id and not far.spawns and not moves
     assert not first.computer_id and not second.computer_id
+
+
+async def test_quit_deadline_cancels_the_copy_and_records_the_failure(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from dodaios.agentic_ide import offload_on_quit
+    from dodaios.computers.models import Computer
+    from dodaios.computers.store import ComputerStore
+
+    monkeypatch.setattr(offload_on_quit, "_path", lambda: tmp_path / "offload.json")
+    monkeypatch.setattr("dodaios.computers.store.default_path", lambda: tmp_path / "hosts.json")
+    ComputerStore().add(Computer(id="c", name="Host", host="example.test", created_at=1))
+    offload_on_quit.set_target("c")
+    stopped = asyncio.Event()
+
+    async def stalled(*_args, **_kwargs):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    pane = SimpleNamespace(pty_id="p", computer_id="")
+    session = SimpleNamespace(id="s", terminals=[pane])
+    registry = SimpleNamespace(sessions=[session], place_workspace=stalled)
+    assert not await offload_on_quit.offload_before_quit(registry, timeout_s=0.01)
+    assert stopped.is_set() and offload_on_quit.last_run()["unconfirmed"] == 1

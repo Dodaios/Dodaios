@@ -274,6 +274,8 @@ async def test_host_scoped_projects_and_draft_ticket(paired_environment, monkeyp
     credential = box.get(pairing._slot(server.id))
     project = environments.RemoteProjectSummary(id="p1", name="Work", path="/srv/work")
     monkeypatch.setattr(environments, "local_projects", lambda: [project])
+    thread = environments.RemoteThreadSummary(id="t", project_id="p1", title="Review")
+    monkeypatch.setattr(environments, "recent_threads", lambda _: [thread])
     monkeypatch.setattr(environments, "get_pairing", lambda: local)
     monkeypatch.setattr(environments_routes, "get_pairing", lambda: local)
     app = FastAPI()
@@ -298,6 +300,12 @@ async def test_host_scoped_projects_and_draft_ticket(paired_environment, monkeyp
         body = {"ticket": link.fragment}
         assert (await client.post(enter, json=body)).json()["project_id"] == "p1"
         assert (await client.post(enter, json=body)).status_code == 401
+        assert info.json()["threads"] == [thread.model_dump()]
+        jump = await here.post(base + "/threads", json={"project_id": "p1", "session_id": "t"})
+        body = {"ticket": urlsplit(jump.json()["url"]).fragment}
+        assert (await client.post(enter, json=body)).json()["session_id"] == "t"
+        bad = await here.post(base + "/threads", json={"project_id": "p1", "session_id": "other"})
+        assert bad.status_code == 502
         remote.revoke(remote.clients()[0]["id"])
         failed = (await here.get(base + "/overview")).json()
         assert failed["error"] == "pair_again" and not failed["projects"]
