@@ -8,7 +8,7 @@ import { ChatFileIcon, ChatPathOpener } from "@/components/agentchat/chatPaths";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
-import { ASIDE_ASKED, CONVERSATION_CLEARED, STEER_PREFIX, waitsOnCard, type NoticeItem, type SetupStep, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
+import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type SetupStep, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
 import { ClearedLine, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
@@ -715,8 +715,13 @@ export function ChangedFiles({ turn }: { turn: TurnItem }) {
   </section>;
 }
 
-function answerText(turn: TurnItem): string {
-  return turn.blocks.filter((block): block is TextBlock => block.kind === "text" && !block.id.startsWith(STEER_PREFIX)).map((block) => block.text.trim()).filter(Boolean).join("\n\n");
+/** Plain text of the visible answer rows (never folded work, thoughts, or mid-turn steers). */
+function answerText(rows: readonly ThreadRow[]): string {
+  return rows
+    .filter((row): row is Extract<ThreadRow, { kind: "text" }> => row.kind === "text" && !isSteerRow(row))
+    .map((row) => row.text.trim())
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 /** How a surface answers an approval: by its id, the person's decision and where an "always" lives. */
@@ -956,11 +961,11 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
       !(row.kind === "text" && pictures.moved.has(row.block.id)) && !(row.kind === "pending" && row.block.credential)),
     [turn.blocks, t, lang, turn.status, pictures, plans],
   );
-  const answer = answerText(turn);
-  const menuRef = useAnswerMenu(turn.id, answer, turn.status === "running");
-  const [workOpen, setWorkOpen] = useState(false);
   // Finished: every step and thought folds behind one "Worked for …" line; the answer stays.
   const { work, answer: tail } = useMemo(() => (running ? { work: rows, answer: [] } : foldFinished(rows)), [rows, running]);
+  const answer = useMemo(() => answerText(tone === "chat" ? rows : tail), [tone, rows, tail]);
+  const menuRef = useAnswerMenu(turn.id, answer, running);
+  const [workOpen, setWorkOpen] = useState(false);
   // The sub-agents it spawned stay in view under the fold: each opens its own conversation.
   const agents = useMemo(() => work.filter((row) => row.kind === "agent"), [work]);
   // What the person told it mid-turn stays in view under the fold too.

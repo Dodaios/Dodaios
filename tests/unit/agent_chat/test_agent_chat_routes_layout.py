@@ -105,7 +105,10 @@ EXPECTED_HTTP: list[tuple[str, str]] = [
     ("POST", "/api/agent-chat/sessions/{session_id}/cloud/sync"),
 ]
 
-EXPECTED_WEBSOCKET = "/api/agent-chat/sessions/{session_id}/ws"
+EXPECTED_WEBSOCKETS: list[str] = [
+    "/api/agent-chat/sessions/{session_id}/ws",
+    "/api/agent-chat/factory/stream",
+]
 
 
 def _app() -> FastAPI:
@@ -136,4 +139,6 @@ def _walk(routes: list, found: list[str]) -> None:
 def test_the_live_stream_websocket_is_still_registered() -> None:
     found: list[str] = []
     _walk(list(router.routes), found)
-    assert [p.rsplit("/", 1)[-1] for p in found] == [EXPECTED_WEBSOCKET.rsplit("/", 1)[-1]]
+    assert [p.rsplit("/", 1)[-1] for p in found] == [
+        p.rsplit("/", 1)[-1] for p in EXPECTED_WEBSOCKETS
+    ]
