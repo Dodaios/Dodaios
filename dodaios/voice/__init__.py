@@ -14,16 +14,8 @@ from .echo_confirmation import (
     format_outcome,
     is_sensitive_path,
 )
-from .self_mod_flow import (
-    FlowSession,
-    FlowState,
-    SelfModFlowController,
-)
 
 __all__ = [
-    "FlowSession",
-    "FlowState",
-    "SelfModFlowController",
     "classify_response",
     "format_confirmation",
     "format_outcome",

@@ -1108,8 +1108,13 @@ class LiveVoiceSession:
             RATE_LIMITED,
             classify_provider_error,
         )
-        from dodaios.realtime.session import _handshake_failure_message
+        from dodaios.i18n import catalog as i18n_catalog
         from dodaios.speech import provider_refusal
+
+        def _handshake_failure_message(cause: str, language: str) -> str:
+            table = i18n_catalog.nested_table("realtime.handshake_failure")
+            variants = table.get(cause, table["unavailable"])
+            return variants.get(language) or variants["en"]
 
         # The authored refusal code wins over text matching: an HTTP 404 on
         # the realtime route ("plan does not include it") classified as a bare

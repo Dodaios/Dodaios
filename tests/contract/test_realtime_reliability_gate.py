@@ -124,18 +124,3 @@ def test_release_gate_checks_interpolated_ttfa_percentiles() -> None:
     assert result.ttfa_p95_ms > 1_200.0
 
 
-def test_small_provider_neutral_soak_exercises_real_session_state_machine() -> None:
-    gate = _load_gate()
-    metrics = asyncio.run(
-        gate.run_contract_soak(
-            warm_connects=2,
-            turns_per_connect=2,
-            barge_samples=1,
-            failback_samples=1,
-        )
-    )
-
-    assert metrics["warm_connects"] == 2
-    assert metrics["turns"] == 4
-    assert metrics["orphan_deliveries"] == 0
-    assert metrics["duplicate_deliveries"] == 0

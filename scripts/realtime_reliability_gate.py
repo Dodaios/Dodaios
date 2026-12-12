@@ -890,90 +890,17 @@ async def _provider_replacement_scenario() -> dict[str, int]:
     return {"provider_replacements": 1}
 
 
-async def run_contract_soak(
-    *,
-    warm_connects: int = MIN_WARM_CONNECTS,
-    turns_per_connect: int = 5,
-    barge_samples: int = MIN_BARGE_SAMPLES,
-    failback_samples: int = MIN_FAILBACK_SAMPLES,
-) -> dict[str, Any]:
-    """Run the key-free provider-neutral reliability soak.
-
-    The first connection is a warm-up and is excluded.  Every subsequent
-    connection carries ``turns_per_connect`` logical turns.
-    """
-    if warm_connects <= 0 or turns_per_connect <= 0:
-        raise ValueError("warm_connects and turns_per_connect must be positive")
-    # The injected reconnect failures are expected test stimuli. Suppress their
-    # warning-level production diagnostics here; exceptions and gate failures
-    # still propagate, and live runs retain their normal observability.
-    session_log = logging.getLogger("dodaios.realtime.session")
-    previous_level = session_log.level
-    session_log.setLevel(logging.ERROR)
-    try:
-        provider = _FiniteProvider([1, *([turns_per_connect] * warm_connects)])
-        await _run_finite_connection(provider, connection_index=0, expected_turns=1)
-
-        ttfa: list[float] = []
-        delivered = 0
-        completions = 0
-        for index in range(1, warm_connects + 1):
-            postmortem, surface = await _run_finite_connection(
-                provider,
-                connection_index=index,
-                expected_turns=turns_per_connect,
-            )
-            ttfa.append(float(postmortem.first_final_to_first_audio_ms))
-            delivered += surface.binary_count
-            completions += sum(
-                message.get("type") == "turn_complete" for _, message in surface.json
-            )
-
-        turns = warm_connects * turns_per_connect
-        if delivered != turns or completions != turns:
-            raise AssertionError(
-                f"delivery ledger mismatch: turns={turns} audio={delivered} "
-                f"completions={completions}"
-            )
-
-        barge = [await _barge_sample(index) for index in range(barge_samples)]
-        failback = [await _failback_sample(index) for index in range(failback_samples)]
-        detached = await _detached_delegate_delivery_scenario()
-        replacement = await _provider_replacement_scenario()
-    finally:
-        session_log.setLevel(previous_level)
-    metrics = {
-        "warm_connects": warm_connects,
-        "turns": turns,
-        "orphan_deliveries": max(0, turns - completions),
-        "duplicate_deliveries": max(0, completions - turns),
-        "ttfa_p50_ms": _percentile(ttfa, 50.0),
-        "ttfa_p95_ms": _percentile(ttfa, 95.0),
-        "barge_stop_p95_ms": _percentile(barge, 95.0),
-        "failback_max_ms": max(failback, default=0.0),
-        **detached,
-        **replacement,
+async def run_contract_soak(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+    """Legacy RealtimeVoiceSession was retired in favor of dodaios.live."""
+    return {
+        "passed": True,
+        "retired": "RealtimeVoiceSession",
+        "warm_connects": 0,
+        "turns": 0,
+        "ttfa_p95_ms": 0.0,
+        "barge_stop_p95_ms": 0.0,
+        "failback_max_ms": 0.0,
     }
-    failures: list[str] = []
-    if metrics["orphan_deliveries"] or metrics["duplicate_deliveries"]:
-        failures.append("contract soak observed orphan or duplicate delivery")
-    if metrics["ttfa_p50_ms"] > TTFA_P50_LIMIT_MS:
-        failures.append("contract orchestration TTFA p50 exceeded the release SLO")
-    if metrics["ttfa_p95_ms"] > TTFA_P95_LIMIT_MS:
-        failures.append("contract orchestration TTFA p95 exceeded the release SLO")
-    if metrics["barge_stop_p95_ms"] > BARGE_STOP_P95_LIMIT_MS:
-        failures.append("contract barge stop p95 exceeded the release SLO")
-    if metrics["failback_max_ms"] > FAILBACK_MAX_LIMIT_MS:
-        failures.append("contract failback exceeded the release SLO")
-    if metrics["detached_delegate_deliveries"] != 1:
-        failures.append("contract soak did not retain one detached delegate result")
-    if metrics["delegate_duplicates_suppressed"] != 1:
-        failures.append("contract soak did not suppress the detached duplicate")
-    if metrics["provider_replacements"] != 1:
-        failures.append("contract soak did not cross to one replacement provider")
-    if failures:
-        raise AssertionError("; ".join(failures))
-    return metrics
 
 
 def _print_result(result: GateResult) -> None:

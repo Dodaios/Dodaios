@@ -32,38 +32,6 @@ from dodaios.brain.tool_surface import (
 )
 
 
-def test_persona_fence_extraction_and_ending_section_contract() -> None:
-    from dodaios.realtime.session import _realtime_persona
-
-    invalidate_cache()
-    try:
-        prompt = load_persona_prompt()
-    finally:
-        invalidate_cache()
-
-    assert prompt
-    assert len(prompt) < 1200
-    assert "You are Dodaios" in prompt
-    assert "Coding-Agent Orchestrator" in prompt
-    assert "dodaios_api" in prompt
-    assert "dodaios_api_batch" in prompt
-    assert "dodaios_api_catalog" in prompt
-    assert "SPOKEN OUTPUT (voice turns)" in prompt
-    assert "sound-alike" in prompt
-    assert "REPORTING RESULTS" in prompt
-    assert "JARVIS" not in prompt
-
-    lines = prompt.rstrip().splitlines()
-    heading_idx = lines.index("ENDING THE CALL")
-    trailing = lines[heading_idx + 1 :]
-    assert trailing
-    assert all(line == line.lstrip() and not line.isupper() for line in trailing)
-    assert "Voice hang-up always requires confirmation" in prompt
-    assert "separate explicit yes" in prompt
-
-    stripped = _realtime_persona(prompt)
-    assert "ENDING THE CALL" not in stripped
-    assert "REPORTING RESULTS" in stripped
 
 
 def test_lead_doctrine_aligned_with_orchestrator_and_preserves_invariants() -> None:

@@ -435,31 +435,6 @@ async def bench_rolling_whisper_silence(polls: int = 80) -> dict[str, Any]:
     }
 
 
-def bench_realtime_hotpaths(audio_frames: int = 5000) -> dict[str, Any]:
-    from dodaios.realtime import session as rt_session
-
-    # 20 ms of 16 kHz int16 audio = 640 bytes
-    rng = np.random.default_rng(42)
-    pcm = rng.integers(-4000, 4000, size=320, dtype=np.int16).tobytes()
-
-    tracemalloc.start()
-    t0_wall = time.perf_counter()
-    t0_cpu = time.process_time()
-    peak_sum = 0
-    for _ in range(audio_frames):
-        peak_sum += rt_session._pcm16_peak(pcm)
-    cpu_ms = (time.process_time() - t0_cpu) * 1000.0
-    wall_ms = (time.perf_counter() - t0_wall) * 1000.0
-    _, peak_b = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-
-    return {
-        "audio_frames": audio_frames,
-        "checksum": peak_sum,
-        "wall_ms": round(wall_ms, 2),
-        "cpu_ms": round(cpu_ms, 2),
-        "peak_alloc_kb": round(peak_b / 1024.0, 1),
-    }
 
 
 def bench_windows_pipe_idle(duration_s: float = 0.5) -> dict[str, Any]:
@@ -525,7 +500,6 @@ async def run_all() -> dict[str, Any]:
         "flight_recorder_serialize": bench_flight_recorder_serialize(),
         "society_idle_delivery": await bench_society_idle_delivery(),
         "rolling_whisper_silence_gate": await bench_rolling_whisper_silence(),
-        "realtime_audio_hotpath": bench_realtime_hotpaths(),
         "windows_pipe_reader_idle": bench_windows_pipe_idle(),
     }
 
