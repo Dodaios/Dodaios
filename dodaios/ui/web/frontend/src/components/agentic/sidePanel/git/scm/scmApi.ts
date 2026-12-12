@@ -173,6 +173,13 @@ async function get<T>(path: string, params: Record<string, string | number>, sig
   return (await res.json()) as T;
 }
 
+const historyEvents = new EventTarget();
+
+export function onHistoryChange(listener: () => void) {
+  historyEvents.addEventListener("change", listener);
+  return () => historyEvents.removeEventListener("change", listener);
+}
+
 async function post<T = { ok: true }>(path: string, body: object): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     method: "POST",
@@ -180,10 +187,47 @@ async function post<T = { ok: true }>(path: string, body: object): Promise<T> {
     body: JSON.stringify(body),
   });
   if (!res.ok) throw await failure(res);
+  if (["/commit", "/undo-commit", "/checkout", "/merge", "/pull", "/sync", "/rebase", "/cherry-pick", "/revert", "/operation"].includes(path)) {
+    historyEvents.dispatchEvent(new Event("change"));
+  }
   return (await res.json()) as T;
 }
 
+// A desktop window can receive newer JavaScript while its server is still running.
+// Locate the last page by offset instead of transferring every commit. On the next
+// read start at the previous end, so an unchanged or growing history takes one page.
+const previousCounts = new Map<string, number>();
+
+async function commitCount(workspace_id: string, signal?: AbortSignal): Promise<{ count: number }> {
+  try {
+    return await get<{ count: number }>("/commit-count", { workspace_id }, signal);
+  } catch (error) {
+    if (!(error instanceof GitApiError) || error.code !== "unavailable") throw error;
+  }
+
+  const size = 200;
+  let low = 0;
+  let high: number | undefined;
+  let offset = Math.max(0, (previousCounts.get(workspace_id) ?? 0) - 1);
+  let head: string | undefined;
+  for (let probe = 0; probe < 40; probe++) {
+    const page = await get<GraphPage>("/graph", { workspace_id, scope: "current", skip: offset, limit: size }, signal);
+    if ((head !== undefined && page.head !== head) || (page.more && !page.commits.length)) break;
+    head = page.head;
+    if (!page.more && (page.commits.length || offset === 0)) {
+      const count = offset + page.commits.length;
+      previousCounts.set(workspace_id, count);
+      return { count };
+    }
+    if (page.more) low = offset + page.commits.length;
+    else high = offset;
+    offset = high === undefined ? low * 2 : low + Math.floor((high - low) / (size * 2)) * size;
+  }
+  throw new GitApiError(translate("common.request_failed"), "changed");
+}
+
 export const scmApi = {
+  commitCount,
   status: (workspace_id: string, signal?: AbortSignal) => get<ScmStatus>("/status", { workspace_id }, signal),
   refs: (workspace_id: string) => get<{ current: string; refs: ScmRef[] }>("/refs", { workspace_id }),
   graph: (workspace_id: string, scope: GraphScope, skip: number, limit: number, signal?: AbortSignal) =>

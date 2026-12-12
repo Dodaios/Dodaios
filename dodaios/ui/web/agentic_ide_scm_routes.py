@@ -159,6 +159,14 @@ def refs(workspace_id: str = Query(..., min_length=1)) -> dict:
         raise _fail(exc) from exc
 
 
+@router.get("/commit-count", summary="Number of commits reachable from the current checkout")
+def commit_count(workspace_id: str = Query(..., min_length=1)) -> dict[str, int]:
+    try:
+        return {"count": scm.commit_count(_folder(workspace_id))}
+    except GitError as exc:
+        raise _fail(exc) from exc
+
+
 @router.get("/graph", summary="One page of the commit graph")
 def graph(
     workspace_id: str = Query(..., min_length=1),
