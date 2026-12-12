@@ -36,8 +36,8 @@
     "chars": 4486
   },
   "lead_system_prompt": {
-    "approx_tokens": 3198,
-    "chars": 12792
+    "approx_tokens": 3213,
+    "chars": 12851
   },
   "lead_tool_descriptions": {
     "approx_tokens": 13104,

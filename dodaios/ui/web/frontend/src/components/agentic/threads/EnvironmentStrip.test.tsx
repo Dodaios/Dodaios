@@ -29,7 +29,8 @@ describe("EnvironmentStrip", () => {
     const api = routes();
     const onCreated = vi.fn();
     render(<EnvironmentStrip selected="c1" onSelect={vi.fn()} onRemoteThreadCreated={onCreated} />);
-    fireEvent.change(await screen.findByRole("combobox"), { target: { value: "p2" } });
+    fireEvent.click(await screen.findByRole("combobox"));
+    fireEvent.click(await screen.findByRole("option", { name: /Web/ }));
     expect(screen.getByTestId("remote-env-overview-latency").textContent).toBe("21ms");
     expect(screen.queryByTestId("remote-env-open-ui")).toBeNull();
     fireEvent.click(screen.getByTestId("remote-env-new-thread"));
@@ -56,7 +57,8 @@ describe("EnvironmentStrip", () => {
     await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith(ticket));
     const call = api.mock.calls.find(([url]) => String(url).endsWith("/threads"));
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ project_id: "p1", session_id: "session" });
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "p2" } });
+    fireEvent.click(await screen.findByRole("combobox"));
+    fireEvent.click(await screen.findByRole("option", { name: /Web/ }));
     expect(screen.queryByText("Review")).toBeNull();
   });
 

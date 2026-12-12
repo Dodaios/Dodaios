@@ -1,3 +1,4 @@
+import { BrandedSelect } from "@/components/ui/select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Laptop, Plus, RefreshCw, Server } from "lucide-react";
 import { fill, useLocaleChunk, useT } from "@/i18n";
@@ -322,11 +323,10 @@ function HostOverview({ host, onCreated }: {
           {fill(t("ide_threads.environments.latency"), { ms: overview.latency_ms })}
         </span>}
       </div>
-      {Boolean(overview?.projects.length) && <select value={project} disabled={busy}
+      {overview && overview.projects.length > 0 && <BrandedSelect value={project} disabled={busy}
         className="w-full min-w-0 rounded border border-border bg-background px-1 py-1 text-xs"
-        aria-label={t("ide_threads.projects")} onChange={(e) => { setProject(e.target.value); setLink(""); }}>
-        {overview?.projects.map((p) => <option key={p.id} value={p.id} title={p.path}>{p.name}</option>)}
-      </select>}
+        ariaLabel={t("ide_threads.projects")} onValueChange={value => { setProject(value); setLink(""); }}
+        options={overview.projects.map(p => ({ value: p.id, label: p.name, hint: p.path }))} />}
       {paired && overview?.threads?.some((row) => row.project_id === project) &&
         <div className="max-h-44 overflow-y-auto">
           {overview.threads.filter((row) => row.project_id === project).map((row) =>
