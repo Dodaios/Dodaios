@@ -127,7 +127,10 @@ def _catalog_rows(
     for row in rows_for(surface):
         d = row.to_dict()
         runner = _r.resolve_runner(row.id, surface=surface)
+        from dodaios.agent_chat.speed_access import PLATFORMS
+
         d["runner"] = runner
+        d["speed_picker"] = runner in PLATFORMS
         d["cli_installed"] = _r._cli_installed(runner) if runner not in ("api", "brain") else None
         if runner in ("api", "brain") and not row.keyless and row.id not in JARVIS_TO_WORKER_SLUG:
             d["api_key_set"] = bool(get_provider_secret(row.id))
@@ -259,6 +262,17 @@ async def get_typeahead(
         surface=surface,
         agent_id=agent_id,
     )
+
+
+@router.get("/speeds")
+async def get_speeds(
+    provider: str, model: str, surface: SurfaceName = "agent", account_id: str = ""
+) -> list[dict[str, str]]:
+    """Read only the chosen subscription. Never try another provider or key."""
+    from dodaios.agent_chat.runner_cli.plans import subscription_speeds
+
+    runner = _r.resolve_runner(provider, surface=surface, account_id=account_id)
+    return await subscription_speeds(runner, model, account_id)
 
 
 def _cli_auth_status(runner: str) -> Any | None:

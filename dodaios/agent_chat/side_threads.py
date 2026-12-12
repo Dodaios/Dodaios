@@ -204,7 +204,7 @@ async def start(
         provider=parent.provider,
         model=parent.model,
         effort=parent.effort,
-        speed=getattr(parent, "speed", ""),
+        speed="",
         cwd=parent.cwd,
         permission_mode=parent.permission_mode,
         title=_short(display, 80),
