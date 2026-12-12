@@ -161,15 +161,17 @@ def test_loopback_empty_callback_path_registers_root_route() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("port", [None, 0])
 async def test_loopback_ephemeral_port_is_reachable_and_released(port) -> None:
-    import socket
-
     import httpx
 
     srv = OAuthCallbackServer(expected_state="ephemeral", port=port)
     await srv.start()
     bound_port = srv.port
+    listener = srv._socket
+    server = srv._server
     try:
         assert bound_port > 0
+        assert listener is not None and listener.fileno() >= 0
+        assert server is not None and server.is_serving()
         async with httpx.AsyncClient() as client:
             response = await client.get(
                 srv.redirect_uri, params={"state": "ephemeral", "code": "ok"}
@@ -179,12 +181,10 @@ async def test_loopback_ephemeral_port_is_reachable_and_released(port) -> None:
     finally:
         await srv.stop()
     # A completed TCP connection may keep the address in TIME_WAIT on Linux.
-    # Check that the listener actually stopped accepting new connections.
+    # Check the actual listener and descriptor instead of racing another bind.
+    assert not server.is_serving()
+    assert listener.fileno() == -1
     assert srv._server is None and srv._socket is None
-    with socket.socket() as probe:
-        probe.settimeout(2)
-        with pytest.raises(ConnectionRefusedError):
-            probe.connect(("127.0.0.1", bound_port))
 
 
 @pytest.mark.asyncio

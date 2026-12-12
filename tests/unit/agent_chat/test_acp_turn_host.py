@@ -279,6 +279,9 @@ async def test_acp_thread_turn_spawns_in_turn_host_and_carries_on_across_restart
             cancel=asyncio.Event(),
         )
 
+        # The synthetic host has no installed provider or account to discover.
+        monkeypatch.setattr(_drive._rc, "read_agy_models_for_turn", lambda _model: [])
+        monkeypatch.setattr(_drive._rc, "_agy_catalog_cached", lambda: [])
         monkeypatch.setitem(_drive._PLANNERS, "agy-cli", lambda **kw: plan)
 
         first_turn = asyncio.create_task(
