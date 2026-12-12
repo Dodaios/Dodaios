@@ -37,6 +37,8 @@ export interface WorkSummary {
   counts: Record<FrontState, number>;
   unreadable: string[];
   last_visit_ms: number;
+  ai_line_pending: boolean;
+  ai_line_unavailable: boolean;
 }
 
 export interface ResumeAllPreview {
@@ -87,15 +89,22 @@ const post = (url: string, body?: unknown) =>
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
-export function fetchWorkSummary(): Promise<WorkSummary> {
-  return fetch("/api/work-resume/summary", { cache: "no-store" }).then((r) => json<WorkSummary>(r, "summary-failed"));
+export function fetchWorkSummary(refresh = false): Promise<WorkSummary> {
+  const suffix = refresh ? "?refresh=true" : "";
+  return fetch(`/api/work-resume/summary${suffix}`, { cache: "no-store" }).then((r) => json<WorkSummary>(r, "summary-failed"));
 }
 
 export function fetchWorkTile(): Promise<{ count: number; needs_you: boolean }> {
   return fetch("/api/work-resume/tile", { cache: "no-store" }).then((r) => json(r, "tile-failed"));
 }
 
-export function fetchWorkQuick(tab: QuickTab): Promise<{ tab: QuickTab; fronts: WorkFront[]; unreadable: string[] }> {
+export function fetchWorkQuick(tab: QuickTab): Promise<{
+  tab: QuickTab;
+  fronts: WorkFront[];
+  unreadable: string[];
+  ai_line_pending?: boolean;
+  ai_line_unavailable?: boolean;
+}> {
   return fetch(`/api/work-resume/quick?tab=${tab}`, { cache: "no-store" }).then((r) => json(r, "quick-failed"));
 }
 

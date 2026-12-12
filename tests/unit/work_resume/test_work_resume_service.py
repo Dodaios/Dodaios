@@ -6,14 +6,19 @@ the spec pins down (CONTEXT.md "Front state", spec AC-01..AC-16).
 
 from __future__ import annotations
 
+import asyncio
 import time
 from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from dodaios.work_resume.service import (
     IDLE_OUT_MS,
     FrontSources,
     WorkResumeService,
+    _plain_front_line,
+    _write_ai_front_line,
     collect_fronts,
     group_fronts,
 )
@@ -341,6 +346,9 @@ def test_service_summary_stamps_last_visit_and_counts(monkeypatch):
     assert out["counts"]["finished"] == 1
     assert "recently_finished" in out["sections"]
     assert store.get_int("last_visit_ms") > 0
+    store.set_int("last_visit_ms", 42)
+    service.summary(stamp_visit=False)
+    assert store.get_int("last_visit_ms") == 42
 
 
 def test_service_tile_counts_only_non_finished():
@@ -395,3 +403,72 @@ def test_conclude_and_reopen_roundtrip():
     assert service.conclude("chat:missing") is False
     service.reopen("chat:a")
     assert store.concluded_map() == {}
+
+
+def test_plain_front_line_prefers_question_then_error_then_preview():
+    assert _plain_front_line(
+        questions=["  Should I ship this?  "], approvals=["approve"], reason="error", preview="last"
+    ) == "Should I ship this?"
+    assert _plain_front_line(
+        questions=[], approvals=[], reason="error", preview="last"
+    ) == "reason:error"
+    assert _plain_front_line(
+        questions=[], approvals=[], reason="", preview="  last   words  "
+    ) == "last words"
+
+
+def test_ai_front_line_claim_is_cached_and_budgeted():
+    store = WorkResumeStore(":memory:")
+    assert store.claim_ai_line("chat:a", 10, "2026-12-12", 1) == "claimed"
+    assert store.claim_ai_line("chat:a", 10, "2026-12-12", 1) == "pending"
+    store.finish_ai_line("chat:a", 10, "Continue the migration")
+    assert store.claim_ai_line("chat:a", 10, "2026-12-12", 1) == "cached"
+    assert store.claim_ai_line("chat:b", 10, "2026-12-12", 1) == "quota"
+    assert store.ai_line("chat:a", 10) == {"line": "Continue the migration", "failed": False}
+
+
+def test_pending_ai_line_after_restart_falls_back_without_retry(tmp_path):
+    path = tmp_path / "work_resume.db"
+    first = WorkResumeStore(path)
+    assert first.claim_ai_line("chat:a", 10, "2026-12-12", 50) == "claimed"
+    first.close()
+    reopened = WorkResumeStore(path)
+    assert reopened.ai_line("chat:a", 10) == {"line": "", "failed": True}
+    assert reopened.claim_ai_line("chat:a", 10, "2026-12-12", 50) == "failed"
+
+
+@pytest.mark.asyncio
+async def test_ai_front_line_uses_disclosed_model_and_caches_answer(monkeypatch):
+    from dodaios.agent_chat import runner_brain
+    from dodaios.core.protocols import BrainDelta
+
+    class FakeBrain:
+        async def complete(self, request: Any):
+            assert request.max_tokens == 80
+            yield BrainDelta(content="Resume the database migration")
+
+    class FakeManager:
+        def _get_brain(self, provider: str, model: str, *, scope: str) -> FakeBrain:
+            assert (provider, model, scope) == (
+                "local-openai",
+                "chosen-model",
+                "work-resume-front-lines",
+            )
+            return FakeBrain()
+
+    monkeypatch.setattr(runner_brain, "brain_manager", lambda: FakeManager())
+    store = WorkResumeStore(":memory:")
+    service = WorkResumeService(lambda: None)
+    service._store = store  # noqa: SLF001
+    front = {
+        "key": "chat:a",
+        "last_activity_ms": 10,
+        "title": "migration",
+        "reason": "",
+        "line": "table update",
+    }
+    assert store.claim_ai_line("chat:a", 10, "2026-12-12", 50) == "claimed"
+    await _write_ai_front_line(
+        service, "local-openai", "chosen-model", front, asyncio.Semaphore(1)
+    )
+    assert store.ai_line("chat:a", 10) == {"line": "Resume the database migration", "failed": False}

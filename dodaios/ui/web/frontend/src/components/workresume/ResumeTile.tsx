@@ -46,6 +46,13 @@ function QuickRow({ front, now, onDone }: { front: WorkFront; now: number; onDon
           <span className="block truncate text-[11px] text-muted-foreground">
             {t(`work_resume.quick_kind_${front.kind}`)} · {ageShort(front.last_activity_ms, now)}
           </span>
+          {front.line && (
+            <span className="block truncate text-[11px] text-muted-foreground">
+              {front.line.startsWith("reason:")
+                ? t(`work_resume.reason_${front.line.slice("reason:".length)}`)
+                : front.line}
+            </span>
+          )}
         </span>
       </button>
       {front.resumable && front.state === "interrupted" && (
@@ -79,6 +86,8 @@ export function ResumeTile() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<QuickTab>("recent");
   const [fronts, setFronts] = useState<WorkFront[]>([]);
+  const [aiUnavailable, setAiUnavailable] = useState(false);
+  const [aiPending, setAiPending] = useState(false);
   const [loading, setLoading] = useState(false);
   const [now] = useState(() => Date.now());
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -95,8 +104,16 @@ export function ResumeTile() {
   const loadTab = useCallback((which: QuickTab) => {
     setLoading(true);
     fetchWorkQuick(which)
-      .then((data) => setFronts(data.fronts))
-      .catch(() => setFronts([]))
+      .then((data) => {
+        setFronts(data.fronts);
+        setAiUnavailable(Boolean(data.ai_line_unavailable));
+        setAiPending(Boolean(data.ai_line_pending));
+      })
+      .catch(() => {
+        setFronts([]);
+        setAiUnavailable(false);
+        setAiPending(false);
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -109,6 +126,12 @@ export function ResumeTile() {
   useEffect(() => {
     if (open) loadTab(tab);
   }, [open, tab, loadTab]);
+
+  useEffect(() => {
+    if (!open || !aiPending) return;
+    const timer = window.setInterval(() => loadTab(tab), 2000);
+    return () => window.clearInterval(timer);
+  }, [open, tab, aiPending, loadTab]);
 
   useEffect(() => {
     if (!open) return;
@@ -199,6 +222,11 @@ export function ResumeTile() {
                   <QuickRow key={front.key} front={front} now={now} onDone={() => { refreshTile(); loadTab(tab); }} />
                 ))}
               </ul>
+            )}
+            {aiUnavailable && (
+              <p role="status" className="px-2 py-1 text-[11px] text-muted-foreground">
+                {t("work_resume.ai_lines_unavailable")}
+              </p>
             )}
             <button
               type="button"

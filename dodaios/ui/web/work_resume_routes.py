@@ -77,9 +77,10 @@ class SettingsBody(BaseModel):
 
 
 @router.get("/summary", openapi_extra={"x-jarvis-readonly": True})
-def get_summary(request: Request) -> dict[str, Any]:
+async def get_summary(request: Request, refresh: bool = Query(False)) -> dict[str, Any]:
     """Every front grouped by state; opening the page stamps last-visit."""
-    return _service(request).summary()
+    service = _service(request)
+    return await service.apply_ai_lines(service.summary(stamp_visit=not refresh))
 
 
 @router.get("/tile", openapi_extra={"x-jarvis-readonly": True})
@@ -89,11 +90,12 @@ def get_tile(request: Request) -> dict[str, Any]:
 
 
 @router.get("/quick", openapi_extra={"x-jarvis-readonly": True})
-def get_quick(request: Request, tab: str = Query("recent")) -> dict[str, Any]:
+async def get_quick(request: Request, tab: str = Query("recent")) -> dict[str, Any]:
     """The resume tile's popover, one tab at a time."""
     if tab not in _QUICK_TABS:
         raise HTTPException(status_code=400, detail=f"tab must be one of {_QUICK_TABS}")
-    return _service(request).quick(tab)
+    service = _service(request)
+    return await service.apply_ai_lines(service.quick(tab))
 
 
 @router.get("/notice", openapi_extra={"x-jarvis-readonly": True})
@@ -153,4 +155,7 @@ def get_settings(request: Request) -> dict[str, Any]:
 @router.put("/settings", openapi_extra={"x-jarvis-dangerous": True})
 def put_settings(body: SettingsBody, request: Request) -> dict[str, Any]:
     """Flip the AI front-lines opt-in; the page shows the disclosure first."""
-    return _service(request).set_ai_front_lines(body.ai_front_lines)
+    try:
+        return _service(request).set_ai_front_lines(body.ai_front_lines)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

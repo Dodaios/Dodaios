@@ -15,7 +15,7 @@ import { openWorkFront } from "@/lib/workResumeNav";
 import {
   concludeFront, fetchResumeAllPreview, fetchWorkResumeSettings, fetchWorkSummary,
   putWorkResumeSettings, reopenFront, resumeAllFronts, resumeFront,
-  type FrontState, type WorkFront, type WorkSummary,
+  type FrontState, type WorkFront, type WorkResumeSettings, type WorkSummary,
 } from "@/lib/workResumeApi";
 import { useEventStore } from "@/store/events";
 
@@ -63,6 +63,11 @@ function FrontRow({
   const Icon = STATE_ICON[front.state];
   const stateLabel = t(`work_resume.state_${front.state}`);
   const reasonLabel = front.reason && KNOWN_REASONS.has(front.reason) ? t(`work_resume.reason_${front.reason}`) : "";
+  const lineIsReason = front.line.startsWith("reason:");
+  const lineText = lineIsReason
+    ? t(`work_resume.reason_${front.line.slice("reason:".length)}`)
+    : front.line;
+  const detail = lineIsReason ? lineText : [reasonLabel, lineText].filter(Boolean).join(" — ");
   return (
     <li
       data-testid="work-front"
@@ -92,9 +97,9 @@ function FrontRow({
             <span className="truncate text-sm font-medium text-foreground">{front.title || front.key}</span>
             {front.project && <span className="shrink-0 truncate text-xs text-muted-foreground">{front.project}</span>}
           </span>
-          {(front.line || reasonLabel) && (
+          {detail && (
             <span className="block truncate text-xs text-muted-foreground">
-              {[reasonLabel, front.line].filter(Boolean).join(" — ")}
+              {detail}
             </span>
           )}
         </span>
@@ -154,11 +159,12 @@ export function WorkResumeView() {
   const [busyKey, setBusyKey] = useState("");
   const [confirmAll, setConfirmAll] = useState<null | { included: number; billed: number; unknown: number; scheduled: number; count: number }>(null);
   const [aiLines, setAiLines] = useState(false);
+  const [aiSource, setAiSource] = useState<WorkResumeSettings["ai_front_lines"] | null>(null);
   const [aiDisclosure, setAiDisclosure] = useState(false);
   const [now] = useState(() => Date.now());
 
-  const reload = useCallback(() => {
-    fetchWorkSummary()
+  const reload = useCallback((refresh = false) => {
+    fetchWorkSummary(refresh)
       .then((data) => {
         setSummary(data);
         setError(false);
@@ -169,9 +175,18 @@ export function WorkResumeView() {
   useEffect(() => {
     reload();
     fetchWorkResumeSettings()
-      .then((s) => setAiLines(s.ai_front_lines.enabled))
+      .then((s) => {
+        setAiLines(s.ai_front_lines.enabled);
+        setAiSource(s.ai_front_lines);
+      })
       .catch(() => undefined);
   }, [reload]);
+
+  useEffect(() => {
+    if (!summary?.ai_line_pending) return;
+    const timer = window.setInterval(() => reload(true), 2000);
+    return () => window.clearInterval(timer);
+  }, [summary?.ai_line_pending, reload]);
 
   const act = useCallback(
     async (key: string, fn: () => Promise<unknown>, okKey: string) => {
@@ -226,6 +241,7 @@ export function WorkResumeView() {
     try {
       const s = await putWorkResumeSettings(false);
       setAiLines(s.ai_front_lines.enabled);
+      setAiSource(s.ai_front_lines);
     } catch {
       pushToast("error", t("work_resume.action_failed"));
     }
@@ -236,6 +252,7 @@ export function WorkResumeView() {
     try {
       const s = await putWorkResumeSettings(true);
       setAiLines(s.ai_front_lines.enabled);
+      setAiSource(s.ai_front_lines);
     } catch {
       pushToast("error", t("work_resume.action_failed"));
     }
@@ -417,6 +434,16 @@ export function WorkResumeView() {
           <div className="w-80 rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-float">
             <h3 className="text-sm font-semibold">{t("work_resume.ai_lines_title")}</h3>
             <p className="mt-2 text-sm text-muted-foreground">{t("work_resume.ai_lines_body")}</p>
+            <p className="mt-2 text-xs text-muted-foreground">{t("work_resume.ai_lines_limit")}</p>
+            {aiSource && (
+              <p className="mt-2 break-words text-xs text-muted-foreground">
+                {fill(t("work_resume.ai_lines_disclosure"), {
+                  provider: aiSource.provider,
+                  model: aiSource.model,
+                  billing: t(`work_resume.ai_lines_billing_${aiSource.billing}`),
+                })}
+              </p>
+            )}
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"

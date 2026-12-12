@@ -23,6 +23,7 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Any, Final
 
@@ -34,6 +35,18 @@ CREATE TABLE IF NOT EXISTS front_marks (
 CREATE TABLE IF NOT EXISTS kv (
     key    TEXT PRIMARY KEY,
     value  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_front_lines (
+    front_key   TEXT NOT NULL,
+    activity_ms INTEGER NOT NULL,
+    line        TEXT NOT NULL DEFAULT '',
+    failed      INTEGER NOT NULL DEFAULT 0,
+    created_ms  INTEGER NOT NULL,
+    PRIMARY KEY (front_key, activity_ms)
+);
+CREATE TABLE IF NOT EXISTS ai_front_line_usage (
+    day   TEXT PRIMARY KEY,
+    count INTEGER NOT NULL
 );
 """
 
@@ -58,6 +71,15 @@ class WorkResumeStore:
                 self._conn.execute("PRAGMA journal_mode=WAL")
                 self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.executescript(_SCHEMA)
+            interrupted = self._conn.execute(
+                "UPDATE ai_front_lines SET failed = 1 "
+                "WHERE line = '' AND failed = 0"
+            ).rowcount
+            if interrupted:
+                log.info(
+                    "work resume store: marked %s interrupted AI line request(s) unavailable",
+                    interrupted,
+                )
             self._conn.commit()
 
     # ------------------------------------------------------------- marks
@@ -122,6 +144,64 @@ class WorkResumeStore:
 
     def set_json(self, key: str, value: dict[str, Any]) -> None:
         self.set_kv(key, json.dumps(value, ensure_ascii=False))
+
+    def ai_line(self, front_key: str, activity_ms: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT line, failed FROM ai_front_lines WHERE front_key = ? AND activity_ms = ?",
+                (front_key, int(activity_ms)),
+            ).fetchone()
+        if row is None:
+            return None
+        return {"line": str(row["line"] or ""), "failed": bool(row["failed"])}
+
+    def claim_ai_line(self, front_key: str, activity_ms: int, day: str, limit: int) -> str:
+        """Atomically reserve one model call per front revision and daily budget."""
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._conn.execute(
+                    "SELECT line, failed FROM ai_front_lines "
+                    "WHERE front_key = ? AND activity_ms = ?",
+                    (front_key, int(activity_ms)),
+                ).fetchone()
+                if row is not None:
+                    result = "cached" if row["line"] else ("failed" if row["failed"] else "pending")
+                else:
+                    usage = self._conn.execute(
+                        "SELECT count FROM ai_front_line_usage WHERE day = ?", (day,)
+                    ).fetchone()
+                    count = int(usage["count"]) if usage else 0
+                    if count >= limit:
+                        result = "quota"
+                    else:
+                        self._conn.execute(
+                            "INSERT INTO ai_front_line_usage (day, count) VALUES (?, 1) "
+                            "ON CONFLICT(day) DO UPDATE SET count = count + 1",
+                            (day,),
+                        )
+                        self._conn.execute(
+                            "INSERT INTO ai_front_lines (front_key, activity_ms, created_ms) "
+                            "VALUES (?, ?, ?)",
+                            (front_key, int(activity_ms), int(time.time() * 1000)),
+                        )
+                        result = "claimed"
+                self._conn.commit()
+                return result
+            except BaseException:  # broad-except: rollback before re-raising every interruption
+                self._conn.rollback()
+                raise
+
+    def finish_ai_line(
+        self, front_key: str, activity_ms: int, line: str = "", *, failed: bool = False
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE ai_front_lines SET line = ?, failed = ? "
+                "WHERE front_key = ? AND activity_ms = ?",
+                (line[:240], int(failed), front_key, int(activity_ms)),
+            )
+            self._conn.commit()
 
     def close(self) -> None:
         with self._lock:
