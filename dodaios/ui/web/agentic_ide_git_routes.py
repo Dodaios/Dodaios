@@ -364,11 +364,17 @@ def thread_github_status(
     """
     if not instant:
         wait = _LEGACY_WAIT_S
+    record = thread_branch_record(request, session_id)
+    return github_status.board(f"thread:{record.history_id}", [record], wait=wait)
+
+
+def thread_branch_record(request: Request, session_id: str) -> PaneBranchRecord:
+    """The same session evidence feeds the thread badge and the review page."""
     session, folder, agent = _thread_and_agent(request, session_id)
     from dodaios.ui.web.agent_chat_routes import _service
 
     store = _service(request).store
-    record = PaneBranchRecord(
+    return PaneBranchRecord(
         pane=THREAD_KEY,
         history_id=session.session_id,
         # Empty for a thread on another computer, or one whose worktree is gone
@@ -387,7 +393,6 @@ def thread_github_status(
         saved_prs=lambda: store.list_thread_prs(session.session_id),
         on_prs=lambda items: store.save_thread_prs(session.session_id, items),
     )
-    return github_status.board(f"thread:{session.session_id}", [record], wait=wait)
 
 
 @router.get("/thread-done-gate", summary="The agent done gate's last verdict for a thread")

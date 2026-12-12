@@ -20,7 +20,10 @@ export type Thread = {
   path: string; line: number | null; originalLine: number | null; diffSide: string;
   isResolved: boolean; isOutdated: boolean; comments: Connection<Note>;
 };
+export type Commit = { oid: string; messageHeadline: string; author: { name: string } | null; committedDate?: string; timestamp?: number; url?: string };
 export type Detail = Row & {
+  history?: { totalCount: number; nodes: { commit: Commit }[] };
+  githubMain?: boolean | null; localMain?: boolean | null;
   login: string; body: string; state: string; headRefName: string; baseRefName: string;
   headRefOid: string; baseRefOid: string; additions: number; deletions: number;
   changedFiles: number; mergeStateStatus: string; viewerDidAuthor: boolean; viewerCanUpdate: boolean;
@@ -53,7 +56,7 @@ export function parseRef(raw: string): Ref | null {
     ? { repo: match[1], number: Number(match[2]) } : null;
 }
 
-async function read<T>(path: string, params: Record<string, string | number>, post?: object): Promise<T> {
+export async function read<T>(path: string, params: Record<string, string | number>, post?: object): Promise<T> {
   const query = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
   const result = await fetch(ROOT + path + "?" + query, post ? {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(post),
@@ -83,15 +86,22 @@ export function errorKey(error: unknown) {
     ? code : "failed";
 }
 
-/** Never carry viewed files or a draft over to another account, PR or revision. */
+function readList(key: string): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) ?? "[]");
+    if (Array.isArray(parsed)) return parsed.filter((s): s is string => typeof s === "string");
+  } catch (error) { console.warn("Review preferences unavailable", error); }
+  return [];
+}
+
+/** Switch storage scopes before painting, without remounting the inbox on login. */
 export function useSavedList(key: string) {
-  const [values, set] = useState<string[]>(() => {
-    try {
-      const parsed = JSON.parse(localStorage.getItem(key) ?? "[]");
-      if (Array.isArray(parsed)) return parsed.filter((s): s is string => typeof s === "string");
-    } catch (error) { console.warn("Review preferences unavailable", error); }
-    return [];
-  });
+  const [scope, setScope] = useState(key);
+  const [values, set] = useState<string[]>(() => readList(key));
+  if (scope !== key) {
+    setScope(key);
+    set(readList(key));
+  }
   useEffect(() => {
     try {
       if (values.length) localStorage.setItem(key, JSON.stringify(values));

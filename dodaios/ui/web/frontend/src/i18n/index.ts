@@ -245,6 +245,7 @@ export type LocaleChunk =
   | "self_build"
   | "self_improvement"
   | "learning_book"
+  | "agent_reviews"
   | "folio"
   | "factory"
   | "trust"
@@ -411,6 +412,13 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     es: () => import("./locales/learning_book/es.json"),
     zh: () => import("./locales/learning_book/zh.json"),
     pt: () => import("./locales/learning_book/pt.json"),
+  },
+  agent_reviews: {
+    en: () => import("./locales/agent_reviews/en.json"),
+    de: () => import("./locales/agent_reviews/de.json"),
+    es: () => import("./locales/agent_reviews/es.json"),
+    zh: () => import("./locales/agent_reviews/zh.json"),
+    pt: () => import("./locales/agent_reviews/pt.json"),
   },
   folio: {
     en: () => import("./locales/folio/en.json"),
