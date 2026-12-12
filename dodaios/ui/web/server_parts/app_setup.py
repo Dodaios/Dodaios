@@ -73,7 +73,6 @@ class AppSetupMixin(_HostBase):
 
         from ..agent_accounts_routes import router as agent_accounts_router
         from ..agent_chat_routes import router as agent_chat_router
-        from ..agent_mcp_routes import router as agent_mcp_router
         from ..agent_runtime_routes import router as agent_runtime_router
         from ..agentic_ide_git_routes import router as agentic_ide_git_router
         from ..agentic_ide_resources_routes import router as agentic_ide_resources_router
@@ -103,7 +102,6 @@ class AppSetupMixin(_HostBase):
         from ..control_routes import router as control_router
         from ..costs_routes import router as costs_router
         from ..custom_api_routes import router as custom_api_router
-        from ..deck_routes import router as deck_router
         from ..designs_routes import router as designs_router
         from ..desktop_routes import router as desktop_router
         from ..diagnostics_routes import router as diagnostics_router
@@ -113,7 +111,6 @@ class AppSetupMixin(_HostBase):
         from ..dodaiosx_routes import router as jarvisx_router
         from ..downloads_routes import router as downloads_router
         from ..drop_routes import router as drop_router
-        from ..federation_proxy_routes import router as federation_proxy_router
         from ..feedback_routes import router as feedback_router
         from ..friends_routes import router as friends_router
         from ..frontier_routes import router as frontier_router
@@ -136,7 +133,6 @@ class AppSetupMixin(_HostBase):
         from ..mcp_routes import router as mcp_router
         from ..mission_billing_routes import router as mission_billing_router
         from ..missions_auth import router as missions_auth_router
-        from ..missions_pty_routes import router as missions_pty_router
         from ..missions_routes import router as missions_router
         from ..missions_ws_routes import (
             ConnectionManager as _MissionsConnMgr,
@@ -152,11 +148,8 @@ class AppSetupMixin(_HostBase):
         from ..permissions_routes import router as permissions_router
         from ..personal_memory_routes import router as personal_memory_router
         from ..pets_routes import router as pets_router
-        from ..preview_routes import router as preview_router
         from ..profile_routes import router as profile_router
-        from ..project_routes import router as project_router
         from ..provider_routes import router as provider_router
-        from ..review_routes import router as review_router
         from ..ritual_routes import router as ritual_router
         from ..routine_hooks_routes import router as routine_hooks_router
         from ..runtime_gateway_routes import router as runtime_gateway_router
@@ -165,12 +158,10 @@ class AppSetupMixin(_HostBase):
         from ..server_pairing_routes import router as server_pairing_router
         from ..sessions_routes import router as sessions_router
         from ..settings_routes import router as settings_router
-        from ..setup_report_routes import router as setup_report_router
         from ..skills_routes import router as skills_router
         from ..slack_channel_routes import router as slack_channel_router
         from ..socials_routes import router as socials_router
         from ..society_browser_routes import router as society_browser_router
-        from ..society_figure_routes import router as society_figure_router
         from ..society_routes import router as society_router
         from ..soul_routes import router as soul_router
         from ..starter_plan_routes import router as starter_plan_router
@@ -179,7 +170,6 @@ class AppSetupMixin(_HostBase):
         from ..tasks_routes import router as tasks_router
         from ..team_thread_routes import router as team_thread_router
         from ..telephony_routes import router as telephony_router
-        from ..tool_model_routes import router as tool_model_router
         from ..tools_routes import router as tools_router
         from ..traces_routes import router as traces_router
         from ..trust_routes import router as trust_router
@@ -201,9 +191,7 @@ class AppSetupMixin(_HostBase):
         app.include_router(mcp_router)
         # Connect-flow for the Agent MCP surface: what it offers, which
         # clients this box has, and writing the entry into their config.
-        app.include_router(agent_mcp_router)
         app.include_router(tools_router)
-        app.include_router(tool_model_router)
         # Jarvis' OWN tools, offered outwards over MCP so an agent-chat session
         # drives Jarvis instead of a bare workspace. Key-gated like the rest of
         # the Control API; mounted raw because the transport streams.
@@ -253,7 +241,6 @@ class AppSetupMixin(_HostBase):
         app.include_router(update_router)
         # Share-safe cross-device setup report (read-only) — names why THIS
         # install behaves differently from another device (triage).
-        app.include_router(setup_report_router)
         # Starter plans + the one-time "all set" readiness note.
         app.include_router(starter_plan_router)
         # Frontier auto-switch modal API (GET pending / POST ack) + Self-Mod
@@ -319,7 +306,6 @@ class AppSetupMixin(_HostBase):
         app.include_router(agentic_ide_resources_router)
         app.state.team_threads = None
         app.include_router(team_thread_router)
-        app.include_router(project_router)
         _include_own_work_routes(app)
         # The Skills tab's library of saved Markdown prompts (/api/agentic-ide/skills/*).
         app.include_router(ide_skills_router)
@@ -358,12 +344,9 @@ class AppSetupMixin(_HostBase):
         app.include_router(workflows_router)
         if conductor_router is not None:
             app.include_router(conductor_router)
-        app.include_router(preview_router)
         app.include_router(board_router)
         app.include_router(board_meta_router)
-        app.include_router(federation_proxy_router)
         # Phase 8.5 — review-pipeline read-only UI (Plan §6.5).
-        app.include_router(review_router)
         # One-shot, intent-driven screen look. Answers honestly (not 503) on a
         # machine with no display, so `jarvis api screen-context status` is a
         # valid capability probe everywhere.
@@ -375,7 +358,6 @@ class AppSetupMixin(_HostBase):
         app.include_router(jarvisx_router)
         # The mission deck's pictures: the last Screen-Context capture (one
         # frame, in memory, TTL) and Computer-Use frames by content hash.
-        app.include_router(deck_router)
         # Voice-session transcription view (sidebar -> "Transcription").
         # Returns 503 as long as app.state.session_store isn't set.
         app.include_router(sessions_router)
@@ -409,7 +391,6 @@ class AppSetupMixin(_HostBase):
         app.include_router(runtime_gateway_router)
         app.include_router(society_browser_router)
         app.include_router(browser_profile_router)
-        app.include_router(society_figure_router)
         app.include_router(drop_router)
         # Default: no recorder wired up — _init_session_stack() in start()
         # sets this once it succeeds.
@@ -421,7 +402,6 @@ class AppSetupMixin(_HostBase):
         # Paid-API fallback switch for missions (Settings; never voice/agents).
         app.include_router(mission_billing_router)
         app.include_router(missions_ws_router)
-        app.include_router(missions_pty_router)
         # Computer-Use run control (deep-dive 2026-07-15, H-09): start/list/
         # inspect/cancel desktop goals — auto-exposed as `jarvis api
         # computer-use <op>` by the dynamic CLI layer.
