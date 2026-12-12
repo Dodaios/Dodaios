@@ -20,12 +20,23 @@ OLD_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIold"
 
 
 def _run(home: Path) -> None:
+    env = {
+        "HOME": str(home),
+        "PATH": os.pathsep.join((str(Path(str(SH)).parent), os.defpath)),
+    }
+    if os.name == "nt":
+        # Git for Windows launches native utilities from the POSIX shell.
+        # Keep Windows' runtime paths, but isolate home, temp and startup files.
+        for name in ("SystemRoot", "WINDIR", "COMSPEC", "PATHEXT"):
+            if name in os.environ:
+                env[name] = os.environ[name]
+        env.update(USERPROFILE=str(home), TEMP=str(home), TMP=str(home), LC_ALL="C")
+        # The Windows default path (".;C:\bin") omits the runner's system
+        # libraries and the companion binaries shipped with Git.
+        env["PATH"] = os.pathsep.join((str(Path(str(SH)).parent), os.environ["PATH"]))
     subprocess.run(  # noqa: S603 — fixed argv
         [str(SH), "-c", authorize_key_command(NEW_KEY)],
-        env={
-            "HOME": str(home),
-            "PATH": os.pathsep.join((str(Path(str(SH)).parent), os.defpath)),
-        },
+        env=env,
         check=True,
         encoding="utf-8",
         creationflags=NO_WINDOW_CREATIONFLAGS,
