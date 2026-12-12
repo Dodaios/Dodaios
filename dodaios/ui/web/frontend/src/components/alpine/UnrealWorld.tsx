@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PixelStreaming } from "@epicgames-ps/lib-pixelstreamingfrontend-ue5.7";
 import type { WorldSite } from "./worldSite";
-import type { Say } from "../factory/line/plateArt";
+import type { Say } from "../factory/types";
 import { listenForFramePick } from "./streamPick";
 import { WorldTag, resolveMarkers, type WorldMarker } from "./WorldTag";
 

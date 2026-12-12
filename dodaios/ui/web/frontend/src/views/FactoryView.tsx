@@ -7,7 +7,7 @@ import { fixtureWanted, orderSource } from "@/components/factory/data/source";
 import { useFactoryOrders } from "@/components/factory/data/useFactoryOrders";
 import { Handheld, type FactorySettings, type HandheldTab } from "@/components/factory/hud/Handheld";
 import { Hud } from "@/components/factory/hud/Hud";
-import type { Say } from "@/components/factory/line/plateArt";
+import type { Say } from "@/components/factory/types";
 import "@/components/factory/factory.css";
 import { fill, useLocaleChunk, useT, useUiLanguage } from "@/i18n";
 import { useEventStore } from "@/store/events";

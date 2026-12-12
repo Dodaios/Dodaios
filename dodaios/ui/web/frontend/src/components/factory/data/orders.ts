@@ -1,7 +1,7 @@
 import { toolDiff, type DiffLine } from "@/components/agentchat/toolDiff";
 import { json } from "@/lib/agentChatApi";
 
-import type { Evidence } from "../line/choreo";
+import type { Evidence } from "../types";
 
 /**
  * A coding thread's current order as the backend reports it

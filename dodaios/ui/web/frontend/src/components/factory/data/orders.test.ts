@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { assignLines, rankOrders, tourOrder } from "./assign";
 import { FixtureOrders } from "./fixture";
 import { evidenceOf, leadArtifact, pieceKind, revisionDiff, runnablePage, verdictOf, type FactoryOrder } from "./orders";
 import { mergeReadings } from "./useFactoryOrders";
@@ -84,53 +83,6 @@ describe("what the line may show of an order", () => {
     expect(diff.added).toBe(2);
     expect(diff.removed).toBe(1);
     expect(diff.lines.some((line) => line.kind === "add" && line.text === "const b = 3;")).toBe(true);
-  });
-});
-
-describe("which thread each line works on", () => {
-  it("ranks what asks for the person first, then live work, then the newest", () => {
-    const ranked = rankOrders([
-      order("done", { state: "delivered", updated_ms: 9 }), order("work", { state: "working" }), order("ask", { state: "question" }),
-      order("none", { order: null, state: "idle" }),
-    ]);
-    expect(ranked.map((entry) => entry.session_id)).toEqual(["ask", "work", "done"]);
-  });
-
-  it("gives the first stop the order whose run crosses the most machines", () => {
-    const rich = order("rich", { state: "delivered", revision: edit("r1", 1), check: { id: "c", command: "t", kind: "test", passed: true, summary: "", at_ms: 1, revision: 1 } });
-    expect(tourOrder([order("live"), rich, order("ask", { state: "question" })])?.session_id).toBe("rich");
-    expect(assignLines([], [order("live"), rich], 3)[0]).toBe("rich");
-  });
-
-  it("keeps a thread on its line whatever else changes", () => {
-    const first = assignLines([], [order("a"), order("b")], 3);
-    const later = assignLines(first, [order("c", { state: "question" }), order("b"), order("a")], 3);
-    expect(later.indexOf("a")).toBe(first.indexOf("a"));
-    expect(later.indexOf("b")).toBe(first.indexOf("b"));
-    expect(later).toContain("c");
-  });
-
-  it("frees the line of a thread that is gone", () => {
-    const first = assignLines([], [order("a"), order("b")], 2);
-    expect(assignLines(first, [order("b")], 2).filter(Boolean)).toEqual(["b"]);
-  });
-
-  it("gives a full shaft's longest-finished line to live work, but never a pinned one", () => {
-    const old = order("old", { state: "delivered", updated_ms: 1 });
-    const newer = order("newer", { state: "delivered", updated_ms: 5 });
-    const full = assignLines([], [old, newer], 2);
-    const live = order("live", { state: "working", updated_ms: 9 });
-    const replaced = assignLines(full, [old, newer, live], 2);
-    expect(replaced).toContain("live");
-    expect(replaced).not.toContain("old");
-    const pinned = assignLines(full, [old, newer, live], 2, new Set([full.indexOf("old")]));
-    expect(pinned).toContain("old");
-    expect(pinned).not.toContain("newer");
-  });
-
-  it("does not move a finished order out for another finished one", () => {
-    const full = assignLines([], [order("a", { state: "delivered" }), order("b", { state: "delivered" })], 2);
-    expect(assignLines(full, [order("a", { state: "delivered" }), order("b", { state: "delivered" }), order("c", { state: "delivered", updated_ms: 99 })], 2)).toEqual(full);
   });
 });
 

@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState } from "react";
-import type { Say } from "@/components/factory/line/plateArt";
+import type { Say } from "@/components/factory/types";
 import type { AlpineOutput as Output } from "./evidence";
 import { AlpineOutput } from "./AlpineOutput";
 import { resolveReceipt, type ReceiptRequest, type ReceiptResult } from "./archiveReceipt";

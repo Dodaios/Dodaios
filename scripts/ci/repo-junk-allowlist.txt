@@ -8,16 +8,12 @@
 # picture under 5 MB. The MP4 is the clip at the top as a video; the picture
 # links to it.
 # Replace a recording in place; add another one only with a new pillar.
-assets/demo/readme/hero.webp
-assets/demo/readme/assistant.webp
-assets/demo/readme/agents.webp
 assets/demo/readme/voice.webp
 assets/demo/readme/nodes.webp
 assets/demo/readme/dodaios-demo.mp4
 # The clip that stood at the top until 15 November 2026. The project page on
 # PyPI of every release up to 5.3.3 still shows it from this path. Delete it
 # once a newer release is on PyPI.
-assets/demo/readme/dodaios-demo.gif
 # Built frontend bundle: rebuilt by the bot on main; the ONNX runtime and the
 # editor workers are large by nature.
 dodaios/ui/web/dist/*

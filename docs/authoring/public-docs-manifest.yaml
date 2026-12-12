@@ -392,7 +392,6 @@ pages:
     authoritative_sources:
       - dodaios/ui/web/frontend/src/views/SettingsView.tsx
       - dodaios/ui/web/frontend/src/views/settings/AppSettingsGroup.tsx
-      - dodaios/ui/web/frontend/src/views/settings/OverlayTaskbarGroup.tsx
       - dodaios/ui/web/frontend/src/views/settings/KeyboardMap.tsx
       - dodaios/ui/web/settings_routes.py
     related:
@@ -415,7 +414,6 @@ pages:
       - dodaios/brain/agent_instructions.py
       - dodaios/brain/persona_loader.py
       - dodaios/brain/DODAIOS_PERSONA.md
-      - dodaios/ui/web/frontend/src/views/settings/SystemPromptGroup.tsx
     related:
       - chats
       - profile-and-contacts
