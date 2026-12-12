@@ -5,12 +5,11 @@ from __future__ import annotations
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from dodaios.computers.remote_tunnel import (
-    DEFAULT_LOCAL_PORT,
     RemoteTunnelError,
     get_remote_tunnel_manager,
 )
@@ -20,7 +19,7 @@ router = APIRouter(prefix="/api/remote-tunnel", tags=["remote-tunnel"])
 
 class StartTunnelBody(BaseModel):
     provider: Literal["cloudflared", "tailscale_funnel"]
-    port: int = Field(default=DEFAULT_LOCAL_PORT, ge=1, le=65535)
+    port: int | None = Field(default=None, ge=1, le=65535)
 
 
 @router.get("/status", operation_id="remote_tunnel_status")
@@ -30,11 +29,19 @@ def remote_tunnel_status() -> dict[str, Any]:
 
 
 @router.post("/start", operation_id="remote_tunnel_start")
-def remote_tunnel_start(body: StartTunnelBody) -> JSONResponse:
+def remote_tunnel_start(body: StartTunnelBody, request: Request) -> JSONResponse:
     """Start a zero-config remote tunnel for the selected local provider."""
+    # Only expose this listener. Neither the Host header nor a client-supplied
+    # port may redirect the public tunnel to another local service.
+    server = request.scope.get("server")
+    port = server[1] if server else None
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise HTTPException(503, "No local TCP listener is available.")
+    if body.port is not None and body.port != port:
+        raise HTTPException(400, "The tunnel must use the current app port.")
     mgr = get_remote_tunnel_manager()
     try:
-        payload = mgr.start(body.provider, port=body.port)
+        payload = mgr.start(body.provider, port=port)
     except RemoteTunnelError as exc:
         # The HTTP response carries the tunnel failure to the caller.
         status = mgr.status()

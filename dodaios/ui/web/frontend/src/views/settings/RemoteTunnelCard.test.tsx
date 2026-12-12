@@ -86,6 +86,9 @@ describe("RemoteTunnelCard", () => {
       expect(link.getAttribute("href")).toBe("https://demo-123.trycloudflare.com");
     });
 
+    expect(fetchMock).toHaveBeenCalledWith("/api/remote-tunnel/start", expect.objectContaining({
+      body: JSON.stringify({ provider: "cloudflared" }),
+    }));
     fireEvent.click(screen.getByTestId("remote-tunnel-stop-btn"));
     await waitFor(() => {
       expect(screen.getByTestId("remote-tunnel-start-btn")).toBeTruthy();

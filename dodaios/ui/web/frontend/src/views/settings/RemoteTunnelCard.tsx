@@ -33,16 +33,6 @@ const PROVIDERS: ReadonlyArray<{
   { id: "tailscale_funnel", labelKey: "settings_view.remote_tunnel.provider_tailscale" },
 ];
 
-function inferLocalPort(fallback: number): number {
-  if (typeof window !== "undefined" && window.location?.port) {
-    const parsed = Number(window.location.port);
-    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535) {
-      return parsed;
-    }
-  }
-  return fallback;
-}
-
 /**
  * Zero-config Remote Access card (Cloudflare Tunnel / Tailscale Funnel).
  * Inspired by T3 Connect's remote access UX, with vendor-neutral local CLIs.
@@ -118,11 +108,10 @@ export function RemoteTunnelCard() {
     setBusy(true);
     setRequestError(null);
     try {
-      const port = inferLocalPort(status?.local_port ?? 8765);
       const res = await fetch("/api/remote-tunnel/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider: selectedProvider, port }),
+        body: JSON.stringify({ provider: selectedProvider }),
       });
       const data = (await res.json().catch(() => null)) as
         | (RemoteTunnelStatus & { detail?: string })

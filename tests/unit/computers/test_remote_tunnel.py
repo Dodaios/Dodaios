@@ -180,22 +180,31 @@ def test_remote_tunnel_routes(monkeypatch: pytest.MonkeyPatch) -> None:
 
     app = FastAPI()
     app.include_router(remote_tunnel_routes.router)
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://testserver:9876")
 
     res = client.get("/api/remote-tunnel/status")
     assert res.status_code == 200
     assert res.json()["running"] is False
     assert res.json()["available_providers"] == {"cloudflared": True, "tailscale_funnel": False}
 
-    res = client.post("/api/remote-tunnel/start", json={"provider": "cloudflared", "port": 8765})
+    res = client.post(
+        "/api/remote-tunnel/start",
+        headers={"host": "testserver:9001"},
+        json={"provider": "cloudflared", "port": 9001},
+    )
+    assert res.status_code == 400
+    assert not mgr.status()["running"]
+
+    res = client.post("/api/remote-tunnel/start", json={"provider": "cloudflared"})
     assert res.status_code == 200
     body: dict[str, Any] = res.json()
     assert body["running"] is True
+    assert body["local_port"] == 9876
     assert body["public_url"] == "https://route-test-1.trycloudflare.com"
 
     res = client.post(
         "/api/remote-tunnel/start",
-        json={"provider": "tailscale_funnel", "port": 8765},
+        json={"provider": "tailscale_funnel", "port": 9876},
     )
     assert res.status_code == 400
     assert "tailscale" in res.json()["detail"].lower()
