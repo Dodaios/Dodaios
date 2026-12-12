@@ -1,5 +1,6 @@
 """Check subscription binding and launch without starting a model turn."""
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -112,3 +113,24 @@ def test_a_changed_runner_cannot_bill_an_api_instead(runner):
     access.require_speed_runner(runner, "")
     with pytest.raises(ValueError, match="standard speed"):
         access.require_speed_runner(runner, "fast.scope")
+
+
+async def test_speed_discovery_resolves_the_executable_off_loop(monkeypatch):
+    from dodaios.agent_chat import runner_cli
+
+    serving_thread = threading.get_ident()
+    calls = []
+
+    def resolve():
+        assert threading.get_ident() != serving_thread
+        return ["program"]
+
+    async def models(argv, env, cwd, *, subscription):
+        assert threading.get_ident() == serving_thread
+        calls.append((argv, subscription))
+        return []
+
+    monkeypatch.setattr(runner_cli, "codex_argv_prefix", resolve)
+    monkeypatch.setattr(access, "_codex_models", models)
+    assert await access.available("codex-cli", "m", {}) == []
+    assert calls == [(["program"], True)]
