@@ -1084,11 +1084,11 @@ async def test_the_first_message_names_the_assistant_the_language_and_the_person
     monkeypatch.setattr(identity, "live_identity", lambda _cfg: "Identity rules")
     tools = GoogleVoiceTools(cfg, "call-1", "de", _FakeBridge())
     opening = tools.opening()
-    assert "you are Nova" in opening
+    assert "you are Dodaios" in opening
     assert "say everything in German" in opening
     assert "The person's rules for calls: Keep it short. No filler phrases. " in opening
     # The greeting comes from the German catalog: the reply language is German.
-    assert opening.endswith("Hallo, hier ist Nova. Was kann ich für dich tun?")  # i18n-allow
+    assert opening.endswith("Hallo, hier ist Dodaios. Was kann ich für dich tun?")  # i18n-allow
 
     workspace = tmp_path / "conversation"
     workspace.mkdir()
@@ -1118,7 +1118,7 @@ def test_the_first_message_says_how_sure_the_language_is():
     assert "Only when the person clearly speaks another language to you" in spoken
     assert spoken.endswith(
         "exactly this sentence and nothing else: "
-        "Hallo, hier ist Nova. Was kann ich für dich tun?"  # i18n-allow
+        "Hallo, hier ist Dodaios. Was kann ich für dich tun?"  # i18n-allow
     )
 
     # A language the person chose is not up for change.
@@ -1137,7 +1137,7 @@ def test_the_first_message_says_how_sure_the_language_is():
     other = GoogleVoiceTools(cfg, "call-4", "tr", _FakeBridge(), basis="spoken").opening()
     assert "say everything in Turkish, from your first word." in other
     assert other.endswith(
-        "with only this sentence, said in Turkish: Hi, this is Nova. What can I do for you?"
+        "with only this sentence, said in Turkish: Hi, this is Dodaios. What can I do for you?"
     )
 
 
@@ -1269,7 +1269,7 @@ def test_the_first_message_keeps_simple_answers_with_the_voice():
     assert opening.index("without announcing a look-up") < opening.index("Keep it short.")
     # One line for the paste, and the sentence to answer with stays its end.
     assert "\n" not in opening
-    assert opening.endswith("Hallo, hier ist Nova. Was kann ich für dich tun?")  # i18n-allow
+    assert opening.endswith("Hallo, hier ist Dodaios. Was kann ich für dich tun?")  # i18n-allow
 
 
 @pytest.mark.parametrize(

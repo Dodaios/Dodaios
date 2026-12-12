@@ -39,7 +39,7 @@ from typing import Final
 #: What "done" means for a change unless the person said otherwise: the agent
 #: checks its own work and ships it the way the repository lands work.
 SHIP_DEFAULT: Final[str] = (
-    "A change ends shipped (reviewed, tested, committed, pushed and merged); add no git "
+    "The agent reviews, tests, commits, pushes and merges with CI green. Add no git "
     "limits unless the person or their standing brief wishes asked for them."
 )
 

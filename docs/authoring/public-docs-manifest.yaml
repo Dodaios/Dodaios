@@ -131,6 +131,7 @@ pages:
     authoritative_sources:
       - dodaios/speech/pipeline.py
       - dodaios/live/session.py
+      - dodaios/live/native.py
       - dodaios/ui/web/voice_runtime.py
     related:
       - voice-conversations
@@ -172,6 +173,7 @@ pages:
     authoritative_sources:
       - dodaios/speech/pipeline.py
       - dodaios/live/session.py
+      - dodaios/live/native.py
       - dodaios/realtime/factory.py
       - dodaios/core/turn_language.py
     related:

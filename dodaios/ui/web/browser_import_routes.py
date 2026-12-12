@@ -56,16 +56,25 @@ def get_imported_browser_profiles() -> dict[str, Any]:
 @router.post("/profiles/import", operation_id="import_ide_browser_profile")
 def post_import_browser_profile(body: ImportProfileBody) -> dict[str, Any]:
     """Import an external browser profile snapshot into an isolated Dodaios folder."""
+    profile = next(
+        (
+            item for item in discover_external_profiles()
+            if item.browser == body.browser and item.path == body.source_path
+        ),
+        None,
+    )
+    if profile is None:
+        raise HTTPException(status_code=400, detail="Choose a discovered browser profile.")
     try:
         imported = import_browser_profile(
-            browser=body.browser,
-            source_path=body.source_path,
+            browser=profile.browser,
+            source_path=profile.path,
             name=body.name,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail="Profile no longer available.") from exc
     except PermissionError as exc:
         logger.warning("Permission denied importing browser profile: %s", exc)
         raise HTTPException(

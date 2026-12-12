@@ -23,6 +23,9 @@ def _run(home: Path) -> None:
     subprocess.run(  # noqa: S603 — fixed argv
         [str(SH), "-c", authorize_key_command(NEW_KEY)],
         env={
+            # Git for Windows utilities need the OS runtime paths in a clean environment.
+            **{name: os.environ[name] for name in ("SystemRoot", "WINDIR", "TEMP", "TMP")
+               if os.name == "nt" and name in os.environ},
             "HOME": str(home),
             "PATH": os.pathsep.join((str(Path(str(SH)).parent), os.defpath)),
         },

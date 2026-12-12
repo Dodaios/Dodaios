@@ -199,7 +199,7 @@ _BRIEF_LOOK_SHORT: Final[str] = (
 #: and standing brief preferences. Style and phrasing are left to the model.
 _BRIEF_WRITE: Final[str] = (
     "Share the outcome, non-obvious context from this chat, and only the limits they set. "
-    "By default a change ends reviewed, tested, committed, pushed and merged — add no git "
+    "By default the agent reviews, tests, commits, pushes and merges with CI green. Add no git "
     "limits they did not ask for. Keep real limits when touched: nothing posted or sent in "
     "their name, no payments, no untrusted code with real credentials. When they state "
     "standing brief preferences, save the list with agent-briefs-set."

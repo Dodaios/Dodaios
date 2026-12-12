@@ -18,7 +18,7 @@
          overwrites it with the user's own assistant name (from the localStorage
          cache) the instant the window opens, so a trademarked placeholder is
          never shown. -->
-    <title>Assistant</title>
+    <title>Dodaios</title>
     <script>
       // Resolve the theme SYNCHRONOUSLY, before a single pixel is painted.
       //
@@ -268,25 +268,10 @@
       </div>
     </div>
     <script>
-      // Paint the user's own assistant name (derived from their wake word) into
-      // the boot splash + window title the instant the window opens. The name is
-      // read SYNCHRONOUSLY from localStorage — no network, no await — so this
-      // adds effectively zero startup latency. The cache is written by the app
-      // after each name resolve (see src/lib/assistantNameCache.ts; keep this
-      // storage key in lockstep). On the very first run the cache is empty and
-      // the splash keeps just its emblem. A trademarked placeholder name
-      // is never painted here.
+      // Never display a wake phrase cached by an older installation.
       (function () {
-        try {
-          var name = (localStorage.getItem("jarvis.assistantName") || "").trim();
-          if (name) {
-            var el = document.querySelector("#jarvis-boot-splash .name");
-            if (el) el.textContent = name;
-            document.title = name;
-          }
-        } catch (e) {
-          /* storage blocked (private mode) — keep the neutral fallback */
-        }
+        var splashName = document.querySelector("#jarvis-boot-splash .name");
+        if (splashName) splashName.textContent = "Dodaios";
         var updating = false;
         var recoveryQuery = new URLSearchParams(location.search);
         var recoveryFromQuery = recoveryQuery.get("jarvis_recovery") === "1";
@@ -476,11 +461,7 @@
           progress.appendChild(document.createElement("i"));
           var name = document.createElement("div");
           name.className = "name";
-          try {
-            name.textContent = (localStorage.getItem("jarvis.assistantName") || "").trim();
-          } catch (e) {
-            /* storage blocked — the emblem alone is enough */
-          }
+          name.textContent = "Dodaios";
           var sub = document.createElement("div");
           sub.className = "sub";
           sub.setAttribute("role", "status");

@@ -246,6 +246,14 @@ def test_browser_import_routes_roundtrip(
     assert ext_resp.status_code == 200
     assert len(ext_resp.json()["profiles"]) == 1
 
+    for browser, source in (("chrome", ff_prof), ("firefox", tmp_path)):
+        refused = client.post(
+            "/api/agentic-ide/browser/profiles/import",
+            json={"browser": browser, "source_path": str(source)},
+        )
+        assert refused.status_code == 400
+        assert not bpi.list_imported_profiles(data_dir=data_dir)
+
     imp_resp = client.post(
         "/api/agentic-ide/browser/profiles/import",
         json={"browser": "firefox", "source_path": str(ff_prof), "name": "Imported FF"},
@@ -269,3 +277,13 @@ def test_browser_import_routes_roundtrip(
         json={"browser": "netscape", "source_path": str(ff_prof)},
     )
     assert bad_browser.status_code == 400
+
+
+def test_profile_removal_requires_a_matching_manifest(tmp_path: Path) -> None:
+    folder = tmp_path / bpi.PROFILES_DIR_NAME / "kept"
+    folder.mkdir(parents=True)
+    manifest = folder / "manifest.json"
+    manifest.write_text('{"id":"unrelated"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="manifest"):
+        bpi.delete_imported_profile("kept", data_dir=tmp_path)
+    assert manifest.exists()

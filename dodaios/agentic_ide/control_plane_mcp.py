@@ -310,7 +310,7 @@ def _git_summary(folder: Path) -> dict[str, Any]:
         info = git_ops.inspect(str(folder))
     except (git_ops.GitError, OSError) as exc:
         log.warning("control_plane_mcp: git inspect failed for %s: %s", folder, exc)
-        return {"available": False, "is_repo": False, "error": str(exc)}
+        return {"available": False, "is_repo": False, "error": "Git status unavailable."}
     if not info.git_available:
         return {"available": False, "is_repo": False}
     if not info.is_repo:
