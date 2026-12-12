@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import re
-import struct
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -27,7 +24,6 @@ from dodaios.core.events import (
     VoiceSessionEnded,
     VoiceSessionStarted,
 )
-from dodaios.core.protocols import AudioChunk
 
 
 def test_tray_make_icon_caches_by_state_and_size(monkeypatch) -> None:
@@ -317,67 +313,27 @@ async def test_society_deliver_pending_is_event_driven() -> None:
         await asyncio.gather(task, return_exceptions=True)
 
 
-@pytest.mark.asyncio
-async def test_rolling_whisper_silence_skips_concat_and_still_detects_speech(monkeypatch) -> None:
-    from dodaios.speech import rolling_whisper_wake as rww
+def test_wake_detector_skips_features_for_silence_and_still_detects_speech(monkeypatch) -> None:
+    from dodaios.plugins.wake import dodaios_provider as wake
 
-    concat_calls = 0
-    real_concat = np.concatenate
+    calls = 0
+    original = wake.features
 
-    def _counting_concat(*args: Any, **kwargs: Any) -> Any:
-        nonlocal concat_calls
-        concat_calls += 1
-        return real_concat(*args, **kwargs)
+    def counted(pcm):
+        nonlocal calls
+        calls += 1
+        return original(pcm)
 
-    monkeypatch.setattr(rww.np, "concatenate", _counting_concat)
+    monkeypatch.setattr(wake, "features", counted)
+    detector = wake.Detector()
+    assert detector.feed(bytes(wake.STRIDE * 2 * 50)) == [0.0] * 50
+    assert calls == 0
 
-    class _FakeSTT:
-        is_warm = True
-
-        async def transcribe_pcm(self, *args: object, **kwargs: object) -> SimpleNamespace:
-            return SimpleNamespace(text="hey jarvis", confidence=0.95, segments=[])
-
-    det = rww.RollingWhisperWake(
-        stt=_FakeSTT(),  # type: ignore[arg-type]
-        pattern=re.compile(r"hey\s+jarvis", re.IGNORECASE),
-        poll_interval_s=0.01,
-        window_s=1.2,
-        min_rms=0.003,
-        min_peak=0.008,
-    )
-
-    silent = np.zeros(512, dtype=np.int16).tobytes()
-    loud = (np.sin(np.linspace(0, 20 * np.pi, 512)) * 8000).astype(np.int16).tobytes()
-
-    async def _silent_stream():
-        for i in range(50):
-            yield AudioChunk(pcm=silent, sample_rate=16000, timestamp_ns=i)
-            if i > 35:
-                await asyncio.sleep(0.01)
-
-    task = asyncio.create_task(_drain_first(det.detect(_silent_stream())))
-    await asyncio.sleep(0.2)
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
-    assert det._stat_gated_rms > 0
-    assert concat_calls == 0
-
-    async def _loud_stream():
-        for i in range(60):
-            yield AudioChunk(pcm=loud, sample_rate=16000, timestamp_ns=i)
-            await asyncio.sleep(0.005)
-
-    hit = await asyncio.wait_for(_drain_first(det.detect(_loud_stream())), timeout=2.0)
-    assert hit is not None
-    assert concat_calls >= 1
-
-
-async def _drain_first(agen: object) -> object | None:
-    async for item in agen:  # type: ignore[attr-defined]
-        return item
-    return None
-
-
+    fixture = Path(__file__).resolve().parents[2] / "fixtures" / "dodaios-wake.npz"
+    with np.load(fixture, allow_pickle=False) as clips:
+        scores = detector.feed(clips["target"].astype("<i2").tobytes())
+    assert calls > 0
+    assert max(scores) >= wake.PRODUCTION_WAKE_THRESHOLD
 
 
 def test_descendant_tracker_prunes_dead_pids(monkeypatch) -> None:

@@ -356,6 +356,11 @@ class _NativeCall:
     def age(self) -> float:
         return time.monotonic() - self.started
 
+    def is_stuck(self) -> bool:
+        # An abandoned open in _UNANSWERED has already timed out. A blocked
+        # close enters after a shorter grace period and still needs the age check.
+        return self.abandoned or self.age() >= _OPEN_TIMEOUT_S
+
 
 class _Unanswered:
     """Native calls the audio system has not answered in time.
@@ -410,7 +415,7 @@ def stuck_microphone() -> str | None:
     itself when the audio system answers after all.
     """
     call = _UNANSWERED.oldest()
-    if call is None or call.age() < _OPEN_TIMEOUT_S:
+    if call is None or not call.is_stuck():
         return None
     return call.device_name
 
@@ -891,18 +896,9 @@ class _StreamingPcm16Resampler:
     for the next callback. NumPy is part of the universal base installation;
     no GPU or optional native inference dependency is involved.
 
-    Downsampling additionally low-pass filters FIRST. Without that, interpolating
-    48 kHz straight down to 16 kHz folds every component above 8 kHz back into
-    the speech band at full amplitude — sibilance, keyboard clatter, fan and
-    coil whine, switching-supply noise. This path is reached only where the
-    native-rate fallback engages (CoreAudio, ALSA/PipeWire), i.e. macOS and
-    Linux; Windows resamples host-side in MME and never gets here. So the entire
-    wake stack — the openWakeWord melspec, the Vosk MFCCs, the Whisper log-mel,
-    and the AP-27 energy constants — was calibrated on clean Windows captures
-    and then deployed on aliased audio. Filtering strictly removes noise that
-    was never in any model's training data, so it cannot trade one corner of the
-    latency/recall/precision triangle for another; it only puts these two OSes
-    on the signal quality Windows already has.
+    Low-pass filtering before downsampling keeps energy above 8 kHz from
+    folding back into the 16 kHz speech and wake input. This applies when
+    native-rate capture is needed, including on CoreAudio and ALSA/PipeWire.
     """
 
     def __init__(self, from_rate: int, to_rate: int, channels: int) -> None:
@@ -1682,7 +1678,7 @@ class MicrophoneCapture:
             call = _UNANSWERED.oldest()
             if call is None:
                 return
-            if call.age() >= _OPEN_TIMEOUT_S:
+            if call.is_stuck():
                 await self._report_not_answering(call.device_name)
                 raise MicrophoneStuckError(call.device_name)
             await asyncio.sleep(0.05)

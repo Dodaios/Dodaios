@@ -95,27 +95,17 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Wake-word feature extractors
+Dodaios offline wake detector
 dodaios/assets/wakeword/NOTICE.txt
 
-openWakeWord feature extraction models, David Scripka and contributors
-https://github.com/dscripka/openWakeWord/releases/tag/v0.5.1
+Dodaios offline wake detector, model v1
 
-Unmodified release assets (SHA-256)
-embedding_model.onnx
-70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f
-melspectrogram.onnx
-ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f
+The bundled dodaios.npz contains the numeric weights of a model trained from
+random initialization on synthetic speech. No pretrained feature extractors
+are required. The training scripts are in scripts/wake/ and the protocol,
+evaluation limits and data provenance are in docs/local-wakeword/RESEARCH-AND-DESIGN.md.
 
-The project distinguishes Apache-2.0 code from pre-trained models under
-Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International.
-https://github.com/dscripka/openWakeWord#license
-https://creativecommons.org/licenses/by-nc-sa/4.0/
-
-Whether the model terms apply to these two shared feature extractors
-remains a separate question. See https://github.com/dscripka/openWakeWord/issues/338
-and the license texts in external-licenses/THIRD_PARTY_NOTICES.txt.
-No commercial permission is asserted. No named wake classifier is included.
+SHA-256: b7172ba895eb52278971b1c1f5ead493c6a0b734dff02af9f9eab6347997031e
 
 Skill creation reference guide (https://github.com/anthropics/skills/tree/main/skills/skill-creator). Dodaios added local usage notes.
 dodaios/skills/builtin/skill-creator/LICENSE.txt
@@ -848,7 +838,7 @@ https://polyhaven.com/a/boulder_01
 https://polyhaven.com/license
 surfaces.json records the individual sources and SHA-256 digests.
 
-Package records SHA256 f1d9bdc28dfc6de7ebb60590b8a895fb208e3c8dbfdbb1213c8c675e6266a036
+Package records SHA256 ec39d5e9555e3fe143ff85752a28d39e41b766da36c470f3a79aacdd58f890c3
 ======== SHA256 0028aa4763a8a0b09ca4c68d585263474cf9aaa6ec69ffbef3a31a9eccdd3b91
 pypi:oauthlib@3.3.1
 --------
@@ -3127,40 +3117,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-======== SHA256 0f195136a4bcede62f084107911fc1e1770edd07774b19e2345bde6d83e1c211
-pypi:scikit-learn@1.9.0
---------
-Copyright (c) 2007-2014 The LIBLINEAR Project.
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions
-are met:
-
-1. Redistributions of source code must retain the above copyright
-notice, this list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright
-notice, this list of conditions and the following disclaimer in the
-documentation and/or other materials provided with the distribution.
-
-3. Neither name of copyright holders nor the names of its contributors
-may be used to endorse or promote products derived from this software
-without specific prior written permission.
-
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR
-CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ======== SHA256 0f6bec8cae475b022f6c49ffb5f20bdfa36813ccfa2c2ba0b7636910e2b05d53
 pypi:torch@2.13.0
@@ -7315,31 +7271,6 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-
-======== SHA256 23fc2fec09b621a22699a1fa8685b5b21c64fde7f9385ca6e5f2f29d0a4bc776
-pypi:srt@3.5.3
---------
-The MIT License
-
-Copyright (c) 2014-present Christopher Down
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 
 ======== SHA256 2403020ec1fa1ada91cdffb14cc48251088c20e4d2cd4c70081c0f1d0fb10e30
 pypi:soxr@1.1.0
@@ -22483,39 +22414,6 @@ Copyright 2016-2021, Andrew Svetlov and aio-libs team
    See the License for the specific language governing permissions and
    limitations under the License.
 
-======== SHA256 42612911c1872c5e4b43f6ae0e8ee59467cd350332241cf72ce90640264fae6a
-pypi:joblib@1.5.3
---------
-BSD 3-Clause License
-
-Copyright (c) 2008-2021, The joblib developers.
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-* Redistributions of source code must retain the above copyright notice, this
-  list of conditions and the following disclaimer.
-
-* Redistributions in binary form must reproduce the above copyright notice,
-  this list of conditions and the following disclaimer in the documentation
-  and/or other materials provided with the distribution.
-
-* Neither the name of the copyright holder nor the names of its
-  contributors may be used to endorse or promote products derived from
-  this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
 ======== SHA256 42dcd63495f87b4eb7c7757afa379bb55a53f94afd7a5f657d9adf57236e515c
 pypi:jsonschema-specifications@2025.9.1
 pypi:referencing@0.37.0
@@ -27832,31 +27730,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-======== SHA256 4ffd978e3fa18d058d98c66771cfea7ed634aaf7023cf9612b8b55eee9a8f0fe
-pypi:scikit-learn@1.9.0
---------
-MIT License
-
-Copyright (c) 2022 Consortium for Python Data API Standards
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
 ======== SHA256 508a76d186356c0dd807a670ef510964f8724557024796a2c426c6c0e19ab683
 pypi:pynacl@1.6.2
 --------
@@ -27929,7 +27802,6 @@ pypi:huggingface-hub@1.33.0
 pypi:opentelemetry-api@1.45.2
 pypi:opentelemetry-sdk@1.45.2
 pypi:opentelemetry-semantic-conventions@0.66b2
-pypi:openwakeword@0.6.0
 pypi:prometheus-client@0.25.0
 pypi:propcache@0.5.2
 pypi:proto-plus@1.28.4
@@ -27943,14 +27815,12 @@ pypi:sherpa-onnx@1.13.4
 pypi:sherpa-onnx@1.13.8
 pypi:sniffio@1.3.1
 pypi:tenacity@9.1.4
-pypi:tflite-runtime@2.14.0
 pypi:tokenizers@0.22.2
 pypi:tokenizers@0.23.2
 pypi:torch@2.13.0
 pypi:torch@2.14.1
 pypi:tzdata@2026.3
 pypi:uritemplate@4.2.0
-pypi:vosk@0.3.44
 pypi:watchdog@6.0.0
 pypi:yarl@1.24.5
 pypi:yarl@1.25.1
@@ -28732,96 +28602,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-======== SHA256 5719a2519d3a84566249be006dab74930115934537ef0871a748eaa46b67e558
-pypi:scikit-learn@1.9.0
---------
-BSD 3-Clause License
-
-Copyright (c) 2007-2026 The scikit-learn developers.
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-* Redistributions of source code must retain the above copyright notice, this
-  list of conditions and the following disclaimer.
-
-* Redistributions in binary form must reproduce the above copyright notice,
-  this list of conditions and the following disclaimer in the documentation
-  and/or other materials provided with the distribution.
-
-* Neither the name of the copyright holder nor the names of its
-  contributors may be used to endorse or promote products derived from
-  this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-----
-
-This binary distribution of scikit-learn also bundles the following software:
-
-----
-
-Name: Microsoft Visual C++ Runtime Files
-Files: sklearn\.libs\*.dll
-Availability: https://learn.microsoft.com/en-us/visualstudio/releases/2015/2015-redistribution-vs
-
-Subject to the License Terms for the software, you may copy and distribute with your
-program any of the files within the following folder and its subfolders except as noted
-below. You may not modify these files.
-
-C:\Program Files (x86)\Microsoft Visual Studio 14.0\VC\redist
-
-You may not distribute the contents of the following folders:
-
-C:\Program Files (x86)\Microsoft Visual Studio 14.0\VC\redist\debug_nonredist
-C:\Program Files (x86)\Microsoft Visual Studio 14.0\VC\redist\onecore\debug_nonredist
-
-Subject to the License Terms for the software, you may copy and distribute the following
-files with your program in your program’s application local folder or by deploying them
-into the Global Assembly Cache (GAC):
-
-VC\atlmfc\lib\mfcmifc80.dll
-VC\atlmfc\lib\amd64\mfcmifc80.dll
-
 ======== SHA256 5803fa925ae1703b9c752921c95a321570e6cabf06fcf2de895ddaf1687cebef
 npm:dompurify@3.5.1
 --------
 /*! @license DOMPurify VERSION | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/VERSION/LICENSE */
-
-======== SHA256 58494398fe147fdce76a68b2decd4c08ce3a1ea237b6d6785001c15f822c6ed6
-pypi:scikit-learn@1.9.0
---------
-MIT License
-
-Copyright (c) 2024 Consortium for Python Data API Standards
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 
 ======== SHA256 58992cebcf8dfb6e40c4e2112ed12126c243666dca3912a3d78b7ecac4859d49
 pypi:typer@0.26.7
@@ -38145,32 +37929,6 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-======== SHA256 811445f30147b8f0c9d444c9025fd528f9532c54b7b83f6e2368473dc91cfdf0
-pypi:narwhals@2.22.1
-pypi:narwhals@2.23.0
---------
-MIT License
-
-Copyright (c) 2024 to present, Marco Gorelli
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 
 ======== SHA256 81932e77fef4cec306da54caf7d4d221dfd0f6fb6da214c712e36cb95ac47906
 npm:@protobuf-ts/runtime@2.11.1
@@ -79740,34 +79498,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-======== SHA256 ecd5f3320c3064582c4ebd53e413d8cd3ee5bb85f039e4137a3e9d3497a43cd4
-pypi:threadpoolctl@3.6.0
---------
-Copyright (c) 2019, threadpoolctl contributors
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-    * Redistributions of source code must retain the above copyright notice,
-      this list of conditions and the following disclaimer.
-    * Redistributions in binary form must reproduce the above copyright
-      notice, this list of conditions and the following disclaimer in the
-      documentation and/or other materials provided with the distribution.
-    * Neither the name of copyright holder nor the names of its contributors
-      may be used to endorse or promote products derived from this software
-      without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ======== SHA256 ecf819d55b17c2f091b3ba0934d044368aa0680d8a81374860306aa2b91aa1eb
 pypi:torch@2.13.0

@@ -195,7 +195,7 @@ if assets_dir.exists():
             datas.append((str(entry), str(Path("assets") / rel)))
 
 # Package assets are runtime dependencies, not downloadable models. This
-# explicitly includes the bundled CPU ONNX VAD model, wake backbones, licenses,
+# explicitly includes the bundled CPU ONNX VAD model, Dodaios wake weights, licenses,
 # and icons in the same paths that ``dodaios.assets`` resolves after freezing.
 if PACKAGE_ASSETS.exists():
     for entry in PACKAGE_ASSETS.rglob("*"):
@@ -335,10 +335,7 @@ _optional_hidden = [
     "webview",
     "pystray",
     "PIL",
-    # Wake keyword spotting imports vosk through a guarded helper
-    # (dodaios/plugins/wake/vosk_native.py), invisible to import analysis; its
-    # DLLs come from packaging/pyinstaller_hooks/hook-vosk.py.
-    "vosk",
+    "dodaios.plugins.wake.dodaios_provider",
 ]
 if sys.platform == "win32":
     _optional_hidden += [
