@@ -529,7 +529,7 @@ export function ThreadTree() {
         <ThreadPullRequests
           sessionId={session.session_id}
           running={Boolean(session.running)}
-          waiting={Boolean(session.pending_questions?.length) || Boolean(session.pending_approvals?.length)}
+          waiting={status === "question" || status === "approval"}
           updatedMs={session.updated_ms}
         />
         {/* The pull request and worktree marks stay in sight on hover; only
