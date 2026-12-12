@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -20,25 +19,13 @@ NEW_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAInew personal-jarvis@test"
 OLD_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIold"
 
 
-def _shell_env(home: Path) -> dict[str, str]:
-    env = {
-        "HOME": str(home),
-        "PATH": os.pathsep.join((str(Path(str(SH)).parent), os.defpath)),
-    }
-    if os.name == "nt":
-        # The shell and each utility must see the same path. On Windows,
-        # a drive-qualified HOME can be translated differently in a child.
-        env.update(HOME=".", USERPROFILE=str(home), TEMP=str(home), TMP=str(home), LC_ALL="C")
-        if "SystemRoot" in os.environ:
-            env["SystemRoot"] = os.environ["SystemRoot"]
-    return env
-
-
 def _run(home: Path) -> None:
     subprocess.run(  # noqa: S603 — fixed argv
         [str(SH), "-c", authorize_key_command(NEW_KEY)],
-        cwd=home,
-        env=_shell_env(home),
+        env={
+            "HOME": str(home),
+            "PATH": os.pathsep.join((str(Path(str(SH)).parent), os.defpath)),
+        },
         check=True,
         encoding="utf-8",
         creationflags=NO_WINDOW_CREATIONFLAGS,
@@ -63,20 +50,17 @@ def test_planting_twice_adds_the_key_once(tmp_path: Path) -> None:
     _run(tmp_path)
     _run(tmp_path)
 
-    lines = _lines(tmp_path)
-    if lines != [NEW_KEY]:
-        # Report the fixture's line endings and the shell's exact-match status.
-        path = tmp_path / ".ssh" / "authorized_keys"
-        probe = subprocess.run(  # noqa: S603 — the key is a fixed test fixture
-            [str(SH), "-c", f"grep -qxF {shlex.quote(NEW_KEY)} ~/.ssh/authorized_keys"],
-            cwd=tmp_path,
-            env=_shell_env(tmp_path),
-            check=False,
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            creationflags=NO_WINDOW_CREATIONFLAGS,
-        )
-        print(f"grep status {probe.returncode}, stderr {probe.stderr!r}")
-        print(f"Fixture bytes {path.read_bytes()!r}")
-    assert lines == [NEW_KEY]
+    assert _lines(tmp_path) == [NEW_KEY]
+
+
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n", b""])
+def test_existing_key_is_preserved_with_any_line_ending(tmp_path: Path, ending: bytes) -> None:
+    folder = tmp_path / ".ssh"
+    folder.mkdir()
+    target = folder / "authorized_keys"
+    original = NEW_KEY.encode() + ending
+    target.write_bytes(original)
+
+    _run(tmp_path)
+
+    assert target.read_bytes() == original
