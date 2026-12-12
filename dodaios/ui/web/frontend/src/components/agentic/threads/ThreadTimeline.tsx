@@ -2,7 +2,9 @@ import { createContext, memo, startTransition, useCallback, useContext, useEffec
 import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, PanelRight, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
 import { ChatMarkdown, MediaPreview } from "@/components/agentchat/ChatMarkdown";
-import { isRemoteMedia, MediaViewerContent } from "@/components/agentchat/MediaPreview";
+import { pictureUrls } from "./threadPictures";
+export { pictureUrls } from "./threadPictures";
+import { MediaViewerContent } from "@/components/agentchat/MediaPreview";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChatFileIcon, ChatPathOpener } from "@/components/agentchat/chatPaths";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
@@ -409,20 +411,6 @@ function StepView({ item, running, lone = false }: { item: StretchItem; running:
     </>}>
     <CallDetails call={call} className="" />
   </StepRow>;
-}
-
-/**
- * The address of every picture in a call's media texts ("![image](<url>)")
- * that the app holds itself. A remote address is not drawn on the line: the
- * opened call lists it as a link (`MediaPreview`).
- */
-export function pictureUrls(texts: readonly string[]): string[] {
-  const urls: string[] = [];
-  for (const text of texts) {
-    for (const match of text.matchAll(/!\[[^\]]*\]\(<?([^)>\s]+)>?\)/g)) urls.push(match[1]);
-  }
-  // Status badges and logos are pictures of nothing the agent did.
-  return urls.filter((url) => !/\.svg(?:[?#]|$)/i.test(url) && !/badge/i.test(url) && !isRemoteMedia(url));
 }
 
 /** How many pictures a line shows at its end before the rest read "+3". */

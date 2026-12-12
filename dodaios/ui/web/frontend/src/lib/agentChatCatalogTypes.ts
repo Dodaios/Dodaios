@@ -27,6 +27,7 @@ export interface AgentChatProvider {
    * (dodaios/agent_chat/runner_cli.py).
    */
   runner: string;
+  speed_picker?: boolean;
   models_source: "live" | "curated";
   curated_models: CuratedModel[];
   /** "" = the runner's own default. */
