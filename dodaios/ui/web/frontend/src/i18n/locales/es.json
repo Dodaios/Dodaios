@@ -11016,6 +11016,23 @@
     "signin_not_yet": "— instalarlo todavía no conecta nada."
   },
   "ide_threads": {
+    "toolbar": {
+      "add": "Añadir acción",
+      "edit": "Editar {name}",
+      "name": "Nombre",
+      "command": "Comando",
+      "local": "Guarda una línea en este dispositivo. Se ejecutará en una terminal nueva en la carpeta activa.",
+      "import": "Importar",
+      "no_terminal": "Cierra una pestaña de terminal antes de abrir otra.",
+      "open": "Abrir en…",
+      "both": "Commit y push",
+      "all": "Commit, push y PR",
+      "staged": "Preparado",
+      "resolve": "Revisa primero los cambios pendientes en el panel de Git.",
+      "changed": "La carpeta de trabajo cambió. Vuelve a abrir este diálogo para revisarla.",
+      "behind": "Incorpora los cambios remotos antes de hacer push.",
+      "pulled": "Cambios recibidos."
+    },
     "flags": {
       "heading": "Bandera",
       "set": "Marcado",

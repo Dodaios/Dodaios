@@ -11016,6 +11016,23 @@
     "signin_not_yet": "— die Installation verbindet noch nichts."
   },
   "ide_threads": {
+    "toolbar": {
+      "add": "Aktion hinzufügen",
+      "edit": "{name} bearbeiten",
+      "name": "Name",
+      "command": "Befehl",
+      "local": "Speichere eine Zeile auf diesem Gerät. Sie wird beim Start im aktiven Arbeitsverzeichnis in einem neuen Terminal ausgeführt.",
+      "import": "Importieren",
+      "no_terminal": "Schließe zuerst einen Terminal-Tab.",
+      "open": "Öffnen mit…",
+      "both": "Commit & Push",
+      "all": "Commit, Push & PR",
+      "staged": "Vorgemerkt",
+      "resolve": "Prüfe zuerst die ausstehenden Änderungen im Git-Bereich.",
+      "changed": "Das Arbeitsverzeichnis wurde geändert. Öffne diesen Dialog erneut und prüfe die Änderungen.",
+      "behind": "Hole vor dem Push die Änderungen des Remote-Branches ab.",
+      "pulled": "Änderungen abgerufen."
+    },
     "flags": {
       "heading": "Flagge",
       "set": "Markiert",

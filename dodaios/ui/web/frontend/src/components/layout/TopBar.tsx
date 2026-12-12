@@ -6,6 +6,7 @@ import { SectionNavButtons } from "@/components/layout/SectionNavButtons";
 import { AssistantPanelToggle } from "@/components/home/AssistantPanelToggle";
 import { IDE_SECTIONS } from "@/lib/ideSections";
 import { IdeSidePanelToggle } from "@/components/agentic/sidePanel/IdeSidePanelToggle";
+import { setThreadActionsHost } from "@/store/threadActionsHost";
 import { ThreadTerminalToggle } from "@/components/agentic/threads/ThreadTerminalToggle";
 import { showCodingGrid, showCodingThreads } from "@/components/agentic/threads/openCodingThread";
 import { useT } from "@/i18n";
@@ -138,7 +139,7 @@ function CaptionPanelToggles() {
   if (!onIde) return null;
   return (
     <div className="flex items-center gap-0.5">
-      {threads && !panelCovers && <ThreadTerminalToggle />}
+      {threads && !panelCovers && <><div ref={setThreadActionsHost} /><ThreadTerminalToggle /></>}
       <IdeSidePanelToggle />
     </div>
   );

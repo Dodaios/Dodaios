@@ -32,7 +32,7 @@ export interface ProjectMenuActions {
 }
 
 /** An editor's own app icon in a menu row; a single-colour glyph takes the text ink. */
-function EditorLogo({ id, dim }: { id: string; dim: boolean }) {
+export function EditorLogo({ id, dim }: { id: string; dim: boolean }) {
   const src = EDITOR_LOGOS[id];
   if (!src) return <SquareCode className="h-3.5 w-3.5" />;
   if (MONO_EDITOR_LOGOS.has(id)) {

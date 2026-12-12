@@ -11016,6 +11016,23 @@
     "signin_not_yet": "— installing does not connect anything yet."
   },
   "ide_threads": {
+    "toolbar": {
+      "add": "Add action",
+      "edit": "Edit {name}",
+      "name": "Name",
+      "command": "Command",
+      "local": "Save one line on this device. Run it in a new terminal from the active checkout.",
+      "import": "Import",
+      "no_terminal": "Close a terminal tab before opening another.",
+      "open": "Open in…",
+      "both": "Commit & push",
+      "all": "Commit, push & PR",
+      "staged": "Staged",
+      "resolve": "Review pending changes in the Git panel first.",
+      "changed": "The checkout changed. Reopen this dialog to review it again.",
+      "behind": "Pull the upstream changes before pushing.",
+      "pulled": "Pulled changes."
+    },
     "flags": {
       "heading": "Flag",
       "set": "Flagged",

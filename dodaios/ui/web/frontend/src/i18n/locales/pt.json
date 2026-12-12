@@ -11016,6 +11016,23 @@
     "signin_not_yet": "— instalar ainda não liga nada."
   },
   "ide_threads": {
+    "toolbar": {
+      "add": "Adicionar ação",
+      "edit": "Editar {name}",
+      "name": "Nome",
+      "command": "Comando",
+      "local": "Salve uma linha neste dispositivo. Ela será executada em um novo terminal na pasta ativa.",
+      "import": "Importar",
+      "no_terminal": "Feche uma aba do terminal antes de abrir outra.",
+      "open": "Abrir em…",
+      "both": "Commit e push",
+      "all": "Commit, push e PR",
+      "staged": "Preparado",
+      "resolve": "Revise as alterações pendentes no painel do Git primeiro.",
+      "changed": "A pasta de trabalho mudou. Abra esta janela novamente para revisar.",
+      "behind": "Obtenha as alterações remotas antes de enviar.",
+      "pulled": "Alterações recebidas."
+    },
     "flags": {
       "heading": "Bandeira",
       "set": "Marcado",
