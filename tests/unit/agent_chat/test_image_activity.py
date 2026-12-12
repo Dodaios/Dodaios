@@ -135,7 +135,9 @@ def test_acp_updates_keep_the_full_result_and_only_one_final_receipt(stream):
 def test_native_items_do_not_expose_raw_results_or_file_identifiers(stream):
     async def run():
         ws = _CodexCloudWsClient(
-            None, SimpleNamespace(emit=stream.emit, turn_id="t"), new_thread=True
+            None,
+            SimpleNamespace(emit=stream.emit, turn_id="t", session=SimpleNamespace(model="")),
+            new_thread=True,
         )
         await ws._handle_item_completed({"id": "a", "type": "imageView", "path": "unknown.png"})
         await ws._handle_item_completed({"id": "b", "type": "imageGeneration", "result": ENCODED})
