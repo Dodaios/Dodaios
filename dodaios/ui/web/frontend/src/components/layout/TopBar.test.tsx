@@ -34,11 +34,11 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("TopBar caption buttons", () => {
-  it("offers the layout menu without theme or restart controls", () => {
+  it("stays minimal without layout menu, theme, or restart controls", () => {
     useEventStore.setState({ activeSection: "agents" });
     render(<TopBar />);
     expect(screen.queryByTestId("theme-toggle")).toBeNull();
-    expect(screen.getByTestId("layout-menu-button")).toBeTruthy();
+    expect(screen.queryByTestId("layout-menu-button")).toBeNull();
     expect(screen.queryByTestId("section-nav-sidebar")).toBeNull();
     expect(screen.queryByRole("button", { name: /restart/i })).toBeNull();
   });
@@ -171,6 +171,104 @@ describe("TopBar caption on every section", () => {
 
     delete (window as unknown as { pywebview?: unknown }).pywebview;
   });
+
+  it("uses direct Electron IPC for chrome and window commands without HTTP round-trips", async () => {
+    let onChromeListener: ((snap: Record<string, unknown>) => void) | null = null;
+    const windowCommand = vi.fn().mockImplementation(async (action: string) => {
+      if (action === "maximize") return { ok: true, maximized: true };
+      return { ok: true, maximized: true };
+    });
+    const getWindowChrome = vi.fn().mockResolvedValue({
+      ok: true,
+      frameless: true,
+      controls: "trailing",
+      platform: "windows",
+      maximized: false,
+    });
+    const onWindowChromeChange = vi.fn((listener: (snap: Record<string, unknown>) => void) => {
+      onChromeListener = listener;
+      return () => {
+        onChromeListener = null;
+      };
+    });
+    (window as unknown as { dodaiosDesktop?: unknown }).dodaiosDesktop = {
+      shell: "electron",
+      startFileDrag: () => true,
+      windowCommand,
+      getWindowChrome,
+      onWindowChromeChange,
+      setZoom: async () => ({ ok: true }),
+      openExternal: async () => ({ ok: true }),
+    };
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      await act(async () => {
+        render(<TopBar />);
+      });
+      expect(getWindowChrome).toHaveBeenCalledTimes(1);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      const minBtn = screen.getByTestId("window-minimize");
+      const maxBtn = screen.getByTestId("window-maximize");
+      const closeBtn = screen.getByTestId("window-close");
+      expect(minBtn).toBeTruthy();
+      expect(maxBtn).toBeTruthy();
+      expect(closeBtn).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.click(maxBtn);
+      });
+      expect(windowCommand).toHaveBeenCalledWith("maximize", null);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(minBtn);
+      });
+      expect(windowCommand).toHaveBeenCalledWith("minimize", null);
+
+      await act(async () => {
+        onChromeListener?.({ ok: true, frameless: true, controls: "trailing", maximized: false });
+      });
+      await act(async () => {
+        fireEvent.click(closeBtn);
+      });
+      expect(windowCommand).toHaveBeenCalledWith("close", null);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      delete (window as unknown as { dodaiosDesktop?: unknown }).dodaiosDesktop;
+    }
+  });
+
+  it("retries /api/window/chrome when the backend is briefly warming", async () => {
+    vi.useFakeTimers();
+    (window as unknown as { pywebview?: { api: object } }).pywebview = { api: {} };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ ok: true, frameless: true, controls: "trailing", platform: "windows", maximized: false }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      await act(async () => {
+        render(<TopBar />);
+      });
+      expect(screen.queryByTestId("window-controls")).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(screen.getByTestId("window-minimize")).toBeTruthy();
+      expect(screen.getByTestId("window-maximize")).toBeTruthy();
+      expect(screen.getByTestId("window-close")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+      delete (window as unknown as { pywebview?: unknown }).pywebview;
+    }
+  });
 });
 
 describe("TopBar carries no place switch", () => {
@@ -179,16 +277,55 @@ describe("TopBar carries no place switch", () => {
     useEventStore.setState({ activeSection: "chats", solo: false });
   });
 
-  it("offers no Dodaios / IDE switch on any section: the sidebar picks what the main area shows", () => {
+  it("offers no Dodaios / IDE surface switch on any section", () => {
     for (const section of ["chats", "agentic-ide", "dictation"] as const) {
       useEventStore.setState({ activeSection: section });
       render(<TopBar />);
       expect(screen.queryByTestId("surface-switch")).toBeNull();
       expect(screen.queryByTestId("surface-dodaios")).toBeNull();
       expect(screen.queryByTestId("surface-ide")).toBeNull();
-      expect(screen.queryByTestId("ide-layout-switch")).toBeNull();
       cleanup();
     }
+  });
+});
+
+describe("TopBar Chat / Grid mode switch", () => {
+  beforeEach(() => {
+    useEventStore.setState({ activeSection: "visualization", solo: false });
+    useIdeThreadsStore.setState({ layout: "threads" });
+  });
+  afterEach(() => {
+    cleanup();
+    useIdeThreadsStore.setState({ layout: "threads" });
+  });
+
+  it("switches between Chat and Grid from the top bar and stays outside the window drag region", () => {
+    render(<TopBar />);
+    const modeSwitch = screen.getByTestId("topbar-mode-switch");
+    const chatBtn = screen.getByTestId("topbar-mode-chat");
+    const gridBtn = screen.getByTestId("topbar-mode-grid");
+
+    expect(modeSwitch.closest(".pywebview-drag-region")).toBeNull();
+    expect(chatBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(gridBtn.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(gridBtn);
+    expect(useIdeThreadsStore.getState().layout).toBe("grid");
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide-classic");
+    expect(gridBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(chatBtn.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(chatBtn);
+    expect(useIdeThreadsStore.getState().layout).toBe("threads");
+    expect(useEventStore.getState().activeSection).toBe("agentic-ide");
+    expect(chatBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(gridBtn.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("stays out of a solo tool window", () => {
+    useEventStore.setState({ solo: true });
+    render(<TopBar />);
+    expect(screen.queryByTestId("topbar-mode-switch")).toBeNull();
   });
 });
 

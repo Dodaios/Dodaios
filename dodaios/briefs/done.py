@@ -43,8 +43,9 @@ KIND_REPORT: Final[str] = "report"
 KIND_OTHER: Final[str] = "other"
 
 _DONE_HEAD = re.compile(
-    r"(?im)^[ \t>*#-]*(?:done (?:when|means|is when|if)|definition of done|completion criteria"
-    r"|acceptance(?: criteria)?|done)[ \t]*[:.-][ \t]*"
+    r"(?im)^[ \t>*#-]*(?:done (?:when|means|is when|if)|definition of done"
+    r"|(?:[\w-]+(?:\s+[\w-]+){0,2}\s+and\s+)?(?:done|completion|acceptance|success|exit"
+    r"|verification)\s+criteria|acceptance|done)[ \t]*[:.-][ \t]*"
 )
 _NEXT_HEAD = re.compile(
     r"(?im)^[ \t>*#-]*(?:boundar(?:y|ies)|limits?|report(?: back)?|context|why|autonomy|scope"

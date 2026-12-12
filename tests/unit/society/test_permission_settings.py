@@ -118,24 +118,79 @@ def test_settings_route_saves_and_applies_both_modes(tmp_path: Path, monkeypatch
     monkeypatch.setattr(
         config_writer, "set_approval_modes", lambda **kw: real(**kw, path=toml)
     )
-    safety = SimpleNamespace(approval_mode="bypass", agent_approval_mode="bypass")
+    safety = SimpleNamespace(
+        approval_mode="bypass",
+        agent_approval_mode="bypass",
+        always_confirm_tiers=["ask"],
+    )
     app = FastAPI()
     app.include_router(router)
     app.state.config = SimpleNamespace(safety=safety)
 
     with TestClient(app) as client:
         assert client.get("/api/settings/approval-modes").json() == {
-            "app_mode": "bypass", "agent_mode": "bypass",
+            "app_mode": "bypass",
+            "agent_mode": "bypass",
+            "confirm_reversibles": False,
         }
         response = client.put(
-            "/api/settings/approval-modes", json={"app_mode": "ask", "agent_mode": "always_ask"}
+            "/api/settings/approval-modes",
+            json={"app_mode": "ask", "agent_mode": "always_ask", "confirm_reversibles": True},
         )
         assert response.status_code == 200, response.text
+        assert response.json()["confirm_reversibles"] is True
         bad = client.put("/api/settings/approval-modes", json={"app_mode": "always_ask"})
         assert bad.status_code == 422
 
     assert safety.approval_mode == "ask" and safety.agent_approval_mode == "always_ask"
+    assert "monitor" in safety.always_confirm_tiers
+    assert "ask" in safety.always_confirm_tiers
     import tomllib
 
     saved = tomllib.loads(toml.read_text(encoding="utf-8"))["safety"]
-    assert saved == {"approval_mode": "ask", "agent_approval_mode": "always_ask"}
+    assert saved == {
+        "approval_mode": "ask",
+        "agent_approval_mode": "always_ask",
+        "always_confirm_tiers": ["monitor", "ask"],
+    }
+
+
+def test_confirm_reversibles_gates_email_archive_and_calendar_writes() -> None:
+    from dodaios.core.config import SafetyConfig
+    from dodaios.plugins.tool.gmail_rest import GmailRestTool
+    from dodaios.plugins.tool.google_calendar_rest import GoogleCalendarRestTool
+    from dodaios.safety.risk_tier import RiskTierEvaluator
+
+    safety = SafetyConfig(approval_mode="ask", always_confirm_tiers=["monitor", "ask"])
+    evaluator = RiskTierEvaluator(safety)
+    gmail = GmailRestTool()
+    calendar = GoogleCalendarRestTool()
+
+    # Reads stay unprompted even when reversible modifications ask.
+    assert not evaluator.needs_user_confirmation(
+        evaluator.evaluate(gmail, {"action": "list_messages"})
+    )
+    assert not evaluator.needs_user_confirmation(
+        evaluator.evaluate(calendar, {"action": "list_events"})
+    )
+
+    # Every mail and calendar modification asks for explicit confirmation.
+    for args in (
+        {"action": "modify_message", "message_id": "m1", "remove_labels": ["INBOX"]},
+        {"action": "trash_message", "message_id": "m1"},
+        {"action": "send_message", "to": "a@example.com", "subject": "Hi", "body": "x"},
+        {"action": "delete_message", "message_id": "m1"},
+    ):
+        assert evaluator.needs_user_confirmation(evaluator.evaluate(gmail, args)), args
+
+    for args in (
+        {
+            "action": "create_event",
+            "summary": "Sync",
+            "start": "2026-12-10T10:00:00Z",
+            "end": "2026-12-10T11:00:00Z",
+        },
+        {"action": "update_event", "event_id": "e1", "summary": "Moved"},
+        {"action": "delete_event", "event_id": "e1"},
+    ):
+        assert evaluator.needs_user_confirmation(evaluator.evaluate(calendar, args)), args

@@ -13,19 +13,25 @@ loops' own routes: an entry names the route, the page calls it.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Query, Request
 
+from dodaios.core.swr_cache import SwrCache
 from dodaios.learning_book import PAGE_SIZE, LoopRead, build, loops
 from dodaios.learning_book.book import MAX_PAGE_SIZE, Reader
 
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/learning-book", tags=["learning-book"])
+
+_BOOK_SWR: SwrCache[tuple[Any, ...], dict[str, Any]] = SwrCache(
+    maxsize=32, name="learning-book"
+)
+_BOOK_STALE_S = 20.0
+_BOOK_EXPIRE_S = 600.0
 
 #: Changes the book reads from the learning ledger, and memories from the vault.
 #: The profile page shows the newest 12 changes; the book pages further back,
@@ -273,6 +279,102 @@ def readers(request: Request) -> dict[str, Reader | None]:
     return found
 
 
+def _path_stat(path: Any) -> tuple[int, int]:
+    if not path:
+        return (0, 0)
+    try:
+        st = Path(path).stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:  # missing file yields empty stat
+        return (0, 0)
+
+
+def _sqlite_store_sig(obj: Any, conn_attr: str, path_attr: str) -> tuple[Any, ...]:
+    if obj is None:
+        return ()
+    conn = getattr(obj, conn_attr, None)
+    changes = 0
+    if conn is not None:
+        try:
+            changes = int(getattr(conn, "total_changes", 0))
+        except (TypeError, ValueError, RuntimeError):  # closed or fake conn
+            changes = 0
+    raw_path = getattr(obj, path_attr, None)
+    if raw_path and str(raw_path) != ":memory:":
+        p = Path(raw_path)
+        return (id(obj), changes, _path_stat(p), _path_stat(Path(f"{p}-wal")))
+    return (id(obj), changes)
+
+
+def _book_cache_key(
+    request: Request,
+    since_ms: int | None,
+    before_ms: int | None,
+    track: str | None,
+    loop: str | None,
+    limit: int,
+) -> tuple[Any, ...]:
+    from dodaios.folio import current as current_folio
+    from dodaios.memory.learning import notebook as notebook_module
+    from dodaios.memory.vault import runtime as vault_runtime
+    from dodaios.self_build import current as current_service
+
+    from . import soul_routes
+
+    vault = vault_runtime.active()
+    folder = soul_routes._notebook_folder(soul_routes._config(request))
+    ledger_sig = (
+        (
+            str(folder),
+            _path_stat(Path(folder) / notebook_module.LEDGER_NAME),
+            _path_stat(Path(folder) / f"{notebook_module.LEDGER_NAME}.1"),
+        )
+        if folder is not None
+        else None
+    )
+    sb = getattr(request.app.state, "self_build", None) or current_service()
+    sb_paused = None
+    if sb is not None and callable(getattr(sb, "status", None)):
+        try:
+            sb_paused = sb.status().get("paused")
+        except (OSError, RuntimeError, ValueError, AttributeError) as exc:
+            log.debug("learning book: self_build status sig unavailable: %s", exc)
+            sb_paused = None
+    si = getattr(request.app.state, "self_improvement", None)
+    si_store = getattr(getattr(getattr(si, "night", None), "registry", None), "store", None)
+    si_locks: tuple[Any, ...] = ()
+    si_reg = getattr(getattr(si, "night", None), "registry", None)
+    if si_reg is not None and callable(getattr(si_reg, "lock_snapshot", None)):
+        try:
+            si_locks = tuple(sorted(si_reg.lock_snapshot().items()))
+        except (OSError, RuntimeError, ValueError, AttributeError, TypeError) as exc:
+            log.debug("learning book: self_improvement lock sig unavailable: %s", exc)
+            si_locks = ()
+    folio = getattr(request.app.state, "folio", None) or current_folio()
+    folio_store = getattr(folio, "store", None)
+    return (
+        since_ms,
+        before_ms,
+        track,
+        loop,
+        limit,
+        _VAULT_AUDIT_ROWS,
+        _sqlite_store_sig(vault, "_db", "path"),
+        id(notebook_module.active()),
+        ledger_sig,
+        id(sb),
+        _sqlite_store_sig(getattr(sb, "ledger", None), "_conn", "_path"),
+        sb_paused,
+        id(si),
+        _sqlite_store_sig(si_store, "_conn", "_path"),
+        getattr(si, "halted", None),
+        si_locks,
+        id(folio),
+        _sqlite_store_sig(folio_store, "_conn", "_path"),
+        id(getattr(folio_store, "lessons", None)),
+    )
+
+
 @router.get("")
 async def get_book(
     request: Request,
@@ -282,13 +384,22 @@ async def get_book(
     loop: Literal["memory", "folio", "self_build", "self_improvement"] | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = PAGE_SIZE,
 ) -> dict[str, Any]:
-    found = readers(request)
-    return await asyncio.to_thread(
-        build,
-        found,
-        since_ms=since_ms,
-        before_ms=before_ms,
-        limit=limit,
-        track=track,
-        loop=loop,
+    cache_key = _book_cache_key(request, since_ms, before_ms, track, loop, limit)
+
+    def _compute() -> dict[str, Any]:
+        found = readers(request)
+        return build(
+            found,
+            since_ms=since_ms,
+            before_ms=before_ms,
+            limit=limit,
+            track=track,
+            loop=loop,
+        )
+
+    return await _BOOK_SWR.get_or_compute_async(
+        cache_key,
+        _compute,
+        stale_after_s=_BOOK_STALE_S,
+        hard_expire_s=_BOOK_EXPIRE_S,
     )

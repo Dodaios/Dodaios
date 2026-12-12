@@ -11,13 +11,13 @@ from pathlib import Path
 
 from dodaios.memory.workspace import (
     BOOTSTRAP_MD,
+    DODAIOS_MD,
     PEOPLE_DIR,
     SOUL_MD,
     USER_MD,
     Workspace,
     person_slug,
 )
-
 
 # ======================================================================
 # Workspace.ensure
@@ -26,36 +26,38 @@ from dodaios.memory.workspace import (
 class TestWorkspaceEnsure:
     """Default files get created; idempotence."""
 
-    def test_creates_user_md_soul_md_and_people_dir(self, tmp_path: Path) -> None:
+    def test_creates_dodaios_md_without_legacy_files(self, tmp_path: Path) -> None:
         ws = Workspace.ensure(tmp_path / "ws")
 
-        assert (ws.root / USER_MD).exists(), "USER.md fehlt nach ensure"
-        assert (ws.root / SOUL_MD).exists(), "SOUL.md fehlt nach ensure"
-        assert (ws.root / PEOPLE_DIR).is_dir(), "people/ fehlt nach ensure"
+        assert (ws.root / DODAIOS_MD).exists(), "Dodaios.md missing after ensure"
+        assert not (ws.root / USER_MD).exists()
+        assert not (ws.root / SOUL_MD).exists()
+        assert not (ws.root / BOOTSTRAP_MD).exists()
 
-    def test_creates_bootstrap_when_user_md_is_empty(self, tmp_path: Path) -> None:
-        """BOOTSTRAP.md is only created when USER.md starts out empty (heuristic)."""
+    def test_migrates_legacy_user_md_without_recreating_bootstrap(self, tmp_path: Path) -> None:
+        """Legacy USER.md is archived during ensure; BOOTSTRAP.md is retired."""
         root = tmp_path / "ws"
         root.mkdir()
-        # Prepare an empty USER.md → ensure should create BOOTSTRAP.md
         (root / USER_MD).write_text("", encoding="utf-8")
 
-        Workspace.ensure(root)
+        ws = Workspace.ensure(root)
 
-        assert (root / BOOTSTRAP_MD).exists()
+        assert ws.dodaios_doc_path.exists()
+        assert not (root / BOOTSTRAP_MD).exists()
+        assert not (root / USER_MD).exists()
 
     def test_ensure_is_idempotent(self, tmp_path: Path) -> None:
-        """A second ensure call does NOT overwrite existing files."""
+        """A second ensure call does NOT overwrite existing Dodaios.md edits."""
         ws = Workspace.ensure(tmp_path / "ws")
 
         # Simulate a user edit
-        custom_content = "---\ncustom: true\n---\n\n# User has their own notes"
-        ws.user_path.write_text(custom_content, encoding="utf-8")
+        custom_content = "# Dodaios\n\n# User has their own notes\n"
+        ws.dodaios_doc_path.write_text(custom_content, encoding="utf-8")
 
         # A second ensure must not destroy the user edit
         Workspace.ensure(ws.root)
 
-        assert ws.user_path.read_text(encoding="utf-8") == custom_content
+        assert ws.dodaios_doc_path.read_text(encoding="utf-8") == custom_content
 
     def test_accepts_str_and_path(self, tmp_path: Path) -> None:
         """ensure akzeptiert sowohl str als auch Path."""
@@ -80,7 +82,7 @@ class TestPersonSlug:
     """Slug rules: lowercase, umlauts expanded, non-safe chars removed."""
 
     def test_basic_umlaut_expansion(self) -> None:
-        assert person_slug("Laura Müller") == "laura_mueller"  # i18n-allow: German umlaut name, matched by the slug-normalization logic under test
+        assert person_slug("Laura Müller") == "laura_mueller"  # i18n-allow: umlaut slug test
 
     def test_dots_and_whitespace_stripped(self) -> None:
         assert person_slug("Dr. Paul O.") == "dr_paul_o"
@@ -104,7 +106,7 @@ class TestPersonSlug:
         assert person_slug("  Ruben  ") == "ruben"
 
     def test_sharp_s_expanded_to_ss(self) -> None:
-        assert person_slug("Weißbier") == "weissbier"  # i18n-allow: German word testing sharp-s (ß) expansion, matched by the slug-normalization logic under test
+        assert person_slug("Weißbier") == "weissbier"  # i18n-allow: sharp-s slug test
 
     def test_case_insensitive_result(self) -> None:
         assert person_slug("RUBEN") == "ruben"
@@ -117,20 +119,17 @@ class TestPersonSlug:
 
 class TestBootstrapDetection:
     def test_bootstrap_needed_when_file_present(self, tmp_path: Path) -> None:
-        root = tmp_path / "ws"
-        root.mkdir()
-        # Leeres USER.md → ensure legt BOOTSTRAP.md an
-        (root / USER_MD).write_text("", encoding="utf-8")
-        ws = Workspace.ensure(root)
+        ws = Workspace.ensure(tmp_path / "ws")
+        assert ws.is_bootstrap_needed() is False
+        ws.bootstrap_path.write_text("# Legacy bootstrap\n", encoding="utf-8")
         assert ws.is_bootstrap_needed() is True
 
     def test_consume_bootstrap_removes_file(self, tmp_path: Path) -> None:
-        root = tmp_path / "ws"
-        root.mkdir()
-        (root / USER_MD).write_text("", encoding="utf-8")
-        ws = Workspace.ensure(root)
+        ws = Workspace.ensure(tmp_path / "ws")
+        ws.bootstrap_path.write_text("# Legacy bootstrap\n", encoding="utf-8")
         assert ws.bootstrap_path.exists()
         ws.consume_bootstrap()
         assert not ws.bootstrap_path.exists()
+        assert ws.is_bootstrap_needed() is False
         # Second call does not raise
         ws.consume_bootstrap()

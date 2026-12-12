@@ -103,6 +103,8 @@ def assemble(
         profile.closing
         and kind in (KIND_IMPLEMENT, KIND_NEUTRAL)
         and not has_synthesized_criteria
+        and not rules_in_message
+        and not standing.has_rules(parts[0])
         and not _ASKS_TO_VERIFY.search(parts[0][-600:])
     ):
         parts.append(profile.closing)

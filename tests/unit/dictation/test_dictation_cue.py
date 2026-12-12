@@ -157,9 +157,23 @@ def test_the_cues_are_short_quiet_and_their_own() -> None:
         # Short enough not to cover the first word, quiet enough not to startle.
         assert samples.size / CHIME_SAMPLE_RATE < 0.25
         assert 0.02 < float(np.max(np.abs(samples))) <= 0.3
-        # No click at either end.
+        # No click at either end, and no DC thump.
         assert abs(samples[0]) < 0.01
         assert abs(samples[-1]) < 0.01
+        assert abs(float(np.mean(samples))) < 0.005
+
+
+def test_cues_synthesize_at_other_sample_rates() -> None:
+    """The band-limited felt-pop synthesis scales cleanly to non-default rates."""
+    for rate in (16_000, 48_000):
+        start = generate_dictation_start_pcm(sample_rate=rate)
+        stop = generate_dictation_stop_pcm(sample_rate=rate)
+        assert start != stop
+        for pcm in (start, stop):
+            assert len(pcm) % 2 == 0
+            samples = _samples(pcm)
+            assert samples.size / rate < 0.25
+            assert 0.02 < float(np.max(np.abs(samples))) <= 0.3
 
 
 def _dominant_hz(samples: np.ndarray) -> float:

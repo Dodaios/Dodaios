@@ -211,6 +211,11 @@ export const scmApi = {
     options: { amend?: boolean; all_changes?: boolean; include_untracked?: boolean; signoff?: boolean; no_verify?: boolean; allow_empty?: boolean } = {},
   ) => post<{ ok: true; commit: string }>("/commit", { workspace_id, message, ...options }),
   undoCommit: (workspace_id: string) => post<{ ok: true; message: string }>("/undo-commit", { workspace_id }),
+  generateCommitMessage: (workspace_id: string) =>
+    post<{ ok: true; message: string; used_ai: boolean; files_considered: number }>(
+      "/generate-commit-message",
+      { workspace_id },
+    ),
   operation: (workspace_id: string, action: "continue" | "abort") => post("/operation", { workspace_id, action }),
 
   fetch: (workspace_id: string, options: { remote?: string; prune?: boolean; all_remotes?: boolean } = {}) =>

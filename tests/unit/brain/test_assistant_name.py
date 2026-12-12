@@ -1,12 +1,16 @@
-"""Tests for resolve_assistant_name — the configurable assistant identity."""
+"""Tests for resolve_assistant_name — fixed 'Dodaios' assistant identity."""
 from __future__ import annotations
 
 from types import SimpleNamespace
 
 import pytest
 
-from dodaios.brain.assistant_name import resolve_assistant_name
-from dodaios.core.branding import DEFAULT_ASSISTANT_NAME
+from dodaios.brain.assistant_name import (
+    FIXED_ASSISTANT_NAME,
+    agent_brand,
+    agent_brand_from_name,
+    resolve_assistant_name,
+)
 
 
 def _cfg(*, persona_name: str = "", wake_phrase: str | None = None) -> SimpleNamespace:
@@ -19,81 +23,40 @@ def _cfg(*, persona_name: str = "", wake_phrase: str | None = None) -> SimpleNam
     )
 
 
-# ----------------------------------------------------------------------
-# Derivation from the wake phrase (the primary path — one field for the user)
-# ----------------------------------------------------------------------
-
 @pytest.mark.parametrize(
-    "phrase,expected",
+    "phrase",
     [
-        ("Hey Jarvis", "Jarvis"),     # prefix stripped
-        ("Jarvis", "Jarvis"),
-        ("Micron", "Micron"),         # arbitrary name
-        ("micron", "Micron"),         # lowercase → title-cased
-        ("Hey Athena", "Athena"),
-        ("Alexa", "Alexa"),
-        ("Hey Computer", "Computer"),
-        ("ok friday", "Friday"),
+        "Hey Jarvis",
+        "Jarvis",
+        "Micron",
+        "micron",
+        "Hey Athena",
+        "Alexa",
+        "Hey Computer",
+        "ok friday",
+        "",
+        "   ",
+        None,
     ],
 )
-def test_name_derived_from_wake_phrase(phrase, expected):
-    assert resolve_assistant_name(_cfg(wake_phrase=phrase)) == expected
+def test_name_is_always_dodaios_regardless_of_wake_phrase(phrase: str | None) -> None:
+    assert resolve_assistant_name(_cfg(wake_phrase=phrase)) == FIXED_ASSISTANT_NAME
+    assert resolve_assistant_name(_cfg(wake_phrase=phrase)) == "Dodaios"
 
 
-# ----------------------------------------------------------------------
-# The wake phrase is the single source — a legacy [persona].name is ignored
-# ----------------------------------------------------------------------
-
-def test_legacy_persona_name_is_ignored_in_favor_of_wake_phrase():
-    # A stale override from before the coupling must NOT win anymore.
+def test_legacy_persona_name_is_ignored() -> None:
     cfg = _cfg(persona_name="Friday", wake_phrase="Hey Computer")
-    assert resolve_assistant_name(cfg) == "Computer"
+    assert resolve_assistant_name(cfg) == "Dodaios"
+    assert resolve_assistant_name(_cfg(persona_name="Friday", wake_phrase="")) == "Dodaios"
 
 
-def test_legacy_persona_name_alone_does_not_name_the_assistant():
-    # No wake phrase + a stale persona name → fall back, do not use the override.
-    assert resolve_assistant_name(_cfg(persona_name="Friday", wake_phrase="")) == DEFAULT_ASSISTANT_NAME
+def test_handles_empty_or_none_config() -> None:
+    assert resolve_assistant_name(SimpleNamespace()) == "Dodaios"
+    assert resolve_assistant_name(None) == "Dodaios"
 
 
-# ----------------------------------------------------------------------
-# Fallback safety — must never crash, always returns a usable name
-# ----------------------------------------------------------------------
-
-def test_falls_back_to_default_when_no_phrase_and_no_override():
-    assert resolve_assistant_name(_cfg(wake_phrase="")) == DEFAULT_ASSISTANT_NAME
-
-
-def test_falls_back_when_wake_word_missing():
-    assert resolve_assistant_name(_cfg(wake_phrase=None)) == DEFAULT_ASSISTANT_NAME
-
-
-def test_falls_back_on_completely_empty_config():
-    assert resolve_assistant_name(SimpleNamespace()) == DEFAULT_ASSISTANT_NAME
-
-
-def test_falls_back_on_none_config():
-    assert resolve_assistant_name(None) == DEFAULT_ASSISTANT_NAME
-
-
-def test_whitespace_only_phrase_falls_back():
-    assert resolve_assistant_name(_cfg(wake_phrase="   ")) == DEFAULT_ASSISTANT_NAME
-
-
-# ----------------------------------------------------------------------
-# Agent brand (2026-07-17 rebrand) — "<AssistantName>-Agent", any wake word
-# ----------------------------------------------------------------------
-
-def test_agent_brand_follows_any_wake_word():
-    from dodaios.brain.assistant_name import agent_brand
-
-    assert agent_brand(_cfg(wake_phrase="Hey Ruben")) == "Ruben-Agent"
-    assert agent_brand(_cfg(wake_phrase="Harald")) == "Harald-Agent"
-    assert agent_brand(_cfg(wake_phrase="ok athena")) == "Athena-Agent"
-
-
-def test_agent_brand_neutral_fallback_is_never_a_product_name():
-    from dodaios.brain.assistant_name import agent_brand, agent_brand_from_name
-
-    assert agent_brand(None) == f"{DEFAULT_ASSISTANT_NAME}-Agent"
-    assert agent_brand_from_name("") == f"{DEFAULT_ASSISTANT_NAME}-Agent"
-    assert "Jarvis" not in agent_brand_from_name("  ")
+def test_agent_brand_is_always_dodaios_agent() -> None:
+    assert agent_brand(_cfg(wake_phrase="Hey Ruben")) == "Dodaios-Agent"
+    assert agent_brand(None) == "Dodaios-Agent"
+    assert agent_brand_from_name("") == "Dodaios-Agent"
+    assert agent_brand_from_name("Athena") == "Dodaios-Agent"

@@ -80,6 +80,91 @@ async def _offer_connect(
         return result
 
 
+async def _mirror_voice_draft(
+    tool: Tool,
+    args: dict[str, Any],
+    config_snapshot: dict[str, Any] | None,
+    *,
+    trace_id: UUID | None,
+    also_confirmable: bool,
+) -> dict[str, Any] | None:
+    """Mirror a voice-triggered gated outbound send into an editable chat Draft Card."""
+    try:
+        from dodaios.agent_chat.voice_chat_cards import mirror_outbound_confirm_to_chat
+
+        return await mirror_outbound_confirm_to_chat(
+            str(tool.name),
+            args,
+            config_snapshot,
+            trace_id=trace_id,
+            also_confirmable=also_confirmable,
+        )
+    except (ImportError, RuntimeError, ValueError, OSError, KeyError, TypeError):
+        log.warning("tool executor: voice draft card for %s skipped", tool.name, exc_info=True)
+        return None
+
+
+async def _attach_voice_confirm_draft(
+    tool: Tool,
+    args: dict[str, Any],
+    config_snapshot: dict[str, Any] | None,
+    trace_id: UUID,
+    sentinel_output: dict[str, Any],
+) -> None:
+    draft_card = await _mirror_voice_draft(
+        tool, args, config_snapshot, trace_id=trace_id, also_confirmable=True
+    )
+    if draft_card is not None:
+        sentinel_output["draft_in_chat"] = True
+        sentinel_output["draft_id"] = str(draft_card.get("draft_id") or "")
+        sentinel_output["spoken_hint"] = str(draft_card.get("spoken_hint") or "")
+
+
+async def _try_voice_interactive_draft(
+    tool: Tool,
+    args: dict[str, Any],
+    config_snapshot: dict[str, Any] | None,
+    approval_ticket: Any,
+) -> ToolResult | None:
+    ref = str((config_snapshot or {}).get("approval_ref") or "")
+    if not ref.startswith("voice:") or (
+        approval_ticket is not None and approval_ticket.peek() is not None
+    ):
+        return None
+    draft_card = await _mirror_voice_draft(
+        tool, args, config_snapshot, trace_id=None, also_confirmable=False
+    )
+    if draft_card is None:
+        return None
+    if approval_ticket is not None:
+        approval_ticket.close()
+    hint = str(
+        draft_card.get("spoken_hint") or "An editable draft card was sent to the user's chat."
+    )
+    return ToolResult(
+        success=False,
+        output={
+            "status": "draft_in_chat",
+            "in_chat": True,
+            "draft_id": str(draft_card.get("draft_id") or ""),
+            "kind": str(draft_card.get("kind") or ""),
+            "channel": str(draft_card.get("channel") or ""),
+            "spoken_hint": hint,
+        },
+        error=hint,
+    )
+
+
+async def _resolve_voice_draft(trace_id: UUID, decision: str, *, url: str = "") -> None:
+    """Update a chat Draft Card linked to a spoken confirmation once settled."""
+    try:
+        from dodaios.agent_chat.voice_chat_cards import resolve_linked_voice_draft
+
+        await resolve_linked_voice_draft(trace_id, decision, url=url)
+    except (ImportError, RuntimeError, ValueError, OSError):
+        log.debug("tool executor: voice draft sync skipped for %s", trace_id, exc_info=True)
+
+
 # Sentinel returned (as ``ToolResult.error``) when a confirmation-requiring tool
 # is invoked on a CONVERSATIONAL turn (``config_snapshot["voice_confirm"]``).
 # Instead of blocking in ``ApprovalWorkflow.wait()`` for a UI approval no voice/
@@ -901,35 +986,8 @@ class ToolExecutor:
             # work on the turn). ``needs_confirm`` already excludes whitelist
             # downgrades, so this fires only for genuinely consequential tools.
             if voice_confirm:
-                self._pending_voice[tid] = (tool, dict(args))
-                log.info(
-                    "voice-confirm: deferring %s (tier=%s) for two-turn confirmation",
-                    tool.name, decision.tier,
-                )
-                sentinel_output: dict[str, Any] = {
-                    "tool_name": tool.name,
-                    "trace_id": str(tid),
-                    "risk_tier": decision.tier,
-                }
-                # Optional hook (like ``risk_tier_for_args``): a tool may
-                # summarize what the deferred action would DO so the spoken
-                # confirmation question can say it in plain language.
-                # Best-effort — phrasing must never block the confirm flow.
-                describe = getattr(tool, "describe_args", None)
-                if callable(describe):
-                    try:
-                        summary = describe(args)
-                    except Exception as exc:  # noqa: BLE001
-                        log.debug("describe_args on %r failed: %s", tool.name, exc)
-                        summary = None
-                    if isinstance(summary, dict) and summary:
-                        sentinel_output["impact"] = {
-                            str(k): str(v) for k, v in summary.items()
-                        }
-                return ToolResult(
-                    success=False,
-                    output=sentinel_output,
-                    error=VOICE_CONFIRM_SENTINEL,
+                return await self._defer_voice_confirm(
+                    tool, args, decision.tier, tid, config_snapshot
                 )
             if surface == UNATTENDED:
                 # Nobody is there to ask. The pre-authorization bridges have
@@ -954,6 +1012,11 @@ class ToolExecutor:
                 if approval_ticket is not None:
                     approval_ticket.close()
             else:
+                voice_draft = await _try_voice_interactive_draft(
+                    tool, args, config_snapshot, approval_ticket
+                )
+                if voice_draft is not None:
+                    return voice_draft
                 try:
                     approved, who_or_reason = await self._approval.wait(
                         tid, approval_timeout_s
@@ -1080,6 +1143,44 @@ class ToolExecutor:
     # Two-turn voice/chat confirmation resume (turn N+1)
     # ------------------------------------------------------------------
 
+    async def _defer_voice_confirm(
+        self,
+        tool: Tool,
+        args: dict[str, Any],
+        risk_tier: str,
+        tid: UUID,
+        config_snapshot: dict[str, Any] | None,
+    ) -> ToolResult:
+        """Stash a gated voice action for two-turn confirmation and mirror any outbound draft."""
+        self._pending_voice[tid] = (tool, dict(args))
+        log.info(
+            "voice-confirm: deferring %s (tier=%s) for two-turn confirmation",
+            tool.name, risk_tier,
+        )
+        sentinel_output: dict[str, Any] = {
+            "tool_name": tool.name,
+            "trace_id": str(tid),
+            "risk_tier": risk_tier,
+        }
+        # Optional hook (like ``risk_tier_for_args``): a tool may summarize what
+        # the deferred action would DO so the spoken confirmation question can
+        # say it in plain language. Best-effort — never blocks confirmation.
+        describe = getattr(tool, "describe_args", None)
+        if callable(describe):
+            try:
+                summary = describe(args)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("describe_args on %r failed: %s", tool.name, exc)
+                summary = None
+            if isinstance(summary, dict) and summary:
+                sentinel_output["impact"] = {str(k): str(v) for k, v in summary.items()}
+        await _attach_voice_confirm_draft(tool, args, config_snapshot, tid, sentinel_output)
+        return ToolResult(
+            success=False,
+            output=sentinel_output,
+            error=VOICE_CONFIRM_SENTINEL,
+        )
+
     def has_pending_voice_confirm(self, trace_id: UUID) -> bool:
         """True while an action deferred for ``trace_id`` still awaits a yes/no."""
         return trace_id in self._pending_voice
@@ -1149,6 +1250,9 @@ class ToolExecutor:
             **self._receipt_fields(result),  # type: ignore[arg-type]
         ))
         self._audit(tool, args, trace_id, config_snapshot, result, trail, t_start)
+        if result.success:
+            out_url = str(result.output.get("url") or "") if isinstance(result.output, dict) else ""
+            await _resolve_voice_draft(trace_id, "send", url=out_url)
         return result
 
     async def cancel_pending(self, trace_id: UUID, *, reason: str = "voice_vetoed") -> bool:
@@ -1164,4 +1268,6 @@ class ToolExecutor:
             tool_name=tool.name,
             reason=reason,
         ))
+        if reason not in ("resolved_in_chat", "voice_session_closed"):
+            await _resolve_voice_draft(trace_id, "discard")
         return True

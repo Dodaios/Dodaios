@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AgenticTerminal } from "./AgenticTerminal";
 import { AgentMark } from "./AgentMark";
 import { ForkPaneDialog, type ForkMode, type ForkSource } from "./ForkPaneDialog";
@@ -82,7 +82,7 @@ function sameFolder(left: string | undefined, right: string | undefined): boolea
   return /^[a-z]:\//i.test(a) ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
-export function WorkspaceTerminalGrid({ session, onChanged, onAdd, onClose, onSelect, selected, fontSize, appearance, disabled = false, onMutationStart, onMutationEnd, paneStyle: look = "classic", workspaces = [], active = true }: Props) {
+export const WorkspaceTerminalGrid = memo(function WorkspaceTerminalGrid({ session, onChanged, onAdd, onClose, onSelect, selected, fontSize, appearance, disabled = false, onMutationStart, onMutationEnd, paneStyle: look = "classic", workspaces = [], active = true }: Props) {
   const t = useT();
   const theme = useThemeValue();
   const pushToast = useEventStore((state) => state.pushToast);
@@ -547,4 +547,4 @@ export function WorkspaceTerminalGrid({ session, onChanged, onAdd, onClose, onSe
     <MovePaneDialog request={moving?.request ?? null} busy={transferring !== null} onCancel={() => setMoving(null)}
       onConfirm={(placement) => { if (moving) void transfer(moving.id, moving.request.target, placement); }} />
   </div>;
-}
+});

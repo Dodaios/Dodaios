@@ -121,3 +121,19 @@ it("links the cloud mark to the session's page in its cloud's web app", () => {
   // The link stands outside the row's button: a click there never opens the thread.
   expect(screen.getByTestId("thread-cloud-s1").closest("button")).toBeNull();
 });
+
+it("marks forked threads on their agent logo in the sidebar and under Pinned", () => {
+  useIdeThreadsStore.setState({ pinned: { s3: 1 } });
+  useThreadChatStore.setState({ sessions: [
+    session("s1", "Fix login"),
+    { ...session("s2", "Fix login"), forked_from: "s1" },
+    { ...session("s3", "Deleted source branch"), forked_from: "gone" },
+  ] });
+  render(<ThreadTree />);
+  expect(screen.queryByTestId("thread-forked-s1")).toBeNull();
+  const badge = screen.getByTestId("thread-forked-s2");
+  expect(badge.getAttribute("title")).toBe("Forked from Fix login");
+  expect(badge.getAttribute("aria-label")).toBe("Forked from Fix login");
+  const pinnedBadge = screen.getByTestId("thread-pinned-forked-s3");
+  expect(pinnedBadge.getAttribute("title")).toBe("Forked chat");
+});

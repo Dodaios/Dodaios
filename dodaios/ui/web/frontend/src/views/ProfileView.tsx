@@ -69,29 +69,31 @@ export function ProfileView() {
   }, [source]);
 
   return (
-    <div className="relative h-full overflow-hidden bg-background">
-      <div className="relative h-full overflow-y-auto px-8 scrollbar-jarvis">
-        <h1 className="sr-only">{t("profile_view.title")}</h1>
-        {/* Inside the scroller, so the links scroll away with the page
-            instead of floating over it. */}
-        {data && (
-          <div className="absolute right-6 top-3 z-10 flex items-center gap-1">
-            <PanelLink
-              testId="open-details"
-              icon={<UserRound />}
-              label={t("profile_view.door_details_title")}
-              count={`${filled}/${TOTAL_FIELDS}`}
-              onClick={() => setPanel("details")}
-            />
-            <PanelLink
-              testId="open-memory"
-              icon={<Lock />}
-              label={t("profile_view.memory_title")}
-              onClick={() => setPanel("memory")}
-            />
-          </div>
-        )}
-        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center gap-8 py-14">
+    <div className="relative h-full overflow-hidden">
+      <div className="relative h-full overflow-y-auto px-6 pb-10 pt-5 scrollbar-jarvis sm:px-7">
+        <header className="mx-auto mb-6 flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4">
+          <h1 className="text-lg font-semibold tracking-tight text-foreground-strong">
+            {t("profile_view.title")}
+          </h1>
+          {data && (
+            <div className="flex items-center gap-1">
+              <PanelLink
+                testId="open-details"
+                icon={<UserRound />}
+                label={t("profile_view.door_details_title")}
+                count={`${filled}/${TOTAL_FIELDS}`}
+                onClick={() => setPanel("details")}
+              />
+              <PanelLink
+                testId="open-memory"
+                icon={<Lock />}
+                label={t("profile_view.memory_title")}
+                onClick={() => setPanel("memory")}
+              />
+            </div>
+          )}
+        </header>
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-7 pb-4">
           {isLoading && <ProfileSkeleton label={t("common.loading")} />}
 
           {error && <ProfileErrorState error={error} onRetry={() => refetch()} />}

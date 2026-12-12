@@ -19,6 +19,7 @@ name: App zoom input
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "dodaios/ui/electron_shell/**"
       - "dodaios/ui/web/frontend/src/hooks/useAppZoom.ts"
@@ -50,6 +51,7 @@ concurrency:
 jobs:
   zoom:
     name: Zoom input / ${{ matrix.name }}
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:

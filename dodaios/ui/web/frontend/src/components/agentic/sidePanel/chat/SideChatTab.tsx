@@ -254,9 +254,9 @@ export function SideChatTab() {
           <WinterComposerHat size="sm" />
           <div data-winter-composer="true" className="overflow-hidden rounded-3xl border border-border bg-card shadow-[0_8px_24px_-12px_rgb(var(--scrim-rgb)/0.5)] transition-colors focus-within:border-border-strong">
           {hasQuotes && <ComposerQuoteStrip quotes={quotes} onRemove={(id) => useComposerQuotesStore.getState().removeQuote(SIDE_CHAT_QUOTE_KEY, id)} className="px-3 pt-3" />}
-          {(hasFiles || files.analyzing > 0) && <div className="px-3 pt-3">
-            <ChatAttachmentStrip attachments={files.attachments} analyzing={files.analyzing}
-              onRemove={files.remove} previews={files.previews} look="thumbnail" />
+          {(hasFiles || files.pending.length > 0 || files.analyzing > 0) && <div className="px-3 pt-3">
+            <ChatAttachmentStrip attachments={files.attachments} pending={files.pending} analyzing={files.analyzing}
+              onRemove={files.remove} onRemovePending={files.removePending} previews={files.previews} look="thumbnail" />
           </div>}
           <textarea ref={input} value={message} rows={2} autoFocus
             onChange={(event) => setMessage(event.target.value)} onKeyDown={onKeyDown} onPaste={files.onPaste}

@@ -11,14 +11,32 @@ frontend, so front- and backend stay structurally in sync.
 
 from __future__ import annotations
 
-from dataclasses import asdict, is_dataclass
+import json
+from dataclasses import fields as dataclass_fields
+from dataclasses import is_dataclass
 from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from dodaios.core.events import ActionProposed, Event
+from dodaios.core.events import ActionProposed, Event, VoiceBootStatus
 from dodaios.safety.command_impact import classify_command
+
+try:
+    import orjson as _orjson
+except ImportError:
+    _orjson = None  # type: ignore[assignment]
+
+
+def dumps_ws_json(data: Any) -> str:
+    """Serialize a WebSocket frame to JSON text using ``orjson`` when available."""
+    if _orjson is not None:
+        return _orjson.dumps(
+            data,
+            option=_orjson.OPT_NON_STR_KEYS,
+            default=str,
+        ).decode("utf-8")
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str)
 
 # ----------------------------------------------------------------------
 # Outgoing (Server → Client)
@@ -120,7 +138,18 @@ class WSCommand(BaseModel):
 # Event sanitizer
 # ----------------------------------------------------------------------
 
-_ENVELOPE_FIELDS = {"trace_id", "timestamp_ns", "source_layer"}
+_ENVELOPE_FIELDS = frozenset({"trace_id", "timestamp_ns", "source_layer"})
+_EVENT_PAYLOAD_FIELDS_CACHE: dict[type, tuple[str, ...]] = {}
+
+
+def _payload_field_names(cls: type) -> tuple[str, ...]:
+    names = _EVENT_PAYLOAD_FIELDS_CACHE.get(cls)
+    if names is None:
+        names = tuple(
+            f.name for f in dataclass_fields(cls) if f.name not in _ENVELOPE_FIELDS
+        )
+        _EVENT_PAYLOAD_FIELDS_CACHE[cls] = names
+    return names
 
 
 def _jsonable(value: Any) -> Any:
@@ -134,7 +163,10 @@ def _jsonable(value: Any) -> Any:
     if isinstance(value, dict):
         return {str(k): _jsonable(v) for k, v in value.items()}
     if is_dataclass(value) and not isinstance(value, type):
-        return {k: _jsonable(v) for k, v in asdict(value).items()}
+        return {
+            f.name: _jsonable(getattr(value, f.name))
+            for f in dataclass_fields(value)
+        }
     if isinstance(value, bytes):
         try:
             return value.decode("utf-8")
@@ -180,34 +212,30 @@ def event_to_ws_envelope(event: Event) -> dict[str, Any]:
     - `trace_id`, `timestamp_ns`, `source_layer` are lifted onto the envelope
       level.
     - All other fields end up in `payload`.
-    - UUIDs → str, nested dataclasses → dict (asdict), bytes → utf8/hex.
+    - UUIDs → str, nested dataclasses → dict, bytes → utf8/hex.
     """
-    if not is_dataclass(event):
+    if not is_dataclass(event) or isinstance(event, type):
         # Should never happen — events are always dataclasses.
         raise TypeError(f"Event {type(event).__name__} is not a dataclass")
 
-    raw = asdict(event)
-    payload: dict[str, Any] = {}
-    for k, v in raw.items():
-        if k in _ENVELOPE_FIELDS:
-            continue
-        payload[k] = _jsonable(v)
+    payload: dict[str, Any] = {
+        name: _jsonable(getattr(event, name))
+        for name in _payload_field_names(type(event))
+    }
 
     _enrich_shell_impact(event, payload)
 
     # The bus also uses ready=True to release boot waiters in degraded mode.
     # A browser's ready flag promises speech is usable, so transport the same
     # stricter capability that the desktop overlay and boot harness consume.
-    from dodaios.core.events import VoiceBootStatus
-
     if isinstance(event, VoiceBootStatus):
         payload["ready"] = event.voice_usable
 
-    envelope = WSEventEnvelope(
-        event_name=type(event).__name__,
-        trace_id=str(event.trace_id),
-        timestamp_ns=int(event.timestamp_ns),
-        source_layer=str(event.source_layer),
-        payload=payload,
-    )
-    return envelope.model_dump()
+    return {
+        "type": "event",
+        "event_name": type(event).__name__,
+        "trace_id": str(event.trace_id),
+        "timestamp_ns": int(event.timestamp_ns),
+        "source_layer": str(event.source_layer),
+        "payload": payload,
+    }

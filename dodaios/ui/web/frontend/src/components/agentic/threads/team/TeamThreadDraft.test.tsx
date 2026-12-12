@@ -37,12 +37,14 @@ const SEATS = {
   seats: [
     {
       provider: "claude-api", label: "Claude", family: "claude", runner: "claude-cli", agent: "claude", model: "", ready: true, local: false,
-      models: ["claude-opus-5-5", "claude-sonnet-5-5"],
+      models: ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5"],
       model_options: [
-        { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: [] },
-        { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", efforts: ["low", "medium"] },
+        { id: "claude-opus-5-5", label: "Claude Opus 5.5", efforts: [], default_effort: "xhigh" },
+        { id: "claude-fable-5-2", label: "Claude Fable 5.2", efforts: [], default_effort: "medium" },
+        { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", efforts: ["low", "medium"], default_effort: "medium" },
       ],
-      efforts: ["low", "medium", "high"],
+      efforts: ["low", "medium", "high", "xhigh"],
+      default_effort: "high",
     },
     {
       provider: "openai-codex", label: "Codex", family: "openai", runner: "codex-cli", agent: "codex", model: "", ready: true, local: false,
@@ -86,9 +88,12 @@ it("lets the person set each member's seat, model and effort", async () => {
   const calls = mount();
   await screen.findByTestId("team-draft-member-1");
 
-  // Every row says what it is set to; the model starts on the seat's strongest model, never on "default".
+  // Every row says what it is set to; the model starts on the seat's strongest model,
+  // and the effort starts on that model's concrete default (never generic "Default effort").
   expect(screen.getByTestId("team-draft-select-0").dataset.value).toBe("claude-api");
-  expect(screen.getByTestId("team-draft-model-0").dataset.value).toBe("claude-opus-5-5");
+  expect(screen.getByTestId("team-draft-model-0").dataset.value).toBe("claude-fable-5-2");
+  expect(screen.getByTestId("team-draft-effort-0").dataset.value).toBe("medium");
+  expect(within(screen.getByTestId("team-draft-effort-0")).queryByText("team_threads.draft.effort_default")).toBeNull();
   // A seat without a model list keeps its default and offers no effort.
   expect(screen.getByTestId("team-draft-model-1").dataset.disabled).toBe("true");
   expect(screen.queryByTestId("team-draft-effort-1")).toBeNull();
@@ -97,7 +102,7 @@ it("lets the person set each member's seat, model and effort", async () => {
   expect(screen.getByTestId("team-draft-select-0-group-providers").textContent).toBe("Gemini");
 
   pick("team-draft-model-0", "Claude Opus 5.5");
-  pick("team-draft-effort-0", "high");
+  pick("team-draft-effort-0", "agent_chat.effort_high");
   // The second member becomes a provider reached with a key.
   pick("team-draft-select-1", "Gemini");
   expect(screen.getByTestId("team-draft-select-1").dataset.value).toBe("gemini");
@@ -126,9 +131,10 @@ it("asks which seat joins, and the same seat may join twice on another model", a
   pick("team-draft-add", "Claude");
   expect(screen.getByTestId("team-draft-select-2").dataset.value).toBe("claude-api");
   pick("team-draft-model-2", "Claude Sonnet 5.5");
-  // The new model's own levels apply.
-  expect(within(screen.getByTestId("team-draft-effort-2")).queryByText("high")).toBeNull();
-  pick("team-draft-effort-2", "medium");
+  // The new model's own levels and default apply.
+  expect(within(screen.getByTestId("team-draft-effort-2")).queryByText("agent_chat.effort_high")).toBeNull();
+  expect(screen.getByTestId("team-draft-effort-2").dataset.value).toBe("medium");
+  pick("team-draft-effort-2", "agent_chat.effort_medium");
   pick("team-draft-model-0", "Claude Opus 5.5");
 
   fireEvent.change(screen.getByTestId("team-draft-task"), { target: { value: "Add a retry" } });
@@ -137,21 +143,27 @@ it("asks which seat joins, and the same seat may join twice on another model", a
     task: "Add a retry",
     cwd: "/work/shop",
     seats: [
-      { provider: "claude-api", model: "claude-opus-5-5" },
+      { provider: "claude-api", model: "claude-opus-5-5", effort: "xhigh" },
       { provider: "openai-codex", model: "" },
       { provider: "claude-api", model: "claude-sonnet-5-5", effort: "medium" },
     ],
   }));
 });
 
-it("drops an effort the newly picked model does not offer", async () => {
+it("updates default effort when switching models and drops unsupported overrides", async () => {
   mount();
   await screen.findByTestId("team-draft-member-1");
 
-  pick("team-draft-effort-0", "high");
+  // Starts on Fable 5.2's default (medium); switching to Opus 5.5 switches to its default (xhigh).
+  expect(screen.getByTestId("team-draft-effort-0").dataset.value).toBe("medium");
+  pick("team-draft-model-0", "Claude Opus 5.5");
+  expect(screen.getByTestId("team-draft-effort-0").dataset.value).toBe("xhigh");
+
+  // An explicit override that the next model does not offer falls back to the next model's default.
+  pick("team-draft-effort-0", "agent_chat.effort_high");
   expect(screen.getByTestId("team-draft-effort-0").dataset.value).toBe("high");
   pick("team-draft-model-0", "Claude Sonnet 5.5");
-  expect(screen.getByTestId("team-draft-effort-0").dataset.value).toBe("");
+  expect(screen.getByTestId("team-draft-effort-0").dataset.value).toBe("medium");
 });
 
 it("grows into a swarm of up to eight members and says what that costs", async () => {

@@ -51,6 +51,7 @@ from dodaios.agent_chat.runner_cli.cloud_prompts import (
     format_question_answer_text,
     leave_cloud_plan_mode,
 )
+from dodaios.core.native_title import clean_native_title
 
 log = logging.getLogger("dodaios.agent_chat.runner_cli.claude_cloud_stream")
 
@@ -287,6 +288,15 @@ def fetch_claude_cloud_status(
     return _extract_session_status(parsed)
 
 
+def extract_claude_cloud_title(parsed: Any) -> str:
+    """Extract the native session title from ``GET /v1/code/sessions/{cse_id}``."""
+    if not isinstance(parsed, dict):
+        return ""
+    raw_shape = parsed.get("response_shape")
+    body = raw_shape if isinstance(raw_shape, dict) else parsed
+    return clean_native_title(body.get("title") or "")
+
+
 def _extract_session_status(parsed: Any) -> tuple[str, str]:
     if not isinstance(parsed, dict):
         return "active", ""
@@ -445,12 +455,35 @@ class _CloudStreamSession:
         self.prev_envelope_ms: int | None = None
         self.dedup = _EventDedup(handle.turn_id, existing_history)
         self.st = _ClaudeState(turn_id=handle.turn_id, vendor_session=sid)
+        self.kept_title: list[str] = [
+            clean_native_title(getattr(getattr(handle, "session", None), "cli_title", ""))
+        ]
         self.pending_prompts: dict[str, tuple[asyncio.Task[None], asyncio.Event]] = {}
         self.settled_request_ids: set[str] = set()
         self._client: httpx.AsyncClient | None = None
 
     def bind_client(self, client: httpx.AsyncClient) -> None:
         self._client = client
+
+    async def sync_cli_title(self, candidate: Any) -> None:
+        """Persist and broadcast Claude Cloud's native session title on coding threads."""
+        session = getattr(self.handle, "session", None)
+        if session is None or getattr(session, "surface", "") != "agent":
+            return
+        named = clean_native_title(candidate)
+        if not named or named == self.kept_title[0]:
+            return
+        svc = getattr(self.handle, "control_service", None)
+        store = getattr(svc, "store", None)
+        set_cli = getattr(store, "set_cli_title", None)
+        if callable(set_cli) and not set_cli(session.session_id, named):
+            return
+        self.kept_title[0] = named
+        await self.handle.emit(make_event("session_updated", {"cli_title": named}))
+
+    async def _sync_live_title(self, *, replaying: bool) -> None:
+        if not replaying and self.st.cli_title:
+            await self.sync_cli_title(self.st.cli_title)
 
     def has_pending_prompts(self) -> bool:
         return bool(self.pending_prompts)
@@ -597,6 +630,7 @@ class _CloudStreamSession:
         if ptype == "result":
             self.settle_all_prompts()
         events = translate_claude_line(payload, self.st)
+        await self._sync_live_title(replaying=replaying)
         if replaying:
             return
         for ev in events:
@@ -1086,6 +1120,8 @@ def locate_claude_turn_window(
 async def _fetch_session_status(
     client: httpx.AsyncClient, ctx: _CloudStreamSession
 ) -> tuple[str, str] | None:
+    if not callable(getattr(client, "get", None)):
+        return None
     url = f"{_API_BASE}/{urllib.parse.quote(ctx.cse_id, safe='')}"
     try:
         resp = await client.get(url, headers=ctx.auth.headers())
@@ -1093,7 +1129,11 @@ async def _fetch_session_status(
             resp = await client.get(url, headers=ctx.auth.headers())
         if resp.status_code != 200:
             return None
-        return _extract_session_status(resp.json())
+        parsed = resp.json()
+        cloud_title = extract_claude_cloud_title(parsed)
+        if cloud_title:
+            await ctx.sync_cli_title(cloud_title)
+        return _extract_session_status(parsed)
     except (httpx.HTTPError, ValueError, OSError) as exc:
         log.debug("claude cloud session status skipped for %s: %s", ctx.cse_id, exc)
         return None
@@ -1521,6 +1561,8 @@ async def stream_claude_cloud_turn(
             early = await _stream_sse_loop(client, ctx, sid, cancel, wake)
             if early is not None:
                 return early
+            if not ctx.kept_title[0]:
+                await _fetch_session_status(client, ctx)
     finally:
         await ctx.close_prompts()
 

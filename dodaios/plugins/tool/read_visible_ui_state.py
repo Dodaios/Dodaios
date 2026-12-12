@@ -20,6 +20,17 @@ from dodaios.core.protocols import ExecutionContext, ToolResult
 log = logging.getLogger(__name__)
 
 
+def _node_visible_text(node: Any) -> str:
+    """Extract visible text from a ``UIANode`` without exposing password values."""
+    name = str(getattr(node, "name", "") or "").strip()
+    is_password = bool(getattr(node, "is_password", False))
+    value = "" if is_password else str(getattr(node, "value", "") or "").strip()
+    legacy_text = "" if is_password else str(getattr(node, "text", "") or "").strip()
+    if name and value and value != name:
+        return f"{name}: {value}"
+    return name or value or legacy_text
+
+
 class ReadVisibleUIStateTool:
     read_only = True
 
@@ -76,7 +87,7 @@ class ReadVisibleUIStateTool:
         texts: list[str] = []
         char_count = 0
         for node in obs.nodes:
-            t = (node.text or "").strip()
+            t = _node_visible_text(node)
             if not t:
                 continue
             if char_count + len(t) > max_text_chars:
@@ -95,9 +106,11 @@ class ReadVisibleUIStateTool:
         artifacts: tuple[dict[str, Any], ...] = ()
         if include_screenshot and obs.screenshot_path:
             try:
+                import asyncio
                 import base64
                 from pathlib import Path
-                data = Path(obs.screenshot_path).read_bytes()
+
+                data = await asyncio.to_thread(Path(obs.screenshot_path).read_bytes)
                 artifacts = (
                     {
                         "type": "image",

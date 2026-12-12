@@ -4,12 +4,15 @@
 Every coding CLI's Stop hook calls this script (Claude Code, Codex, Kimi CLI,
 OpenCode; see ``docs/agent-done-gate.md``). It answers with one verdict:
 
-    DONE   the work landed: PR merged, CI green on main, local main has it
+    DONE   the work is ready: either integrated into local main + pushed for
+           parallel CI while awaiting approval, or (once approved) merged on
+           main with green main CI and local main resynced
     NONE   this session has no branch work to land (research, chat)
     HOLD   the PR is a draft / opted out, or the user put the branch on hold
-    WAIT   CI is running, the PR is queued, or a merge freeze holds main
-    FIX    something only the agent can fix: red checks, conflicts, unpushed
-           commits, missing auto-merge, red CI on main for the merge commit
+    WAIT   approved PR's CI is running, queued, merge freeze, or main CI running
+    FIX    something only the agent can fix: uncommitted tracked changes,
+           unpushed commits, branch missing from local main, or (once approved)
+           red checks, conflicts, missing auto-merge, red main CI
     STUCK  WAIT or FIX did not move within the budget; stop and report
 
 DONE means all of:
@@ -138,7 +141,7 @@ if __name__ == "__main__" and sys.version_info < MIN_PYTHON:
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.ci import merge_freeze  # noqa: E402
+from scripts.ci import local_main, merge_freeze  # noqa: E402
 
 #: ``run(cmd, cwd)`` or ``run(cmd, cwd, timeout=seconds)``.
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -156,6 +159,8 @@ EXIT_STOP, EXIT_CONTINUE = 0, 3
 SEVERITY = {"FIX": 5, "WAIT": 4, "STUCK": 3, "HOLD": 2, "DONE": 1, "NONE": 0}
 
 OPT_OUT_LABELS = {"no-auto-merge", "do-not-merge", "wip", "needs-human"}
+AUTO_MERGE_LABEL = "auto-merge"
+AWAITING_APPROVAL_LABEL = "awaiting-approval"
 CONFIG_PATH = ".github/agent-done-gate.json"
 DEFAULT_CONFIG: dict[str, object] = {
     "base": "main",
@@ -170,6 +175,12 @@ DEFAULT_CONFIG: dict[str, object] = {
 STATE_DIR = "agent-done-gate"
 LAND_HINT = "python scripts/agent_land.py"
 GATE_HINT = "python scripts/agent_done_gate.py"
+LOCAL_ONLY_KEY = "dodaios.localOnly"
+
+
+def is_local_only(ctx: Ctx) -> bool:
+    """True when the repository is in local-only mode (GitHub paused)."""
+    return (ctx.git_out("config", "--bool", LOCAL_ONLY_KEY) or "").lower() == "true"
 
 _FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"}
 _PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
@@ -569,8 +580,28 @@ def index_lock(checkout: Path) -> Path | None:
     return (git_dir if git_dir.is_absolute() else checkout / git_dir) / "index.lock"
 
 
-def sync_local_main(ctx: Ctx, sha: str) -> tuple[bool, str]:
-    """D5: make the local main contain ``sha``. Never stashes, never resets."""
+def _make_local_main_runner(ctx: Ctx) -> local_main.Runner:
+    """Adapt ``ctx.run`` for ``scripts.ci.local_main`` (passes env only for real subprocesses)."""
+    if ctx.run is default_runner:
+        return local_main.default_runner
+
+    def adapted(
+        cmd: list[str],
+        *,
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        del env
+        if timeout is None:
+            return ctx.run(cmd, cwd or ctx.cwd)
+        return ctx.run(cmd, cwd or ctx.cwd, timeout=timeout)
+
+    return adapted
+
+
+def sync_local_main(ctx: Ctx, sha: str, *, merged_branch: str = "") -> tuple[bool, str]:
+    """D5: make the local main contain ``sha`` (resyncing managed previews when active)."""
     base = ctx.base
     trees = worktrees(ctx)
     if (
@@ -578,6 +609,19 @@ def sync_local_main(ctx: Ctx, sha: str) -> tuple[bool, str]:
         and ctx.git_out("rev-parse", "--verify", "--quiet", f"refs/heads/{base}") is None
     ):
         return True, f"no local {base} branch"
+    reg = local_main.load_registry(ctx.common_dir)
+    managed_tip = str(reg.get("managed_tip") or "")
+    tracked_branches = list(reg.get("branches") or [])
+    if managed_tip or (merged_branch and merged_branch in tracked_branches):
+        ctx.git("fetch", "--quiet", "origin", base)
+        res = local_main.sync_local_main(
+            ctx.cwd,
+            remote="origin",
+            drop_branches={merged_branch} if merged_branch else set(),
+            check_github=True,
+            runner=_make_local_main_runner(ctx),
+        )
+        return res.ok, res.message
     if is_ancestor(ctx, sha, f"refs/heads/{base}"):
         return True, ""
     ctx.git("fetch", "--quiet", "origin", base)
@@ -683,7 +727,86 @@ def _list_branch_prs(ctx: Ctx, branch: str) -> object:
         raise
 
 
-def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
+def _is_approved_pr(ctx: Ctx, pr: dict, labels: set[str], number: int) -> bool:
+    """True once ready and approved for merge (``auto-merge``, autoMergeRequest, or queued)."""
+    if pr.get("isDraft"):
+        return False
+    if AUTO_MERGE_LABEL in labels or pr.get("autoMergeRequest") is not None:
+        return True
+    return in_merge_queue(ctx, number)
+
+
+def _evaluate_awaiting_approval(
+    ctx: Ctx,
+    *,
+    branch: str,
+    local: str,
+    place: str,
+    number: int,
+    pr: dict,
+    checks: dict[str, bool],
+    loose: str,
+) -> Verdict:
+    """Fast handoff for an open PR that has not been approved for merge yet."""
+    base = ctx.base
+    has_local_base = (
+        ctx.git_out("rev-parse", "--verify", "--quiet", f"refs/heads/{base}") is not None
+    )
+    integrated = (not has_local_base) or is_ancestor(ctx, local, f"refs/heads/{base}")
+    checks["D5"] = integrated
+    if not integrated:
+        return Verdict(
+            "FIX",
+            f"PR #{number} is open, but {branch} is not integrated into local {base}",
+            next=f"Integrate into local {base} and push: run `{LAND_HINT}` in {place}.",
+            branch=branch,
+            pr=number,
+            checks=checks,
+        )
+    required = [str(name) for name in ctx.config.get("required_checks") or []]
+    failed, _pending, green = classify_checks(pr.get("statusCheckRollup") or [], required)
+    merge_state = str(pr.get("mergeStateStatus") or "")
+    notes: list[str] = []
+    if pr.get("isDraft"):
+        ci_note = "draft, CI starts on approval"
+        hint_github = f"mark Ready + `{AUTO_MERGE_LABEL}` on GitHub"
+    elif failed:
+        ci_note = f"CI red: {', '.join(failed[:3])}"
+        notes.append(
+            f"PR #{number} has failing CI checks ({', '.join(failed)}); fix before approving"
+        )
+        hint_github = f"add `{AUTO_MERGE_LABEL}` on GitHub"
+    elif green:
+        ci_note = "CI green"
+        hint_github = f"add `{AUTO_MERGE_LABEL}` on GitHub"
+    else:
+        ci_note = "CI running in parallel"
+        hint_github = f"add `{AUTO_MERGE_LABEL}` on GitHub"
+    if merge_state == "DIRTY":
+        notes.append(f"PR #{number} conflicts with {base}; run `{LAND_HINT}` to merge {base}")
+    if loose:
+        notes.append(loose)
+    prefix = "Draft PR" if pr.get("isDraft") else "PR"
+    reason = (
+        f"{prefix} #{number} updated ({ci_note}) and integrated into local {base}; "
+        "awaiting approval"
+    )
+    return Verdict(
+        "DONE",
+        reason,
+        next=f"Approve when tested: `{LAND_HINT} --approve` (or {hint_github}).",
+        branch=branch,
+        pr=number,
+        sha=local,
+        checks=checks,
+        notes=notes,
+        forget=False,
+    )
+
+
+def evaluate_branch(
+    ctx: Ctx, branch: str, worktree: Path | None, *, local_only: bool = False
+) -> Verdict:
     base = ctx.base
     held = read_hold(ctx, branch)
     if held:
@@ -711,6 +834,46 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
         dirty = "\n".join(tracked)
     where = f" in {worktree}" if worktree else ""
     place = str(worktree) if worktree else "its worktree"
+    loose = ""
+    if untracked:
+        more = " ..." if len(untracked) > 5 else ""
+        loose = f"untracked files{where} are in no commit: {', '.join(untracked[:5])}{more}"
+    if local_only:
+        checks = {"D1": not dirty}
+        if dirty:
+            return Verdict(
+                "FIX",
+                f"uncommitted changes{where} (local-only mode)",
+                next=(
+                    f"Commit your own paths and land locally onto {base}: "
+                    f"run `{LAND_HINT}` in {place}."
+                ),
+                branch=branch,
+                checks=checks,
+            )
+        ahead_local = int(
+            ctx.git_out("rev-list", "--count", f"refs/heads/{base}..refs/heads/{branch}") or 0
+        )
+        if ahead_local > 0:
+            return Verdict(
+                "FIX",
+                f"branch {branch}{where} has {ahead_local} commit(s) not landed on local {base}",
+                next=f"Land locally onto {base}: run `{LAND_HINT}` in {place}.",
+                branch=branch,
+                checks=checks,
+            )
+        checks["D5"] = True
+        done = Verdict(
+            "DONE",
+            f"branch {branch} landed locally on {base} (local-only mode)",
+            branch=branch,
+            sha=local,
+            checks=checks,
+            forget=True,
+        )
+        if loose:
+            done.notes.append(loose)
+        return done
     ahead = int(ctx.git_out("rev-list", "--count", f"origin/{base}..refs/heads/{branch}") or 0)
     listed = _list_branch_prs(ctx, branch)
     # A fork's PR can share the branch name; only this repository's own count.
@@ -719,10 +882,6 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
     prs = sorted(own, key=lambda p: -int(p.get("number", 0)))
     pr = prs[0] if prs else None
     checks = {"D1": not dirty}
-    loose = ""
-    if untracked:
-        more = " ..." if len(untracked) > 5 else ""
-        loose = f"untracked files{where} are in no commit: {', '.join(untracked[:5])}{more}"
 
     if pr is None:
         if ahead == 0 and not dirty:
@@ -789,10 +948,11 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
 
     if state == "OPEN":
         checks["D3"] = False
-        if pr.get("isDraft") or labels & OPT_OUT_LABELS:
+        explicit_draft = bool(pr.get("isDraft")) and AWAITING_APPROVAL_LABEL not in labels
+        if explicit_draft or labels & OPT_OUT_LABELS:
             why = (
                 "a draft"
-                if pr.get("isDraft")
+                if explicit_draft
                 else "labelled " + ", ".join(sorted(labels & OPT_OUT_LABELS))
             )
             return Verdict(
@@ -812,6 +972,17 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
                 f"if it only refers to it, write `Refs #{first}` instead."
             )
             return verdict
+        if not _is_approved_pr(ctx, pr, labels, number):
+            return _evaluate_awaiting_approval(
+                ctx,
+                branch=branch,
+                local=local,
+                place=place,
+                number=number,
+                pr=pr,
+                checks=checks,
+                loose=loose,
+            )
         required = [str(name) for name in ctx.config.get("required_checks") or []]
         failed, pending, green = classify_checks(pr.get("statusCheckRollup") or [], required)
         merge_state = str(pr.get("mergeStateStatus") or "")
@@ -819,7 +990,7 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
         if merge_state == "DIRTY":
             verdict.verdict, verdict.reason = "FIX", f"PR #{number} conflicts with {base}"
             verdict.next = (
-                f"Run `{LAND_HINT}` in {place}: it rebases onto {base} and "
+                f"Run `{LAND_HINT}` in {place}: it updates against {base} and "
                 "resolves generated files; resolve the rest yourself."
             )
             return verdict
@@ -900,7 +1071,7 @@ def evaluate_branch(ctx: Ctx, branch: str, worktree: Path | None) -> Verdict:
             f'--comment "Fixed by #{number}."`'
         )
         return verdict
-    ok, note = sync_local_main(ctx, sha)
+    ok, note = sync_local_main(ctx, sha, merged_branch=branch)
     checks["D5"] = ok
     done = Verdict(
         "DONE",
@@ -961,11 +1132,15 @@ def evaluate(ctx: Ctx, transcript: Path | None = None, state: dict | None = None
     branches = session_branches(ctx, transcript, state)
     if not branches:
         return Verdict("NONE", "no branch work in this session")
-    if not ctx.repo:
-        return Verdict("NONE", "origin is not a GitHub repository; nothing to check")
-    ctx.git("fetch", "--quiet", "origin", ctx.base)
+    local_only = is_local_only(ctx)
+    if not local_only:
+        if not ctx.repo:
+            return Verdict("NONE", "origin is not a GitHub repository; nothing to check")
+        ctx.git("fetch", "--quiet", "origin", ctx.base)
     trees = worktrees(ctx)
-    results = [evaluate_branch(ctx, name, trees.get(name)) for name in branches]
+    results = [
+        evaluate_branch(ctx, name, trees.get(name), local_only=local_only) for name in branches
+    ]
     # Landed, deleted or closed branches are forgotten; an empty new branch is
     # kept, since its commits may arrive by a push the transcript never shows.
     state["branches"] = [r.branch for r in results if not r.forget]

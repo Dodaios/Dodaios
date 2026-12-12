@@ -29,7 +29,6 @@ import {
   FactoryIcon,
   MeasureIcon,
   MicrophoneIcon,
-  PetsIcon,
   ProfileIcon,
   SettingsIcon,
   ShortcutsIcon,
@@ -309,7 +308,6 @@ export const SETTINGS_HUB_ONLY_ITEMS: NavItem[] = [
     matchIds: ["shortcuts", "voice-shortcuts"],
   },
   { id: "appshots", labelKey: "nav.appshots", icon: CaptureIcon, fallbackLabel: "Appshots" },
-  { id: "pets", labelKey: "nav.pets", icon: PetsIcon, fallbackLabel: "My Pets" },
   // Designs: own colours and moving backgrounds, and the standard look.
   { id: "designs", labelKey: "nav.designs", icon: Palette, fallbackLabel: "Designs" },
   // Phone: pair the companion app, see paired phones, the WhatsApp switch.
@@ -342,7 +340,6 @@ export const SETTINGS_HUB_IDS: readonly SectionId[] = [
   "appshots",
   "shortcuts",
   "voice-shortcuts",
-  "pets",
   "designs",
   "phone",
   "notifications",

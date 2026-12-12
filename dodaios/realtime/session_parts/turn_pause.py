@@ -311,7 +311,19 @@ class _TurnPauseMixin(_HostBase):
         last_text = self._last_user_text
         try:
             while True:
-                await asyncio.sleep(_s._TURN_PAUSE_POLL_S)
+                # Sleep until the earliest moment the pause or a deadline could
+                # fire (bounded to [poll_s, 0.25s]) instead of fixed 20 Hz ticks.
+                poll_s = _s._TURN_PAUSE_POLL_S
+                sleep_s = poll_s
+                pause_ms = self._turn_pause_ms()
+                stamp = self._last_voiced_input_monotonic
+                if pause_ms is not None and stamp and not self._user_speech_active:
+                    now_pre = time.monotonic()
+                    remaining_pause = (stamp + pause_ms / 1000.0) - now_pre
+                    remaining_cap = min(stale_deadline, hard_deadline) - now_pre
+                    if remaining_pause > poll_s:
+                        sleep_s = min(0.25, remaining_pause, max(poll_s, remaining_cap))
+                await asyncio.sleep(sleep_s)
                 if self._ended or self._failed.is_set():
                     return
                 if self._response_requested_for_turn or self._turn_id != turn_id:

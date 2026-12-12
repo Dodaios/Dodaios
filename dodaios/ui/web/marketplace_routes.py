@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import time
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -46,6 +47,7 @@ from dodaios.core.branding import HTTP_USER_AGENT
 from dodaios.core.events import MarketplaceItemInstalled
 from dodaios.core.http_guard import https_only_async, public_only_async
 from dodaios.core.process_utils import resolve_executable
+from dodaios.core.swr_cache import SwrCache
 from dodaios.core.uploads import UploadRejected, stage_upload
 from dodaios.marketplace.auth import (
     ERROR_UNKNOWN,
@@ -74,6 +76,11 @@ from dodaios.marketplace.connection_verification import (
     ConnectionVerificationError,
     verify_connection,
 )
+from dodaios.marketplace.dcr_prewarm import (
+    placeholder_client_detail,
+    prepare_dcr_flow,
+    take_prepared_dcr_flow,
+)
 from dodaios.marketplace.discord_connect import (
     on_discord_connected,
     on_discord_disconnected,
@@ -90,6 +97,8 @@ from dodaios.marketplace.telegram_connect import (
     on_telegram_disconnected,
 )
 from dodaios.marketplace.token_store import Tokens, TokenStore
+from dodaios.ui.web.marketplace_read_only import read_only_fields
+from dodaios.ui.web.marketplace_read_only import router as _read_only_router
 from dodaios.ui.web.upload_intake import (
     read_upload_entries,
     upload_http_error,
@@ -339,11 +348,133 @@ def _mcp_live(
             return available, None if available else "AMD SMI is unavailable on this host"
         launcher = str(install[0]) if install else ""
         if launcher:
-            resolved = resolve_executable(launcher)
+            resolved = _cached_resolve_executable(launcher)
             if resolved != launcher or Path(resolved).is_file():
                 return True, None
         return False, (launcher or None)
     return False, None
+
+
+router.include_router(_read_only_router)
+
+
+_EXEC_RESOLVE_CACHE: dict[tuple[str, str], tuple[float, str]] = {}
+_SPEC_DUMP_CACHE: dict[tuple[int, str], dict[str, Any]] = {}
+_PLUGINS_RESPONSE_SWR: SwrCache[tuple[Any, ...], dict[str, Any]] = SwrCache(
+    maxsize=16, name="marketplace-plugins"
+)
+_PLUGINS_STALE_S, _PLUGINS_EXPIRE_S = 20.0, 600.0
+
+
+def _cached_resolve_executable(launcher: str) -> str:
+    path_env = os.environ.get("PATH", "")
+    key = (launcher, path_env)
+    now = time.monotonic()
+    hit = _EXEC_RESOLVE_CACHE.get(key)
+    if hit is not None and now - hit[0] < 30.0:
+        return hit[1]
+    resolved = resolve_executable(launcher)
+    if len(_EXEC_RESOLVE_CACHE) >= 128:
+        _EXEC_RESOLVE_CACHE.clear()
+    _EXEC_RESOLVE_CACHE[key] = (now, resolved)
+    return resolved
+
+
+def _cached_spec_dump(catalog_id: int, spec: Any) -> dict[str, Any]:
+    key = (catalog_id, spec.id)
+    cached = _SPEC_DUMP_CACHE.get(key)
+    if cached is None:
+        if len(_SPEC_DUMP_CACHE) >= 256:
+            _SPEC_DUMP_CACHE.clear()
+        cached = spec.model_dump(mode="json")
+        if isinstance(getattr(spec, "fallback_auth", None), PatPasteAuth):
+            cached["fallback_auth"] = spec.fallback_auth.model_dump(mode="json")
+        _SPEC_DUMP_CACHE[key] = cached
+    return dict(cached)
+
+
+def _build_plugins_payload(catalog: Any, cli_registry: Any, cfg: Any) -> dict[str, Any]:
+    from dodaios.clis.capability_provider import connected_overlap_clis
+    from dodaios.core.config import secret_generation
+    from dodaios.core.plugin_token_store import token_cache_generation
+    from dodaios.marketplace.connect_helpers import is_placeholder_client_id, resolve_pkce_client
+
+    covering_clis = connected_overlap_clis(cli_registry)
+    cache_key = (
+        id(catalog), catalog.version, secret_generation(), token_cache_generation(),
+        id(cli_registry), id(cfg), os.environ.get("PATH", ""),
+        tuple(sorted(covering_clis.keys())),
+        id(TokenStore), id(plugin_status_meta), id(read_only_fields),
+    )
+
+    def _compute() -> dict[str, Any]:
+        store = TokenStore()
+        enriched: list[dict[str, Any]] = []
+        connected = 0
+        catalog_id = id(catalog)
+        try:
+            from dodaios.brain.factory import ROUTER_TOOLS
+        except Exception:  # noqa: BLE001
+            ROUTER_TOOLS = frozenset()
+        for spec in catalog.plugins:
+            item = _cached_spec_dump(catalog_id, spec)
+            meta = plugin_status_meta(spec.id, store)
+            status = meta.status
+            item["status"] = status
+            item["expires_at"] = meta.expires_at
+            item["last_refreshed"] = meta.last_refreshed
+            item["reauth_reason"] = meta.reauth_reason
+            item["reauth_at"] = meta.reauth_at
+            item["refresh_expires_at"] = meta.refresh_expires_at
+            item["capability_state"] = meta.capability_state
+            item["capability_reason"] = meta.capability_reason
+            item["unavailable_reason"] = None
+            item["unavailable_reason_code"] = ""
+            if spec.id == "amd_gpu" and spec.auth.mode == "local":
+                from dodaios.marketplace.amd_mcp import (
+                    amd_unavailable_reason,
+                    amd_unavailable_reason_code,
+                )
+
+                item["unavailable_reason"] = amd_unavailable_reason()
+                item["unavailable_reason_code"] = amd_unavailable_reason_code(
+                    item["unavailable_reason"]
+                )
+            if isinstance(spec.auth, OAuthPkceLoopbackAuth):
+                effective_client_id, _ = resolve_pkce_client(
+                    spec.id, spec.auth.client_id, spec.auth.client_secret
+                )
+                item["oauth_client_configured"] = not is_placeholder_client_id(effective_client_id)
+            standard = _auth_standard_payload(spec)
+            if standard is not None:
+                item["auth_standard"] = standard
+                if isinstance(spec.auth, OAuthDeviceFlowAuth):
+                    item["oauth_client_configured"] = standard["ready"]
+            mcp = spec.mcp_server or {}
+            mcp_live, runtime_missing = _mcp_live(mcp, plugin_id=spec.id, status=status)
+            if runtime_missing:
+                item["runtime_missing"] = runtime_missing
+            native_live = bool(spec.native_tool and spec.native_tool in ROUTER_TOOLS)
+            item["live_callable"] = mcp_live or native_live
+            covering = covering_clis.get(spec.id) if status == "connected" else None
+            item["covered_by_cli"] = covering["name"] if covering else None
+            item["covered_by_cli_label"] = covering["label"] if covering else None
+            item.update(read_only_fields(spec.id, status, store, cfg))
+            if status == "connected":
+                connected += 1
+            enriched.append(item)
+        return {
+            "version": catalog.version,
+            "schema_version": catalog.schema_version,
+            "category_order": list(CATEGORY_ORDER),
+            "plugins": enriched,
+            "total": len(enriched),
+            "connected": connected,
+        }
+
+    return _PLUGINS_RESPONSE_SWR.get_or_compute(
+        cache_key, _compute, stale_after_s=_PLUGINS_STALE_S, hard_expire_s=_PLUGINS_EXPIRE_S
+    )
 
 
 @router.get("/plugins")
@@ -351,104 +482,12 @@ async def list_plugins(
     response: Response,
     request: Request = None,  # type: ignore[assignment]  # direct calls in tests pass none
 ) -> dict[str, Any]:
-    # Never let an embedded webview (pywebview/WebView2) serve a stale cached
-    # plugin list: WebView2 heuristically caches this GET, so after a catalog
-    # change the desktop window kept showing the old/empty list while a fresh
-    # browser tab showed the new one. no-store forces every fetch to hit the
-    # server. (Bug: "plugins disappear / don't show in the desktop app".)
+    # Never let an embedded webview cache the plugin list heuristically.
     response.headers["Cache-Control"] = "no-store"
     catalog = load_catalog()
-    store = TokenStore()
-    enriched: list[dict[str, Any]] = []
-    connected = 0
-    # A connected CLI for the same service takes precedence: the brain hides
-    # this plugin's tools unless the user names the plugin (#601). The card
-    # says so instead of a bare "Connected · Live".
-    from dodaios.clis.capability_provider import connected_overlap_clis
-
     cli_registry = getattr(request.app.state, "cli_registry", None) if request is not None else None
-    covering_clis = connected_overlap_clis(cli_registry)
-    for spec in catalog.plugins:
-        item = spec.model_dump(mode="json")
-        meta = plugin_status_meta(spec.id, store)
-        status = meta.status
-        item["status"] = status
-        item["expires_at"] = meta.expires_at
-        item["last_refreshed"] = meta.last_refreshed
-        item["reauth_reason"] = meta.reauth_reason
-        item["reauth_at"] = meta.reauth_at
-        item["refresh_expires_at"] = meta.refresh_expires_at
-        item["capability_state"] = meta.capability_state
-        item["capability_reason"] = meta.capability_reason
-        item["unavailable_reason"] = None
-        item["unavailable_reason_code"] = ""
-        if spec.id == "amd_gpu" and spec.auth.mode == "local":
-            from dodaios.marketplace.amd_mcp import (
-                amd_unavailable_reason,
-                amd_unavailable_reason_code,
-            )
-
-            item["unavailable_reason"] = amd_unavailable_reason()
-            # Stable code so the UI shows the reason in the user's language.
-            item["unavailable_reason_code"] = amd_unavailable_reason_code(
-                item["unavailable_reason"]
-            )
-        if isinstance(spec.auth, OAuthPkceLoopbackAuth):
-            from dodaios.marketplace.connect_helpers import (
-                is_placeholder_client_id,
-                resolve_pkce_client,
-            )
-
-            effective_client_id, _ = resolve_pkce_client(
-                spec.id, spec.auth.client_id, spec.auth.client_secret
-            )
-            # Configuration state is safe to expose; the client id and secret
-            # themselves never leave the backend. The dialog uses this to stop
-            # placeholder-only installs before they launch a doomed OAuth tab.
-            item["oauth_client_configured"] = not is_placeholder_client_id(effective_client_id)
-        # Browser-auth standard state: WHERE the client comes from, so the
-        # dialog can tell "publisher-provided, one click" apart from
-        # "expert override active" and "provisioning pending", plus whether
-        # a token fallback exists. Additive — older frontends keep reading
-        # `oauth_client_configured`.
-        standard = _auth_standard_payload(spec)
-        if standard is not None:
-            item["auth_standard"] = standard
-            if isinstance(spec.auth, OAuthDeviceFlowAuth):
-                item["oauth_client_configured"] = standard["ready"]
-        if isinstance(getattr(spec, "fallback_auth", None), PatPasteAuth):
-            item["fallback_auth"] = spec.fallback_auth.model_dump(mode="json")
-        mcp = spec.mcp_server or {}
-        mcp_live, runtime_missing = _mcp_live(mcp, plugin_id=spec.id, status=status)
-        if runtime_missing:
-            item["runtime_missing"] = runtime_missing
-        native_live = False
-        if spec.native_tool:
-            try:
-                from dodaios.brain.factory import ROUTER_TOOLS
-
-                native_live = spec.native_tool in ROUTER_TOOLS
-            except Exception:  # noqa: BLE001
-                native_live = False
-        item["live_callable"] = mcp_live or native_live
-        covering = covering_clis.get(spec.id) if status == "connected" else None
-        item["covered_by_cli"] = covering["name"] if covering else None
-        item["covered_by_cli_label"] = covering["label"] if covering else None
-        if status == "connected":
-            connected += 1
-        enriched.append(item)
-    return {
-        "version": catalog.version,
-        "schema_version": catalog.schema_version,
-        # Section order for the store. Served rather than hardcoded in the UI so
-        # a new category is a backend-only change; the frontend appends any
-        # category it receives that is not listed here instead of dropping (or
-        # crashing on) it.
-        "category_order": list(CATEGORY_ORDER),
-        "plugins": enriched,
-        "total": len(enriched),
-        "connected": connected,
-    }
+    cfg = getattr(request.app.state, "config", None) if request is not None else None
+    return await asyncio.to_thread(_build_plugins_payload, catalog, cli_registry, cfg)
 
 
 # ----------------------------------------------------------------------
@@ -770,6 +809,17 @@ async def _persist_grant_then_check(plugin_id: str, spec: Any, granted: Tokens) 
     )
 
 
+@router.post("/plugins/{plugin_id}/connect/prepare")
+async def connect_prepare(plugin_id: str) -> dict[str, Any]:
+    """Speculatively prepare a DCR OAuth session before the user clicks Connect."""
+    catalog = load_catalog()
+    spec = catalog.by_id(plugin_id)
+    if spec is None or not isinstance(spec.auth, HostedMcpOAuthDcrAuth):
+        return {"ok": True, "prepared": False}
+    prepared = await prepare_dcr_flow(plugin_id, spec, _build_dcr_handler)
+    return {"ok": True, "prepared": prepared}
+
+
 @router.post("/plugins/{plugin_id}/connect/start")
 async def connect_start(
     plugin_id: str,
@@ -781,134 +831,118 @@ async def connect_start(
     The handler runs `await_completion()` in a background task — the UI
     long-polls `/connect/poll/{flow_id}` until tokens are ready.
     """
-    catalog = load_catalog()
-    spec = catalog.by_id(plugin_id)
-    if spec is None:
-        raise HTTPException(status_code=404, detail=f"plugin {plugin_id!r} not in catalog")
+    prepared_triple = await take_prepared_dcr_flow(plugin_id, has_body=body is not None)
+    if prepared_triple is not None:
+        spec, handler, session = prepared_triple
+    else:
+        catalog = load_catalog()
+        spec = catalog.by_id(plugin_id)
+        if spec is None:
+            raise HTTPException(status_code=404, detail=f"plugin {plugin_id!r} not in catalog")
 
-    if isinstance(spec.auth, InstanceBrowserAuth):
-        from dodaios.marketplace.auth.home_assistant import HomeAssistantHandler
+        if isinstance(spec.auth, InstanceBrowserAuth):
+            from dodaios.marketplace.auth.home_assistant import HomeAssistantHandler
 
-        if not isinstance(body, BrowserConnectBody) or not body.instance_url:
-            raise HTTPException(status_code=400, detail="Enter your Home Assistant address.")
-        try:
-            handler = HomeAssistantHandler(body.instance_url)
-        except InstanceUrlError:
+            if not isinstance(body, BrowserConnectBody) or not body.instance_url:
+                raise HTTPException(status_code=400, detail="Enter your Home Assistant address.")
+            try:
+                handler = HomeAssistantHandler(body.instance_url)
+            except InstanceUrlError:
+                raise HTTPException(
+                    status_code=400, detail="Enter a valid Home Assistant address."
+                ) from None
+        elif isinstance(spec.auth, HostedMcpOAuthDcrAuth):
+            handler = _build_dcr_handler(plugin_id, spec.auth)
+        elif spec.auth.mode == "local":
+            if plugin_id != "amd_gpu" or spec.source != "seed":
+                raise HTTPException(status_code=400, detail="Unknown local connector")
+            from dodaios.marketplace.amd_mcp import read_amd_status
+
+            try:
+                await asyncio.to_thread(read_amd_status)
+            except RuntimeError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            TokenStore().save(plugin_id, Tokens(access="local-enabled"))
+            _refresh_plugin_in_live_registry(plugin_id)
+            return {"kind": "local", "plugin_id": plugin_id, "state": "connected"}
+        elif isinstance(spec.auth, HostedMcpOpenAuth):
+            # No sign-in to run: one answered handshake is the whole connect, so
+            # "Connected" is never shown for a server that is down or now wants
+            # credentials it did not want when it was added.
+            from dodaios.marketplace.custom_connector import ConnectorError, probe_connector
+
+            try:
+                probe = await probe_connector(spec.auth.mcp_url)
+            except ConnectorError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            if probe.auth != "none":
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"{spec.display_name} now asks for sign-in. Remove it and add it "
+                        "again so the new sign-in is detected."
+                    ),
+                )
+            TokenStore().save(plugin_id, Tokens(access="open"))
+            _refresh_plugin_in_live_registry(plugin_id)
+            return {"kind": "local", "plugin_id": plugin_id, "state": "connected"}
+        elif isinstance(spec.auth, OAuthDeviceFlowAuth):
+            from dodaios.marketplace.connect_helpers import is_placeholder_client_id
+            from dodaios.marketplace.publisher_clients import resolve_publisher_client
+
+            device_client_id, _, _ = resolve_publisher_client(plugin_id, spec.auth.client_id, None)
+            if is_placeholder_client_id(device_client_id):
+                raise HTTPException(
+                    status_code=409,
+                    detail=placeholder_client_detail(plugin_id, spec, own_client_hint=False),
+                )
+            handler = DeviceFlowHandler(
+                DeviceFlowConfig(
+                    plugin_id=plugin_id,
+                    device_url=spec.auth.device_url,
+                    verify_url=spec.auth.verify_url,
+                    token_url=spec.auth.token_url,
+                    client_id=device_client_id,
+                    scopes=list(spec.auth.scopes),
+                )
+            )
+        elif isinstance(spec.auth, OAuthPkceLoopbackAuth):
+            # Resolve the effective client from secrets so a reconnect uses the
+            # operator's real Google client, not the catalog placeholder (the same
+            # resolution the refresh scheduler uses — connect/refresh stay in sync).
+            # The shared builder also routes a shipped client's token exchange
+            # through its broker when the provider demands a secret.
+            from dodaios.marketplace.connect_helpers import (
+                build_pkce_config,
+                is_placeholder_client_id,
+            )
+
+            pkce_config = build_pkce_config(plugin_id, spec.auth)
+            if is_placeholder_client_id(pkce_config.client_id):
+                raise HTTPException(
+                    status_code=409,
+                    detail=placeholder_client_detail(plugin_id, spec, own_client_hint=True),
+                )
+            handler = PkceLoopbackHandler(pkce_config)
+        else:
             raise HTTPException(
-                status_code=400, detail="Enter a valid Home Assistant address."
-            ) from None
-    elif isinstance(spec.auth, HostedMcpOAuthDcrAuth):
-        handler = _build_dcr_handler(plugin_id, spec.auth)
-    elif spec.auth.mode == "local":
-        if plugin_id != "amd_gpu" or spec.source != "seed":
-            raise HTTPException(status_code=400, detail="Unknown local connector")
-        from dodaios.marketplace.amd_mcp import read_amd_status
-
-        try:
-            await asyncio.to_thread(read_amd_status)
-        except RuntimeError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        TokenStore().save(plugin_id, Tokens(access="local-enabled"))
-        _refresh_plugin_in_live_registry(plugin_id)
-        return {"kind": "local", "plugin_id": plugin_id, "state": "connected"}
-    elif isinstance(spec.auth, HostedMcpOpenAuth):
-        # No sign-in to run: one answered handshake is the whole connect, so
-        # "Connected" is never shown for a server that is down or now wants
-        # credentials it did not want when it was added.
-        from dodaios.marketplace.custom_connector import ConnectorError, probe_connector
-
-        try:
-            probe = await probe_connector(spec.auth.mcp_url)
-        except ConnectorError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        if probe.auth != "none":
-            raise HTTPException(
-                status_code=409,
+                status_code=400,
                 detail=(
-                    f"{spec.display_name} now asks for sign-in. Remove it and add it "
-                    "again so the new sign-in is detected."
+                    f"plugin {plugin_id!r} uses auth mode {spec.auth.mode!r} "
+                    "which is not yet wired to /connect/start. Supported: "
+                    "hosted_mcp_oauth_dcr, hosted_mcp_open, oauth_device_flow, "
+                    "oauth_pkce_loopback."
                 ),
             )
-        TokenStore().save(plugin_id, Tokens(access="open"))
-        _refresh_plugin_in_live_registry(plugin_id)
-        return {"kind": "local", "plugin_id": plugin_id, "state": "connected"}
-    elif isinstance(spec.auth, OAuthDeviceFlowAuth):
-        from dodaios.marketplace.connect_helpers import is_placeholder_client_id
-        from dodaios.marketplace.publisher_clients import resolve_publisher_client
 
-        device_client_id, _, _ = resolve_publisher_client(plugin_id, spec.auth.client_id, None)
-        if is_placeholder_client_id(device_client_id):
-            detail = (
-                f"oauth client not configured for plugin {plugin_id!r}: no "
-                "publisher-provisioned shared client is installed yet and "
-                "the shipped catalog carries only a placeholder client_id. "
-                "This is a provisioning task for the project, not setup "
-                "work for you — see the plugin's audit entry."
-            )
-            if isinstance(getattr(spec, "fallback_auth", None), PatPasteAuth):
-                detail += (
-                    " Meanwhile you can connect with a provider-issued token "
-                    "via the dialog's token fallback."
-                )
-            raise HTTPException(status_code=409, detail=detail)
-        handler = DeviceFlowHandler(
-            DeviceFlowConfig(
-                plugin_id=plugin_id,
-                device_url=spec.auth.device_url,
-                verify_url=spec.auth.verify_url,
-                token_url=spec.auth.token_url,
-                client_id=device_client_id,
-                scopes=list(spec.auth.scopes),
-            )
-        )
-    elif isinstance(spec.auth, OAuthPkceLoopbackAuth):
-        # Resolve the effective client from secrets so a reconnect uses the
-        # operator's real Google client, not the catalog placeholder (the same
-        # resolution the refresh scheduler uses — connect/refresh stay in sync).
-        # The shared builder also routes a shipped client's token exchange
-        # through its broker when the provider demands a secret.
-        from dodaios.marketplace.connect_helpers import (
-            build_pkce_config,
-            is_placeholder_client_id,
-        )
-
-        pkce_config = build_pkce_config(plugin_id, spec.auth)
-        if is_placeholder_client_id(pkce_config.client_id):
-            detail = (
-                f"oauth client not configured for plugin {plugin_id!r}: no "
-                "publisher-provisioned shared client is installed yet and "
-                "the shipped catalog carries only a placeholder client_id. "
-                "This is a provisioning task for the project, not setup "
-                "work for you — see the plugin's audit entry. Experts can "
-                "still use the dialog's 'Use your own OAuth client' "
-                "section with a self-registered app, then retry."
-            )
-            if isinstance(getattr(spec, "fallback_auth", None), PatPasteAuth):
-                detail += (
-                    " Meanwhile you can connect with a provider-issued token "
-                    "via the dialog's token fallback."
-                )
-            raise HTTPException(status_code=409, detail=detail)
-        handler = PkceLoopbackHandler(pkce_config)
-    else:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"plugin {plugin_id!r} uses auth mode {spec.auth.mode!r} "
-                "which is not yet wired to /connect/start. Supported: "
-                "hosted_mcp_oauth_dcr, hosted_mcp_open, oauth_device_flow, "
-                "oauth_pkce_loopback."
-            ),
-        )
-
-    try:
-        session = await handler.start(spec)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("plugin %s connect/start failed (%s)", plugin_id, type(exc).__name__)
-        raise HTTPException(
-            status_code=502,
-            detail=sanitize_provider_error(str(exc)),
-        ) from exc
+        try:
+            session = await handler.start(spec)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("plugin %s connect/start failed (%s)", plugin_id, type(exc).__name__)
+            raise HTTPException(
+                status_code=502,
+                detail=sanitize_provider_error(str(exc)),
+            ) from exc
 
     registry = get_registry()
     registry.put(handler, session)
@@ -1428,6 +1462,7 @@ async def community_refresh(request: Request, response: Response) -> dict[str, A
 _MAX_CONTENT_BYTES = 256 * 1024
 # The same quarter hour the index itself caches for: reopening a card is free.
 _CONTENT_TTL_SECONDS = 900.0
+_CONTENT_CACHE_MAX_ENTRIES = 128
 _content_cache: dict[str, tuple[float, str, bool]] = {}
 
 
@@ -1476,7 +1511,14 @@ async def _download_text(raw_url: str, *, transport: Any = None) -> tuple[str, b
     # errors="replace": one broken byte must not hide the whole file, which is
     # the only thing this route exists to show.
     text = b"".join(chunks).decode("utf-8", errors="replace")
-    _content_cache[raw_url] = (time.time(), text, truncated)
+    now = time.time()
+    if len(_content_cache) >= _CONTENT_CACHE_MAX_ENTRIES:
+        expired = [k for k, v in _content_cache.items() if (now - v[0]) >= _CONTENT_TTL_SECONDS]
+        for k in expired:
+            _content_cache.pop(k, None)
+        while len(_content_cache) >= _CONTENT_CACHE_MAX_ENTRIES:
+            _content_cache.pop(next(iter(_content_cache)), None)
+    _content_cache[raw_url] = (now, text, truncated)
     return text, truncated
 
 

@@ -71,6 +71,19 @@ export function threadTitle(session: Pick<AgentChatSession, "title" | "cli_title
   return compactTitle(raw) || translate("ide_threads.new_thread");
 }
 
+/**
+ * Whether a coding thread is still showing its provisional prompt preview while
+ * waiting for its coding agent to generate a native title.
+ */
+export function isThreadTitlePending(
+  session: Pick<AgentChatSession, "cli_title" | "title_pending" | "running" | "message_count"> | null | undefined,
+): boolean {
+  if (!session) return false;
+  if (session.cli_title?.trim()) return false;
+  if (typeof session.title_pending === "boolean") return session.title_pending;
+  return Boolean(session.running && session.message_count > 0);
+}
+
 const GITHUB_ITEM = /\bhttps?:\/\/(?:www\.)?github\.com\/[\w.-]+\/[\w.-]+\/(issues|pull)\/(\d+)\S*/gi;
 const ANY_URL = /\bhttps?:\/\/(?:www\.)?([^\s/]+)\S*/gi;
 

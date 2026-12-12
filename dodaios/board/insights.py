@@ -21,8 +21,11 @@ Days are LOCAL calendar days, like every other streak in the app.
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
+import os
 import sqlite3
+import tempfile
 import threading
 import time
 from collections import defaultdict
@@ -47,6 +50,29 @@ SERIES_DAYS = 371
 
 #: Seconds a computed picture is reused before the stores are read again.
 CACHE_TTL_S = 30.0
+
+#: Schema version for the on-disk insights snapshot cache.
+_SNAPSHOT_VERSION = 1
+
+#: Filename written alongside ``board_db`` so cold starts answer immediately.
+_SNAPSHOT_FILENAME = "insights_snapshot.json"
+
+#: Keys required for an on-disk snapshot to be considered structurally valid.
+_SNAPSHOT_REQUIRED_KEYS = frozenset(
+    {
+        "generated_at",
+        "reference",
+        "dictation",
+        "voice",
+        "chats",
+        "agents",
+        "days",
+        "punch_card",
+        "trend",
+        "streak",
+        "records",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,22 +170,125 @@ class _Day:
 
 
 class BoardInsights:
-    """Builds the Board's picture from the stores in ``sources``. Thread-safe."""
+    """Builds the Board's picture from the stores in ``sources``. Thread-safe.
 
-    def __init__(self, sources: InsightSources) -> None:
+    Uses stale-while-revalidate plus an on-disk snapshot next to ``board_db``
+    so callers never wait on multi-hundred-megabyte SQLite scans after the
+    first snapshot exists.
+    """
+
+    def __init__(
+        self, sources: InsightSources, *, snapshot_path: Path | None = None
+    ) -> None:
         self._sources = sources
+        self._snapshot_path = (
+            Path(snapshot_path)
+            if snapshot_path is not None
+            else (
+                Path(sources.board_db).parent / _SNAPSHOT_FILENAME
+                if sources.board_db is not None
+                else None
+            )
+        )
         self._lock = threading.Lock()
         self._cached: dict[str, Any] | None = None
         self._cached_at = 0.0
+        self._refreshing = False
 
     def get(self, *, max_age_s: float = CACHE_TTL_S) -> dict[str, Any]:
+        if max_age_s <= 0:
+            picture = self.build()
+            with self._lock:
+                self._cached = picture
+                self._cached_at = time.monotonic()
+            self._save_snapshot(picture)
+            return picture
+
         with self._lock:
             now = time.monotonic()
-            if self._cached is not None and now - self._cached_at < max_age_s:
+            if self._cached is not None:
+                if now - self._cached_at >= max_age_s:
+                    self._start_background_refresh_locked()
                 return self._cached
+
+            snapshot = self._load_snapshot()
+            if snapshot is not None:
+                self._cached = snapshot
+                self._cached_at = 0.0
+                self._start_background_refresh_locked()
+                return snapshot
+
             picture = self.build()
-            self._cached, self._cached_at = picture, now
-            return picture
+            self._cached = picture
+            self._cached_at = time.monotonic()
+        self._save_snapshot(picture)
+        return picture
+
+    def _start_background_refresh_locked(self) -> None:
+        if self._refreshing:
+            return
+        self._refreshing = True
+        thread = threading.Thread(
+            target=self._refresh_worker,
+            name="board-insights-refresh",
+            daemon=True,
+        )
+        thread.start()
+
+    def _refresh_worker(self) -> None:
+        try:
+            picture = self.build()
+            with self._lock:
+                self._cached = picture
+                self._cached_at = time.monotonic()
+            self._save_snapshot(picture)
+        except (OSError, sqlite3.Error, ValueError):
+            log.warning("Board insights: background refresh failed", exc_info=True)
+        finally:
+            with self._lock:
+                self._refreshing = False
+
+    def _load_snapshot(self) -> dict[str, Any] | None:
+        path = self._snapshot_path
+        if path is None or not path.is_file():
+            return None
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            log.debug("Board insights: ignoring unreadable snapshot %s", path, exc_info=True)
+            return None
+        if not isinstance(payload, dict) or payload.get("version") != _SNAPSHOT_VERSION:
+            return None
+        picture = payload.get("picture")
+        if not isinstance(picture, dict) or not _SNAPSHOT_REQUIRED_KEYS.issubset(picture):
+            return None
+        return picture
+
+    def _save_snapshot(self, picture: dict[str, Any]) -> None:
+        path = self._snapshot_path
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = json.dumps(
+                {"version": _SNAPSHOT_VERSION, "picture": picture},
+                separators=(",", ":"),
+            )
+            fd, tmp_name = tempfile.mkstemp(
+                prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+            )
+            replaced = False
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(data)
+                os.replace(tmp_name, path)
+                replaced = True
+            finally:
+                if not replaced:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp_name)
+        except OSError:
+            log.debug("Board insights: could not persist snapshot %s", path, exc_info=True)
 
     # ------------------------------------------------------------------
 
@@ -376,21 +505,26 @@ class BoardInsights:
                         days[_local_day(int(first_ms))].agent_sessions += 1
                         if int(first_ms) >= cutoff_ms:
                             item["sessions_30d"] += 1
-                for agent, day, turns in conn.execute(
-                    "SELECT agent, strftime('%Y-%m-%d', ts_ms / 1000, 'unixepoch', 'localtime'), "
-                    "COUNT(*) FROM cli_turns WHERE ts_ms > 0 GROUP BY 1, 2"
+                cutoff_day = (today - timedelta(days=29)).isoformat()
+                # Every IANA timezone offset since 1970 is a multiple of 15 min,
+                # so bucketing by 900_000 ms preserves local date, weekday and
+                # hour while avoiding ~1M per-row strftime() calls in SQLite.
+                slot_cache: dict[int, tuple[str, int, int]] = {}
+                for agent, bucket, turns in conn.execute(
+                    "SELECT agent, ts_ms / 900000, COUNT(*) "
+                    "FROM cli_turns WHERE ts_ms > 0 GROUP BY 1, 2"
                 ):
-                    days[day].agent_turns += int(turns)
-                    if day >= (today - timedelta(days=29)).isoformat() and agent in items:
-                        items[agent]["turns_30d"] += int(turns)
-                for weekday, hour, turns in conn.execute(
-                    "SELECT "
-                    "CAST(strftime('%w', ts_ms / 1000, 'unixepoch', 'localtime') AS INTEGER), "
-                    "CAST(strftime('%H', ts_ms / 1000, 'unixepoch', 'localtime') AS INTEGER), "
-                    "COUNT(*) FROM cli_turns WHERE ts_ms > 0 GROUP BY 1, 2"
-                ):
-                    # SQLite counts Sunday as 0; the punch card is Monday-first.
-                    punch[(int(weekday) + 6) % 7][int(hour)] += int(turns)
+                    slot = slot_cache.get(bucket)
+                    if slot is None:
+                        moment = datetime.fromtimestamp(int(bucket) * 900).astimezone()
+                        slot = (moment.date().isoformat(), moment.weekday(), moment.hour)
+                        slot_cache[bucket] = slot
+                    day, weekday, hour = slot
+                    count = int(turns)
+                    days[day].agent_turns += count
+                    if day >= cutoff_day and agent in items:
+                        items[agent]["turns_30d"] += count
+                    punch[weekday][hour] += count
                 out["items"] = sorted(
                     items.values(), key=lambda r: (-r["sessions"], -r["turns"], r["agent"])
                 )

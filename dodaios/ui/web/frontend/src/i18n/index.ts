@@ -1,9 +1,10 @@
 /**
  * In-house i18n for the desktop app.
  *
- * The small Zustand implementation avoids a framework dependency. English is
- * part of the first render; the other interface languages load on demand so
- * their full dictionaries do not delay the default startup path.
+ * The small Zustand implementation avoids a framework dependency. Only the
+ * `core` English partition (~62 KB) rides in the startup bundle; the remaining
+ * namespaces are sliced into topic-scoped lazy partitions by Vite's
+ * `localeSplitter` plugin and load on demand for the active language only.
  *
  * Usage:
  *   import { useT } from "@/i18n";
@@ -20,8 +21,12 @@
  */
 import { useCallback, useEffect } from "react";
 import { create } from "zustand";
-import enJson from "./locales/en.json";
+import enCoreJson from "virtual:i18n-partition/core/en";
 import { useEventStore } from "@/store/events";
+import {
+  classifyLocaleNamespace,
+  type DeferredLocalePartition,
+} from "./localePartitions";
 
 export type UiLanguage = "en" | "de" | "es" | "zh" | "pt";
 // "auto" mirrors the user's input language; the rest hard-pin the reply language.
@@ -76,22 +81,104 @@ function isSttLanguage(v: unknown): v is SttLanguage {
 }
 
 const RESOURCES: Record<UiLanguage, Record<string, unknown>> = {
-  en: enJson as Record<string, unknown>,
-  de: enJson as Record<string, unknown>,
-  es: enJson as Record<string, unknown>,
-  zh: enJson as Record<string, unknown>,
-  pt: enJson as Record<string, unknown>,
+  en: enCoreJson,
+  de: enCoreJson,
+  es: enCoreJson,
+  zh: enCoreJson,
+  pt: enCoreJson,
 };
 
 type LazyUiLanguage = Exclude<UiLanguage, "en">;
 
 const UI_LOCALE_LOADERS: Record<LazyUiLanguage, () => Promise<unknown>> = {
-  de: () => import("./locales/de.json"),
-  es: () => import("./locales/es.json"),
-  zh: () => import("./locales/zh.json"),
-  pt: () => import("./locales/pt.json"),
+  de: () => import("virtual:i18n-partition/core/de"),
+  es: () => import("virtual:i18n-partition/core/es"),
+  zh: () => import("virtual:i18n-partition/core/zh"),
+  pt: () => import("virtual:i18n-partition/core/pt"),
 };
 const UI_LOCALE_PROMISES: Partial<Record<LazyUiLanguage, Promise<void>>> = {};
+
+const DEFERRED_PARTITION_LOADERS: Record<
+  DeferredLocalePartition,
+  Record<UiLanguage, () => Promise<unknown>>
+> = {
+  ide: {
+    en: () => import("virtual:i18n-partition/ide/en"),
+    de: () => import("virtual:i18n-partition/ide/de"),
+    es: () => import("virtual:i18n-partition/ide/es"),
+    zh: () => import("virtual:i18n-partition/ide/zh"),
+    pt: () => import("virtual:i18n-partition/ide/pt"),
+  },
+  settings: {
+    en: () => import("virtual:i18n-partition/settings/en"),
+    de: () => import("virtual:i18n-partition/settings/de"),
+    es: () => import("virtual:i18n-partition/settings/es"),
+    zh: () => import("virtual:i18n-partition/settings/zh"),
+    pt: () => import("virtual:i18n-partition/settings/pt"),
+  },
+  extensions: {
+    en: () => import("virtual:i18n-partition/extensions/en"),
+    de: () => import("virtual:i18n-partition/extensions/de"),
+    es: () => import("virtual:i18n-partition/extensions/es"),
+    zh: () => import("virtual:i18n-partition/extensions/zh"),
+    pt: () => import("virtual:i18n-partition/extensions/pt"),
+  },
+  workspace: {
+    en: () => import("virtual:i18n-partition/workspace/en"),
+    de: () => import("virtual:i18n-partition/workspace/de"),
+    es: () => import("virtual:i18n-partition/workspace/es"),
+    zh: () => import("virtual:i18n-partition/workspace/zh"),
+    pt: () => import("virtual:i18n-partition/workspace/pt"),
+  },
+  misc: {
+    en: () => import("virtual:i18n-partition/misc/en"),
+    de: () => import("virtual:i18n-partition/misc/de"),
+    es: () => import("virtual:i18n-partition/misc/es"),
+    zh: () => import("virtual:i18n-partition/misc/zh"),
+    pt: () => import("virtual:i18n-partition/misc/pt"),
+  },
+};
+
+const REQUESTED_PARTITIONS = new Set<DeferredLocalePartition>();
+const PARTITION_PROMISES = new Map<string, Promise<void>>();
+const LOADED_PARTITION_LANGS = new Set<string>();
+
+function loadDeferredPartitionForLang(
+  partition: DeferredLocalePartition,
+  lang: UiLanguage,
+): Promise<void> {
+  const key = `${partition}:${lang}`;
+  if (LOADED_PARTITION_LANGS.has(key)) return Promise.resolve();
+  const existing = PARTITION_PROMISES.get(key);
+  if (existing) return existing;
+  const promise = DEFERRED_PARTITION_LOADERS[partition][lang]()
+    .then((mod) => {
+      const dict = unwrapModule(mod);
+      if (Object.keys(dict).length > 0) {
+        EXTRA[lang].push(dict);
+      }
+      LOADED_PARTITION_LANGS.add(key);
+      useI18nStore.setState((state) => ({ chunkRevision: state.chunkRevision + 1 }));
+    })
+    .catch((error: unknown) => {
+      PARTITION_PROMISES.delete(key);
+      console.warn(`Locale partition "${partition}" (${lang}) could not be loaded`, error);
+    });
+  PARTITION_PROMISES.set(key, promise);
+  return promise;
+}
+
+/** Load one deferred partition for `lang` (and English fallback when non-English). */
+export function loadDeferredLocalePartition(
+  partition: DeferredLocalePartition,
+  lang: UiLanguage = useI18nStore.getState().ui,
+): Promise<void> {
+  REQUESTED_PARTITIONS.add(partition);
+  const targets: UiLanguage[] = lang === "en" ? ["en"] : [lang, "en"];
+  return Promise.all(targets.map((l) => loadDeferredPartitionForLang(partition, l))).then(
+    () => undefined,
+  );
+}
 
 /**
  * The interface dictionary for `lang` as it is resident right now — English
@@ -103,15 +190,31 @@ export function uiDictionary(lang: UiLanguage): Record<string, unknown> {
 
 /** Load a selected interface dictionary once and refresh mounted translations. */
 export function loadUiLocale(lang: UiLanguage): Promise<void> {
-  if (lang === "en") return Promise.resolve();
+  // Also hydrate any previously requested lazy chunks and deferred partitions
+  // for the newly active language so switching languages never leaves views stale.
+  const hydrateExtras = () => {
+    const tasks: Promise<void>[] = [];
+    for (const chunk of REQUESTED_CHUNKS) {
+      tasks.push(loadLocaleChunkForLang(chunk, lang));
+    }
+    for (const partition of REQUESTED_PARTITIONS) {
+      tasks.push(loadDeferredPartitionForLang(partition, lang));
+    }
+    return tasks.length > 0 ? Promise.all(tasks).then(() => undefined) : Promise.resolve();
+  };
+
+  if (lang === "en") return hydrateExtras();
   if (UI_LOCALE_PROMISES[lang]) return UI_LOCALE_PROMISES[lang];
-  const pending = UI_LOCALE_LOADERS[lang]().then((module) => {
-    RESOURCES[lang] = unwrapModule(module);
-    useI18nStore.setState((state) => ({ chunkRevision: state.chunkRevision + 1 }));
-  }).catch((error: unknown) => {
-    delete UI_LOCALE_PROMISES[lang];
-    throw error;
-  });
+  const pending = UI_LOCALE_LOADERS[lang]()
+    .then((module) => {
+      RESOURCES[lang] = unwrapModule(module);
+      useI18nStore.setState((state) => ({ chunkRevision: state.chunkRevision + 1 }));
+      return hydrateExtras();
+    })
+    .catch((error: unknown) => {
+      delete UI_LOCALE_PROMISES[lang];
+      throw error;
+    });
   UI_LOCALE_PROMISES[lang] = pending;
   return pending;
 }
@@ -119,13 +222,12 @@ export function loadUiLocale(lang: UiLanguage): Promise<void> {
 /**
  * Locale chunks that load on demand.
  *
- * English rides in the startup bundle; German, Spanish, Chinese and Portuguese
- * load on demand.
+ * Only the `core` English partition rides in the startup bundle; German,
+ * Spanish, Chinese and Portuguese load on demand.
  * A section nobody opens on start — the marketplace's publish studio, say —
- * keeps its strings in
- * `locales/<chunk>/<lang>.json` and asks for them with `useLocaleChunk` when
- * it mounts. Until the chunk has arrived, `t()` returns the key, so a view
- * that cares waits for `ready` before it paints.
+ * keeps its strings in `locales/<chunk>/<lang>.json` and asks for them with
+ * `useLocaleChunk` when it mounts. Only the active language (+ English fallback
+ * when non-English) is fetched, never all five languages at once.
  */
 export type LocaleChunk =
   | "chat_tools"
@@ -225,7 +327,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/computers/zh.json"),
     pt: () => import("./locales/computers/pt.json"),
   },
-  // First-run guide and app tour: read on one boot, then only on a replay.
   onboarding: {
     en: () => import("./locales/onboarding/en.json"),
     de: () => import("./locales/onboarding/de.json"),
@@ -233,8 +334,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/onboarding/zh.json"),
     pt: () => import("./locales/onboarding/pt.json"),
   },
-  // The node editors (a sheet, deck, document, page, dashboard or clip in Edit):
-  // several hundred strings that only an open editor reads.
   node_editors: {
     en: () => import("./locales/node_editors/en.json"),
     de: () => import("./locales/node_editors/de.json"),
@@ -242,7 +341,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/node_editors/zh.json"),
     pt: () => import("./locales/node_editors/pt.json"),
   },
-  // The appshot editor: opened from a capture, never on start.
   appshot_editor: {
     en: () => import("./locales/appshot_editor/en.json"),
     de: () => import("./locales/appshot_editor/de.json"),
@@ -250,7 +348,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/appshot_editor/zh.json"),
     pt: () => import("./locales/appshot_editor/pt.json"),
   },
-  // The provider page (Settings → API Keys).
   providers: {
     en: () => import("./locales/providers/en.json"),
     de: () => import("./locales/providers/de.json"),
@@ -258,7 +355,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/providers/zh.json"),
     pt: () => import("./locales/providers/pt.json"),
   },
-  // A pane's "Review changes" dialog: opened from its title bar, never on start.
   custom_cli: {
     en: () => import("./locales/custom_cli/en.json"),
     de: () => import("./locales/custom_cli/de.json"),
@@ -273,7 +369,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/pane_review/zh.json"),
     pt: () => import("./locales/pane_review/pt.json"),
   },
-  // The Memory section (the vault reader, map and editor).
   memory: {
     en: () => import("./locales/memory/en.json"),
     de: () => import("./locales/memory/de.json"),
@@ -281,7 +376,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/memory/zh.json"),
     pt: () => import("./locales/memory/pt.json"),
   },
-  // "Built for you": what the self-building loop made, opened from its nav row.
   self_build: {
     en: () => import("./locales/self_build/en.json"),
     de: () => import("./locales/self_build/de.json"),
@@ -289,7 +383,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/self_build/zh.json"),
     pt: () => import("./locales/self_build/pt.json"),
   },
-  // Factory: the walkable works. Its signs, consoles and handheld are all in this chunk.
   factory: {
     en: () => import("./locales/factory/en.json"),
     de: () => import("./locales/factory/de.json"),
@@ -297,7 +390,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/factory/zh.json"),
     pt: () => import("./locales/factory/pt.json"),
   },
-  // Self-improvement: what the assistant measured and changed in itself, opened from its nav row.
   self_improvement: {
     en: () => import("./locales/self_improvement/en.json"),
     de: () => import("./locales/self_improvement/de.json"),
@@ -305,7 +397,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/self_improvement/zh.json"),
     pt: () => import("./locales/self_improvement/pt.json"),
   },
-  // The learning book: one page over the four learning loops, opened from its nav row.
   learning_book: {
     en: () => import("./locales/learning_book/en.json"),
     de: () => import("./locales/learning_book/de.json"),
@@ -313,7 +404,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/learning_book/zh.json"),
     pt: () => import("./locales/learning_book/pt.json"),
   },
-  // Folio: the proposals, runs and reviews of the build loop, opened from its rail icon.
   folio: {
     en: () => import("./locales/folio/en.json"),
     de: () => import("./locales/folio/de.json"),
@@ -321,9 +411,6 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/folio/zh.json"),
     pt: () => import("./locales/folio/pt.json"),
   },
-  // Settings → Trust and privacy: the rules page and the "what it knows" overview.
-  // The nav label and the undo toast ride in the startup bundle (`trust.*` in
-  // the main files); everything else waits for this chunk.
   trust: {
     en: () => import("./locales/trust/en.json"),
     de: () => import("./locales/trust/de.json"),
@@ -331,64 +418,77 @@ const CHUNK_LOADERS: Record<LocaleChunk, Record<UiLanguage, () => Promise<unknow
     zh: () => import("./locales/trust/zh.json"),
     pt: () => import("./locales/trust/pt.json"),
   },
-  // The Voice section. One file per tab and language (`voice/<tab>.<lang>.json`),
-  // every key under the `voiceui` root.
   voice: { en: voiceLocale("en"), de: voiceLocale("de"), es: voiceLocale("es"), zh: voiceLocale("zh"), pt: voiceLocale("pt") },
 };
 
 const EXTRA: Record<UiLanguage, Record<string, unknown>[]> = { en: [], de: [], es: [], zh: [], pt: [] };
-const CHUNK_PROMISES: Partial<Record<LocaleChunk, Promise<void>>> = {};
+const REQUESTED_CHUNKS = new Set<LocaleChunk>();
+const CHUNK_LANG_PROMISES = new Map<string, Promise<void>>();
+const LOADED_CHUNK_LANGS = new Set<string>();
 
 function unwrapModule(mod: unknown): Record<string, unknown> {
   const m = mod as { default?: Record<string, unknown> };
   return (m.default ?? (mod as Record<string, unknown>)) as Record<string, unknown>;
 }
 
-/** Load one chunk for every language; idempotent, shared across callers. */
-export function loadLocaleChunk(chunk: LocaleChunk): Promise<void> {
-  const pending = CHUNK_PROMISES[chunk];
-  if (pending) return pending;
-  const loaders = CHUNK_LOADERS[chunk];
-  const langs = Object.keys(loaders) as UiLanguage[];
-  const promise = Promise.all(
-    langs.map(async (lang) => [lang, unwrapModule(await loaders[lang]())] as const),
-  )
-    .then((entries) => {
-      for (const [lang, dict] of entries) {
-        EXTRA[lang].push(dict);
-      }
-      LOADED_CHUNKS.add(chunk);
+function loadLocaleChunkForLang(chunk: LocaleChunk, lang: UiLanguage): Promise<void> {
+  const key = `${chunk}:${lang}`;
+  if (LOADED_CHUNK_LANGS.has(key)) return Promise.resolve();
+  const existing = CHUNK_LANG_PROMISES.get(key);
+  if (existing) return existing;
+  const promise = CHUNK_LOADERS[chunk][lang]()
+    .then((mod) => {
+      EXTRA[lang].push(unwrapModule(mod));
+      LOADED_CHUNK_LANGS.add(key);
       // Bump the revision so every `useT` consumer re-renders with the strings.
       useI18nStore.setState((state) => ({ chunkRevision: state.chunkRevision + 1 }));
     })
     .catch((error: unknown) => {
-      delete CHUNK_PROMISES[chunk];
+      CHUNK_LANG_PROMISES.delete(key);
       throw error;
     });
-  CHUNK_PROMISES[chunk] = promise;
+  CHUNK_LANG_PROMISES.set(key, promise);
   return promise;
 }
 
-/** True once `chunk` is resident — for tests and imperative callers. */
-export function isLocaleChunkLoaded(chunk: LocaleChunk): boolean {
-  return LOADED_CHUNKS.has(chunk);
+/**
+ * Load one chunk for the active UI language (+ English fallback if non-English).
+ * Idempotent and shared across callers; never downloads unused languages.
+ */
+export function loadLocaleChunk(
+  chunk: LocaleChunk,
+  lang: UiLanguage = useI18nStore.getState().ui,
+): Promise<void> {
+  REQUESTED_CHUNKS.add(chunk);
+  const targets: UiLanguage[] = lang === "en" ? ["en"] : [lang, "en"];
+  return Promise.all(targets.map((l) => loadLocaleChunkForLang(chunk, l))).then(
+    () => undefined,
+  );
 }
-const LOADED_CHUNKS = new Set<LocaleChunk>();
+
+/** True once `chunk` is resident for the active language — for tests and imperative callers. */
+export function isLocaleChunkLoaded(
+  chunk: LocaleChunk,
+  lang: UiLanguage = useI18nStore.getState().ui,
+): boolean {
+  return LOADED_CHUNK_LANGS.has(`${chunk}:${lang}`) && LOADED_CHUNK_LANGS.has(`${chunk}:en`);
+}
 
 /**
  * Mount-time loader for a view that needs a chunk. Returns `true` once the
- * strings are resident; the view decides whether to wait on it.
+ * strings are resident for the active language; the view decides whether to wait on it.
  */
 export function useLocaleChunk(chunk: LocaleChunk): boolean {
+  const lang = useI18nStore((s) => s.ui);
   const revision = useI18nStore((s) => s.chunkRevision);
   useEffect(() => {
-    void loadLocaleChunk(chunk).catch((error: unknown) => {
+    void loadLocaleChunk(chunk, lang).catch((error: unknown) => {
       console.warn(`Locale chunk "${chunk}" could not be loaded`, error);
     });
-  }, [chunk]);
+  }, [chunk, lang]);
   // `revision` is read so the hook re-evaluates when any chunk lands.
   void revision;
-  return LOADED_CHUNKS.has(chunk);
+  return isLocaleChunkLoaded(chunk, lang);
 }
 
 const UI_KEY = "jarvis.ui.language";
@@ -431,12 +531,6 @@ function readStt(): SttLanguage {
   return "auto";
 }
 
-/**
- * Push the reply language to the backend BrainManager. Fire-and-forget: the UI
- * stays responsive and a transient backend hiccup never blocks the click. The
- * backend is the runtime source of truth — without this call the choice would
- * die in localStorage (the original bug).
- */
 function pushReply(lang: ReplyLanguage): void {
   try {
     void fetch(REPLY_LANGUAGE_ENDPOINT, {
@@ -451,11 +545,6 @@ function pushReply(lang: ReplyLanguage): void {
   }
 }
 
-/**
- * Pull the persisted reply language from the backend and reflect it in the
- * store, so the UI shows the real boot default after a restart. Call once on
- * app mount. On failure the localStorage value (already in the store) stands.
- */
 export async function hydrateReplyLanguage(): Promise<void> {
   const epoch = replyWriteEpoch;
   try {
@@ -472,11 +561,6 @@ export async function hydrateReplyLanguage(): Promise<void> {
   }
 }
 
-/**
- * Push the STT recognition language to the backend. Fire-and-forget. Persists to
- * jarvis.toml [stt].language; applies on the next voice restart (the STT provider
- * is built once at voice bootstrap), so the UI hints at a restart after a change.
- */
 function pushStt(lang: SttLanguage): void {
   try {
     void fetch(STT_LANGUAGE_ENDPOINT, {
@@ -491,16 +575,6 @@ function pushStt(lang: SttLanguage): void {
   }
 }
 
-/**
- * Pull the persisted STT recognition language AND the list of languages the
- * recogniser accepts from the backend, and reflect both so the UI shows the real
- * boot default. Call once on the Languages view mount. On failure the
- * localStorage value (already in the store) stands.
- *
- * The option list is fetched rather than hardcoded: it is every language the
- * recogniser understands, and a copy kept here would drift from the backend's
- * (AP-4) the first time one is added.
- */
 export async function hydrateSttLanguage(): Promise<void> {
   const epoch = sttWriteEpoch;
   try {
@@ -520,11 +594,6 @@ export async function hydrateSttLanguage(): Promise<void> {
   }
 }
 
-/**
- * Push the interface (display) language to the backend. The UI language is now
- * backend-backed (not just localStorage) so a voice command / the Control API
- * can change it and every open client switches live. Fire-and-forget.
- */
 function pushUi(lang: UiLanguage): void {
   try {
     void fetch(UI_LANGUAGE_ENDPOINT, {
@@ -539,11 +608,6 @@ function pushUi(lang: UiLanguage): void {
   }
 }
 
-/**
- * Pull the persisted interface language from the backend and reflect it (so a
- * voice/Control-API change made while the app was closed, or on another client,
- * shows up). Called on mount and when a ConfigReloaded for ui.language arrives.
- */
 export async function hydrateUiLanguage(): Promise<void> {
   const epoch = uiWriteEpoch;
   try {
@@ -560,12 +624,6 @@ export async function hydrateUiLanguage(): Promise<void> {
   }
 }
 
-/**
- * Mirror the interface language onto `<html lang>`. Chinese text falls back to
- * a system font, and the tag is what makes the browser pick Simplified Chinese
- * glyphs instead of another CJK locale's forms. Portuguese is European
- * Portuguese, so it is tagged `pt-PT` rather than the bare `pt`.
- */
 function applyDocumentLanguage(lang: UiLanguage): void {
   try {
     document.documentElement.lang = lang === "zh" ? "zh-CN" : lang === "pt" ? "pt-PT" : lang;
@@ -609,8 +667,6 @@ export const useI18nStore = create<I18nState>((set) => ({
     void loadUiLocale(lang).catch((error: unknown) => {
       console.warn("Interface language could not be loaded", error);
     });
-    // Default: propagate to the backend (the new source of truth). The WS
-    // handler and hydrate pass push:false to avoid a GET/PUT echo loop.
     if (opts?.push !== false) {
       pushUi(lang);
     }
@@ -625,8 +681,6 @@ export const useI18nStore = create<I18nState>((set) => ({
       /* ignore */
     }
     set({ reply: lang });
-    // Default: propagate to the backend. Hydrate passes push:false to avoid a
-    // GET→PUT echo loop.
     if (opts?.push !== false) {
       pushReply(lang);
     }
@@ -641,8 +695,6 @@ export const useI18nStore = create<I18nState>((set) => ({
       /* ignore */
     }
     set({ stt: lang });
-    // Default: propagate to the backend. Hydrate passes push:false to avoid a
-    // GET→PUT echo loop.
     if (opts?.push !== false) {
       pushStt(lang);
     }
@@ -651,7 +703,9 @@ export const useI18nStore = create<I18nState>((set) => ({
 
 /**
  * Resolve a key from the active language, then English, then the key itself.
- * A failed optional dictionary load never renders an undefined label.
+ * If the key lives in a deferred partition that has not loaded yet, trigger
+ * its on-demand load for the active language (+ English fallback) so all
+ * `useT` consumers re-render automatically when the chunk arrives.
  */
 function resolve(lang: UiLanguage, key: string): string {
   const parts = key.split(".");
@@ -673,54 +727,33 @@ function resolve(lang: UiLanguage, key: string): string {
     }
     return null;
   };
-  return (
+  const hit =
     tryLookup(RESOURCES[lang]) ??
     tryChunks(lang) ??
     tryLookup(RESOURCES.en) ??
-    tryChunks("en") ??
-    key
-  );
+    tryChunks("en");
+  if (hit !== null) return hit;
+
+  const partition = classifyLocaleNamespace(parts[0] ?? "");
+  if (partition !== "core") {
+    void loadDeferredLocalePartition(partition, lang);
+  }
+  return key;
 }
 
-// The assistant-name token. Any locale value referring to the assistant by name
-// uses `{name}` instead of a hardcoded "Jarvis", so a rename (the configurable
-// assistant identity) propagates to EVERY translated string — headings, profile
-// copy, onboarding, etc. — through one substitution. Non-collision verified:
-// no other locale value contains a literal "{name}" (numeric placeholders use
-// the `{0}` form). The substitution is a no-op for strings without the token.
 const NAME_TOKEN = /\{name\}/g;
 
 export function interpolateName(text: string, name: string): string {
   if (!name || !text.includes("{name}")) return text;
-  // Function replacer avoids String.prototype.replace interpreting `$&`, `$1`, `$$`
-  // inside a user-chosen assistant name.
   return text.replace(NAME_TOKEN, () => name);
 }
 
-/**
- * Imperative, non-hook translate accessor.
- *
- * `useT` is a React hook and is illegal outside a component body (class
- * components, module-level helpers). This reads the current UI language from
- * the store directly — the same pattern the codebase already uses via
- * `useEventStore.getState()`. It interpolates the assistant name too, so the
- * `{name}` token works the same as in `useT`.
- */
 export function translate(key: string): string {
   const lang = useI18nStore.getState().ui;
   const name = useEventStore.getState().assistantName;
   return interpolateName(resolve(lang, key), name);
 }
 
-/**
- * Fill `{token}` placeholders in a translated string.
- *
- * The resolver interpolates exactly one token — the assistant's name — and
- * takes no variables, so counts, names and titles are substituted by the view
- * with this helper rather than by widening a resolver every locale and every
- * view depend on. Unknown tokens are left in place, visibly, so a typo in a
- * locale file reads as a bug rather than vanishing.
- */
 export function fill(template: string, vars: Record<string, string | number>): string {
   return template.replace(/\{(\w+)\}/g, (match, key: string) =>
     Object.prototype.hasOwnProperty.call(vars, key) && vars[key] !== undefined
@@ -737,11 +770,8 @@ if (initialUi !== "en") {
 
 export function useT(): (key: string) => string {
   const lang = useI18nStore((s) => s.ui);
-  // Re-render when a lazy locale chunk lands, so keys turn into strings.
+  // Re-render when a lazy locale chunk or deferred partition lands.
   const chunkRevision = useI18nStore((s) => s.chunkRevision);
-  // Reactive: every t() consumer re-renders when the assistant name changes,
-  // so a Settings rename live-updates the whole UI. Selector-scoped, so other
-  // store mutations (voiceState, transcript, …) do NOT trigger a re-render.
   const assistantName = useEventStore((s) => s.assistantName);
   return useCallback(
     (key: string) => {
@@ -764,7 +794,6 @@ export function useSttLanguage(): SttLanguage {
   return useI18nStore((s) => s.stt);
 }
 
-/** Languages the recogniser accepts (from the backend; "auto" until it loads). */
 export function useSttLanguageOptions(): readonly string[] {
   return useI18nStore((s) => s.sttOptions);
 }

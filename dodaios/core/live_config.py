@@ -49,3 +49,10 @@ class LiveConfig(BaseModel):
                 "reasoning_effort": self.subscription_reasoning_effort,
             }
         )
+
+
+#: Every ``JARVIS__LIVE__*`` env key mirrored by the drift guard from ``[live]``.
+#: Derived directly from ``LiveConfig`` so future fields cannot drift out of sync.
+LIVE_PERSISTED_ENV_KEYS: tuple[str, ...] = tuple(
+    f"JARVIS__LIVE__{field_name.upper()}" for field_name in LiveConfig.model_fields
+)

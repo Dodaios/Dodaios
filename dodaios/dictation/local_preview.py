@@ -712,7 +712,11 @@ class LocalPreviewTranscriber:
 
     def set_idle_release(self, seconds: float) -> None:
         """How long the engine may sit unused before it is released; 0 = never."""
-        self._idle.idle_s = max(0.0, float(seconds))
+        new_s = max(0.0, float(seconds))
+        changed = self._idle.idle_s != new_s
+        self._idle.idle_s = new_s
+        if changed and self._idle.watching:
+            self._idle.arm()
 
     def restart_if_released(self) -> None:
         """A dictation is starting: bring back an engine the idle release put down.

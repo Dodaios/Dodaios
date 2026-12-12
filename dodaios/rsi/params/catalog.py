@@ -85,10 +85,10 @@ CATALOG: Final[tuple[Param, ...]] = (
         "the first tool call.",
     ),
     Param(
-        "lead.brief_line", 0, 0, 2, step=1, domains=_BRIEF,
-        doc="Which fixed wording of the brief line goes beside every request: 0 as shipped "
-        "(look up the files first, then brief), 1 the same look-up in fewer words, 2 no "
-        "look-up asked for.",
+        "lead.brief_line", 0, 0, 3, step=1, domains=_BRIEF,
+        doc="Which fixed wording of the brief line goes beside every request: 0 lean direct "
+        "briefing (shipped), 1 adds an optional repo-facts look-up hint, 2 ultra-minimal "
+        "shipping/safety defaults only, 3 omitted.",
     ),
 )
 

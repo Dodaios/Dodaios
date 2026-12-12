@@ -101,6 +101,8 @@ def test_expected_builtin_count() -> None:
         "cli-gcloud",
         "dodaios-doc-author",
         "agent-brief",
+        "peer-build",
+        "planner-builder",
     }
     assert base.issubset(set(BUILTIN_SKILL_NAMES)), (
         f"missing base skill(s): {base - set(BUILTIN_SKILL_NAMES)}"
@@ -230,3 +232,27 @@ def test_spotify_play_verb_plus_song_noun_triggers() -> None:
         p for p in patterns if "lied" in (p.pattern or "") and "spotify" not in (p.pattern or "")
     ]
     assert play_noun and not any(p.search(misses) for p in play_noun)
+
+
+@pytest.mark.parametrize(
+    ("slug", "mode_token"),
+    [
+        ("peer-build", 'mode: "peers"'),
+        ("planner-builder", 'mode: "planner_builder"'),
+    ],
+)
+def test_team_build_skills_specifics(slug: str, mode_token: str) -> None:
+    """Team build skills are user-selectable inline guides for the two team thread modes."""
+    skill = parse_skill(builtin_skill_path(slug))
+    fm = skill.frontmatter
+    assert fm is not None
+    assert skill.state == SkillLifecycleState.VALIDATED
+    assert fm.name == slug
+    assert fm.category == "meta"
+    assert fm.execution == "inline"
+    assert fm.triggers == []
+    assert fm.risk_policy.default_tier == "ask"
+    assert fm.when_to_use
+    assert mode_token in skill.body
+    assert "team_thread" in skill.body
+
