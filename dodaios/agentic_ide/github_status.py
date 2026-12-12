@@ -39,6 +39,7 @@ _QUERY = """
 query($owner: String!, $name: String!, $branch: String!, $ref: String!, $prIds: [ID!]!) {
   nodes(ids: $prIds) { ... on PullRequest { ...PR } }
   repository(owner: $owner, name: $name) {
+    main: ref(qualifiedName: "refs/heads/main") { target { oid } }
     ref(qualifiedName: $ref) {
       target { ... on Commit { oid statusCheckRollup { ...Rollup } } }
       associatedPullRequests(first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) {
@@ -59,7 +60,7 @@ query($owner: String!, $name: String!, $number: Int!) {
 """
 _FRAGMENTS = """
 fragment PR on PullRequest {
-  id number url title state isDraft isInMergeQueue headRefName headRefOid createdAt
+  id number url title state isDraft isInMergeQueue headRefName headRefOid createdAt baseRefName
   autoMergeRequest { enabledAt }
   additions deletions
   locked mergeable mergeStateStatus reviewDecision
@@ -84,6 +85,7 @@ class Checkout:
     branch: str
     head: str
     created_at: float = 0
+    dirty: bool | None = None
 
 
 def _git(folder: Path, *args: str) -> str:
@@ -155,7 +157,8 @@ def checkout(folder: str | Path, branch: str = "", created_at: float = 0) -> Che
         path,
         "for-each-ref",
         "--count=1",
-        "--format=%(objectname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(refname)",
+        "--format=%(objectname)%09%(upstream:remotename)%09%(upstream:remoteref)"
+        "%09%(refname)%09%(worktreepath)%09end",
         f"refs/heads/{branch}",
     ).split("\t")
     head, upstream, ref, full_ref = (fields + ["", "", ""])[:4]
@@ -174,7 +177,28 @@ def checkout(folder: str | Path, branch: str = "", created_at: float = 0) -> Che
     remote_branch = (
         ref.removeprefix("refs/heads/") if ref and (not push or push == upstream) else branch
     )
-    return Checkout(repo, remote_branch, head, created_at)
+    dirty = None
+    if head and len(fields) > 4:
+        # Only the worktree holding this branch can have outstanding edits.
+        dirty = False
+        if fields[4]:
+            raw = git_overview._out(
+                [
+                    "--no-optional-locks",
+                    "status",
+                    "--porcelain=v2",
+                    "--branch",
+                    "--untracked-files=normal",
+                    "--ignore-submodules=none",
+                ],
+                Path(fields[4]),
+            )
+            lines = (raw or "").splitlines()
+            if f"# branch.oid {head}" in lines and f"# branch.head {branch}" in lines:
+                dirty = any(not line.startswith("# ") for line in lines)
+            else:
+                dirty = None
+    return Checkout(repo, remote_branch, head, created_at, dirty)
 
 
 @dataclass(slots=True)
@@ -205,6 +229,9 @@ class BranchStatus:
     others: list[BranchStatus] = field(default_factory=list)
     # Branches of the session beyond the ones read from GitHub: the list is "N+".
     more: int = 0
+    publication: str = ""
+    main_sync: str = "unknown"
+    shared_checkout: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -296,15 +323,14 @@ def _apply_snapshot_payload(cached: _Snapshot, target: Checkout, payload: dict[s
     cached.failures = 0
     cached.backoff_until = 0.0
     read = parse_status(target, payload, 0)
-    # Neither a finished pull request nor a branch that exists nowhere
-    # changes from one poll to the next.
-    cached.settled = read.state in SETTLED_STATES or not (read.published or target.head)
+    # Keep checking live local branches even after a merge: main keeps moving.
+    cached.settled = (target.dirty is None and read.state in SETTLED_STATES) or not (
+        read.published or target.head
+    )
     cached.fetched_at = time.time()
 
 
-def _apply_snapshot_error(
-    cached: _Snapshot, cred_id: str, exc: github_link.GitHubError
-) -> None:
+def _apply_snapshot_error(cached: _Snapshot, cred_id: str, exc: github_link.GitHubError) -> None:
     now = time.time()
     cached.reason = str(exc)
     cached.failures += 1
@@ -393,7 +419,9 @@ def _build_repo_batch_query(
     query = (
         f"query({', '.join(var_defs)}) {{"
         f" nodes(ids: $prIds) {{ ... on PullRequest {{ ...PR }} }}"
-        f" repository(owner: $owner, name: $name) {{ {' '.join(fields)} }} }}"
+        " repository(owner: $owner, name: $name) { "
+        'main: ref(qualifiedName: "refs/heads/main") { target { oid } } '
+        f"{' '.join(fields)} }} }}"
     )
     return query + _FRAGMENTS, variables
 
@@ -447,6 +475,7 @@ def _fetch_repo_batch(
                 "data": {
                     "nodes": item_nodes,
                     "repository": {
+                        "main": repo_data.get("main"),
                         "ref": repo_data.get(f"ref{idx}"),
                         "pullRequests": repo_data.get(f"prs{idx}"),
                         "openPullRequests": repo_data.get(f"open{idx}"),
@@ -710,11 +739,63 @@ def _first_few(ranked: list[list[Any]]) -> list[list[Any]]:
 _MAX_PULL_REQUESTS = 20
 
 
-def _without_stand_in(
-    owned: list[PaneBranch], opened: list[OpenedPullRequest]
-) -> list[PaneBranch]:
+def _without_stand_in(owned: list[PaneBranch], opened: list[OpenedPullRequest]) -> list[PaneBranch]:
     """A session that opened pull requests is not filed under its folder's branch."""
     return [] if opened and owned and owned[0].checked_out else owned
+
+
+def _publication(
+    status: BranchStatus, target: Checkout, folder: Path, payload: dict[str, Any]
+) -> str:
+    """Compare the owned local tip with live GitHub refs, never origin/main."""
+    head = target.head
+    repo = (payload.get("data") or {}).get("repository") or {}
+    main = ((repo.get("main") or {}).get("target") or {}).get("oid")
+    remote = ((repo.get("ref") or {}).get("target") or {}).get("oid")
+    fallback = "dirty" if target.dirty else "unknown"
+    if not head or target.dirty is None or not status.available or payload.get("errors"):
+        return fallback
+    if not main or "ref" not in repo or not repo.get("pullRequests"):
+        return fallback
+    base = head if main == head else _git(folder, "merge-base", head, main)
+    status.main_sync = "current" if base == main else "behind" if base else "unknown"
+    if target.dirty:
+        return "dirty"
+    if base == head:
+        return "main"
+    return _remote_publication(status, target, folder, payload, remote)
+
+
+def _remote_publication(
+    status: BranchStatus,
+    target: Checkout,
+    folder: Path,
+    payload: dict[str, Any],
+    remote: str | None,
+) -> str:
+    head = target.head
+    pr = next(
+        (
+            row
+            for row in _pull_requests(payload)
+            if row.get("number") == status.number and _same_branch(row, target)
+        ),
+        {},
+    )
+    # A squash replaces the commit graph. Only the exact head merged into
+    # main proves integration, even if GitHub subsequently deleted the ref.
+    exact = pr.get("headRefOid") == head
+    if exact and status.state == "merged" and pr.get("baseRefName") == "main":
+        return "main"
+    if not remote:
+        return "closed" if exact and status.state == "closed" else "local"
+    if remote != head:
+        return "push" if _git(folder, "merge-base", head, remote) == remote else "diverged"
+    if status.number and not exact:
+        return "unknown"
+    if status.state == "merged":
+        return "unknown"
+    return "no_pr" if status.state == "branch" else status.state
 
 
 def _branch_statuses(
@@ -749,6 +830,10 @@ def _branch_statuses(
         # shows a pull request opened from it after the pane created it.
         if owned.unproven and (status.number is None or not status.available):
             continue
+        status.shared_checkout = owned.checked_out
+        status.publication = _publication(
+            status, target, Path(owned.folder), snapshot.payload if snapshot else {}
+        )
         listed.append(status)
     return listed
 
@@ -918,9 +1003,7 @@ def _restore_missing_saved(
         }
         for item in saved:
             if item.number is not None and (item.repo.casefold(), item.number) not in present:
-                listed.append(
-                    replace(item, available=False, reason=item.reason or fallback_reason)
-                )
+                listed.append(replace(item, available=False, reason=item.reason or fallback_reason))
 
 
 def _persist_verified_prs(record: PaneBranchRecord, listed: list[BranchStatus]) -> None:
@@ -960,9 +1043,7 @@ def statuses(
     resolve = _tolerant(lambda key: checkout(*key), None, "resolving a branch's remote")
     targets = dict(zip(keys, _each(resolve, keys), strict=True))
     wanted = list(dict.fromkeys(target for target in targets.values() if target is not None))
-    credential = (
-        github_link.credential() if wanted or any(named) or any(saved_by_pane) else None
-    )
+    credential = github_link.credential() if wanted or any(named) or any(saved_by_pane) else None
     snapshots: dict[Checkout, _Snapshot] = {}
     opened_by_pane: list[list[OpenedPullRequest]] = [[] for _ in records]
     token = ""
@@ -1086,6 +1167,8 @@ def _is_settled_board(
         rows = [status, *(status.get("others") or [])]
         for row in rows:
             if not isinstance(row, dict):
+                return False
+            if row.get("publication") not in (None, "", "unknown"):
                 return False
             if row.get("available") is False or row.get("state") not in SETTLED_STATES:
                 return False

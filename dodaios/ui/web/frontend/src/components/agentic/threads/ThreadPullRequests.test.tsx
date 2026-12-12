@@ -112,3 +112,28 @@ describe("the pull request card", () => {
     expect(screen.queryByTestId("thread-pr-card-s1")).toBeNull();
   });
 });
+
+describe("publication mark", () => {
+  it("keeps local edits ahead of a historical merge and opens details by keyboard", () => {
+    github.status = branch(42, "merged", { publication: "main", fetched_at: Date.now() / 1000,
+      others: [branch(null, "branch", { publication: "dirty", fetched_at: Date.now() / 1000 })] });
+    render(<ThreadPullRequests sessionId="s1" />);
+    const mark = screen.getByTestId("thread-prs-s1");
+    expect(mark.dataset.publication).toBe("dirty");
+    fireEvent.focus(mark);
+    expect(screen.getByTestId("thread-pr-card-s1").textContent).toContain("Commit changes");
+    fireEvent.keyDown(mark, { key: "ArrowDown" });
+    const link = screen.getByTestId("thread-pr-card-row-42");
+    expect(document.activeElement).toBe(link);
+    fireEvent.keyDown(link, { key: "Escape" });
+    expect(screen.queryByTestId("thread-pr-card-s1")).toBeNull();
+  });
+
+  it.each([{ fetched_at: 1 }, { available: false }, { more: 2 }, { shared_checkout: true }])(
+    "never confirms incomplete evidence %o", (extra) => {
+      github.status = branch(42, "merged", { publication: "main", main_sync: "current", fetched_at: Date.now() / 1000, ...extra });
+      render(<ThreadPullRequests sessionId="s1" />);
+      expect(screen.getByTestId("thread-prs-s1").dataset.publication).toBe("unknown");
+    },
+  );
+});
