@@ -3,10 +3,20 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from dodaios.realtime import session as _s
 from dodaios.speech.hangup import should_preserve_language_for_hangup
+
+_PRODUCTION_EVENT_TYPES = frozenset({"audio_delta", "output_transcript_delta"})
+_STALE_CHECK_EVENT_TYPES = frozenset(
+    {"audio_delta", "output_transcript_delta", "tool_call", "handoff_requested"}
+)
+
+
+def _usage_items(usage_obj: Any) -> Any:
+    return usage_obj.items() if isinstance(usage_obj, Mapping) else dict(usage_obj).items()
 
 if TYPE_CHECKING:
     from dodaios.realtime.session import _PumpInputState, _PumpSignal
@@ -175,10 +185,10 @@ class _PumpLoopMixin(_HostBase):
                 self._note_turn_activity()
                 if not await self._accept_provider_response_event(event):
                     continue
-                if self._interruption_deferred_at and event.type in {
-                    "audio_delta",
-                    "output_transcript_delta",
-                }:
+                if (
+                    self._interruption_deferred_at
+                    and event.type in _PRODUCTION_EVENT_TYPES
+                ):
                     # The generation kept producing after the edge, so the
                     # edge cut nothing. Drop the silence backstop; do not
                     # refresh it. Refreshing kept the deferral alive until
@@ -187,12 +197,7 @@ class _PumpLoopMixin(_HostBase):
                     # speaker drain mid-sentence (BUG-152). The deferred
                     # flag stays so the user's own words can still confirm.
                     self._cancel_interruption_settle()
-                if event.type in {
-                    "audio_delta",
-                    "output_transcript_delta",
-                    "tool_call",
-                    "handoff_requested",
-                }:
+                if event.type in _STALE_CHECK_EVENT_TYPES:
                     # BUG-143: a generation that begins right after a delivered
                     # readback, with no new user input, is discarded whole —
                     # decided once, here, before any branch can open a turn
@@ -268,7 +273,7 @@ class _PumpLoopMixin(_HostBase):
                         )
                     continue
                 if event.type == "usage" and getattr(event, "usage", None):
-                    for key, value in dict(event.usage).items():
+                    for key, value in _usage_items(event.usage):
                         if isinstance(value, int) and value > 0:
                             self._turn_usage[key] = (
                                 self._turn_usage.get(key, 0) + value

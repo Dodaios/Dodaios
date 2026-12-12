@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import types
+from collections import deque
 from collections.abc import AsyncIterator, Iterator
 
 import numpy as np
@@ -201,6 +202,66 @@ class WakeGainNormalizer:
         return self._norm.process(frame)
 
 
+# Adaptive RMS silence gate for ONNX wake inference: 1.25 s startup calibration,
+# 3-frame (240 ms) pre-roll replay on wake, and 600 ms trailing speech hangover.
+_OWW_CALIBRATION_S = 1.25
+_OWW_HANGOVER_S = 0.60
+_OWW_PREROLL_FRAMES = 3
+_OWW_SILENCE_MIN_RMS = 0.0025
+_OWW_SILENCE_SNR = 2.5
+_OWW_NOISE_FLOOR_MIN = 0.0005
+_OWW_NOISE_FLOOR_MAX = 0.012
+_OWW_FRAME_S = OWW_FRAME_SAMPLES / float(OWW_SAMPLE_RATE)
+
+
+class _OwwSilenceGate:
+    """Skip 3-session ONNX inference during sustained room silence without clipping speech."""
+
+    def __init__(self) -> None:
+        self._preroll: deque[np.ndarray] = deque(maxlen=_OWW_PREROLL_FRAMES)
+        self._noise_floor = _OWW_NOISE_FLOOR_MIN
+        self._elapsed_s = 0.0
+        self._hangover_s = 0.0
+        self._was_gated = False
+
+    def reset(self) -> None:
+        self._preroll.clear()
+        self._noise_floor = _OWW_NOISE_FLOOR_MIN
+        self._elapsed_s = 0.0
+        self._hangover_s = 0.0
+        self._was_gated = False
+
+    def select_frames(self, frame: np.ndarray) -> list[np.ndarray]:
+        self._elapsed_s += _OWW_FRAME_S
+        rms = (
+            float(np.sqrt(np.mean(frame.astype(np.float32) ** 2))) / 32768.0
+            if frame.size
+            else 0.0
+        )
+        speech_bar = max(_OWW_SILENCE_MIN_RMS, self._noise_floor * _OWW_SILENCE_SNR)
+        if rms > speech_bar:
+            self._hangover_s = _OWW_HANGOVER_S
+        else:
+            self._noise_floor = min(
+                _OWW_NOISE_FLOOR_MAX,
+                max(_OWW_NOISE_FLOOR_MIN, self._noise_floor * 0.95 + rms * 0.05),
+            )
+            self._hangover_s = max(0.0, self._hangover_s - _OWW_FRAME_S)
+
+        if self._elapsed_s <= _OWW_CALIBRATION_S or self._hangover_s > 0.0:
+            if self._was_gated and self._preroll:
+                batch = [*self._preroll, frame]
+                self._preroll.clear()
+                self._was_gated = False
+                return batch
+            self._was_gated = False
+            return [frame]
+
+        self._preroll.append(frame)
+        self._was_gated = True
+        return []
+
+
 class OpenWakeWordProvider:
     """Wake-word detector — structurally compatible with `WakeWordProvider`.
 
@@ -269,6 +330,8 @@ class OpenWakeWordProvider:
         # loudest was, and exactly why each near-hit was dropped (below the FIRE
         # bar vs swallowed by the cooldown debounce). Exposed via ``stats()``.
         self._frames_seen = 0
+        self._frames_silence_skipped = 0
+        self._silence_gate = _OwwSilenceGate()
         self._max_score = 0.0
         self._last_score = 0.0
         self._attempts_above_threshold = 0
@@ -280,6 +343,8 @@ class OpenWakeWordProvider:
     def _reset_session_stats(self) -> None:
         """Zero the per-session counters and re-arm the heartbeat window."""
         self._frames_seen = 0
+        self._frames_silence_skipped = 0
+        self._silence_gate.reset()
         self._max_score = 0.0
         self._last_score = 0.0
         self._attempts_above_threshold = 0
@@ -298,6 +363,7 @@ class OpenWakeWordProvider:
         """
         return {
             "frames_seen": self._frames_seen,
+            "frames_silence_skipped": self._frames_silence_skipped,
             "max_score": self._max_score,
             "last_score": self._last_score,
             "attempts_above_threshold": self._attempts_above_threshold,
@@ -493,50 +559,57 @@ class OpenWakeWordProvider:
             frames = buf[: n_full * OWW_FRAME_SAMPLES].reshape(n_full, OWW_FRAME_SAMPLES)
             self._residual = buf[n_full * OWW_FRAME_SAMPLES:]
 
-            for frame in frames:
-                # Volume-robust wake: lift a quiet frame toward the target peak
-                # so a normal-volume "Hey Jarvis" reaches the score band the
-                # threshold expects (no shouting). Amplify-only + noise-floor gated.
-                norm_frame = self._gain.process(frame) if self._gain is not None else frame
-                # predict() returns a dict: {"<model_stem>": score_float, ...}
-                scores = await asyncio.to_thread(self._model.predict, norm_frame)
-                self._frames_seen += 1
-                frame_max = max(scores.values()) if scores else 0.0
-                self._last_score = frame_max
-                if frame_max > self._max_score:
-                    self._max_score = frame_max
-                for keyword, score in scores.items():
-                    # Live debugging: log everything above `score_log_threshold`,
-                    # so during testing the user can see how close they are to a hit.
-                    if score >= self._score_log_threshold:
-                        log.info("wake score  %s = %.3f  (threshold %.2f)",
-                                 keyword, score, self._threshold)
-                    if score < self._threshold:
-                        self._suppressed_below_threshold += 1
-                        continue
-                    # Cleared the FIRE bar — record the attempt before the
-                    # debounce decides whether it actually yields.
-                    self._attempts_above_threshold += 1
-                    now_ns = time.time_ns()
-                    if not self._cooldown_ok(now_ns):
-                        self._suppressed_cooldown += 1
-                        log.info(
-                            "wake suppressed: cooldown — %s score=%.3f >= %.2f "
-                            "(%.1fs since last trigger, need %.1fs)",
-                            keyword, score, self._threshold,
-                            (now_ns - self._last_trigger_ns) / 1e9,
-                            self._cooldown_s,
-                        )
-                        continue
-                    self._last_trigger_ns = now_ns
-                    self._triggers += 1
-                    log.info(
-                        "wake ACCEPTED: %s score=%.3f >= threshold %.2f",
-                        keyword, score, self._threshold,
-                    )
-                    yield self._canonical_keyword(keyword)
-                    break  # one yield per frame (multi-keyword models)
-                self._maybe_log_stats_heartbeat()
+            for raw_frame in frames:
+                selected = self._silence_gate.select_frames(raw_frame)
+                if not selected:
+                    self._frames_silence_skipped += 1
+                    self._maybe_log_stats_heartbeat()
+                    continue
+                for frame in selected:
+                    keyword = await self._score_and_eval_frame(frame)
+                    self._maybe_log_stats_heartbeat()
+                    if keyword is not None:
+                        yield keyword
+                        break
+
+    async def _score_and_eval_frame(self, frame: np.ndarray) -> str | None:
+        """Normalize, score via ONNX, update counters, and return canonical keyword on hit."""
+        norm_frame = self._gain.process(frame) if self._gain is not None else frame
+        scores = await asyncio.to_thread(self._model.predict, norm_frame)
+        self._frames_seen += 1
+        frame_max = max(scores.values()) if scores else 0.0
+        self._last_score = frame_max
+        if frame_max > self._max_score:
+            self._max_score = frame_max
+        for keyword, score in scores.items():
+            if score >= self._score_log_threshold:
+                log.info(
+                    "wake score  %s = %.3f  (threshold %.2f)",
+                    keyword, score, self._threshold,
+                )
+            if score < self._threshold:
+                self._suppressed_below_threshold += 1
+                continue
+            self._attempts_above_threshold += 1
+            now_ns = time.time_ns()
+            if not self._cooldown_ok(now_ns):
+                self._suppressed_cooldown += 1
+                log.info(
+                    "wake suppressed: cooldown — %s score=%.3f >= %.2f "
+                    "(%.1fs since last trigger, need %.1fs)",
+                    keyword, score, self._threshold,
+                    (now_ns - self._last_trigger_ns) / 1e9,
+                    self._cooldown_s,
+                )
+                continue
+            self._last_trigger_ns = now_ns
+            self._triggers += 1
+            log.info(
+                "wake ACCEPTED: %s score=%.3f >= threshold %.2f",
+                keyword, score, self._threshold,
+            )
+            return self._canonical_keyword(keyword)
+        return None
 
     async def stream(self) -> AsyncIterator[float]:
         """Protocol requirement: confidence stream. Not the primary API here."""

@@ -53,3 +53,85 @@ def test_open_path_reports_a_missing_file(tmp_path: Path) -> None:
     )
     assert response.status_code == 404
     assert response.json()["detail"] == "not-found"
+
+
+def test_open_path_resolves_relative_path_with_cwd(tmp_path: Path) -> None:
+    sub = tmp_path / "src"
+    sub.mkdir()
+    target = sub / "app.ts"
+    target.write_text("export {};\n", encoding="utf-8")
+    with patch("dodaios.platform.open_path.open_file", return_value=True) as opened:
+        response = _client(True).post(
+            "/api/settings/open-path", json={"path": "src/app.ts", "cwd": str(tmp_path)}
+        )
+    assert response.status_code == 200
+    assert response.json() == {"opened": True}
+    opened.assert_called_once_with(target.resolve())
+
+
+def test_open_path_reveal_calls_reveal_in_folder(tmp_path: Path) -> None:
+    target = tmp_path / "script.ps1"
+    target.write_text("Write-Host hi\n", encoding="utf-8")
+    with patch("dodaios.platform.open_path.reveal_in_folder", return_value=True) as revealed:
+        response = _client(True).post(
+            "/api/settings/open-path", json={"path": str(target), "opener": "reveal"}
+        )
+    assert response.status_code == 200
+    assert response.json() == {"opened": True}
+    revealed.assert_called_once_with(target.resolve())
+
+
+def test_open_path_editor_calls_open_file_with(tmp_path: Path) -> None:
+    target = tmp_path / "notes.md"
+    target.write_text("# hi\n", encoding="utf-8")
+    with (
+        patch(
+            "dodaios.ui.web.outputs_routes._resolve_opener",
+            return_value=("executable", "/usr/bin/code"),
+        ),
+        patch("dodaios.platform.open_path.open_file_with", return_value=True) as opened,
+    ):
+        response = _client(True).post(
+            "/api/settings/open-path", json={"path": str(target), "opener": "code"}
+        )
+    assert response.status_code == 200
+    assert response.json() == {"opened": True}
+    opened.assert_called_once_with(target.resolve(), "executable", "/usr/bin/code")
+
+
+def test_open_path_rejects_unknown_and_uninstalled_editor(tmp_path: Path) -> None:
+    target = tmp_path / "notes.md"
+    target.write_text("# hi\n", encoding="utf-8")
+    unknown = _client(True).post(
+        "/api/settings/open-path", json={"path": str(target), "opener": "rm-rf"}
+    )
+    assert unknown.status_code == 400
+    assert unknown.json()["detail"] == "unknown-opener"
+
+    with patch("dodaios.ui.web.outputs_routes._resolve_opener", return_value=None):
+        missing = _client(True).post(
+            "/api/settings/open-path", json={"path": str(target), "opener": "cursor"}
+        )
+    assert missing.status_code == 409
+    assert missing.json()["detail"] == "editor-not-installed"
+
+
+def test_file_launchers_lists_featured_editors(tmp_path: Path) -> None:
+    assert _client(False).get("/api/settings/file-launchers").json() == {
+        "file_manager": False,
+        "editors": [],
+    }
+    openers = [
+        {"id": "default", "label": "System default app"},
+        {"id": "code", "label": "VS Code"},
+    ]
+    with patch("dodaios.ui.web.outputs_routes._available_openers", return_value=openers):
+        response = _client(True).get("/api/settings/file-launchers")
+    assert response.status_code == 200
+    assert response.json() == {
+        "file_manager": True,
+        "editors": [
+            {"id": "code", "label": "VS Code", "installed": True},
+            {"id": "cursor", "label": "Cursor", "installed": False},
+        ],
+    }

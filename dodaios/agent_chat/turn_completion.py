@@ -83,7 +83,11 @@ def _canonical_tool_name(raw: Any) -> str:
 
 
 def offer_instead_of_action(request: str, response: str) -> bool:
-    """Conservative guard; explanations, plans, examples and real results pass."""
+    """Conservative guard; explanations, plans, examples, draft cards and real results pass."""
+    from .draft_cards import parse_draft_block
+
+    if parse_draft_block(response) is not None:
+        return False
     if not _REQUEST.search(request) or _ADVICE.search(request):
         return False
     answer = response.strip().lstrip("* ")
@@ -325,6 +329,7 @@ class TurnCompletion:
         still unproven after its follow-up is not left standing silently: one
         notice says so.
         """
+        from .draft_cards import strip_draft_blocks
         from .lead_turn_contract import language_correction, unbacked_claim_instruction
 
         if (
@@ -333,7 +338,8 @@ class TurnCompletion:
             or self.service.pending_approvals(sid)
         ):
             return None
-        unbacked = unbacked_claim_instruction(self.last_text, tuple(self.tool_log))
+        prose = strip_draft_blocks(self.last_text)
+        unbacked = unbacked_claim_instruction(prose, tuple(self.tool_log)) if prose else None
         if unbacked is not None:
             instruction, detail = unbacked
             if not self.claim_corrected:
@@ -361,7 +367,11 @@ class TurnCompletion:
             self.corrected = True
             return _OFFER_CORRECTION + self.context
         language = getattr(self.handle, "output_language", "")
-        wrong = None if self.language_corrected else language_correction(self.last_text, language)
+        wrong = (
+            None
+            if self.language_corrected or not prose
+            else language_correction(prose, language)
+        )
         if wrong is not None:
             self.language_corrected = True
             return wrong

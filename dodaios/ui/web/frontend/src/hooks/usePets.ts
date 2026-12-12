@@ -26,19 +26,19 @@ export function usePets() {
   return useQuery({ queryKey: petKeys.all, queryFn: fetchPets });
 }
 
-/** The pet that stands in when the chosen one is missing (or an old saved "none"). */
-export const DEFAULT_PET_ID = "gigi";
+/** The single official pet the app draws across the UI. */
+export const DEFAULT_PET_ID = "dodaios";
 
 /**
- * The pet the app draws as Jarvis: the one chosen in My Pets, or Gigi when
- * nothing usable is chosen.
+ * The pet the app draws as Dodaios: always the single official Dodaios pet
+ * when present, falling back to the reported active pet or first available.
  */
 export function pickActivePet(state: Pick<PetsState, "active" | "pets"> | null | undefined): Pet | null {
   if (!state) return null;
   const pets = Array.isArray(state.pets) ? state.pets : [];
   return (
-    pets.find((p) => p.id === state.active) ??
     pets.find((p) => p.id === DEFAULT_PET_ID) ??
+    pets.find((p) => p.id === state.active) ??
     pets[0] ??
     null
   );

@@ -32,19 +32,17 @@ publish about their own models:
 
 ## Before the brief is written
 
-The writer can ask for the facts first: `delegate` with `options.prepare`, the
-target and what the person wants as the task. Nothing is sent. The answer, the
-*brief kit*, holds:
+When the writer wants facts from the repository first, it can optionally ask for
+them: `delegate` with `options.prepare`, the target and what the person wants as
+the task. Nothing is sent. The answer, the *brief kit*, returns high-signal facts
+only (no prescriptive checklists):
 
 | Part | What it is |
 |---|---|
 | Starting points | Files whose names and contents fit the request, with the lines that made them fit. Candidates for the writer to choose from. |
 | Project checks | The commands the project's own files call the end of a change (its instruction files first, then its manifests). |
 | What their words mean | Entries of the project's glossary for words the person used. |
-| What their words leave open | Phrases such as "looks bad" or "is broken", each with the fact that would close it. |
-| What makes it precise | For the kind of work (a defect, a speed problem, the interface, data, text and so on): the few facts a brief of that kind needs. |
-| Open points | What the request does not say, with the question to put to the person. The writer settles each from memory, the conversation or the repository first, and asks once, on one question card, only when the answer would change the work. |
-| Recipient | What the receiving model's vendor says about writing for it. |
+| Recipient | A concise note on the receiving model family. |
 | Effort | The effort the job calls for, when the person named none. |
 
 ### The glossary
@@ -66,29 +64,24 @@ file per project.
 
 ## Before the brief leaves
 
-Every brief is checked. The check is code, not a prompt, because the same rules
-as text in a prompt did not hold. It looks for:
+Every brief passes a lean structural safety check before it is sent. Only real
+structural or scope hazards hold a brief back once for revision:
 
 - a path that does not exist in the project (and names the nearest real one);
-- no file to start from, when the work is on existing code and the repository
-  has files that fit;
-- a numbered procedure in place of a goal;
-- a suspected cause or fix stated as a fact;
-- no "done", or one that is true of every change ("tests pass");
-- rules in capital letters, a request to show reasoning, time pressure;
-- a git limit the person did not ask for, or a "change nothing" on a request
-  for a change, or a change ordered when they asked for an analysis only;
-- words that leave the agent to guess ("looks bad", "somehow", "properly");
 - a reference into a conversation the agent cannot see;
-- a brief that is not written in English, unless the person's brief wishes name
-  another language. The repository's code and commits are English, and the
-  agent answers the person in their language by itself.
+- a git limit the person did not ask for, a "change nothing" on a request for a
+  change, or a change ordered when they asked for an analysis only.
 
-A brief with such a fault goes back to its writer **once**, with what to fix
-and the brief kit. Nothing was created or started. The next brief from the
-same conversation for the same folder is sent as it is, whatever the check
-still finds; what it found is recorded and shown with the receipt. A hand-off
-is delayed by one revision at most and never refused.
+Style observations (numbered procedures, vague words, missing or generic
+done-when lines, capital-letter rules, unlabelled guesses, non-English prose,
+missing starting points) are recorded passively as notes in `briefs.db` and
+never reject or bounce a brief back.
+
+A brief with a structural or scope hazard goes back to its writer **once**, with
+what to fix and the brief kit. Nothing was created or started. The next brief
+from the same conversation for the same folder is sent as it is, whatever the
+check still finds; what it found is recorded and shown with the receipt. A
+hand-off is delayed by one revision at most and never refused.
 
 A create ordered in a live call is the exception for one fault. When the only
 finding is a missing "done", the app adds an acceptance check built from the

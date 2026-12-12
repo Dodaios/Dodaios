@@ -4,6 +4,7 @@ import {
   agentToolView,
   formatTokens,
   inputSummary,
+  inputTokens,
   outputTokens,
   shortenPath,
 } from "@/components/agentchat/toolView";
@@ -110,6 +111,19 @@ describe("token formatting", () => {
     expect(outputTokens({ output: 7 })).toBe(7);
     expect(outputTokens(null)).toBeNull();
     expect(outputTokens({})).toBeNull();
+    expect(inputTokens({ input_tokens: 1000, cache_write_input_tokens: 200, cache_read_tokens: 5000 })).toEqual({
+      fresh: 1200,
+      cached: 5000,
+    });
+    expect(inputTokens({ input_tokens: 5000, cached_input_tokens: 4000 })).toEqual({
+      fresh: 1000,
+      cached: 4000,
+    });
+    // Legacy ACP / OpenCode rows where cached_input_tokens exceeds uncached input_tokens
+    expect(inputTokens({ input_tokens: 30_764, cached_input_tokens: 2_262_924 })).toEqual({
+      fresh: 30_764,
+      cached: 2_262_924,
+    });
   });
 });
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import re
 import time
@@ -237,6 +238,59 @@ def _reliable_wake_transcript(
     return not any(
         prob > max_no_speech_prob for prob in _segment_no_speech_probs(transcript)
     )
+
+
+class _RollingAudioBuffer:
+    """Bounded float32 ring buffer with O(1) rolling energy and peak tracking."""
+
+    def __init__(self, max_samples: int) -> None:
+        self._max_samples = max_samples
+        self._chunks: deque[np.ndarray] = deque()
+        self._sum_sq: deque[float] = deque()
+        self._peaks: deque[float] = deque()
+        self._total_sum_sq = 0.0
+        self.length = 0
+        self.revision = 0
+
+    def push(self, samples: np.ndarray) -> float:
+        """Append chunk, trim to window, and return chunk RMS."""
+        n = len(samples)
+        ss = float(np.dot(samples, samples))
+        pk = max(float(samples.max()), -float(samples.min()))
+        self._chunks.append(samples)
+        self._sum_sq.append(ss)
+        self._peaks.append(pk)
+        self._total_sum_sq += ss
+        self.length += n
+        self.revision += 1
+        while self.length > self._max_samples:
+            oldest = self._chunks[0]
+            overflow = self.length - self._max_samples
+            if len(oldest) <= overflow:
+                self._chunks.popleft()
+                old_ss = self._sum_sq.popleft()
+                self._peaks.popleft()
+                self._total_sum_sq = max(0.0, self._total_sum_sq - old_ss)
+                self.length -= len(oldest)
+            else:
+                rem = oldest[overflow:]
+                old_ss = self._sum_sq[0]
+                rem_ss = float(np.dot(rem, rem))
+                self._chunks[0] = rem
+                self._sum_sq[0] = rem_ss
+                self._peaks[0] = max(float(rem.max()), -float(rem.min())) if len(rem) else 0.0
+                self._total_sum_sq = max(0.0, self._total_sum_sq - old_ss + rem_ss)
+                self.length -= overflow
+        return math.sqrt(ss / n + 1e-12)
+
+    def rms(self) -> float:
+        return math.sqrt(max(0.0, self._total_sum_sq) / self.length + 1e-12)
+
+    def peak(self) -> float:
+        return max(self._peaks) if self._peaks else 0.0
+
+    def materialize(self) -> np.ndarray:
+        return np.concatenate(list(self._chunks))
 
 
 class RollingWhisperWake:
@@ -525,15 +579,9 @@ class RollingWhisperWake:
         the consumer decoupled, the buffer is always live and the transcription
         sees the newest window, never a backlog.
         """
-        # Ring-Buffer: float32 samples im [-1, 1] Bereich. Held in a 1-element
-        # list so the consumer closure mutates it in place without ``nonlocal``.
-        buffer: deque[np.ndarray] = deque()
-        buf_len = [0]
-        # Monotonic audio revision shared with the poll task. A stalled source
-        # leaves the rolling window unchanged; re-transcribing that identical
-        # PCM every poll only burns inference/API capacity and can delay the
-        # authoritative utterance request that follows a real wake.
-        buffer_revision = [0]
+        # Bounded float32 ring buffer with O(1) rolling RMS/peak gating so
+        # silent polls skip concatenating a full window 8+ times/sec.
+        ring = _RollingAudioBuffer(self._window_samples)
         stopped = asyncio.Event()
 
         async def _consume() -> None:
@@ -541,14 +589,11 @@ class RollingWhisperWake:
             try:
                 async for chunk in chunks:
                     samples = pcm_bytes_to_np(chunk.pcm)
-                    buffer.append(samples)
-                    buf_len[0] += len(samples)
-                    buffer_revision[0] += 1
-
-                    # Update heartbeat statistics (live RMS per chunk)
+                    if len(samples) == 0:
+                        continue
+                    chunk_rms = ring.push(samples)
                     self._chunks_seen += 1
                     self._total_bytes += len(chunk.pcm)
-                    chunk_rms = float(np.sqrt(np.mean(samples * samples) + 1e-12))
                     if chunk_rms > self._max_rms:
                         self._max_rms = chunk_rms
 
@@ -582,17 +627,6 @@ class RollingWhisperWake:
                         self._total_bytes = 0
                         self._max_rms = 0.0
                         self._last_heartbeat_t = now_hb
-
-                    # Discard older samples when the buffer gets too long
-                    while buf_len[0] > self._window_samples:
-                        oldest = buffer[0]
-                        overflow = buf_len[0] - self._window_samples
-                        if len(oldest) <= overflow:
-                            buffer.popleft()
-                            buf_len[0] -= len(oldest)
-                        else:
-                            buffer[0] = oldest[overflow:]
-                            buf_len[0] -= overflow
             finally:
                 stopped.set()
 
@@ -769,48 +803,33 @@ class RollingWhisperWake:
                 # No audio arrived since the previous evaluation. Reusing the
                 # exact same window cannot reveal a wake that was not there on
                 # the last pass, so avoid a redundant STT request.
-                revision = buffer_revision[0]
-                if revision == last_polled_revision:
-                    continue
-                # Not enough audio in the buffer yet
-                if buf_len[0] < self._sample_rate:  # At least 1 s.
-                    continue
-
-                # Snapshot the freshest window. ``list(buffer)`` + concat run
-                # synchronously (no await), so the consumer cannot interleave a
-                # mutation mid-snapshot in this single-threaded loop.
-                if not buffer:
-                    continue
-                audio_np = np.concatenate(list(buffer))
-                if len(audio_np) < self._sample_rate:
+                revision = ring.revision
+                if revision == last_polled_revision or ring.length < self._sample_rate:
                     continue
                 last_polled_revision = revision
-                # A full window reached the audio gates — this is one wake
-                # evaluation attempt (the denominator for the gate counters).
                 self._stat_windows_polled += 1
 
-                # Volume check (RMS) — no Whisper call during silence. Every
-                # polled window first feeds the session noise-floor estimate
-                # (quiet windows only — see SessionNoiseFloor), which scales
-                # the energy gates down on a quiet mic, lower-only.
-                rms = float(np.sqrt(np.mean(audio_np * audio_np) + 1e-12))
+                # Volume check (RMS) — no Whisper call during silence.
+                rms = ring.rms()
                 self._noise_floor.update(rms)
                 if rms < self._effective_min_rms():
                     self._stat_gated_rms += 1
                     continue
 
                 # Peak gate: don't bother Whisper at all on pure noise
-                peak = float(np.max(np.abs(audio_np)))
+                peak = ring.peak()
                 effective_min_peak = self._effective_min_peak()
                 if peak < effective_min_peak:
-                    # No Whisper call — too quiet for speech. Log the measured
-                    # peak so "wake stopped working" on a quiet mic is visible as
-                    # "your audio peaks below the gate", not silent nothing.
                     self._stat_gated_peak += 1
                     log.debug(
                         "rolling-whisper: window gated (peak=%.4f < %.4f) — too quiet",
                         peak, effective_min_peak,
                     )
+                    continue
+
+                # Only materialize the contiguous audio buffer once both gates pass.
+                audio_np = ring.materialize()
+                if len(audio_np) < self._sample_rate:
                     continue
 
                 # Whisper call with peak normalization (dynamic gain)

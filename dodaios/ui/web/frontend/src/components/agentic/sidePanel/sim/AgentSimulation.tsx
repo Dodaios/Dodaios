@@ -1,7 +1,6 @@
 import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
-import { useReducedMotion } from "framer-motion";
 import { CanvasTexture, SRGBColorSpace, type Group, type Mesh, type MeshBasicMaterial, type PerspectiveCamera } from "three";
 
 import { useCanvasAwake } from "@/hooks/useCanvasAwake";
@@ -9,6 +8,7 @@ import { useThemeValue } from "@/hooks/useTheme";
 import { useWebglSurface } from "@/hooks/useWebglSurface";
 import { useWebglSupported } from "@/lib/graphDimension";
 import { cn } from "@/lib/utils";
+import { usePrefersReducedMotion } from "@/lib/windowActivity";
 import { AgentMark, agentLogoAsset } from "@/components/agentic/AgentMark";
 
 import type { BoardActivity } from "../agentBoard";
@@ -129,7 +129,28 @@ function useSimColours(hostRef: RefObject<HTMLElement | null>): SimColours {
 }
 
 const PICTURE_PX = 512;
+const MAX_SIM_PICTURES = 24;
+const SIM_ACTIVE_FPS_MS = 50; // ~20 fps while agents are animating; 0 fps when idle
 const pictures = new Map<string, CanvasTexture>();
+let mountedSimCount = 0;
+
+function retainSimPicture(url: string, texture: CanvasTexture): void {
+  const existing = pictures.get(url);
+  if (existing && existing !== texture) existing.dispose();
+  pictures.delete(url);
+  pictures.set(url, texture);
+  while (pictures.size > MAX_SIM_PICTURES) {
+    const oldest = pictures.keys().next().value;
+    if (oldest === undefined) break;
+    pictures.get(oldest)?.dispose();
+    pictures.delete(oldest);
+  }
+}
+
+function disposeAllSimPictures(): void {
+  for (const texture of pictures.values()) texture.dispose();
+  pictures.clear();
+}
 
 /**
  * A mark's file as a texture, painted by the browser.
@@ -143,10 +164,16 @@ function usePicture(url: string | null): CanvasTexture | null {
   useEffect(() => {
     if (!url) { setPicture(null); return; }
     const known = pictures.get(url);
-    if (known) { setPicture(known); return; }
+    if (known) {
+      pictures.delete(url);
+      pictures.set(url, known);
+      setPicture(known);
+      return;
+    }
     let live = true;
     const image = new Image();
     image.onload = () => {
+      if (!live) return;
       const canvas = document.createElement("canvas");
       canvas.width = canvas.height = PICTURE_PX;
       const context = canvas.getContext("2d");
@@ -157,8 +184,8 @@ function usePicture(url: string | null): CanvasTexture | null {
       const texture = new CanvasTexture(canvas);
       texture.colorSpace = SRGBColorSpace;
       texture.anisotropy = 4;
-      pictures.set(url, texture);
-      if (live) setPicture(texture);
+      retainSimPicture(url, texture);
+      setPicture(texture);
     };
     image.src = url;
     return () => { live = false; };
@@ -386,6 +413,24 @@ function Link({ link, colour }: { link: SimLink; colour: string }) {
   );
 }
 
+/**
+ * Drives the on-demand Canvas at ~20 fps only while agents are animating
+ * (`working`, `attention`, or walking to a new slot); renders 0 fps when idle.
+ */
+function SimFrameDriver({ active, trigger }: { active: boolean; trigger: string }) {
+  const invalidate = useThree((state) => state.invalidate);
+  useEffect(() => {
+    invalidate();
+  }, [invalidate, trigger]);
+  useEffect(() => {
+    if (!active) return;
+    invalidate();
+    const timer = window.setInterval(() => invalidate(), SIM_ACTIVE_FPS_MS);
+    return () => window.clearInterval(timer);
+  }, [active, invalidate]);
+  return null;
+}
+
 /** Keeps the whole floor in view, whatever the panel's shape. */
 function Rig({ layout }: { layout: SimLayout }) {
   const camera = useThree((state) => state.camera) as PerspectiveCamera;
@@ -434,7 +479,14 @@ export default function AgentSimulation({ agents, columnNames, selectedId, onOpe
   const { generation } = useWebglSurface(host);
   const awake = useCanvasAwake(host);
   const supported = useWebglSupported();
-  const still = useReducedMotion() ?? false;
+  const still = usePrefersReducedMotion();
+  useEffect(() => {
+    mountedSimCount += 1;
+    return () => {
+      mountedSimCount = Math.max(0, mountedSimCount - 1);
+      if (mountedSimCount === 0) disposeAllSimPictures();
+    };
+  }, []);
   const colours = useSimColours(host);
   const [hovered, setHovered] = useState<string | null>(null);
   const { aspect, heightPx } = useHostShape(host);
@@ -475,6 +527,20 @@ export default function AgentSimulation({ agents, columnNames, selectedId, onOpe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agents.map((agent) => `${agent.id}:${agent.agent}:${agent.agentLabel}`).join("|")]);
 
+  const hasAnimatedAgent = !still && agents.some((a) => a.activity === "working" || a.activity === "attention");
+  const [walkSettle, setWalkSettle] = useState(false);
+  const prevStandingRef = useRef(standing);
+  useEffect(() => {
+    if (prevStandingRef.current === standing) return;
+    prevStandingRef.current = standing;
+    if (still) return;
+    setWalkSettle(true);
+    const timer = window.setTimeout(() => setWalkSettle(false), 1_800);
+    return () => window.clearTimeout(timer);
+  }, [standing, still]);
+  const simAnimating = hasAnimatedAgent || walkSettle;
+  const sceneKey = `${standing}|${selectedId ?? ""}|${hovered ?? ""}|${colours.ink}`;
+
   const unavailable = <p className="px-4 py-3 text-sm text-muted-foreground">{unavailableText}</p>;
   return (
     <div ref={host} data-testid="ide-agents-simulation" role="img" aria-label={ariaLabel}
@@ -483,8 +549,9 @@ export default function AgentSimulation({ agents, columnNames, selectedId, onOpe
         <p className="px-4 py-3 text-sm text-muted-foreground">{emptyText}</p>
       ) : !supported ? unavailable : awake && (
         <SceneBoundary key={generation} fallback={unavailable}>
-          <Canvas flat frameloop={still ? "demand" : "always"} dpr={[1, 1.5]}
+          <Canvas flat frameloop="demand" dpr={[1, 1.5]}
             camera={{ fov: FOV, near: 0.1, far: 400, position: [0, 8, 12] }} gl={{ alpha: true, antialias: true }}>
+            <SimFrameDriver active={simAnimating} trigger={sceneKey} />
             <ambientLight intensity={1.35} />
             <directionalLight position={[3, 7, 9]} intensity={2.3} />
             <directionalLight position={[-6, 4, 3]} intensity={0.7} />

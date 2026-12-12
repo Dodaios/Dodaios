@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { requestPluginFocus, takePluginFocus } from "@/lib/customConnector";
+import { useNavSidebarStore } from "@/store/navSidebar";
 import { PluginsDialog } from "./PluginsDialog";
 
 const catalog = {
@@ -23,7 +25,13 @@ function setup() {
 /** The page beside the sidebar; the sidebar lists installed plugins by the same names. */
 const pane = () => within(screen.getByTestId("plugin-catalog-dialog").querySelector<HTMLElement>("[data-plugin-pane]")!);
 const installedList = () => within(screen.getByRole("list", { name: "Installed" }));
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => {
+  useNavSidebarStore.setState({ extensionsCollapsed: false });
+  takePluginFocus();
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 it("opens on the directory with its sections, descriptions and an always visible search", async () => {
   setup();
@@ -76,7 +84,7 @@ it("closes credential setup with Escape without closing the plugin window", asyn
   fireEvent.keyDown(document, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect GitHub" })).toBeNull());
   expect(onClose).not.toHaveBeenCalled();
-  expect(screen.getByRole("dialog", { name: "Plugins" })).toBeDefined();
+  expect(screen.getByTestId("plugin-catalog-dialog")).toBeDefined();
 });
 
 it("closes an open menu with Escape without closing the plugin window", async () => {
@@ -115,5 +123,26 @@ it("opens a plugin picked in the sidebar even while the community page is open",
   // The plugin page replaces the community page instead of the click doing nothing.
   await pane().findByRole("heading", { name: "Gmail" });
   expect(pane().queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+});
+
+it("opens a focused plugin on mount and when requested while already open", async () => {
+  requestPluginFocus("gmail");
+  setup();
+  await pane().findByRole("heading", { name: "Gmail" });
+
+  act(() => { requestPluginFocus("github"); });
+  await pane().findByRole("heading", { name: "GitHub" });
+});
+
+it("collapses and restores the Extensions sidebar when toggled from the caption", async () => {
+  setup();
+  await pane().findByRole("button", { name: "Gmail" });
+  expect(screen.getByTestId("extensions-sidebar")).toBeDefined();
+
+  act(() => useNavSidebarStore.getState().toggleExtensions());
+  expect(screen.queryByTestId("extensions-sidebar")).toBeNull();
+
+  act(() => useNavSidebarStore.getState().toggleExtensions());
+  expect(screen.getByTestId("extensions-sidebar")).toBeDefined();
 });
 

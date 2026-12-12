@@ -33,10 +33,47 @@ import {
   type ChatAttachment,
 } from "@/lib/agentChatApi";
 import { translate } from "@/i18n";
+import {
+  NOTHING_HELD,
+  attachmentTarget,
+  discardHeldFiles,
+  forgetHeldFiles,
+  heldFor,
+  moveHeldFiles,
+  releaseHeldFiles,
+  restoreHeldFiles,
+  revokePreview,
+  subscribeHeld,
+  updateHeld,
+  type HeldFiles,
+  type PendingAttachment,
+} from "./heldFiles";
+
+export {
+  discardHeldFiles,
+  forgetHeldFiles,
+  moveHeldFiles,
+  releaseHeldFiles,
+  restoreHeldFiles,
+  type HeldFiles,
+  type PendingAttachment,
+};
+
+const EMPTY_PENDING: PendingAttachment[] = [];
+let pendingSeq = 0;
+function nextPendingId(): string {
+  pendingSeq += 1;
+  return `pending-${pendingSeq}`;
+}
 
 export interface ChatAttachments {
   /** What will travel with the next message. */
   attachments: ChatAttachment[];
+  /**
+   * Optimistic entries for files currently uploading / being analysed so dropped
+   * or pasted screenshots appear immediately instead of waiting on the backend.
+   */
+  pending: PendingAttachment[];
   /**
    * A picture for each held image or video, keyed by the attachment's name:
    * a local `blob:` URL when its bytes passed through this window (a paste,
@@ -46,127 +83,26 @@ export interface ChatAttachments {
   previews: Record<string, string>;
   /** How many files are being read right now — 0 when nothing is in flight. */
   analyzing: number;
+  /** Subset of `analyzing` started silently (e.g. background browser-annotation screenshots). */
+  silentAnalyzing?: number;
   /** True while a file drag hovers the composer; drives the drop styling. */
   dragging: boolean;
   /** Spread onto the element that should accept drops. */
   dragHandlers: ReturnType<typeof usePaneFileDrag>["handlers"];
   /** Attach files chosen by hand (the paperclip) or read off the clipboard. */
-  attachFiles: (files: File[]) => void;
+  attachFiles: (files: File[], options?: { silent?: boolean }) => void;
   /** Attach local paths granted by the desktop clipboard bridge. */
   attachPaths: (paths: string[]) => void;
   /** Put on the text box: claims a pasted IMAGE, never a pasted text. */
   onPaste: (event: React.ClipboardEvent) => void;
   remove: (name: string) => void;
+  /** Cancel an in-flight upload immediately and drop its optimistic preview. */
+  removePending: (id: string) => void;
   clear: () => void;
   /** Hand over the held files and empty the draft WITHOUT releasing their pictures. */
   take: () => HeldFiles;
   /** Put files handed over by `take` back into the draft. */
   restore: (files: HeldFiles) => void;
-}
-
-/** The files one draft holds, with their pictures. */
-export interface HeldFiles {
-  attachments: ChatAttachment[];
-  previews: Record<string, string>;
-}
-
-const NOTHING_HELD: HeldFiles = { attachments: [], previews: {} };
-
-/**
- * Held files per draft, outside React. A composer unmounts whenever the
- * person switches app sections; the typed text already waited in a draft
- * store, and files that vanished beside it read as the app dropping half the
- * message (maintainer, 2026-10-05). The outer key is the owner (a chat store),
- * so two chats with the same session key never share files.
- */
-const parked = new WeakMap<object, Map<string, HeldFiles>>();
-type AttachmentTarget = { key: string; discarded?: boolean };
-const attachmentTargets = new WeakMap<object, Map<string, AttachmentTarget>>();
-const listeners = new Set<() => void>();
-
-function attachmentTarget(owner: object, key: string): AttachmentTarget {
-  let targets = attachmentTargets.get(owner);
-  if (!targets) {
-    targets = new Map();
-    attachmentTargets.set(owner, targets);
-  }
-  let target = targets.get(key);
-  if (!target) {
-    target = { key };
-    targets.set(key, target);
-  }
-  return target;
-}
-
-function heldFor(owner: object, key: string): HeldFiles {
-  return parked.get(owner)?.get(key) ?? NOTHING_HELD;
-}
-
-function updateHeld(owner: object, key: string, update: (current: HeldFiles) => HeldFiles): void {
-  const current = heldFor(owner, key);
-  const next = update(current);
-  if (next === current) return;
-  let drafts = parked.get(owner);
-  if (!drafts) {
-    drafts = new Map();
-    parked.set(owner, drafts);
-  }
-  if (next.attachments.length === 0 && Object.keys(next.previews).length === 0) drafts.delete(key);
-  else drafts.set(key, next);
-  listeners.forEach((listener) => listener());
-}
-
-/** Let go of the pictures of files handed over by `take` and never restored. */
-export function releaseHeldFiles(files: HeldFiles): void {
-  Object.values(files.previews).forEach(revokePreview);
-}
-
-/** Restore a submission to its assigned chat, including after session creation. */
-export function restoreHeldFiles(owner: object, key: string, files: HeldFiles): void {
-  updateHeld(owner, key, (current) => ({
-    attachments: [
-      ...files.attachments,
-      ...current.attachments.filter((item) => !files.attachments.some((back) => back.name === item.name)),
-    ],
-    previews: { ...files.previews, ...current.previews },
-  }));
-}
-
-/** Session creation gives the blank draft a stable key without losing new files. */
-export function moveHeldFiles(owner: object, from: string, to: string): void {
-  if (from === to) return;
-  // Uploads already in flight follow this draft to its assigned session.
-  // A later blank chat gets a fresh target instead of inheriting this alias.
-  attachmentTarget(owner, from).key = to;
-  attachmentTargets.get(owner)?.delete(from);
-  const held = heldFor(owner, from);
-  updateHeld(owner, from, () => NOTHING_HELD);
-  restoreHeldFiles(owner, to, held);
-}
-
-/** Explicit New Chat discards the previous blank draft, including late uploads. */
-export function discardHeldFiles(owner: object, key: string): void {
-  attachmentTarget(owner, key).discarded = true;
-  attachmentTargets.get(owner)?.delete(key);
-  updateHeld(owner, key, (current) => {
-    releaseHeldFiles(current);
-    return NOTHING_HELD;
-  });
-}
-
-/** Let go of every draft's held files for one owner, pictures included. */
-export function forgetHeldFiles(owner: object): void {
-  attachmentTargets.delete(owner);
-  const drafts = parked.get(owner);
-  if (!drafts) return;
-  drafts.forEach((held) => Object.values(held.previews).forEach(revokePreview));
-  parked.delete(owner);
-  listeners.forEach((listener) => listener());
-}
-
-function subscribeHeld(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
 }
 
 /**
@@ -200,7 +136,9 @@ export function useChatAttachments(
   const kept = draft !== undefined;
   const held = useSyncExternalStore(subscribeHeld, () => heldFor(owner, key));
   const { attachments, previews } = held;
-  const [analyzing, setAnalyzing] = useState(0);
+  const pending = held.pending ?? EMPTY_PENDING;
+  const [silentAnalyzing, setSilentAnalyzing] = useState(0);
+  const analyzing = pending.length + silentAnalyzing;
   const { sessionId, voiceSessionId, cwd, provider, surface } = target;
 
   // Object URLs hold the picture in memory until revoked. Files that are not
@@ -208,64 +146,133 @@ export function useChatAttachments(
   useEffect(() => {
     if (kept) return;
     return () => updateHeld(owner, key, (current) => {
-      Object.values(current.previews).forEach(revokePreview);
+      releaseHeldFiles(current);
       return NOTHING_HELD;
     });
   }, [kept, owner, key]);
 
   const attach = useCallback(
-    async (payload: PaneDropPayload) => {
+    async (payload: PaneDropPayload, silent = false) => {
       if (isEmptyPayload(payload)) return;
       const uploadTarget = attachmentTarget(owner, key);
-      setAnalyzing((n) => n + 1);
+      const pendingItems = silent ? [] : buildPendingItems(payload);
+      const batchIds = new Set(pendingItems.map((item) => item.id));
+      if (pendingItems.length > 0) {
+        updateHeld(owner, uploadTarget.key, (current) => ({
+          ...current,
+          pending: [...(current.pending ?? []), ...pendingItems],
+        }));
+      }
+      if (silent) setSilentAnalyzing((n) => n + 1);
+
+      const clearBatchPending = () => {
+        if (batchIds.size === 0 || uploadTarget.discarded) return;
+        updateHeld(owner, uploadTarget.key, (current) => {
+          const currentPending = current.pending ?? [];
+          if (currentPending.length === 0) return current;
+          const keptPending: PendingAttachment[] = [];
+          for (const item of currentPending) {
+            if (batchIds.has(item.id)) {
+              if (item.previewUrl) revokePreview(item.previewUrl);
+            } else {
+              keptPending.push(item);
+            }
+          }
+          return {
+            attachments: current.attachments,
+            previews: current.previews,
+            ...(keptPending.length ? { pending: keptPending } : {}),
+          };
+        });
+      };
+
       try {
+        let paths = payload.paths;
+        if (payload.chatRef && paths.length === 1) {
+          const { resolveDroppedChatPath } = await import("@/components/agentic/threads/openPathBeside");
+          const resolved = await resolveDroppedChatPath(payload.chatRef, cwd);
+          if (resolved) paths = [resolved];
+        }
         const { attachments: found, cwd: folder } = await attachChatFilesIn({
           files: payload.files,
-          paths: payload.paths,
+          paths,
           sessionId,
           voiceSessionId,
           cwd,
           provider,
           surface,
         });
+        if (uploadTarget.discarded) return;
         if (found.length === 0) {
+          clearBatchPending();
           onProblem(translate("agent_chat.drop_nothing_usable"), "warning");
           return;
         }
-        const pictures = matchPreviews(found, payload.files);
-        if (uploadTarget.discarded) {
-          Object.values(pictures).forEach(revokePreview);
-          return;
-        }
-        if (folder) {
-          for (const item of found) {
-            if (!pictures[item.name] && attachmentMedia(item)) {
-              pictures[item.name] = attachmentFileUrl(folder, item.reference);
-            }
-          }
-        }
+        const silentPictures = silent ? matchPreviews(found, payload.files) : {};
+        const paired = pendingItems.length > 0 ? pairWithPending(found, pendingItems) : null;
+
         // Written to the draft this drop was made in, even when the person
         // switched away while the file was still being read.
         updateHeld(owner, uploadTarget.key, (current) => {
+          const currentPending = current.pending ?? [];
+          const stillActive = new Set(currentPending.map((item) => item.id));
+          const usedPendingIds = new Set<string>();
           const nextPreviews = { ...current.previews };
-          for (const [name, url] of Object.entries(pictures)) {
-            if (nextPreviews[name]) revokePreview(nextPreviews[name]);
-            nextPreviews[name] = url;
+          const accepted: ChatAttachment[] = [];
+
+          for (let i = 0; i < found.length; i += 1) {
+            const item = found[i];
+            const matched = paired ? paired[i] : undefined;
+            if (matched && !stillActive.has(matched.id)) {
+              // The user removed this optimistic thumbnail while the upload was in flight.
+              continue;
+            }
+            accepted.push(item);
+
+            let previewUrl: string | undefined;
+            if (matched?.previewUrl && attachmentMedia(item) !== null) {
+              previewUrl = matched.previewUrl;
+              usedPendingIds.add(matched.id);
+            } else if (silentPictures[item.name]) {
+              previewUrl = silentPictures[item.name];
+            } else if (folder && attachmentMedia(item) !== null) {
+              previewUrl = attachmentFileUrl(folder, item.reference);
+            }
+
+            if (previewUrl) {
+              const previous = nextPreviews[item.name];
+              if (previous && previous !== previewUrl) revokePreview(previous);
+              nextPreviews[item.name] = previewUrl;
+            }
           }
+
+          const remainingPending: PendingAttachment[] = [];
+          for (const item of currentPending) {
+            if (batchIds.has(item.id)) {
+              if (!usedPendingIds.has(item.id) && item.previewUrl) {
+                revokePreview(item.previewUrl);
+              }
+            } else {
+              remainingPending.push(item);
+            }
+          }
+
           return {
             // Keyed by name so the same file attached twice is held once — a
             // repeated reference has the model read it again for nothing.
             attachments: [
               ...current.attachments,
-              ...found.filter((item) => !current.attachments.some((held) => held.name === item.name)),
+              ...accepted.filter((item) => !current.attachments.some((heldItem) => heldItem.name === item.name)),
             ],
             previews: nextPreviews,
+            ...(remainingPending.length ? { pending: remainingPending } : {}),
           };
         });
       } catch (e) {
+        clearBatchPending();
         onProblem((e as Error).message, "error");
       } finally {
-        setAnalyzing((n) => Math.max(0, n - 1));
+        if (silent) setSilentAnalyzing((n) => Math.max(0, n - 1));
       }
     },
     [sessionId, voiceSessionId, cwd, provider, surface, onProblem, owner, key],
@@ -284,8 +291,8 @@ export function useChatAttachments(
   );
 
   const attachFiles = useCallback(
-    (files: File[]) => {
-      if (files.length > 0) void attach({ paths: [], files });
+    (files: File[], options?: { silent?: boolean }) => {
+      if (files.length > 0) void attach({ paths: [], files }, Boolean(options?.silent));
     },
     [attach],
   );
@@ -317,21 +324,43 @@ export function useChatAttachments(
       const rest = { ...current.previews };
       if (rest[name]) revokePreview(rest[name]);
       delete rest[name];
-      return { attachments: current.attachments.filter((a) => a.name !== name), previews: rest };
+      return {
+        attachments: current.attachments.filter((a) => a.name !== name),
+        previews: rest,
+        ...(current.pending?.length ? { pending: current.pending } : {}),
+      };
+    });
+  }, [owner, key]);
+
+  const removePending = useCallback((id: string) => {
+    updateHeld(owner, key, (current) => {
+      const currentPending = current.pending ?? [];
+      const targetItem = currentPending.find((item) => item.id === id);
+      if (!targetItem) return current;
+      if (targetItem.previewUrl) revokePreview(targetItem.previewUrl);
+      const nextPending = currentPending.filter((item) => item.id !== id);
+      return {
+        attachments: current.attachments,
+        previews: current.previews,
+        ...(nextPending.length ? { pending: nextPending } : {}),
+      };
     });
   }, [owner, key]);
 
   const clear = useCallback(() => {
     updateHeld(owner, key, (current) => {
-      Object.values(current.previews).forEach(revokePreview);
+      releaseHeldFiles(current);
       return NOTHING_HELD;
     });
   }, [owner, key]);
 
   const take = useCallback((): HeldFiles => {
     const current = heldFor(owner, key);
-    updateHeld(owner, key, () => NOTHING_HELD);
-    return current;
+    const remainingPending = current.pending?.length ? current.pending : undefined;
+    updateHeld(owner, key, () =>
+      remainingPending ? { attachments: [], previews: {}, pending: remainingPending } : NOTHING_HELD,
+    );
+    return { attachments: current.attachments, previews: current.previews };
   }, [owner, key]);
 
   const restore = useCallback((files: HeldFiles) => {
@@ -340,14 +369,17 @@ export function useChatAttachments(
 
   return {
     attachments,
+    pending,
     previews,
     analyzing,
+    silentAnalyzing,
     dragging,
     dragHandlers,
     attachFiles,
     attachPaths,
     onPaste,
     remove,
+    removePending,
     clear,
     take,
     restore,
@@ -356,17 +388,89 @@ export function useChatAttachments(
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif|bmp|ico|heic|heif|tiff?)$/i;
 const VIDEO_EXT = /\.(mp4|m4v|webm|mov)$/i;
+const PDF_EXT = /\.pdf$/i;
+const SVG_EXT = /\.svg$/i;
+
+function mediaForFile(file: File): "image" | "video" | null {
+  const name = file.name || "";
+  if (file.type === "image/svg+xml" || SVG_EXT.test(name)) return null;
+  if (file.type.startsWith("video/") || VIDEO_EXT.test(name)) return "video";
+  if (file.type.startsWith("image/") || IMAGE_EXT.test(name)) return "image";
+  return null;
+}
+
+function buildPendingItems(payload: PaneDropPayload): PendingAttachment[] {
+  const out: PendingAttachment[] = [];
+  const canPreview = typeof URL.createObjectURL === "function";
+  for (const path of payload.paths) {
+    const name = path.split(/[/\\]/).filter(Boolean).pop() || path;
+    const media = attachmentMedia({ name, kind: IMAGE_EXT.test(name) ? "image" : "other" });
+    const kind = media === "image" ? "image" : PDF_EXT.test(name) ? "pdf" : "other";
+    out.push({ id: nextPendingId(), name, kind, media });
+  }
+  for (const file of payload.files) {
+    const name = file.name || "file";
+    const media = mediaForFile(file);
+    const kind = media === "image" ? "image" : file.type === "application/pdf" || PDF_EXT.test(name) ? "pdf" : "other";
+    const previewUrl = media && canPreview ? URL.createObjectURL(file) : undefined;
+    out.push({ id: nextPendingId(), name, kind, media, ...(previewUrl ? { previewUrl } : {}) });
+  }
+  return out;
+}
+
+function pairWithPending(
+  found: ChatAttachment[],
+  pendingItems: PendingAttachment[],
+): Array<PendingAttachment | undefined> {
+  const paired: Array<PendingAttachment | undefined> = new Array(found.length).fill(undefined);
+  const used = new Set<string>();
+
+  // Pass 1: exact filename match.
+  for (let i = 0; i < found.length; i += 1) {
+    const match = pendingItems.find((p) => p.name === found[i].name && !used.has(p.id));
+    if (match) {
+      used.add(match.id);
+      paired[i] = match;
+    }
+  }
+  // Pass 2: suffix match (timestamped or sanitized names returned by the backend).
+  for (let i = 0; i < found.length; i += 1) {
+    if (paired[i]) continue;
+    const item = found[i];
+    const itemMedia = attachmentMedia(item);
+    const match = pendingItems.find(
+      (p) =>
+        !used.has(p.id) &&
+        p.media === itemMedia &&
+        (item.name.endsWith(p.name) || p.name.endsWith(item.name)),
+    );
+    if (match) {
+      used.add(match.id);
+      paired[i] = match;
+    }
+  }
+  // Pass 3: single-file drop/paste whose filename was renamed (e.g. clipboard paste).
+  if (found.length === 1 && pendingItems.length === 1 && !paired[0]) {
+    used.add(pendingItems[0].id);
+    paired[0] = pendingItems[0];
+  }
+  // Pass 4: positional match when backend preserved arrival order 1:1.
+  if (found.length === pendingItems.length) {
+    for (let i = 0; i < found.length; i += 1) {
+      if (!paired[i] && !used.has(pendingItems[i].id)) {
+        used.add(pendingItems[i].id);
+        paired[i] = pendingItems[i];
+      }
+    }
+  }
+  return paired;
+}
 
 /** Whether a held file can be drawn as a picture or a video, from its name. */
 export function attachmentMedia(item: Pick<ChatAttachment, "name" | "kind">): "image" | "video" | null {
   if (VIDEO_EXT.test(item.name)) return "video";
   if (item.kind === "image" || IMAGE_EXT.test(item.name)) return "image";
   return null;
-}
-
-/** Only a local object URL holds memory; a backend URL has nothing to free. */
-function revokePreview(url: string): void {
-  if (url.startsWith("blob:")) URL.revokeObjectURL(url);
 }
 
 /**

@@ -25,6 +25,7 @@ export const LoginCard = memo(function LoginCard({ credential }: { credential: C
     return (
       <ChatPromptCard
         testId="login-card"
+        cardRef={credential.requestId}
         tile={<KeyRound aria-hidden className="h-4 w-4" strokeWidth={1.75} />}
         title={title}
         settled={{
@@ -38,6 +39,7 @@ export const LoginCard = memo(function LoginCard({ credential }: { credential: C
     <>
       <ChatPromptCard
         testId="login-card"
+        cardRef={credential.requestId}
         tile={<KeyRound aria-hidden className="h-4 w-4" strokeWidth={1.75} />}
         title={title}
         subtitle={t("login_card.subtitle")}

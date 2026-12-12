@@ -4,18 +4,8 @@
 import type { ProviderHealth } from "./providerHealth";
 import { createHistoryRequests } from "@/lib/historyRequests";
 import type { CuratedModel, ModelSpeed } from "@/lib/curatedModel";
-import type {
-  AgentChatProvider,
-  ContextHandoverCapability,
-  PermissionModeOption,
-} from "./agentChatCatalogTypes";
-export type {
-  AgentChatProvider,
-  ContextHandoverCapability,
-  CuratedModel,
-  ModelSpeed,
-  PermissionModeOption,
-};
+import type { AgentChatProvider, ContextHandoverCapability, ContextWindowCapability, PermissionModeOption, ThreadForkCapability } from "./agentChatCatalogTypes";
+export type { AgentChatProvider, ContextHandoverCapability, ContextWindowCapability, CuratedModel, ModelSpeed, PermissionModeOption, ThreadForkCapability };
 
 export interface AgentChatCatalog {
   providers: AgentChatProvider[];
@@ -120,6 +110,8 @@ export interface AgentChatSession {
   pending_approvals?: string[];
   /** Open question cards the coding agent waits on an answer for. Absent on an older backend. */
   pending_questions?: string[];
+  /** Live remaining delegates per parked turn_id, authoritative from ParkedWorkBoard. */
+  parked_waiting?: Record<string, { id: string; name: string }[]>;
   /**
    * What a running agent waits for while it does nothing itself: background
    * tasks, or one long command. Empty while it works. Absent on an older backend.
@@ -132,9 +124,10 @@ export interface AgentChatSession {
   /**
    * The name the coding CLI gave this conversation itself (Claude Code's
    * session title, Codex's thread name) — set on the IDE's own sessions while
-   * the stored title is still the first message's; absent otherwise.
+   * the stored title is still the first message's; `title_pending` is true
+   * while the CLI is still generating it.
    */
-  cli_title?: string;
+  cli_title?: string; title_pending?: boolean;
   /**
    * The thread's code: what the person gives Dodaios to name this coding
    * agent ("look at #3f9a2c"). Set on the IDE's own sessions.
@@ -142,11 +135,8 @@ export interface AgentChatSession {
   code?: string;
   /** The team thread this session is a member of ("" or absent: an ordinary thread). */
   team_id?: string;
-  /**
-   * The agent that opened the thread ("jarvis" = Dodaios itself, else a
-   * society agent's id); empty or absent = the person started it.
-   */
-  started_by?: string;
+  /** Opening agent ("jarvis" or society agent id; empty = person); `forked_from` = source session id; `cleared_seq` = last `/clear` seq. */
+  started_by?: string; forked_from?: string; cleared_seq?: number;
 }
 
 export const INTERNAL_DELIVERY_STATUSES = ["queued", "delivered", "failed"] as const;
@@ -270,6 +260,7 @@ export async function fetchTypeahead(
     trigger: string;
     q: string;
     limit?: number;
+    includeIgnored?: boolean;
   },
   signal?: AbortSignal,
 ): Promise<{ trigger: string; items: TypeaheadRow[]; truncated: boolean }> {
@@ -279,12 +270,10 @@ export async function fetchTypeahead(
     trigger: input.trigger,
     q: input.q,
     limit: String(input.limit ?? 40),
+    ...(input.cwd ? { cwd: input.cwd } : {}),
+    ...(input.includeIgnored ? { include_ignored: "true" } : {}),
   });
-  if (input.cwd) params.set("cwd", input.cwd);
-  return json(
-    await fetch(`/api/agent-chat/typeahead?${params.toString()}`, { signal }),
-    "typeahead-failed",
-  );
+  return json(await fetch(`/api/agent-chat/typeahead?${params.toString()}`, { signal }), "typeahead-failed");
 }
 
 /**
@@ -413,29 +402,7 @@ export interface LeadThread {
   waiting: boolean;
 }
 
-/** The coding thread a chat link names (`GET /thread-links/{ref}`). */
-export interface ThreadLinkInfo {
-  /** False when no thread answers to the reference (any more). */
-  found: boolean;
-  session_id?: string;
-  code?: string;
-  /** The thread's name as the IDE's sidebar shows it. */
-  title?: string;
-  /** The coding CLI's registry id (`claude`, `codex`, …); "" when it has none. */
-  agent?: string;
-  /** The coding agent's own name ("Claude Code"). */
-  agent_label?: string;
-  /** The thread's provider id: names the logo of a thread that runs on an API model. */
-  provider?: string;
-  running?: boolean;
-}
-
-/** Title and coding agent of the thread a session id or a thread code names. */
-export async function fetchThreadLink(ref: string): Promise<ThreadLinkInfo> {
-  return json<ThreadLinkInfo>(
-    await fetch(`/api/agent-chat/thread-links/${encodeURIComponent(ref)}`), "thread-link-failed",
-  );
-}
+export { fetchThreadLink, type ThreadLinkInfo, type ThreadLinkState } from "./threadLinkApi";
 
 /** The IDE threads the assistant sent a task to, the newest task first. */
 export async function fetchLeadThreads(limit = 12): Promise<LeadThread[]> {
@@ -543,6 +510,37 @@ export async function patchAgentChatSession(
   );
   invalidateAgentChatSessions();
   return session;
+}
+
+export interface SwitchRunnerResult {
+  ok: boolean;
+  session_id: string;
+  from_runner: string;
+  to_runner: string;
+  from_provider?: string;
+  to_provider?: string;
+  from_model?: string;
+  to_model: string;
+  carried_messages?: number;
+  cleared_vendor_session?: boolean;
+  session?: AgentChatSession;
+}
+
+export async function switchAgentChatRunner(
+  sessionId: string,
+  runner: string,
+  model = "",
+): Promise<SwitchRunnerResult> {
+  const result = await json<SwitchRunnerResult>(
+    await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/switch-runner`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ runner, model }),
+    }),
+    "switch-runner-failed",
+  );
+  invalidateAgentChatSessions();
+  return result;
 }
 
 export async function deleteAgentChatSession(sessionId: string): Promise<void> {
@@ -708,12 +706,12 @@ export async function dismissAside(sessionId: string, asideId: string): Promise<
   );
 }
 
+import type { ReplyToPayload } from "@/components/agentchat/replyTo";
+export type { ReplyToPayload };
+
 export async function sendAgentChatMessage(
-  sessionId: string,
-  text: string,
-  attachments: ChatAttachment[] = [],
-  toolChoices: string[] = [],
-  delivery?: SendDelivery,
+  sessionId: string, text: string, attachments: ChatAttachment[] = [],
+  toolChoices: string[] = [], delivery?: SendDelivery, replyTo?: ReplyToPayload | null,
 ): Promise<SentMessage> {
   const result = await json<SentMessage>(
     await fetch(`/api/agent-chat/sessions/${encodeURIComponent(sessionId)}/messages`, {
@@ -724,6 +722,7 @@ export async function sendAgentChatMessage(
         attachments,
         ...(toolChoices.length ? { tool_choices: toolChoices } : {}),
         ...(delivery ? { delivery } : {}),
+        ...(replyTo ? { reply_to: replyTo } : {}),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       }),
     }),
@@ -822,7 +821,7 @@ export async function cancelAgentChatTurn(sessionId: string, via = ""): Promise<
   );
 }
 
-export type ApprovalDecision = "allow" | "allow_always" | "deny";
+export type ApprovalDecision = "allow" | "allow_always" | "save_draft" | "deny";
 
 /** Where an "Always allow" from the card lives (the card's rule chooser). */
 export interface ApprovalRuleChoice {

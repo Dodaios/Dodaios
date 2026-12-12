@@ -574,6 +574,18 @@ class RealtimeHostState:
     async def _publish_browser_session_started(self) -> None:
         raise NotImplementedError
 
+    def _attach_browser_timing_ready(self, ready: dict[str, Any], *, reset: bool = False) -> None:
+        raise NotImplementedError
+
+    async def _deliver_audio_pcm(self, pcm: bytes, rate: int) -> None:
+        raise NotImplementedError
+
+    async def _flush_browser_turn_cues(self) -> None:
+        raise NotImplementedError
+
+    async def _emit_tts_cancel(self) -> None:
+        raise NotImplementedError
+
     def _note_reply_delta(self) -> None:
         raise NotImplementedError
 

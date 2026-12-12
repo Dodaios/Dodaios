@@ -219,15 +219,20 @@ class _Snapshot:
     pr_ids: list[str] = field(default_factory=list)
     # The pull request is merged or closed: that verdict is read again rarely.
     settled: bool = False
+    failures: int = 0
+    backoff_until: float = 0
 
 
 #: States a pull request does not leave by itself.
 SETTLED_STATES = frozenset({"merged", "closed"})
-_LIVE_TTL = 20
+_LIVE_TTL = 45
 # A session's finished branches are listed beside its current one. Reading each
-# of them every 20 seconds would spend the hourly GitHub budget on answers that
+# of them every 45 seconds would spend the hourly GitHub budget on answers that
 # no longer change; a reopened or reused branch shows up after this long.
 _SETTLED_TTL = 300
+_BACKOFF_BASE_S = 15.0
+_BACKOFF_MAX_S = 120.0
+_BATCH_MAX_BRANCHES = 12
 
 
 @lru_cache(maxsize=256)
@@ -237,17 +242,105 @@ def _slot(repo: str, branch: str, credential_id: str) -> _Snapshot:
 
 
 _slot_lock = threading.Lock()
+# Per-credential outage backoff (failures, backoff_until_ts, last_reason).
+_outage_lock = threading.Lock()
+_cred_outage: dict[str, tuple[int, float, str]] = {}
+
+
+def _is_outage_error(exc: github_link.GitHubError) -> bool:
+    code = str(getattr(exc, "code", "") or "").lower()
+    if code in ("unreachable", "rate_limited", "timeout", "server_error"):
+        return True
+    msg = str(exc).lower()
+    return any(
+        needle in msg
+        for needle in ("could not be reached", "rate limit", "timed out", "temporarily unavailable")
+    )
+
+
+def _active_outage_reason(cred_id: str, now: float) -> str | None:
+    with _slot_lock:
+        empty = _slot.cache_info().currsize == 0
+    with _outage_lock:
+        if empty:
+            _cred_outage.clear()
+            return None
+        state = _cred_outage.get(cred_id)
+        if state is not None and now < state[1]:
+            return state[2]
+        return None
+
+
+def _note_outage_failure(cred_id: str, reason: str, now: float) -> float:
+    with _outage_lock:
+        prev = _cred_outage.get(cred_id)
+        failures = (prev[0] + 1) if prev is not None else 1
+        delay = min(_BACKOFF_MAX_S, _BACKOFF_BASE_S * (2 ** min(failures - 1, 4)))
+        until = now + delay
+        _cred_outage[cred_id] = (failures, until, reason)
+        return until
+
+
+def _clear_outage(cred_id: str) -> None:
+    with _outage_lock:
+        _cred_outage.pop(cred_id, None)
+
+
+def _apply_snapshot_payload(cached: _Snapshot, target: Checkout, payload: dict[str, Any]) -> None:
+    cached.payload = payload
+    candidates = _pull_requests(payload)
+    matching = [pr for pr in candidates if pr.get("id") and _same_branch(pr, target)]
+    matching.sort(key=lambda pr: (pr.get("state") != "OPEN", -int(pr.get("number") or 0)))
+    cached.pr_ids = [str(matching[0]["id"])] if matching else cached.pr_ids
+    cached.reason = ""
+    cached.failures = 0
+    cached.backoff_until = 0.0
+    read = parse_status(target, payload, 0)
+    # Neither a finished pull request nor a branch that exists nowhere
+    # changes from one poll to the next.
+    cached.settled = read.state in SETTLED_STATES or not (read.published or target.head)
+    cached.fetched_at = time.time()
+
+
+def _apply_snapshot_error(
+    cached: _Snapshot, cred_id: str, exc: github_link.GitHubError
+) -> None:
+    now = time.time()
+    cached.reason = str(exc)
+    cached.failures += 1
+    if _is_outage_error(exc):
+        cached.backoff_until = _note_outage_failure(cred_id, cached.reason, now)
+    else:
+        delay = min(_BACKOFF_MAX_S, _BACKOFF_BASE_S * (2 ** min(cached.failures - 1, 4)))
+        cached.backoff_until = now + delay
+    cached.fetched_at = now
+
+
+def _snapshot_is_fresh(cached: _Snapshot, live_ttl: float, now: float) -> bool:
+    if cached.fetched_at <= 0:
+        return False
+    if cached.reason and now < cached.backoff_until:
+        return True
+    ttl = _SETTLED_TTL if cached.settled and not cached.reason else live_ttl
+    return now - cached.fetched_at < ttl
 
 
 def _snapshot(target: Checkout, token: str, live_ttl: float = _LIVE_TTL) -> _Snapshot:
     # Reads run side by side: two of them must find the same slot, never make
     # one each and ask GitHub twice.
+    cred_id = hashlib.sha256(token.encode()).hexdigest()
     with _slot_lock:
-        cached = _slot(target.repo, target.branch, hashlib.sha256(token.encode()).hexdigest())
+        cached = _slot(target.repo, target.branch, cred_id)
     with cached.lock:
-        ttl = _SETTLED_TTL if cached.settled and not cached.reason else live_ttl
-        if time.time() - cached.fetched_at < ttl:
+        now = time.time()
+        if _snapshot_is_fresh(cached, live_ttl, now):
             return cached
+        if cached.fetched_at > 0:
+            outage = _active_outage_reason(cred_id, now)
+            if outage is not None:
+                cached.reason = outage
+                cached.fetched_at = now
+                return cached
         owner, name = target.repo.split("/", 1)
         try:
             payload = github_link.graphql(
@@ -263,22 +356,157 @@ def _snapshot(target: Checkout, token: str, live_ttl: float = _LIVE_TTL) -> _Sna
             )
             if not isinstance((payload.get("data") or {}).get("repository"), dict):
                 raise github_link.GitHubError("GitHub did not return this repository.")
-            cached.payload = payload
-            candidates = _pull_requests(payload)
-            matching = [pr for pr in candidates if pr.get("id") and _same_branch(pr, target)]
-            matching.sort(key=lambda pr: (pr.get("state") != "OPEN", -int(pr.get("number") or 0)))
-            cached.pr_ids = [str(matching[0]["id"])] if matching else cached.pr_ids
-            cached.reason = ""
-            read = parse_status(target, payload, 0)
-            # Neither a finished pull request nor a branch that exists nowhere
-            # changes from one poll to the next.
-            cached.settled = read.state in SETTLED_STATES or not (read.published or target.head)
+            _clear_outage(cred_id)
+            _apply_snapshot_payload(cached, target, payload)
         except github_link.GitHubError as exc:
             # Retain only identity evidence on failure. The UI suppresses all
             # previous success/merge colours while available is false.
-            cached.reason = str(exc)
-        cached.fetched_at = time.time()
+            _apply_snapshot_error(cached, cred_id, exc)
         return cached
+
+
+def _build_repo_batch_query(
+    owner: str, name: str, entries: list[tuple[Checkout, _Snapshot]]
+) -> tuple[str, dict[str, Any]]:
+    var_defs = ["$owner: String!", "$name: String!", "$prIds: [ID!]!"]
+    fields: list[str] = []
+    variables: dict[str, Any] = {"owner": owner, "name": name}
+    all_pr_ids: list[str] = []
+    for idx, (target, cached) in enumerate(entries):
+        var_defs.extend((f"$b{idx}: String!", f"$r{idx}: String!"))
+        variables[f"b{idx}"] = target.branch
+        variables[f"r{idx}"] = f"refs/heads/{target.branch}"
+        for pid in cached.pr_ids:
+            if pid not in all_pr_ids:
+                all_pr_ids.append(pid)
+        fields.append(
+            f"ref{idx}: ref(qualifiedName: $r{idx}) {{"
+            f" target {{ ... on Commit {{ oid statusCheckRollup {{ ...Rollup }} }} }}"
+            f" associatedPullRequests(first: 20,"
+            f" orderBy: {{field: UPDATED_AT, direction: DESC}}) {{ nodes {{ ...PR }} }} }}"
+            f" prs{idx}: pullRequests(headRefName: $b{idx}, first: 20,"
+            f" orderBy: {{field: UPDATED_AT, direction: DESC}}) {{ nodes {{ ...PR }} }}"
+            f" open{idx}: pullRequests(headRefName: $b{idx}, states: [OPEN], first: 20,"
+            f" orderBy: {{field: UPDATED_AT, direction: DESC}}) {{ nodes {{ ...PR }} }}"
+        )
+    variables["prIds"] = all_pr_ids
+    query = (
+        f"query({', '.join(var_defs)}) {{"
+        f" nodes(ids: $prIds) {{ ... on PullRequest {{ ...PR }} }}"
+        f" repository(owner: $owner, name: $name) {{ {' '.join(fields)} }} }}"
+    )
+    return query + _FRAGMENTS, variables
+
+
+def _fetch_repo_batch(
+    repo: str,
+    entries: list[tuple[Checkout, _Snapshot]],
+    token: str,
+    cred_id: str,
+    live_ttl: float,
+) -> bool:
+    """Query multiple stale branches of ``repo`` in ONE GraphQL POST.
+
+    Returns ``False`` only when a monkeypatched single-branch test stub is in
+    use so the caller falls back cleanly to per-branch ``_snapshot``.
+    """
+    owner, name = repo.split("/", 1)
+    query, variables = _build_repo_batch_query(owner, name, entries)
+    try:
+        payload = github_link.graphql(token, query, variables)
+    except KeyError:
+        logger.debug("Session GitHub status: batch query fell back to single-branch mode")
+        return False
+    except github_link.GitHubError as exc:
+        for _target, cached in entries:
+            with cached.lock:
+                _apply_snapshot_error(cached, cred_id, exc)
+        return True
+    data = payload.get("data") or {}
+    repo_data = data.get("repository")
+    if not isinstance(repo_data, dict):
+        err = github_link.GitHubError("GitHub did not return this repository.")
+        for _target, cached in entries:
+            with cached.lock:
+                _apply_snapshot_error(cached, cred_id, err)
+        return True
+    if "ref0" not in repo_data:
+        return False
+    _clear_outage(cred_id)
+    nodes_by_id = {
+        str(node["id"]): node
+        for node in (data.get("nodes") or [])
+        if isinstance(node, dict) and node.get("id")
+    }
+    for idx, (target, cached) in enumerate(entries):
+        with cached.lock:
+            if _snapshot_is_fresh(cached, live_ttl, time.time()):
+                continue
+            item_nodes = [nodes_by_id[pid] for pid in cached.pr_ids if pid in nodes_by_id]
+            sliced = {
+                "data": {
+                    "nodes": item_nodes,
+                    "repository": {
+                        "ref": repo_data.get(f"ref{idx}"),
+                        "pullRequests": repo_data.get(f"prs{idx}"),
+                        "openPullRequests": repo_data.get(f"open{idx}"),
+                    },
+                }
+            }
+            _apply_snapshot_payload(cached, target, sliced)
+    return True
+
+
+def _fetch_snapshots(
+    wanted: list[Checkout], token: str, live_ttl: float
+) -> dict[Checkout, _Snapshot]:
+    """Fetch snapshots for ``wanted``, batching stale branches per repository."""
+    if not wanted:
+        return {}
+    cred_id = hashlib.sha256(token.encode()).hexdigest()
+    now = time.time()
+    slots: dict[Checkout, _Snapshot] = {}
+    stale_by_repo: dict[str, list[tuple[Checkout, _Snapshot]]] = {}
+    with _slot_lock:
+        for target in wanted:
+            slots[target] = _slot(target.repo, target.branch, cred_id)
+    for target, cached in slots.items():
+        with cached.lock:
+            if _snapshot_is_fresh(cached, live_ttl, now):
+                continue
+            if cached.fetched_at > 0:
+                outage = _active_outage_reason(cred_id, now)
+                if outage is not None:
+                    cached.reason = outage
+                    cached.fetched_at = now
+                    continue
+            stale_by_repo.setdefault(target.repo, []).append((target, cached))
+
+    fallback_targets: list[Checkout] = []
+    batch_jobs: list[tuple[str, list[tuple[Checkout, _Snapshot]]]] = []
+    for repo, entries in stale_by_repo.items():
+        if len(entries) == 1:
+            fallback_targets.append(entries[0][0])
+            continue
+        for start in range(0, len(entries), _BATCH_MAX_BRANCHES):
+            chunk = entries[start : start + _BATCH_MAX_BRANCHES]
+            if len(chunk) == 1:
+                fallback_targets.append(chunk[0][0])
+            else:
+                batch_jobs.append((repo, chunk))
+
+    if batch_jobs:
+        results = _each(
+            lambda job: _fetch_repo_batch(job[0], job[1], token, cred_id, live_ttl),
+            batch_jobs,
+        )
+        for (_repo, chunk), ok in zip(batch_jobs, results, strict=True):
+            if not ok:
+                fallback_targets.extend(target for target, _cached in chunk)
+
+    if fallback_targets:
+        _each(lambda target: _snapshot(target, token, live_ttl), fallback_targets)
+    return slots
 
 
 def _pull_requests(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -740,13 +968,7 @@ def statuses(
     token = ""
     if credential is not None:
         token = credential.token
-        snapshots = dict(
-            zip(
-                wanted,
-                _each(lambda target: _snapshot(target, token, live_ttl), wanted),
-                strict=True,
-            )
-        )
+        snapshots = _fetch_snapshots(wanted, token, live_ttl)
         opened_by_pane = session_pull_requests.opened(token, named)
     opened_by_pane = _merge_saved_opened(opened_by_pane, saved_by_pane)
     ranked = [
@@ -806,7 +1028,7 @@ class _Board:
 
 
 #: A board this old is read again when it is asked for.
-_BOARD_TTL = 10
+_BOARD_TTL = 45
 #: A settled thread board whose event log has not grown rests longer.
 _SETTLED_BOARD_TTL = 300
 #: A board whose panes changed, or that has no answer yet, waits only this long
@@ -814,10 +1036,10 @@ _SETTLED_BOARD_TTL = 300
 _RETRY_S = 1
 #: A tab behind the front one is read again once its answer is this old, so a
 #: switch to it finds an answer recent enough to show without a spinner.
-_WARM_S = 50
+_WARM_S = 90
 #: How old GitHub's answer about an unfinished branch may get in a tab behind
 #: the front one: it keeps the hourly GitHub budget for the tab in front.
-_WARM_GITHUB_TTL = 60
+_WARM_GITHUB_TTL = 120
 #: The longest a request that asked to wait holds on for a running read.
 _MAX_WAIT_S = 15
 #: High enough that a sidebar with hundreds of threads never thrashes evictions.

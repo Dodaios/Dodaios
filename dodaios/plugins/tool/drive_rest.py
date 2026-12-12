@@ -449,6 +449,13 @@ class DriveRestTool:
 
     async def execute(self, args: dict[str, Any], ctx: ExecutionContext) -> ToolResult:
         action = (args.get("action") or "list_files").strip()
+        if action not in ("list_files", "get_file", "read_file"):
+            from dodaios.marketplace.read_only import is_plugin_read_only, read_only_error
+
+            if is_plugin_read_only("google_drive"):
+                return ToolResult(
+                    success=False, output=None, error=read_only_error("Google Drive")
+                )
         try:
             if action == "list_files":
                 out = await self.list_files(

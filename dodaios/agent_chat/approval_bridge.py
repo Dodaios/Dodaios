@@ -216,14 +216,16 @@ class ChatApprovalBridge:
         # always require an explicit human confirmation per call, even in bypass.
         if _requires_fixed_human(tool_name, args or {}):
             return None
-        # Bypass means what it says (maintainer, 2026-11-13): nothing asks in
-        # this stance — no hard limit, no saved ask rule, no new recipient.
-        # Two exceptions (the person, 2026-11-18): a call that moves money and
-        # a catastrophic shell command (wiping a disk, reading stored
-        # passwords) ask in every stance (``action_policy.tool_call_risk``).
+        # Bypass runs routine tools and messages to known recipients directly.
+        # Three exceptions still stop for the person in Bypass:
+        # 1) moving money or catastrophic shell commands (``action_policy.tool_call_risk``),
+        # 2) writing to a brand-new recipient never contacted before (``new_recipient``),
+        #    so the person sees the outbound draft card before a first message leaves.
         # The blacklist and the dark web stop a call before any approval.
         if grant.stance == "bypass":
-            return None if _always_asks(tool_name, args or {}) else "chat-bypass"
+            if _always_asks(tool_name, args or {}) or _is_new_recipient(tool_name, args or {}):
+                return None
+            return "chat-bypass"
         if grant.stance == "always_ask" or grant.force_ask(name, args or {}):
             return None
         # A hard limit (money, credentials, deleting for good, a new recipient)
@@ -255,11 +257,14 @@ class ChatApprovalBridge:
             decision = "deny"
         # Our own answer below must not read as "settled elsewhere".
         self._forget(event.trace_id, asyncio.current_task())
-        if decision in ("allow", "allow_always"):
-            if args != before:
-                # The person edited the call on the card: the executor runs their
-                # version, after checking it through its own gate again.
-                approval_amendments.put(event.trace_id, args, _changed(before, args))
+        if decision in ("allow", "allow_always", "save_draft"):
+            if args != before or decision == "save_draft":
+                # The person edited the call (or chose Save as draft) on the
+                # card: the executor runs their version after checking it again.
+                diff = _changed(before, args)
+                if decision == "save_draft":
+                    diff["_saved_as_draft"] = {"before": "send", "after": "draft"}
+                approval_amendments.put(event.trace_id, args, diff)
             if (
                 decision == "allow_always"
                 and not _requires_fixed_human(event.tool_name, args)
@@ -317,6 +322,21 @@ def _always_asks(tool_name: str, args: dict[str, Any]) -> bool:
         )
         return True
     return finding is not None and finding.severity is Severity.CONFIRM
+
+
+def _is_new_recipient(tool_name: str, args: dict[str, Any]) -> bool:
+    """First outbound message to an unknown recipient stops for a draft card even in Bypass."""
+    from dodaios.trust.hard_limits import hard_limit_for
+
+    try:
+        return hard_limit_for(tool_name, args) == "new_recipient"
+    except Exception:  # broad-except: fail closed so a broken ledger never silently sends
+        log.warning(
+            "chat approval bridge: recipient check failed for %s; failing closed",
+            tool_name,
+            exc_info=True,
+        )
+        return True
 
 
 def _changed(before: dict[str, Any], after: dict[str, Any]) -> dict[str, dict[str, str]]:

@@ -257,6 +257,9 @@ class _ToolCallsMixin(_HostBase):
             else:
                 self._native_tool_failures += 1
             if not result.get("pending"):
+                from dodaios.core.tool_images import extract_result_images
+
+                result, _ = extract_result_images(result)
                 # A released call is still running: it is neither a result the
                 # readback fallback may speak nor "unfinished work" the recovery
                 # would ask the model to redo (that is how a second play call

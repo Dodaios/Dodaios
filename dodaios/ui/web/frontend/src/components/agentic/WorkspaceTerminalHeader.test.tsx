@@ -77,6 +77,8 @@ describe("compact workspace terminal header", () => {
     expect(screen.getByTestId("agent-mark-codex").dataset.logo).toBe(codexLogo);
     expect(within(header).getAllByRole("button")).toHaveLength(5);
     expect(screen.queryByRole("menu")).toBeNull();
+    // Closed pane headers keep zero portalled menus attached to document.body.
+    expect(document.body.querySelector("[role='menu']")).toBeNull();
   });
 
   it("starts drag from the entire title but never from header controls", () => {

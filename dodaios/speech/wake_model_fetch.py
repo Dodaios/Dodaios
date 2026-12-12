@@ -62,6 +62,12 @@ VOSK_MODELS: dict[str, VoskModelSpec] = {
         "vosk-model-small-pt-0.3.zip",
         "6e1ce909032e1afa7a88e68a3d628ecafff302bdf195befab308826c395e93b7",
     ),
+    # Pinned 2026-12-09 (46,236,750 bytes). Official Apache-2.0 small Russian
+    # model from alphacephei.com.
+    "ru": VoskModelSpec(
+        "vosk-model-small-ru-0.22.zip",
+        "961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4",
+    ),
 }
 
 

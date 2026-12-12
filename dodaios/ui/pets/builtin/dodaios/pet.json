@@ -53,13 +53,13 @@
     "working": {
       "row": 7,
       "frames": 8,
-      "fps": 8,
+      "fps": 10,
       "loop": true
     },
     "searching": {
       "row": 8,
       "frames": 8,
-      "fps": 8,
+      "fps": 9,
       "loop": true
     },
     "held": {
@@ -99,6 +99,36 @@
       "row": 4,
       "frames": 8,
       "fps": 5,
+      "loop": false
+    },
+    "work_turbo": {
+      "row": 5,
+      "frames": 8,
+      "fps": 10,
+      "loop": false
+    },
+    "work_build": {
+      "row": 6,
+      "frames": 8,
+      "fps": 9,
+      "loop": false
+    },
+    "work_read": {
+      "row": 7,
+      "frames": 8,
+      "fps": 8,
+      "loop": false
+    },
+    "work_eureka": {
+      "row": 8,
+      "frames": 8,
+      "fps": 9,
+      "loop": false
+    },
+    "work_sip": {
+      "row": 9,
+      "frames": 8,
+      "fps": 7,
       "loop": false
     }
   }

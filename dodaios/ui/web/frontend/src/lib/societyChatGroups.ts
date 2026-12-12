@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEventStore } from "@/store/events";
 import { spreadDelay } from "@/lib/connectBudget";
+import { isWindowPaused, useWindowActive } from "@/lib/windowActivity";
 import type { TeamGoalState, TeamTaskState } from "@/lib/societyApi";
 
 export interface SocietyChatGroup {
@@ -74,14 +75,17 @@ export function chatGroupsKnown(query: { isSuccess: boolean; isError: boolean; f
 }
 
 export function useSocietyChatGroups(enabled = true) {
+  const windowActive = useWindowActive();
   return useQuery({
     ...societyChatGroupsQuery,
     enabled,
     staleTime: 15_000,
-    // Jittered (AP-33), and not tied to `document.visibilityState`: the desktop WebView reports a visible
-    // window as hidden, which would stop this poll for good and leave a team made in chat without its studio.
-    // `enabled` is what keeps a caller that is really off screen quiet.
-    refetchInterval: (query) => nextPollIn(Math.max(query.state.dataUpdatedAt, query.state.errorUpdatedAt), GROUPS_POLL_MS),
+    // Jittered (AP-33). Paused when the window is minimized/hidden/blurred-idle
+    // via unified windowActivity (safe in WebViews whose visibilityState lies).
+    refetchInterval: (query) =>
+      !windowActive || isWindowPaused()
+        ? false
+        : nextPollIn(Math.max(query.state.dataUpdatedAt, query.state.errorUpdatedAt), GROUPS_POLL_MS),
     refetchIntervalInBackground: true,
   });
 }
@@ -115,12 +119,12 @@ export function fetchSocietyMeeting(groupId: string, signal?: AbortSignal): Prom
 }
 
 export function useSocietyMeeting(groupId: string) {
+  const windowActive = useWindowActive();
   return useQuery({
     queryKey: ["society", "meeting", groupId],
     queryFn: () => fetchSocietyMeeting(groupId),
-    // Poll only while a round runs; an idle transcript changes only when someone sends. Jittered, and not tied
-    // to `document.visibilityState` (see useSocietyChatGroups): a running round must not freeze in the desktop window.
-    refetchInterval: (query) => (query.state.data?.running
+    // Poll only while a round runs and the window is active.
+    refetchInterval: (query) => (query.state.data?.running && windowActive && !isWindowPaused()
       ? nextPollIn(Math.max(query.state.dataUpdatedAt, query.state.errorUpdatedAt), ROUND_POLL_MS) : false),
     refetchIntervalInBackground: true,
   });
@@ -212,9 +216,9 @@ export function useSocietyTeam(groupId: string, enabled = true) {
   });
   useEffect(() => {
     if (!enabled) return;
-    let lastId: string | null = useEventStore.getState().events[0]?.id ?? null;
+    let lastId: string | null = useEventStore.getState().lastSocietyTeamEvent?.id ?? null;
     return useEventStore.subscribe((state) => {
-      const top = state.events[0];
+      const top = state.events.length === 0 ? null : state.lastSocietyTeamEvent;
       if (!top || top.id === lastId) return;
       lastId = top.id;
       if (!TEAM_EVENTS.has(top.name)) return;

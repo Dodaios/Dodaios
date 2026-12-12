@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, KeyRound, XCircle } from "lucide-react";
 import { BrainModelSelector } from "@/components/BrainModelSelector";
 import { OpenRouterTtsControls } from "@/components/OpenRouterTtsVoicePicker";
@@ -21,6 +21,7 @@ export function ProviderCard({
   descriptor,
   onChanged,
   onActivateOptimistic,
+  autoActivate = false,
   autoActivateOnSave,
   health,
   expanded = true,
@@ -33,6 +34,7 @@ export function ProviderCard({
   descriptor: ProviderDescriptor;
   onChanged: () => void;
   onActivateOptimistic: (tier: ProviderTier, id: string) => void;
+  autoActivate?: boolean;
   autoActivateOnSave: boolean;
   /** Live section-health for THIS card (set only on the active provider). A
    *  status of "error" turns the card red and surfaces the cause inline — the
@@ -54,6 +56,7 @@ export function ProviderCard({
 }) {
   const t = useT();
   const [activating, setActivating] = useState(false);
+  const autoActivatedRef = useRef(false);
   // The experimental-route acknowledgement. It used to be a window.confirm,
   // which the desktop WebView renders as a raw "127.0.0.1 says" box that also
   // blocks the whole window — and it reappeared on EVERY switch, which is the
@@ -308,6 +311,14 @@ export function ProviderCard({
     if (descriptor.active) return;
     await activate(true);
   }
+
+  useEffect(() => {
+    if (!autoActivate || autoActivatedRef.current || descriptor.active || activating) return;
+    if (descriptor.configuration_surface === "live") return;
+    if (!descriptor.configured || !isBrainSwitchable || isCodexBrain) return;
+    autoActivatedRef.current = true;
+    void activate();
+  }, [autoActivate, descriptor.active, descriptor.configured, descriptor.configuration_surface, activating, isBrainSwitchable, isCodexBrain]);
 
   const consentDialog = consentPending ? (
     <div

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { fetchIdeProjects } from "@/lib/agenticIdeApi";
+import { isWindowPaused } from "@/lib/windowActivity";
 import { useIdeProjectsStore } from "@/store/ideProjects";
 
 /** How often the sidebar reads the project list while the coding view does not. */
@@ -21,7 +22,7 @@ export function useIdeProjectsFeed(): void {
     if (viewLive) return;
     let gone = false;
     const read = () => {
-      if (document.hidden) return;
+      if (document.hidden || isWindowPaused()) return;
       fetchIdeProjects()
         .then((listing) => {
           const store = useIdeProjectsStore.getState();

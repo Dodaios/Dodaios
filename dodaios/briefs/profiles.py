@@ -100,11 +100,8 @@ CLAUDE_FABLE: Final[Profile] = Profile(
     key="claude_fable",
     label="Claude Fable or Mythos",
     writer_notes=(
-        "It follows the brief to the letter: state the goal and the limits, not a route.",
-        "Write a limit as a condition with its reason ('ask before you delete files'); it "
-        "takes 'never' as absolute.",
-        "It adds to the existing structure unless told the design is its to change. Say so "
-        "only when the person wants broad change.",
+        "Follows instructions literally: state the goal and conditional limits with reasons, "
+        "not a route.",
     ),
     effort_light="medium",
     effort_usual="high",
@@ -115,11 +112,7 @@ CLAUDE: Final[Profile] = Profile(
     key="claude",
     label="Claude Opus, Sonnet or Haiku",
     writer_notes=(
-        "State the goal and the limits, not a route.",
-        "Give it something it can run that comes back pass or fail. Leave out lines such "
-        "as 'double-check everything': they make it verify far more than the job needs.",
-        "It reads a request narrowly and builds the smallest thing that fits: name the "
-        "full extent when the person wants more than a minimal change.",
+        "State the goal, full desired scope, and a runnable pass/fail check when relevant.",
     ),
     effort_light="medium",
     effort_usual="high",
@@ -130,10 +123,7 @@ GPT: Final[Profile] = Profile(
     key="gpt",
     label="an OpenAI GPT model",
     writer_notes=(
-        "Describe the destination and what will be checked, not every step.",
-        "Say which decisions need the person and that it may make reasonable assumptions "
-        "for the rest; without that it tends to propose a next step and wait.",
-        "Use 'always', 'never' and 'must' only for a true invariant.",
+        "State the goal, what needs user approval vs. reasonable assumptions, and how to verify.",
     ),
     closing=(
         "Before you report, verify that the requested work is complete, and say what you "
@@ -148,11 +138,8 @@ CODEX: Final[Profile] = Profile(
     key="codex",
     label="an OpenAI Codex model",
     writer_notes=(
-        "Keep the brief lean: the outcome, the context it cannot infer, the limits, and "
-        "what must be true before the task is complete.",
-        "Do not ask for a plan first, for a preamble or for status updates: such requests "
-        "can make it stop before the work is done.",
-        "Say what the person will look at when they check the result.",
+        "Keep it lean (outcome, non-obvious context, limits, done-when); avoid asking for "
+        "upfront plans or status updates.",
     ),
     no_plan_requests=True,
     closing=(
@@ -168,10 +155,8 @@ GEMINI: Final[Profile] = Profile(
     key="gemini",
     label="a Google Gemini model",
     writer_notes=(
-        "State the goal plainly, without persuasion; explain any term that could be read "
-        "two ways.",
-        "It answers tersely unless asked: say so when the person wants a detailed report.",
-        "Say when it may assume and when it has to stop and ask.",
+        "State the goal plainly, note when a detailed report is wanted, and clarify when "
+        "to assume vs. ask.",
     ),
     task_last=True,
     effort_light="medium",
@@ -183,9 +168,7 @@ GROK: Final[Profile] = Profile(
     key="grok",
     label="an xAI Grok model",
     writer_notes=(
-        "Say what done looks like, so there is something concrete to check.",
-        "Name the files and the context it needs; short, specific instructions are "
-        "followed more reliably than long ones.",
+        "Keep instructions short and specific, naming the files and concrete done condition.",
     ),
     effort_light="high",
     effort_usual="high",

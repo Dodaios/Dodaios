@@ -128,7 +128,7 @@ export function insertMention(text: string, offset: number, label: string): { te
  * Where a drop at `offset` lands: never inside a word or a name. Inside a
  * name it moves to the name's end; inside a word to the nearer edge of it.
  */
-export function outsideMentions(offset: number, spans: readonly MentionSpan[], text = ""): number {
+export function outsideMentions(offset: number, spans: readonly { start: number; end: number }[], text = ""): number {
   const inside = spans.find((span) => offset > span.start && offset < span.end);
   if (inside) return inside.end;
   const word = /\S/;

@@ -27,15 +27,33 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
+import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from loguru import logger
+
+from dodaios.core.native_title import (
+    MAX_CHARS,
+    clean_native_title,
+)
+from dodaios.core.native_title import (
+    OPENCODE_PLACEHOLDER_RE as _OPENCODE_PLACEHOLDER_RE,
+)
+from dodaios.core.native_title import (
+    PLACEHOLDER_TITLES as _PLACEHOLDER_TITLES,
+)
+from dodaios.core.native_title import (
+    clip_title as _clip,
+)
 
 from . import agent_sessions
 
@@ -44,16 +62,17 @@ from . import agent_sessions
 #: delay on a rename is invisible, a file read per pane per poll is not.
 RECHECK_S = 15.0
 
-#: Longest title kept. A CLI's own title is a few words; this only stops a
-#: pathological window title from becoming the transport's problem.
-MAX_CHARS = 120
-
 #: Entries are dropped on pane close (:func:`forget`); this bound only keeps a
 #: process that never closes anything from growing without limit.
 MAX_ENTRIES = 512
 
 #: The coding CLIs whose own conversation title a chat thread can take.
-THREAD_AGENTS = frozenset({"claude", "codex", "grok-build", "antigravity"})
+THREAD_AGENTS = frozenset(
+    {"claude", "glm", "codex", "grok-build", "opencode", "antigravity", "kimi", "cursor", "devin"}
+)
+
+#: Protobuf text format title line in Antigravity's ``annotations/<id>.pbtxt``.
+_AGY_PBTXT_TITLE_RE = re.compile(r'(?:^|\n)\s*title\s*:\s*"((?:[^"\\]|\\.)*)"')
 
 #: Window titles that name the program rather than the session.
 _GENERIC = frozenset({"claude", "claude code", "codex", "openai codex", "gemini", "opencode"})
@@ -97,6 +116,9 @@ _thread_records: dict[tuple[str, str], _Record] = {}
 _reader = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cli-title")
 #: Bound on the thread cache — far above any real thread list.
 MAX_THREAD_ENTRIES = 4096
+#: One-shot callbacks waiting for a cold background thread title read to resolve.
+_thread_listeners: dict[tuple[str, str], Callable[[str], None]] = {}
+_listener_lock = threading.Lock()
 _codex_indexes: dict[str, _CodexIndex] = {}
 #: Several panes' reads run on executor threads and share one index per home.
 _codex_lock = threading.Lock()
@@ -138,9 +160,22 @@ def clean_window_title(raw: str, *, names: tuple[str, ...] = ()) -> str:
     return text
 
 
-def _clip(text: str) -> str:
-    text = " ".join(str(text or "").split())
-    return text if len(text) <= MAX_CHARS else text[: MAX_CHARS - 1].rstrip() + "…"
+def on_thread_title(agent: str, session_id: str, callback: Callable[[str], None]) -> None:
+    """Register a one-shot callback invoked if a cold background read resolves a title."""
+    norm_agent = (agent or "").strip().lower()
+    norm_sid = (session_id or "").strip()
+    if norm_agent not in THREAD_AGENTS or not norm_sid:
+        return
+    with _listener_lock:
+        if len(_thread_listeners) >= MAX_THREAD_ENTRIES:
+            _thread_listeners.pop(next(iter(_thread_listeners)))
+        _thread_listeners[(norm_agent, norm_sid)] = callback
+
+
+def clear_thread_title_listener(agent: str, session_id: str) -> None:
+    """Drop any pending one-shot listener for ``(agent, session_id)``."""
+    with _listener_lock:
+        _thread_listeners.pop(((agent or "").strip().lower(), (session_id or "").strip()), None)
 
 
 def _recorded(term: Any) -> str:
@@ -148,11 +183,11 @@ def _recorded(term: Any) -> str:
     if getattr(term, "computer_id", ""):
         return ""  # its record lives on the other computer
     agent = str(getattr(term, "agent", "") or "").strip().lower()
-    if agent not in ("claude", "codex"):
+    if agent not in THREAD_AGENTS:
         return ""
     handle = getattr(term, "resume", None)
     session_id = str(getattr(handle, "id", "") or "").strip() if handle is not None else ""
-    if not session_id:
+    if not session_id or "/" in session_id or "\\" in session_id:
         return ""
     # Lifetime id, like the recap cache: two workspaces can each hold a "t5".
     pane = str(getattr(term, "history_id", "") or getattr(term, "key", "") or "")
@@ -176,14 +211,61 @@ def session_title(agent: str, session_id: str, account_id: str = "") -> str:
         if "/" in session_id or "\\" in session_id:
             return ""
         home = _account_home(agent, account_id)
-        key = ("thread", session_id)
+        key = (agent, session_id)
         title = _cached_title(
             _thread_records, MAX_THREAD_ENTRIES, key, agent, session_id, home, background=True
         )
-        return _clip(title)
+        return clean_native_title(title)
     except Exception as exc:  # noqa: BLE001 - a title must never break a session list
         logger.debug("Agentic IDE: CLI title of thread {} unreadable: {}", session_id, exc)
         return ""
+
+
+#: Original implementation reference so callers can detect test monkeypatches.
+_SESSION_TITLE_IMPL = session_title
+
+
+def read_session_title_now(agent: str, session_id: str, account_id: str = "") -> str:
+    """Read the CLI's native title synchronously (off the event loop) and update the cache."""
+    try:
+        agent = (agent or "").strip().lower()
+        session_id = (session_id or "").strip()
+        if agent not in THREAD_AGENTS or not session_id:
+            return ""
+        if "/" in session_id or "\\" in session_id:
+            return ""
+        home = _account_home(agent, account_id)
+        key = (agent, session_id)
+        entry = _thread_records.get(key)
+        if entry is None:
+            if len(_thread_records) >= MAX_THREAD_ENTRIES:
+                _thread_records.pop(next(iter(_thread_records)))
+            entry = _thread_records[key] = _Record()
+        _read_into(entry, agent, session_id, home)
+        entry.checked_at = time.monotonic()
+        return clean_native_title(entry.title)
+    except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
+        logger.debug("Agentic IDE: sync CLI title of {} unreadable: {}", session_id, exc)
+        return ""
+
+
+def _read_into(entry: _Record, agent: str, session_id: str, home: Path | None) -> None:
+    if agent in ("claude", "glm"):
+        _read_claude(entry, session_id, home)
+    elif agent == "codex":
+        entry.ai_title = _codex_name(session_id, home)
+    elif agent == "grok-build":
+        entry.ai_title = _grok_summary(session_id, home)
+    elif agent == "opencode":
+        entry.ai_title = _opencode_title(session_id, home)
+    elif agent == "antigravity":
+        entry.ai_title = _agy_title(session_id, home)
+    elif agent == "kimi":
+        entry.ai_title = _kimi_title(session_id, home)
+    elif agent == "cursor":
+        entry.ai_title = _cursor_title(session_id, home)
+    elif agent == "devin":
+        entry.ai_title = _devin_title(session_id, home)
 
 
 def _cached_title(
@@ -209,14 +291,21 @@ def _cached_title(
 
     def _read() -> None:
         try:
-            if agent == "claude":
-                _read_claude(entry, session_id, home)
-            elif agent == "codex":
-                entry.ai_title = _codex_name(session_id, home)
-            elif agent == "grok-build":
-                entry.ai_title = _grok_summary(session_id, home)
-            elif agent == "antigravity":
-                entry.ai_title = _agy_title(session_id, home)
+            _read_into(entry, agent, session_id, home)
+            if background:
+                resolved = clean_native_title(entry.title)
+                if resolved:
+                    with _listener_lock:
+                        listener = _thread_listeners.pop(key, None)
+                    if listener is not None:
+                        try:
+                            listener(resolved)
+                        except (OSError, sqlite3.Error, ValueError, RuntimeError) as cb_exc:
+                            logger.debug(
+                                "Agentic IDE: title listener for {} failed: {}",
+                                session_id,
+                                cb_exc,
+                            )
         except Exception as exc:  # noqa: BLE001 - a title must never break a state read
             logger.debug("Agentic IDE: title record of {} unreadable: {}", session_id, exc)
         finally:
@@ -272,10 +361,47 @@ def _read_claude(entry: _Record, session_id: str, home: Path | None) -> None:
 
 
 def _codex_name(session_id: str, home: Path | None) -> str:
-    """The newest ``thread_name`` Codex recorded for ``session_id``."""
-    path = agent_sessions._codex_home(home) / "session_index.jsonl"
+    """Newest native thread name Codex kept in ``session_index.jsonl`` or ``state_*.sqlite``."""
+    codex_home = agent_sessions._codex_home(home)
+    path = codex_home / "session_index.jsonl"
     with _codex_lock:
-        return _codex_name_locked(path, session_id)
+        indexed = _codex_name_locked(path, session_id)
+    if indexed:
+        return clean_native_title(indexed)
+    return _codex_state_db_name(codex_home, session_id)
+
+
+def _codex_state_db_name(codex_home: Path, session_id: str) -> str:
+    """Fallback to Codex SQLite ``threads.name`` (never ``threads.title``, the raw prompt)."""
+    if not codex_home.is_dir():
+        return ""
+    candidates = sorted(
+        (p for p in codex_home.glob("state_*.sqlite") if p.is_file()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for db in candidates:
+        uri = f"file:{quote(db.resolve().as_posix(), safe='/:')}?mode=ro"
+        try:
+            con = sqlite3.connect(uri, uri=True, timeout=1.0)
+        except sqlite3.Error as exc:
+            logger.debug("Agentic IDE: codex state DB unreadable: {}", exc)
+            continue
+        try:
+            row = con.execute(
+                "SELECT name FROM threads WHERE id = ? AND name IS NOT NULL AND name != '' LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        except sqlite3.Error as exc:
+            logger.debug("Agentic IDE: codex state DB query failed: {}", exc)
+            continue
+        finally:
+            con.close()
+        if row and row[0]:
+            cleaned = clean_native_title(row[0])
+            if cleaned:
+                return cleaned
+    return ""
 
 
 def _codex_name_locked(path: Path, session_id: str) -> str:
@@ -316,14 +442,58 @@ def _grok_summary(session_id: str, home: Path | None) -> str:
         row = json.loads(found.read_text(encoding="utf-8"))
     except (OSError, ValueError):  # being rewritten right now; read next time
         return ""
-    return str(row.get("session_summary") or "").strip() if isinstance(row, dict) else ""
+    if not isinstance(row, dict):
+        return ""
+    return clean_native_title(row.get("session_summary") or row.get("generated_title") or "")
+
+
+def _opencode_title(session_id: str, home: Path | None) -> str:
+    """The native ``title`` OpenCode wrote to its SQLite ``session`` table."""
+    rows = agent_sessions._opencode_rows(
+        home, "SELECT title FROM session WHERE id = ? LIMIT 1", (session_id,)
+    )
+    if not rows:
+        return ""
+    title = str(rows[0][0] or "").strip()
+    if not title or _OPENCODE_PLACEHOLDER_RE.match(title):
+        return ""
+    return title
 
 
 def _agy_title(session_id: str, home: Path | None) -> str:
-    """The ``Title`` the Antigravity CLI keeps for a conversation in its metadata cache."""
+    """The native title Antigravity recorded in annotations, metadata cache, or summary DB."""
     root = agent_sessions._agy_cli_root(home)
     if home is not None and (Path(home) / "antigravity-cli").is_dir():
         root = Path(home) / "antigravity-cli"
+    return (
+        _agy_annotation_title(root, session_id)
+        or _agy_metadata_title(root, session_id)
+        or _agy_summary_db_title(root, session_id)
+    )
+
+
+def _agy_annotation_title(root: Path, session_id: str) -> str:
+    ann = root / "annotations" / f"{session_id}.pbtxt"
+    if not ann.is_file():
+        return ""
+    try:
+        text = ann.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        logger.debug("Agentic IDE: antigravity annotation unreadable: {}", exc)
+        return ""
+    match = _AGY_PBTXT_TITLE_RE.search(text)
+    if not match:
+        return ""
+    raw = match.group(1)
+    try:
+        decoded = json.loads(f'"{raw}"')
+    except ValueError as exc:
+        logger.debug("Agentic IDE: antigravity annotation title unescaped fallback: {}", exc)
+        decoded = raw
+    return str(decoded or "").strip()
+
+
+def _agy_metadata_title(root: Path, session_id: str) -> str:
     try:
         metadata = root / "cache" / "conversation_metadata.json"
         data = json.loads(metadata.read_text(encoding="utf-8"))
@@ -333,6 +503,165 @@ def _agy_title(session_id: str, home: Path | None) -> str:
     row = conversations.get(session_id) if isinstance(conversations, dict) else None
     summary = row.get("summary") if isinstance(row, dict) else None
     return str(summary.get("Title") or "").strip() if isinstance(summary, dict) else ""
+
+
+def _agy_summary_db_title(root: Path, session_id: str) -> str:
+    db = root / "conversation_summaries.db"
+    if not db.is_file():
+        return ""
+    uri = f"file:{quote(db.resolve().as_posix(), safe='/:')}?mode=ro"
+    try:
+        con = sqlite3.connect(uri, uri=True, timeout=1.0)
+    except sqlite3.Error as exc:
+        logger.debug("Agentic IDE: antigravity summary DB unreadable: {}", exc)
+        return ""
+    try:
+        row = con.execute(
+            "SELECT title FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
+            (session_id,),
+        ).fetchone()
+    except sqlite3.Error as exc:
+        logger.debug("Agentic IDE: antigravity summary query failed: {}", exc)
+        return ""
+    finally:
+        con.close()
+    return str(row[0] or "").strip() if row else ""
+
+
+def _kimi_title(session_id: str, home: Path | None) -> str:
+    """The native ``title`` Kimi Code recorded in its session ``state.json``."""
+    roots: list[Path] = []
+    if home is not None:
+        roots.append(Path(home).expanduser())
+    else:
+        primary = agent_sessions._kimi_root(None)
+        if primary is not None:
+            roots.append(primary)
+        for fallback in (Path.home() / ".kimi-code", Path.home() / ".kimi"):
+            if fallback not in roots:
+                roots.append(fallback)
+    for root in roots:
+        sessions = root / "sessions"
+        if not sessions.is_dir():
+            continue
+        found = next(sessions.glob(f"*/{session_id}/state.json"), None)
+        if found is None:
+            continue
+        try:
+            row = json.loads(found.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            logger.debug("Agentic IDE: kimi session state unreadable: {}", exc)
+            return ""
+        if not isinstance(row, dict):
+            return ""
+        # Kimi Code 0.29.2 populates ``title`` with a raw prompt slice when
+        # ``isCustomTitle`` is explicitly ``False`` (no AI title generator).
+        if row.get("isCustomTitle") is False and not row.get("customTitle"):
+            return ""
+        return clean_native_title(row.get("customTitle") or row.get("title") or "")
+    return ""
+
+
+def _devin_db_candidates(home: Path | None) -> list[Path]:
+    """Candidate paths for Devin CLI's local ``sessions.db`` across OS conventions."""
+    if home is not None:
+        base = Path(home).expanduser()
+        return [
+            base / "sessions.db",
+            base / "cli" / "sessions.db",
+            base / "devin" / "cli" / "sessions.db",
+        ]
+    candidates: list[Path] = []
+    appdata = os.environ.get("APPDATA", "").strip()
+    if appdata:
+        candidates.append(Path(appdata) / "devin" / "cli" / "sessions.db")
+        candidates.append(Path(appdata) / "devin" / "sessions.db")
+    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+    if xdg:
+        candidates.append(Path(xdg).expanduser() / "devin" / "cli" / "sessions.db")
+        candidates.append(Path(xdg).expanduser() / "devin" / "sessions.db")
+    user_home = Path.home()
+    candidates.extend(
+        [
+            user_home / ".local" / "share" / "devin" / "cli" / "sessions.db",
+            user_home / ".local" / "share" / "devin" / "sessions.db",
+            user_home / "Library" / "Application Support" / "devin" / "cli" / "sessions.db",
+            user_home / "Library" / "Application Support" / "devin" / "sessions.db",
+            user_home / ".config" / "devin" / "cli" / "sessions.db",
+            user_home / ".devin" / "sessions.db",
+        ]
+    )
+    return candidates
+
+
+def _devin_title(session_id: str, home: Path | None) -> str:
+    """The native ``title`` Devin CLI recorded in its local ``sessions.db``."""
+    for db in _devin_db_candidates(home):
+        if not db.is_file():
+            continue
+        uri = f"file:{quote(db.resolve().as_posix(), safe='/:')}?mode=ro"
+        try:
+            con = sqlite3.connect(uri, uri=True, timeout=1.0)
+        except sqlite3.Error as exc:
+            logger.debug("Agentic IDE: devin sessions DB unreadable: {}", exc)
+            continue
+        try:
+            row = con.execute(
+                "SELECT title FROM sessions WHERE id = ? LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        except sqlite3.Error as exc:
+            logger.debug("Agentic IDE: devin sessions query failed: {}", exc)
+            continue
+        finally:
+            con.close()
+        if row and row[0]:
+            cleaned = clean_native_title(row[0])
+            if cleaned:
+                return cleaned
+    return ""
+
+
+def _cursor_title(session_id: str, home: Path | None) -> str:
+    """The native ``name`` Cursor CLI stored in its chat ``store.db`` metadata."""
+    root = (Path(home).expanduser() if home is not None else Path.home() / ".cursor") / "chats"
+    if not root.is_dir():
+        return ""
+    db = next(root.glob(f"*/{session_id}/store.db"), None)
+    if db is None or not db.is_file():
+        return ""
+    uri = f"file:{quote(db.resolve().as_posix(), safe='/:')}?mode=ro"
+    try:
+        con = sqlite3.connect(uri, uri=True, timeout=1.0)
+    except sqlite3.Error as exc:
+        logger.debug("Agentic IDE: cursor chat DB unreadable: {}", exc)
+        return ""
+    try:
+        row = con.execute("SELECT value FROM meta WHERE key = '0' LIMIT 1").fetchone()
+    except sqlite3.Error as exc:
+        logger.debug("Agentic IDE: cursor chat meta query failed: {}", exc)
+        return ""
+    finally:
+        con.close()
+    if not row or not row[0]:
+        return ""
+    raw = str(row[0]).strip()
+    try:
+        meta = json.loads(bytes.fromhex(raw).decode("utf-8"))
+    except ValueError as hex_exc:
+        try:
+            meta = json.loads(raw)
+        except ValueError as json_exc:
+            logger.debug(
+                "Agentic IDE: cursor chat meta undecodable (hex={}, json={})",
+                hex_exc,
+                json_exc,
+            )
+            return ""
+    name = str(meta.get("name") or "").strip() if isinstance(meta, dict) else ""
+    if not name or name.casefold() in _PLACEHOLDER_TITLES:
+        return ""
+    return name
 
 
 def _json(line: bytes) -> dict[str, Any]:
@@ -388,12 +717,20 @@ def reset_for_tests() -> None:
     _records.clear()
     _thread_records.clear()
     _codex_indexes.clear()
+    with _listener_lock:
+        _thread_listeners.clear()
 
 
 __all__ = [
+    "MAX_CHARS",
     "RECHECK_S",
+    "THREAD_AGENTS",
+    "clean_native_title",
     "clean_window_title",
+    "clear_thread_title_listener",
     "forget",
+    "on_thread_title",
+    "read_session_title_now",
     "reset_for_tests",
     "session_title",
     "title_for",

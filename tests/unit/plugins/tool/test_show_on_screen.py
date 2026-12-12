@@ -41,7 +41,12 @@ async def test_in_a_live_call_the_content_is_handed_to_that_call(monkeypatch) ->
     res = await ShowOnScreenTool().execute(
         {"markdown": f"  {_TABLE}\n", "title": "  Changed   files "}, _ctx("call-1")
     )
-    assert res.success and res.output == {"shown": True, "kept_in_call": True}
+    assert res.success
+    assert res.output["shown"] is True
+    assert res.output["in_chat"] is True
+    assert res.output["kept_in_call"] is True
+    assert res.output["card_kind"] == "message"
+    assert "chat" in res.output["spoken_hint"].lower()
     assert shown == [("call-1", "Changed files", _TABLE)]
 
 
@@ -141,3 +146,42 @@ async def test_classic_call_tools_address_their_chat_without_borrowing_a_later_c
         await tool.execute({"markdown": _TABLE}, _ctx())
     await tool.execute({"markdown": _TABLE}, _ctx())
     assert [e.session_id for e in bus.events if isinstance(e, VoiceContentShown)] == ["classic", ""]
+
+
+@pytest.mark.asyncio
+async def test_visual_markdown_sets_visual_card_kind_and_spoken_hint(monkeypatch) -> None:
+    shown = []
+
+    async def show(session_id: str, *, title: str, markdown: str) -> bool:
+        shown.append((session_id, title, markdown))
+        return True
+
+    monkeypatch.setattr(runtime, "show_content", show)
+    diagram = "```mermaid\nflowchart LR\n  A --> B\n```"
+    res = await ShowOnScreenTool().execute({"title": "Flow", "markdown": diagram}, _ctx("call-2"))
+    assert res.success
+    assert res.output["card_kind"] == "visual"
+    assert res.output["in_chat"] is True
+    assert "visual" in res.output["spoken_hint"].lower()
+    assert shown == [("call-2", "Flow", diagram)]
+
+
+@pytest.mark.asyncio
+async def test_native_live_session_keeps_shown_content_in_record(tmp_path) -> None:
+    from dodaios.live.native import NativeLiveVoiceSession
+    from dodaios.live.state import LiveLedger, TranscriptFragment
+
+    ledger = LiveLedger(tmp_path / "native.sqlite3")
+    bus = RecordingBus()
+    call = SimpleNamespace(session_id="native-1", _ledger=ledger, _bus=bus)
+    try:
+        ledger.append(TranscriptFragment("native-1", "e1", "user", "Show diagram", 10, 50))
+        await NativeLiveVoiceSession.show_content(call, title="Arch", markdown=_TABLE)
+        rows = ledger.transcript("native-1")
+    finally:
+        ledger.close()
+    assert [row["role"] for row in rows] == ["user", "assistant"]
+    assert rows[1]["start_ms"] == 51
+    (event,) = bus.events
+    assert isinstance(event, VoiceContentShown)
+    assert (event.session_id, event.title, event.markdown) == ("native-1", "Arch", _TABLE)
