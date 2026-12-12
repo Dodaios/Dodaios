@@ -38,8 +38,11 @@ falsely-linear chain.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Final
 
@@ -144,16 +147,16 @@ def _result_is_error(blk: dict[str, Any]) -> bool:
     return "tool_use_error" in _result_text(blk.get("content", ""))
 
 
-def _read_stream(path: Path) -> tuple[str, bool]:
-    """Read a stream file up to :data:`MAX_STREAM_BYTES`. Returns (text, truncated)."""
+def _read_stream(path: Path) -> tuple[bytes, bool]:
+    """Read a stream file up to :data:`MAX_STREAM_BYTES`. Returns (bytes, truncated)."""
     try:
         size = path.stat().st_size
         with path.open("rb") as fh:
             raw = fh.read(MAX_STREAM_BYTES)
     except OSError as exc:
         logger.debug("run_plan: unreadable stream %s: %s", path, exc)
-        return "", False
-    return raw.decode("utf-8", errors="replace"), size > MAX_STREAM_BYTES
+        return b"", False
+    return raw, size > MAX_STREAM_BYTES
 
 
 def _walk_stream(stream_text: str, task_key: str) -> tuple[list[dict[str, Any]], str]:
@@ -283,7 +286,70 @@ def _walk_stream(stream_text: str, task_key: str) -> tuple[list[dict[str, Any]],
     return steps, final_answer
 
 
-def build_run_plan(session_dir: Path, *, utterance: str | None = None) -> dict[str, Any]:
+class StreamPlanCache:
+    """Per-app parsed streams. Recheck access and bytes on every poll.
+
+    Size and timestamps alone miss in-place edits. Only hold bounded JSON
+    results, never raw logs, and give every caller independent mutable steps.
+    """
+
+    _MAX_ENCODED = 256 * 1024
+
+    def __init__(self) -> None:
+        self._entries: OrderedDict[str, tuple[int, bytes, str]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def parse(self, path: Path, raw: bytes) -> tuple[list[dict[str, Any]], str]:
+        key = str(path)
+        with self._lock:
+            hit = self._entries.get(key)
+            if hit is not None:
+                self._entries.move_to_end(key)
+        if hit is not None:
+            size, digest, body = hit
+            if len(raw) >= size and hashlib.sha256(memoryview(raw)[:size]).digest() == digest:
+                steps, answer = json.loads(body)
+                if len(raw) == size:
+                    return steps, answer
+                # Progress frames cannot change steps or the final answer.
+                # Require real steps (not a legacy plain-text result) and
+                # a complete line boundary. Reparse on any other addition.
+                if steps and raw[size - 1] == 10 and _progress_only(raw[size:]):
+                    return steps, answer
+
+        result = _parse_stream(path, raw)
+        if len(result[0]) <= MAX_STEPS and len(result[1]) <= self._MAX_ENCODED:
+            encoded = json.dumps(result, separators=(",", ":"))
+            if len(encoded) <= self._MAX_ENCODED:
+                entry = (len(raw), hashlib.sha256(raw).digest(), encoded)
+                with self._lock:
+                    self._entries[key] = entry
+                    if len(self._entries) > 8:
+                        self._entries.popitem(last=False)
+        return result
+
+
+def _progress_only(tail: bytes) -> bool:
+    for line in tail.decode("utf-8", errors="replace").splitlines():
+        try:
+            frame = json.loads(line)
+        except ValueError:  # Incomplete frame. Let the canonical reader decide.
+            return False
+        if not isinstance(frame, dict) or frame.get("type") not in ("stream_event", "system"):
+            return False
+    return True
+
+
+def _parse_stream(path: Path, raw: bytes) -> tuple[list[dict[str, Any]], str]:
+    text = raw.decode("utf-8", errors="replace")
+    if not text.strip():
+        return [], ""
+    return _walk_stream(normalize_worker_stream(text), path.parent.parent.name)
+
+
+def build_run_plan(
+    session_dir: Path, *, utterance: str | None = None, cache: StreamPlanCache | None = None
+) -> dict[str, Any]:
     """The Visualization/Outputs read model for one archived run.
 
     Returns the ``{plan, steps}`` shape ``usePlanForOutput`` already types,
@@ -305,10 +371,12 @@ def build_run_plan(session_dir: Path, *, utterance: str | None = None) -> dict[s
     for stream_path in stream_paths:
         raw, was_cut = _read_stream(stream_path)
         truncated = truncated or was_cut
-        if not raw.strip():
+        if not raw:
             continue
-        task_key = stream_path.parent.parent.name
-        task_steps, answer = _walk_stream(normalize_worker_stream(raw), task_key)
+        if cache is not None and len(raw) >= 65536:
+            task_steps, answer = cache.parse(stream_path, raw)
+        else:
+            task_steps, answer = _parse_stream(stream_path, raw)
         steps.extend(task_steps)
         if answer:
             final_answer = answer
