@@ -69,6 +69,7 @@ WATCHED: tuple[str, ...] = (
     "tests/unit/folio/test_capabilities.py",
     "tests/unit/folio/test_reachable.py",
     "tests/unit/folio/test_folio_learning.py",
+    "tests/unit/folio/test_folio_calibration.py",
     "scripts/ci/folio_mutation_check.py",
 )
 #: Two jobs keep a shared 4-core machine usable; CI may pass more.
@@ -85,6 +86,8 @@ _MAP = "tests/unit/folio/test_capabilities.py"
 _REACH = "tests/unit/folio/test_reachable.py"
 #: The page's own record rules: which runs and sources the page carries.
 _LEARNING = "tests/unit/folio/test_folio_learning.py"
+#: Predictions against results and the line of goals (#2353): rules no world reaches yet.
+_CALIBRATION = "tests/unit/folio/test_folio_calibration.py"
 
 
 @dataclass(frozen=True)
@@ -281,6 +284,103 @@ MUTANTS: tuple[Mutant, ...] = (
         "MAX_OPEN: Final[int] = 3",
         (f"{_SCENARIOS}::test_goals_end_as_the_doc_says",),
         "at most 2 goals are open per project",
+    ),
+    # ------------------------------------------------------------ calibration (#2353)
+    Mutant(
+        "replaced-goal-scored",
+        "goals",
+        "calibration.py",
+        '{"met", "met_at_a_cost", "missed"})',
+        '{"met", "met_at_a_cost", "missed", "superseded"})',
+        (
+            f"{_SCENARIOS}::test_a_goal_hit_rate_is_counted_correctly",
+            f"{_CALIBRATION}::test_given_up_replaced_open_and_unmeasured_goals_do_not_count",
+        ),
+        "given_up and superseded goals do not count for calibration: nothing was measured",
+    ),
+    Mutant(
+        "surroundings-scored",
+        "goals",
+        "calibration.py",
+        'NOT_THE_BET: Final[frozenset[str]] = frozenset({"surroundings"})',
+        "NOT_THE_BET: Final[frozenset[str]] = frozenset()",
+        (f"{_CALIBRATION}::test_given_up_replaced_open_and_unmeasured_goals_do_not_count",),
+        "a goal missed because the surroundings broke does not count for calibration",
+    ),
+    Mutant(
+        "missing-prediction-scored-as-zero",
+        "goals",
+        "calibration.py",
+        "    return None if said is None else float(said)\n",
+        "    return float(said or 0)\n",
+        (f"{_SCENARIOS}::test_a_goal_hit_rate_is_counted_correctly",),
+        "a goal that could not say what it expected is not scored",
+    ),
+    Mutant(
+        "too-few-at-nine",
+        "goals",
+        "calibration.py",
+        "ENOUGH: Final[int] = 8",
+        "ENOUGH: Final[int] = 9",
+        (
+            f"{_SCENARIOS}::test_a_goal_hit_rate_is_counted_correctly",
+            f"{_CALIBRATION}::test_below_eight_goals_of_a_kind_it_says_too_few_with_the_number",
+        ),
+        "below eight settled goals of a kind: too few goals to say",
+    ),
+    Mutant(
+        "lean-one-way",
+        "goals",
+        "calibration.py",
+        'return said - came if direction == "at_least" else came - said',
+        "return said - came",
+        (f"{_CALIBRATION}::test_the_verdict_reads_each_goal_in_its_own_direction",),
+        "it expects too much when it expected better than came, in each metric's direction",
+    ),
+    Mutant(
+        "right-by-a-whole-run",
+        "goals",
+        "calibration.py",
+        "CLOSE: Final[float] = 0.5",
+        "CLOSE: Final[float] = 1.0",
+        (f"{_CALIBRATION}::test_rounding_is_not_a_wrong_bet",),
+        "a prediction is right when its result is within rounding of it",
+    ),
+    Mutant(
+        "halves-overlap",
+        "goals",
+        "calibration.py",
+        "BOTH: Final[int] = 2 * HALF",
+        "BOTH: Final[int] = HALF",
+        (f"{_CALIBRATION}::test_the_first_twenty_against_the_latest_twenty_once_there_are_forty",),
+        "the first twenty against the latest twenty only once there are forty",
+    ),
+    Mutant(
+        "halves-by-opening",
+        "goals",
+        "calibration.py",
+        "key=lambda g: (g.settled_ms, g.opened_ms, g.id)",
+        "key=lambda g: (g.opened_ms, g.settled_ms, g.id)",
+        (f"{_CALIBRATION}::test_the_first_twenty_against_the_latest_twenty_once_there_are_forty",),
+        "the first and the latest goals are those judged first and last",
+    ),
+    Mutant(
+        "line-without-children",
+        "goals",
+        "calibration.py",
+        '                children.setdefault(str(parent["id"]), []).append(goal)\n',
+        "                pass\n",
+        (f"{_CALIBRATION}::test_the_line_holds_a_goals_runs_lessons_and_what_came_from_it",),
+        "the line links a goal to the goals that came from it",
+    ),
+    Mutant(
+        "line-window-overflows",
+        "goals",
+        "calibration.py",
+        "return window[: int(counted)] if isinstance(counted, int) else window",
+        "return window",
+        (f"{_CALIBRATION}::test_a_goal_that_ended_early_shows_only_what_it_counted",),
+        "a goal that ended shows the runs its window counted, nothing that came later",
     ),
     # ------------------------------------------------------------ lessons
     Mutant(

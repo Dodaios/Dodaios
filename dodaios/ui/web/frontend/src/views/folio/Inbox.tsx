@@ -179,7 +179,7 @@ export function KindPills({ kinds, kind, onKind }: { kinds: string[]; kind: stri
 
 // ------------------------------------------------------------------ a row
 
-interface RowLook {
+export interface RowLook {
   /** The state as an icon: its shape and its colour together. */
   icon: ReactNode;
   /** The same state in words, for a screen reader. */
@@ -317,44 +317,52 @@ function useRowLook(locale: string, page: ProjectPage) {
   };
 }
 
+/** The shape of a row: the icon, then the title over its line of facts. */
+export const ROW_SHAPE = "flex w-full items-start gap-3 px-4 py-3 text-left";
+/** A row that opens something: its shape, and how it answers the pointer and the keyboard. */
+export const ROW_BUTTON = cn(
+  ROW_SHAPE,
+  "transition-colors hover:bg-secondary focus-visible:bg-secondary",
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+);
+
+/** What a row shows: the state icon, the title on one line, and one quiet line of facts that ends with the time. */
+export function RowBody({ look }: { look: RowLook }) {
+  return (
+    <>
+      <span className="mt-1 flex shrink-0" data-testid="folio-row-icon">
+        {look.icon}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="truncate text-title font-semibold text-foreground-strong" data-testid="folio-row-title">
+          {look.state && <span className="sr-only">{look.state}: </span>}
+          {look.title}
+        </span>
+        {(look.meta || look.when) && (
+          // The facts give way first: the time the line ends with always stands whole.
+          <span className="flex min-w-0 text-meta text-muted-foreground" data-testid="folio-row-meta">
+            {look.meta && (
+              <span className="min-w-0 truncate" data-testid="folio-row-facts">
+                {look.meta}
+              </span>
+            )}
+            {look.when && (
+              <span className="shrink-0 whitespace-pre" data-testid="folio-row-when">
+                {look.meta ? ` · ${look.when}` : look.when}
+              </span>
+            )}
+          </span>
+        )}
+      </span>
+    </>
+  );
+}
+
 function Row({ item, look, onOpen }: { item: InboxItem; look: RowLook; onOpen: () => void }) {
   return (
     <li>
-      <button
-        type="button"
-        data-testid="folio-row"
-        data-key={item.key}
-        data-type={item.type}
-        onClick={onOpen}
-        className={cn(
-          "flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-secondary focus-visible:bg-secondary",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        )}
-      >
-        <span className="mt-1 flex shrink-0" data-testid="folio-row-icon">
-          {look.icon}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-title font-semibold text-foreground-strong" data-testid="folio-row-title">
-            {look.state && <span className="sr-only">{look.state}: </span>}
-            {look.title}
-          </span>
-          {(look.meta || look.when) && (
-            // The facts give way first: the time the line ends with always stands whole.
-            <span className="flex min-w-0 text-meta text-muted-foreground" data-testid="folio-row-meta">
-              {look.meta && (
-                <span className="min-w-0 truncate" data-testid="folio-row-facts">
-                  {look.meta}
-                </span>
-              )}
-              {look.when && (
-                <span className="shrink-0 whitespace-pre" data-testid="folio-row-when">
-                  {look.meta ? ` · ${look.when}` : look.when}
-                </span>
-              )}
-            </span>
-          )}
-        </span>
+      <button type="button" data-testid="folio-row" data-key={item.key} data-type={item.type} onClick={onOpen} className={ROW_BUTTON}>
+        <RowBody look={look} />
       </button>
     </li>
   );
