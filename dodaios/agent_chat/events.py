@@ -130,6 +130,8 @@ from typing import Any, Final
 
 TRANSIENT_KINDS: Final[frozenset[str]] = frozenset(
     {
+        # A partial raster for one open tool call. No database or replay entry.
+        "image_preview",
         "text_delta",
         "reasoning_delta",
         "reasoning_started",

@@ -16,6 +16,7 @@ import { ASIDE_ASKED, CONVERSATION_CLEARED, waitsOnCard, type NoticeItem, type S
 import { SentFiles } from "./ThreadSentFiles";
 import { ClearedLine, filterThreadTimelineItems, quietNoticeLine } from "./ThreadNoticeLines";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
+import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
 import { fill, useI18nStore, useT } from "@/i18n";
 import { localeForUiLanguage } from "@/components/runs/format";
@@ -193,11 +194,12 @@ const ThreadItemsGetter = createContext<(() => readonly TimelineItem[]) | null>(
  * belongs to the call: it shows once the call's line is opened, never in the
  * answer. A picture after the agent's own prose stays where it is.
  */
-export function callPictures(blocks: TurnBlock[]): CallPictures {
+export function callPictures(blocks: TurnBlock[], hidden?: ReadonlySet<string>): CallPictures {
   const byCall = new Map<string, string[]>();
   const moved = new Set<string>();
   let call: string | null = null;
   for (const block of blocks) {
+    if (block.kind === "text" && hidden?.has(block.id)) { moved.add(block.id); continue; }
     if (block.kind === "tool") call = block.callId;
     else if (block.kind === "text" && block.id.startsWith("media-") && call) {
       byCall.set(call, [...(byCall.get(call) ?? []), block.text]);
@@ -880,7 +882,8 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const turnFileStat = useTurnFileStat(turn, folder, getThreadItems, Boolean(parentOpener));
   const running = turn.status === "running";
   const inline = prompts === "inline";
-  const pictures = useMemo(() => callPictures(turn.blocks), [turn.blocks]);
+  const images = useImageActivity(turn);
+  const pictures = useMemo(() => callPictures(turn.blocks, images.hidden), [turn.blocks, images.hidden]);
   const plans = useMemo(() => shared ?? planViews(planOps([turn]), planSpans([turn])), [shared, turn]);
   const credentials = turn.blocks.filter((block): block is ToolBlock => block.kind === "tool" && Boolean(block.credential));
   const drafts = turn.blocks.filter((block): block is ToolBlock => block.kind === "tool" && Boolean(block.draft));
@@ -914,7 +917,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const onlyCompaction = turn.blocks.length > 0 && turn.blocks.every(isCompaction);
   const folded = !running && !onlyCompaction && (foldedWork.length > 0 || extraRows.length > 0);
   const duration = turn.durationMs != null ? traceDuration(turn.durationMs) : "";
-  const timed = (key: string) => duration ? fill(t(`thread_turn.${key}_after`), { duration }) : t(`thread_turn.${key}`);
+  const timed = (key: string) => key === "no_answer" && images.generated ? "" : duration ? fill(t(`thread_turn.${key}_after`), { duration }) : t(`thread_turn.${key}`);
   const workedFor = duration ? fill(t("thread_turn.worked_for"), { duration }) : "";
   const foldLabel = turn.status === "cancelled" ? timed("stopped")
     : turn.status === "error" ? timed("failed")
@@ -988,6 +991,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         : !answer ? timed("no_answer") : "";
     return <ChatPathOpener.Provider value={turnOpener}><ChatPathDrag.Provider value={turnDrag}><ChatFileStat.Provider value={turnFileStat}><PictureLayoutContext.Provider value="compact"><CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
       <ChatThought turn={turn} answering={textRows.length > 0} />
+      {images.strip}
       {textRows.map(renderRow)}
       {drafts.map((block) => <OutboundDraftCard key={block.draft!.draftId} standalone={block.draft!} />)}
       {!running && <>
@@ -1037,6 +1041,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {renderRows(shown.slice(extraAt))}
     {drafts.map((block) => <OutboundDraftCard key={block.draft!.draftId} standalone={block.draft!} />)}
     {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
+    {images.strip}
     {running
       ? waitingOn.length > 0
         ? <BackgroundWait tasks={waitingOn} since={turn.startedMs} />
@@ -1048,7 +1053,7 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
         <ChangedFiles turn={turn} />
         <div className="-mt-3 flex items-center gap-1.5 text-xs text-muted-foreground empty:hidden" data-testid="thread-turn-closing">
           {!folded && closing && <span>{closing}</span>}
-          {folded && !answer && <span>{t("thread_turn.no_answer")}</span>}
+          {folded && !answer && !images.generated && <span>{t("thread_turn.no_answer")}</span>}
           {receipt && <span className="inline-flex items-center gap-1.5 tabular-nums">
             {((!folded && closing) || (folded && !answer)) && <span aria-hidden className="text-muted-foreground/50">·</span>}
             {receipt}

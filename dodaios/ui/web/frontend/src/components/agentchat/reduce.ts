@@ -6,6 +6,9 @@ import type { ChatControlState } from "@/lib/chatControlApi";
 import { hideAskBlocks } from "./askFence";
 import { hideDraftBlocks } from "./draftFence";
 import { hideMeetingPass } from "./meetingPass";
+import { receiptOf, type ToolReceipt } from "./toolReceipt";
+export type { ToolReceipt } from "./toolReceipt";
+import { callImage, clearFrame, previewFrame, type CallImage } from "./imageActivity";
 import { readToolChoices, type ToolChoice } from "./toolChoices";
 import { parseApprovalCard, parseSavedRule, type ApprovalCardInfo, type ApprovalEdits, type RuleScope, type SavedApprovalRule } from "./actionCard/approvalInfo";
 import { draftBlockFrom, parseEdited, settleTimelineDraft, type DraftState } from "./reduceDraft";
@@ -132,6 +135,7 @@ export interface PlanState {
 }
 
 export interface ToolBlock {
+  image?: CallImage;
   kind: "tool";
   callId: string;
   name: string;
@@ -151,14 +155,6 @@ export interface ToolBlock {
   subagent?: SubagentState;
   /** The action receipt the gateway attached to a side-effect call (proof, or "no external evidence"). */
   receipt?: ToolReceipt;
-}
-
-/** Proof that a call's side effect happened; `none` = the tool could not show any. */
-export interface ToolReceipt {
-  id: string;
-  state: "backed" | "none";
-  summary: string;
-  link: string;
 }
 
 /** How a sub-agent stands: still working, or how it ended. */
@@ -946,7 +942,7 @@ function finishSubagent(sub: SubagentState, status: SubagentStatus, nowMs: numbe
     ...sub, status, summary: summary || sub.summary, activity: "",
     finishedMs: sub.finishedMs ?? nowMs,
     durationMs: sub.durationMs ?? Math.max(0, nowMs - sub.startedMs),
-    blocks: closeLiveBlocks(sub.blocks, nowMs),
+    blocks: closeLiveBlocks(sub.blocks, nowMs).map(clearFrame),
   };
 }
 const BG_RECEIPT = /^(Async agent launched|agentId:)|Created the following subagent:\s*\{[\s\S]*?"conversationId"|(?:Subagent started in background|moved to the background)[\s\S]*?subagent_id:/i;
@@ -997,14 +993,6 @@ function withOrphanTurn(tl: Timeline, ev: AgentChatEvent, seq: number, turnId: s
     usage: null, liveUsage: null, costUsd: null, error: null,
   };
   return { ...tl, items: [...tl.items, turn] };
-}
-
-function receiptOf(raw: unknown): { receipt?: ToolReceipt } {
-  if (!raw || typeof raw !== "object") return {};
-  const r = raw as Record<string, unknown>;
-  const id = str(r.id);
-  if (!id || (r.state !== "backed" && r.state !== "none")) return {};
-  return { receipt: { id, state: r.state, summary: str(r.summary), link: str(r.link) } };
 }
 
 /** Fold one event. Pure; returns `tl` itself when nothing changed. */
@@ -1255,6 +1243,18 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
       });
     }
 
+    case "image_preview": {
+      const frame = p.frame;
+      if (seq !== 0 || !previewFrame(frame)) return base;
+      return updateHost(base, turnId, agentId, ev.ts_ms, (turn) => {
+        if (turn.status !== "running") return turn;
+        const index = turn.blocks.findIndex(b => b.kind === "tool" && b.callId === p.call_id);
+        const block = turn.blocks[index];
+        if (block?.kind !== "tool" || !block.image || block.output !== null || block.image.frame === frame) return turn;
+        return { ...turn, blocks: replaceAt(turn.blocks, index, { ...block, image: { ...block.image, frame } }) };
+      });
+    }
+
     case "tool_call": {
       const callId = str(p.call_id);
       return updateHost(base, turnId, agentId, ev.ts_ms, (turn) =>
@@ -1266,6 +1266,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
               kind: "tool",
               callId,
               name: str(p.name),
+              ...callImage(p),
               input: p.input,
               output: null,
               isError: false,
@@ -1288,6 +1289,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
             ...(ex?.credential ? { credential: ex.credential } : {}),
             ...(ex?.subagent ? { subagent: ex.subagent } : {}),
             ...receiptOf(p.receipt),
+            ...callImage(p, ex?.image),
             kind: "tool",
             callId,
             name: ex?.name ?? str(p.name),
@@ -1598,7 +1600,7 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
               // Credential entry belongs to the person, not the turn's lifetime.
               : b,
         // An approval nobody answered stops offering buttons nothing listens to.
-        ).map(expireOpenApproval),
+        ).map(expireOpenApproval).map(clearFrame),
         durationMs: num(p.duration_ms) ?? Math.max(0, ev.ts_ms - turn.startedMs),
         usage:
           p.usage && typeof p.usage === "object" && Object.keys(p.usage as object).length > 0

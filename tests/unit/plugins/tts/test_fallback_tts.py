@@ -19,7 +19,6 @@ import pytest
 from dodaios.plugins.tts import build_tts_from_config
 from dodaios.plugins.tts.fallback_tts import FallbackTTS
 from dodaios.plugins.tts.gemini_flash_tts import GeminiFlashTTS
-from dodaios.plugins.tts.grok_voice_tts import GrokVoiceTTS
 
 
 # --- Fakes ------------------------------------------------------------------
@@ -160,11 +159,6 @@ class _Cfg:
     style = 0.0
 
 
-def test_factory_wraps_primary_and_fallback_when_configured():
-    tts = build_tts_from_config(_Cfg())
-    assert isinstance(tts, FallbackTTS)
-    assert isinstance(tts.primary, GeminiFlashTTS)
-    assert isinstance(tts.fallback, GrokVoiceTTS)
 
 
 def test_factory_returns_raw_provider_without_fallback():

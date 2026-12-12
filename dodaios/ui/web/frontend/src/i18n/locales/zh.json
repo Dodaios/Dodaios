@@ -8533,6 +8533,11 @@
     "subtitle_document": "外部链接"
   },
   "chat_media": {
+    "inspecting": "正在查看图片",
+    "generating": "正在生成图片",
+    "draft": "预览",
+    "inspected": "已查看的图片",
+    "created": "已生成的图片",
     "unavailable": "无法加载或播放此媒体。你仍然可以打开文件。",
     "expand": "放大 {file}",
     "open_file": "打开文件",

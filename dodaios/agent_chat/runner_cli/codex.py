@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import time
 import uuid
@@ -296,6 +297,7 @@ class _CodexState:
     error: str | None = None
     usage: dict[str, int] = field(default_factory=dict)
     emitted_text: bool = False
+    delivered_images: set[bytes] = field(default_factory=set)
     #: item id -> (call_id, name) for items that became tool calls
     items: dict[str, tuple[str, str]] = field(default_factory=dict)
     started_at: dict[str, float] = field(default_factory=dict)
@@ -404,6 +406,48 @@ def _codex_mcp_subagent_end(
     return make_subagent_finished(
         turn_id, item_id, is_error=is_error, summary=output, duration_ms=duration_ms
     )
+
+
+def _plan_events(item: dict[str, Any], st: _CodexState) -> list[dict[str, Any]]:
+    # Codex's plan (its ``update_plan`` tool) is ONE item: started with the
+    # first list, updated on every change, completed with the turn. Each
+    # change is told as a list call of its own; the closing repeat is not.
+    steps = plan_steps(item.get("items"))
+    if not steps or steps == st.plan:
+        return []
+    st.plan = steps
+    st.plan_calls += 1
+    run = f"{st.run}-" if st.run else ""
+    return plan_update_events(st.turn_id, f"plan-{st.turn_id}-{run}{st.plan_calls}", steps)
+
+
+def _image_events(
+    item_id: str, item: dict[str, Any], phase: str, st: _CodexState
+) -> list[dict[str, Any]]:
+    itype = item["type"]
+    out: list[dict[str, Any]] = []
+    from dodaios.agent_chat.image_activity import native_result, preview_event
+
+    viewing = itype in {"imageView", "image_view"}
+    name = "view_image" if viewing else "generate_image"
+    if item_id not in st.items:
+        st.items[item_id] = (item_id, name)
+        out.append(make_event("tool_call", {
+            "turn_id": st.turn_id, "call_id": item_id, "name": name,
+            "input": {"path": item.get("path")} if viewing else {},
+        }))
+    if phase == "updated" and not viewing:
+        frame = preview_event(st.turn_id, item_id, {"data": item.get("partial_image_b64")})
+        if frame:
+            out.append(frame)
+    if phase == "completed":
+        output, failed = native_result(item)
+        if not viewing and not failed and item.get("result"):
+            st.delivered_images.add(hashlib.sha256(str(item["result"]).encode()).digest())
+        out.append(make_event("tool_result", {
+            "turn_id": st.turn_id, "call_id": item_id, "is_error": failed, "output": output,
+        }))
+    return out
 
 
 def _codex_mcp_result(item: dict[str, Any], name: str, st: _CodexState) -> tuple[str, bool]:
@@ -579,6 +623,8 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
     itype = str(item.get("type") or "")
     phase = kind.split(".", 1)[1]  # started | updated | completed
 
+    if itype in {"imageView", "image_view", "imageGeneration", "image_generation"}:
+        return _image_events(item_id, item, phase, st)
     if itype == "agent_message":
         return _codex_agent_message_events(item, item_id, phase, st)
     if itype == "reasoning":
@@ -610,16 +656,7 @@ def translate_codex_line(obj: dict[str, Any], st: _CodexState) -> list[dict[str,
     if itype == "collab_tool_call":
         return _codex_collab_events(item, phase, st)
     if itype == "todo_list":
-        # Codex's plan (its ``update_plan`` tool) is ONE item: started with the
-        # first list, updated on every change, completed with the turn. Each
-        # change is told as a list call of its own; the closing repeat is not.
-        steps = plan_steps(item.get("items"))
-        if not steps or steps == st.plan:
-            return out
-        st.plan = steps
-        st.plan_calls += 1
-        run = f"{st.run}-" if st.run else ""
-        return plan_update_events(st.turn_id, f"plan-{st.turn_id}-{run}{st.plan_calls}", steps)
+        return _plan_events(item, st)
     if itype in {"command_execution", "file_change", "mcp_tool_call", "web_search"}:
         if itype == "command_execution":
             name, args = "RunCommand", {"command": str(item.get("command") or "")}
@@ -745,7 +782,8 @@ def isolate_task_tools(argv: list[str], runner: str) -> None:
 
 
 async def _deliver_codex_images(
-    handle: TurnHandle, env: dict[str, str], thread_id: str, since: float
+    handle: TurnHandle, env: dict[str, str], thread_id: str, since: float,
+    delivered_images: set[bytes] | None = None,
 ) -> bool:
     """Recover native visual results omitted by the CLI's text event stream."""
     from dodaios.agent_chat.generated_images import collect_generated_images
@@ -759,6 +797,7 @@ async def _deliver_codex_images(
             codex_home=home,
             thread_id=thread_id,
             since=since,
+            delivered_images=delivered_images,
             outputs_root=resolve_outputs_root(repo_root()),
         )
     except (OSError, ValueError):

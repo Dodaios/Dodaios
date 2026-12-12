@@ -150,6 +150,25 @@ class EventsMixin(_HostBase):
     def _restore_field_save(self, session_id: str, spec: CredentialSpec) -> Callable | None:
         return self._restore_credential_save(session_id, spec, self._vault_owner(session_id))
 
+    @staticmethod
+    def _media_key(session_id: str, payload: dict[str, Any]) -> tuple[str, ...]:
+        keys = ("turn_id", "agent_id", "call_id")
+        return (session_id, *(str(payload.get(k) or "") for k in keys))
+
+    def _image_event(
+        self, session_id: str, event: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        if event.get("kind") not in {
+            "tool_call", "tool_result", "image_preview", "turn_finished",
+            "conversation_cleared", "user_message",
+        }:
+            return event
+        from dodaios.agent_chat.image_activity import ImageActivity
+
+        if not hasattr(self, "_image_activity"):
+            self._image_activity = ImageActivity()
+        return self._image_activity.apply(session_id, event)
+
     def _vault_owner(self, session_id: str) -> str | None:
         """Whose credential vault masks this chat's events, or ``None``.
 
@@ -225,11 +244,15 @@ class EventsMixin(_HostBase):
         owner = self._vault_owner(session_id)
         if owner is not None:
             event = await _s._redact_credentials(session_id, event, owner)
+        selected = self._image_event(session_id, event)
+        if selected is None:
+            return
+        event = selected
         payload = event.get("payload") or {}
-        call_key = (session_id, str(payload.get("call_id") or ""))
+        call_key = self._media_key(session_id, payload)
         if not hasattr(self, "_tool_call_names"):
-            self._tool_call_names: dict[tuple[str, str], str] = {}
-        if event.get("kind") == "tool_call" and call_key[1]:
+            self._tool_call_names: dict[tuple[str, ...], str] = {}
+        if event.get("kind") == "tool_call" and call_key[-1]:
             # Media delivery needs to know which tool a result came from: what
             # a Read or a web search merely saw is not a picture for the chat.
             if len(self._tool_call_names) > 4096:
@@ -280,6 +303,10 @@ class EventsMixin(_HostBase):
                             },
                         ),
                     ]
+                if event.get("kind") == "user_message" and payload.get("attachments"):
+                    self._image_activity.remember(
+                        session_id, session.cwd, payload, expanded[0]["payload"]
+                    )
                 for item in expanded:
                     if payload.get("voice_transcript"):
                         item["payload"]["voice_transcript"] = payload["voice_transcript"]

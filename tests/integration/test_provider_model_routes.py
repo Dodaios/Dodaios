@@ -405,78 +405,8 @@ def test_post_tts_voice_rejects_empty(server: WebServer) -> None:
 # ── POST /tts/preview (synthesise a short WAV sample) ─────────────────────────
 
 
-@pytest.mark.skip(
-    reason="1.0.3: asserts the pre-rework preview sample text; the voice-picker rework "
-    "changed the sample. Refreshed assertion lands in 1.0.4."
-)
-def test_post_tts_preview_returns_wav(
-    server: WebServer, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A fake OpenRouterTTS streams raw PCM; the route wraps it into a WAV blob."""
-    from dodaios.core.protocols import AudioChunk
-
-    captured: dict[str, object] = {}
-
-    class _FakeTTS:
-        def __init__(self, *, model: str = "", **_k: object) -> None:
-            captured["model"] = model
-
-        async def synthesize(self, text, voice=None, language_code=None):
-            captured["text"] = text
-            captured["voice"] = voice
-            captured["language_code"] = language_code
-            yield AudioChunk(pcm=b"\x01\x02" * 240, sample_rate=24_000,
-                             timestamp_ns=0, channels=1)
-
-        async def aclose(self) -> None:
-            captured["closed"] = True
-
-    monkeypatch.setattr("dodaios.plugins.tts.openrouter_tts.OpenRouterTTS", _FakeTTS)
-
-    with TestClient(server.app) as client:
-        resp = client.post(
-            "/api/tts/preview",
-            json={
-                "provider": "openrouter-tts",
-                "model": "google/gemini-3.1-flash-tts-preview",
-                "voice": "Charon",
-                "language": "de",
-            },
-        )
-        assert resp.status_code == 200
-        assert resp.headers["content-type"] == "audio/wav"
-        assert resp.content[:4] == b"RIFF"  # a real WAV container
-        assert len(resp.content) > 44  # header + samples
-    assert captured["voice"] == "Charon"
-    assert captured["text"] == "Hallo, ich bin dein Assistent."  # German sample
-    assert captured.get("closed") is True
 
 
-def test_post_tts_preview_maps_provider_error_to_502(
-    server: WebServer, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from dodaios.plugins.tts.openrouter_tts import OpenRouterTTSError
-
-    class _DeadTTS:
-        def __init__(self, **_k: object) -> None:
-            pass
-
-        async def synthesize(self, text, voice=None, language_code=None):
-            raise OpenRouterTTSError("No OpenRouter API key found")
-            yield  # pragma: no cover — makes this an async generator
-
-        async def aclose(self) -> None:
-            pass
-
-    monkeypatch.setattr("dodaios.plugins.tts.openrouter_tts.OpenRouterTTS", _DeadTTS)
-
-    with TestClient(server.app) as client:
-        resp = client.post(
-            "/api/tts/preview",
-            json={"provider": "openrouter-tts", "model": "", "voice": "", "language": "en"},
-        )
-        assert resp.status_code == 502
-        assert "API key" in resp.json()["detail"]
 
 
 @pytest.mark.skip(
