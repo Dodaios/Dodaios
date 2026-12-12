@@ -47,6 +47,15 @@ def plan_dsh(
     return CliPlan(argv, env, None, "text", None)
 
 
+def can_resume_custom(provider: str) -> bool:
+    """A session placeholder can assign an ID even without a command to reopen it."""
+    from dodaios.agent_chat.catalog import CUSTOM_ROW_PREFIX
+    from dodaios.workspace import custom_clis
+
+    entry = custom_clis.get_custom_cli(provider.removeprefix(CUSTOM_ROW_PREFIX))
+    return bool(entry and entry.headless_resume)
+
+
 def plan_custom_cli(
     *,
     provider: str,
@@ -54,6 +63,7 @@ def plan_custom_cli(
     prompt: str,
     cwd: Path,
     resume: str | None = None,
+    identity: dodaios_harness.Identity | None = None,
     **_unused: Any,
 ) -> CliPlan:
     """A CLI the user added (``dodaios.workspace.custom_clis``), run headless.
@@ -78,6 +88,7 @@ def plan_custom_cli(
             "This CLI no longer has a headless command. Re-add it in the CLI wizard."
         )
     resuming = bool(resume and entry.headless_resume)
+    prompt = _identity_message("custom-cli", prompt, identity, resume if resuming else None)
     template = entry.headless_resume if resuming else entry.headless_command
     chosen = (
         str(resume)
@@ -104,4 +115,6 @@ def plan_custom_cli(
             argv[0] = binary
     env = _rc._registry_env(entry.id, _rc._account_env(entry.id))
     env.update(overrides)
-    return CliPlan(argv, env, prompt if on_stdin else None, "text", chosen or None)
+    return CliPlan(
+        argv, env, prompt if on_stdin else None, "text", chosen if entry.headless_resume else None
+    )
