@@ -48,6 +48,30 @@ it("refreshes the collapsed count and distinguishes an empty history from a miss
   expect(screen.queryByText("0")).toBeNull();
 });
 
+it("counts a running older server's paged history and reuses the last offset", async () => {
+  let total = 7354;
+  const offsets: number[] = [];
+  vi.stubGlobal("fetch", async (input: string) => {
+    const url = new URL(input, "http://localhost");
+    if (url.pathname.endsWith("/commit-count")) return Response.json({ detail: "Not Found" }, { status: 404 });
+    expect(url.searchParams.get("scope")).toBe("current");
+    const start = Number(url.searchParams.get("skip"));
+    const end = start + Number(url.searchParams.get("limit"));
+    offsets.push(start);
+    const length = Math.max(0, Math.min(end, total) - start);
+    return Response.json({ head: "abc", commits: Array(length).fill({}), more: end < total });
+  });
+  const workspace = folderViewId("/legacy");
+  expect(await scmApi.commitCount(workspace)).toEqual({ count: total });
+  expect(offsets.length).toBeLessThan(14);
+  offsets.length = 0;
+  total++;
+  expect(await scmApi.commitCount(workspace)).toEqual({ count: total });
+  expect(offsets).toEqual([7353]);
+  total = 0;
+  expect(await scmApi.commitCount(workspace)).toEqual({ count: 0 });
+});
+
 it("saves combined intervals as minutes and keeps drafts local to their thread", async () => {
   const requests: unknown[] = [];
   const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
