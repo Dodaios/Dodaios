@@ -10,6 +10,11 @@
 .cr-inbox { border-right: 1px solid hsl(var(--border)); padding: 2px 8px; }
 .cr-item, .cr-saved, .cr-group { width: 100%; display: flex; gap: 5px; text-align: left; padding: 8px 10px; border-radius: 9px; }
 .cr-item { flex-direction: column; margin-bottom: 2px; }
+.cr-item[aria-current="true"], .cr-item[aria-current="true"]:hover {
+  background: hsl(var(--primary) / .12);
+  box-shadow: inset 3px 0 hsl(var(--primary));
+}
+.cr-item[aria-current="true"]:dir(rtl) { box-shadow: inset -3px 0 hsl(var(--primary)); }
 .cr-group, .cr-saved { align-items: center; font-size: 14px; }
 .cr-group { font-weight: 600; margin-top: 9px; color: hsl(var(--muted-foreground)); }
 .cr-item:hover, .cr-group:hover, .cr-saved:hover, .cr-icon:hover { background-color: hsl(var(--secondary) / .75); }

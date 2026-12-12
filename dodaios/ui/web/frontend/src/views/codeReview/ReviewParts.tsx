@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, ChevronDown, ChevronRight, CircleDashed, CircleMinus, FileDiff, GitCommitHorizontal, ListChecks, MessageSquare, XCircle } from "lucide-react";
+import { LoaderCircle, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, CircleMinus, FileDiff, GitCommitHorizontal, ListChecks, MessageSquare, XCircle } from "lucide-react";
 import { useUiLanguage } from "@/i18n";
 import { openExternalUrl, safeHttpUrl } from "@/lib/openExternal";
 import { folderViewId } from "@/store/panelWorkspace";
@@ -14,13 +14,14 @@ import { localDiff, useLabels, type Card, type LocalFile, type Work } from "./ag
 export type Section = "summary" | "commits" | "checks" | "changes";
 type Fact = boolean | null | undefined;
 
-export function MainStatus({ local, github, pr }: { local: Fact; github: Fact; pr?: number | null }) {
+export function MainStatus({ local, github, pr, checking = false }: { local: Fact; github: Fact; pr?: number | null; checking?: boolean }) {
   const t = useLabels();
   const status = (name: string, value: Fact, custom?: string) => {
-    const Icon = value == null ? CircleDashed : value ? CheckCircle2 : CircleMinus;
+    const loading = checking && !custom;
+    const Icon = loading ? LoaderCircle : value == null ? CircleDashed : value ? CheckCircle2 : CircleMinus;
     return <span className="cr-fact">
-      <Icon aria-hidden size={16} className={value ? "cr-plus" : "text-muted-foreground"}/>
-      <span>{name}</span><strong>{custom || t(value == null ? "unknown" : value ? "yes" : "no")}</strong>
+      <Icon aria-hidden size={16} className={cn(loading ? "animate-spin" : value && "cr-plus", (loading || !value) && "text-muted-foreground")}/>
+      <span>{name}</span><strong aria-busy={loading}>{loading ? t("pending") : custom || t(value == null ? "unknown" : value ? "yes" : "no")}</strong>
     </span>;
   };
   return <div className="cr-facts">

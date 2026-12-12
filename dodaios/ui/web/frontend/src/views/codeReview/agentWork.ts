@@ -1,6 +1,9 @@
+import { useEffect } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { fetchAgentChatSessions, type AgentChatSession } from "@/lib/agentChatApi";
 import { fetchWorkspacePanes, type WorkspacePaneRow } from "@/lib/agenticIdeApi";
+import { useThreadChatStore } from "@/components/agentic/threads/threadModel";
+import { useThreadMarks } from "@/components/agentic/threads/threadMarks";
 import { chatProviderLabel } from "@/lib/boardInsights";
 import { useT } from "@/i18n";
 import { folderViewId } from "@/store/panelWorkspace";
@@ -9,7 +12,7 @@ import { errorKey, read, type Commit, type Ref } from "./api";
 
 export type Card = {
   id: string; thread?: string; pane?: string; workspace?: string; paneKey?: string;
-  title: string; agent: string; provider: string; model: string; time: number; folder: string;
+  title: string; agent: string; provider: string; mark: string; model: string; time: number; folder: string;
   description: string; pulls: Ref[]; remote?: boolean;
 };
 type Session = Pick<AgentChatSession, "session_id" | "cwd" | "provider" | "title" | "cli_title" | "updated_ms" | "model" | "computer_id"> & { pulls?: Ref[]; preview?: string };
@@ -28,14 +31,14 @@ export function useLabels() {
 
 export function asThread(s: Session): Card {
   return { id: "thread:" + s.session_id, thread: s.session_id, time: s.updated_ms,
-    title: s.cli_title || s.title, agent: chatProviderLabel(s.provider), provider: s.provider,
+    title: s.cli_title || s.title, agent: chatProviderLabel(s.provider), provider: s.provider, mark: s.provider,
     folder: s.cwd, model: s.model, remote: Boolean(s.computer_id), pulls: s.pulls ?? [],
     description: s.cli_title && s.title !== s.cli_title ? s.title : "" };
 }
 
 function asPane(p: WorkspacePaneRow): Card {
   return { id: "pane:" + p.workspace_id + ":" + p.history_id, pane: p.history_id, workspace: p.workspace_id, paneKey: p.key,
-    agent: p.display_name || chatProviderLabel(p.agent), provider: p.agent, model: "",
+    agent: p.display_name || chatProviderLabel(p.agent), provider: p.agent, mark: p.agent, model: "",
     title: p.recap || p.last_prompt || p.name, description: p.workspace_name, folder: p.folder,
     time: (p.last_prompt_at ?? p.started_at ?? 0) * 1000, pulls: [] };
 }
@@ -54,6 +57,12 @@ async function threads(offset: number, search: string): Promise<Page> {
 const matches = (c: Card, search: string) => [c.title, c.agent, c.model, c.folder, c.provider].join(" ").toLowerCase().includes(search.toLowerCase());
 
 export function useCards(search: string) {
+  const marks = useThreadMarks();
+  useEffect(() => {
+    // A standalone review can open without the thread sidebar.
+    const chat = useThreadChatStore.getState();
+    if (!chat.catalog) void chat.loadCatalog();
+  }, []);
   const list = useInfiniteQuery({
     queryKey: ["code-review", "agents", search], initialPageParam: 0,
     queryFn: ({ pageParam }) => threads(pageParam, search),
@@ -62,7 +71,11 @@ export function useCards(search: string) {
   });
   const terminals = useQuery({ queryKey: ["code-review", "panes"], queryFn: fetchWorkspacePanes, retry: false, refetchInterval: 30_000 });
   const cards = [
-    ...(list.data?.pages.flatMap((page) => page.sessions.map(asThread)) ?? []),
+    ...(list.data?.pages.flatMap((page) => page.sessions.map((session) => {
+      const card = asThread(session);
+      const mark = marks.get(card.provider);
+      return mark ? { ...card, agent: mark.label, mark: mark.agent } : card;
+    })) ?? []),
     ...(terminals.data?.panes ?? []).filter((p) => p.agent && p.history_id && p.accepts_prompts).map(asPane).filter((c) => matches(c, search)),
   ].sort((a, b) => b.time - a.time);
   return { cards, list, waiting: list.isLoading || terminals.isLoading };

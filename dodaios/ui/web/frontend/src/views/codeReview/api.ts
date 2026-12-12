@@ -86,15 +86,22 @@ export function errorKey(error: unknown) {
     ? code : "failed";
 }
 
-/** Never carry viewed files or a draft over to another account, PR or revision. */
+function readList(key: string): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) ?? "[]");
+    if (Array.isArray(parsed)) return parsed.filter((s): s is string => typeof s === "string");
+  } catch (error) { console.warn("Review preferences unavailable", error); }
+  return [];
+}
+
+/** Switch storage scopes before painting, without remounting the inbox on login. */
 export function useSavedList(key: string) {
-  const [values, set] = useState<string[]>(() => {
-    try {
-      const parsed = JSON.parse(localStorage.getItem(key) ?? "[]");
-      if (Array.isArray(parsed)) return parsed.filter((s): s is string => typeof s === "string");
-    } catch (error) { console.warn("Review preferences unavailable", error); }
-    return [];
-  });
+  const [scope, setScope] = useState(key);
+  const [values, set] = useState<string[]>(() => readList(key));
+  if (scope !== key) {
+    setScope(key);
+    set(readList(key));
+  }
   useEffect(() => {
     try {
       if (values.length) localStorage.setItem(key, JSON.stringify(values));
