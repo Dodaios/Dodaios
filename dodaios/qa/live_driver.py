@@ -145,7 +145,7 @@ async def run_live_real(
                 await session.send_text(turn.user)
                 try:
                     await asyncio.wait_for(turn_done.wait(), timeout=timeout_s)
-                except TimeoutError:
+                except TimeoutError:  # Evaluate the partial turn after timeout.
                     pass
                 total_ms = (time.perf_counter() - t0) * 1000.0
                 ttfa_ms = (

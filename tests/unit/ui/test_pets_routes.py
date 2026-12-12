@@ -45,22 +45,24 @@ def _sheet_png(rows: int = len(PET_STATES), cols: int = 2) -> bytes:
     return out.getvalue()
 
 
+def _builtin_manifest(pet_id: str) -> dict[str, Any]:
+    return {
+        "format": "jarvis-pet/1",
+        "id": pet_id,
+        "name": pet_id.title(),
+        "description": "A test pet.",
+        "frame_size": FRAME,
+        "sheet": "sheet.png",
+        "animations": {"idle": {"row": 0, "frames": 2, "fps": 4, "loop": True}},
+    }
+
+
 def _write_builtin(root: Path, pet_id: str) -> None:
     folder = root / pet_id
     folder.mkdir(parents=True)
     (folder / "sheet.png").write_bytes(_sheet_png(rows=1, cols=2))
     (folder / "pet.json").write_text(
-        json.dumps(
-            {
-                "format": "jarvis-pet/1",
-                "id": pet_id,
-                "name": pet_id.title(),
-                "description": "A test pet.",
-                "frame_size": FRAME,
-                "sheet": "sheet.png",
-                "animations": {"idle": {"row": 0, "frames": 2, "fps": 4, "loop": True}},
-            }
-        ),
+        json.dumps(_builtin_manifest(pet_id)),
         encoding="utf-8",
     )
 
@@ -177,7 +179,7 @@ def test_acts_metadata_and_sheet_are_served_when_present(env) -> None:
     folder = env.builtin / DEFAULT_PET_ID
     (folder / "acts.png").write_bytes(_sheet_png(rows=2, cols=4))
     manifest_path = folder / "pet.json"
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    data = _builtin_manifest(DEFAULT_PET_ID)
     data["acts_sheet"] = "acts.png"
     data["acts"] = {
         "work_turbo": {"row": 0, "frames": 4, "fps": 10, "loop": False},

@@ -10,7 +10,6 @@ actions remain intact.
 
 from __future__ import annotations
 
-import inspect
 from typing import Any
 
 import pytest
@@ -168,8 +167,7 @@ def test_live_and_google_voice_rules_remove_explicit_only_create_blocker() -> No
     assert "code, ui, bugfix, or feature" in backend_instructions
     assert "use create only when the user requests a new agent" not in backend_instructions
 
-    native_source = inspect.getsource(native.NativeLiveVoiceSession).lower()
-    assert "code, ui, bugfix, or feature" in native_source
+    assert "code, ui, bugfix, or feature" in native.NATIVE_WORKSPACE_RULES.lower()
 
     google_rules = google_voice_tools._RULES.lower()
     assert "code, ui, bugfix, or feature" in google_rules

@@ -33,7 +33,7 @@ def find_dev_instance(repo_root: Path, cdp_port: int | None = None) -> DevInstan
         return None
     try:
         meta = json.loads(running_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError):  # An unreadable marker cannot prove that Dev is running.
         return None
     pid = int(meta.get("pid", 0))
     port = int(meta.get("port", 0))
@@ -56,7 +56,7 @@ def _pid_alive(pid: int) -> bool:
         import psutil
 
         return bool(psutil.pid_exists(pid))
-    except ImportError:
+    except ImportError:  # Without psutil, the loopback connection decides liveness.
         return True
 
 
@@ -64,7 +64,7 @@ def _read_cdp_port(data_dir: Path) -> int:
     active = data_dir / "webview" / "EBWebView" / "DevToolsActivePort"
     try:
         return int(active.read_text(encoding="utf-8").splitlines()[0].strip())
-    except (OSError, ValueError, IndexError):
+    except (OSError, ValueError, IndexError):  # No valid port means no WebView checks.
         return 0
 
 
@@ -85,11 +85,11 @@ def http_json(
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:  # noqa: S310
             raw = resp.read().decode("utf-8", errors="replace")
             return resp.status, json.loads(raw) if raw.strip() else {}
-    except urllib.error.HTTPError as exc:
+    except urllib.error.HTTPError as exc:  # Return HTTP failures in the report.
         body = exc.read().decode("utf-8", errors="replace")
         try:
             return exc.code, json.loads(body)
-        except ValueError:
+        except ValueError:  # Preserve plain error responses for the test report.
             return exc.code, {"error": body}
 
 
@@ -158,7 +158,7 @@ def check_dev_ui_view(
         return "", console_errors, ["Dev WebView CDP port not available"], 0.0
     try:
         import websocket  # type: ignore[import-untyped]
-    except ImportError:
+    except ImportError:  # The caller receives an explicit dependency error below.
         return "", console_errors, ["websocket-client package not installed for CDP"], 0.0
 
     ws_url = _discover_page_ws(dev.cdp_http)

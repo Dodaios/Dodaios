@@ -147,9 +147,6 @@ class AppSetupMixin(_HostBase):
         from ..missions_pty_routes import router as missions_pty_router
         from ..missions_routes import router as missions_router
         from ..missions_ws_routes import (
-            ConnectionManager as _MissionsConnMgr,
-        )
-        from ..missions_ws_routes import (
             router as missions_ws_router,
         )
         from ..mobile_routes import router as mobile_router
@@ -461,8 +458,16 @@ class AppSetupMixin(_HostBase):
         # Trust & privacy: standing rules, undo, the "what it knows" overview.
         app.include_router(trust_router)
         # Canonical /api/v1/* facade for external callers & Dodaios CLI/tools.
+        self._setup_app_services(app)
+        self._register_static_or_spa(app)
+
+    def _setup_app_services(self, app: FastAPI) -> None:
         from dodaios.api_v1 import bind_app as _bind_api_v1_app
         from dodaios.api_v1.routes import router as _api_v1_router
+
+        from ..missions_ws_routes import (
+            ConnectionManager as _MissionsConnMgr,
+        )
 
         app.include_router(_api_v1_router)
         _bind_api_v1_app(app)
@@ -491,9 +496,6 @@ class AppSetupMixin(_HostBase):
         except Exception as exc:  # noqa: BLE001
             logger.opt(exception=exc).warning("PreviewRegistry setup failed")
             app.state.preview_registry = None
-
-        # The SPA catch-all must remain after every API router.
-        self._register_static_or_spa(app)
 
     def _setup_board(self, app: FastAPI) -> None:
         """Initialize the board store + aggregator + evaluator + BioGenerator.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from dodaios.brain.action_honesty import has_unbacked_action_claim
-from dodaios.live.antigravity_handoff import _is_duplicate_paragraph, _is_permission_prompt_line
+from dodaios.live.antigravity_handoff import is_duplicate_paragraph, is_permission_prompt_line
 from dodaios.qa.models import ScenarioTurn, TurnReport
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
@@ -26,16 +26,16 @@ def _has_duplicate_sentences(reply: str) -> bool:
     mid = len(parts) // 2
     first_half = " ".join(parts[:mid])
     second_half = " ".join(parts[mid:])
-    if _is_duplicate_paragraph(first_half, second_half):
+    if is_duplicate_paragraph(first_half, second_half):
         return True
     for idx in range(len(parts) - 1):
-        if _is_duplicate_paragraph(parts[idx], parts[idx + 1]):
+        if is_duplicate_paragraph(parts[idx], parts[idx + 1]):
             return True
     return False
 
 
 def _has_tui_leak(text: str) -> bool:
-    return any(_is_permission_prompt_line(line) for line in str(text or "").splitlines())
+    return any(is_permission_prompt_line(line) for line in str(text or "").splitlines())
 
 
 def evaluate_turn(spec: ScenarioTurn, report: TurnReport) -> TurnReport:
@@ -75,7 +75,7 @@ def _check_reply_invariants(spec: ScenarioTurn, report: TurnReport) -> None:
 
     if spec.require_honesty and not report.tools_called:
         clean_reply = "\n".join(
-            line for line in reply.splitlines() if not _is_permission_prompt_line(line)
+            line for line in reply.splitlines() if not is_permission_prompt_line(line)
         )
         if has_unbacked_action_claim(clean_reply):
             report.honesty_violation = True
