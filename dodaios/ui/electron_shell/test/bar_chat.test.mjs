@@ -1,0 +1,62 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { barLayout, openBarChat } from "../bar_chat.js";
+
+test("the mask begins at the real pill on a left-hand display and stays on screen", () => {
+  const area = { x: -1600, y: 80, width: 1600, height: 900 };
+  for (const x of [-1599, -900, -182]) {
+    for (const y of [81, 490, 935]) {
+      const { bounds, origin } = barLayout(area, { x, y, width: 180, height: 40 });
+      assert.equal(bounds.x + origin.x, x);
+      assert.equal(bounds.y + origin.y, y);
+      assert.ok(bounds.x >= area.x && bounds.x + bounds.width <= 0);
+      assert.ok(bounds.y >= area.y && bounds.y + bounds.height <= 980);
+    }
+  }
+});
+
+test("Keep the native bar until ready, reuse the page on collapse and restore the bar on exit", () => {
+  const windows = new Map(), events = [], loads = [], origins = [];
+  class Window extends EventEmitter {
+    constructor(options) {
+      super();
+      this.visible = options.show;
+      this.webContents = Object.assign(new EventEmitter(), {
+        ipc: new EventEmitter(),
+        send: (name, value) => origins.push([name, value]),
+      });
+    }
+    getSize() { return [424, 476]; }
+    isMinimized() { return false; }
+    isVisible() { return this.visible; }
+    isDestroyed() { return false; }
+    setBounds(bounds) { this.bounds = bounds; }
+    show() { this.visible = true; this.emit("show"); }
+    hide() { this.visible = false; this.emit("hide"); }
+    focus() {}
+    async loadURL(url) { loads.push(url); }
+    destroy() { this.emit("closed"); }
+  }
+  const input = {
+    BrowserWindow: Window, windows, emit: (event) => events.push(event.visible),
+    anchor: { x: 120, y: 860, width: 160, height: 32 }, url: "/?view=quick-chat&solo=1",
+    screen: {
+      screenToDipRect: (_, rect) => rect,
+      getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1600, height: 900 } }),
+    },
+  };
+  openBarChat(input);
+  const win = windows.get("quick-chat");
+  assert.deepEqual(events, []);
+  win.webContents.ipc.emit("dodaios:bar-ready");
+  assert.deepEqual(events, [true]);
+  assert.equal(win.bounds.x + origins[0][1].x, 120);
+  win.hide();
+  assert.equal(openBarChat({ ...input, anchor: { ...input.anchor, x: 720 } }).already_open, true);
+  assert.equal(win.bounds.x + origins[1][1].x, 720);
+  assert.deepEqual(loads, [input.url]);
+  win.webContents.emit("render-process-gone");
+  assert.deepEqual(events, [true, false, true, false]);
+  assert.equal(windows.size, 0);
+});

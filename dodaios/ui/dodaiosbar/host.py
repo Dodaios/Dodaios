@@ -101,6 +101,8 @@ def dispatch(surface: Any, msg: dict[str, Any]) -> bool:
         _call(surface, "show", str(msg.get("mode", "listen")))
     elif op == "hide":
         _call(surface, "hide")
+    elif op == "chat_expanded":
+        _call(surface, "set_chat_expanded", bool(msg.get("expanded")))
     elif op == "set_level":
         _call(surface, "set_level", float(msg.get("level", 0.0)))
     elif op == "set_muted":
@@ -409,8 +411,13 @@ def _wire_surface_events(surface: Any) -> None:
         lambda kind, payload: emit("feedback", kind=kind, payload=payload),
     )
     _call(surface, "set_on_show_window", lambda: emit("show_window"))
+
     # The parent owns the chat window and the event bus.
-    _call(surface, "set_on_compose", lambda: emit("compose"))
+    def compose() -> None:
+        anchor = getattr(surface, "chat_anchor", None)
+        emit("compose", anchor=anchor() if callable(anchor) else None)
+
+    _call(surface, "set_on_compose", compose)
     _wire_drop_forwarding()
 
 

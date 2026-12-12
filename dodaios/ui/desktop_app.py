@@ -36,9 +36,12 @@ from dodaios.core.process_utils import drop_inherited_electron_node_mode, ensure
 from dodaios.i18n import catalog as i18n_catalog
 from dodaios.ui.section_windows import (
     EDITOR_MIN_SIZE,
+    bar_anchor,
+    bind_bar_visibility,
     detached_window_options,
     detached_window_size,
     section_window,
+    set_chat_expanded,
 )
 
 if TYPE_CHECKING:
@@ -4056,9 +4059,13 @@ class DesktopApp:
             return {"ok": False, "reason": "unknown_view"}
         from dodaios.ui.electron_host import active_electron_host  # noqa: PLC0415
 
+        anchor = bar_anchor(self) if view == "quick-chat" else None
         if (host := active_electron_host(self)) is not None:
+            if view == "quick-chat":
+                host.on_chat_visibility = lambda visible: set_chat_expanded(self, visible)
             return host.open_detached_window(
-                view, title=self._detached_title(view), url_path=fallback
+                view, title=self._detached_title(view), url_path=fallback,
+                **({"anchor": anchor} if anchor else {}),
             )
         existing = self._detached_windows.get(view)
         if existing is not None and view == "appshot-editor":
@@ -4076,7 +4083,7 @@ class DesktopApp:
 
                     logger.opt(exception=exc).warning("Detached '{}' could not navigate", view)
                     return {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
-            if sys.platform == "darwin":
+            if sys.platform == "darwin" or view == "quick-chat":
                 try:
                     # The title-based foreground helper is Windows-only. Cocoa
                     # needs both show and deminiaturize to reopen a Dock window.
@@ -4093,6 +4100,8 @@ class DesktopApp:
                     }
             else:
                 _bring_window_to_front_by_title(self._detached_title(view))
+            if view == "quick-chat":
+                set_chat_expanded(self, True)
             return {"ok": True, "already_open": True, "view": view}
         if self._window is None and not self._detached_windows:
             # No live window means no running GUI loop to attach to —
@@ -4106,7 +4115,7 @@ class DesktopApp:
             window = webview.create_window(
                 title,
                 f"{self._url()}{fallback}",
-                **detached_window_options(view, _primary_screen_size(webview)),
+                **detached_window_options(view, _primary_screen_size(webview), anchor),
                 resizable=True,
                 frameless=sys.platform != "darwin" and view != "call-transcript",
                 easy_drag=False,
@@ -4128,6 +4137,8 @@ class DesktopApp:
             }
         self._detached_windows[view] = window
         self._arm_window_frame(window)
+        if view == "quick-chat":
+            bind_bar_visibility(self, window)
         window.events.loaded += lambda w=window, v=view: self._inject_into_secondary(w, v)
         window.events.closing += lambda w=window: self._release_browser_panel(w)
         window.events.closed += lambda v=view: self._on_detached_closed(v)
@@ -4257,6 +4268,8 @@ class DesktopApp:
         last window closes" mandate, held.
         """
         self._detached_windows.pop(view, None)
+        if view == "quick-chat":
+            set_chat_expanded(self, False)
         self._publish_detached_event_threadsafe(view, opened=False)
         if not self._detached_windows and self._window is None:
             if not self._background_keeps_running():

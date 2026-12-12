@@ -7,6 +7,17 @@ contextBridge.exposeInMainWorld("__JARVIS_EMBEDDED_DESKTOP", true);
 contextBridge.exposeInMainWorld("__DODAIOS_SHELL", "electron");
 contextBridge.exposeInMainWorld("__DODAIOS_NATIVE_TEXT_MENU", true);
 
+if (new URLSearchParams(location.search).get("view") === "quick-chat") {
+  window.addEventListener("dodaios:bar-ready", () => ipcRenderer.send("dodaios:bar-ready"));
+  ipcRenderer.on("dodaios:bar-expand", (_event, rect) => {
+    const root = document.documentElement;
+    for (const key of ["x", "y", "width", "height"]) {
+      root.style.setProperty("--bar-" + key, rect[key] + "px");
+    }
+    window.dispatchEvent(new Event("dodaios:bar-expand"));
+  });
+}
+
 function markElectronShell() {
   if (document.documentElement) {
     document.documentElement.dataset.dodaiosShell = "electron";

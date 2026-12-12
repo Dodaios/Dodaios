@@ -49,12 +49,43 @@ def detached_window_size(view: str, screen: tuple[int, int] | None) -> tuple[int
     return width, height
 
 
-def detached_window_options(view: str, screen: tuple[int, int] | None) -> dict[str, Any]:
+def bar_anchor(app: Any) -> dict[str, int] | None:
+    bar = getattr(app, "_orb", None)
+    anchor = getattr(bar, "chat_anchor", None)
+    return anchor() if callable(anchor) else None
+
+
+def set_chat_expanded(app: Any, expanded: bool) -> None:
+    """Only take over from a live bar, never enable a disabled overlay."""
+    bar = getattr(app, "_orb", None)
+    setter = getattr(bar, "set_chat_expanded", None)
+    if callable(setter):
+        setter(expanded)
+
+
+def bind_bar_visibility(app: Any, window: Any) -> None:
+    """Keep the original bar until the webview is ready and restore it on native minimize."""
+    for name, state in (("loaded", True), ("minimized", False), ("restored", True)):
+        event = getattr(window.events, name, None)
+        if event is not None:
+            event += lambda expanded=state: set_chat_expanded(app, expanded)
+
+
+def detached_window_options(
+    view: str, screen: tuple[int, int] | None, anchor: dict[str, int] | None = None,
+) -> dict[str, Any]:
     """Keep the compact chat above other apps, clear of the bar and taskbar."""
     width, height = detached_window_size(view, screen)
     options: dict[str, Any] = {"width": width, "height": height, "min_size": (800, 520)}
     if view == "quick-chat":
         options.update(min_size=(340, 360), on_top=True)
-        if screen:
+        if anchor:
+            x = anchor["x"] + (anchor["width"] - width) // 2
+            y = anchor["y"] + anchor["height"] - height
+            if screen and 0 <= anchor["x"] < screen[0] and 0 <= anchor["y"] < screen[1]:
+                x = max(0, min(x, screen[0] - width))
+                y = max(0, min(y, screen[1] - height))
+            options.update(x=x, y=y)
+        elif screen:
             options.update(x=max(0, (screen[0] - width) // 2), y=max(0, screen[1] - height - 108))
     return options

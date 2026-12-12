@@ -587,11 +587,6 @@ class JarvisBarOverlay:
             self._enqueue_ui(self._do_show)
 
     def hide(self) -> None:
-        # The bridge only calls hide() on a NON-persistent bar — it is wired
-        # with hide_on_idle=not persistent, so a persistent bar receives
-        # show("idle") instead and never this. swap_overlay also calls hide()
-        # to force-withdraw on a style switch, so there is no persistent gate
-        # here; the gate lives in the bridge wiring.
         if self._root is None:
             return
         self._enqueue_ui(self._do_hide)
@@ -610,14 +605,7 @@ class JarvisBarOverlay:
         self._enqueue_ui(self._do_reassert_z_order)
 
     def release_startup_gate(self) -> bool:
-        """Allow the boot-created bar to become visible exactly once.
-
-        Returns ``True`` only when this call released an active gate. The latest
-        mode has continued to track bus events while hidden, so a persistent bar
-        is revealed in that mode rather than being reset to idle. A
-        non-persistent bar remains withdrawn while idle and can pop normally on
-        its next real session.
-        """
+        """Reveal a persistent bar in its latest mode on the first ready signal."""
         if not getattr(self, "_startup_gated", False):
             return False
         self._startup_gated = False
@@ -1209,8 +1197,18 @@ class JarvisBarOverlay:
         except Exception:  # noqa: BLE001
             log.debug("jarvisbar geometry resize failed", exc_info=True)
 
+    def chat_anchor(self) -> dict[str, int]:
+        return renderer.chat_anchor(self._x, self._y, self._prompt_mode)
+
+    def set_chat_expanded(self, expanded: bool) -> None:
+        self._chat_expanded = expanded
+        if expanded:
+            self.hide()
+        else:
+            self.show(self._mode)
+
     def _do_show(self) -> None:
-        if self._root is None:
+        if self._root is None or getattr(self, "_chat_expanded", False):
             return
         # A persistent bar is already mapped when wake/state events arrive.
         # Re-running deiconify/topmost/transparentcolor is not a harmless no-op

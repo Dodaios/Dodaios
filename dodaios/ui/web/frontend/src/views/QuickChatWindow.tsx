@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import { ArrowUpRight, Loader2, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { ArrowUpRight, ChevronDown, Loader2, MessageCircle, Mic, Volume2 } from "lucide-react";
 
 import { AssistantChat } from "@/components/home/AssistantChat";
 import { EditContextMenu } from "@/components/EditContextMenu";
-import { useDesktopChrome } from "@/components/layout/WindowControls";
 import { NodePeekHost } from "@/components/nodes/peek/NodePeekHost";
 import { ToastLayer } from "@/components/ToastLayer";
 import { useAssistantNameSeed } from "@/hooks/useAssistantNameSeed";
@@ -23,7 +22,7 @@ import "./quickChat.css";
  * transcript and composer. The main window remains the sole call broker. */
 export default function QuickChatWindow() {
   const t = useT();
-  const { command } = useDesktopChrome();
+  const [phase, setPhase] = useState<"opening" | "open" | "closing" | "closed">("opening");
   const connected = useEventStore((s) => s.connected);
   const sessionId = useAgentChatStore((s) => s.activeSessionId);
   const [pending, setPending] = useState(false);
@@ -41,6 +40,59 @@ export default function QuickChatWindow() {
     if (connected) focusChatComposer();
   }, [connected, sessionId]);
 
+  // Keep the conversation mounted through a collapse, including its draft.
+  const reveal = useCallback(() => {
+    setPhase("opening");
+    focusChatComposer();
+  }, []);
+  const collapse = useCallback(() => setPhase("closing"), []);
+  useLayoutEffect(() => {
+    const restore = () => {
+      if (document.visibilityState === "visible" && hasEmbeddedDesktopBridge()) {
+        setPhase((value) => value === "closed" ? "opening" : value);
+      }
+    };
+    document.addEventListener("visibilitychange", restore);
+    window.addEventListener("dodaios:bar-expand", reveal);
+    window.dispatchEvent(new Event("dodaios:bar-ready"));
+    return () => {
+      document.removeEventListener("visibilitychange", restore);
+      window.removeEventListener("dodaios:bar-expand", reveal);
+    };
+  }, [reveal]);
+  useEffect(() => {
+    if (phase !== "closing") return;
+    const finish = async () => {
+      if (!hasEmbeddedDesktopBridge()) {
+        setPhase("closed");
+        return;
+      }
+      try {
+        const response = await fetch("/api/window/command", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "minimize", view: "quick-chat" }),
+        });
+        if (!response.ok || !(await response.json()).ok) throw new Error("Cannot collapse chat");
+        setPhase((value) => value === "closing" ? "closed" : value);
+      } catch (error) {
+        console.warn("Could not return to the bar", error);
+        setPhase("open");
+      }
+    };
+    const delay = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 210;
+    const timer = window.setTimeout(() => void finish(), delay);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing &&
+          !document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) collapse();
+    };
+    if (phase !== "closed") window.addEventListener("keydown", keydown);
+    return () => window.removeEventListener("keydown", keydown);
+  }, [phase, collapse]);
+
   const expand = useCallback(async (section: SectionId) => {
     if (!hasEmbeddedDesktopBridge()) {
       window.location.assign("/?view=" + encodeURIComponent(section));
@@ -49,7 +101,7 @@ export default function QuickChatWindow() {
     setPending(true);
     setFailed(false);
     try {
-      if (await showMainWindow(section)) command("minimize");
+      if (await showMainWindow(section)) collapse();
       else setFailed(true);
     } catch (error) {
       console.warn("Could not open the main conversation", error);
@@ -57,7 +109,7 @@ export default function QuickChatWindow() {
     } finally {
       setPending(false);
     }
-  }, [command]);
+  }, [collapse]);
 
   // The shared composer's links (e.g. provider settings) need the full app.
   const destination = useEventStore((s) => s.activeSection);
@@ -68,27 +120,41 @@ export default function QuickChatWindow() {
   }, [destination, expand]);
 
   return (
-    <main className="quick-chat relative flex h-screen min-w-0 flex-col overflow-hidden bg-background text-foreground" data-testid="quick-chat">
-      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border pl-3 pr-2">
-        <div className="pywebview-drag-region flex h-full min-w-0 flex-1 select-none items-center gap-2">
-          <img alt="" draggable={false} src="/dodaios-gigi-256.png" className="pointer-events-none size-7" />
-          <span className="pointer-events-none truncate text-sm font-semibold">Dodaios</span>
-        </div>
-        <button type="button" onClick={() => void expand("chats")} disabled={pending} title={t("topbar.main_chat_open")}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-          {t("topbar.main_chat")}
-          {pending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ArrowUpRight className="size-4" aria-hidden />}
-        </button>
-        <button type="button" aria-label={t("topbar.close")} title={t("topbar.close")} onClick={() => hasEmbeddedDesktopBridge() ? command("close") : window.close()}
-          className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-          <X className="size-4" aria-hidden />
-        </button>
-      </header>
-      {failed && <p role="alert" className="px-3 py-2 text-sm text-destructive">{t("topbar.main_chat_failed")}</p>}
-      <AssistantChat />
-      <NodePeekHost />
-      <ToastLayer />
-      <EditContextMenu />
+    <main
+      className="quick-chat"
+      data-testid="quick-chat"
+      data-browser={!hasEmbeddedDesktopBridge() ? "" : undefined}
+      data-phase={phase}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget && phase === "opening") setPhase("open");
+      }}
+    >
+      <div className="quick-chat-panel" aria-hidden={phase === "closed"}>
+        <header className="quick-chat-caption">
+          <div className="pywebview-drag-region quick-chat-brand">
+            <img alt="" draggable={false} src="/dodaios-gigi-256.png" />
+            <span>Dodaios</span>
+          </div>
+          <button type="button" onClick={() => void expand("chats")} disabled={pending}
+            className="quick-chat-main" title={t("topbar.main_chat_open")}>
+            {t("topbar.main_chat")}
+            {pending ? <Loader2 className="animate-spin" aria-hidden /> : <ArrowUpRight aria-hidden />}
+          </button>
+          <button type="button" aria-label={t("topbar.collapse_chat")} title={t("topbar.collapse_chat")}
+            data-testid="collapse-chat" onClick={collapse}>
+            <ChevronDown aria-hidden />
+          </button>
+        </header>
+        {failed && <p role="alert" className="px-3 py-2 text-sm text-destructive">{t("topbar.main_chat_failed")}</p>}
+        <AssistantChat />
+        <NodePeekHost />
+        <ToastLayer />
+        <EditContextMenu />
+      </div>
+      <button type="button" className="quick-chat-pill" aria-label={t("nav.chat_workspace")}
+        tabIndex={phase === "closed" ? 0 : -1} aria-hidden={phase !== "closed"} onClick={reveal}>
+        <Mic /><i /><Volume2 /><MessageCircle />
+      </button>
     </main>
   );
 }

@@ -146,7 +146,7 @@ def test_open_detached_creates_titled_solo_window(monkeypatch, platform, view) -
     assert window.title != WINDOW_TITLE
     assert f"?view={view}&solo=1" in window.url
     assert app._detached_windows == {owner: window}
-    assert len(window.events.loaded) == 1  # injection hook
+    assert len(window.events.loaded) == (2 if view == "quick-chat" else 1)
     assert len(window.events.closed) == 1  # deregistration hook
     assert app.published == [(owner, True)]
 
@@ -207,6 +207,38 @@ async def test_bar_chat_falls_back_to_main_when_window_creation_fails(monkeypatc
     await boot._on_compose_requested(ComposeRequested(source="jarvis_bar"))
     assert published == ["bar_fallback"]
     assert app._window.shown == 1
+
+
+def test_bar_position_and_visibility_follow_the_chat_window(monkeypatch) -> None:
+    import sys
+
+    app = _app(monkeypatch)
+    visibility = []
+    app._orb = SimpleNamespace(
+        chat_anchor=lambda: {"x": 152, "y": 806, "width": 158, "height": 34},
+        set_chat_expanded=visibility.append,
+    )
+    created = []
+    monkeypatch.setitem(sys.modules, "webview", _fake_webview(created))
+    assert app.open_detached_window("quick-chat")["ok"]
+    window = created[0]
+    assert window.options["x"] + window.options["width"] // 2 == 231
+    assert window.options["y"] + window.options["height"] == 840
+    assert not visibility
+    window.events.loaded[0]()
+    app._sync_background_tray = lambda: None
+    window.events.closed[0]()
+    assert visibility == [True, False]
+
+
+def test_bar_uses_the_rendered_pill_as_the_animation_origin() -> None:
+    from dodaios.ui.dodaiosbar import renderer
+
+    rect = renderer.chat_anchor(145, 678, prompt_mode=True)
+    width, height = renderer.target_pill_size("idle", hovered=True, prompt_mode=True)
+    assert (rect["width"], rect["height"]) == (width, height)
+    assert abs(rect["x"] + width / 2 - 145 - renderer.WIN_W / 2) <= 0.5
+    assert abs(rect["y"] + height / 2 - 678 - renderer.pill_center_y(height)) <= 0.5
 
 
 def test_open_detached_is_idempotent_and_focuses(monkeypatch) -> None:

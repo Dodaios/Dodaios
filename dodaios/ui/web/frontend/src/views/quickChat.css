@@ -1,16 +1,224 @@
-/* No sidebar or floating pet badge to clear above the first message. */
+/* Reveal the panel from the native pill, keeping every line at its final
+   width throughout the motion. There is no scaled or reflowing transcript. */
+.quick-chat {
+  --pill-w: min(100%, var(--bar-width, 158px));
+  --pill-h: min(100%, var(--bar-height, 34px));
+  --pill-left: clamp(0px, var(--bar-x, calc((100% - var(--pill-w)) / 2)), 100% - var(--pill-w));
+  --pill-top: clamp(0px, var(--bar-y, calc(100% - var(--pill-h))), 100% - var(--pill-h));
+  --pill-mask: inset(var(--pill-top) calc(100% - var(--pill-left) - var(--pill-w))
+    calc(100% - var(--pill-top) - var(--pill-h)) var(--pill-left) round 100px);
+  --panel-mask: inset(0 round 22px);
+  --panel: hsl(var(--background));
+  --quiet: color-mix(in srgb, hsl(var(--foreground)) 58%, var(--panel));
+  --line: color-mix(in srgb, hsl(var(--foreground)) 10%, transparent);
+  position: fixed;
+  inset: 0;
+  isolation: isolate;
+  overflow: hidden;
+  color: hsl(var(--foreground));
+  border-radius: 22px;
+  background: var(--panel);
+  font-size: 13px;
+  line-height: 1.5;
+}
+/* A browser preview has room around the bar. A native window already
+   has the right dimensions and can be resized by the person. */
+.quick-chat[data-browser] {
+  width: min(100%, 424px);
+  height: min(100%, 476px);
+  inset: auto 0 clamp(0px, 100% - 476px, 24px);
+  margin-inline: auto;
+}
+html:has(.quick-chat[data-browser]) {
+  background: color-mix(in srgb, hsl(var(--foreground)) 6%, hsl(var(--background)));
+}
+.quick-chat[data-browser][data-phase="open"] {
+  box-shadow: 0 16px 55px -18px rgb(0 0 0 / 28%), 0 3px 10px rgb(0 0 0 / 6%);
+}
+.dark .quick-chat {
+  --panel: color-mix(in srgb, hsl(var(--card)) 70%, hsl(var(--background)));
+}
+
+.quick-chat-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border-radius: inherit;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  background: linear-gradient(170deg, color-mix(in srgb, currentColor 3%, transparent), transparent 40%);
+}
+.quick-chat-caption {
+  display: flex;
+  align-items: center;
+  height: 46px;
+  flex-shrink: 0;
+  padding: 0 9px 0 14px;
+  gap: 5px;
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+}
+.quick-chat-brand {
+  display: flex;
+  flex: 1;
+  height: 100%;
+  align-items: center;
+  gap: 8px;
+  font-weight: 610;
+  letter-spacing: -0.02em;
+}
+.quick-chat-brand > * { pointer-events: none; }
+.quick-chat-brand img { width: 22px; border-radius: 7px; }
+.quick-chat-caption button {
+  display: flex;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 6px;
+  color: var(--quiet);
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  transition: color 140ms, background 140ms;
+}
+.quick-chat-caption button:hover, .quick-chat-caption button:focus-visible {
+  color: inherit;
+  background: var(--line);
+}
+.quick-chat-caption svg { width: 16px; height: 16px; stroke-width: 1.75; }
+.quick-chat-main svg { width: 14px; height: 14px; }
+.quick-chat-caption::after {
+  content: "";
+  width: 1px;
+  height: 13px;
+  background: var(--line);
+  order: 1;
+}
+.quick-chat-caption button:last-child { order: 2; }
+
+/* Conversation density is local to this tool window, including the composer. */
 .quick-chat [data-select-all] {
-  padding: 1rem;
-  gap: 1rem;
+  padding: 12px 16px 14px;
+  gap: 14px;
 }
-
-.quick-chat .call-dock {
-  padding: 0.5rem 0.75rem 0.75rem;
+.quick-chat [data-testid="agent-time-stamp"] { padding-top: 1px; }
+.quick-chat [data-testid="agent-time-stamp"] span,
+.quick-chat [data-testid="agent-message-receipt"] {
+  font-size: 10.5px;
+  line-height: 14px;
+  color: var(--quiet);
 }
-
+.quick-chat .lead-turn { display: block; }
+.quick-chat .lead-face-lane { display: none; }
+.quick-chat .lead-bubble-own, .quick-chat .lead-bubble .prose,
+.quick-chat .composer-pill-field {
+  font-size: 13px;
+  line-height: 20px;
+}
+.quick-chat .lead-bubble-own {
+  background: color-mix(in srgb, hsl(var(--foreground)) 8%, var(--panel));
+  border-radius: 15px 15px 5px 15px;
+  padding: 7px 12px;
+  max-width: 86%;
+  color: inherit;
+}
+.quick-chat .lead-bubble.jarvis-chat-in {
+  padding: 0 3px;
+  background: transparent;
+  max-width: 96%;
+}
+.quick-chat .lead-bubble[data-note] { padding: 10px 12px; }
+.quick-chat .lead-bubble .prose :is(h1, h2, h3, h4) { font-size: 14px; line-height: 21px; }
+.quick-chat .lead-bubble .prose pre { font-size: 12px; line-height: 18px; }
+.quick-chat .call-dock { padding: 6px 10px 10px; }
+.quick-chat .composer-pill .winter-composer-hat,
+.quick-chat .composer-pill .winter-composer-ice { display: none; }
+html.bar-chat-window .quick-chat .composer-pill[data-winter-composer] {
+  padding: 0;
+  border-radius: 15px;
+  border: 1px solid color-mix(in srgb, currentColor 13%, transparent);
+  background: color-mix(in srgb, hsl(var(--foreground)) 4%, var(--panel));
+  box-shadow: none;
+}
+html.bar-chat-window .quick-chat .composer-pill:focus-within {
+  border-color: color-mix(in srgb, currentColor 27%, transparent);
+}
+html.bar-chat-window .quick-chat .composer-pill .composer-chat-card {
+  border-radius: inherit;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.quick-chat .composer-pill-field {
+  min-height: 34px;
+  max-height: min(28vh, 156px);
+  padding: 10px 12px 4px;
+}
+.quick-chat .composer-chat-bar { padding: 2px 6px 6px; gap: 3px; }
+.quick-chat .composer-chat-bar button { font-size: 11.5px; height: 28px; }
+.quick-chat .composer-chat-bar :is([data-testid="composer-send"], [data-testid="composer-voice-mode"]) {
+  width: 28px;
+}
+.quick-chat .composer-chat-bar svg { max-width: 15px; max-height: 15px; }
 .quick-chat [data-testid="chat-stage"][data-empty="true"] > .flex-1 {
   min-height: 0;
   overflow-y: auto;
   justify-content: safe center;
-  padding: 1rem;
+  padding: 14px;
+}
+.quick-chat [data-testid="home-greeting"] > :first-child { margin-bottom: 10px; }
+.quick-chat [data-testid="home-greeting"] h1 { font-size: 18px; line-height: 24px; }
+.quick-chat [data-testid="binary-cursor-field"] { display: none; }
+
+/* Only the transition and the standalone browser preview draw this pill.
+   The desktop returns control to its native bar once the fold finishes. */
+.quick-chat-pill {
+  position: absolute;
+  top: var(--pill-top);
+  left: var(--pill-left);
+  width: var(--pill-w);
+  height: var(--pill-h);
+  display: flex;
+  justify-content: space-evenly;
+  align-items: center;
+  background: #0c0c0c;
+  border: 1px solid #969696;
+  border-radius: 99px;
+  color: #f4f4f4;
+  opacity: 0;
+  pointer-events: none;
+}
+.quick-chat-pill svg { width: 10%; height: 50%; }
+.quick-chat-pill i {
+  width: 32%;
+  height: 3px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.4px) center / 10% 100%;
+  opacity: 0.6;
+}
+.quick-chat[data-phase="opening"] { animation: bar-unfold 320ms cubic-bezier(.2,.82,.22,1) both; }
+.quick-chat[data-phase="closing"] { animation: bar-unfold 210ms cubic-bezier(.3,0,.65,.25) reverse both; }
+.quick-chat[data-phase="opening"] .quick-chat-panel { animation: bar-content 300ms ease-out both; }
+.quick-chat[data-phase="closing"] .quick-chat-panel { animation: bar-content 170ms reverse both; }
+.quick-chat[data-phase="opening"] .quick-chat-pill { animation: bar-pill 200ms both; }
+.quick-chat[data-phase="closing"] .quick-chat-pill { animation: bar-pill 150ms 60ms reverse both; }
+.quick-chat[data-phase="closed"] { clip-path: var(--pill-mask); }
+.quick-chat[data-phase="closed"] .quick-chat-panel { visibility: hidden; }
+.quick-chat[data-phase="closed"] .quick-chat-pill { opacity: 1; pointer-events: auto; }
+@keyframes bar-unfold {
+  from { clip-path: var(--pill-mask); background: #0c0c0c; }
+  to { clip-path: var(--panel-mask); background: var(--panel); }
+}
+@keyframes bar-content {
+  0%, 36% { opacity: 0; transform: translateY(6px); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes bar-pill {
+  0% { opacity: 1; }
+  45%, 100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quick-chat[data-phase], .quick-chat[data-phase] :is(.quick-chat-panel, .quick-chat-pill) {
+    animation-duration: 1ms;
+    animation-delay: 0ms;
+  }
 }

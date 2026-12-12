@@ -273,9 +273,16 @@ function targetWebContentsForView(view) {
 }
 
 function runWindowCommand(action, view = null) {
+  if (view === "quick-chat" && !detachedWindows.has(view)) {
+    return { ok: false, reason: "no_window" };
+  }
   const win = targetWindowForView(view);
   if (!win || win.isDestroyed()) {
     return { ok: false, reason: "no_window" };
+  }
+  if (view === "quick-chat" && action === "minimize") {
+    win.hide();
+    return { ok: true, maximized: false };
   }
   if (action === "minimize") {
     win.minimize();
@@ -311,25 +318,21 @@ function setWindowZoom(factor, view = null) {
   return zoomWebContents(targetWebContentsForView(view), factor);
 }
 
-function quickChatBounds() {
-  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  const width = Math.min(424, area.width);
-  const height = Math.min(476, area.height);
-  return {
-    width, height, minWidth: 340, minHeight: 360, frame: false, alwaysOnTop: true,
-    x: area.x + Math.floor((area.width - width) / 2),
-    y: area.y + Math.max(0, area.height - height - 60),
-  };
-}
-
-function openDetachedWindow(view, title, urlPath) {
+function openDetachedWindow(view, title, urlPath, anchor) {
   if (!view || typeof view !== "string") {
     return { ok: false, reason: "unknown_view" };
   }
-  const existing = detachedWindows.get(view);
   const fullUrl = new URL(urlPath || `/?view=${encodeURIComponent(view)}&solo=1`, APP_URL).href;
+  if (view === "quick-chat") {
+    const { openBarChat } = require("./bar_chat");
+    return openBarChat({
+      BrowserWindow, screen, windows: detachedWindows, title, url: fullUrl, anchor,
+      preload: path.join(__dirname, "preload.js"), inject: injectHostTokens, emit: emitProtocolLine,
+    });
+  }
+  const existing = detachedWindows.get(view);
   if (existing && !existing.isDestroyed()) {
-    if (urlPath && view !== "quick-chat") {
+    if (urlPath) {
       existing.loadURL(fullUrl).catch(() => {});
     }
     if (existing.isMinimized()) existing.restore();
@@ -340,7 +343,6 @@ function openDetachedWindow(view, title, urlPath) {
   const child = new BrowserWindow({
     width: 1120,
     height: 760,
-    ...(view === "quick-chat" ? quickChatBounds() : {}),
     title: title || `${WINDOW_TITLE} — ${view}`,
     backgroundColor: THEME_BG,
     autoHideMenuBar: true,
@@ -451,7 +453,7 @@ async function startControlServer() {
         mainWindow.setFullScreen(Boolean(body.enabled));
         return { ok: true, fullscreen: mainWindow.isFullScreen() };
       },
-      "POST /window/detach": (body) => openDetachedWindow(body.view, body.title, body.url_path),
+      "POST /window/detach": (body) => openDetachedWindow(body.view, body.title, body.url_path, body.anchor),
       "GET /window/detached": () => ({
         ok: true,
         views: Array.from(detachedWindows.keys()),

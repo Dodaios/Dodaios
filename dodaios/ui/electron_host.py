@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -72,6 +73,7 @@ class ElectronDesktopHost:
         self._lock = threading.RLock()
         self._ready = threading.Event()
         self._ready_error = ""
+        self.on_chat_visibility: Callable[[bool], None] | None = None
         self._closed = False
         self._stdout_thread: threading.Thread | None = None
         self._stderr_thread: threading.Thread | None = None
@@ -205,6 +207,11 @@ class ElectronDesktopHost:
                 self._control_url = str(payload.get("control_url") or "")
                 self._cdp_url = str(payload.get("cdp_url") or "")
                 self._ready.set()
+            elif kind == "chat_visibility" and self.on_chat_visibility:
+                try:
+                    self.on_chat_visibility(payload.get("visible") is True)
+                except Exception:
+                    log.exception("Could not switch between the bar and its chat")
             elif kind == "error":
                 self._ready_error = str(payload.get("error") or "Electron shell error")
                 log.warning("Electron shell reported error: %s", self._ready_error)
@@ -278,12 +285,13 @@ class ElectronDesktopHost:
         return self._rpc("POST", "/window/fullscreen", {"enabled": bool(enabled)})
 
     def open_detached_window(
-        self, view: str, *, title: str = "", url_path: str = ""
+        self, view: str, *, title: str = "", url_path: str = "",
+        anchor: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         return self._rpc(
             "POST",
             "/window/detach",
-            {"view": view, "title": title, "url_path": url_path},
+            {"view": view, "title": title, "url_path": url_path, "anchor": anchor},
         )
 
     def detached_views_snapshot(self) -> list[str]:

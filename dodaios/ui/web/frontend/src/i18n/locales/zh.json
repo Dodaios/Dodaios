@@ -325,6 +325,7 @@
     "nav_forward": "前进",
     "sidebar_show": "显示侧边栏",
     "sidebar_hide": "隐藏侧边栏",
+    "collapse_chat": "收起到悬浮栏",
     "main_chat": "主聊天",
     "main_chat_open": "在主窗口中打开聊天",
     "main_chat_failed": "无法打开主窗口，请重试。",
