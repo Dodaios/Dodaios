@@ -125,7 +125,6 @@ _MAX_CMD_OUT_CHARS: Final[int] = 240
 _MAX_SUBAGENT_CHARS: Final[int] = 280
 _MAX_FILES_PER_TURN: Final[int] = 12
 _MAX_THREAD_FILES: Final[int] = 30
-_SAFE_FILENAME_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9._-]+")
 _ASK_FENCE_RE: Final[re.Pattern[str]] = re.compile(
     r"```[ \t]*jarvis-ask[ \t]*\r?\n.*?\r?\n?```", re.DOTALL
 )
@@ -740,16 +739,27 @@ def _write_overflow_transcript(session_id: str, turns: list[HandoverTurn]) -> st
     if not session_id:
         return ""
     try:
+        import hashlib
+        import tempfile
+        from pathlib import Path
+
         from dodaios.core.private_tmp import private_temp_folder
 
-        safe = _SAFE_FILENAME_RE.sub("_", session_id)[:64] or "thread"
+        safe = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
         folder = private_temp_folder("dodaios-context-handover")
         target = folder / f"{safe}.md"
-        tmp = folder / f"{safe}.{os.getpid()}.tmp"
         body = "\n\n".join(_render_turn(t, max_user=16_000, max_assistant=16_000) for t in turns)
         header = f"# Full Thread Transcript ({len(turns)} turns)\n\n"
-        tmp.write_text(f"{header}{body}\n", encoding="utf-8")
-        os.replace(tmp, target)
+        stream = tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=folder, suffix=".tmp", delete=False
+        )
+        tmp = Path(stream.name)
+        try:
+            with stream:
+                stream.write(f"{header}{body}\n")
+            os.replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
         return str(target)
     except OSError as exc:
         log.warning(

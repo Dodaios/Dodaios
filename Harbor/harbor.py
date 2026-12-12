@@ -30,6 +30,8 @@ FRAME = threading.Condition()
 camera = dict(focus=0, yaw=0, pitch=42, distance=1600)
 agents = []
 icons = {}
+ICON_FILES = {key: key + ".rows" for key in MARKS}
+ICON_FILES[""] = "generic.rows"
 image = b""
 last_visit = time.monotonic()
 status = "launch"
@@ -209,7 +211,7 @@ class Viewer(BaseHTTPRequestHandler):
                         camera[key] = max(low, min(high, float(data[key])))
                 else:
                     key = data["mark"]
-                    if key and key not in MARKS:
+                    if not isinstance(key, str) or key not in ICON_FILES:
                         return self.send_error(400)
                     lines = []
                     for x, y, n, color in data["rows"]:
@@ -218,7 +220,7 @@ class Viewer(BaseHTTPRequestHandler):
                         ):
                             return self.send_error(400)
                         lines.append(f"{int(x)} {int(y)} {int(n)} {int(color)}")
-                    filename = (key or "generic") + ".rows"
+                    filename = ICON_FILES[key]
                     (folder / filename).write_text("\n".join(lines), encoding="ascii")
                     icons[key] = filename
                 update()

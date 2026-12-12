@@ -783,13 +783,12 @@ def import_browser_profile(
     resolved_source = source.resolve()
 
     display_name = (name or "").strip() or f"{_BROWSER_LABELS[kind]} ({resolved_source.name})"
-    profile_id = f"{kind}-{_slugify(display_name)}-{secrets.token_hex(4)}"
-    if not _PROFILE_ID_RE.fullmatch(profile_id):
-        profile_id = f"{kind}-{secrets.token_hex(6)}"
+    # Names are display metadata. Only a fresh internal ID selects a directory.
+    profile_id = f"profile-{secrets.token_hex(16)}"
 
     root = _profiles_root(data_dir).resolve()
     target = root / profile_id
-    target.mkdir(parents=True, exist_ok=False)
+    target.mkdir(mode=0o700, parents=True, exist_ok=False)
 
     if kind in _CHROMIUM_BROWSERS:
         items, cookie_count, bookmark_count = _import_chromium_data(resolved_source, target)

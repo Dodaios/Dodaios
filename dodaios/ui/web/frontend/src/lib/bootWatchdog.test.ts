@@ -27,9 +27,13 @@ function indexHtmlPath(): string {
 }
 
 const HTML = readFileSync(indexHtmlPath(), "utf8");
+const inlineScripts = Array.from(
+  new DOMParser().parseFromString(HTML, "text/html").querySelectorAll("script:not([src])"),
+  element => element.textContent ?? "",
+);
 
 test("an interface reload identifies itself without claiming the assistant restarted", () => {
-  const script = (HTML.match(/<script>([\s\S]*?)<\/script>/g) ?? []).find((s) =>
+  const script = inlineScripts.find((s) =>
     s.includes('var updating = false;'),
   );
   expect(script).toBeDefined();
@@ -41,7 +45,7 @@ test("an interface reload identifies itself without claiming the assistant resta
     removeItem: (key: string) => void session.delete(key),
   };
   // eslint-disable-next-line no-new-func
-  new Function("localStorage", "sessionStorage", script!.slice(8, -9))(
+  new Function("localStorage", "sessionStorage", script!)(
     { getItem: () => "Nova" },
     sessionStub,
   );
@@ -53,7 +57,7 @@ test("an interface reload identifies itself without claiming the assistant resta
 });
 
 test("a native recovery query identifies a late reload and is cleared", () => {
-  const script = (HTML.match(/<script>([\s\S]*?)<\/script>/g) ?? []).find((s) =>
+  const script = inlineScripts.find((s) =>
     s.includes('var updating = false;'),
   );
   expect(script).toBeDefined();
@@ -66,7 +70,7 @@ test("a native recovery query identifies a late reload and is cleared", () => {
     search: "?dev=1&jarvis_recovery=1",
   };
   // eslint-disable-next-line no-new-func
-  new Function("localStorage", "sessionStorage", "location", "history", script!.slice(8, -9))(
+  new Function("localStorage", "sessionStorage", "location", "history", script!)(
     { getItem: () => "Nova" },
     { getItem: () => null, removeItem: () => undefined },
     locationStub,
@@ -80,11 +84,11 @@ test("a native recovery query identifies a late reload and is cleared", () => {
 
 /** The one inline script that owns the reload guard. */
 function watchdogSource(): string {
-  const scripts = HTML.match(/<script>([\s\S]*?)<\/script>/g) ?? [];
+  const scripts = inlineScripts;
   const found = scripts.find((s) => s.includes("jarvis:blank-reloaded"));
   if (!found)
     throw new Error("index.html no longer carries the blank-window watchdog");
-  return found.replace(/^<script>/, "").replace(/<\/script>$/, "");
+  return found;
 }
 
 interface Run {

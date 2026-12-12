@@ -260,6 +260,8 @@ def test_browser_import_routes_roundtrip(
     )
     assert imp_resp.status_code == 200
     profile_id = imp_resp.json()["profile"]["id"]
+    assert imp_resp.json()["profile"]["name"] == "Imported FF"
+    assert "imported" not in profile_id
 
     list_resp = client.get("/api/agentic-ide/browser/profiles")
     assert list_resp.status_code == 200
