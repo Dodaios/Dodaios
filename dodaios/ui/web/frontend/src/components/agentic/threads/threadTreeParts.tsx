@@ -19,17 +19,18 @@ export const HOVER_ACTION = cn(
 );
 /**
  * A thread row's actions sit in the row, folded to no width until the row is
- * hovered or focused; they never cover the row's pull request mark.
+ * hovered or one of the actions itself is focused; they never cover the row's
+ * pull request mark, and clicking the row to open it keeps the status mark visible.
  */
 export const ROW_HOVER_SHOWN = cn(
   "w-0 opacity-0 group-hover/thread:w-auto group-hover/thread:pr-1 group-hover/thread:opacity-100",
-  "group-focus-within/thread:w-auto group-focus-within/thread:pr-1 group-focus-within/thread:opacity-100",
+  "focus-within:w-auto focus-within:pr-1 focus-within:opacity-100",
   "[@media(hover:none)]:w-auto [@media(hover:none)]:pr-1 [@media(hover:none)]:opacity-100",
 );
 /** A project row's actions, likewise folded away until its row is hovered or focused. */
 export const PROJECT_ACTIONS_SHOWN = "w-0 group-hover:w-auto group-focus-within:w-auto [@media(hover:none)]:w-auto";
-/** The status mark gives its place to the actions. */
-export const ROW_HOVER_HIDDEN = "group-hover/thread:hidden group-focus-within/thread:hidden [@media(hover:none)]:hidden";
+/** The status mark gives its place to the actions while the row is hovered. */
+export const ROW_HOVER_HIDDEN = "group-hover/thread:hidden [@media(hover:none)]:hidden";
 
 /**
  * The mark at a row's end: what the thread is doing. A thread whose agent
