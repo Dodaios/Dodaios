@@ -127,7 +127,17 @@ function downloadAttr(href: string, label: string): true | string {
 /** Whether `src` is a same-origin, `data:`, or local `blob:` URL safe for direct download. */
 export function localMediaUrl(src: string): string | null {
   const safe = safeMediaUrl(src);
-  return safe && !isRemoteMedia(safe) ? safe : null;
+  if (!safe || isRemoteMedia(safe)) return null;
+  try {
+    const url = new URL(safe, window.location.href);
+    if (url.protocol === "data:" || url.protocol === "blob:") return url.href;
+    // Keep a same-origin path relative to the app. A normalized double slash
+    // would become an authority when put back into an href or src attribute.
+    if (url.origin !== window.location.origin || !/^\/(?!\/)/.test(url.pathname)) return null;
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return null;
+  }
 }
 
 function isDownloadableUrl(src: string): boolean {
@@ -164,13 +174,16 @@ function ViewerBody({
   const t = useT();
   const gallery = useMemo(() => {
     if (kind !== "image" || !items) return null;
-    const local = items.filter(item => isDownloadableUrl(item.src));
+    const local = items.flatMap((item, position) => {
+      const url = localMediaUrl(item.src);
+      return url ? [{ ...item, src: url, position }] : [];
+    });
     return local.length > 1 ? local : null;
   }, [items, kind]);
-  const selected = initialIndex === undefined ? undefined : items?.[initialIndex];
-  const start = selected && gallery?.includes(selected)
-    ? gallery.indexOf(selected)
-    : resolveGalleryIndex(gallery ?? undefined, src);
+  const selected = gallery?.findIndex(item => item.position === initialIndex) ?? -1;
+  const start = selected >= 0
+    ? selected
+    : resolveGalleryIndex(gallery ?? undefined, localMediaUrl(src) ?? "");
   const [index, setIndex] = useState(start);
 
   useEffect(() => {

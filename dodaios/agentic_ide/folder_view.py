@@ -31,7 +31,8 @@ PREFIX = "folder:"
 #: Worktree answers per folder, kept a while: the panel asks on every poll and
 #: the check runs git once per connected project.
 _WORKTREE_TTL_S = 60.0
-_worktree_answers: dict[str, tuple[float, bool]] = {}
+_CacheKey = tuple[str, int, int, tuple[str, ...]]
+_worktree_answers: dict[_CacheKey, tuple[float, bool]] = {}
 _lock = threading.Lock()
 
 
@@ -64,20 +65,31 @@ def folder_of(workspace_id: str) -> Path | None:
     if allowed is not None:
         return allowed
     folder = Path(text)
-    return folder if folder.is_absolute() and _worktree_of_a_project(folder) else None
+    if not folder.is_absolute():
+        return None
+    try:
+        folder = folder.resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):
+        return None  # Missing folders and link loops cannot name a checkout.
+    return folder if _worktree_of_a_project(folder) else None
 
 
 def _worktree_of_a_project(folder: Path) -> bool:
     """Is ``folder`` a checkout of a connected project's repository? Runs git."""
-    key = os.path.normcase(str(folder))
+    projects = tuple(p.path for p in library.list_projects(include_archived=True) if p.path)
+    if not projects:
+        return False
+    try:
+        identity = folder.stat()
+    except OSError:
+        return False  # A removed or unreadable folder invalidates any cached access.
+    key = (os.path.normcase(str(folder)), identity.st_dev, identity.st_ino, projects)
     with _lock:
         cached = _worktree_answers.get(key)
     if cached is not None and time.monotonic() - cached[0] < _WORKTREE_TTL_S:
         return cached[1]
     answer = git_ops.repo_root(folder) is not None and any(
-        git_ops.same_repository(folder, project.path)
-        for project in library.list_projects(include_archived=True)
-        if project.path
+        git_ops.same_repository(folder, project) for project in projects
     )
     with _lock:
         if len(_worktree_answers) > 256:

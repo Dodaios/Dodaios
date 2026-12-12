@@ -1,6 +1,8 @@
 // Dedicated /ws/audio client for browser-owned voice. Separate from the
 // JSON-only WSClient: this socket carries raw mono PCM16 in both directions.
 
+import { browserRealtimeSupportIssue, RealtimeAudioSupportError } from "./realtimeAudioSupport";
+export { browserRealtimeSupportIssue, RealtimeAudioSupportError, type BrowserRealtimeSupportIssue } from "./realtimeAudioSupport";
 import { LevelMeter } from "./levelMeter";
 import { awaitLocalStartup, awaitMicrophone, LOCAL_AUDIO_READY_TIMEOUT_MS, RealtimeStartError } from "./realtimeAudioStartup";
 export { RealtimeStartError, realtimeStartFailure, type RealtimeStartFailure } from "./realtimeAudioStartup";
@@ -92,11 +94,6 @@ const REMOTE_SILENCE_HANGOVER_FRAMES = 21;
 const STARTUP_PREROLL_SECONDS = 30;
 
 export { BrowserSpeechFallback, type BrowserSpeechOutcome } from "./browserSpeechFallback";
-
-export type BrowserRealtimeSupportIssue =
-  | "secure_context"
-  | "microphone_unavailable"
-  | "audio_worklet_unavailable";
 
 /** Direct browser media for GPT-Live, or signalling-only for legacy PCM peers.
  * API Live uses a session.started datachannel acknowledgement. Subscription
@@ -232,30 +229,6 @@ export class RealtimeWebRtcTransport {
     this.player = null;
     peer?.close();
   }
-}
-
-export class RealtimeAudioSupportError extends Error {
-  constructor(readonly issue: BrowserRealtimeSupportIssue) {
-    super(`Browser Realtime Voice is unavailable: ${issue}`);
-    this.name = "RealtimeAudioSupportError";
-  }
-}
-
-/** Return the first browser capability that prevents microphone streaming. */
-export function browserRealtimeSupportIssue(): BrowserRealtimeSupportIssue | null {
-  if (typeof window === "undefined" || window.isSecureContext === false) {
-    return "secure_context";
-  }
-  if (
-    typeof navigator === "undefined" ||
-    typeof navigator.mediaDevices?.getUserMedia !== "function"
-  ) {
-    return "microphone_unavailable";
-  }
-  if (typeof AudioContext !== "function" || typeof AudioWorkletNode !== "function") {
-    return "audio_worklet_unavailable";
-  }
-  return null;
 }
 
 /** Stateful linear PCM16 resampler used for provider audio playback.
