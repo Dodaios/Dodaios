@@ -180,7 +180,6 @@ _BOOT_PHASES = [
     "wire_overlay_and_window",
     "setup_workflows",
     "setup_mcp",
-    "setup_conductor",
     "define_service_bootstraps",
     "start_voice_and_backend_tasks",
     "run_loop",

@@ -43,7 +43,9 @@ export function useReadAloud(id: string): { phase: ReadAloudPhase | null; error:
 /** The words of text that may hold inline HTML: parsed inert, never run or shown. */
 function textOfHtml(text: string): string {
   if (!/[<&]/.test(text)) return text;
-  return new DOMParser().parseFromString(text, "text/html").body.textContent ?? "";
+  const doc = new DOMParser().parseFromString(text, "text/html");
+  doc.querySelectorAll("think, thinking").forEach((node) => node.remove());
+  return doc.body.textContent ?? "";
 }
 
 /**

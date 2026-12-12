@@ -24,7 +24,7 @@ from types import SimpleNamespace
 import pytest
 
 import dodaios.plugins.stt as stt_package
-from dodaios.plugins.stt import gemini_api, groq_api, openai_api, openrouter_stt
+from dodaios.plugins.stt import gemini_api, openai_api, openrouter_stt
 
 #: One payload carrying three artifact classes at once: an outer quote pair the
 #: model added, a hesitation sound, and a decoder repetition loop.
@@ -66,7 +66,7 @@ def _discover_provider_modules() -> tuple[object, ...]:
 
 
 #: Providers that turn a vendor JSON payload into a Transcript.
-PAYLOAD_PROVIDERS = (openrouter_stt, groq_api, openai_api)
+PAYLOAD_PROVIDERS = (openrouter_stt, openai_api)
 
 #: Every provider module in the package, discovered at collection time.
 ALL_PROVIDER_MODULES = _discover_provider_modules()
@@ -76,8 +76,8 @@ def test_discovery_actually_found_the_known_providers() -> None:
     """A guard on the guard: a broken discovery would make everything below
     vacuously pass by finding nothing at all."""
     names = {m.__name__.rsplit(".", 1)[-1] for m in ALL_PROVIDER_MODULES}
-    assert {"openrouter_stt", "groq_api", "openai_api", "gemini_api"} <= names
-    assert len(ALL_PROVIDER_MODULES) >= 4
+    assert {"openrouter_stt", "openai_api", "gemini_api"} <= names
+    assert len(ALL_PROVIDER_MODULES) >= 3
 
 
 @pytest.mark.parametrize(

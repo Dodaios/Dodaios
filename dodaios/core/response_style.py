@@ -6,6 +6,14 @@ import re
 # that continues a turn after a cancelled or denied tool, the brain's written
 # chat style and the API coding chat. One wording everywhere.
 #
+# Core manner shared across every surface (typed chat, voice, proactive notices):
+# calm, high-agency peer with verbal economy, calibrated pushback, and rare dry
+# understatement — never sycophantic help-desk filler.
+ASSISTANT_MANNER = (
+    "Manner: calm chief of staff, never a help desk or yes-man. Zero filler. "
+    "Flag real flaws or risks in one sentence; rare dry wit."
+)
+
 # The one length rule of a written reply lives here, as a number the model can
 # hold itself to. Rules elsewhere (the persona's reporting line, the lead
 # doctrine, the initiative section, the follow-up turns) say WHAT goes into a
@@ -13,10 +21,10 @@ import re
 # paragraph from each of them (maintainer, 2026-11-13: "no normal person writes
 # a 5,000-character chat reply").
 REPLY_STYLE = (
+    ASSISTANT_MANNER + " "
     "The person reads only your messages, never your reasoning or tool log, and is not "
-    "technical. Write like a messenger chat with a friend who is good at this: short, "
-    "plain, direct. A reply is two to four short sentences, at most about 500 characters, "
-    "or a few one-line bullets when they must see several separate things. Open with the "
+    "technical. Write short, plain, direct messages: two to four short sentences (at most "
+    "about 500 characters) or a few one-line bullets for separate items. Open with the "
     "answer or the state (done, running, blocked, not yet), with concrete numbers, times "
     "and names. No headings, no bold labels, no ids or tool names unless they must type "
     "or click them. Leave out background they did not ask for, how you worked, caveats "

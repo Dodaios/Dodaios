@@ -97,7 +97,7 @@ class OwnerTaggedNoFramePlayer:
 
 def _make_pipeline() -> tuple[SpeechPipeline, HangingPlayer]:
     bus = EventBus()
-    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus)
     player = HangingPlayer()
     pipeline._player = player  # type: ignore[assignment]
     # Tiny ceiling so the test is fast; the real default is generous.
@@ -186,7 +186,7 @@ async def test_await_playback_does_not_abort_long_active_playback() -> None:
     playback is governed solely by the mid-playback no-progress stall.
     """
     bus = EventBus()
-    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus)
     player = ProgressingPlayer(play_duration_s=0.8)
     pipeline._player = player  # type: ignore[assignment]
     # Ceiling far SHORTER than the playback, stall window long enough to never
@@ -245,7 +245,7 @@ async def test_no_first_frame_ceiling_deferred_while_desktop_tool_steps() -> Non
     heartbeats; ``_await_playback`` must honour the same liveness signal.
     """
     bus = EventBus()
-    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus)
     player = HangingPlayer()  # never writes a frame — CU is still working
     pipeline._player = player  # type: ignore[assignment]
     pipeline._speak_playback_ceiling_s = 0.2  # type: ignore[attr-defined]
@@ -279,7 +279,7 @@ async def test_no_first_frame_ceiling_ignores_pre_await_heartbeat() -> None:
     free pass past the no-first-frame backstop.
     """
     bus = EventBus()
-    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus)
     player = HangingPlayer()
     pipeline._player = player  # type: ignore[assignment]
     pipeline._speak_playback_ceiling_s = 0.2  # type: ignore[attr-defined]
@@ -307,7 +307,7 @@ async def test_await_playback_ignores_unrelated_announcement_audio_progress() ->
     answer was recorded in the transcript but not reliably spoken.
     """
     bus = EventBus()
-    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus)
     player = OwnerTaggedNoFramePlayer()
     pipeline._player = player  # type: ignore[assignment]
     pipeline._speak_playback_ceiling_s = 0.2  # type: ignore[attr-defined]
@@ -341,7 +341,7 @@ async def test_await_playback_ignores_unrelated_announcement_audio_progress() ->
 async def test_await_playback_still_aborts_genuine_midplayback_wedge() -> None:
     """A real mid-playback device wedge (frames then freeze) must still abort."""
     bus = EventBus()
-    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus, enable_whisper_wake=False)
+    pipeline = SpeechPipeline(tts=FakeTTS(), bus=bus)
     player = WedgeAfterFirstFramePlayer()
     pipeline._player = player  # type: ignore[assignment]
     pipeline._speak_playback_ceiling_s = 10.0  # generous: must NOT be the trigger

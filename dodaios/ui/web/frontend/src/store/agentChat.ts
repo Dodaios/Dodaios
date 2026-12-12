@@ -1508,13 +1508,12 @@ export function createAgentChatStore(
           const running = runningForTimeline(tl, true, { sentAtMs: sentAt.get(sid) }) === true;
           announceRunning(sid, running);
         }
-        // A cleared thread may have given up the title its first message gave it.
-        if (event.kind === "turn_finished" || event.kind === "user_message" || event.kind === CONVERSATION_CLEARED) {
+        // Reload lists on turn end, clear, user message, or deferred question open/close.
+        if (event.kind === "turn_finished" || event.kind === "user_message" || event.kind === CONVERSATION_CLEARED || event.kind === "question_required" || event.kind === "question_resolved") {
           invalidateAgentChatSessions();
           void st.loadSessions();
-          // Every other list of this surface (the thread list, when this is a
-          // side column's store) reads again too; one shared request serves them.
-          if (event.kind === "turn_finished" || event.kind === CONVERSATION_CLEARED) tellPeers(peer, (other) => other.refresh());
+          // Notify sibling stores on this surface; one shared request serves them.
+          if (event.kind !== "user_message") tellPeers(peer, (other) => other.refresh());
         }
       },
 

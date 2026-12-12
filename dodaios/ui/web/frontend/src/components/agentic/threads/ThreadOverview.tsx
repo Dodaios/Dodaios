@@ -23,6 +23,7 @@ import { PULL_REQUEST_LOOK, pullRequestsOf, type ThreadPullRequest } from "./Thr
 import { LiveClock } from "./ThreadSubagents";
 import { usePlanViews } from "./ThreadTimeline";
 import { leadsInto, threadLinks, type ThreadLink } from "./threadLinks";
+import { ThreadCommits, ThreadLoop } from "./ThreadAutomation";
 import { currentPlan, editedFiles, folderName, type EditedFile } from "./threadOverviewModel";
 import { projectPath } from "./threadPaths";
 
@@ -316,6 +317,9 @@ export function ThreadOverview({ sessionId, updatedMs, folder, workspaceId, item
         testId="thread-overview-git" onOpen={() => openTab("git")}>
         {branch && <span data-testid="thread-overview-branch" className="truncate font-mono text-[11px]" title={branch}>{branch}</span>}
       </TabRow>
+
+      <ThreadCommits key={"commits:" + folder} folder={folder} revision={updatedMs} visible row={ROW} />
+      <ThreadLoop key={"loop:" + sessionId} sessionId={sessionId} visible row={ROW} />
 
       {tasks.length > 0 && <section aria-label={t("ide_threads.overview.background_tasks")} data-testid="thread-overview-tasks">
         <Heading label={t("ide_threads.overview.background_tasks")} count={tasks.length} />

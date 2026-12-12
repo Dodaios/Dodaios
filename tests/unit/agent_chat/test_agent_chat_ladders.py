@@ -327,6 +327,29 @@ def test_codex_planner_maps_the_presets(monkeypatch, tmp_path: Path):
     assert "model_reasoning_effort=xhigh" in argv_for("auto", effort="ultra", model="gpt-5.5")
 
 
+def test_persistent_effort_survives_session_normalization_and_launch(monkeypatch, tmp_path):
+    from dodaios.agent_chat.effort import normalize_effort
+
+    stored = normalize_effort("openai-codex", "persistent")
+    assert stored == "persistent"
+    monkeypatch.setattr(runner_cli, "codex_argv_prefix", lambda: ["codex"])
+    models = [
+        {"id": "new", "efforts": ["medium", "max", "ultra", "persistent"]},
+        {"id": "older", "efforts": ["medium", "max", "ultra"]},
+    ]
+    monkeypatch.setattr(runner_cli, "read_codex_models", lambda: models)
+    for model, expected in (("new", "persistent"), ("older", "max")):
+        plan = plan_codex(
+            prompt="p",
+            cwd=tmp_path,
+            model=model,
+            effort=stored,
+            permission_mode="auto",
+            resume=None,
+        )
+        assert f"model_reasoning_effort={expected}" in plan.argv
+
+
 def test_codex_resume_uses_the_resume_subcommand(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(runner_cli, "codex_argv_prefix", lambda: ["codex"])
     monkeypatch.setattr(runner_cli, "read_codex_models", lambda: None)
@@ -928,3 +951,27 @@ async def test_a_slash_command_stays_the_first_word_of_the_message(
     await runner_cli._run_cli_once(handle, message, "claude-cli", None)
     assert ("<jarvis_turn_settings>" in prompts[0]) is noted
     assert prompts[0].endswith(message)
+
+
+@pytest.mark.parametrize("resume", [None, "existing-thread"])
+def test_all_advertised_efforts_reach_launch(monkeypatch, tmp_path, resume):
+    from dodaios.agent_chat.effort import effort_for_model, normalize_effort
+
+    levels = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+    monkeypatch.setattr(runner_cli, "codex_argv_prefix", lambda: ["codex"])
+    monkeypatch.setattr(
+        runner_cli, "read_codex_models", lambda: [{"id": "test-model", "efforts": levels}]
+    )
+    for level in levels:
+        stored = normalize_effort("openai-codex", level)
+        assert stored == level
+        plan = plan_codex(
+            prompt="p",
+            cwd=tmp_path,
+            model="test-model",
+            effort=effort_for_model("openai-codex", stored, levels),
+            permission_mode="read-only",
+            resume=resume,
+        )
+        flags = [arg for arg in plan.argv if arg.startswith("model_reasoning_effort=")]
+        assert flags == [f"model_reasoning_effort={level}"]

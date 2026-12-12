@@ -157,6 +157,26 @@ async def test_an_open_that_does_not_come_back_raises_and_names_the_microphone(
 
 
 @pytest.mark.asyncio
+async def test_reported_open_is_stuck_even_when_the_clock_is_one_tick_early(
+    audio: _AudioSystem, notices: list[Event], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The event loop can expire its wait before the age probe agrees."""
+    monkeypatch.setattr(capture._NativeCall, "age", lambda self: capture._OPEN_TIMEOUT_S - 0.01)
+    audio.stop_answering()
+    try:
+        with pytest.raises(MicrophoneStuckError):
+            await _mic()._try_open_stream()
+        assert capture.stuck_microphone() == BUILT_IN
+        with pytest.raises(MicrophoneStuckError):
+            await asyncio.wait_for(_mic()._try_open_stream(), timeout=1.0)
+        assert audio.opens == 1
+        assert len(notices) == 1
+    finally:
+        await _answer(audio)
+    assert capture.stuck_microphone() is None
+
+
+@pytest.mark.asyncio
 async def test_while_one_open_is_stuck_no_further_open_is_started(
     audio: _AudioSystem, notices: list[Event]
 ) -> None:

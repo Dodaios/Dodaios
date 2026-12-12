@@ -180,11 +180,11 @@ export function threadsByProject(
  * question, then an approval), then work, then news since the last look.
  */
 export function threadStatus(
-  session: Pick<AgentChatSession, "session_id" | "running" | "pending_approvals" | "pending_questions" | "updated_ms">,
+  session: Pick<AgentChatSession, "session_id" | "running" | "pending_approvals" | "pending_questions" | "needs" | "updated_ms">,
   seen: Readonly<Record<string, number>>,
   openSessionId: string | null,
 ): ThreadStatus {
-  if (session.pending_questions && session.pending_questions.length > 0) return "question";
+  if ((session.pending_questions && session.pending_questions.length > 0) || session.needs === "question") return "question";
   if (session.pending_approvals && session.pending_approvals.length > 0) return "approval";
   if (session.running) return "running";
   if (session.session_id !== openSessionId && session.updated_ms > (seen[session.session_id] ?? Number.POSITIVE_INFINITY)) {
