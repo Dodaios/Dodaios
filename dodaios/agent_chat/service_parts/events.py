@@ -91,18 +91,14 @@ class EventsMixin(_HostBase):
         await proactive_voice.desk().tell(self, session_id, payload, store)
 
     async def _event_vault_owner(self, session_id: str) -> str | None:
-        """Read a cold session on a worker, keeping the owner cache on the loop."""
-        if session_id.startswith("society:") or session_id in getattr(self, "_vault_owners", {}):
+        """Only a cold, non-society chat needs to look up its session on disk."""
+        if session_id.startswith("society:"):
             return self._vault_owner(session_id)
-        session = await asyncio.to_thread(self._vault_session, session_id)
-        return self._vault_owner(session_id, session=session)
-
-    def _vault_session(self, session_id: str) -> Any:
-        try:
-            return self.store.get_session(session_id)
-        except Exception:  # noqa: BLE001 - an unreadable chat is asked again next event
-            _s.log.debug("agent chat: no session for vault lookup", exc_info=True)
-            return None
+        owners = getattr(self, "_vault_owners", {})
+        if session_id in owners:
+            return owners[session_id]
+        async with self._publish_lock(session_id):
+            return await asyncio.to_thread(self._vault_owner, session_id)
 
     def _is_lead_chat(self, session_id: str) -> bool:
         try:
@@ -146,7 +142,7 @@ class EventsMixin(_HostBase):
             self._image_activity = ImageActivity()
         return self._image_activity.apply(session_id, event)
 
-    def _vault_owner(self, session_id: str, *, session: Any = ...) -> str | None:
+    def _vault_owner(self, session_id: str) -> str | None:
         """Whose credential vault masks this chat's events, or ``None``.
 
         A society seat's chat masks its agent's secrets; the lead's own chat
@@ -158,13 +154,14 @@ class EventsMixin(_HostBase):
             from dodaios.society.surface import agent_id_of
 
             return agent_id_of(session_id)
-        owners: dict[str, str | None] | None = getattr(self, "_vault_owners", None)
-        if owners is None:
-            owners = self._vault_owners = {}
+        owners: dict[str, str | None] = self.__dict__.setdefault("_vault_owners", {})
         if session_id in owners:
             return owners[session_id]
-        if session is ...:
-            session = self._vault_session(session_id)
+        try:
+            session = self.store.get_session(session_id)
+        except Exception:  # noqa: BLE001 - an unreadable chat is asked again next event
+            _s.log.debug("agent chat: no session for vault lookup", exc_info=True)
+            return None
         if session is None:
             return None
         owner: str | None = None
@@ -173,7 +170,8 @@ class EventsMixin(_HostBase):
 
             owner = LEAD_AGENT_ID
         if len(owners) > 4096:
-            owners.clear()
+            # A worker may still be reading the old dictionary.
+            owners = self._vault_owners = {}
         owners[session_id] = owner
         return owner
 
