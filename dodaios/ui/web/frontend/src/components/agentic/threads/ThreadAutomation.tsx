@@ -6,7 +6,7 @@ import { LoopInterval, intervalParts, intervalMinutes, intervalLabel } from "./L
 import { cn } from "@/lib/utils";
 import { folderViewId } from "@/store/panelWorkspace";
 import { DiffDialog, type DiffSource } from "../sidePanel/git/scm/DiffDialog";
-import { scmApi, type CommitDetails, type GraphCommit } from "../sidePanel/git/scm/scmApi";
+import { onHistoryChange, scmApi, type CommitDetails, type GraphCommit } from "../sidePanel/git/scm/scmApi";
 import "../sidePanel/git/scm/scm.css";
 
 const key = (name: string) => "thread_overview." + name;
@@ -21,6 +21,7 @@ export function ThreadCommits({ folder, revision, visible, row }: Props & { fold
   const locale = useUiLanguage();
   const [open, setOpen] = useState(false);
   const [limit, setLimit] = useState(5);
+  const [total, setTotal] = useState<number>();
   const [history, setHistory] = useState<GraphCommit[]>();
   const [more, setMore] = useState(false);
   const [selected, select] = useState("");
@@ -30,6 +31,28 @@ export function ThreadCommits({ folder, revision, visible, row }: Props & { fold
   const [failed, fail] = useState(false);
   const [detailError, setDetailError] = useState(false);
   const id = folder ? folderViewId(folder) : "";
+
+  useEffect(() => {
+    if (!visible || !id) return;
+    const update = () => reload(n => n + 1);
+    const unsubscribe = onHistoryChange(update);
+    window.addEventListener("focus", update);
+    return () => { unsubscribe(); window.removeEventListener("focus", update); };
+  }, [visible, id]);
+
+  useEffect(() => {
+    if (!visible || !id) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void scmApi.commitCount(id, signal).then(({ count }) => {
+      if (!signal.aborted) setTotal(count);
+    }).catch(() => {
+      // A folder outside Git or a server without this route has no reliable count.
+      if (!signal.aborted) setTotal(undefined);
+    });
+    return () => controller.abort();
+  }, [visible, id, revision, refresh]);
+
   useEffect(() => {
     if (!visible || !open || !id) return;
     const controller = new AbortController();
@@ -59,7 +82,10 @@ export function ThreadCommits({ folder, revision, visible, row }: Props & { fold
       onClick={() => setOpen(!open)}>
       <GitCommitHorizontal className="size-4 text-muted-foreground" />
       {t(key("commits"))}
-      <ChevronRight className={cn("ml-auto size-3.5 text-muted-foreground", open && "rotate-90")} />
+      <span className="ml-auto truncate text-xs tabular-nums text-muted-foreground" title={t(key("recent"))}>
+        {total?.toLocaleString(locale)}
+      </span>
+      <ChevronRight className={cn("size-3.5 text-muted-foreground", open && "rotate-90")} />
     </button>
     {open && <div className="mx-2 mb-1 max-h-80 overflow-y-auto scrollbar-jarvis">
       <div className="flex items-center justify-between pl-1 text-xs text-muted-foreground">

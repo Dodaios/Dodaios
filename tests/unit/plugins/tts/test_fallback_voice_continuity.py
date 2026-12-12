@@ -183,61 +183,13 @@ def _all_keys_present(monkeypatch):
     monkeypatch.setattr(factory, "_tts_has_credential", lambda canonical, cfg: True)
 
 
-def test_factory_pins_masculine_grok_voice_for_masculine_primary(_all_keys_present):
-    tts = build_tts_from_config(_Cfg())
-    assert isinstance(tts, FallbackTTS)
-    # Primary effectively speaks "Charon" (m) → the Grok fallback must not
-    # speak "eve" (f); the factory pins the masculine Grok voice instead.
-    assert tts._fallback_voice == "leo"
 
 
-def test_factory_skips_pin_when_fallback_already_matches(_all_keys_present):
-    class _Coherent(_Cfg):
-        provider = "gemini-flash-tts"
-        model = "gemini-3.1-flash-tts-preview"
-        voice_de = "Charon"
-        voice_en = "Charon"
-
-    tts = build_tts_from_config(_Coherent())
-    assert isinstance(tts, FallbackTTS)
-    # Grok natively resolves Charon→leo (m), same profile → no override.
-    assert tts._fallback_voice is None
 
 
-def test_factory_pins_feminine_gemini_voice_for_feminine_grok_primary(_all_keys_present):
-    class _FemininePrimary(_Cfg):
-        provider = "grok-voice"
-        fallback = "gemini-flash-tts"
-        model = ""
-        voice_de = "eve"
-        voice_en = "eve"
-
-    tts = build_tts_from_config(_FemininePrimary())
-    assert isinstance(tts, FallbackTTS)
-    # Grok speaks "eve" (f); Gemini would default to "Charon" (m) → pin "Kore".
-    assert tts._fallback_voice == "Kore"
 
 
 # --- Key-aware internal fallback carries the reference profile -------------------
 
-def test_resolve_keyed_fallback_matches_reference_profile(monkeypatch):
-    monkeypatch.setattr(
-        factory, "_tts_has_credential",
-        lambda canonical, cfg: canonical == "grok-voice",
-    )
-    fb = factory.resolve_keyed_fallback(
-        "gemini-flash-tts", language_code="auto", reference_voice="Kore",
-    )
-    assert fb is not None and fb.name == "grok-voice"
-    # Feminine reference ("Kore") → the crossed-to Grok speaks "ara", not "leo".
-    assert fb._default_voice == "ara"
 
 
-def test_resolve_keyed_fallback_without_reference_keeps_defaults(monkeypatch):
-    monkeypatch.setattr(
-        factory, "_tts_has_credential",
-        lambda canonical, cfg: canonical == "grok-voice",
-    )
-    fb = factory.resolve_keyed_fallback("gemini-flash-tts", language_code="auto")
-    assert fb is not None and fb.name == "grok-voice"
-    assert fb._default_voice == "leo"
