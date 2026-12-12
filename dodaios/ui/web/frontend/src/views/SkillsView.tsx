@@ -16,13 +16,11 @@ import {
   X as XIcon,
   Sparkle,
   ExternalLink,
-  Home,
-  BookOpen,
-  Github,
   Trash2,
   ListChecks,
   Check,
   Upload,
+  Download,
   Link2,
   Eye,
   Code2,
@@ -30,9 +28,6 @@ import {
   Info,
   Copy,
 } from "lucide-react";
-import { SkillFinderDialog } from "@/views/SkillFinderDialog";
-import { SkillCreateDialog } from "@/views/SkillCreateDialog";
-import { SkillUploadDialog } from "@/views/SkillUploadDialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -41,26 +36,16 @@ import { BuiltByBadge } from "@/components/selfBuild/BuiltByBadge";
 import { Switch } from "@/components/ui/switch";
 import { BrandedSelect } from "@/components/ui/select";
 import {
-  ActionMenu,
-  BackLink,
-  Cell,
-  ClampedText,
-  DetailHeader,
-  EmptyRow,
-  FactRows,
-  IconButton,
-  InlineSearch,
-  MenuPill,
-  Panel,
-  PanelHeader,
-  SoftButton,
-  Table,
-  TableHead,
-  TableRow,
-  formatShortDate,
-  type Column,
+  ActionMenu, BackLink, Cell, ClampedText, DetailHeader, EmptyRow, FactRows,
+  IconButton, InlineSearch, MenuPill, Panel, PanelHeader, SoftButton, Table,
+  TableHead, TableRow, formatShortDate, type Column,
 } from "@/components/extensions/primitives";
 import { FileTree, MarkdownBody, ModeButton } from "@/components/extensions/FileCard";
+import { SkillFinderDialog } from "@/views/SkillFinderDialog";
+import { SkillCreateDialog } from "@/views/SkillCreateDialog";
+import { SkillUploadDialog } from "@/views/SkillUploadDialog";
+import { SkillLinks } from "@/views/SkillLinks";
+import { SkillsCliSyncDialog, type SkillsCliMode } from "@/views/SkillsCliSyncDialog";
 import { cn } from "@/lib/utils";
 import { safeWebUrl } from "@/lib/externalLinkGuard";
 import { robustCopy } from "@/lib/clipboard";
@@ -85,7 +70,6 @@ import {
   type ResourceKind,
   type LocalSkillHit,
   type LocalSkillQueryFilters,
-  type LinkHealthEntry,
 } from "@/hooks/useSkills";
 import { useEventStore } from "@/store/events";
 
@@ -155,6 +139,7 @@ export function SkillsView() {
   const [createOpen, setCreateOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadMode, setUploadMode] = useState<"choose" | "link">("choose");
+  const [cliSyncMode, setCliSyncMode] = useState<SkillsCliMode | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<SkillSummary | null>(null);
 
   // Multi-select: a "selection mode" adds a checkbox column so the user can
@@ -337,6 +322,12 @@ export function SkillsView() {
           onConfirm={handleBulkDelete}
         />
       )}
+      {cliSyncMode && (
+        <SkillsCliSyncDialog
+          initialMode={cliSyncMode}
+          onClose={() => setCliSyncMode(null)}
+        />
+      )}
     </>
   );
 
@@ -423,24 +414,11 @@ export function SkillsView() {
                 <ActionMenu
                   label={t("skills_view.add")}
                   actions={[
-                    {
-                      id: "create",
-                      label: t("skills_view.add_create"),
-                      icon: <Plus className="h-3.5 w-3.5" />,
-                      onSelect: () => setCreateOpen(true),
-                    },
-                    {
-                      id: "upload",
-                      label: t("skills_view.add_upload"),
-                      icon: <Upload className="h-3.5 w-3.5" />,
-                      onSelect: () => openUpload("choose"),
-                    },
-                    {
-                      id: "import",
-                      label: t("skills_view.add_import"),
-                      icon: <Link2 className="h-3.5 w-3.5" />,
-                      onSelect: () => openUpload("link"),
-                    },
+                    { id: "create", label: t("skills_view.add_create"), icon: <Plus className="h-3.5 w-3.5" />, onSelect: () => setCreateOpen(true) },
+                    { id: "upload", label: t("skills_view.add_upload"), icon: <Upload className="h-3.5 w-3.5" />, onSelect: () => openUpload("choose") },
+                    { id: "import-clis", label: t("skills_view.add_import_clis"), icon: <Download className="h-3.5 w-3.5" />, onSelect: () => setCliSyncMode("import") },
+                    { id: "sync-clis", label: t("skills_view.add_sync_clis"), icon: <RefreshCw className="h-3.5 w-3.5" />, onSelect: () => setCliSyncMode("sync") },
+                    { id: "import", label: t("skills_view.add_import"), icon: <Link2 className="h-3.5 w-3.5" />, onSelect: () => openUpload("link") },
                   ]}
                   trigger={({ open, toggle }) => (
                     <MenuPill open={open} toggle={toggle}>
@@ -1512,82 +1490,6 @@ function EmptyList() {
         {t("skills_view.empty_list_body_c")}
       </p>
     </EmptyRow>
-  );
-}
-
-// ----------------------------------------------------------------------
-// Skill links (homepage / source / docs) with health chip
-// ----------------------------------------------------------------------
-
-interface LinkFieldSpec {
-  key: "homepage_url" | "source_url" | "docs_url";
-  /** Translation key, translated where rendered. */
-  label: string;
-  icon: typeof Home;
-}
-
-const LINK_FIELDS: LinkFieldSpec[] = [
-  { key: "homepage_url", label: "skills_view.link_homepage", icon: Home },
-  { key: "source_url", label: "skills_view.link_source", icon: Github },
-  { key: "docs_url", label: "skills_view.link_docs", icon: BookOpen },
-];
-
-function SkillLinks({
-  frontmatter,
-  health,
-}: {
-  frontmatter: Record<string, unknown> | null;
-  health: Partial<Record<"homepage_url" | "source_url" | "docs_url", LinkHealthEntry | null>> | null;
-}) {
-  const t = useT();
-  if (!frontmatter) return null;
-  const visible = LINK_FIELDS.filter((f) => safeWebUrl(String(frontmatter[f.key] ?? "")) !== null);
-  if (visible.length === 0) return null;
-  return (
-    <div className="mt-4 flex flex-wrap items-center gap-2">
-      {visible.map((f) => {
-        const url = safeWebUrl(String(frontmatter[f.key])) ?? "";
-        const h = health?.[f.key] ?? null;
-        const Icon = f.icon;
-        return (
-          <a
-            key={f.key}
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="group flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground hover:bg-muted"
-            title={url}
-          >
-            <Icon className="h-3 w-3 text-muted-foreground" />
-            <span className="max-w-[180px] truncate">{t(f.label)}</span>
-            <LinkHealthChip entry={h} />
-            <ExternalLink className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100" />
-          </a>
-        );
-      })}
-    </div>
-  );
-}
-
-function LinkHealthChip({ entry }: { entry: LinkHealthEntry | null }) {
-  const t = useT();
-  const { color, label } = useMemo(() => {
-    if (!entry) return { color: "bg-muted-foreground/40", label: t("skills_view.link_not_checked") };
-    if (entry.status === 0) return { color: "bg-destructive", label: t("skills_view.link_no_network") };
-    if (entry.ok) return { color: "bg-muted-foreground", label: `HTTP ${entry.status}` };
-    return { color: "bg-destructive", label: `HTTP ${entry.status}` };
-  }, [entry, t]);
-  const stale = entry && !entry.fresh;
-  return (
-    <span
-      className={cn(
-        "h-2 w-2 rounded-full",
-        color,
-        stale && "animate-pulse opacity-60",
-      )}
-      title={`${label}${stale ? t("skills_toast.stale_refreshing") : ""}`}
-      aria-label={label}
-    />
   );
 }
 

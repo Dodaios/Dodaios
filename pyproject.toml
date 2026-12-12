@@ -900,8 +900,9 @@ run-app-action = "dodaios.plugins.tool.app_action:RunAppActionTool"
 delegate-to-agent = "dodaios.plugins.tool.delegate_to_agent:DelegateToAgentTool"
 society-status = "dodaios.plugins.tool.delegate_to_agent:SocietyStatusTool"
 message-agent = "dodaios.plugins.tool.message_agent:LeadMessageAgentTool"
-# Skills-Brain-Integration — Brain-callable executor for installed user skills.
+# Skills-Brain-Integration — Brain-callable executor and catalog for installed skills.
 run-skill = "dodaios.plugins.tool.run_skill:RunSkillTool"
+list-skills = "dodaios.skills.list_tool:ListSkillsTool"
 # Personal memory vault (ADR-0044) — search and forget (router-tier).
 memory-search = "dodaios.plugins.tool.memory_vault:MemorySearchTool"
 memory-forget = "dodaios.plugins.tool.memory_vault:MemoryForgetTool"
