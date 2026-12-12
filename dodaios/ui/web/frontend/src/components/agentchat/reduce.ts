@@ -1,3 +1,4 @@
+import { teamEventOf, type TeamEvent } from "./teamEvent";
 import { appendChatNotice } from "./chatNotice";
 import type { AgentChatEvent, InternalMessage } from "@/lib/agentChatApi";
 import type { ChatControlState } from "@/lib/chatControlApi";
@@ -309,7 +310,7 @@ export interface UserItem {
   tsMs: number;
 }
 
-export type TeamEvent = "update" | "check" | "resumed";
+export type { TeamEvent } from "./teamEvent";
 
 /** One step of setting a turn up on another computer (`setup_step`). */
 export interface SetupStep {
@@ -322,15 +323,6 @@ export interface SetupStep {
   /** The CLI started there (`start`). */
   cli: string;
   atMs: number;
-}
-
-/** The frame the team engine puts on a lead's managing turn (dodaios/society/team_lead.py `_frame`). */
-const TEAM_FRAME = /^\[team (update|goal check|goal resumed) for team /;
-const TEAM_EVENTS: Record<string, TeamEvent> = { update: "update", "goal check": "check", "goal resumed": "resumed" };
-
-function teamEventOf(prompt: string): TeamEvent | undefined {
-  const match = TEAM_FRAME.exec(prompt);
-  return match ? TEAM_EVENTS[match[1]] : undefined;
 }
 
 export interface TurnItem {

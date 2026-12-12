@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Final
 
 from dodaios.agent_chat.runner_cli.agy import plan_agy
@@ -33,6 +34,22 @@ _PLANNERS: Final[dict[str, Any]] = {
 #: Every runner this module drives — the catalog route's "is this a CLI
 #: seat" question, answered from the planners rather than a second list.
 CLI_RUNNERS: Final[frozenset[str]] = frozenset(_PLANNERS)
+
+
+async def subscription_speeds(runner: str, model: str, account_id: str) -> list[dict[str, str]]:
+    """Only native planners with a subscription protocol can offer speed choices."""
+    from dodaios.agent_chat import runner_cli
+    from dodaios.agent_chat.speed_access import PLATFORMS, available
+
+    platform = PLATFORMS.get(runner)
+    if runner not in CLI_RUNNERS or not platform or not model or len(model) > 160:
+        return []
+    with runner_cli.cli_catalog_scope(account_id=account_id):
+        try:
+            env = await asyncio.to_thread(runner_cli._account_env, platform)
+        except runner_cli.CliUnavailable:
+            return []  # A removed or unreadable account cannot grant a tier.
+        return await available(runner, model, env)
 
 
 #: How long an ACP runtime may keep running after it answered the prompt.
