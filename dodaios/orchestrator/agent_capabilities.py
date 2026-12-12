@@ -41,6 +41,7 @@ def list_runner_capabilities(probe: bool = False) -> list[RunnerCapability]:
     from dodaios.agent_runtimes import RUNNER_RUNTIMES
 
     rows: list[RunnerCapability] = []
+    mode: Literal["mission_worker", "chat_only"]
     if probe:
         from dodaios.agent_chat.runner_cli.base import cli_installed
 

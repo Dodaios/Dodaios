@@ -45,7 +45,7 @@ class _MissionRunMixin(_HostBase):
     async def _run_planned_step(
         self, *, mission_id: str, prompt: str, step: Step, mission_dir: Path,
         reflections: ReflectionMemory, sem: asyncio.Semaphore,
-        restore_dirs: dict[str, Path], review_only_task_ids: set[str],
+        restore_dirs: dict[str, Path], review_only_task_ids: frozenset[str],
         task_id_by_slug: dict[str, str], completed_steps: dict[str, asyncio.Event],
         step_outcomes: dict[str, str], task_outcomes: list[str],
     ) -> None:
