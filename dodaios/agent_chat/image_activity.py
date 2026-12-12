@@ -63,6 +63,18 @@ def _path(cwd: str, path: str) -> str:
     return os.path.normcase(os.path.normpath(os.path.join(cwd, path)))
 
 
+def acp_images(update: dict[str, Any], name: str) -> list[dict[str, Any]]:
+    images = []
+    content = update.get("content")
+    if isinstance(content, list) and (operation(name) or name.lower() in {"read", "read_file"}):
+        for part in content:
+            if isinstance(part, dict):
+                block = part.get("content", part)
+                if isinstance(block, dict) and block.get("type") == "image":
+                    images.append(block)
+    return images
+
+
 def native_result(item: dict[str, Any]) -> tuple[str, bool]:
     """Only import inline results. File identifiers and paths need their own delivery channel."""
     status = str(item.get("status") or "done")

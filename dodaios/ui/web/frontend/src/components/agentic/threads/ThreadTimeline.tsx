@@ -1,4 +1,3 @@
-import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { createContext, memo, startTransition, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, Globe, Image as ImageIcon, Lightbulb, ListTodo, Loader2, MessageCircleQuestion, PanelRight, Pencil, Search, ShieldAlert, SquareTerminal, Wrench, X } from "lucide-react";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
@@ -11,6 +10,7 @@ import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
 import { ASIDE_ASKED, CONVERSATION_CLEARED, STEER_PREFIX, waitsOnCard, type NoticeItem, type SetupStep, type TextBlock, type TimelineItem, type ToolBlock, type TurnBlock, type TurnItem, type UserAttachment, type UserItem } from "@/components/agentchat/reduce";
 import { ClearedLine, quietNoticeLine } from "./ThreadNoticeLines";
+import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { toolDiff, type DiffFile } from "@/components/agentchat/toolDiff";
 import { plural, readableOutput, tr, traceDuration, type Call } from "@/components/agentchat/traceEntries";
 import { fill, useI18nStore, useT } from "@/i18n";
@@ -181,11 +181,12 @@ const CallMedia = createContext<ReadonlyMap<string, string[]>>(new Map());
  * belongs to the call: it shows once the call's line is opened, never in the
  * answer. A picture after the agent's own prose stays where it is.
  */
-export function callPictures(blocks: TurnBlock[]): CallPictures {
+export function callPictures(blocks: TurnBlock[], hidden?: ReadonlySet<string>): CallPictures {
   const byCall = new Map<string, string[]>();
   const moved = new Set<string>();
   let call: string | null = null;
   for (const block of blocks) {
+    if (block.kind === "text" && hidden?.has(block.id)) { moved.add(block.id); continue; }
     if (block.kind === "tool") call = block.callId;
     else if (block.kind === "text" && block.id.startsWith("media-") && call) {
       byCall.set(call, [...(byCall.get(call) ?? []), block.text]);
@@ -948,15 +949,15 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const running = turn.status === "running";
   const inline = prompts === "inline";
   const images = useImageActivity(turn);
-  const pictures = useMemo(() => callPictures(images.visible), [images.visible]);
+  const pictures = useMemo(() => callPictures(turn.blocks, images.hidden), [turn.blocks, images.hidden]);
   const plans = useMemo(() => shared ?? planViews(planOps([turn]), planSpans([turn])), [shared, turn]);
   // Keep credential fields mounted while the surrounding work folds at turn end.
   // The pasted value lives only in the field, so a remount would discard it.
   const credentials = turn.blocks.filter((block): block is ToolBlock => block.kind === "tool" && Boolean(block.credential));
   const rows = useMemo(
-    () => buildThreadRows(images.visible, { t, lang, status: turn.status, plans }).filter((row) =>
+    () => buildThreadRows(turn.blocks, { t, lang, status: turn.status, plans }).filter((row) =>
       !(row.kind === "text" && pictures.moved.has(row.block.id)) && !(row.kind === "pending" && row.block.credential)),
-    [images.visible, t, lang, turn.status, pictures, plans],
+    [turn.blocks, t, lang, turn.status, pictures, plans],
   );
   const answer = answerText(turn);
   const menuRef = useAnswerMenu(turn.id, answer, turn.status === "running");
@@ -978,14 +979,14 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
   const onlyCompaction = turn.blocks.length > 0 && turn.blocks.every(isCompaction);
   const folded = !running && !onlyCompaction && (work.length > 0 || extraRows.length > 0);
   const duration = turn.durationMs != null ? traceDuration(turn.durationMs) : "";
-  const timed = (key: string) => duration ? fill(t(`thread_turn.${key}_after`), { duration }) : t(`thread_turn.${key}`);
+  const timed = (key: string) => key === "no_answer" && images.generated ? "" : duration ? fill(t(`thread_turn.${key}_after`), { duration }) : t(`thread_turn.${key}`);
   const workedFor = duration ? fill(t("thread_turn.worked_for"), { duration }) : "";
   const foldLabel = turn.status === "cancelled" ? timed("stopped")
     : turn.status === "error" ? timed("failed")
       : workedFor || t("thread_turn.worked");
   const closing = turn.status === "cancelled" ? timed("stopped")
     : turn.status === "error" ? timed("failed")
-      : answer || images.generated || onlyCompaction ? workedFor : timed("no_answer");
+      : answer || onlyCompaction ? workedFor : timed("no_answer");
   const renderRows = (list: readonly ThreadRow[]) => joinStretches(joinAgentRuns(list), { t, lang, running, titles: turn.toolTitles, thoughtsApart: true }).map((row) =>
     row.kind === "stretch" ? <StretchView key={row.id} stretch={row} running={running} />
       : row.kind === "agents" ? <SubagentRun key={row.id} blocks={row.blocks} turn={turn} /> : renderRow(row));
@@ -1022,9 +1023,9 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     const textRows = rows.filter((row) => row.kind === "text");
     const ending = turn.status === "cancelled" ? timed("stopped")
       : turn.status === "error" ? timed("failed")
-        : !answer && !images.generated ? timed("no_answer") : "";
+        : !answer ? timed("no_answer") : "";
     return <CallMedia.Provider value={pictures.byCall}><div ref={menuRef} className="min-w-0 space-y-1.5" data-testid="thread-turn" data-status={turn.status}>
-      <ChatThought turn={turn} answering={textRows.length > 0 || images.generated} />
+      <ChatThought turn={turn} answering={textRows.length > 0} />
       {images.strip}
       {textRows.map(renderRow)}
       {!running && <>
@@ -1065,8 +1066,8 @@ export const ThreadTurn = memo(function ThreadTurn({ turn, prompts = "composer",
     {renderRows(shown.slice(0, extraAt))}
     {!folded && extraNodes}
     {renderRows(shown.slice(extraAt))}
-    {images.strip}
     {(!running || waitingOn.length > 0) && <ActionLinkCards turn={turn} />}
+    {images.strip}
     {running
       ? waitingOn.length > 0
         ? <BackgroundWait tasks={waitingOn} since={turn.startedMs} />

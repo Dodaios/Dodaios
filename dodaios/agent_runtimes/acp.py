@@ -148,20 +148,6 @@ def normalize_tool_name(name: str) -> str:
     return name
 
 
-def _image_blocks(update: dict[str, Any], name: str) -> list[dict[str, Any]]:
-    from dodaios.agent_chat.image_activity import operation
-
-    images = []
-    content = update.get("content")
-    if isinstance(content, list) and (operation(name) or name.lower() in {"read", "read_file"}):
-        for part in content:
-            if isinstance(part, dict):
-                block = part.get("content", part)
-                if isinstance(block, dict) and block.get("type") == "image":
-                    images.append(block)
-    return images
-
-
 def _content_text(content: Any) -> str:
     """Text of an ACP content block, a list of them, or a tool-call content list."""
     if content is None:
@@ -842,11 +828,11 @@ class AcpTurn:
     async def _tool_finish_if_done(self, update: dict[str, Any], io: AcpIO) -> None:
         call_id = str(update.get("toolCallId") or "")
         status = str(update.get("status") or "")
-        from dodaios.agent_chat.image_activity import preview_event
+        from dodaios.agent_chat.image_activity import acp_images, preview_event
 
         if call_id in self._finished_tools:
             return
-        images = _image_blocks(update, self._tool_names.get(call_id, ""))
+        images = acp_images(update, self._tool_names.get(call_id, ""))
         if status not in {"completed", "failed", "cancelled", "canceled"}:
             if images and (frame := preview_event(self.turn_id, call_id, images[-1])):
                 await io.emit(frame)

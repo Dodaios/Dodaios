@@ -591,17 +591,17 @@ def normalize_media_event(
     # Ordinary reads stay private. Explicit image activity and screen captures
     # can show bytes the tool returned, never a path that appeared in its text.
     looked = kind == "tool_result" and is_inspection_tool(tool_name)
-    capture = looked and is_capture_tool(tool_name)
     activity = payload.get("image_mode") if kind == "tool_result" else None
     inspecting = activity == "inspect"
-    if looked and not capture and not inspecting:
+    capture = inspecting or (looked and is_capture_tool(tool_name))
+    if looked and not capture:
         return [event]
     normalizer = MediaNormalizer(
         cwd,
         outputs_root,
         scope,
         prose=kind != "tool_result",
-        binary_only=capture or inspecting,
+        binary_only=capture,
         extra_roots=extra_roots,
     )
     if kind == "user_message":

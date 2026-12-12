@@ -78,9 +78,13 @@ export function imageActivity(blocks: TurnBlock[], status: TurnStatus) {
     }
   }
   // An authored inline answer wins over its automatic delivery receipt.
-  const visible = receipts.size ? blocks.filter(block => !tiles.has(receipts.get(block) ?? "")) : blocks;
+  const hidden = new Set<string>();
+  for (const [block, src] of receipts) {
+    if (block.kind === "text" && tiles.has(src)) hidden.add(block.id);
+  }
+  const visible = hidden.size ? blocks.filter(block => block.kind !== "text" || !hidden.has(block.id)) : blocks;
   const items = [...tiles.values()].filter(tile => !inline.has(tile.src));
   // Keep the result where the draft was, ahead of earlier inspected inputs.
   items.sort((a, b) => Number(b.live) - Number(a.live) || Number(b.mode === "generate") - Number(a.mode === "generate"));
-  return { visible, items, pending: [...pending], generated: items.some(item => item.mode === "generate" && !item.live) };
+  return { visible, hidden, items, pending: [...pending], generated: items.some(item => item.mode === "generate" && !item.live) };
 }

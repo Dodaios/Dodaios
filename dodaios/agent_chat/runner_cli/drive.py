@@ -1599,11 +1599,11 @@ async def _drive_cli(
                 },
             )
         )
+
     if plan.shape == "codex" and vendor_session:
-        delivered = await _deliver_codex_images(
+        if not await _deliver_codex_images(
             handle, plan.env, vendor_session, started_at, state.delivered_images
-        )
-        if not delivered and status == "done":
+        ) and status == "done":
             status, error_text = "error", "A generated image could not be added to the chat."
 
     signal = getattr(state, "limit", None)

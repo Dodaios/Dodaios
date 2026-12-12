@@ -166,3 +166,35 @@ def test_clear_forgets_authorization_and_unrelated_reads_are_not_image_tools():
     assert not operation("Read", {"path": "report.md"})
     assert not operation("search_images")
     assert not operation("RunCommand", {"command": "view_image a.png"})
+
+
+def test_native_frame_and_final_do_not_duplicate_file_recovery(tmp_path):
+    from dodaios.agent_chat.generated_images import collect_generated_images
+
+    state = _CodexState("t")
+    item = {"type": "image_generation", "id": "i"}
+    (start,) = translate_codex_line({"type": "item.started", "item": item}, state)
+    (partial,) = translate_codex_line(
+        {"type": "item.updated", "item": {**item, "partial_image_b64": ENCODED}}, state
+    )
+    (final,) = translate_codex_line(
+        {"type": "item.completed", "item": {**item, "result": ENCODED}}, state
+    )
+    assert (
+        start["payload"]["call_id"] == partial["payload"]["call_id"] == final["payload"]["call_id"]
+    )
+    assert is_transient(partial)
+    thread = "0ea9e69b-52c0-4c0f-a0de-46cd4d60ce93"
+    folder = tmp_path / "generated_images" / thread
+    folder.mkdir(parents=True)
+    (folder / "a.png").write_bytes(PNG)
+    (folder / "b.png").write_bytes(PNG + b"extra")
+    found = collect_generated_images(
+        codex_home=tmp_path,
+        thread_id=thread,
+        since=0,
+        outputs_root=tmp_path / "out",
+        delivered_images=state.delivered_images,
+    )
+    assert len(found) == 1
+    assert found[0].path.read_bytes() == PNG + b"extra"
