@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowUpRight, GitBranch, LoaderCircle } from "lucide-react";
+import { BrandedSelect } from "@/components/ui/select";
 import { ReviewMark } from "./ReviewMark";
 import { openCodingThread } from "@/components/agentic/threads/openCodingThread";
 import { useSessionGitHubPane, useThreadGitHub } from "@/components/agentic/useSessionGitHub";
@@ -70,11 +71,13 @@ export function AgentReview({ card, related, back, refresh, pins, togglePin }: {
   const controls = <div className="cr-source">
     <ReviewMark agent={card.mark} label={card.agent}/>
     <span className="truncate font-medium">{card.agent}{card.model && " · " + card.model}</span>
-    {first && <select className="max-w-[46%] truncate rounded-lg bg-secondary px-2 py-1.5" aria-label={t("source")}
-      value={selected ? keyOf(selected) : "local"} onChange={(e) => choose(e.target.value)}>
-      {[...pulls.values()].map((item) => <option key={keyOf(item)} value={keyOf(item)}>{item.repo} #{item.number}</option>)}
-      <option value="local">{t("workspace")}</option>
-    </select>}
+    {first && <BrandedSelect className="cr-source-switch max-w-[46%] truncate rounded-lg bg-secondary px-2 py-1.5"
+      ariaLabel={t("source")} value={selected ? keyOf(selected) : "local"} onValueChange={choose}
+      options={[
+        ...[...pulls.values()].map((item) => ({ value: keyOf(item), label: item.repo + " #" + item.number })),
+        { value: "local", label: t("workspace") },
+      ]}/>}
+
     {card.thread && <button className="cr-button ml-auto" onClick={() => openCodingThread(card.thread!)}>{label("thread")}<ArrowUpRight size={15}/></button>}
   </div>;
   if (selected && pr.data) return <>
