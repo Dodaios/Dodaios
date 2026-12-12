@@ -4,6 +4,7 @@ export const SECTION_LABELS: Record<SectionId, string> = {
   chats: "Chats",
   agents: "Agents",
   skills: "Skills",
+  "code-review": "Code Review",
   plugins: "Plugins",
   docs: "Docs",
   mcps: "MCPs",

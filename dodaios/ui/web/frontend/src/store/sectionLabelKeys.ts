@@ -9,6 +9,7 @@ export const SECTION_LABEL_KEYS: Record<SectionId, string> = {
   chats: "nav.chats",
   agents: "nav.agents",
   skills: "nav.skills",
+  "code-review": "nav.code_review",
   plugins: "nav.plugins",
   docs: "nav.docs",
   mcps: "nav.mcps",

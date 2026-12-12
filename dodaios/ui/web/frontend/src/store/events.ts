@@ -67,6 +67,7 @@ export type SectionId =
   | "chats"
   | "agents"
   | "skills"
+  | "code-review"
   | "plugins"
   | "docs"
   | "mcps"
@@ -154,6 +155,7 @@ export const SECTION_IDS = [
   "chats",
   "agents",
   "skills",
+  "code-review",
   "plugins",
   "docs",
   "mcps",

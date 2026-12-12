@@ -135,6 +135,7 @@ const VisualizationView = lazyView(["visualization"], () =>
     default: m.VisualizationView,
   })),
 );
+const CodeReviewView = lazyView(["code-review"], () => import("@/views/codeReview/CodeReviewView"));
 const MarketplaceView = lazyView(["marketplace"], () =>
   import("@/views/MarketplaceView").then((m) => ({
     default: m.MarketplaceView,
@@ -634,6 +635,8 @@ function SwitchOnActiveSection({ active }: { active: string }) {
     // The visual stage for what a run produced. Rendered through the same
     // switch as every other section — the shell only decides what the stage
     // AROUND it looks like (see App.tsx).
+    case "code-review":
+      return <CodeReviewView />;
     case "visualization":
       return <VisualizationView />;
     // The marketplace storefront: everything the community published, in one

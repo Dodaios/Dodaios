@@ -274,7 +274,8 @@ def is_waiting_for_internet() -> bool:
     """Whether any coding agent or subagent on this loop is currently waiting for internet."""
     try:
         loop = asyncio.get_running_loop()
-    except RuntimeError:  # Without a running loop, this caller has no active monitor.
+    except RuntimeError:
+        log.debug("Network recovery status requested outside a running event loop")
         return False
     monitor = _MONITORS.get(loop)
     return bool(monitor is not None and monitor._waiters > 0)
