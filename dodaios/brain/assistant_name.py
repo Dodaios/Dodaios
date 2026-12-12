@@ -11,8 +11,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from dodaios.core.branding import PRODUCT_NAME
+
 #: The single, fixed assistant display name.
-FIXED_ASSISTANT_NAME: str = "Dodaios"
+FIXED_ASSISTANT_NAME: str = PRODUCT_NAME
 #: Backward-compatibility alias for callers importing the legacy default name.
 DEFAULT_ASSISTANT_NAME: str = FIXED_ASSISTANT_NAME
 

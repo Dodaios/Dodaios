@@ -26,6 +26,19 @@ from dodaios.society.runtime import SocietyRuntime
 from dodaios.tasks.store import TaskStore
 from dodaios.ui.web.society_routes import router
 from tests.fakes.fake_secret_store import FakeSecretStore
+from tests.fakes.legacy_connectors import legacy_plugin
+
+
+@pytest.fixture(autouse=True)
+def legacy_marketing_connectors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These routines were created on installations with the former marketing plugins."""
+    from dodaios.marketplace import catalog_data
+
+    base = catalog_data.load_catalog()
+    installed = [*base.plugins, legacy_plugin("x"), legacy_plugin("linkedin")]
+    catalog = base.model_copy(update={"plugins": installed})
+    monkeypatch.setattr(catalog_data, "load_catalog", lambda: catalog)
+
 
 HERALD = SimpleNamespace(
     agent_id="herald", name="Herald", title="Marketing", description="", focus=[]

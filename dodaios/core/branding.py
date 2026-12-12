@@ -28,9 +28,8 @@ from collections.abc import Mapping
 # The name a person reads. Never build a path, a registry key, a file name, a
 # process name, a bundle id or a credential-store name from it.
 PRODUCT_NAME = "Dodaios"
-#: What the assistant calls itself before a wake phrase gives it a name
-#: (``dodaios.brain.assistant_name`` derives the real one). Neutral on purpose.
-DEFAULT_ASSISTANT_NAME = "Assistant"
+#: Changing the wake phrase must not change the assistant's identity.
+DEFAULT_ASSISTANT_NAME = PRODUCT_NAME
 
 # --- Persistent identity anchors ---------------------------------------------
 # Compatibility contracts, not branding: these spell the names existing

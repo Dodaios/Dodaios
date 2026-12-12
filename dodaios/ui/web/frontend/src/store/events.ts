@@ -495,16 +495,7 @@ interface EventStore extends EventTopicSlots {
   // changes how the assistant answers on EVERY screen, so any surface may need
   // to reflect it. Kept in sync by useCodingMode(), called once in App.tsx.
   codingMode: CodingModeState;
-  // How the assistant refers to itself (resolved name: derived from the wake
-  // phrase with its prefix stripped, else the neutral "Assistant" default —
-  // [persona].name was removed 2026-06-20). Seeded once at app start by
-  // useAssistantNameSeed and refreshed on a wake-word save, so the
-  // header wordmark + every assistant byline follow the configured identity.
-  // The initial value is read SYNCHRONOUSLY from the localStorage cache (the
-  // last resolved name) so the user's own name paints instantly at boot with no
-  // added latency; it falls back to the neutral "Assistant" — NEVER a
-  // trademarked placeholder like "Jarvis" — only on the very first run before
-  // any name has been cached. See src/lib/assistantNameCache.ts.
+  // The assistant name is independent of the wake phrase.
   assistantName: string;
   // The dictation a microphone button of THIS window started. A dictation
   // started by the global keyboard shortcut is not tracked here: the phase

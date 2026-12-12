@@ -178,8 +178,13 @@ async def test_loopback_ephemeral_port_is_reachable_and_released(port) -> None:
         assert (await srv.await_callback()).code == "ok"
     finally:
         await srv.stop()
+    # A completed TCP connection may keep the address in TIME_WAIT on Linux.
+    # Check that the listener actually stopped accepting new connections.
+    assert srv._server is None and srv._socket is None
     with socket.socket() as probe:
-        probe.bind(("127.0.0.1", bound_port))
+        probe.settimeout(2)
+        with pytest.raises(ConnectionRefusedError):
+            probe.connect(("127.0.0.1", bound_port))
 
 
 @pytest.mark.asyncio

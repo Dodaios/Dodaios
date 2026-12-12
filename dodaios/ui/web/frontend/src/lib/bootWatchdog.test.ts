@@ -30,7 +30,7 @@ const HTML = readFileSync(indexHtmlPath(), "utf8");
 
 test("an interface reload identifies itself without claiming the assistant restarted", () => {
   const script = (HTML.match(/<script>([\s\S]*?)<\/script>/g) ?? []).find((s) =>
-    s.includes('localStorage.getItem("jarvis.assistantName")'),
+    s.includes('var updating = false;'),
   );
   expect(script).toBeDefined();
   document.body.innerHTML =
@@ -45,7 +45,7 @@ test("an interface reload identifies itself without claiming the assistant resta
     { getItem: () => "Nova" },
     sessionStub,
   );
-  expect(document.querySelector("#jarvis-boot-splash .name")?.textContent).toBe("Nova");
+  expect(document.querySelector("#jarvis-boot-splash .name")?.textContent).toBe("Dodaios");
   expect(document.querySelector("#jarvis-boot-splash .sub")?.textContent).toBe(
     "Updating interface…",
   );
@@ -54,7 +54,7 @@ test("an interface reload identifies itself without claiming the assistant resta
 
 test("a native recovery query identifies a late reload and is cleared", () => {
   const script = (HTML.match(/<script>([\s\S]*?)<\/script>/g) ?? []).find((s) =>
-    s.includes('localStorage.getItem("jarvis.assistantName")'),
+    s.includes('var updating = false;'),
   );
   expect(script).toBeDefined();
   document.body.innerHTML =

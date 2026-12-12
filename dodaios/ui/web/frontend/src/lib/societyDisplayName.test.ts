@@ -7,15 +7,15 @@ import { describe, expect, it } from "vitest";
 import { societyDisplayName } from "./societyDisplayName";
 
 describe("societyDisplayName", () => {
-  it("shows the wake-word name for the lead (wake-word agnostic)", () => {
+  it("shows the supplied display label only for the lead", () => {
     for (const name of ["Hanna", "Ruben", "Athena", "Nova", "Computer"]) {
       expect(societyDisplayName({ tier: "lead", name: "Jarvis" }, name)).toBe(name);
     }
   });
 
   it("falls back to the neutral name — never the backend name", () => {
-    expect(societyDisplayName({ tier: "lead", name: "Jarvis" }, "")).toBe("Assistant");
-    expect(societyDisplayName({ tier: "lead", name: "Jarvis" }, "   ")).toBe("Assistant");
+    expect(societyDisplayName({ tier: "lead", name: "Jarvis" }, "")).toBe("Dodaios");
+    expect(societyDisplayName({ tier: "lead", name: "Jarvis" }, "   ")).toBe("Dodaios");
     expect(societyDisplayName({ tier: "lead", name: "Jarvis" }, "")).not.toBe("Jarvis");
   });
 

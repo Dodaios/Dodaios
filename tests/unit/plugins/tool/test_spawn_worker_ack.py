@@ -40,7 +40,7 @@ def _rendered(pool: tuple[str, ...]) -> set[str]:
     """Pool templates as spoken with the NEUTRAL brand (no brand provider is
     wired on a bare default announcer — never a trademarked product name)."""
     return {
-        _fix_en_article(p.replace("{agent}", "Assistant-Agent")) for p in pool
+        _fix_en_article(p.replace("{agent}", "Dodaios-Agent")) for p in pool
     }
 
 

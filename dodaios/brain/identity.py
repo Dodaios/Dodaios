@@ -5,9 +5,7 @@ called George (2026-10-02): the typed brain stated the wake-word name, but
 the realtime and GPT-Live instructions hardcoded the product name and never
 read SOUL.md. This module is the one place the identity block is built:
 
-* the **name directive** — the name comes from the wake word
-  (``assistant_name.resolve_assistant_name``) and the product name is
-  stated as the app's name, never the assistant's;
+* the **name directive** identifies Dodaios independently of wake phrases;
 * the **character** — ``data/workspace/SOUL.md`` rendered by
   :class:`dodaios.memory.soul.Soul`, including what the learning loop wrote
   into it.
@@ -51,12 +49,8 @@ _cache: dict[tuple[str, bool], tuple[float, float, str]] = {}
 def name_directive(name: str) -> str:
     """The identity sentence every surface puts first."""
     name = " ".join((name or "").split())
-    if not name or name == DEFAULT_ASSISTANT_NAME:
-        return (
-            f"You are the user's personal assistant inside the {PRODUCT_NAME} app. You have "
-            "no personal name yet (the user gives you one by choosing a wake word); never "
-            "introduce yourself as a model or provider."
-        )
+    if not name or name == "Assistant":
+        name = DEFAULT_ASSISTANT_NAME
     key = name.casefold()
     # A name the user chose for the assistant is never forbidden to it.
     never = ", ".join(
