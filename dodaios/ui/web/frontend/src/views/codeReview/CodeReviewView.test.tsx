@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { loadDeferredLocalePartition } from "@/i18n";
+import { loadDeferredLocalePartition, loadLocaleChunk } from "@/i18n";
 import CodeReviewView from "./CodeReviewView";
 import { parseRef } from "./api";
 
@@ -22,6 +22,11 @@ const pr = {
   reviewThreads: { nodes: [], totalCount: 0 },
 };
 const posts: unknown[] = [];
+let offline = false;
+vi.mock("@/components/agentic/useSessionGitHub", () => ({
+  useThreadGitHub: () => ({ status: null, pending: false }),
+  useSessionGitHubPane: () => ({ status: null, pending: false }),
+}));
 const json = (body: object) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
 function mount() {
   render(<QueryClientProvider client={new QueryClient()}><CodeReviewView/></QueryClientProvider>);
@@ -29,11 +34,23 @@ function mount() {
 
 beforeEach(async () => {
   await loadDeferredLocalePartition("ide", "en");
+  await loadLocaleChunk("agent_reviews", "en");
+  offline = false;
   localStorage.clear();
   posts.length = 0;
   vi.stubGlobal("fetch", vi.fn(async (raw: string, init?: RequestInit) => {
     const url = new URL(raw, "https://local.test");
+    if (url.pathname.endsWith("/panes")) return json({ panes: [] });
+    if (url.pathname.endsWith("/threads")) return json({ sessions: offline ? [{
+      session_id: "abc", title: "Work without GitHub", model: "test", provider: "local", cwd: "/tmp/project",
+      updated_ms: 1000, pulls: [],
+    }] : [], more: false });
+    if (url.pathname.endsWith("/work")) return json({ branch: "feature", head: "a".repeat(40),
+      commits: [{ oid: "a".repeat(40), messageHeadline: "Add new field", author: { name: "Sam" } }],
+      localMain: true, githubMain: null, files: [{ path: "sample.py", added: 2, removed: 1 }] });
     if (url.pathname.endsWith("/inbox")) {
+      if (offline) return new Response(JSON.stringify({ detail: "not_connected" }),
+        { status: 403, headers: { "Content-Type": "application/json" } });
       const rows = url.searchParams.get("scope") === "mine" ? [pr] : [];
       return json({ login: "sam", rows, total: rows.length, next: null });
     }
@@ -44,7 +61,10 @@ beforeEach(async () => {
       posts.push(JSON.parse(String(init?.body)));
       return json({ ok: true });
     }
-    return json({ ...pr, number: Number(url.searchParams.get("number")) });
+    return json({ ...pr, number: Number(url.searchParams.get("number")), localMain: false, githubMain: true,
+      history: { totalCount: 1, nodes: [{ commit: { oid: "c".repeat(40), messageHeadline: "Test missing files", author: { name: "Alex" } } }] },
+      commits: { nodes: [{ commit: { statusCheckRollup: { state: "FAILURE", contexts: {
+        nodes: [{ name: "Build", conclusion: "FAILURE" }], totalCount: 1 } } } }] } });
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
@@ -95,4 +115,28 @@ it("keeps the viewed marker tied to the displayed revision", async () => {
   fireEvent.click(await screen.findByRole("checkbox", { name: "Viewed" }));
   expect(screen.getByText("1 / 1 Viewed")).toBeTruthy();
   expect(Object.keys(localStorage).some((key) => key.includes(pr.headRefOid) && key.includes(pr.baseRefOid))).toBe(true);
+});
+
+it("keeps local work visible without a GitHub account or pull request", async () => {
+  offline = true;
+  mount();
+  await screen.findByRole("heading", { name: "Work without GitHub" });
+  expect(await screen.findByText("Included")).toBeTruthy();
+  expect(screen.getAllByText("Unknown").length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("button", { name: /Changes/ }));
+  expect(await screen.findByText("sample.py")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Commits/ }));
+  expect(screen.getByText("Add new field")).toBeTruthy();
+  expect(posts).toHaveLength(0);
+});
+
+it("shows independent main facts and separate commit and check lists", async () => {
+  mount();
+  await screen.findByText("Not included");
+  expect(screen.getByText("Included")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Commits/ }));
+  expect(screen.getByText("Test missing files")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /Checks/ }));
+  expect(screen.getByText("Build")).toBeTruthy();
+  expect(screen.getByText("Failed")).toBeTruthy();
 });

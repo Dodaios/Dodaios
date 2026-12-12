@@ -1,13 +1,29 @@
 # Code Review
 
-Open Code Review between Nodes and Plugins. Connect GitHub in Plugins when prompted.
-The inbox lists open pull requests by author, direct review request and team request.
+Open Code Review between Nodes and Plugins. Agents lists coding threads, including
+team members and delegated sessions, plus coding panes in open workspaces. Each
+session has a review page before any commit or pull request exists. Select a
+session to switch between its verified PRs and its local changes. Agents with
+no separate session share their parent thread's page.
+
+The three indicators describe the selected revision. GitHub PR links to a known
+request. GitHub main compares that revision (the merge commit after a squash)
+with the live main branch. Local main checks ancestry in refs/heads/main. A
+missing object, checkout, or permission can leave the result unknown. Uncommitted
+edits appear separately and are never treated as integrated. Local branch reviews
+use a branch attributed to the session, with the creation or last rebase in its
+reflog as the starting point. Shared checkouts without that evidence show no
+inferred commit history. Remote-only sessions can still show their PRs.
+
+Connect GitHub in Plugins to use the GitHub inbox. It lists open pull requests
+by author, direct review request and team request.
 Press Enter to search across accessible repositories with GitHub search terms or
 open a GitHub pull request URL or an owner/repository#number reference. A direct
 link also works for a closed or merged pull request.
 
-Summary shows the description, reviews, discussion, checks, labels, conflicts and
-branches. Changes pages through the file patches. Select the plus sign beside a
+Overview shows a short description, reviews, discussion, labels, conflicts and
+branches. Commits lists up to 100 revisions and links to the full history on
+GitHub. Checks shows individual results. Changes pages through the file patches. Select the plus sign beside a
 line, then Add to review to keep an inline draft. Review collects those drafts,
 a decision and a message. The final Send to GitHub button publishes the review.
 The same confirmation applies to title, label, reviewer and auto-merge changes.
@@ -31,5 +47,5 @@ Viewed files are scoped to both revision hashes. Inline drafts stay in memory.
 The inbox pages in groups of 30. Summary shows up to 100 checks, 50 recent
 comments and reviews, 50 review threads with 20 recent replies each and 50 labels.
 GitHub may omit binary or very large patches and limits the files API to 3,000
-files. Open the source link to inspect missing data. An older desktop backend
-continues to provide its existing list and links during a frontend rollout.
+files. Open the source link to inspect missing data. While a frontend rollout is in progress an earlier backend can still list up to
+1,000 sessions. Unavailable revision comparisons stay unknown.

@@ -10,10 +10,14 @@ complete notices of the packages that actually contribute code or assets.
 T3 Code adapted portions
 
 Source: https://github.com/pingdotgg/t3code
-Pinned revisions: 31f9d83, e22c880, 2c4310eb and 12069ee.
+Pinned revisions: 31f9d83, e22c880, 2c4310eb, 12069ee and
+55644d739447a21fed03846d40cc4d30ec3efc26.
 Applies to the file-icon tables and sprite, work-log presentation, shine CSS,
 the file references in thread answers with their project lookup, and the
 Computers settings layout, machine rows and connection controls.
+Also covers route presentation, SSH configuration,
+private network discovery, computer placement and the resource score adapted
+from packages/client-runtime/src/load-balancing.ts for SSH health readings.
 Modified files retain their upstream attribution and describe the changes.
 
 MIT License
@@ -37,19 +41,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-----------------------------------------------------------------------
-
-Microsoft and contributors, Codicons (@vscode/codicons 0.0.40)
-https://github.com/microsoft/vscode-codicons
-Artwork under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
-Used in the editor bundle. Code under MIT. Both texts follow in the
-production package notices. No endorsement is implied.
-
-Lucide Film glyph in the file-icon sprite
-https://github.com/lucide-icons/lucide
-Repackaged as a sprite symbol. The ISC and Feather MIT notices are
-included under lucide-react in the production package notices.
 
 ----------------------------------------------------------------------
 

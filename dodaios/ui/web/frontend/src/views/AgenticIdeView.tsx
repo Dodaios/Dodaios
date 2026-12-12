@@ -447,7 +447,7 @@ export function AgenticIdeView({ onScreen = true }: AgenticIdeViewProps) {
     if (!workspaceProject || workspaceAgents.length === 0 || workspaceAgents.some((agent) => !agent)) throw new Error(t("ide_view.choose_agent_every"));
     storeRunOn(workspaceProject.id, workspaceComputer);
     // "Automatic" settles on one machine now, by the shares set under Settings, Computers.
-    const runsOn = workspaceComputer === RUN_ON_AUTO ? await computersApi.pickPlacement() : workspaceComputer;
+    const runsOn = workspaceComputer === RUN_ON_AUTO ? await computersApi.pickPlacement({ agents: workspaceAgents }) : workspaceComputer;
     // Git first: a new branch or worktree decides WHICH folder the agents start in.
     const prepared = workspaceGit.mode === "current" ? null : await prepareGit(workspaceProject.path, workspaceGit);
     const ownCheckout = workspaceGit.mode === "new_worktree" || workspaceGit.mode === "open_worktree";
