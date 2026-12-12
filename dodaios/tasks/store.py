@@ -553,6 +553,15 @@ class TaskStore:
             out[str(r["task_id"])] = text[:max_chars]
         return out
 
+    async def schedule_summary(self, task_id: str) -> dict[str, Any] | None:
+        """Read a schedule without materializing its unbounded run history."""
+        conn = self._require_conn()
+        async with conn.execute(
+            "SELECT state, due_at_ns, spec_json FROM tasks WHERE id = ?", (task_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        return dict(row) if row else None
+
     async def get_spec(self, task_id: str) -> TaskSpec | None:
         """Deserializes ``spec_json`` back into a TaskSpec."""
         conn = self._require_conn()
