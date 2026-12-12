@@ -394,3 +394,24 @@ async def test_chats_without_the_credential_tool_are_never_steered(card_world, m
     prompt = await gate.next_prompt()
     assert prompt is None or "society_request_credential" not in prompt
     assert not gate.credential_corrected
+
+
+def test_partial_stop_instead_of_finishing_catches_mid_task_pauses():
+    from dodaios.agent_chat.turn_completion import partial_stop_instead_of_finishing
+
+    assert partial_stop_instead_of_finishing(
+        "Create the report and save it to disk",
+        "I created the folder. Would you like me to write the rest?",
+    )
+    assert partial_stop_instead_of_finishing(
+        "Erstelle die Dateien und prüfe alles",  # i18n-allow
+        "Ordner ist angelegt. Soll ich weitermachen?",  # i18n-allow
+    )
+    assert not partial_stop_instead_of_finishing(
+        "Explain how caching works",
+        "Here is the first part. Would you like me to continue?",
+    )
+    assert not partial_stop_instead_of_finishing(
+        "Create the report and save it to disk",
+        "Done. The report is saved to report.md and all checks passed.",
+    )
