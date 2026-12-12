@@ -177,7 +177,8 @@ def test_acts_sheet_is_404_when_pet_has_no_acts(env) -> None:
 
 def test_acts_metadata_and_sheet_are_served_when_present(env) -> None:
     folder = env.builtin / DEFAULT_PET_ID
-    (folder / "acts.png").write_bytes(_sheet_png(rows=2, cols=4))
+    acts_png = _sheet_png(rows=2, cols=4)
+    (folder / "acts.png").write_bytes(acts_png)
     manifest_path = folder / "pet.json"
     data = _builtin_manifest(DEFAULT_PET_ID)
     data["acts_sheet"] = "acts.png"
@@ -200,7 +201,7 @@ def test_acts_metadata_and_sheet_are_served_when_present(env) -> None:
     assert r.headers["content-type"] == "image/png"
     assert r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["cache-control"] == "no-cache"
-    assert r.content == (folder / "acts.png").read_bytes()
+    assert r.content == acts_png
 
 
 # ---------------------------------------------------------------------------
