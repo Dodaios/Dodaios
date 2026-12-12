@@ -142,7 +142,7 @@ async def sync_session_cloud(request: Request, session_id: str) -> dict[str, Any
     svc = await _r._async_service(request)
     session, _runner, _cwd = await _cloud_session(request, session_id)
     ensure = getattr(svc, "ensure_remote_reattach", None)
-    syncing = bool(ensure(session.session_id, force=True)) if callable(ensure) else False
+    syncing = bool(await ensure(session.session_id, force=True)) if callable(ensure) else False
     return {
         "ok": True,
         "syncing": syncing,

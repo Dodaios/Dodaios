@@ -167,7 +167,7 @@ async def _session_or_bound_agent_chat(svc: Any, session_id: str) -> Any | None:
     those requests bind it themselves instead of answering 404. Binding is
     idempotent and runs nothing. Any other id is only looked up.
     """
-    session = svc.store.get_session(session_id)
+    session = await asyncio.to_thread(svc.store.get_session, session_id)
     if session is not None or not session_id.startswith("society:"):
         return session
     agent_id = session_id.removeprefix("society:")

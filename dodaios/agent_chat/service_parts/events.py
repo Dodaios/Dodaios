@@ -90,6 +90,20 @@ class EventsMixin(_HostBase):
 
         await proactive_voice.desk().tell(self, session_id, payload, store)
 
+    async def _event_vault_owner(self, session_id: str) -> str | None:
+        """Read a cold session on a worker, keeping the owner cache on the loop."""
+        if session_id.startswith("society:") or session_id in getattr(self, "_vault_owners", {}):
+            return self._vault_owner(session_id)
+        session = await asyncio.to_thread(self._vault_session, session_id)
+        return self._vault_owner(session_id, session=session)
+
+    def _vault_session(self, session_id: str) -> Any:
+        try:
+            return self.store.get_session(session_id)
+        except Exception:  # noqa: BLE001 - an unreadable chat is asked again next event
+            _s.log.debug("agent chat: no session for vault lookup", exc_info=True)
+            return None
+
     def _is_lead_chat(self, session_id: str) -> bool:
         try:
             from dodaios.agent_chat.lead import SURFACE
@@ -132,7 +146,7 @@ class EventsMixin(_HostBase):
             self._image_activity = ImageActivity()
         return self._image_activity.apply(session_id, event)
 
-    def _vault_owner(self, session_id: str) -> str | None:
+    def _vault_owner(self, session_id: str, *, session: Any = ...) -> str | None:
         """Whose credential vault masks this chat's events, or ``None``.
 
         A society seat's chat masks its agent's secrets; the lead's own chat
@@ -149,11 +163,8 @@ class EventsMixin(_HostBase):
             owners = self._vault_owners = {}
         if session_id in owners:
             return owners[session_id]
-        try:
-            session = self.store.get_session(session_id)
-        except Exception:  # noqa: BLE001 - an unreadable chat is asked again next event
-            _s.log.debug("agent chat: no session for vault lookup", exc_info=True)
-            return None
+        if session is ...:
+            session = self._vault_session(session_id)
         if session is None:
             return None
         owner: str | None = None
@@ -169,7 +180,7 @@ class EventsMixin(_HostBase):
     async def _emit(self, session_id: str, event: dict[str, Any]) -> None:
         # One delivery path for every runner. Normalize only finished receipts;
         # token deltas and voice-critical streaming never perform file I/O.
-        owner = self._vault_owner(session_id)
+        owner = await self._event_vault_owner(session_id)
         if owner is not None:
             event = await _s._redact_credentials(session_id, event, owner)
         selected = self._image_event(session_id, event)
@@ -196,7 +207,7 @@ class EventsMixin(_HostBase):
             )
             from dodaios.core.paths import repo_root, resolve_outputs_root
 
-            session = self.store.get_session(session_id)
+            session = await asyncio.to_thread(self.store.get_session, session_id)
             if session is not None:
                 try:
                     expanded = await asyncio.to_thread(
