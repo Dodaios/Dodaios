@@ -458,6 +458,10 @@
         "progress": "目前已有 {span} 次中的 {counted} 次运行，中位数是 {value}。",
         "progress_none": "目前已有 {span} 次中的 {counted} 次运行。",
         "result": "{counted} 次运行的中位数是 {value}。"
+      },
+      "row": {
+        "runs": "{span} 次中的 {counted} 次运行",
+        "proposals": "{span} 项中的 {counted} 项提议"
       }
     },
     "record": {
