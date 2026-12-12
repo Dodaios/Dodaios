@@ -1,7 +1,8 @@
-import { BrandedSelect } from "@/components/ui/select";
 import { useEffect, useState } from "react";
 import { ChevronRight, GitCommitHorizontal, Repeat2, RefreshCw } from "lucide-react";
-import { useLocaleChunk, useT } from "@/i18n";
+import { useLocaleChunk, useT, useUiLanguage } from "@/i18n";
+import { Button } from "@/components/ui/button";
+import { LoopInterval, intervalParts, intervalMinutes, intervalLabel } from "./LoopInterval";
 import { cn } from "@/lib/utils";
 import { folderViewId } from "@/store/panelWorkspace";
 import { DiffDialog, type DiffSource } from "../sidePanel/git/scm/DiffDialog";
@@ -17,7 +18,7 @@ type Props = { visible: boolean; row: string };
 export function ThreadCommits({ folder, revision, visible, row }: Props & { folder: string; revision: number }) {
   const ready = useLocaleChunk("thread_overview");
   const t = useT();
-  const locale = t("trace_report.locale");
+  const locale = useUiLanguage();
   const [open, setOpen] = useState(false);
   const [limit, setLimit] = useState(5);
   const [history, setHistory] = useState<GraphCommit[]>();
@@ -112,13 +113,14 @@ type Operation = "save" | "pause" | "resume" | "remove";
 export function ThreadLoop({ sessionId, visible, row }: Props & { sessionId: string }) {
   const ready = useLocaleChunk("thread_overview");
   const t = useT();
+  const locale = useUiLanguage();
   const url = "/api/agent-chat/sessions/" + encodeURIComponent(sessionId) + "/loop";
   const [open, setOpen] = useState(false);
   const [loop, setLoop] = useState<Loop | null>();
   const [editing, edit] = useState(false);
   const [prompt, setPrompt] = useState("");
-  const [unit, setUnit] = useState(60);
-  const [amount, setAmount] = useState("1");
+  const [interval, setIntervalParts] = useState(() => intervalParts(60));
+  const minutes = intervalMinutes(interval);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const [retry, refresh] = useState(0);
@@ -147,22 +149,22 @@ export function ThreadLoop({ sessionId, visible, row }: Props & { sessionId: str
 
   const [saveError, setSaveError] = useState(false);
   const change = async (operation: Operation) => {
+    if (pending || (operation === "save" && (!minutes || !prompt.trim()))) return;
     setPending(true);
     setSaveError(false);
     try {
       const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ operation, ...(operation === "save" && { prompt, minutes: Number(amount) * unit }) }) });
+        body: JSON.stringify({ operation, ...(operation === "save" && { prompt, minutes }) }) });
       if (!response.ok) throw Error();
       setLoop((await response.json()).loop);
       edit(false);
-      if (operation === "remove") { setPrompt(""); setOpen(false); }
+      if (operation === "remove") { setIntervalParts(intervalParts(60)); setPrompt(""); setOpen(false); }
     } catch { setSaveError(true); }
     finally { setPending(false); }
   };
   const paused = loop?.state === "paused";
   const active = loop?.state === "scheduled" || loop?.state === "running";
-  const suffix = (minutes: number) => minutes % 1440 === 0 ? 1440 : minutes % 60 === 0 ? 60 : 1;
-  const label = (minutes: number) => minutes / suffix(minutes) + " " + t(key("unit_" + suffix(minutes)));
+  const label = (value: number) => intervalLabel(value, t);
   if (!ready) return null;
   return <>
     <button type="button" data-testid="overview-loop" className={row} aria-expanded={open} disabled={!sessionId}
@@ -176,36 +178,40 @@ export function ThreadLoop({ sessionId, visible, row }: Props & { sessionId: str
       {unsupported && <p>{t(key("loop_server"))}</p>}
       {error ? <button type="button" className={button} onClick={() => refresh(retry + 1)}>{t(key("retry"))}</button>
       : loop === undefined ? t(key("loading"))
-      : !loop || editing ? <form className="flex flex-col gap-2" onSubmit={event => { event.preventDefault(); void change("save"); }}>
-        <textarea required maxLength={16384} rows={3} className={cn(field, "resize-y text-foreground")}
+      : !loop || editing ? <form className="flex flex-col gap-3 text-sm text-foreground"
+        onSubmit={event => { event.preventDefault(); void change("save"); }}>
+        <textarea required maxLength={16384} rows={3}
+          className={cn(field, "resize-y border-border-strong bg-input p-2 placeholder:text-foreground-faint focus:border-accent focus:outline-none")}
           aria-label={t(key("prompt"))} placeholder={t(key("prompt"))} value={prompt} onChange={event => setPrompt(event.target.value)} />
-        <div className="flex items-center gap-1.5">
-          <label htmlFor={"interval-" + sessionId}>{t(key("every"))}</label>
-          <input type="number" required min={1} max={527040 / unit} value={amount} id={"interval-" + sessionId}
-            onChange={event => setAmount(event.target.value)} className={cn(field, "w-16 flex-1 text-foreground")} />
-          <BrandedSelect ariaLabel={t(key("unit"))} className={cn(field, "text-foreground")}
-            value={String(unit)} onValueChange={value => setUnit(Number(value))}
-            options={[1, 60, 1440].map(value => ({ value: String(value), label: t(key("unit_" + value)) }))} />
-        </div>
-        <p>{t(key("hint"))}</p>
-        <div className="flex justify-end gap-2">
-          {editing && <button type="button" className={button} onClick={() => edit(false)}>{t(key("cancel"))}</button>}
-          <button type="submit" className="rounded-md bg-accent px-3 py-1.5 text-accent-foreground disabled:opacity-50"
-            disabled={!prompt.trim() || pending}>{t(key(loop ? "save" : "start"))}</button>
+        <LoopInterval parts={interval} onChange={setIntervalParts} paused={paused} />
+        <div className="flex gap-2">
+          {editing && <Button type="button" size="sm" variant="secondary" disabled={pending}
+            className="min-w-0 px-2" onClick={() => edit(false)}>{t(key("cancel"))}</Button>}
+          <Button type="submit" size="sm" className="min-w-0 flex-1 px-2"
+            disabled={!prompt.trim() || !minutes || pending}>{t(key(loop ? "save" : "start"))}</Button>
         </div>
       </form> : <>
         <p className="whitespace-pre-wrap break-words text-sm text-foreground">{loop.prompt}</p>
-        <p>{t(key("every"))} {label(loop.minutes)}</p>
-        {active && loop.next > 0 && <p>{t(key("next"))} {new Date(loop.next).toLocaleString(t("trace_report.locale"))}</p>}
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-col gap-1 text-sm text-foreground-secondary">
+          <div className="flex flex-wrap justify-between gap-x-1">
+            {t(key("interval"))}<span className="tabular-nums text-accent">{label(loop.minutes)}</span>
+          </div>
+          {active && loop.next > 0 && <div className="flex flex-wrap justify-between gap-x-1">
+            {t(key("next"))}<time className="tabular-nums">{new Date(loop.next).toLocaleString(locale,
+              { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time>
+          </div>}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
           {(paused || active) && <>
-            <button type="button" disabled={pending} className={button} onClick={() => void change(paused ? "resume" : "pause")}>
-              {t(key(paused ? "resume" : "pause"))}</button>
-            <button type="button" disabled={pending} className={button} onClick={() => {
-              setPrompt(loop.prompt); setUnit(suffix(loop.minutes)); setAmount(String(loop.minutes / suffix(loop.minutes))); edit(true);
-            }}>{t(key("edit"))}</button>
+            <Button type="button" size="sm" variant="secondary" disabled={pending} className="flex-1 px-2"
+              onClick={() => void change(paused ? "resume" : "pause")}>
+              {t(key(paused ? "resume" : "pause"))}</Button>
+            <Button type="button" size="sm" variant="secondary" disabled={pending} className="flex-1 px-2" onClick={() => {
+              setPrompt(loop.prompt); setIntervalParts(intervalParts(loop.minutes)); edit(true);
+            }}>{t(key("edit"))}</Button>
           </>}
-          <button type="button" disabled={pending} className={button} onClick={() => void change("remove")}>{t(key("remove"))}</button>
+          <Button type="button" size="sm" variant="ghost" disabled={pending} className="px-2 text-muted-foreground"
+            onClick={() => void change("remove")}>{t(key("remove"))}</Button>
         </div>
       </>}
       {saveError && <p role="alert">{t(key("save_error"))}</p>}

@@ -1,3 +1,4 @@
+import { intervalMinutes, intervalParts } from "./LoopInterval";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { folderViewId } from "@/store/panelWorkspace";
@@ -29,7 +30,7 @@ it("reads the current checkout on demand and opens the selected commit", async (
   expect(details).toHaveBeenCalledWith(folderViewId("/checkout"), id);
 });
 
-it("saves hours as minutes and keeps drafts local to their thread", async () => {
+it("saves combined intervals as minutes and keeps drafts local to their thread", async () => {
   const requests: unknown[] = [];
   const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
     if (init?.body) requests.push(JSON.parse(String(init.body)));
@@ -39,10 +40,23 @@ it("saves hours as minutes and keeps drafts local to their thread", async () => 
   const view = render(<ThreadLoop sessionId="a" visible row="" />);
   fireEvent.click(await screen.findByTestId("overview-loop"));
   fireEvent.change(await screen.findByRole("textbox"), { target: { value: "Review" } });
-  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "2" } });
+  expect(screen.queryByRole("combobox")).toBeNull();
+  fireEvent.click(screen.getByTestId("loop-preset-15"));
+  expect(screen.getByTestId("loop-preset-15").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Minutes" }), { target: { value: "0" } });
+  expect(screen.getByText("Start loop").hasAttribute("disabled")).toBe(true);
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Hours" }), { target: { value: "1" } });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Minutes" }), { target: { value: "30" } });
   fireEvent.click(screen.getByText("Start loop"));
-  await waitFor(() => expect(requests).toEqual([{ operation: "save", minutes: 120, prompt: "Review" }]));
+  await waitFor(() => expect(requests).toEqual([{ operation: "save", minutes: 90, prompt: "Review" }]));
   view.rerender(<ThreadLoop key="b" sessionId="b" visible row="" />);
   fireEvent.click(await screen.findByTestId("overview-loop"));
   expect((await screen.findByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+});
+
+it("round-trips saved intervals and rejects values outside the scheduler range", () => {
+  for (const n of [1, 90, 1505, 527040]) expect(intervalMinutes(intervalParts(n))).toBe(n);
+  for (const n of ["-1", "1.5", "527041", "1e2", ""]) {
+    expect(intervalMinutes({ 1440: "0", 60: "0", 1: n })).toBe(0);
+  }
 });

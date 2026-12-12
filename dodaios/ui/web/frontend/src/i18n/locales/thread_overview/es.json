@@ -9,12 +9,10 @@
     "older": "Commits anteriores",
     "loop": "Bucle",
     "prompt": "¿Qué debe repetir el agente?",
-    "every": "Cada",
-    "unit": "Unidad de tiempo",
     "unit_1": "min",
     "unit_60": "h",
     "unit_1440": "d",
-    "hint": "Usa la cuenta y los permisos del hilo. Puede generar gastos. Se omiten los turnos ocupados.",
+    "hint": "Cada ejecución usa la cuenta y los permisos del hilo. Si el agente está ocupado, se omite la ejecución.",
     "cancel": "Cancelar",
     "save": "Guardar",
     "start": "Iniciar bucle",
@@ -27,6 +25,13 @@
     "next": "Próxima ejecución",
     "retry": "Bucle no disponible. Reintentar",
     "save_error": "No se pudo cambiar el bucle. Comprueba su estado e inténtalo de nuevo.",
-    "loop_server": "El servidor aún no ha cargado los bucles. Estarán disponibles al volver a abrir la aplicación."
+    "loop_server": "El servidor aún no ha cargado los bucles. Estarán disponibles al volver a abrir la aplicación.",
+    "interval": "Intervalo",
+    "name_1440": "Días",
+    "name_60": "Horas",
+    "name_1": "Minutos",
+    "range": "De 1 minuto a 366 días",
+    "stay_paused": "Se mantiene en pausa",
+    "cost": "Puede generar gastos"
   }
 }

@@ -9,12 +9,10 @@
     "older": "Commits anteriores",
     "loop": "Repetição",
     "prompt": "O que o agente deve repetir?",
-    "every": "A cada",
-    "unit": "Unidade de tempo",
     "unit_1": "min",
     "unit_60": "h",
     "unit_1440": "d",
-    "hint": "Usa a conta e as permissões desta conversa. Pode gerar custos. Se o agente estiver ocupado, a execução será ignorada.",
+    "hint": "Cada execução usa a conta e as permissões desta conversa. Se o agente estiver ocupado, a execução será ignorada.",
     "cancel": "Cancelar",
     "save": "Salvar",
     "start": "Iniciar repetição",
@@ -27,6 +25,13 @@
     "next": "Próxima execução",
     "retry": "Repetição indisponível. Tentar de novo",
     "save_error": "Não foi possível alterar a repetição. Verifique o estado e tente novamente.",
-    "loop_server": "O servidor ainda não carregou a repetição. Ela estará disponível na próxima inicialização."
+    "loop_server": "O servidor ainda não carregou a repetição. Ela estará disponível na próxima inicialização.",
+    "interval": "Intervalo",
+    "name_1440": "Dias",
+    "name_60": "Horas",
+    "name_1": "Minutos",
+    "range": "De 1 minuto a 366 dias",
+    "stay_paused": "Permanece em pausa",
+    "cost": "Pode gerar custos"
   }
 }

@@ -9,12 +9,10 @@
     "older": "Older commits",
     "loop": "Loop",
     "prompt": "What should the agent repeat?",
-    "every": "Every",
-    "unit": "Interval unit",
     "unit_1": "min",
     "unit_60": "h",
     "unit_1440": "d",
-    "hint": "Uses this thread’s account and permissions. Runs may cost money. Busy turns are skipped.",
+    "hint": "Each run uses this thread’s account and permissions. If the agent is busy, the run is skipped.",
     "cancel": "Cancel",
     "save": "Save",
     "start": "Start loop",
@@ -27,6 +25,13 @@
     "next": "Next run",
     "retry": "Loop unavailable. Retry",
     "save_error": "Couldn’t change the loop. Check its status and try again.",
-    "loop_server": "This server hasn’t loaded the loop feature yet. It will be available after the next app launch."
+    "loop_server": "This server hasn’t loaded the loop feature yet. It will be available after the next app launch.",
+    "interval": "Interval",
+    "name_1440": "Days",
+    "name_60": "Hours",
+    "name_1": "Minutes",
+    "range": "1 minute to 366 days",
+    "stay_paused": "Stays paused until resumed",
+    "cost": "Runs may incur costs"
   }
 }
