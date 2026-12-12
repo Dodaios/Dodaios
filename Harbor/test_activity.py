@@ -86,3 +86,21 @@ def test_long_turn(tmp_path):
     db.commit()
     db.close()
     assert snapshot(path)[0]["state"] == "active"
+
+
+def test_frame_stream_closes_on_partial_header():
+    import socket
+    import struct
+
+    from Harbor import harbor
+
+    previous = harbor.image
+    try:
+        reader, writer = socket.socketpair()
+        with reader, writer:
+            writer.sendall(struct.pack("<I", 3) + b"jpg" + b"x")
+            writer.shutdown(socket.SHUT_WR)
+            harbor.receive_frames(reader)
+            assert harbor.image == b"jpg"
+    finally:
+        harbor.image = previous

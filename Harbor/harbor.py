@@ -94,9 +94,18 @@ def refresh():
 
 
 def frames():
+    with listener.accept()[0] as connection:
+        try:
+            receive_frames(connection)
+        except ConnectionError:
+            # The renderer closes its socket when the final browser tab goes away.
+            logging.debug("Renderer disconnected", exc_info=True)
+
+
+def receive_frames(connection):
     global image
-    with listener.accept()[0] as connection, connection.makefile("rb") as stream:
-        while header := stream.read(4):
+    with connection.makefile("rb") as stream:
+        while len(header := stream.read(4)) == 4:
             (size,) = struct.unpack("<I", header)
             if not 0 < size <= 16_000_000:
                 return
