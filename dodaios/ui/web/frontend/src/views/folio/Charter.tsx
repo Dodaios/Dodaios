@@ -276,13 +276,12 @@ function CharterBody({ charter, project, actions }: { charter: Charter; project:
   const actionKey = `charter:${project.key}`;
   // Every change carries the stamp of what was read, so one runs at a time, wherever it started.
   const busy = actions.busy(actionKey);
-  const [origin, setOrigin] = useState<Origin>("head");
+  // Where it started is kept with its error, outside this page: the page is made anew each time
+  // the charter is opened, and an answer must not move to the head when it is.
+  const origin = actions.place(actionKey);
   const error = actions.error(actionKey);
   const errorAt = (place: Origin) => (error && origin === place ? word(t, "charter.error", error) : "");
-  const act = (place: Origin, call: () => Promise<unknown>) => {
-    setOrigin(place);
-    return actions.run(actionKey, call);
-  };
+  const act = (place: Origin, call: () => Promise<unknown>) => actions.run(actionKey, call, place);
   const save = (place: Origin, section: CharterSection, change: (lines: CharterDraftLine[]) => CharterDraftLine[]) =>
     act(place, () => folioCharterApi.save(project.key, charter.stamp, withChange(charter, section, change)));
 
