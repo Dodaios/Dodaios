@@ -1,3 +1,4 @@
+import { useImageActivity } from "@/components/agentchat/ImageActivityStrip";
 import { createContext, Fragment, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Brain, Check, ChevronRight, CircleAlert, CircleDashed, FilePenLine, FileText, FolderSearch, MessageCircleQuestion, ShieldQuestion, Terminal } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -913,10 +914,11 @@ export function TurnTrace({ turn, ...props }: { turn: TurnItem; onDecide?: Decid
   const answered = turn.blocks.some(block => block.kind === "text" && block.text.trim());
   // Only a per-token key shows a price; a subscription's turn costs nothing extra.
   const cost = turn.costUsd !== null && turn.costUsd > 0 && billedPerToken(turn) ? turn.costUsd : null;
-  return <WorkTrace {...props} waiting={waitsInBackground(turn)} blocks={turn.blocks} status={turn.status} startedMs={turn.startedMs} durationMs={turn.durationMs} error={turnErrorText(turn.error, t)}
+  const images = useImageActivity(turn);
+  return <><WorkTrace {...props} waiting={waitsInBackground(turn)} blocks={images.visible} status={turn.status} startedMs={turn.startedMs} durationMs={turn.durationMs} error={turnErrorText(turn.error, t)}
     completionLabel={!answered ? t("agent_chat.turn_no_answer") : undefined}
     receipt={tokens !== null && tokens > 0 || cost !== null ? <>
       {tokens !== null && tokens > 0 ? <span aria-live="off" className="tabular-nums">{formatTokens(tokens)} {t("agent_chat.tokens")}</span> : null}
       {cost !== null ? <span className="tabular-nums">${cost.toFixed(4)}</span> : null}
-    </> : undefined} />;
+    </> : undefined} />{images.strip}</>;
 }
