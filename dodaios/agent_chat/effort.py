@@ -27,6 +27,8 @@ ORDER: Final[tuple[str, ...]] = (
     "high",
     "xhigh",
     "max",
+    # Keep delegation modes opt-in when changing models.
+    "persistent",
     "ultra",
     "ultracode",
 )
@@ -55,7 +57,7 @@ _LADDERS: Final[dict[str, tuple[tuple[str, ...], str]]] = {
     # Codex CLI ``model_reasoning_effort`` (codex 0.149: low..xhigh on every
     # current model, ``max`` on the 5.6 family, ``ultra`` = max + automatic
     # task delegation on terra/sol). The catalog narrows it per model.
-    "openai-codex": (("low", "medium", "high", "xhigh", "max", "ultra"), "medium"),
+    "openai-codex": (("low", "medium", "high", "xhigh", "max", "persistent", "ultra"), "medium"),
     # Gemini 3 thinking_level. MINIMAL exists on some 3.x models but 400s on
     # others (3.7-flash), and the plugin maps nothing onto it — so it is not
     # offered here; 2.5 maps onto budgets, the plugin handles both.
