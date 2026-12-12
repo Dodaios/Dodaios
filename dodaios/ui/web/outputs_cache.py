@@ -61,9 +61,10 @@ async def get_or_build_outputs(
     builder: Callable[[], Awaitable[T]],
     *,
     count_fn_id: int = 0,
+    archive: tuple[Any, ...] = (),
 ) -> T:
     """Serve cached ``OutputsResponse`` via SWR, refreshing stale entries off the hot path."""
-    key = outputs_cache_key(request, roots, count_fn_id=count_fn_id)
+    key = (*outputs_cache_key(request, roots, count_fn_id=count_fn_id), archive)
     return await _OUTPUTS_SWR.get_or_compute_async(
         key,
         builder,

@@ -532,16 +532,77 @@ async def list_outputs(request: Request) -> OutputsResponse:
     `/api/missions/{id}/cancel` for the hold-to-abort affordance.
     """
     roots = _outputs_roots(request)
+    entries = await asyncio.to_thread(_scan_outputs, roots)
+    # A nested file change leaves the output root's mtime untouched.
+    archive = tuple(
+        (
+            item.path,
+            item.mtime,
+            item.count,
+            standalone_marker_label(item.marker) if item.marker is not None else None,
+        )
+        for item in entries
+    )
     return await get_or_build_outputs(
         request,
         roots,
-        lambda: _build_outputs_response(request, roots),
+        lambda: _build_outputs_response(request, entries),
         count_fn_id=id(_count_deliverables),
+        archive=archive,
     )
 
 
-async def _build_outputs_response(request: Request, roots: tuple[Path, ...]) -> OutputsResponse:
-    entries = await asyncio.to_thread(_scan_outputs, roots)
+def _enrich_mission_summary(
+    summary: dict[str, Any], mission_row: dict[str, Any], continuation: dict[str, str]
+) -> None:
+    status = _STATE_TO_STATUS.get(str(mission_row["state"]), "unknown")
+    summary["status"] = status
+    summary["waiting_capacity"] = (
+        str(mission_row["state"]) == MissionState.WAITING_CAPACITY.value
+    )
+    summary["mission_id"] = mission_row.get("full_id")
+    full_id = mission_row.get("full_id")
+    child_id = continuation.get(str(full_id)) if full_id else None
+    if child_id:
+        summary["active_child_id"] = child_id
+        summary["active_child_slug"] = f"mission_{child_id[:13]}"
+    # The stored prompt leads with the standing quality directive the
+    # dispatcher prepends ("Deliver a complete, polished, …"); every
+    # card and graph node would show that boilerplate instead of the
+    # user's actual ask. `clean_request_body` exists precisely for
+    # UI previews — see its docstring in stream_evidence.py.
+    summary["utterance"] = (
+        summary["utterance"]
+        or clean_request_body(str(mission_row.get("prompt") or ""))
+        or None
+    )
+    summary["summary"] = mission_row.get("terminal_summary")
+    summary["terminal_reason"] = mission_row.get("terminal_reason")
+    summary["terminal_event"] = mission_row.get("terminal_event")
+    if status == "error":
+        summary["error"] = mission_row.get("terminal_reason")
+    # Running missions tick wall-clock from created_ms: right after
+    # dispatch created_ms == updated_ms, so updated-minus-created
+    # rendered a frozen "RUNNING 0.0s" until the next mission event
+    # (live mission 019eae15-5a31). The frontend polls every 3 s,
+    # so now-minus-created ticks without a client-side timer. A
+    # still-running mission also has no completion timestamp —
+    # the card then falls back to started_at for its time label.
+    running = status == "running"
+    if mission_row["updated_ms"] and not running:
+        summary["completed_at"] = mission_row["updated_ms"] / 1000.0
+    if mission_row["created_ms"]:
+        end_ms = time.time() * 1000.0 if running else mission_row["updated_ms"]
+        if end_ms:
+            summary["duration_s"] = max(
+                0.0,
+                (end_ms - mission_row["created_ms"]) / 1000.0,
+            )
+
+
+async def _build_outputs_response(
+    request: Request, entries: list[_ArchiveEntry]
+) -> OutputsResponse:
     sessions: list[dict[str, Any]] = []
     mission_status = await _mission_status_lookup(
         request, [item.prefix for item in entries if item.prefix is not None]
@@ -599,49 +660,7 @@ async def _build_outputs_response(request: Request, roots: tuple[Path, ...]) -> 
             "active_child_slug": None,
         }
         if mission_row is not None:
-            status = _STATE_TO_STATUS.get(str(mission_row["state"]), "unknown")
-            summary["status"] = status
-            summary["waiting_capacity"] = (
-                str(mission_row["state"]) == MissionState.WAITING_CAPACITY.value
-            )
-            summary["mission_id"] = mission_row.get("full_id")
-            full_id = mission_row.get("full_id")
-            child_id = continuation.get(str(full_id)) if full_id else None
-            if child_id:
-                summary["active_child_id"] = child_id
-                summary["active_child_slug"] = f"mission_{child_id[:13]}"
-            # The stored prompt leads with the standing quality directive the
-            # dispatcher prepends ("Deliver a complete, polished, …"); every
-            # card and graph node would show that boilerplate instead of the
-            # user's actual ask. `clean_request_body` exists precisely for
-            # UI previews — see its docstring in stream_evidence.py.
-            summary["utterance"] = (
-                summary["utterance"]
-                or clean_request_body(str(mission_row.get("prompt") or ""))
-                or None
-            )
-            summary["summary"] = mission_row.get("terminal_summary")
-            summary["terminal_reason"] = mission_row.get("terminal_reason")
-            summary["terminal_event"] = mission_row.get("terminal_event")
-            if status == "error":
-                summary["error"] = mission_row.get("terminal_reason")
-            # Running missions tick wall-clock from created_ms: right after
-            # dispatch created_ms == updated_ms, so updated-minus-created
-            # rendered a frozen "RUNNING 0.0s" until the next mission event
-            # (live mission 019eae15-5a31). The frontend polls every 3 s,
-            # so now-minus-created ticks without a client-side timer. A
-            # still-running mission also has no completion timestamp —
-            # the card then falls back to started_at for its time label.
-            running = status == "running"
-            if mission_row["updated_ms"] and not running:
-                summary["completed_at"] = mission_row["updated_ms"] / 1000.0
-            if mission_row["created_ms"]:
-                end_ms = time.time() * 1000.0 if running else mission_row["updated_ms"]
-                if end_ms:
-                    summary["duration_s"] = max(
-                        0.0,
-                        (end_ms - mission_row["created_ms"]) / 1000.0,
-                    )
+            _enrich_mission_summary(summary, mission_row, continuation)
         artifact_count = item.count
         summary["artifact_count"] = artifact_count
         summary["has_partial_output"] = artifact_count > 0 and summary["status"] in (

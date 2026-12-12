@@ -7,7 +7,9 @@ import logging
 from typing import Any
 
 from dodaios.agent_chat import runner_cli as _rc
-from dodaios.agent_chat.runner_cli.base import CliUnavailable
+from dodaios.agent_chat import speed_access
+from dodaios.agent_chat.runner_cli.base import CliPlan, CliUnavailable
+from dodaios.agent_chat.speed import apply_speed
 
 log = logging.getLogger(__name__)
 
@@ -57,3 +59,13 @@ async def turn_model_ladder(
                     "account. Select an available model in the thread."
                 )
     return model_ladder
+
+
+async def apply_requested_speed(plan: CliPlan, runner: str, session: Any, placement: Any) -> None:
+    speed = getattr(session, "speed", "")
+    if not speed:
+        return
+    if placement is not None:
+        raise CliUnavailable("Select standard speed for remote execution.")
+    tier = await speed_access.check_speed(plan, runner, session.model, speed)
+    apply_speed(plan.argv, runner, tier)

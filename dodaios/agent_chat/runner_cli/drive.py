@@ -94,7 +94,6 @@ from dodaios.agent_chat.runner_cli.titles import (
     _finish_cli_title,
     _sync_cli_title,
 )
-from dodaios.agent_chat.speed import apply_speed
 from dodaios.core.process_utils import NO_WINDOW_CREATIONFLAGS
 
 _READLINE_LIMIT: Final[int] = 16 * 1024 * 1024
@@ -324,16 +323,6 @@ async def _preflight_cli_turn(handle: TurnHandle, runner: str) -> _Outcome | Non
     return None
 
 
-async def _apply_requested_speed(plan: CliPlan, runner: str, session: Any, placement: Any) -> None:
-    speed = getattr(session, "speed", "")
-    if not speed:
-        return
-    if placement is not None:
-        raise CliUnavailable("Select standard speed for remote execution.")
-    tier = await speed_access.check_speed(plan, runner, session.model, speed)
-    apply_speed(plan.argv, runner, tier)
-
-
 async def _run_cli_once(
     handle: TurnHandle,
     user_text: str,
@@ -466,7 +455,9 @@ async def _run_cli_once(
                     resume=resume,
                     identity=identity,
                 )
-                await _apply_requested_speed(plan, runner, session, placement)
+                from dodaios.agent_chat.runner_cli.turn_models import apply_requested_speed
+
+                await apply_requested_speed(plan, runner, session, placement)
                 # A thread that plans may go on in "Bypass permissions".
                 allow_bypass_after_plan(plan.argv, runner, session)
                 if runner in _CLAUDE_CODE_RUNNERS:
