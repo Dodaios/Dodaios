@@ -9,6 +9,50 @@ versioning per [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Move a coding thread between this computer and SSH computers while it works, and keep the agent's own conversation instead of starting over from a summary (#2393)
+- Add the learning book: one page for everything the assistant learned and changed across its four learning loops, filtered by loop and paged without loss (#2369, #2387)
+- Show the long-term memories attached to each chat message (#2335)
+- Keep cloud and detached SSH turns running across app restarts and PC reboots (#2385)
+- Confirm Claude Cloud and Codex Cloud prompts in Dodaios UI (#2386)
+- Open GitHub PRs in IDE browser and build full local PR review UI (#2391)
+- Show actionable link cards for triggered workflows, PRs, releases, and deployments (#2227)
+- Add cross-connector intelligence engine, anti-slop gating, and interactive insight cards (#2378)
+- Folio: a charter per project, drafted from its files and in force once confirmed (#2368)
+- Folio: the charter page as one plain list, the newest line first (#2380)
+- Folio: a capability map, what a project can do today, in the user's words (#2367)
+- Folio: the project page as one plain list, with what it knows as rows (#2366)
+- Folio: a goal is a bet with trigger, prediction, guardrails, parents and a full lifecycle (#2365)
+- Folio: record what a failed, closed, rejected or declined run still established (#2364)
+- Folio: open review pull requests ready for review, with honest check outcomes (#2198)
+- Redesign CallWindow header as borderless studio bar (#2194)
+- 10-workshop subterranean industrial Agent Mega-Factory (#2263)
+- Mark provider-cloud threads on the agent logo (#2337)
+
+### Changed
+
+- Cut live voice-call connection latency across all providers (#2336)
+- Move a plugin's stored auth state, the bar's placement, the WebSocket wire models, the relauncher and the looks installer out of the UI package (#2371, #2339, #2340, #2330, #2329)
+
+### Fixed
+
+- Cloud threads report tokens and cost, keep long turns and keep pictures like local threads (#2383)
+- Keep tool call IDs unique across conversation turns, also when reopening a saved conversation (#2177)
+- Rebuild host-owned multilingual hang-up across all live adapters (#2377)
+- Pasted dictation arrives again, the app takes its own dictations, and dictation plays a start and stop sound (#2370)
+- Keep macOS hold-to-dictate active through mouse clicks and other keys (#2373)
+- Only the app zooms the window, and the wheel counts notches like Chrome (#2372)
+- Handle dated reset times, hosted seat failover, scoped usage, and missing workdirs for Codex (#2226)
+- An RSI round replays on a CLI that has room, and a brief replay answers the shell instead of ending (#2343)
+- The learning service looks once a minute, so a pause just over 15 minutes is enough (#2331)
+- Every runner's file edits count, in the Factory and in the thread's diff view (#2332)
+- Find a bare file name in the folder the answer names (#2334)
+- Cloud handover placement and current repo names (#2333)
+- The cloud mark sits at the right of a thread row, not on the agent logo (#2392)
+- Folio: every row of the project page opens its own detail (#2389)
+- Folio: the charter head keeps its count, a refusal stays with its line (#2388)
+
 ---
 
 ## [6.1.1] — 2026-12-07

@@ -21,6 +21,9 @@ from typing import Any
 from .ledger import AGENT_LABEL_PREFIX, first_call_ms, read_usage
 from .ledger import DB_NAME as LEDGER_DB_NAME
 from .model import (
+    CLI_INDEXED_RUNNERS,
+    CUMULATIVE_COST_RUNNERS,
+    CUMULATIVE_USAGE_RUNNERS,
     LEAD_AGENT,
     MISSION_SUBSCRIPTION_CLIS,
     OPENAI_CONVENTION_RUNNERS,
@@ -334,13 +337,229 @@ _AGENT_CACHED_KEYS = (
 )
 
 
+def _indexed_cli_sessions(data_dir: Path | None, since_ms: int, until_ms: int) -> set[str]:
+    """Session ids present in ``cli_usage_index.db`` within the requested window."""
+    if data_dir is None:
+        return set()
+    from .cli_usage_index import DB_NAME
+
+    conn = _connect(data_dir / DB_NAME)
+    if conn is None:
+        return set()
+    try:
+        if not _has_table(conn, "cli_turns"):
+            return set()
+        return {
+            str(r[0])
+            for r in conn.execute(
+                "SELECT DISTINCT session_id FROM cli_turns "
+                "WHERE session_id != '' AND ts_ms BETWEEN ? AND ?",
+                (since_ms, until_ms),
+            )
+            if r[0]
+        }
+    except sqlite3.Error as exc:
+        log.debug("cost read model: cli index session lookup failed (%s)", exc)
+        return set()
+    finally:
+        conn.close()
+
+
+def _agent_chat_vendor_meta(path: Path | None) -> dict[str, tuple[str, str, str]]:
+    """Map ``vendor_session`` → ``(surface, agent, label)`` from ``agent_chat_sessions``."""
+    conn = _connect(path)
+    if conn is None:
+        return {}
+    try:
+        if not _has_table(conn, "agent_chat_sessions"):
+            return {}
+        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(agent_chat_sessions)")}
+        if "vendor_session" not in cols:
+            return {}
+        out: dict[str, tuple[str, str, str]] = {}
+        for row in conn.execute(
+            "SELECT * FROM agent_chat_sessions "
+            "WHERE vendor_session IS NOT NULL AND vendor_session != ''"
+        ):
+            vs = str(row["vendor_session"] or "").strip()
+            if not vs:
+                continue
+            sid = str(row["session_id"] or "")
+            raw_surface = str(row["surface"] or "") if "surface" in cols else ""
+            surface = _chat_surface(raw_surface)
+            agent = _chat_agent(sid, row)
+            label = _clip(row["title"] if "title" in cols else "")
+            out[vs] = (surface, agent, label)
+        return out
+    except sqlite3.Error as exc:
+        log.debug("cost read model: agent chat vendor lookup failed (%s)", exc)
+        return {}
+    finally:
+        conn.close()
+
+
+#: Chat surfaces representing coding-IDE threads rather than the assistant itself.
+_IDE_CHAT_SURFACES = frozenset({"agent", "side"})
+
+
+def _chat_surface(session_surface: str) -> str:
+    """Map ``agent_chat_sessions.surface`` to the cost read-model surface."""
+    return SURFACE_AGENTIC_IDE if session_surface in _IDE_CHAT_SURFACES else SURFACE_AGENT_CHAT
+
+
+def _load_agent_chat_starts(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
+    """Map ``turn_id`` → ``{runner, provider, model}`` from ``turn_started`` events."""
+    starts: dict[str, dict[str, str]] = {}
+    for row in conn.execute(
+        "SELECT payload FROM agent_chat_events WHERE kind = 'turn_started'"
+    ):
+        try:
+            started = json.loads(row["payload"] or "{}")
+        except (TypeError, ValueError) as exc:
+            log.debug("cost read model: unparsable turn_started (%s)", exc)
+            continue
+        if not isinstance(started, dict):
+            continue
+        turn_id = str(started.get("turn_id") or "")
+        if turn_id:
+            starts[turn_id] = {
+                "runner": str(started.get("runner") or ""),
+                "provider": str(started.get("provider") or ""),
+                "model": str(started.get("model") or ""),
+            }
+    return starts
+
+
+def _extract_turn_tokens(
+    usage: dict[str, Any],
+    runner: str,
+    sid: str,
+    prev_cum_usage: dict[str, tuple[int, int, int]],
+) -> tuple[int, int, int]:
+    """Extract ``(tokens_in, tokens_out, tokens_cached)`` with cumulative & OpenAI adjustments."""
+    tokens_in = sum(_int(usage.get(k)) for k in _AGENT_IN_KEYS)
+    tokens_out = sum(_int(usage.get(k)) for k in _AGENT_OUT_KEYS)
+    if tokens_out <= 0:
+        tokens_out = sum(_int(usage.get(k)) for k in _AGENT_OUT_DETAIL_KEYS)
+    tokens_cached = sum(_int(usage.get(k)) for k in _AGENT_CACHED_KEYS)
+    if runner in CUMULATIVE_USAGE_RUNNERS and (tokens_in or tokens_out or tokens_cached):
+        prev = prev_cum_usage.get(sid)
+        prev_cum_usage[sid] = (tokens_in, tokens_out, tokens_cached)
+        if prev is not None and (
+            tokens_in >= prev[0] and tokens_out >= prev[1] and tokens_cached >= prev[2]
+        ):
+            tokens_in -= prev[0]
+            tokens_out -= prev[1]
+            tokens_cached -= prev[2]
+    if runner in OPENAI_CONVENTION_RUNNERS:
+        # Same asymmetry the CLI index documents: the OpenAI usage object counts
+        # cache hits INSIDE input_tokens. Summing both billed every cached token twice.
+        tokens_in = max(0, tokens_in - tokens_cached)
+    return tokens_in, tokens_out, tokens_cached
+
+
+def _skip_agent_turn(
+    *,
+    runner: str,
+    ts_ms: int,
+    session: sqlite3.Row | None,
+    runtime_metered_from: int | None,
+    indexed: set[str],
+) -> bool:
+    """True when another authoritative store already billed this turn."""
+    if (
+        runtime_metered_from is not None
+        and runner in RUNTIME_RUNNERS
+        and ts_ms >= runtime_metered_from
+    ):
+        return True
+    if not indexed or session is None or "vendor_session" not in session.keys():
+        return False
+    vendor_sid = str(session["vendor_session"] or "").strip()
+    return bool(vendor_sid and vendor_sid in indexed and runner in CLI_INDEXED_RUNNERS)
+
+
+def _agent_chat_turn_entry(
+    *,
+    sid: str,
+    ts_ms: int,
+    payload: dict[str, Any],
+    session: sqlite3.Row | None,
+    start: dict[str, str],
+    runtime_metered_from: int | None,
+    indexed: set[str],
+    prev_cum_usage: dict[str, tuple[int, int, int]],
+) -> CostEntry | None:
+    """Turn one ``turn_finished`` payload into a :class:`CostEntry`, or ``None`` to skip."""
+    runner = start.get("runner", "")
+    if _skip_agent_turn(
+        runner=runner,
+        ts_ms=ts_ms,
+        session=session,
+        runtime_metered_from=runtime_metered_from,
+        indexed=indexed,
+    ):
+        return None
+    raw_usage = payload.get("usage")
+    usage = raw_usage if isinstance(raw_usage, dict) else {}
+    tokens_in, tokens_out, tokens_cached = _extract_turn_tokens(
+        usage, runner, sid, prev_cum_usage
+    )
+    # Claude CLI's ``total_cost_usd`` is cumulative across a persistent session;
+    # deriving from the turn's own token counts avoids O(N^2) inflation.
+    recorded = 0.0 if runner in CUMULATIVE_COST_RUNNERS else _float(payload.get("cost_usd"))
+    if tokens_in + tokens_out + tokens_cached <= 0 and recorded <= 0:
+        return None
+    session_provider = str(session["provider"] if session is not None else "")
+    provider = start.get("provider") or session_provider or "agent-cli"
+    model = start.get("model") or str(session["model"] if session is not None else "")
+    cost, source = price_entry(
+        provider=provider,
+        model=model,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        recorded_usd=recorded,
+        subscription=runner in SUBSCRIPTION_RUNNERS,
+        tokens_cached=tokens_cached,
+    )
+    raw_surface = (
+        str(session["surface"] or "")
+        if session is not None and "surface" in session.keys()
+        else ""
+    )
+    reread, fresh = share_in_tokens(payload.get("context"))
+    return CostEntry(
+        reread_tokens=reread,
+        fresh_tokens=fresh,
+        ts_ms=ts_ms,
+        surface=_chat_surface(raw_surface),
+        role=ROLE_AGENT,
+        provider=provider,
+        model=model,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        tokens_cached=tokens_cached,
+        cost_usd=cost,
+        price_source=source,
+        ref_id=sid,
+        label=_clip(session["title"] if session is not None else ""),
+        agent=_chat_agent(sid, session),
+    )
+
+
 def _agent_chat_entries(
-    path: Path | None, since_ms: int, until_ms: int, runtime_metered_from: int | None = None
+    path: Path | None,
+    since_ms: int,
+    until_ms: int,
+    runtime_metered_from: int | None = None,
+    indexed_cli_sessions: set[str] | None = None,
 ) -> Iterator[CostEntry]:
     """One entry per finished agent-chat turn (Claude Code, Codex, …).
 
     A Hermes / OpenClaw turn from ``runtime_metered_from`` on is skipped: the
     model gateway wrote each of its calls to the ledger, which bills it.
+    A CLI turn whose ``vendor_session`` is already in ``indexed_cli_sessions``
+    is skipped too: ``cli_usage_index.db`` holds exact per-call rows for it.
     """
     conn = _connect(path)
     if conn is None:
@@ -353,37 +572,13 @@ def _agent_chat_entries(
             # ``SELECT *``: a store from before the ``surface`` column still reads.
             for row in conn.execute("SELECT * FROM agent_chat_sessions"):
                 sessions[str(row["session_id"])] = row
-
-        # ``turn_started`` is where the runner is named, and it is the only
-        # place that says whether a monthly seat or an API key answered: the
-        # ``claude-api`` row means either, decided at call time. It also holds
-        # the model AS IT WAS, which the session row does not — that one moves
-        # with the picker and would re-label every past turn.
-        #
-        # Unfiltered by time on purpose: a turn that started before the window
-        # and finished inside it still needs its own runner.
-        starts: dict[str, dict[str, str]] = {}
-        for row in conn.execute(
-            "SELECT payload FROM agent_chat_events WHERE kind = 'turn_started'"
-        ):
-            try:
-                started = json.loads(row["payload"] or "{}")
-            except (TypeError, ValueError) as exc:
-                log.debug("cost read model: unparsable turn_started (%s)", exc)
-                continue
-            if not isinstance(started, dict):
-                continue
-            turn_id = str(started.get("turn_id") or "")
-            if turn_id:
-                starts[turn_id] = {
-                    "runner": str(started.get("runner") or ""),
-                    "provider": str(started.get("provider") or ""),
-                    "model": str(started.get("model") or ""),
-                }
-
+        starts = _load_agent_chat_starts(conn)
+        prev_cum_usage: dict[str, tuple[int, int, int]] = {}
+        indexed = indexed_cli_sessions or set()
         for row in conn.execute(
             "SELECT session_id, ts_ms, payload FROM agent_chat_events "
-            "WHERE kind = 'turn_finished' AND ts_ms BETWEEN ? AND ?",
+            "WHERE kind = 'turn_finished' AND ts_ms BETWEEN ? AND ? "
+            "ORDER BY ts_ms ASC",
             (since_ms, until_ms),
         ):
             try:
@@ -393,60 +588,19 @@ def _agent_chat_entries(
                 continue
             if not isinstance(payload, dict):
                 continue
-            usage = payload.get("usage")
-            usage = usage if isinstance(usage, dict) else {}
-            tokens_in = sum(_int(usage.get(k)) for k in _AGENT_IN_KEYS)
-            tokens_out = sum(_int(usage.get(k)) for k in _AGENT_OUT_KEYS)
-            if tokens_out <= 0:
-                tokens_out = sum(_int(usage.get(k)) for k in _AGENT_OUT_DETAIL_KEYS)
-            tokens_cached = sum(_int(usage.get(k)) for k in _AGENT_CACHED_KEYS)
-            recorded = _float(payload.get("cost_usd"))
-            if tokens_in + tokens_out + tokens_cached <= 0 and recorded <= 0:
-                continue
-            session = sessions.get(str(row["session_id"] or ""))
-            start = starts.get(str(payload.get("turn_id") or ""), {})
-            if (
-                runtime_metered_from is not None
-                and start.get("runner", "") in RUNTIME_RUNNERS
-                and _int(row["ts_ms"]) >= runtime_metered_from
-            ):
-                continue
-            if start.get("runner", "") in OPENAI_CONVENTION_RUNNERS:
-                # Same asymmetry the CLI index documents: the OpenAI usage
-                # object counts cache hits INSIDE input_tokens. Summing both
-                # billed every cached token twice. Never applied to Claude or
-                # agy, which report the two disjoint.
-                tokens_in = max(0, tokens_in - tokens_cached)
-            session_provider = str(session["provider"] if session is not None else "")
-            provider = start.get("provider") or session_provider or "agent-cli"
-            model = start.get("model") or str(session["model"] if session is not None else "")
-            cost, source = price_entry(
-                provider=provider,
-                model=model,
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
-                recorded_usd=recorded,
-                subscription=start.get("runner", "") in SUBSCRIPTION_RUNNERS,
-                tokens_cached=tokens_cached,
-            )
-            reread, fresh = share_in_tokens(payload.get("context"))
-            yield CostEntry(
-                reread_tokens=reread,
-                fresh_tokens=fresh,
+            sid = str(row["session_id"] or "")
+            entry = _agent_chat_turn_entry(
+                sid=sid,
                 ts_ms=_int(row["ts_ms"]),
-                surface=SURFACE_AGENT_CHAT,
-                role=ROLE_AGENT,
-                provider=provider,
-                model=model,
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
-                tokens_cached=tokens_cached,
-                cost_usd=cost,
-                price_source=source,
-                ref_id=str(row["session_id"] or ""),
-                label=_clip(session["title"] if session is not None else ""),
-                agent=_chat_agent(str(row["session_id"] or ""), session),
+                payload=payload,
+                session=sessions.get(sid),
+                start=starts.get(str(payload.get("turn_id") or ""), {}),
+                runtime_metered_from=runtime_metered_from,
+                indexed=indexed,
+                prev_cum_usage=prev_cum_usage,
             )
+            if entry is not None:
+                yield entry
     except sqlite3.Error as exc:
         log.warning("cost read model: agent chat source failed (%s)", exc)
     finally:
@@ -661,7 +815,11 @@ _CLI_READ_BUCKET_MS = 60 * 60 * 1000
 
 
 def _cli_entries(
-    data_dir: Path | None, since_ms: int, until_ms: int, bucket_ms: int
+    data_dir: Path | None,
+    since_ms: int,
+    until_ms: int,
+    bucket_ms: int,
+    agent_chat_meta: dict[str, tuple[str, str, str]] | None = None,
 ) -> Iterator[CostEntry]:
     """Coding agents run through a vendor CLI.
 
@@ -720,9 +878,15 @@ def _cli_entries(
             subscription=provider in SUBSCRIPTION_RUNNERS,
             tokens_cached=turn.tokens_cached,
         )
+        meta = (agent_chat_meta or {}).get(turn.session_id)
+        entry_surface = meta[0] if meta is not None else SURFACE_AGENTIC_IDE
+        entry_agent = meta[1] if meta is not None else ""
+        entry_label = (meta[2] if meta is not None and meta[2] else "") or _clip(
+            turn.label or turn.cwd
+        )
         yield CostEntry(
             ts_ms=turn.ts_ms,
-            surface=SURFACE_AGENTIC_IDE,
+            surface=entry_surface,
             role=ROLE_AGENT,
             provider=provider,
             model=turn.model,
@@ -732,7 +896,8 @@ def _cli_entries(
             cost_usd=cost,
             price_source=source,
             ref_id=turn.session_id,
-            label=_clip(turn.label or turn.cwd),
+            label=entry_label,
+            agent=entry_agent,
         )
 
 
@@ -800,13 +965,23 @@ def collect_entries(
     runtime_metered_from = (
         first_call_ms(sources.ledger_db, RUNTIME_CALLER) if sources.ledger_db else None
     )
+    indexed_cli_sessions = _indexed_cli_sessions(sources.cli_index_dir, since_ms, until_ms)
+    agent_chat_meta = (
+        _agent_chat_vendor_meta(sources.agent_chat_db) if indexed_cli_sessions else {}
+    )
     entries.extend(
-        _agent_chat_entries(sources.agent_chat_db, since_ms, until_ms, runtime_metered_from)
+        _agent_chat_entries(
+            sources.agent_chat_db,
+            since_ms,
+            until_ms,
+            runtime_metered_from,
+            indexed_cli_sessions,
+        )
     )
     entries.extend(_mission_entries(sources.missions_db, since_ms, until_ms))
     entries.extend(_speech_entries(sources.sessions_db, since_ms, until_ms))
     entries.extend(
-        _cli_entries(sources.cli_index_dir, since_ms, until_ms, bucket_ms)
+        _cli_entries(sources.cli_index_dir, since_ms, until_ms, bucket_ms, agent_chat_meta)
     )
     entries.extend(_ledger_entries(sources.ledger_db, since_ms, until_ms))
     entries.sort(key=lambda e: e.ts_ms)
