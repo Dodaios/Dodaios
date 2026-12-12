@@ -1,4 +1,5 @@
 import { appendChatNotice } from "./chatNotice";
+import { isNodeInspectionReceipt } from "./nodeInspection";
 import type { AgentChatEvent, InternalMessage } from "@/lib/agentChatApi";
 import type { ChatControlState } from "@/lib/chatControlApi";
 import { hideAskBlocks } from "./askFence";
@@ -414,6 +415,8 @@ export interface ErrorItem {
 export interface NoticeItem {
   type: "notice";
   id: string;
+  /** Latest page notice behind a node card that kept its original row. */
+  pageRevision?: string;
   /** The server's notice kind — "society_result", "learned_skill", … */
   kind: string;
   text: string;
@@ -1191,6 +1194,10 @@ export function reduceEvent(tl: Timeline, ev: AgentChatEvent): Timeline {
     case "assistant_text": {
       const id = str(p.message_id, "live");
       const text = str(p.text);
+      if (p.media_only === true) {
+        const turn = base.items[findTurn(base.items, turnId)];
+        if (turn?.type === "turn" && isNodeInspectionReceipt(turn.blocks, text)) return base;
+      }
       return updateHost(base, turnId, agentId, ev.ts_ms, (turn) =>
         upsertBlock<TextBlock>(
           closeLiveReasoning(turn, ev.ts_ms),

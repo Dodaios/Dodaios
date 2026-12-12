@@ -1,4 +1,5 @@
 import type { AgentChatEvent } from "@/lib/agentChatApi";
+import { isNodeSlug } from "@/components/nodes/nodeModel";
 import type { NoticeItem, Timeline } from "./reduce";
 
 /** Append a timeline notice, or finish an existing call or insight card in its original place. */
@@ -10,6 +11,22 @@ export function appendChatNotice(base: Timeline, event: AgentChatEvent): Timelin
     kind: field("kind"), text: field("text"), agentName: field("agent_name"), agentId: field("agent_id"),
     status: field("status"), data: p, resolved: "",
   };
+  // Node edits post the page again. Keep one stable row while the node is
+  // built, including on replay, so edits never remount the card or move it
+  // below intervening messages. A later request gets its own card.
+  if (notice.kind === "report" && notice.text.trim() && field("artifact")) {
+    const [slug, path] = field("artifact").split("::", 2);
+    if (path && isNodeSlug(slug)) {
+      for (let i = base.items.length - 1; i >= 0; i--) {
+        const item = base.items[i];
+        if (item.type === "user") break;
+        if (item.type !== "notice" || item.kind !== notice.kind || item.data.artifact !== p.artifact) continue;
+        const items = base.items.slice();
+        items[i] = { ...notice, id: item.id, tsMs: item.tsMs, pageRevision: notice.id };
+        return { ...base, items };
+      }
+    }
+  }
   if (notice.kind === "proactive_insight_resolved") {
     if (!p.insight_id) return base;
     const index = base.items.findIndex((item) =>
