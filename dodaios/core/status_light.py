@@ -184,6 +184,37 @@ def _job_activity_rows(
     return rows
 
 
+def _append_browser_activity(
+    browsers: Iterable[Mapping[str, Any]],
+    running: list[dict[str, Any]],
+    needs_you: list[dict[str, Any]],
+) -> None:
+    """Add browser activity and takeover requests to their Workspace lists."""
+    for browser in browsers:
+        link = {"agent_id": str(browser.get("agent_id") or "")}
+        if browser.get("request_id"):
+            needs_you.append(
+                {
+                    "kind": "browser_takeover",
+                    "id": str(browser["request_id"]),
+                    "title": _text(browser.get("reason")),
+                    "agent_name": _text(browser.get("title"), 80),
+                    "state": "waiting",
+                    "link": link,
+                }
+            )
+        elif browser.get("running"):
+            running.append(
+                {
+                    "kind": "browser",
+                    "id": link["agent_id"],
+                    "title": _text(browser.get("title")),
+                    "state": "working",
+                    "link": link,
+                }
+            )
+
+
 def build_status_light(
     *,
     board: Mapping[str, Any] | None = None,
@@ -238,29 +269,7 @@ def build_status_light(
         }
         for card in attention
     ] + board_needs
-    for browser in browsers:
-        link = {"agent_id": str(browser.get("agent_id") or "")}
-        if browser.get("request_id"):
-            needs_you.append(
-                {
-                    "kind": "browser_takeover",
-                    "id": str(browser["request_id"]),
-                    "title": _text(browser.get("reason")),
-                    "agent_name": _text(browser.get("title"), 80),
-                    "state": "waiting",
-                    "link": link,
-                }
-            )
-        elif browser.get("running"):
-            running.append(
-                {
-                    "kind": "browser",
-                    "id": link["agent_id"],
-                    "title": _text(browser.get("title")),
-                    "state": "working",
-                    "link": link,
-                }
-            )
+    _append_browser_activity(browsers, running, needs_you)
     trouble = [
         {
             "provider": seat.provider,

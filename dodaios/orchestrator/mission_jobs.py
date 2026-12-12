@@ -136,7 +136,7 @@ def record_plan(mission_id: str, plan: MissionPlan) -> None:
         for step in plan.steps:
             for dependency in step.dependencies:
                 ledger.add_dependency(by_slug[step.slug], by_slug[dependency])
-    except Exception:  # noqa: BLE001 - recording cannot fail the mission
+    except Exception:  # broad-except: task graph persistence must not fail mission execution
         log.warning("Could not record mission task graph for %s", mission_id, exc_info=True)
 
 
@@ -153,7 +153,7 @@ def record_task_outcome(
             summary="Critic approved the task." if state == "done" else None,
             error=outcome if state == "failed" else None,
         )
-    except Exception:  # noqa: BLE001 - recording cannot fail the mission
+    except Exception:  # broad-except: task status persistence must not fail mission execution
         log.warning("Could not record outcome for %s/%s", mission_id, task_id, exc_info=True)
 
 
@@ -161,7 +161,7 @@ def record_task_started(mission_id: str, task_id: str) -> None:
     """Mark a dispatched step running without altering terminal evidence."""
     try:
         jobs.get_ledger().update(_task_job_id(mission_id, task_id), state="running")
-    except Exception:  # noqa: BLE001 - recording cannot fail the mission
+    except Exception:  # broad-except: task status persistence must not fail mission execution
         log.warning("Could not record start for %s/%s", mission_id, task_id, exc_info=True)
 
 
@@ -180,7 +180,7 @@ def interrupt_unfinished_tasks(mission_id: str, reason: str) -> None:
                         child.id, state="interrupted", detail=reason,
                         summary="The mission ended before this task had a verified outcome.",
                     )
-    except Exception:  # noqa: BLE001 - ledger must not fail terminal transitions
+    except Exception:  # broad-except: child settlement must not block terminal transitions
         log.warning("Could not settle unfinished tasks for %s", mission_id, exc_info=True)
 
 

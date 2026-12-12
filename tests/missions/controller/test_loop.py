@@ -742,8 +742,7 @@ async def test_readonly_mission_speaks_worker_answer(
     """Empty diff + tool evidence + answer -> MissionApproved.summary_de IS the answer."""
     critic = FakeCriticRunner(_make_approve_verdict())
     worker = _ReadonlyAnswerWorker(
-        "Du hast 32 aktive Repositories (1 öffentlich, 31 privat)."
-        # i18n-allow: simulated German voice-readback answer (summary_de)
+        "Du hast 32 aktive Repositories (1 öffentlich, 31 privat).",  # i18n-allow
     )
     k = _make_controller(
         manager=manager, tmp_path=tmp_path, critic=critic,

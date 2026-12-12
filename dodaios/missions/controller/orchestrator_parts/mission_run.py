@@ -95,7 +95,7 @@ class _MissionRunMixin(_HostBase):
             self._running_missions[mission_id] = task
         try:
             return await self._run_mission_inner(mission_id)
-        except (_o.asyncio.CancelledError, Exception):
+        except _o.asyncio.CancelledError:
             from dodaios.orchestrator import mission_jobs
 
             mission_jobs.interrupt_unfinished_tasks(mission_id, "execution_interrupted")
