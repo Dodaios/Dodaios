@@ -130,7 +130,7 @@ pages:
     summary: Start a voice conversation, follow each listening and reply state, and end the call safely on desktop or in the browser.
     authoritative_sources:
       - dodaios/speech/pipeline.py
-      - dodaios/realtime/session.py
+      - dodaios/live/session.py
       - dodaios/ui/web/voice_runtime.py
     related:
       - voice-conversations
@@ -171,7 +171,7 @@ pages:
     summary: Understand how a realtime voice call handles spoken questions, actions, privacy, interruptions, and failures.
     authoritative_sources:
       - dodaios/speech/pipeline.py
-      - dodaios/realtime/session.py
+      - dodaios/live/session.py
       - dodaios/realtime/factory.py
       - dodaios/core/turn_language.py
     related:

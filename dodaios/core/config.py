@@ -2110,9 +2110,6 @@ class VoiceConfig(BaseModel):
     # Idle minutes before the LOCAL voice stack releases the accelerator; 0 = never
     # (``realtime.local_server.supervisor.idle_release_s``).
     local_idle_release_minutes: int = Field(default=30, ge=0, le=1440)
-    # ADR-0034: a NEW turn while a jarvis_action call is unanswered answers it with "still
-    # executing"; the result is spoken later. False = the transport waits.
-    realtime_unblock_pending_tool_calls: bool = True
     # The owner's opt-in to clarifying questions from agents (read by
     # ``dodaios.agent_chat.ask_gate`` and ``dodaios.society.ask_tool``).
     # DEFAULT OFF since 2026-06-09 (maintainer mandate): a question fired on

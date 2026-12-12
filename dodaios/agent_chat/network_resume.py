@@ -275,6 +275,7 @@ def is_waiting_for_internet() -> bool:
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
+        log.debug("Network recovery status requested outside a running event loop")
         return False
     monitor = _MONITORS.get(loop)
     return bool(monitor is not None and monitor._waiters > 0)
