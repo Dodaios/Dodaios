@@ -693,12 +693,19 @@
     },
     "choice": {
       "sealed": "Iniciada porque la aprobaste.",
+      "lot": "Sorteada entre las {n} propuestas que pueden empezar por sí solas ahora mismo: uno de cada cinco inicios se sortea, para que ningún tipo de trabajo quede olvidado para siempre.",
+      "goal_level": "Elegida porque cuenta para el objetivo abierto de alcanzar el nivel {level}.",
+      "goal_source": "Elegida porque cuenta para el objetivo abierto de mejores propuestas de la fuente «{source}».",
+      "goal_nudges": "Elegida porque cuenta para el objetivo abierto de necesitar menos órdenes de seguimiento.",
+      "goal": "Elegida porque cuenta para el objetivo abierto sobre {subject}.",
       "only": "Elegida porque es la única propuesta que puede empezar por sí sola ahora mismo.",
       "new": "Elegida porque aquí todavía no ha terminado ninguna ejecución de este tipo de trabajo.",
       "fewest": "Elegida porque aquí se han completado menos ejecuciones de este tipo. Hasta ahora: {n}.",
-      "uncertain": "Elegida porque el resultado de este tipo de trabajo es el más incierto aquí: {clean} de {n} ejecuciones fusionadas sin cambios.",
-      "unmastered": "Elegida porque cualquier otro tipo de trabajo que podría empezar ya está dominado aquí. Ejecuciones de este tipo terminadas hasta ahora: {n}.",
-      "mastered": "Elegida aunque este tipo de trabajo ya está dominado aquí ({clean} de las últimas {n} ejecuciones fusionadas sin cambios): nada más puede empezar por sí solo.",
+      "losing": "Elegida porque este tipo de trabajo está perdiendo terreno aquí: estaba dominado y ahora {clean} de sus últimas {n} ejecuciones se fusionaron sin cambios.",
+      "learning": "Elegida porque el historial de este tipo de trabajo es el que más se mueve aquí: {recent} de sus últimas {n} ejecuciones fusionadas sin cambios, frente a {before} de las {n} anteriores.",
+      "due": "Elegida para volver a mirar un trabajo dominado: {clean} de sus últimas {n} ejecuciones fusionadas sin cambios, y ninguna ha terminado desde hace {days} días. Una habilidad abandonada puede perderse.",
+      "mastered": "Elegida porque ahora mismo no se está aprendiendo nada aquí y este tipo de trabajo está dominado: {clean} de sus últimas {n} ejecuciones fusionadas sin cambios.",
+      "flat": "Elegida aunque este tipo de trabajo no muestra progreso de aprendizaje aquí ({clean} de {n} ejecuciones fusionadas sin cambios): nada más puede empezar por sí solo.",
       "order": "Elegida en el orden habitual: de cada tipo de trabajo que podría empezar se sabe lo mismo aquí. Ejecuciones terminadas de cada uno: {n}."
     },
     "status": {

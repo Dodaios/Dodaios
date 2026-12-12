@@ -693,12 +693,19 @@
     },
     "choice": {
       "sealed": "Gestartet, weil du es freigegeben hast.",
+      "lot": "Per Los gezogen unter den {n} Vorschlägen, die gerade von selbst starten dürfen: Jeder fünfte Start wird gelost, damit keine Art von Arbeit für immer liegen bleibt.",
+      "goal_level": "Gewählt, weil es auf das offene Ziel zählt, Stufe {level} zu erreichen.",
+      "goal_source": "Gewählt, weil es auf das offene Ziel zählt, dass die Quelle „{source}“ bessere Vorschläge macht.",
+      "goal_nudges": "Gewählt, weil es auf das offene Ziel zählt, mit weniger Folgeaufträgen auszukommen.",
+      "goal": "Gewählt, weil es auf das offene Ziel zu {subject} zählt.",
       "only": "Gewählt, weil es gerade der einzige Vorschlag ist, der von selbst starten darf.",
       "new": "Gewählt, weil hier noch kein Lauf dieser Art von Arbeit abgeschlossen ist.",
       "fewest": "Gewählt, weil es hier weniger abgeschlossene Läufe dieser Art gibt. Bisher waren es {n}.",
-      "uncertain": "Gewählt, weil der Ausgang dieser Art von Arbeit hier am unsichersten ist: {clean} von {n} Läufen unverändert gemergt.",
-      "unmastered": "Gewählt, weil jede andere Art von Arbeit, die starten könnte, hier beherrscht wird. Bisher abgeschlossene Läufe dieser Art: {n}.",
-      "mastered": "Gewählt, obwohl diese Art von Arbeit hier beherrscht wird ({clean} der letzten {n} Läufe unverändert gemergt): Nichts anderes darf von selbst starten.",
+      "losing": "Gewählt, weil diese Art von Arbeit hier an Boden verliert: Sie war beherrscht, jetzt wurden {clean} der letzten {n} Läufe unverändert gemergt.",
+      "learning": "Gewählt, weil sich die Bilanz dieser Art von Arbeit hier am stärksten bewegt: {recent} der letzten {n} Läufe unverändert gemergt, gegenüber {before} der {n} davor.",
+      "due": "Gewählt, um beherrschte Arbeit wieder anzusehen: {clean} der letzten {n} Läufe unverändert gemergt, seit {days} Tagen ist keiner mehr abgeschlossen. Was liegen bleibt, kann verlernt werden.",
+      "mastered": "Gewählt, weil hier gerade nichts gelernt wird und diese Art von Arbeit beherrscht ist: {clean} der letzten {n} Läufe unverändert gemergt.",
+      "flat": "Gewählt, obwohl diese Art von Arbeit hier keinen Lernfortschritt zeigt ({clean} von {n} Läufen unverändert gemergt): Nichts anderes darf von selbst starten.",
       "order": "In der üblichen Reihenfolge gewählt: Über jede Art von Arbeit, die starten könnte, ist hier gleich viel bekannt. Abgeschlossene Läufe je Art: {n}."
     },
     "status": {

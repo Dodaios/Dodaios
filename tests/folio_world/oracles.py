@@ -31,8 +31,12 @@ DECIDED: Final[frozenset[str]] = frozenset(
 UNWANTED: Final[frozenset[str]] = frozenset({"declined", "discarded"})
 #: "The person's own ideas are never rested" (and team talk always waits anyway).
 RESTED_SOURCES: Final[tuple[str, ...]] = ("issue", "scout", "signal", "idea")
-#: "A cell is mastered once 4 of its last 5 settled runs were merged unchanged".
+#: "A cell is mastered while 4 of its last 5 settled runs were merged unchanged and the
+#: newest of them was".
 MASTERED_OF, MASTERED_CLEAN = 5, 4
+#: "A kind of work whose newest 6 settled runs hold no clean merge rests ... for 14 days
+#: from its newest settled run" (#2346).
+CELL_REST_AFTER: Final[int] = 6
 #: "Learning progress of a cell compares how many of its last 4 settled runs were merged
 #: unchanged with the 4 before."
 PROGRESS_SPAN: Final[int] = 4
@@ -88,7 +92,32 @@ def clean(run: Run) -> bool:
 def mastered(outcomes: Sequence[str]) -> bool:
     """``outcomes`` newest first, as the record keeps them."""
     last = list(outcomes)[:MASTERED_OF]
-    return len(last) == MASTERED_OF and sum(1 for o in last if o == "clean") >= MASTERED_CLEAN
+    if len(last) != MASTERED_OF or last[0] != "clean":
+        return False
+    return sum(1 for o in last if o == "clean") >= MASTERED_CLEAN
+
+
+def losing(outcomes: Sequence[str]) -> bool:
+    """ "Losing ground": not mastered now, but mastered just before one of its last 5 settled
+    runs, that is with 1 to 5 of the newest left out (#2346)."""
+    if mastered(outcomes):
+        return False
+    for left_out in range(1, MASTERED_OF + 1):
+        if mastered(list(outcomes)[left_out:]):
+            return True
+    return False
+
+
+def cell_resting(outcomes: Sequence[str], ends: Sequence[int], moment: int) -> bool:
+    """Does a kind of work rest at ``moment``? ``outcomes`` and ``ends`` (when each settled
+    run ended) newest first, as the record keeps them."""
+    newest = list(outcomes)[:CELL_REST_AFTER]
+    if len(newest) < CELL_REST_AFTER:
+        return False
+    for outcome in newest:
+        if outcome == "clean":
+            return False
+    return moment < ends[0] + REST_MS
 
 
 def progress(outcomes: Sequence[str]) -> str:

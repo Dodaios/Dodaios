@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -266,7 +267,7 @@ def test_the_record_counts_how_the_runs_of_each_kind_of_work_ended() -> None:
         ended("gone", "nobody", "merged", 23),
     ]
     runs[0].data["nudges"], runs[1].data["nudges"], runs[2].data["nudges"] = 3, 1, 2
-    known = record.to_json(runs, proposals, {})
+    known = record.to_json(runs, proposals, {}, 30)
     fix, idea = known["cells"]
     assert (fix["source"], fix["kind"], fix["level"]) == ("scout", "fix", 1)
     assert {name: fix[name] for name in record.OUTCOMES} == {
@@ -324,14 +325,42 @@ def test_a_kind_of_work_is_mastered_after_four_clean_runs_of_the_last_five() -> 
     assert cell("cccc").mastered is False, "four runs are too few"
     assert cell("fcccc").mastered is True
     assert cell("ccccff").mastered is False, "the last five decide"
-    assert cell("cc").uncertainty == 0.5 and cell("cf").uncertainty == 0.0
+    assert cell("cccfc").mastered is True
+    assert cell("fccccf").mastered is False, "four of five, but not the newest"
+
+
+def test_mastered_work_that_slips_loses_ground_and_work_that_never_merges_rests() -> None:
+    proposals = [proposal("p")]
+
+    def shown(states: str, now: int = 100) -> dict[str, Any]:
+        (cell,) = record.to_json(history("p", states), proposals, {}, now)["cells"]
+        return cell
+
+    # Oldest first. Mastered after five clean runs; one failed run since, then two more.
+    assert (shown("ccccc")["mastered"], shown("ccccc")["standing"]) == (True, "")
+    assert (shown("cccccf")["mastered"], shown("cccccf")["standing"]) == (False, "losing")
+    assert shown("cccccfff")["standing"] == "losing"
+    assert shown("ccccf")["standing"] == "", "four clean runs were never mastered"
+    assert shown("cccccfffff" + "c")["standing"] == "", "six runs since it was mastered"
+    assert shown("cfcfcfcf")["standing"] == ""
+
+    # Six settled runs in a row without a clean merge: the kind of work rests, fourteen days
+    # from the newest of them, and a clean merge ends the rest.
+    assert shown("xfffr")["standing"] == "", "five are not enough"
+    assert shown("xfffrd")["standing"] == "resting", "corrected, failed, closed, declined"
+    assert shown("xfffrd", 6 + record.REST_MS)["standing"] == "", "fourteen days later"
+    assert shown("xfffrdc")["standing"] == ""
+    assert shown("cccccffffff")["standing"] == "resting", "a rest goes before losing ground"
+    found = record.cells(history("p", "ffffff"), {"p": proposals[0]})
+    assert record.resting_cells(found, 100) == {("scout", "fix", 1)}
+    assert record.resting_cells(found, 6 + record.REST_MS) == frozenset()
 
 
 def test_a_cell_names_its_last_five_settled_runs_the_newest_first() -> None:
     proposals = [proposal("p")]
 
     def last(states: str) -> list[dict[str, object]]:
-        (cell,) = record.to_json(history("p", states), proposals, {})["cells"]
+        (cell,) = record.to_json(history("p", states), proposals, {}, 10)["cells"]
         return cell["last"]
 
     # Oldest first: clean, corrected, failed, closed, declined, clean, clean.
@@ -348,7 +377,7 @@ def test_a_cell_names_its_last_five_settled_runs_the_newest_first() -> None:
     ]
     assert len(last("c" * 9)) == record.LAST_RUNS == 5
     held = [*history("p", "c"), ended("held", "p", "stopped", 9)]
-    (cell,) = record.to_json(held, proposals, {})["cells"]
+    (cell,) = record.to_json(held, proposals, {}, 10)["cells"]
     assert cell["last"] == [{"id": "p-1", "outcome": "clean", "at_ms": 1}], (
         "a stopped run is no end"
     )
@@ -486,7 +515,7 @@ def test_a_source_rests_after_three_unwanted_proposals_in_a_row(tmp_path: Path) 
     rest = record.resting(store, "k", 400)["scout"]
     assert (rest.since_ms, rest.until_ms) == (300, 300 + 14 * DAY)
     assert (rest.declined, rest.discarded) == (2, 1)
-    shown = record.to_json([], proposals, record.resting(store, "k", 400))["sources"][0]
+    shown = record.to_json([], proposals, record.resting(store, "k", 400), 400)["sources"][0]
     assert shown["rest"] == {
         "since_ms": 300,
         "until_ms": 300 + 14 * DAY,
@@ -567,11 +596,13 @@ async def test_folio_starts_nothing_from_a_rested_source(
     assert sealed is not None and sealed.proposal.id == waiting["id"] and sealed.reason == "sealed"
     world.store.update_proposal(waiting["id"], state="proposed", sealed=False)
 
-    # Fourteen days later Folio starts from the source again, in the old order.
+    # Fourteen days later Folio starts from the source again, in the old order (the lot,
+    # which would draw this start, is left out: the order is what is looked at here).
     later = loop.now_ms() + 14 * DAY + 1000
     monkeypatch.setattr(loop, "now_ms", lambda: later)
+    monkeypatch.setattr(choice, "LOT_ONE_IN", 10**9)
     back = world.folio._next()
-    assert back is not None and back.proposal.id == waiting["id"]
+    assert back is not None and back.proposal.id == waiting["id"] and not back.explored
 
 
 async def test_a_merge_brings_a_rested_source_back(world: World, tmp_path: Path) -> None:
@@ -772,53 +803,205 @@ async def test_goals_are_set_by_the_pass_and_shown_on_the_page(
 # ------------------------------------------------------------------ the choice
 
 
-def _candidate(ident: str, states: str | None, *, source: str = "scout", at: int = 0) -> Any:
-    """A proposal Folio may start; ``states`` is how the runs of its kind of work ended."""
-    offered = proposal(ident, source=source, kind=ident, at=at)
-    done = proposal(f"{ident}-done", source=source, kind=ident)
-    cells = record.cells(history(done.id, states or ""), {done.id: done})
+def _candidate(
+    ident: str,
+    states: str | None,
+    *,
+    source: str = "scout",
+    at: int = 0,
+    since: int = 1,
+    level: int = 1,
+) -> Any:
+    """A proposal Folio may start; ``states`` is how the runs of its kind of work ended, the
+    oldest first, the first of them at ``since``."""
+    offered = proposal(ident, source=source, kind=ident, at=at, level=level)
+    done = proposal(f"{ident}-done", source=source, kind=ident, level=level)
+    cells = record.cells(history(done.id, states or "", start=since), {done.id: done})
     project = SimpleNamespace(key="k")
     return choice.Candidate(offered, project, cells.get(record.cell_of(offered)))
 
 
-def test_the_kind_of_work_folio_knows_least_about_comes_first() -> None:
+def _pick(candidates: list[Any], **how: Any) -> choice.Choice:
+    picked = choice.choose(candidates, **{"now": 10, **how})
+    assert picked is not None
+    return picked
+
+
+def test_every_kind_of_work_is_tried_twice_before_any_is_preferred() -> None:
     known, thin, fresh = _candidate("a", "ccf"), _candidate("b", "c"), _candidate("c", None)
-    picked = choice.choose([known, thin, fresh])
-    assert picked is not None and picked.proposal.id == "c" and picked.reason == "new"
-    picked = choice.choose([known, thin])
-    assert picked is not None and picked.proposal.id == "b"
+    picked = _pick([known, thin, fresh])
+    assert picked.proposal.id == "c" and picked.reason == "new"
+    picked = _pick([known, thin])
+    assert picked.proposal.id == "b"
     assert (picked.reason, picked.fields) == ("fewest", {"n": 1})
-    alone = choice.choose([known])
-    assert alone is not None and alone.reason == "only"
+    assert _pick([known]).reason == "only"
     assert choice.choose([]) is None
 
 
-def test_among_equally_known_kinds_the_least_certain_outcome_comes_first() -> None:
-    sure, unsure = _candidate("a", "cccc"), _candidate("b", "cfcf", source="idea", at=9)
-    picked = choice.choose([sure, unsure])
-    assert picked is not None and picked.proposal.id == "b"
-    assert (picked.reason, picked.fields) == ("uncertain", {"clean": 2, "n": 4})
+def test_the_kind_of_work_whose_record_moves_the_most_comes_first() -> None:
+    # Oldest first: the newest two merged as built, none of the two before.
+    rising, still = _candidate("a", "ffcc"), _candidate("b", "cfcf", at=-1)
+    picked = _pick([still, rising])
+    assert picked.proposal.id == "a", "although the other is older"
+    assert (picked.reason, picked.fields) == ("learning", {"recent": 2, "before": 0, "n": 2})
+    # A fall counts like a rise: a skill being lost is progress to learn from too.
+    picked = _pick([still, _candidate("c", "ccff")])
+    assert picked.proposal.id == "c"
+    assert (picked.reason, picked.fields) == ("learning", {"recent": 0, "before": 2, "n": 2})
+    # The same progress, ended at the same time: the kind with fewer runs is less certain.
+    fewer, more = _candidate("d", "fcfc", since=5), _candidate("e", "fcfcfcfc", at=-1)
+    assert _pick([more, fewer]).proposal.id == "d"
 
-    # Nothing to tell them apart: the old order decides (the source, then the oldest).
+
+def test_work_still_being_learned_gains_weight_while_it_waits() -> None:
+    again = choice.LOOK_AGAIN_MS
+    lately = _candidate("a", "cfcf", since=again)
+    long_ago = _candidate("b", "cfcf", at=5)
+    picked = _pick([lately, long_ago], now=2 * again)
+    assert picked.proposal.id == "b" and picked.reason == "learning"
+
+
+def test_mastered_work_that_slips_comes_before_work_still_being_learned() -> None:
+    slipping, rising = _candidate("a", "cccccff", at=5), _candidate("b", "ffcc")
+    picked = _pick([rising, slipping])
+    assert picked.proposal.id == "a"
+    assert (picked.reason, picked.fields) == ("losing", {"clean": 3, "n": 5})
+    assert _pick([slipping, _candidate("c", "c", at=9)]).proposal.id == "c", (
+        "only a kind of work tried less than twice goes before it"
+    )
+
+
+def test_mastered_work_is_looked_at_again_after_twelve_days() -> None:
+    mastered, learning = _candidate("a", "fcccc"), _candidate("b", "cfcf")
+    soon = _pick([learning, mastered])
+    assert soon.proposal.id == "b", "a mastered kind waits while another is being learned"
+    later = _pick([learning, mastered], now=choice.LOOK_AGAIN_MS + 5)
+    assert later.proposal.id == "a"
+    assert (later.reason, later.fields) == ("due", {"clean": 4, "n": 5, "days": 12})
+    # Nothing but mastered kinds: the one left alone the longest.
+    both = _pick([_candidate("c", "ccccc", since=100), mastered], now=1_000)
+    assert both.proposal.id == "a"
+    assert (both.reason, both.fields) == ("mastered", {"clean": 4, "n": 5, "days": 0})
+
+
+def test_work_that_shows_no_learning_progress_comes_last() -> None:
+    noise = _candidate("a", "cfcfcfcfcf")  # ten runs, two of the newest four, two before
+    declined = _candidate("b", "dd")  # the coding agent declined every one
+    mastered = _candidate("c", "fcccc", at=5)
+    assert _pick([noise, declined, mastered]).proposal.id == "c"
+    picked = _pick([declined, noise])
+    assert picked.proposal.id == "a"
+    assert (picked.reason, picked.fields) == ("flat", {"clean": 5, "n": 10})
+    gaining = _candidate("d", "fcfcffcccf", at=5)  # three of the newest four, one before
+    picked = _pick([noise, gaining])
+    assert picked.proposal.id == "d" and picked.reason == "learning"
+
+
+def test_from_ten_runs_a_change_of_two_clean_merges_either_way_keeps_work_learning() -> None:
+    """#2346: learning progress counts in either direction, so a kind of work whose clean
+    merges fell is preferred again; ten runs on, a change of one either way is flat."""
+    # Oldest first; the clean merges among the newest 4 runs minus those among the 4 before.
+    changes = {
+        "fcfcffcccf": (2, "learning"),
+        "fcfcfffccf": (1, "flat"),  # one more: what a coin flip shows a third of the time
+        "cfcfcfcfcf": (0, "flat"),
+        "fcffccffcf": (-1, "flat"),
+        "cfccfcffcf": (-2, "learning"),  # a fall counts like a rise
+        "ffccfcffff": (-3, "learning"),
+    }
+    for states, (gained, kind) in changes.items():
+        cell = _candidate("a", states)
+        assert cell.cell.settled == choice.FLAT_AFTER and not cell.mastered
+        assert (cell.cell.change()[0], choice.standing(cell, 10)) == (gained, kind), states
+
+    # The one that fell comes before mastered work and before work with fewer runs that
+    # shows no change, and the journal says how it fell.
+    falling = _candidate("b", "ffccfcffff")
+    mastered = _candidate("c", "fcccc", at=-1)
+    slow = _candidate("d", "cff", at=-2)
+    picked = _pick([mastered, slow, falling])
+    assert picked.proposal.id == "b"
+    assert (picked.reason, picked.fields) == ("learning", {"recent": 0, "before": 3, "n": 4})
+
+
+def test_when_nothing_tells_them_apart_the_old_order_decides() -> None:
     older = _candidate("c", "cf", source="idea", at=1)
     newer = _candidate("d", "fc", source="idea", at=2)
     issue = _candidate("e", "cf", source="issue", at=3)
-    picked = choice.choose([newer, older])
-    assert picked is not None and picked.proposal.id == "c" and picked.reason == "order"
-    picked = choice.choose([newer, older, issue])
-    assert picked is not None and picked.proposal.id == "e"
+    picked = _pick([newer, older])
+    assert picked.proposal.id == "c" and (picked.reason, picked.fields) == ("order", {"n": 2})
+    assert _pick([newer, older, issue]).proposal.id == "e", "an issue before an idea"
 
 
-def test_a_mastered_kind_is_skipped_while_another_choice_exists() -> None:
-    mastered = _candidate("a", "ccccc")
-    busy = _candidate("b", "cfcfcfc")
-    picked = choice.choose([mastered, busy])
-    assert picked is not None and picked.proposal.id == "b", "although it has more runs"
-    assert (picked.reason, picked.fields) == ("unmastered", {"n": 7})
-    # Nothing but mastered kinds: one of them starts, the less certain one first.
-    both = choice.choose([mastered, _candidate("c", "fcccc", at=5)])
-    assert both is not None and both.proposal.id == "c"
-    assert (both.reason, both.fields) == ("mastered", {"clean": 4, "n": 5})
+def _goal(kind: str, subject: str, *, project: str = "k", state: str = "open") -> Goal:
+    return Goal(
+        id=f"g-{kind}",
+        project=project,
+        kind=kind,
+        subject=subject,
+        metric="clean_runs",
+        target=3,
+        span=5,
+        unit="runs",
+        state=state,
+    )
+
+
+def test_a_proposal_that_counts_toward_an_open_goal_goes_first() -> None:
+    fresh = _candidate("a", None)  # never tried: it would come first
+    idea = _candidate("b", "cfcfcfcfcf", source="idea")  # flat: it would come last
+    picked = _pick([fresh, idea], goals=[_goal("source", "idea")])
+    assert picked.proposal.id == "b"
+    assert (picked.reason, picked.fields) == ("goal_source", {"source": "idea"})
+
+    big = _candidate("c", "cfcfcfcfcf", level=2)
+    picked = _pick([fresh, big], goals=[_goal("level", "2")])
+    assert picked.proposal.id == "c"
+    assert (picked.reason, picked.fields) == ("goal_level", {"level": 3})
+
+    rising = _candidate("d", "ffcc", source="idea", at=5)
+    picked = _pick([fresh, idea, rising], goals=[_goal("source", "idea")])
+    assert picked.proposal.id == "d", "among those that count, where Folio learns the most"
+
+    # A goal every proposal counts toward tells none apart: the standing decides and says so.
+    picked = _pick([fresh, idea], goals=[_goal("nudges", "")])
+    assert picked.proposal.id == "a" and picked.reason == "new"
+    # Another project's goal and a settled goal count for nothing here.
+    for goal in (_goal("source", "idea", project="other"), _goal("source", "idea", state="met")):
+        assert _pick([fresh, idea], goals=[goal]).proposal.id == "a"
+
+
+def test_one_start_in_five_is_drawn_by_lot_among_all_and_marked() -> None:
+    pool = [_candidate("a", "ccccc"), _candidate("b", None), _candidate("c", "cfcfcfcfcf")]
+    picks = [_pick(pool, seed=seed) for seed in range(5_000)]
+    drawn = [picked for picked in picks if picked.explored]
+    assert abs(len(drawn) / len(picks) - 1 / choice.LOT_ONE_IN) < 0.02
+    assert all((picked.reason, picked.fields) == ("lot", {"n": 3}) for picked in drawn)
+    assert all(picked.reason != "lot" for picked in picks if not picked.explored)
+    each = Counter(picked.proposal.id for picked in drawn)
+    assert set(each) == {"a", "b", "c"}
+    assert min(each.values()) > len(drawn) / 4, "each about a third: the flat one too"
+    assert _pick(pool, seed=0) == _pick(pool, seed=0), "the same seed draws the same"
+    assert not _pick(pool).explored, "no seed, no lot"
+    assert not any(_pick(pool[:1], seed=seed).explored for seed in range(50)), (
+        "a single proposal is no lot"
+    )
+
+    # An open goal does not narrow the lot: it still draws among all that may start, also
+    # those that count toward no goal.
+    with_idea = [*pool, _candidate("d", "cf", source="idea")]
+    goal = [_goal("source", "idea")]
+    picks = [_pick(with_idea, goals=goal, seed=seed) for seed in range(2_000)]
+    drawn = [picked for picked in picks if picked.explored]
+    assert {picked.proposal.id for picked in drawn} == {"a", "b", "c", "d"}
+    assert all(picked.fields == {"n": 4} for picked in drawn)
+    assert all(picked.proposal.id == "d" for picked in picks if not picked.explored), (
+        "what is not drawn goes to the goal"
+    )
+
+
+def _declines(thread: FakeThread, sid: str, turn: str) -> None:
+    thread.say(sid, turn, "The project does this already. Nothing was changed.")
 
 
 async def test_folio_starts_the_least_known_kind_and_says_why(
@@ -838,10 +1021,7 @@ async def test_folio_starts_the_least_known_kind_and_says_why(
     assert chosen is not None and chosen.proposal.id == idea.id, "no run of that kind yet"
     assert chosen.reason == "new"
 
-    def declines(thread: FakeThread, sid: str, turn: str) -> None:
-        thread.say(sid, turn, "The project does this already. Nothing was changed.")
-
-    world.thread.script = [declines]
+    world.thread.script = [_declines]
     await world.folio.tick()
     await world.finish_runs()
     started = world.store.proposal(idea.id)
@@ -855,7 +1035,7 @@ async def test_folio_starts_the_least_known_kind_and_says_why(
     free = world.folio._next()
     assert free is not None and free.proposal.id == other.id
     await world.folio.seal(first.id)
-    world.thread.script = [declines]
+    world.thread.script = [_declines]
     await world.folio.tick()
     await world.finish_runs()
     sealed = world.store.proposal(first.id)
@@ -863,3 +1043,124 @@ async def test_folio_starts_the_least_known_kind_and_says_why(
     line = world.store.journal(sealed.run)[0]
     assert (line["kind"], line["text"]) == ("choice", "Started because you approved it.")
     assert world.store.proposal(other.id).state == "proposed", "the free one waits its turn"
+
+
+async def test_a_run_drawn_by_lot_is_marked_explored_and_says_so(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = await ready(world, tmp_path, mode=2)
+    _add(world, key, "Tidy the imports")
+    monkeypatch.setattr(choice, "LOT_ONE_IN", 1)  # every start by lot
+    world.thread.script = [_declines]
+    await world.folio.tick()
+    await world.finish_runs()
+    run = only_run(world)
+    assert run.data.get("explored") is True, "the run says it was drawn by lot"
+    line = world.store.journal(run.id)[0]
+    assert line["kind"] == "choice"
+    assert line["text"].startswith("Drawn by lot among the 2 proposals that may start")
+
+
+async def test_a_kind_of_work_that_never_merges_rests_until_the_person_seals_it(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = await ready(world, tmp_path, mode=2)
+    monkeypatch.setattr(loop, "MAX_AUTO_RUNS_PER_DAY", 99)
+    store = world.store
+    tidy = _add(world, key, "Tidy the imports")
+    for _ in range(record.CELL_REST_AFTER):
+        store.save_run(store.open_run(tidy, 2), state="failed")
+    again = _add(world, key, "Tidy the tests")  # the same kind of work: a scout's chore
+    mul = next(p for p in store.proposals(project=key) if p.title == "Add a mul function")
+    store.update_proposal(mul.id, state="discarded")
+    assert world.folio._next() is None, "neither chore starts by itself"
+
+    page = await world.folio.overview()
+    waiting = {p["id"]: p["needs_seal"] for p in page["proposals"] if p["state"] == "proposed"}
+    assert waiting == {tidy.id: True, again.id: True}, "the person can seal them"
+    chore = next(
+        cell
+        for known in page["record"]
+        if known["project"] == key
+        for cell in known["cells"]
+        if cell["kind"] == "chore"
+    )
+    assert (chore["failed"], chore["standing"]) == (record.CELL_REST_AFTER, "resting")
+
+    await world.folio.seal(again.id)
+    sealed = world.folio._next()
+    assert sealed is not None and sealed.proposal.id == again.id and sealed.reason == "sealed"
+    store.update_proposal(again.id, state="proposed", sealed=False)
+
+    # Fourteen days after its newest run the kind of work may start by itself again.
+    later = loop.now_ms() + record.REST_MS + 1000
+    monkeypatch.setattr(loop, "now_ms", lambda: later)
+    back = world.folio._next()
+    assert back is not None and back.proposal.id in {tidy.id, again.id}
+    # And the page, read at that moment, no longer shows it resting.
+    page = await world.folio.overview()
+    chore = next(
+        cell
+        for known in page["record"]
+        if known["project"] == key
+        for cell in known["cells"]
+        if cell["kind"] == "chore"
+    )
+    assert chore["standing"] == "", "the rest is over"
+
+
+async def test_folio_starts_what_an_open_goal_of_the_project_needs(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The goals the choice reads are the project's open goals in the store."""
+    key = await ready(world, tmp_path, mode=2)
+    monkeypatch.setattr(choice, "LOT_ONE_IN", 10**9)  # the lot is looked at elsewhere
+    idea = _add(world, key, "An idea", source="idea", kind="fix")
+    chosen = world.folio._next()
+    assert chosen is not None and chosen.proposal.id != idea.id, "a scout's before an idea"
+
+    world.store.open_goal(
+        Goal(
+            id="",
+            project=key,
+            kind="source",
+            subject="idea",
+            metric="clean_runs",
+            target=3,
+            span=5,
+            unit="runs",
+        )
+    )
+    chosen = world.folio._next()
+    assert chosen is not None and chosen.proposal.id == idea.id
+    assert (chosen.reason, chosen.fields) == ("goal_source", {"source": "idea"})
+
+
+async def test_folio_looks_at_mastered_work_again_by_the_clock_of_the_choice(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The choice reads how long each kind of work has waited at the moment it is made."""
+    key = await ready(world, tmp_path, mode=2)
+    monkeypatch.setattr(loop, "MAX_AUTO_RUNS_PER_DAY", 99)
+    monkeypatch.setattr(choice, "LOT_ONE_IN", 10**9)  # the lot is looked at elsewhere
+    store = world.store
+    mul = next(p for p in store.proposals(project=key) if p.title == "Add a mul function")
+    done = _add(world, key, "Done", kind="feature")  # a scout's feature, as mul is
+    for _ in range(record.MASTERED_SPAN):
+        store.save_run(store.open_run(done, 2), state="merged", stage="done")
+    store.update_proposal(done.id, state="merged")
+    tried = _add(world, key, "Tried", source="idea", kind="test")
+    for _ in range(choice.TRY_FIRST):
+        store.save_run(store.open_run(tried, 2), state="failed")
+    store.update_proposal(tried.id, state="failed")
+    learning = _add(world, key, "Another test", source="idea", kind="test")
+
+    soon = world.folio._next()
+    assert soon is not None and soon.proposal.id == learning.id, "mastered work waits"
+    assert soon.reason == "learning"
+
+    later = loop.now_ms() + choice.LOOK_AGAIN_MS + 1000
+    monkeypatch.setattr(loop, "now_ms", lambda: later)
+    due = world.folio._next()
+    assert due is not None and due.proposal.id == mul.id, "twelve days on it is looked at"
+    assert (due.reason, due.fields["days"]) == ("due", 12)

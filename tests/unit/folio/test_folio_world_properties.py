@@ -95,7 +95,7 @@ def test_counts_are_never_negative_and_are_what_happened(plan: Plan) -> None:
         runs, by_id = claims.facts(trace, project)
         proposals = list(by_id.values())
         rests = record.resting(claims.store_of(trace), project, trace.moments[-1])
-        shown = record.to_json(runs, proposals, rests)
+        shown = record.to_json(runs, proposals, rests, trace.moments[-1])
         assert all(number >= 0 for number in _numbers(shown))
         for cell in shown["cells"]:
             assert sum(cell[name] for name in record.OUTCOMES) == cell["settled"]
@@ -119,6 +119,7 @@ def test_a_cell_is_mastered_only_with_4_of_its_last_5(plan: Plan) -> None:
         runs, by_id = claims.facts(trace, project)
         for cell in record.cells(runs, by_id).values():
             assert cell.mastered == oracles.mastered(cell.outcomes)
+            assert cell.losing == oracles.losing(cell.outcomes)
             assert cell.progress()["verdict"] == oracles.progress(cell.outcomes)
 
 
@@ -147,6 +148,46 @@ def test_mastered_and_progress_over_any_outcomes(outcomes: list[str]) -> None:
     cell = record.Cell("issue", "fix", 1, outcomes=tuple(outcomes))
     assert cell.mastered == oracles.mastered(outcomes)
     assert cell.progress()["verdict"] == oracles.progress(outcomes)
+
+
+_ANY_OUTCOMES = st.lists(st.sampled_from(record.OUTCOMES), max_size=14)
+#: Outcomes whose newest runs hold no clean merge, then any: the rest is met as often as not.
+_NO_CLEAN_FIRST = st.builds(
+    lambda newest, older: newest + older,
+    st.lists(st.sampled_from([o for o in record.OUTCOMES if o != "clean"]), min_size=5, max_size=8),
+    st.lists(st.sampled_from(record.OUTCOMES), max_size=6),
+)
+#: A window that was mastered (its first clean, 4 of 5 clean), then 1 to 6 runs of any kind:
+#: losing ground within 5 of them, and no longer after 6.
+_SLIPPED = st.builds(
+    lambda newest, window, older: newest + ["clean", *window] + older,
+    st.lists(st.sampled_from(record.OUTCOMES), min_size=1, max_size=6),
+    st.sampled_from(record.OUTCOMES).flatmap(lambda x: st.permutations(["clean"] * 3 + [x])),
+    st.lists(st.sampled_from(record.OUTCOMES), max_size=3),
+)
+#: How long after the newest end the cell is looked at, its rest's last moment and the first
+#: after it among them.
+_WAITED = st.one_of(
+    st.sampled_from((0, oracles.REST_MS - 1, oracles.REST_MS, 2 * oracles.REST_MS)),
+    st.integers(0, 3 * oracles.REST_MS),
+)
+
+
+@RECORDS
+@given(st.one_of(_ANY_OUTCOMES, _NO_CLEAN_FIRST, _SLIPPED), _WAITED)
+def test_losing_ground_and_resting_over_any_outcomes(outcomes: list[str], waited: int) -> None:
+    """#2346: a cell loses ground and rests as the doc says, and the page is told so."""
+    ends = tuple(1_000 * (len(outcomes) - n) for n in range(len(outcomes)))
+    cell = record.Cell("issue", "fix", 1, outcomes=tuple(outcomes), ended_ms=ends)
+    now = (ends[0] if ends else 0) + waited
+    assert cell.losing == oracles.losing(outcomes)
+    assert not (cell.losing and cell.mastered), "a cell losing ground is no longer mastered"
+    assert cell.resting(now) == oracles.cell_resting(outcomes, ends, now)
+    want = "resting" if cell.resting(now) else "losing" if cell.losing else ""
+    assert cell.to_json(now)["standing"] == want
+    gained, span = cell.change()
+    assert span == min(oracles.PROGRESS_SPAN, len(outcomes) // 2)
+    assert abs(gained) <= span
 
 
 @st.composite
