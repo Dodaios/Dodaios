@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Scene 24 — Dodaios Flat Matte Vector Outro Sting</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      /* 100% mathematically flat matte #0A0A0A (RGB std dev = [0, 0, 0]) — ZERO glow, ZERO gradient */
+      .sting-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #0a0a0a;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .sting-lockup {
+        display: inline-flex;
+        align-items: center;
+        gap: 34px;
+        will-change: transform, opacity;
+      }
+
+      .sting-mark {
+        width: 136px;
+        height: 136px;
+        flex-shrink: 0;
+        will-change: transform, opacity;
+      }
+
+      .sting-word-mask {
+        overflow: hidden;
+      }
+
+      /* Pixelify Sans used strictly for the DODAIOS wordmark — 100% flat, zero text/drop shadow */
+      .sting-wordmark {
+        font-family: var(--font-pixel);
+        font-weight: 700;
+        font-size: 116px;
+        line-height: 1;
+        letter-spacing: 6px;
+        color: #fafafa;
+        white-space: nowrap;
+        will-change: transform, opacity;
+      }
+
+      .sting-url {
+        margin-top: 32px;
+        font-family: var(--font-mono);
+        font-size: 20px;
+        font-weight: 500;
+        letter-spacing: 0.04em;
+        color: #8a8a8a;
+        will-change: opacity;
+      }
+
+      .fade-veil {
+        position: absolute;
+        inset: 0;
+        background: #000000;
+        opacity: 0;
+        pointer-events: none;
+        z-index: 50;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="sting-stage">
+      <div class="sting-lockup">
+        <div
+          class="sting-mark"
+          id="sting-mark"
+          data-dodaios-logo
+          data-logo-size="136"
+          data-logo-variant="flat-gold"
+        ></div>
+        <div class="sting-word-mask">
+          <div class="sting-wordmark" id="sting-wordmark">DODAIOS</div>
+        </div>
+      </div>
+
+      <div class="sting-url" id="sting-url">dodaios.ai</div>
+      <div class="fade-veil" id="fade-veil"></div>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+        const markEl = document.getElementById("sting-mark");
+        const wordEl = document.getElementById("sting-wordmark");
+        const urlEl = document.getElementById("sting-url");
+        const veilEl = document.getElementById("fade-veil");
+
+        window.registerScene(function (t, duration) {
+          const dur = Math.max(1.0, duration || 2.0);
+          const fadeDur = 0.2;
+
+          // Mark starts centered, then slides smoothly left over 220ms; wordmark enters strictly after
+          // t=0.22s once markEl.right (781.8px) has cleared .sting-word-mask.left (789.4px) by +7.6px.
+          const revealP = MC.EASE_SMOOTH(MC.remap(t, 0.14, 0.36));
+          const markShift = MC.lerp(245, 0, revealP);
+          markEl.style.opacity = "1";
+          markEl.style.transform = "translate3d(" + markShift.toFixed(2) + "px, 0, 0)";
+
+          const wordP = MC.EASE_SMOOTH(MC.remap(t, 0.22, 0.36));
+          wordEl.style.opacity = MC.clamp01(MC.remap(t, 0.22, 0.34)).toFixed(3);
+          wordEl.style.transform =
+            "translate3d(" + MC.lerp(-24, 0, wordP).toFixed(2) + "px, 0, 0)";
+
+          const urlP = MC.EASE_SMOOTH(MC.remap(t, 0.34, 0.54));
+          urlEl.style.opacity = urlP.toFixed(3);
+
+          // Clean 200ms fade to pure black at end of 2.000s sting
+          const fadeStart = Math.max(0.5, dur - fadeDur);
+          const fadeP = MC.clamp01((t - fadeStart) / fadeDur);
+          veilEl.style.opacity = fadeP.toFixed(3);
+
+          return "s24:" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>

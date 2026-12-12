@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Dodaios Terminal Renderer — RSI Proofs &amp; Honest Install Commands</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      .term-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #0a0a0a;
+      }
+
+      /* Native 1.00x terminal window — ZERO CSS scale() overflow clipping!
+       * Framed cleanly at 1808x924 (56px side margins, 44px top margin, 112px bottom safe zone).
+       */
+      .term-window {
+        position: absolute;
+        left: 56px;
+        top: 44px;
+        width: 1808px;
+        height: 924px;
+        border-radius: 10px;
+        background: #0d0d0d;
+        border: 1px solid #262626;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      /* Full-bleed variant for scene_03_p2_verify (already framed inside pillar_02.png cutout) */
+      .term-stage.is-pillar-fill .term-window {
+        left: 0;
+        top: 0;
+        width: 1920px;
+        height: 1080px;
+        border-radius: 0;
+        border: none;
+        box-shadow: none;
+      }
+
+      .term-bar {
+        height: 44px;
+        padding: 0 24px;
+        background: #181818;
+        border-bottom: 1px solid #262626;
+        display: flex;
+        align-items: center;
+        justify-content: flex-start;
+        flex-shrink: 0;
+      }
+
+      .term-bar-title {
+        font-family: var(--font-mono);
+        font-size: 16px;
+        font-weight: 500;
+        color: #a3a3a3;
+      }
+
+      .term-body {
+        position: relative;
+        flex: 1;
+        padding: 44px 52px;
+        font-family: var(--font-mono);
+        font-variant-ligatures: none;
+        color: #fafafa;
+        overflow: hidden;
+      }
+
+      .term-stage.is-pillar-fill .term-body {
+        padding: 56px 64px;
+      }
+
+      .cmd-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        margin-bottom: 28px;
+      }
+
+      .cmd-row {
+        display: flex;
+        align-items: baseline;
+        gap: 14px;
+        line-height: 1.42;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+
+      .prompt-sym {
+        color: #ffd60a;
+        font-weight: 700;
+        flex-shrink: 0;
+      }
+
+      .cmd-text {
+        color: #ffffff;
+        font-weight: 600;
+      }
+
+      .caret {
+        display: inline-block;
+        width: 0.56em;
+        height: 1.04em;
+        vertical-align: -0.14em;
+        margin-left: 3px;
+        background: #fafafa;
+      }
+
+      .stdout-lines {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        z-index: 2;
+      }
+
+      .out-line {
+        position: relative;
+        white-space: pre;
+        line-height: 1.5;
+        color: #e5e5e5;
+      }
+
+      .out-line--wrap {
+        white-space: pre-wrap;
+      }
+
+      .out-line--header {
+        color: #ffd60a;
+        font-weight: 700;
+        padding-bottom: 6px;
+      }
+
+      .out-line--night {
+        color: #ffd60a;
+        font-weight: 700;
+        margin-top: 8px;
+      }
+
+      .out-line--ok {
+        color: #e5e5e5;
+      }
+
+      .out-line--warn {
+        color: #e5e5e5;
+      }
+
+      .out-line--muted {
+        color: #737373;
+      }
+
+      .out-line--dim {
+        color: #a3a3a3;
+      }
+
+      .out-line--final {
+        color: #ffffff;
+        font-weight: 700;
+        margin-top: 10px;
+      }
+
+      /* Column highlight layer positioned strictly behind stdout text via DOM Range rects */
+      .col-hl-layer {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        z-index: 1;
+      }
+
+      /* Plain understated bottom-left caveat for rsi_report (outside bottom-right player danger zone) */
+      .report-caveat {
+        position: absolute;
+        left: 64px;
+        top: 992px;
+        font-family: var(--font-sans);
+        font-size: 22px;
+        font-weight: 500;
+        color: #a3a3a3;
+        z-index: 40;
+        will-change: opacity;
+      }
+
+      /* Plain understated bottom-left caveat for rsi_night (matches .report-caveat, x_max<=910px, 0px in x>1350,y>960) */
+      .night-caveat {
+        position: absolute;
+        left: 64px;
+        top: 992px;
+        text-align: left;
+        font-family: var(--font-sans);
+        font-size: 22px;
+        font-weight: 500;
+        color: #a3a3a3;
+        z-index: 40;
+        will-change: opacity, transform;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="term-stage" id="term-stage">
+      <div class="term-window">
+        <div class="term-bar">
+          <span class="term-bar-title" id="term-bar-title">dodaios &mdash; zsh</span>
+        </div>
+
+        <div class="term-body" id="term-body">
+          <div class="col-hl-layer" id="col-hl-layer"></div>
+          <div class="cmd-stack" id="cmd-stack"></div>
+          <div class="stdout-lines" id="stdout-lines"></div>
+        </div>
+      </div>
+
+      <!-- Bottom-left crisp off-white SpeedBadge (used only in rsi_night) -->
+      <div class="speed-badge" id="speed-badge" style="opacity: 0">
+        <div
+          class="speed-badge__logo"
+          data-dodaios-logo
+          data-logo-size="44"
+          data-logo-variant="black"
+        ></div>
+        <div class="speed-badge__label">
+          <span class="speed-badge__glyph" id="sb-glyph"></span>
+          <span class="speed-badge__text" id="sb-text">x8</span>
+        </div>
+      </div>
+
+      <div class="report-caveat" id="report-caveat" style="opacity: 0">
+        Lead-delegated coding runs only
+      </div>
+
+      <div class="night-caveat" id="night-caveat" style="opacity: 0">
+        No fine-tuning &nbsp;&middot;&nbsp; No code self-editing &nbsp;&middot;&nbsp; Runs idle on subscription or local model
+      </div>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+
+        const DEFAULT_TRANSCRIPTS = {
+          rsi_bench: [
+            "Seed suite, recall: 330 tasks. A score is the share of messages for which the model got the memory it needed (or nothing, when it needed none).",
+            "split     tasks  score  tokens/task",
+            "practice  153    0.833  123",
+            "select    84     0.863  120",
+            "guard     39     0.897  100",
+            "sealed    54     0.815  116",
+          ].join("\n"),
+          rsi_night: [
+            "Night 1",
+            "  Proposed recall.min_score = 8.0: on the practice tasks: +0.129 score, 75% dearer (12.0 -> 8.0, best of 83 moves).",
+            "  Measured recall.min_score: admitted, better on 84 tasks [+0.119, between +0.020 and +0.210].",
+            "  Learned advantage in recall: -0.037 (now 0.778, as shipped 0.815, 54 sealed tasks; prompt 116 -> 32 tokens per task).",
+            "Night 2",
+            "  Checked recall.min_score: kept (held on 39 guard tasks).",
+            "  Proposed recall.min_score = 4.0: on the practice tasks: +0.113 score, 105% dearer (8.0 -> 4.0, best of 87 moves).",
+            "  Measured recall.min_score: declined, no gain, and it costs 169% more [+0.113, between -0.005 and +0.285].",
+            "  Learned advantage in recall: -0.037 (now 0.778, as shipped 0.815, 54 sealed tasks; prompt 116 -> 32 tokens per task).",
+            "Night 3",
+            "  Proposed recall.min_score = 6.0: on the practice tasks: +0.078 score, 31% dearer (8.0 -> 6.0, best of 86 moves).",
+            "  Measured recall.min_score: declined, no gain, and it costs 58% more [+0.059, between -0.050 and +0.155].",
+            "  Learned advantage in recall: -0.037 (now 0.778, as shipped 0.815, 54 sealed tasks; prompt 116 -> 32 tokens per task).",
+            'In effect now: {"recall.min_score": 8.0}',
+          ].join("\n"),
+          rsi_report: [
+            "domain  model            harness           runs  done  error  cancelled  open  min  scanned  violations  unattributed  merged  ci ok  ci red",
+            "python  runner-a-code    cli-runner-a 2.1  7     7     0      0          0     2.2  7        1           0             6       6      1",
+            "python  acp-runtime-v2   acp-runtime 1.4   4     4     0      0          0     2.4  4        1           0             3       3      1",
+            "docs    custom-cli-lint  custom-cli 1.0    3     3     0      0          0     1.2  3        0           0             3       3      0",
+            "14 run(s) in 3 cell(s).",
+          ].join("\n"),
+        };
+
+        // 100% honest install commands — all 4 cuts show real verified CLI commands ONLY
+        // (zero fabricated [OK] logs, zero truncated output, zero competitor CLI brand names).
+        const INSTALL_CUTS = [
+          {
+            barTitle: "zsh — macOS & Linux",
+            prompt: "$",
+            cmds: [
+              "curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash",
+            ],
+            showDoctor: false,
+          },
+          {
+            barTitle: "PowerShell — Windows",
+            prompt: "PS>",
+            cmds: [
+              "irm https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.ps1 | iex",
+            ],
+            showDoctor: false,
+          },
+          {
+            barTitle: "ssh vps — Headless Server",
+            prompt: "$",
+            cmds: [
+              "curl -fsSL https://raw.githubusercontent.com/Dodaios/Dodaios/main/install/install.sh | bash -s -- --headless",
+              "dodaios serve",
+            ],
+            showDoctor: false,
+          },
+          {
+            barTitle: "zsh — pipx & doctor",
+            prompt: "$",
+            cmds: ["pipx install dodaios", "dodaios --doctor"],
+            showDoctor: false,
+            highlightToken: "--doctor",
+          },
+        ];
+
+        const stageEl = document.getElementById("term-stage");
+        const barTitleEl = document.getElementById("term-bar-title");
+        const termBodyEl = document.getElementById("term-body");
+        const colHlLayerEl = document.getElementById("col-hl-layer");
+        const cmdStackEl = document.getElementById("cmd-stack");
+        const stdoutEl = document.getElementById("stdout-lines");
+        const speedBadgeEl = document.getElementById("speed-badge");
+        const sbGlyphEl = document.getElementById("sb-glyph");
+        const sbTextEl = document.getElementById("sb-text");
+        const reportCaveatEl = document.getElementById("report-caveat");
+        const nightCaveatEl = document.getElementById("night-caveat");
+
+        let _builtKey = "";
+        let _cmdSlots = [];
+        let _lineEls = [];
+        let _inlineHls = [];
+        let _colHls = [];
+
+        function createCmdRow(promptStr, fontSizePx) {
+          const row = document.createElement("div");
+          row.className = "cmd-row";
+          row.style.fontSize = fontSizePx + "px";
+
+          const sym = document.createElement("span");
+          sym.className = "prompt-sym";
+          sym.textContent = promptStr;
+
+          const textWrap = document.createElement("span");
+          const txt = document.createElement("span");
+          txt.className = "cmd-text";
+          const caret = document.createElement("span");
+          caret.className = "caret";
+          caret.style.opacity = "0";
+          textWrap.appendChild(txt);
+          textWrap.appendChild(caret);
+
+          row.appendChild(sym);
+          row.appendChild(textWrap);
+          return { row: row, txt: txt, caret: caret };
+        }
+
+        function appendHighlightedPhrase(container, line, phrase, hlClass) {
+          const idx = line.indexOf(phrase);
+          if (idx < 0) {
+            container.textContent = line;
+            return null;
+          }
+          const before = line.slice(0, idx);
+          const match = line.slice(idx, idx + phrase.length);
+          const after = line.slice(idx + phrase.length);
+
+          if (before) container.appendChild(document.createTextNode(before));
+
+          const wrap = document.createElement("span");
+          wrap.className = "marker-inline";
+
+          const bg = document.createElement("span");
+          bg.className = "marker-inline__bg " + hlClass;
+          bg.style.opacity = "0";
+
+          const fg = document.createElement("span");
+          fg.className = "marker-inline__text";
+          fg.textContent = match;
+
+          wrap.appendChild(bg);
+          wrap.appendChild(fg);
+          container.appendChild(wrap);
+
+          if (after) container.appendChild(document.createTextNode(after));
+          return bg;
+        }
+
+        /* Measure exact DOM bounding rects for column highlights (never drifts with font size). */
+        function measureReportColumns(lineEls, headerStr, colDefs) {
+          colHlLayerEl.replaceChildren();
+          const bars = [];
+          if (lineEls.length < 2) return bars;
+
+          const bodyRect = termBodyEl.getBoundingClientRect();
+          const headerNode = lineEls[0].firstChild;
+          if (!headerNode || headerNode.nodeType !== Node.TEXT_NODE) return bars;
+
+          // Highlight header through last table data row (exclude trailing "14 run(s)..." summary)
+          const lastDataIdx = lineEls.length >= 3 ? lineEls.length - 2 : lineEls.length - 1;
+          const topRect = lineEls[0].getBoundingClientRect();
+          const botRect = lineEls[lastDataIdx].getBoundingClientRect();
+          const colTop = topRect.top - bodyRect.top - 4;
+          const colHeight = botRect.bottom - topRect.top + 8;
+
+          for (let i = 0; i < colDefs.length; i++) {
+            const def = colDefs[i];
+            const colIdx = headerStr.indexOf(def.token);
+            if (colIdx < 0) continue;
+
+            const range = document.createRange();
+            range.setStart(headerNode, colIdx);
+            range.setEnd(headerNode, colIdx + def.token.length);
+            const r = range.getBoundingClientRect();
+
+            const bar = document.createElement("div");
+            bar.className = "highlight-bar " + def.colorClass;
+            bar.style.left = (r.left - bodyRect.left - 8).toFixed(1) + "px";
+            bar.style.top = colTop.toFixed(1) + "px";
+            bar.style.width = (r.width + 16).toFixed(1) + "px";
+            bar.style.height = colHeight.toFixed(1) + "px";
+            bar.style.opacity = "0";
+            colHlLayerEl.appendChild(bar);
+            bars.push(bar);
+          }
+          return bars;
+        }
+
+        function buildStandardMode(mode, transcript) {
+          const key = mode + "::" + transcript;
+          if (_builtKey === key) return;
+          _builtKey = key;
+
+          cmdStackEl.replaceChildren();
+          stdoutEl.replaceChildren();
+          colHlLayerEl.replaceChildren();
+          _cmdSlots = [];
+          _lineEls = [];
+          _inlineHls = [];
+          _colHls = [];
+
+          const isPillar = mode === "scene_03_p2_verify";
+          stageEl.classList.toggle("is-pillar-fill", isPillar);
+
+          const rawLines = transcript.replace(/\r\n/g, "\n").trimEnd().split("\n");
+
+          if (mode === "rsi_bench") {
+            barTitleEl.textContent = "dodaios — zsh";
+            const slot = createCmdRow("$", 30);
+            cmdStackEl.appendChild(slot.row);
+            _cmdSlots.push(slot);
+
+            stdoutEl.style.fontSize = "30px";
+            stdoutEl.style.gap = "18px";
+
+            rawLines.forEach(function (line, idx) {
+              const div = document.createElement("div");
+              let cls = "out-line";
+              if (idx === 0) cls += " out-line--wrap out-line--dim";
+              else if (idx === 1) cls += " out-line--header";
+              div.className = cls;
+
+              if (idx >= 2) {
+                const m = line.match(/\b0\.\d{3}\b/);
+                if (m) {
+                  const bg = appendHighlightedPhrase(div, line, m[0], "highlight-bar--blue");
+                  if (bg) _inlineHls.push({ el: bg, idx: idx - 2 });
+                } else {
+                  div.textContent = line;
+                }
+              } else {
+                div.textContent = line;
+              }
+              stdoutEl.appendChild(div);
+              _lineEls.push(div);
+            });
+          } else if (mode === "rsi_night") {
+            barTitleEl.textContent = "dodaios — zsh";
+            const slot = createCmdRow("$", 26);
+            cmdStackEl.appendChild(slot.row);
+            _cmdSlots.push(slot);
+
+            stdoutEl.style.fontSize = "22px";
+            stdoutEl.style.gap = "7px";
+
+            const PHRASE_RULES = [
+              { phrase: "admitted, better on 84 tasks", cls: "highlight-bar--green", order: 0 },
+              { phrase: "kept (held on 39 guard tasks)", cls: "highlight-bar--green", order: 1 },
+              { phrase: "declined, no gain", cls: "highlight-bar--amber", order: 2 },
+              { phrase: '{"recall.min_score": 8.0}', cls: "highlight-bar--gold", order: 3 },
+            ];
+            let declineSeen = 0;
+
+            rawLines.forEach(function (line) {
+              const div = document.createElement("div");
+              let cls = "out-line";
+              if (/^Night\s+\d+/.test(line)) {
+                cls += " out-line--night";
+              } else if (line.includes("Learned advantage in recall:")) {
+                cls += " out-line--muted";
+              } else if (line.startsWith("In effect now:")) {
+                cls += " out-line--final";
+              } else if (line.includes("Proposed ")) {
+                cls += " out-line--dim";
+              }
+              div.className = cls;
+
+              let matchedRule = null;
+              for (let r = 0; r < PHRASE_RULES.length; r++) {
+                if (line.includes(PHRASE_RULES[r].phrase)) {
+                  matchedRule = PHRASE_RULES[r];
+                  break;
+                }
+              }
+
+              if (matchedRule) {
+                const bg = appendHighlightedPhrase(div, line, matchedRule.phrase, matchedRule.cls);
+                if (bg) {
+                  let order = matchedRule.order;
+                  if (matchedRule.phrase === "declined, no gain") {
+                    order = 2 + declineSeen * 0.45;
+                    declineSeen += 1;
+                  }
+                  _inlineHls.push({ el: bg, order: order });
+                }
+              } else {
+                div.textContent = line;
+              }
+              stdoutEl.appendChild(div);
+              _lineEls.push(div);
+            });
+          } else if (mode === "rsi_report" || mode === "scene_03_p2_verify") {
+            barTitleEl.textContent = "dodaios — zsh";
+            const slot = createCmdRow("$", isPillar ? 30 : 28);
+            cmdStackEl.appendChild(slot.row);
+            _cmdSlots.push(slot);
+
+            // Exact fit for 140-char rsi_report table with >= 80px safe horizontal margin
+            stdoutEl.style.fontSize = isPillar ? "20.5px" : "19.5px";
+            stdoutEl.style.gap = isPillar ? "18px" : "16px";
+
+            rawLines.forEach(function (line, idx) {
+              const div = document.createElement("div");
+              let cls = "out-line";
+              if (idx === 0) cls += " out-line--header";
+              else if (idx === rawLines.length - 1) cls += " out-line--final";
+              div.className = cls;
+              div.textContent = line;
+              stdoutEl.appendChild(div);
+              _lineEls.push(div);
+            });
+
+            const colDefs = isPillar
+              ? [
+                  { token: "scanned", colorClass: "highlight-bar--gold" },
+                  { token: "violations", colorClass: "highlight-bar--gold" },
+                  { token: "ci ok", colorClass: "highlight-bar--green" },
+                ]
+              : [
+                  { token: "scanned", colorClass: "highlight-bar--gold" },
+                  { token: "violations", colorClass: "highlight-bar--gold" },
+                  { token: "ci ok", colorClass: "highlight-bar--gold" },
+                ];
+            _colHls = measureReportColumns(_lineEls, rawLines[0] || "", colDefs);
+          }
+        }
+
+        function renderStandard(mode, t, dur, cfg) {
+          const transcript =
+            cfg.transcript ||
+            DEFAULT_TRANSCRIPTS[mode === "scene_03_p2_verify" ? "rsi_report" : mode] ||
+            "";
+          buildStandardMode(mode, transcript);
+
+          let cmd = "python -m dodaios.rsi.bench";
+          if (mode === "rsi_night") {
+            cmd = "python -m dodaios.rsi.night --sandbox --plant recall.min_score=12 --nights 3";
+          } else if (mode === "rsi_report" || mode === "scene_03_p2_verify") {
+            cmd = "python -m dodaios.rsi.report";
+          }
+
+          const isPillar = mode === "scene_03_p2_verify";
+          const typeStart = isPillar ? 0.0 : 0.25;
+          const typeEnd = isPillar
+            ? 0.55
+            : mode === "rsi_night"
+              ? Math.min(3.3, dur * 0.18)
+              : Math.min(2.2, dur * 0.18);
+          const enterAt = typeEnd + (isPillar ? 0.12 : 0.25);
+
+          const slot = _cmdSlots[0];
+          slot.txt.textContent = MC.typedSlice(cmd, t, typeStart, typeEnd);
+          const isTyping = t >= typeStart && t <= typeEnd;
+          slot.caret.style.opacity = t < enterAt && MC.caretVisible(t, isTyping) ? "1" : "0";
+
+          reportCaveatEl.style.opacity = "0";
+          nightCaveatEl.style.opacity = "0";
+
+          if (mode === "rsi_bench") {
+            speedBadgeEl.style.opacity = "0";
+            for (let i = 0; i < _lineEls.length; i++) {
+              const showAt = enterAt + 0.12 + i * 0.09;
+              _lineEls[i].style.opacity = t >= showAt ? "1" : "0";
+            }
+            for (let k = 0; k < _inlineHls.length; k++) {
+              const item = _inlineHls[k];
+              MC.applyHighlightBar(item.el, t, enterAt + 1.05 + item.idx * 0.55, dur, 0.233, 0.2);
+            }
+          } else if (mode === "rsi_night") {
+            const rampStart = enterAt + 0.15;
+            const rampEnd = Math.max(rampStart + 3.0, dur * 0.58);
+            MC.applySpeedBadge(speedBadgeEl, sbGlyphEl, sbTextEl, t, {
+              startT: rampStart,
+              flipT: rampEnd,
+              fastLabel: "x8",
+              inDur: 0.25,
+              flipHold: 0.65,
+              outDur: 0.22,
+            });
+
+            const n = _lineEls.length;
+            for (let i = 0; i < n; i++) {
+              const lineT = MC.lerp(rampStart + 0.15, rampEnd - 0.12, i / Math.max(1, n - 1));
+              _lineEls[i].style.opacity = t >= lineT ? "1" : "0";
+            }
+            for (let k = 0; k < _inlineHls.length; k++) {
+              const item = _inlineHls[k];
+              const hlStart = rampEnd + 0.25 + item.order * 0.65;
+              MC.applyHighlightBar(item.el, t, hlStart, dur, 0.233, 0.2);
+            }
+
+            // Clean bottom-left caveat line appears once SpeedBadge has exited cleanly
+            const cavStart = Math.max(rampEnd + 1.5, dur * 0.72);
+            const cavP = MC.EASE_SMOOTH(MC.remap(t, cavStart, cavStart + 0.32));
+            nightCaveatEl.style.opacity = cavP.toFixed(3);
+            nightCaveatEl.style.transform =
+              "translate3d(0, " + MC.lerp(8, 0, cavP).toFixed(2) + "px, 0)";
+          } else if (mode === "rsi_report" || mode === "scene_03_p2_verify") {
+            speedBadgeEl.style.opacity = "0";
+            for (let i = 0; i < _lineEls.length; i++) {
+              const showAt = enterAt + 0.08 + i * 0.07;
+              _lineEls[i].style.opacity = t >= showAt ? "1" : "0";
+            }
+            const hlBase = isPillar ? enterAt + 0.65 : enterAt + 1.1;
+            const hlStep = isPillar ? 0.55 : 1.35;
+            for (let i = 0; i < _colHls.length; i++) {
+              MC.applyHighlightBar(_colHls[i], t, hlBase + i * hlStep, dur, 0.233, 0.2);
+            }
+            if (!isPillar) {
+              const cavP = MC.EASE_SMOOTH(MC.remap(t, enterAt + 0.5, enterAt + 0.9));
+              reportCaveatEl.style.opacity = cavP.toFixed(3);
+            }
+          }
+        }
+
+        function buildInstallCut(cutIdx) {
+          const key = "install::" + cutIdx;
+          if (_builtKey === key) return;
+          _builtKey = key;
+
+          stageEl.classList.remove("is-pillar-fill");
+          cmdStackEl.replaceChildren();
+          stdoutEl.replaceChildren();
+          colHlLayerEl.replaceChildren();
+          _cmdSlots = [];
+          _lineEls = [];
+          _inlineHls = [];
+          _colHls = [];
+
+          const cut = INSTALL_CUTS[cutIdx];
+          barTitleEl.textContent = cut.barTitle;
+
+          const cmdFontSize = 30;
+          cut.cmds.forEach(function () {
+            const slot = createCmdRow(cut.prompt, cmdFontSize);
+            slot.hlMode = false;
+            slot.hlBg = null;
+            cmdStackEl.appendChild(slot.row);
+            _cmdSlots.push(slot);
+          });
+        }
+
+        function renderInstall(t, dur) {
+          speedBadgeEl.style.opacity = "0";
+          reportCaveatEl.style.opacity = "0";
+          nightCaveatEl.style.opacity = "0";
+
+          // 4 cuts proportional to spoken audio in scene_21 (15.783s)
+          const weights = [4.44, 3.45, 4.44, 3.453];
+          const totalW = weights.reduce((a, b) => a + b, 0);
+          let acc = 0;
+          let cutIdx = 0;
+          let localT = 0;
+          let cutDur = dur * (weights[0] / totalW);
+
+          for (let i = 0; i < weights.length; i++) {
+            const wDur = dur * (weights[i] / totalW);
+            if (t >= acc && (t < acc + wDur || i === weights.length - 1)) {
+              cutIdx = i;
+              localT = t - acc;
+              cutDur = wDur;
+              break;
+            }
+            acc += wDur;
+          }
+
+          buildInstallCut(cutIdx);
+
+          const cut = INSTALL_CUTS[cutIdx];
+          const typeDur = Math.min(1.75, cutDur * 0.48);
+          const hlStart = 0.12 + typeDur + 0.18;
+          const totalChars = cut.cmds.reduce((s, l) => s + l.length, 0);
+          let shownChars = Math.floor(
+            MC.clamp01((localT - 0.12) / Math.max(0.1, typeDur)) * totalChars + 0.0001
+          );
+          const isTyping = localT >= 0.12 && localT <= 0.12 + typeDur;
+
+          for (let i = 0; i < cut.cmds.length; i++) {
+            const line = cut.cmds[i];
+            const take = Math.max(0, Math.min(line.length, shownChars));
+            shownChars -= take;
+            const slot = _cmdSlots[i];
+            const showRow = i === 0 || take > 0;
+            slot.row.style.opacity = showRow ? "1" : "0";
+
+            const hasTokenHl =
+              Boolean(cut.highlightToken) &&
+              take === line.length &&
+              line.includes(cut.highlightToken);
+
+            if (hasTokenHl) {
+              if (!slot.hlMode) {
+                slot.txt.replaceChildren();
+                slot.hlBg = appendHighlightedPhrase(
+                  slot.txt,
+                  line,
+                  cut.highlightToken,
+                  "highlight-bar--gold"
+                );
+                slot.hlMode = true;
+              }
+              MC.applyHighlightBar(slot.hlBg, localT, hlStart, cutDur, 0.233, 0.2);
+            } else {
+              if (slot.hlMode) {
+                slot.hlMode = false;
+                slot.hlBg = null;
+              }
+              slot.txt.textContent = line.slice(0, take);
+            }
+
+            const isActiveSlot =
+              (i === cut.cmds.length - 1 && take > 0) ||
+              (shownChars <= 0 && take < line.length && showRow);
+            const hideCaretOnHl = Boolean(cut.highlightToken) && localT >= hlStart;
+            slot.caret.style.opacity =
+              !hideCaretOnHl && isActiveSlot && MC.caretVisible(localT, isTyping) ? "1" : "0";
+          }
+        }
+
+        window.registerScene(function (t, duration, cfg) {
+          const mode = (cfg.mode || "rsi_bench").toLowerCase();
+          const dur = Math.max(3.0, duration || 15.783);
+
+          if (mode === "install") {
+            renderInstall(t, dur);
+          } else {
+            renderStandard(mode, t, dur, cfg || {});
+          }
+
+          return "term:" + mode + ":" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>

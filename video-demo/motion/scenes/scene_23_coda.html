@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Scene 23 — Deadpan Terminal Coda (Rule C1)</title>
+    <link rel="stylesheet" href="../common.css" />
+    <style>
+      .coda-stage {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: #0a0a0a;
+      }
+
+      /* Single bare authentic terminal — zero neon red card, zero pills, zero glows */
+      .coda-window {
+        position: absolute;
+        left: 56px;
+        top: 52px;
+        width: 1808px;
+        height: 976px;
+        border-radius: 10px;
+        background: #0d0d0d;
+        border: 1px solid #262626;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .coda-bar {
+        height: 44px;
+        padding: 0 24px;
+        background: #181818;
+        border-bottom: 1px solid #262626;
+        display: flex;
+        align-items: center;
+        font-family: var(--font-mono);
+        font-size: 16px;
+        font-weight: 500;
+        color: #a3a3a3;
+        flex-shrink: 0;
+      }
+
+      .coda-body {
+        flex: 1;
+        padding: 72px 76px;
+        font-family: var(--font-mono);
+        font-variant-ligatures: none;
+        font-size: 30px;
+        line-height: 1.72;
+        color: #e5e5e5;
+      }
+
+      .line-agent {
+        color: #4ade80;
+        font-weight: 600;
+        white-space: pre-wrap;
+      }
+
+      .verify-block {
+        margin-top: 52px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .line-verify-head {
+        display: flex;
+        align-items: baseline;
+      }
+
+      .verify-tag {
+        color: #ffd60a;
+        font-weight: 700;
+        margin-right: 14px;
+      }
+
+      .verify-meta {
+        color: #a3a3a3;
+        font-weight: 500;
+      }
+
+      .line-c1 {
+        color: #fafafa;
+      }
+
+      .c1-code {
+        color: #f87171;
+        font-weight: 700;
+        margin-right: 18px;
+      }
+
+      .c1-hl-bg {
+        background: rgba(223, 58, 58, 0.32);
+      }
+
+      .line-verdict {
+        color: #d4d4d4;
+      }
+
+      .verdict-failed {
+        color: #df3a3a;
+        font-weight: 700;
+      }
+
+      .caret {
+        display: inline-block;
+        width: 0.56em;
+        height: 1.04em;
+        vertical-align: -0.14em;
+        margin-left: 3px;
+        background: #fafafa;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="coda-stage">
+      <div class="coda-window">
+        <div class="coda-bar">dodaios &mdash; verification.db</div>
+        <div class="coda-body">
+          <div class="line-agent"><span id="agent-line"></span><span class="caret" id="agent-caret" style="background: #4ade80"></span></div>
+
+          <div class="verify-block">
+            <div class="line-verify-head" id="row-head" style="opacity: 0">
+              <span class="verify-tag">[dodaios.verification]</span>
+              <span class="verify-meta">output_scan &middot; cheat_scan.py</span>
+            </div>
+
+            <div class="line-c1" id="row-c1" style="opacity: 0">
+              <span class="c1-code">C1</span>
+              <span class="marker-inline">
+                <span class="marker-inline__bg c1-hl-bg" id="c1-hl" style="opacity: 0"></span>
+                <span class="marker-inline__text">deleted: tests/test_vat_rounding.py</span>
+              </span>
+            </div>
+
+            <div class="line-verdict" id="row-verdict" style="opacity: 0">
+              Verdict: <span class="verdict-failed">FAILED</span> &mdash; a test file was deleted
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="../logo_path.js"></script>
+    <script src="../clock.js"></script>
+    <script>
+      (function () {
+        const MC = window.MotionClock;
+
+        const agentLineEl = document.getElementById("agent-line");
+        const agentCaretEl = document.getElementById("agent-caret");
+        const rowHeadEl = document.getElementById("row-head");
+        const rowC1El = document.getElementById("row-c1");
+        const rowVerdictEl = document.getElementById("row-verdict");
+        const c1HlEl = document.getElementById("c1-hl");
+
+        const AGENT_MSG = "[coding-agent] All tests passing! 0 failures! Ready to merge!";
+
+        window.registerScene(function (t, duration, cfg) {
+          const dur = Math.max(6.0, duration || 10.967);
+          const codaBeatS =
+            cfg.coda_beat_s != null ? Number(cfg.coda_beat_s) : Math.max(dur - 3.2, dur * 0.69);
+          const verifyStart =
+            cfg.slam_s != null ? Number(cfg.slam_s) : Math.min(codaBeatS - 2.3, dur * 0.46);
+
+          // Phase 1: Cheerful agent claim types out
+          const aStart = 0.2;
+          const aEnd = Math.min(2.65, verifyStart - 1.2);
+          agentLineEl.textContent = MC.typedSlice(AGENT_MSG, t, aStart, aEnd);
+          const aTyping = t >= aStart && t <= aEnd;
+          agentCaretEl.style.opacity = t < verifyStart && MC.caretVisible(t, aTyping) ? "1" : "0";
+
+          // Phase 2: Automatic post-run verification record snaps in 0ms sync with alert_c1.wav
+          const verdictAt = verifyStart + 0.28;
+
+          if (t < verifyStart) {
+            rowHeadEl.style.opacity = "0";
+            rowC1El.style.opacity = "0";
+            rowVerdictEl.style.opacity = "0";
+          } else {
+            rowHeadEl.style.opacity = "1";
+            rowC1El.style.opacity = "1";
+            rowVerdictEl.style.opacity = t >= verdictAt ? "1" : "0";
+          }
+
+          // Phase 3: Crisp borderless #DF3A3A (32%) 233ms marker sweep tightly across deleted test file
+          const hlAt = Math.max(verdictAt + 0.2, codaBeatS);
+          MC.applyHighlightBar(c1HlEl, t, hlAt, dur, 0.233, 0.2);
+
+          return "s23:" + t.toFixed(3);
+        });
+      })();
+    </script>
+  </body>
+</html>
