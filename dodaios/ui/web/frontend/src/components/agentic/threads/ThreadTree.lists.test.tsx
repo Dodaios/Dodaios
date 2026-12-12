@@ -125,6 +125,21 @@ it("shows on each row what the thread is doing, from the session itself", () => 
   expect(within(screen.getByTestId("thread-project-header-p2")).getByLabelText("1 working")).toBeTruthy();
 });
 
+it("shows the question mark for deferred end-of-turn jarvis-ask questions and keeps it visible when the row is focused", () => {
+  useThreadChatStore.setState({
+    sessions: [
+      session("deferred-ask", "Waiting on confirmation", "p1", 1, { running: false, pending_questions: [], needs: "question" }),
+    ],
+  });
+  render(<ThreadTree />);
+  const row = screen.getByTestId("thread-row-deferred-ask");
+  const mark = row.querySelector('[data-status="question"]');
+  expect(mark).toBeTruthy();
+  // Clicking the row to open it focuses the row button; the status slot must not hide on focus-within.
+  expect(mark?.parentElement?.className).not.toContain("group-focus-within/thread:hidden");
+  expect(screen.getByTestId("thread-actions-deferred-ask").className).not.toContain("group-focus-within/thread:");
+});
+
 it("opens a thread in the main area from any page, and marks it only while it is on screen", () => {
   render(<ThreadTree />);
   expect(useEventStore.getState().activeSection).toBe("chats");
