@@ -310,3 +310,35 @@ async def test_host_scoped_projects_and_draft_ticket(paired_environment, monkeyp
         failed = (await here.get(base + "/overview")).json()
         assert failed["error"] == "pair_again" and not failed["projects"]
         assert (await here.post(base + "/threads", json={"project_id": "p1"})).status_code == 502
+
+
+@pytest.mark.parametrize(("code", "busy", "expected"), [(5, 1, 2), (32, 10, 5), (None, 1, 1)])
+def test_atomic_pairing_save_retries_only_temporary_windows_locks(
+    tmp_path, monkeypatch, code, busy, expected
+):
+    destination = tmp_path / "pairs.json"
+    destination.write_bytes(b"{}")
+    service = pairing.ServerPairing(destination)
+    original = pairing.os.replace
+    calls = []
+
+    def replace(src, dst):
+        calls.append(src)
+        if len(calls) <= busy:
+            error = PermissionError("test lock")
+            if code is not None:
+                error.winerror = code
+            raise error
+        original(src, dst)
+
+    monkeypatch.setattr(pairing.os, "replace", replace)
+    if busy < expected:
+        service._write(pairing.PairingState())
+        assert json.loads(destination.read_bytes())["servers"] == []
+    else:
+        with pytest.raises(PermissionError):
+            service._write(pairing.PairingState())
+        assert destination.read_bytes() == b"{}"
+    assert len(calls) == expected
+    assert len(set(calls)) == 1
+    assert not list(tmp_path.glob(".pairing-*"))

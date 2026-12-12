@@ -140,7 +140,17 @@ class ServerPairing:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 stream.write(state.model_dump_json(indent=2))
-            os.replace(name, self.path)
+            # A Windows reader can briefly hold the previous file without delete
+            # sharing. Keep the same complete temporary file across attempts.
+            delays = (0.025, 0.05, 0.1, 0.2)
+            for attempt in range(len(delays) + 1):
+                try:
+                    os.replace(name, self.path)
+                    break
+                except PermissionError as exc:
+                    if getattr(exc, "winerror", None) not in {5, 32, 33} or attempt == len(delays):
+                        raise
+                    time.sleep(delays[attempt])
         finally:
             Path(name).unlink(missing_ok=True)
 
