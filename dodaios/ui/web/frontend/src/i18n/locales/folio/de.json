@@ -567,6 +567,205 @@
       "collapse_all": "Alle einklappen",
       "expand_all": "Alle ausklappen",
       "viewed": "Geprüft"
+    },
+    "bets": {
+      "group": "Wetten",
+      "new_place": "fügt einen neuen Ort hinzu",
+      "written": "geschrieben {when}",
+      "ended": "beendet {when}",
+      "counts": "{n} von {total}",
+      "stage": {
+        "case": "Fall, wartet auf dich",
+        "prototype": "Prototyp",
+        "trial": "Versuch",
+        "removing": "Wird entfernt",
+        "restoring": "Wird wiederhergestellt",
+        "kept": "Behalten",
+        "removed": "Entfernt",
+        "dropped": "Nicht das",
+        "shelved": "Beim Prototyp beendet"
+      },
+      "row": {
+        "prototype_ready": "Prototyp bereit zum Ansehen",
+        "prototype_work": "Prototyp in Arbeit",
+        "trial_counts": "Versuch, bisher {n} von {total}",
+        "trial_work": "Versuch in Arbeit"
+      },
+      "charter": {
+        "title": "Bestätige ein Leitbild, um Wetten zu bekommen"
+      },
+      "decide": {
+        "prototype": "Einen Prototyp bauen",
+        "drop": "Nicht das",
+        "trial": "Den Versuch starten",
+        "shelve": "Entfernen",
+        "restore": "Doch behalten",
+        "use": "Ich habe es benutzt",
+        "reason_label": "Warum nicht diese",
+        "reason_hint": "Warum nicht? Deine Worte bleiben so, wie du sie schreibst.",
+        "cancel": "Abbrechen"
+      },
+      "prototype_wait": "Der Prototyp wird gebaut. Der Versuch kann starten, sobald du ihn ansehen kannst.",
+      "one_at_a_time": "Eine andere Wette ist über ihren Fall hinaus ({n} von {total}). Diese wartet, bis jene endet.",
+      "removal_waits": {
+        "failed": "Das Entfernen ist zweimal gescheitert. Es wartet auf dich.",
+        "declined": "Der Coding-Agent hat das Entfernen abgelehnt. Es wartet auf dich."
+      },
+      "section": {
+        "case": "Der Fall",
+        "source": "Woher sie kommt",
+        "nearest": "Nächste vorhandene Fähigkeit",
+        "stage": "Stufe",
+        "prototype": "Der Prototyp",
+        "trial": "Der Versuch",
+        "result": "Wie sie endete"
+      },
+      "field": {
+        "problem": "Das Problem",
+        "audience": "Für wen",
+        "why_now": "Warum jetzt",
+        "proof": "Der kleinste Beweis",
+        "ends": "Was sie beenden würde",
+        "cost": "Was der Betrieb kostet",
+        "surface": "Was sie dem Produkt hinzufügt",
+        "replaces": "Was sie ersetzt oder wohin sie zieht",
+        "services": "Dienste, die sie braucht",
+        "new_place": "Ein neuer Ort auf oberster Ebene",
+        "switch": "Der Schalter ihres Versuchs",
+        "measure": "Ihr Maß"
+      },
+      "none": "Keine",
+      "yes": "Ja",
+      "no": "Nein",
+      "measure": {
+        "uses": "Mindestens {n} Nutzungen, die du meldest, innerhalb von {days} Tagen.",
+        "references": "Mindestens {n} neue Zeilen, die {what} nennen, innerhalb von {days} Tagen.",
+        "fixed": "Fest, seit der Versuch begann."
+      },
+      "result": {
+        "used": "Behalten: {n} von {total} innerhalb von {days} Tagen erreicht.",
+        "unused": "Entfernt: {n} von {total} innerhalb von {days} Tagen erreicht.",
+        "removal_withdrawn": "Behalten: Du hast das Entfernen zurückgenommen, bevor es lief.",
+        "removal_refused": "Behalten: Du hast das Entfernen abgelehnt.",
+        "restored": "Behalten: Das Entfernen wurde rückgängig gemacht.",
+        "dropped": "Nicht das.",
+        "shelved": "Beim Prototyp beendet. Sein Branch bleibt.",
+        "prototype_discarded": "Beendet: Der Prototyp wurde verworfen, bevor er gebaut wurde.",
+        "prototype_failed": "Beendet: Der Prototyp ist gescheitert.",
+        "prototype_declined": "Beendet: Der Coding-Agent hat den Prototyp abgelehnt.",
+        "prototype_closed": "Beendet: Der Prototyp wurde geschlossen.",
+        "trial_not_built": "Beendet: Der Versuch wurde nicht gebaut."
+      },
+      "reason": "Dein Grund",
+      "look_pr": "Pull Request #{number} öffnen",
+      "look_branch": "Auf dem lokalen Branch",
+      "look_open": "Ansehen",
+      "established": "Was er gezeigt hat",
+      "established_none": "Noch nichts festgehalten.",
+      "trial": {
+        "so_far": "bisher {n} von {total}",
+        "counted": "{n} von {total} gezählt",
+        "ends": "endet {when}",
+        "ended": "endete {when}",
+        "waits": "Gezählt wird, sobald seine Änderung gelandet ist.",
+        "unreadable": "Die Nutzung lässt sich gerade nicht lesen. Daraus wird nichts geschlossen."
+      },
+      "came_from": "Aus {source}, mit dem Zug: {what}.",
+      "came_from_round": "Aus einer früheren Runde von Kandidaten.",
+      "written_case": "Als Fall geschrieben, nicht aus einem Kandidaten entworfen.",
+      "source": {
+        "need": "einem Bedarf, den du gezeigt hast",
+        "adjacent": "zwei Fähigkeiten, die zusammenpassen",
+        "outside": "einer öffentlichen Quelle",
+        "transfer": "einem anderen Fachgebiet"
+      },
+      "move": {
+        "combine": "kombinieren",
+        "transfer": "übertragen",
+        "invert": "einen Grundsatz umkehren",
+        "remove": "weglassen",
+        "automate": "automatisieren",
+        "serve": "jemand Neuem dienen"
+      },
+      "nearest_none": "Nichts auf der Karte teilt ihre Wörter.",
+      "nearest_unknown": "Die Karte lässt sich gerade nicht lesen.",
+      "decided": {
+        "opened": "Fall geschrieben",
+        "prototype": "Du hast einen Prototyp gewählt",
+        "trial": "Du hast den Versuch gestartet",
+        "drop": "Du hast „nicht das“ gesagt",
+        "shelve": "Du hast sie beim Prototyp entfernt",
+        "restore": "Du hast das Entfernen zurückgenommen"
+      },
+      "refused": {
+        "group": "Abgelehnt",
+        "show": "Anzeigen",
+        "hide": "Ausblenden",
+        "state": "Vom Leitbild abgelehnt",
+        "crossed": "Überschreitet: {what}",
+        "candidate": "Der Kandidat",
+        "limit": "Die harte Grenze, die er überschritt",
+        "limits": "Die harten Grenzen, die er überschritt",
+        "final": "Einmal umgeformt und wieder abgelehnt: endgültig.",
+        "reshaped": "Ein umgeformter Kandidat."
+      },
+      "error": {
+        "bet_first_visit": "Bestätige zuerst, um welche Projekte sich Folio kümmert.",
+        "bet_no_revision": "In diesem Projekt kann gerade nichts laufen, also kann kein Prototyp gebaut werden.",
+        "bet_needs_charter": "Diese Wette braucht einen Dienst, und nur ein bestätigtes Leitbild kann ihn erlauben. Bestätige zuerst das Leitbild.",
+        "bet_crosses_limit": "Eine harte Grenze des Leitbilds nennt einen Dienst, den diese Wette braucht.",
+        "bet_one_at_a_time": "Eine andere Wette ist im Prototyp oder im Versuch. Eine nach der anderen.",
+        "bet_not_a_case": "Diese Wette ist kein Fall mehr.",
+        "bet_not_a_prototype": "Diese Wette ist nicht mehr beim Prototyp.",
+        "bet_prototype_not_ready": "Den Prototyp kann man noch nicht ansehen.",
+        "bet_prototype_running": "Der Prototyp wird gerade gebaut. Halte zuerst seinen Lauf an.",
+        "bet_removal_running": "Das Entfernen läuft oder wartet auf die Prüfung. Halte es dort an oder lehne es ab.",
+        "bet_not_removed": "Es gibt kein Entfernen, das sich zurücknehmen ließe.",
+        "bet_no_trial_running": "Kein Versuch dieser Wette läuft, also lässt sich keine Nutzung zählen.",
+        "bet_work_settled": "Die Arbeit für diesen Schritt ist schon erledigt.",
+        "bet_unknown": "Diese Wette gibt es nicht mehr.",
+        "bet_no_project": "Um dieses Projekt kümmert sich Folio nicht mehr.",
+        "bet_ended": "Diese Wette ist beendet.",
+        "bet_measure_fixed": "Der Versuch hat begonnen: Sein Maß bleibt, wie es ist.",
+        "bet_prototype_never_merges": "Ein Prototyp wird nie gemergt.",
+        "bet_shares": "Die drei Anteile müssen ganze Zahlen sein, die zusammen 100 ergeben."
+      }
+    },
+    "shares": {
+      "label": "Aufteilung der Arbeit, die Folio selbst startet",
+      "part": "{what} {n} von 100",
+      "kind": {
+        "upkeep": "Pflege",
+        "improvement": "Verbesserung",
+        "bets": "Wetten"
+      },
+      "starts": "{n} von {total} Starts in den letzten {days} Tagen",
+      "of": "von 100",
+      "sum": "Ergibt {n} von 100",
+      "whole": "Jeder Anteil ist eine ganze Zahl von 0 bis 100.",
+      "too_few": "Noch zu wenige Starts, um die Aufteilung zu beurteilen: {n} von {needed} in {days} Tagen.",
+      "no_discovery": "Mit Wetten auf 0 sucht Folio nach keinen neuen Fähigkeiten.",
+      "save": "Speichern",
+      "cancel": "Abbrechen"
+    },
+    "capabilities": {
+      "pill": "Kann",
+      "title": "Was es kann",
+      "stale": "nicht mehr im Code gefunden",
+      "edited": "von dir formuliert",
+      "found": "an {n} von {total} Stellen gefunden",
+      "partial": "Die Karte ist noch nicht vollständig: {n} von {total} Teilen sortiert.",
+      "empty": "Noch nichts auf der Karte.",
+      "no_area": "Sonstiges",
+      "evidence": "Wo es sich im Code zeigt",
+      "gone": "weg",
+      "job": "Was jemand damit erledigen kann",
+      "area": "Bereich",
+      "remove": "Von der Karte nehmen",
+      "error": {
+        "capability_needs_job": "Sag in einem Satz, was jemand damit erledigen kann.",
+        "capability_unknown": "Dieser Eintrag ist nicht mehr auf der Karte."
+      }
     }
   }
 }
