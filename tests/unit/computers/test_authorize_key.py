@@ -19,13 +19,28 @@ NEW_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAInew personal-jarvis@test"
 OLD_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIold"
 
 
+def _shell_env(home: Path) -> dict[str, str]:
+    env = {
+        "HOME": str(home),
+        "PATH": os.pathsep.join((str(Path(str(SH)).parent), os.defpath)),
+    }
+    if os.name == "nt":
+        # The shell and each utility must see the same path. On Windows,
+        # a drive-qualified HOME can be translated differently in a child.
+        env.update(HOME=".", USERPROFILE=str(home), TEMP=str(home), TMP=str(home), LC_ALL="C")
+        if "SystemRoot" in os.environ:
+            env["SystemRoot"] = os.environ["SystemRoot"]
+    return env
+
+
 def _run(home: Path) -> None:
     subprocess.run(  # noqa: S603 — fixed argv
         [str(SH), "-c", authorize_key_command(NEW_KEY)],
-        env={
-            "HOME": str(home),
-            "PATH": os.pathsep.join((str(Path(str(SH)).parent), os.defpath)),
-        },
+        cwd=home,
+        env=_shell_env(home),
+        # Do not inherit the Windows test runner's redirected file handles.
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
         check=True,
         encoding="utf-8",
         creationflags=NO_WINDOW_CREATIONFLAGS,
