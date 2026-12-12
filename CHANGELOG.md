@@ -12,33 +12,38 @@ versioning per [SemVer](https://semver.org/).
 ### Added
 
 - Move a coding thread between this computer and SSH computers while it works, and keep the agent's own conversation instead of starting over from a summary (#2393)
-- Add the learning book: one page for everything the assistant learned and changed across its four learning loops, filtered by loop and paged without loss (#2369, #2387)
+- Add the learning book: one page for everything the assistant learned and changed across its four learning loops, filtered by loop and paged without loss (#2369, #2387, #2405)
 - Show the long-term memories attached to each chat message (#2335)
 - Keep cloud and detached SSH turns running across app restarts and PC reboots (#2385)
 - Confirm Claude Cloud and Codex Cloud prompts in Dodaios UI (#2386)
 - Open GitHub PRs in IDE browser and build full local PR review UI (#2391)
+- Connect a project in one step, with a hybrid folder search (#2402)
+- Quote a selection or ask about it in the side chat from a selection toolbar (#2396)
 - Show actionable link cards for triggered workflows, PRs, releases, and deployments (#2227)
 - Add cross-connector intelligence engine, anti-slop gating, and interactive insight cards (#2378)
 - Folio: a charter per project, drafted from its files and in force once confirmed (#2368)
 - Folio: the charter page as one plain list, the newest line first (#2380)
-- Folio: a capability map, what a project can do today, in the user's words (#2367)
-- Folio: the project page as one plain list, with what it knows as rows (#2366)
+- Folio: a capability map, what a project can do today, in the user's words, read in bounded time and memory (#2367, #2394)
+- Folio: the project page as one plain list, with what it knows as rows, kept to a bounded size (#2366, #2407)
 - Folio: a goal is a bet with trigger, prediction, guardrails, parents and a full lifecycle (#2365)
 - Folio: record what a failed, closed, rejected or declined run still established (#2364)
 - Folio: open review pull requests ready for review, with honest check outcomes (#2198)
 - Redesign CallWindow header as borderless studio bar (#2194)
-- 10-workshop subterranean industrial Agent Mega-Factory (#2263)
-- Mark provider-cloud threads on the agent logo (#2337)
+- 10-workshop subterranean industrial Agent Mega-Factory, walked as your own figure among solid machines and safe rails (#2263, #2401)
+- Mark provider-cloud threads, and open a thread's cloud session in its cloud's web app with a click on the mark (#2337, #2406)
 
 ### Changed
 
+- Remove the Winter design for everyone; frozen composers stay (#2404)
 - Cut live voice-call connection latency across all providers (#2336)
 - Move a plugin's stored auth state, the bar's placement, the WebSocket wire models, the relauncher and the looks installer out of the UI package (#2371, #2339, #2340, #2330, #2329)
 
 ### Fixed
 
+- Spend & Tokens no longer inflates cumulative CLI costs or counts an index twice, and the legacy agents panel adds up again (#2409)
 - Cloud threads report tokens and cost, keep long turns and keep pictures like local threads (#2383)
 - Keep tool call IDs unique across conversation turns, also when reopening a saved conversation (#2177)
+- A Gemini voice choice survives the drift guard and a restart (#2398)
 - Rebuild host-owned multilingual hang-up across all live adapters (#2377)
 - Pasted dictation arrives again, the app takes its own dictations, and dictation plays a start and stop sound (#2370)
 - Keep macOS hold-to-dictate active through mouse clicks and other keys (#2373)
