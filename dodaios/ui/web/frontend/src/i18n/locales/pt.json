@@ -11018,7 +11018,7 @@
   "ide_threads": {
     "toolbar": {
       "add": "Adicionar ação",
-      "edit": "Editar {name}",
+      "edit": "Editar {action}",
       "name": "Nome",
       "command": "Comando",
       "local": "Salve uma linha neste dispositivo. Ela será executada em um novo terminal na pasta ativa.",

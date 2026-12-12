@@ -11018,7 +11018,7 @@
   "ide_threads": {
     "toolbar": {
       "add": "Add action",
-      "edit": "Edit {name}",
+      "edit": "Edit {action}",
       "name": "Name",
       "command": "Command",
       "local": "Save one line on this device. Run it in a new terminal from the active checkout.",

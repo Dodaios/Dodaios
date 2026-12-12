@@ -19,7 +19,7 @@ export function CaptionButton({ icon, label, title, onClick, menu, expanded, set
   disabled?: boolean;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
-  return <div ref={anchor} className="inline-flex h-6 items-center overflow-hidden rounded-lg border border-foreground/15 bg-foreground/[.035] text-xs font-medium text-foreground-strong shadow-xs">
+  return <div ref={anchor} className="inline-flex h-6 items-center overflow-hidden rounded-[7px] border border-foreground/15 bg-foreground/[.035] text-xs font-medium text-foreground-strong shadow-xs">
     <button type="button" className={part} aria-label={label} title={title || label} disabled={disabled} onClick={() => { setExpanded(false); onClick(); }}>
       {icon}<span className="hidden max-w-[9rem] truncate min-[960px]:inline">{label}</span>
     </button>

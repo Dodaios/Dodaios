@@ -43,6 +43,9 @@ describe("thread caption", () => {
     render(<ThreadActions {...props} />);
     const store = useThreadTerminalsStore;
     expect(store.getState().shells).toEqual([]);
+    fireEvent.click(button("Project actions"));
+    expect(button("Edit Build")).toBeTruthy();
+    fireEvent.click(button("Project actions"));
     fireEvent.click(button("Build"));
     const [shell] = store.getState().shells;
     expect(shell.folder).toBe(folder);

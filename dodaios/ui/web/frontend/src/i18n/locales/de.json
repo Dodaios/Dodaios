@@ -11018,7 +11018,7 @@
   "ide_threads": {
     "toolbar": {
       "add": "Aktion hinzufügen",
-      "edit": "{name} bearbeiten",
+      "edit": "{action} bearbeiten",
       "name": "Name",
       "command": "Befehl",
       "local": "Speichere eine Zeile auf diesem Gerät. Sie wird beim Start im aktiven Arbeitsverzeichnis in einem neuen Terminal ausgeführt.",

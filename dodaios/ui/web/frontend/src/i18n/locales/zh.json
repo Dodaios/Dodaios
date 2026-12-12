@@ -11018,7 +11018,7 @@
   "ide_threads": {
     "toolbar": {
       "add": "添加操作",
-      "edit": "编辑 {name}",
+      "edit": "编辑 {action}",
       "name": "名称",
       "command": "命令",
       "local": "在此设备上保存一行命令。运行时会在当前工作目录打开新终端。",

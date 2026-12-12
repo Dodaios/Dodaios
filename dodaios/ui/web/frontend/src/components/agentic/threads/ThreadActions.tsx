@@ -74,7 +74,7 @@ function ProjectActions({ folder, projectPath }: { folder: string; projectPath: 
         {actions.map((action, index) => <div key={index} className="flex items-center" title={action.command}>
           <div className="min-w-0 flex-1"><ThreadMenuItem icon={<Play className="size-3.5" />} label={action.label} onSelect={() => run(action)} /></div>
           <button type="button" className="rounded-md p-2 text-muted-foreground hover:bg-secondary hover:text-foreground"
-            aria-label={fill(t("ide_threads.toolbar.edit"), { name: action.label })} onClick={() => edit(index)}>
+            aria-label={fill(t("ide_threads.toolbar.edit"), { action: action.label })} onClick={() => edit(index)}>
             <Pencil className="size-3.5" />
           </button>
         </div>)}
@@ -85,7 +85,7 @@ function ProjectActions({ folder, projectPath }: { folder: string; projectPath: 
         <ThreadMenuItem label={add} icon={<Plus className="size-3.5" />} onSelect={() => edit()} />
       </>}
     </CaptionButton>
-    {draft && <CaptionDialog title={draft.index < 0 ? add : fill(t("ide_threads.toolbar.edit"), { name: actions[draft.index].label })}
+    {draft && <CaptionDialog title={draft.index < 0 ? add : fill(t("ide_threads.toolbar.edit"), { action: actions[draft.index].label })}
       folder={folder} close={() => setDraft(null)}>
       <form className="space-y-4" onSubmit={(event) => {
         event.preventDefault();

@@ -11018,7 +11018,7 @@
   "ide_threads": {
     "toolbar": {
       "add": "Añadir acción",
-      "edit": "Editar {name}",
+      "edit": "Editar {action}",
       "name": "Nombre",
       "command": "Comando",
       "local": "Guarda una línea en este dispositivo. Se ejecutará en una terminal nueva en la carpeta activa.",
