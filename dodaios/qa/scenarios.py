@@ -61,6 +61,19 @@ def _parse_scenario(raw: dict[str, Any], source: Path) -> Scenario:
     )
 
 
+def _scenario_entries(path: Path) -> list[dict[str, Any]]:
+    """Read either a top-level list or a document with a scenarios key."""
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    items = doc.get("scenarios", doc) if isinstance(doc, dict) else doc
+    if not isinstance(items, list):
+        raise ValueError(f"Expected a list of scenarios in {path}")
+    return items
+
+
+def _filter_values(values: Iterable[str] | None) -> set[str]:
+    return {value.strip().lower() for value in values or () if value.strip()}
+
+
 def load_scenarios(
     paths: Path | Iterable[Path],
     *,
@@ -75,18 +88,14 @@ def load_scenarios(
     else:
         files = sorted(paths)
 
-    provider_set = {p.strip().lower() for p in providers or () if p.strip()}
-    tag_set = {t.strip().lower() for t in tags or () if t.strip()}
+    provider_set = _filter_values(providers)
+    tag_set = _filter_values(tags)
     needle = name_filter.strip().casefold()
 
     loaded: list[Scenario] = []
     seen_ids: set[str] = set()
     for path in files:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        items = doc.get("scenarios", doc) if isinstance(doc, dict) else doc
-        if not isinstance(items, list):
-            raise ValueError(f"Expected a list of scenarios in {path}")
-        for raw in items:
+        for raw in _scenario_entries(path):
             scenario = _parse_scenario(raw, path)
             if scenario.id in seen_ids:
                 raise ValueError(f"Duplicate scenario id '{scenario.id}' in {path}")
