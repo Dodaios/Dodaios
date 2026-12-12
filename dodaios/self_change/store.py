@@ -514,13 +514,27 @@ class ChangeStore:
         return self._change(row) if row else None
 
     def list(
-        self, *, since_ms: int = 0, states: tuple[State, ...] = (), limit: int = 200
+        self,
+        *,
+        since_ms: int = 0,
+        states: tuple[State, ...] = (),
+        limit: int = 200,
+        by_move: bool = False,
     ) -> _List[Change]:
+        """Changes made since ``since_ms``, the newest made first.
+
+        ``by_move`` puts the one that moved last first instead (``updated_ms``):
+        with ``states``, the changes that reached one of them most recently.
+        """
         sql, args = "SELECT * FROM changes WHERE created_ms >= ?", [since_ms]
         if states:
             sql += f" AND state IN ({','.join('?' for _ in states)})"  # noqa: S608
             args += [s.value for s in states]  # type: ignore[misc]
-        sql += " ORDER BY seq DESC LIMIT ?"
+        sql += (
+            " ORDER BY updated_ms DESC, seq DESC LIMIT ?"
+            if by_move
+            else " ORDER BY seq DESC LIMIT ?"
+        )
         args.append(limit)
         with self._lock:
             rows = self._db().execute(sql, args).fetchall()

@@ -10948,6 +10948,7 @@
     "started_by_lead": "Von {name} gestartet",
     "started_by_agent": "Von einem Dodaios-Agenten gestartet",
     "runs_in_cloud": "Läuft in der Cloud des Anbieters",
+    "open_cloud_session": "In {cloud} öffnen",
     "pr_state_open": "Offen",
     "pr_state_draft": "Entwurf",
     "pr_state_queued": "In der Merge-Queue",
@@ -11117,7 +11118,16 @@
     "move_waiting": "Zieht nach {target} um, sobald diese Antwort fertig ist",
     "move_waiting_hint": "nach dieser Antwort",
     "cloud_continue_here": "Hier weitermachen",
-    "cloud_continue_here_title": "Holt diese Cloud-Sitzung auf diesen Computer: Deine nächste Nachricht checkt ihren Branch hier aus und setzt ihr Gespräch fort. Lokale Änderungen vorher committen oder stashen."
+    "cloud_continue_here_title": "Holt diese Cloud-Sitzung auf diesen Computer: Deine nächste Nachricht checkt ihren Branch hier aus und setzt ihr Gespräch fort. Lokale Änderungen vorher committen oder stashen.",
+    "selection": {
+      "actions_aria": "Auswahlaktionen",
+      "ask_side_chat": "Im Side-Chat fragen",
+      "quote": "Zitieren",
+      "remove_quote": "Zitat entfernen",
+      "show_quote": "Vollständiges Zitat anzeigen",
+      "hide_quote": "Zitat einklappen",
+      "quoted_label": "Zitierter Text"
+    }
   },
   "plan_review": {
     "open": "Plan öffnen",
@@ -12589,10 +12599,6 @@
       "paper": {
         "name": "Papier",
         "description": "Warmes cremefarbenes Papier mit brauner Tinte, ohne Animation."
-      },
-      "winter": {
-        "name": "Winter",
-        "description": "Frostiges Eisblau und frischer Schnee mit sanft fallenden Flocken."
       }
     }
   },

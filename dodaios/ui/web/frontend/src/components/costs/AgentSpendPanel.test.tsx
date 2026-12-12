@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CostAgentBucket } from "@/hooks/useCosts";
+import type { CostAgentBucket, CostSummary } from "@/hooks/useCosts";
 import { useI18nStore } from "@/i18n";
 import { useEventStore } from "@/store/events";
+import { CostsView } from "@/views/CostsView";
 import { AgentSpendPanel, agentDisplayName } from "./AgentSpendPanel";
 
 const clients: QueryClient[] = [];
@@ -85,5 +86,65 @@ describe("AgentSpendPanel", () => {
   it("drops the roster's deletion suffix from a name", () => {
     expect(agentDisplayName({ key: "qa", name: "QA Hermes (deleted qa-hermes)" })).toBe("QA Hermes");
     expect(agentDisplayName({ key: "gone", name: "" })).toBe("gone");
+  });
+
+  it("hides the legacy agents panel in CostsView when only archived sub-agents remain", async () => {
+    const summary: CostSummary = {
+      since_ms: 1,
+      until_ms: 86_400_000,
+      bucket: "day",
+      totals: {
+        cost_usd: 10,
+        tokens_in: 1_000,
+        tokens_out: 100,
+        tokens_cached: 5_000,
+        tokens_total: 6_100,
+        entries: 2,
+        gap_tokens: 0,
+        gap_entries: 1,
+        free_tokens: 0,
+        estimated_usd: 0,
+        subscription_usd: 0,
+        first_ts_ms: 1,
+        last_ts_ms: 2,
+      },
+      by_provider: [],
+      by_model: [],
+      by_role: [],
+      by_surface: [],
+      by_agent: [
+        row("jarvis", 8, { name: "Jarvis", lead: true }),
+        row("gamil", 2, { name: "Gamil", archived: true }),
+      ],
+      series: [],
+      top_refs: [],
+      models: [],
+      refs_total: 0,
+      facets: { providers: [], models: [], roles: [], surfaces: [] },
+      currency: { eur_per_usd: 0.92, source: "default" },
+      sources_present: ["sessions.db"],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = new URL(input, "http://localhost");
+        const payload = url.pathname.endsWith("/summary")
+          ? summary
+          : { days: [], currency: summary.currency };
+        return new Response(JSON.stringify(payload), { status: 200 });
+      }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    clients.push(client);
+    render(
+      <QueryClientProvider client={client}>
+        <CostsView />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.getByText("$10.00")).toBeTruthy());
+    expect(screen.queryByText("Nova and its agents")).toBeNull();
+    expect(screen.queryByText("Gamil")).toBeNull();
+    // Speech gap (gap_entries=1, gap_tokens=0) must not claim "All priced".
+    expect(screen.queryByText("All priced")).toBeNull();
   });
 });

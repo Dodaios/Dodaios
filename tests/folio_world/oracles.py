@@ -292,3 +292,66 @@ def calibration(goals: Iterable[Goal]) -> dict[str, dict[str, Any]]:
     for row in out.values():
         row["too_few"] = row["goals"] < CALIBRATION_FROM
     return out
+
+
+# ------------------------------------------------------------------ the judge's kept checks
+
+#: "A check is archived by the failure that puts its failures 3 above its passes" (the
+#: judge, ``checks.py``; "A check that keeps failing is archived" in ``docs/folio.md``).
+ARCHIVE_AFTER_FAILS: Final[int] = 3
+
+
+def check_applies(folder: str, changed: Iterable[str]) -> bool:
+    """ "Every later change in that folder is judged with it": a kept check judges a change
+    when its folder is empty (the whole project) or a changed file lies in it."""
+    if not folder:
+        return True
+    for path in changed:
+        if path.replace("\\", "/").startswith(folder):
+            return True
+    return False
+
+
+def kept_checks_run(
+    kept: Sequence[tuple[str, str]], changed: Sequence[str], ran: Sequence[tuple[str, str]]
+) -> tuple[list[tuple[str, str]], str]:
+    """The kept checks a judge ran on a change, as the doc's rule has them, and what broke it.
+
+    ``kept``: ``(command, folder)`` of every check kept when the judge began, in the judge's
+    order; ``ran``: every command the judge ran, in order, with its verdict. The rule: the
+    kept checks of the change's folder run first, in that order, and the first that fails
+    stops the judge. Returns the part of ``ran`` that were those checks, and ``""`` or one
+    sentence on how ``ran`` broke the rule.
+    """
+    first: list[tuple[str, str]] = []
+    for command, folder in kept:
+        if not check_applies(folder, changed):
+            continue
+        at = len(first)
+        if at >= len(ran) or ran[at][0] != command:
+            seen = ran[at][0] if at < len(ran) else "nothing"
+            return first, f"the kept check `{command}` should have run next, `{seen}` did"
+        first.append(ran[at])
+        if ran[at][1] == "failed":
+            if len(ran) > len(first):
+                return first, f"the judge went on after the kept check `{command}` failed"
+            return first, ""
+    return first, ""
+
+
+@dataclass
+class CheckCount:
+    """A kept check as the doc's rule counts it: its passes, its failures, and whether the
+    failures ever reached :data:`ARCHIVE_AFTER_FAILS` more than the passes."""
+
+    passes: int = 0
+    fails: int = 0
+    archived: bool = False
+
+    def judged(self, verdict: str) -> None:
+        if verdict == "passed":
+            self.passes += 1
+            return
+        self.fails += 1
+        if self.fails - self.passes >= ARCHIVE_AFTER_FAILS:
+            self.archived = True
