@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -19,24 +20,28 @@ NEW_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAInew personal-jarvis@test"
 OLD_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIold"
 
 
-def _run(home: Path) -> None:
+def _shell_env(home: Path) -> dict[str, str]:
     env = {
         "HOME": str(home),
         "PATH": os.pathsep.join((str(Path(str(SH)).parent), os.defpath)),
     }
     if os.name == "nt":
-        # Git for Windows launches native utilities from the POSIX shell.
-        # Keep Windows' runtime paths, but isolate home, temp and startup files.
-        for name in ("SystemRoot", "WINDIR", "COMSPEC", "PATHEXT"):
-            if name in os.environ:
-                env[name] = os.environ[name]
         env.update(USERPROFILE=str(home), TEMP=str(home), TMP=str(home), LC_ALL="C")
-        # The Windows default path (".;C:\bin") omits the runner's system
-        # libraries and the companion binaries shipped with Git.
-        env["PATH"] = os.pathsep.join((str(Path(str(SH)).parent), os.environ["PATH"]))
+        if "SystemRoot" in os.environ:
+            env["SystemRoot"] = os.environ["SystemRoot"]
+    return env
+
+
+def _run(home: Path) -> None:
+    command = authorize_key_command(NEW_KEY)
+    if os.name == "nt":
+        # A Windows HOME contains a drive letter and backslashes. Let the
+        # POSIX shell spell the fixture path for all of its child utilities.
+        command = 'HOME=$(pwd -P) && export HOME && ' + command
     subprocess.run(  # noqa: S603 — fixed argv
-        [str(SH), "-c", authorize_key_command(NEW_KEY)],
-        env=env,
+        [str(SH), "-c", command],
+        cwd=home,
+        env=_shell_env(home),
         check=True,
         encoding="utf-8",
         creationflags=NO_WINDOW_CREATIONFLAGS,
@@ -61,4 +66,20 @@ def test_planting_twice_adds_the_key_once(tmp_path: Path) -> None:
     _run(tmp_path)
     _run(tmp_path)
 
-    assert _lines(tmp_path) == [NEW_KEY]
+    lines = _lines(tmp_path)
+    if lines != [NEW_KEY]:
+        # Report the fixture's line endings and the shell's exact-match status.
+        path = tmp_path / ".ssh" / "authorized_keys"
+        probe = subprocess.run(  # noqa: S603 — the key is a fixed test fixture
+            [str(SH), "-c", f"grep -qxF {shlex.quote(NEW_KEY)} .ssh/authorized_keys"],
+            cwd=tmp_path,
+            env=_shell_env(tmp_path),
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=NO_WINDOW_CREATIONFLAGS,
+        )
+        print(f"grep status {probe.returncode}, stderr {probe.stderr!r}")
+        print(f"Fixture bytes {path.read_bytes()!r}")
+    assert lines == [NEW_KEY]
