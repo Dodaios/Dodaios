@@ -28,18 +28,8 @@ afterEach(() => {
 });
 
 describe("WinterComposerHat", () => {
-  it("renders only when the Winter design is active unless forced", () => {
-    const { container, rerender } = render(<WinterComposerHat />);
-    expect(container.firstChild).toBeNull();
-
-    act(() => {
-      useDesignsStore.setState({ active: "deep-sea", current: makeDesign("deep-sea") });
-    });
-    expect(container.firstChild).toBeNull();
-
-    act(() => {
-      useDesignsStore.setState({ active: "winter", current: makeDesign("winter") });
-    });
+  it("renders unconditionally regardless of active design", () => {
+    const { rerender } = render(<WinterComposerHat />);
     const hat = screen.getByTestId("winter-composer-hat");
     expect(hat.getAttribute("aria-hidden")).toBe("true");
     expect(hat.getAttribute("data-size")).toBe("md");
@@ -48,15 +38,17 @@ describe("WinterComposerHat", () => {
     expect(ice.getAttribute("aria-hidden")).toBe("true");
 
     act(() => {
-      useDesignsStore.setState({ active: "standard", current: null });
+      useDesignsStore.setState({ active: "deep-sea", current: makeDesign("deep-sea") });
     });
-    rerender(<WinterComposerHat size="xs" force />);
+    expect(screen.getByTestId("winter-composer-hat")).not.toBeNull();
+    expect(screen.getByTestId("winter-composer-ice")).not.toBeNull();
+
+    rerender(<WinterComposerHat size="xs" />);
     expect(screen.getByTestId("winter-composer-hat").getAttribute("data-size")).toBe("xs");
     expect(screen.queryByTestId("winter-composer-ice")).toBeNull();
   });
 
   it("assigns distinct SVG gradient ids across multiple simultaneous instances", () => {
-    useDesignsStore.setState({ active: "winter", current: makeDesign("winter") });
     render(
       <div>
         <WinterComposerHat />
