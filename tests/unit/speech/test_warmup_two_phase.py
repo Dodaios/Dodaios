@@ -95,10 +95,9 @@ def _new_pipe(monkeypatch, *, bus=None, ack_phrase: str = "Ja?") -> SpeechPipeli
     # decide whether wake is hear-ready at Phase A (openWakeWord) or only after
     # the wake model loads (custom rolling-whisper). With _stt=None this is the
     # openWakeWord path, exactly as the real __init__ computes it.
-    pipe._whisper_wake_enabled = False
     pipe._tts = FakeTts()
     pipe._wake = FakeWake()
-    pipe._openwakeword_enabled = True
+    pipe._wake_enabled = True
     pipe._ack_phrase = ack_phrase
     pipe._ack_pcm = b""
     pipe._task_ack_pcm = {}

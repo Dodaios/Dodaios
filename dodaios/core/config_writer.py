@@ -1159,81 +1159,9 @@ def set_preferred_opener(opener: str, *, path: Path = DEFAULT_CONFIG_FILE) -> No
     _patch_table(path, "ui", "preferred_opener", opener)
 
 
-def set_wake_word(
-    phrase: str,
-    *,
-    engine: str | None = None,
-    custom_model_path: str | None = None,
-    fuzzy_match_ratio: float | None = None,
-    path: Path = DEFAULT_CONFIG_FILE,
-) -> None:
-    """Persist the user's wake word to ``[trigger.wake_word]`` in jarvis.toml.
-
-    Toml-only by design — and that is a deliberate decision, NOT an oversight of
-    the "user-switchable settings are written to all three layers" rule:
-
-      * The drift-guard only reverts keys it tracks in ``config-soll.json``, and  # i18n-allow
-        ``trigger.wake_word`` is intentionally NOT tracked there — so a plain
-        atomic toml write is never reverted. The three-layer rule exists to stop
-        the guard from rolling a UI switch back (BUG-010); with no soll entry  # i18n-allow
-        there is nothing to roll back.
-      * Adding a nested ``wake_word`` object to ``config-soll.json`` would make  # i18n-allow
-        the guard's scalar-only loops synthesise a garbage
-        ``JARVIS__TRIGGER__WAKE_WORD`` user env var from a stringified dict
-        (BUG-018 class). And a stale ``JARVIS__*`` override would silently win
-        over a hand-edit of jarvis.toml — directly contradicting the
-        "edit `phrase` here" guidance in the file. So neither the soll nor the  # i18n-allow
-        ENV layer is written for the wake word.
-
-    Takes effect on the next voice-pipeline bootstrap (a Jarvis restart): the
-    OWW model + phrase matcher are resolved once at SpeechPipeline construction.
-    """
-    values: dict[str, object] = {"phrase": phrase}
-    if engine is not None:
-        values["engine"] = engine
-    if custom_model_path is not None:
-        values["custom_model_path"] = custom_model_path
-    if fuzzy_match_ratio is not None:
-        values["fuzzy_match_ratio"] = float(fuzzy_match_ratio)
-    _patch_wake_word_toml(path, values)
-    try:
-        _strip_persona_name(path)
-    except Exception as exc:  # noqa: BLE001 — cleanup is best-effort, never breaks the save
-        log.debug("persona-name strip skipped: %s", exc)
-
-
-def set_wake_language(language: str, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist the wake-word language pin to ``[trigger.wake_word] language``.
-
-    One of ``auto`` | ``de`` | ``en`` | ``es`` (validated by the caller). This is
-    the user's INDEPENDENT wake-word language: a concrete code pins which
-    acoustic model hears the wake word, decoupled from both the app display
-    language (``[ui] language``) and the general recognition language
-    (``[stt] language``); ``auto`` keeps the legacy cascade (stt -> ui ->
-    default). TOML-only by design, same rationale as :func:`set_wake_word`:
-    ``trigger.wake_word`` is deliberately NOT tracked in ``config-soll.json``,  # i18n-allow
-    so a plain atomic write is never reverted and no ENV layer applies.
-    """
-    _patch_wake_word_toml(path, {"language": language})
-
-
 def set_wake_word_enabled(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
-    """Persist the wake-word activation toggle to ``[trigger] wake_word_enabled``.
-
-    This is the "how do you activate Jarvis" master switch: True = always-on wake
-    word (which requires a local model that matches the user's word — see
-    ``resolve_wake_plan``), False = Call shortcut only. It was previously
-    settable ONLY by hand-editing jarvis.toml (default False), so a fresh
-    downloader could never turn their wake word on in-app.
-
-    TOML-only by design, same as ``set_autostart``: ``trigger.wake_word_enabled``
-    is NOT tracked in ``config-soll.json`` (only ``trigger.single_turn_mode`` is),  # i18n-allow
-    so the drift-guard never reverts it and a plain atomic write suffices.
-
-    Takes effect on the next voice-pipeline bootstrap (a Jarvis restart): the
-    detector enable-flags are resolved once at SpeechPipeline construction.
-    """
-    _patch_table(path, "trigger", "wake_word_enabled", bool(enabled))
+    """Persist activation and migrate known legacy keys in the same atomic edit."""
+    _patch_wake_word_toml(path, bool(enabled))
 
 
 def set_autostart(enabled: bool, *, path: Path = DEFAULT_CONFIG_FILE) -> None:
@@ -3132,13 +3060,10 @@ def _patch_worker_key_toml(path: Path, key: str, value: object) -> None:
         _atomic_write(path, out)
 
 
-def _patch_wake_word_toml(path: Path, values: dict[str, object]) -> None:
-    """Set keys under the nested ``[trigger.wake_word]`` table.
+def _patch_wake_word_toml(path: Path, enabled: bool) -> None:
+    """Preserve unrelated trigger settings, comments, unknown keys and BOM."""
+    from dodaios.core.wake_constants import DEFAULT_WAKE_PHRASE
 
-    Walks ``trigger`` -> ``wake_word`` (creating either level if missing), sets
-    each key in ``values``, and preserves comments, sibling keys, and the
-    optional BOM (same contract as :func:`_patch_sub_jarvis_provider_toml`).
-    """
     path = _ensure_writable_config_path(path)
 
     with _WRITE_LOCK:
@@ -3156,8 +3081,14 @@ def _patch_wake_word_toml(path: Path, values: dict[str, object]) -> None:
         if wake_word is None:
             wake_word = tomlkit.table()
             trigger["wake_word"] = wake_word
-        for key, value in values.items():
-            wake_word[key] = value
+        trigger["wake_word_enabled"] = enabled
+        for key in ("heavy_local_whisper", "require_hey_prefix"):
+            trigger.pop(key, None)
+        for key in ("provider", "keyword", "custom_keyword_file", "custom_model_path",
+                    "language", "sensitivity", "fuzzy_match_ratio"):
+            wake_word.pop(key, None)
+        wake_word["phrase"] = DEFAULT_WAKE_PHRASE
+        wake_word["engine"] = "dodaios"
 
         out = tomlkit.dumps(doc)
         if had_bom:
