@@ -135,3 +135,15 @@ def test_file_launchers_lists_featured_editors(tmp_path: Path) -> None:
             {"id": "cursor", "label": "Cursor", "installed": False},
         ],
     }
+
+
+def test_relative_chat_link_cannot_leave_its_working_folder(tmp_path: Path) -> None:
+    work = tmp_path / "project"
+    work.mkdir()
+    (tmp_path / "outside.txt").write_text("outside", encoding="utf-8")
+    with patch("dodaios.platform.open_path.open_file") as opened:
+        response = _client(True).post(
+            "/api/settings/open-path", json={"path": "../outside.txt", "cwd": str(work)}
+        )
+    assert response.status_code == 404
+    opened.assert_not_called()

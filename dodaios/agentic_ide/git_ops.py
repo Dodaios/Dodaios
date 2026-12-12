@@ -553,6 +553,19 @@ def worktree_path(main_root: Path, branch: str) -> Path:
     return main_root / WORKTREE_DIR / normalize_branch(branch).replace("/", "-")
 
 
+def _new_worktree_target(root: Path, branch: str) -> Path:
+    """Create checkouts only in the repository's own worktree directory."""
+    try:
+        parent = root.resolve(strict=True) / WORKTREE_DIR
+        resolved_parent = parent.resolve()
+        target = worktree_path(root, branch).resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise GitError("Cannot resolve the worktree directory.", code="invalid") from exc
+    if resolved_parent != parent or target.parent != parent:
+        raise GitError("Invalid worktree directory.", code="invalid")
+    return target
+
+
 def _exclude_worktree_dir(root: Path) -> None:
     """List ``.worktrees/`` in the repository's LOCAL exclude file, once."""
     result = _run(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], root)
@@ -777,7 +790,7 @@ def prepare(folder: str | Path, mode: PrepareMode, *, branch: str = "", base: st
                 branch=name,
                 message=f"{name} is already checked out in {target} — opened that.",
             )
-        target = worktree_path(main_root, name)
+        target = _new_worktree_target(main_root, name)
         if target.exists():
             raise GitError(
                 f"The folder {target} already exists — pick another name.", code="exists"
