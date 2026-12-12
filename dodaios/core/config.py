@@ -420,8 +420,6 @@ class TTSConfig(BaseModel):
     # applied to every sink (speaker, browser voice, telephony).
     volume: float = Field(default=1.0, ge=0.0, le=1.0)
     streaming: bool = True
-    stability: float = 0.5
-    similarity_boost: float = 0.75
     style: float = 0.0
     # SAPI5 (Windows robotic TTS) is an emergency brake: default false means no silent fallback to
     # the Windows voice when a cloud voice fails.
