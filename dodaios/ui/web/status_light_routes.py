@@ -12,6 +12,7 @@ import asyncio
 import logging
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -178,17 +179,49 @@ def _browsers() -> list[dict[str, Any]]:
         return []
 
 
+def _scan_task_artifacts(
+    directory: Path, task_root: Path, slug: str, remaining: int,
+) -> tuple[list[dict[str, str]], int]:
+    """Walk one task with the shared entry budget and a small link cap."""
+    import os
+    from urllib.parse import quote
+
+    from .outputs_routes import _is_deliverable_relpath
+
+    pending = [task_root]
+    found: list[dict[str, str]] = []
+    while pending and remaining > 0 and len(found) < 16:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                remaining -= 1
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(task_root / entry.path)
+                elif entry.is_file(follow_symlinks=False):
+                    path = task_root / entry.path
+                    parts = path.relative_to(directory).parts
+                    if _is_deliverable_relpath(parts):
+                        relative = "/".join(parts)
+                        found.append({
+                            "label": "/".join(parts[4:]),
+                            "href": (
+                                f"/api/outputs/{slug}/files/"
+                                f"{quote(relative, safe='/')}/download"
+                            ),
+                        })
+                if remaining <= 0 or len(found) >= 16:
+                    break
+    return found, remaining
+
+
 def _task_artifacts(
     request: Request, visible_jobs: dict[str, Any],
 ) -> dict[str, list[dict[str, str]]]:
     """List existing task deliverables through the same sandbox as Outputs."""
-    import os
     import re
-    from urllib.parse import quote
 
     from fastapi import HTTPException
 
-    from .outputs_routes import _is_deliverable_relpath, _resolve_output_dir
+    from .outputs_routes import _resolve_output_dir
 
     links: dict[str, list[dict[str, str]]] = {}
     remaining = 1000  # One status read never walks an unbounded archive.
@@ -206,29 +239,9 @@ def _task_artifacts(
             task_root = directory / "tasks" / task_id[:13] / "artifacts" / "files"
             if not task_root.resolve().is_relative_to(directory) or not task_root.is_dir():
                 continue
-            pending = [task_root]
-            found: list[dict[str, str]] = []
-            while pending and remaining > 0 and len(found) < 16:
-                with os.scandir(pending.pop()) as entries:
-                    for entry in entries:
-                        remaining -= 1
-                        if entry.is_dir(follow_symlinks=False):
-                            pending.append(task_root / entry.path)
-                        elif entry.is_file(follow_symlinks=False):
-                            path = task_root / entry.path
-                            parts = path.relative_to(directory).parts
-                            if _is_deliverable_relpath(parts):
-                                relative = "/".join(parts)
-                                found.append({
-                                    "label": "/".join(parts[4:]),
-                                    "href": (
-                                        f"/api/outputs/{slug}/files/"
-                                        f"{quote(relative, safe='/')}/download"
-                                    ),
-                                })
-                        if remaining <= 0 or len(found) >= 16:
-                            break
-            links[job.id] = found
+            links[job.id], remaining = _scan_task_artifacts(
+                directory, task_root, slug, remaining,
+            )
         except HTTPException as exc:
             if exc.status_code != 404:
                 log.warning("status light: task archive unavailable: %s", exc.detail)
@@ -237,9 +250,25 @@ def _task_artifacts(
     return links
 
 
+async def _enrich_task_activity(
+    request: Request, light: dict[str, Any], visible_jobs: dict[str, Any],
+) -> None:
+    """Attach archived links and recorded summaries to the public activity rows."""
+    from dodaios.core.redact import redact_secrets
+
+    artifact_links = (
+        await asyncio.to_thread(_task_artifacts, request, visible_jobs) if visible_jobs else {}
+    )
+
+    for row in (*light["running"], *light["jobs"]):
+        job = visible_jobs.get(row.get("job_id", ""))
+        if job is not None:
+            row["summary"] = redact_secrets(str(job.summary or ""))[:600]
+            row["artifact_links"] = artifact_links.get(job.id, [])
+
+
 async def compute(request: Request) -> dict[str, Any]:
     from dodaios.brain.seat_health import get_seat_health
-    from dodaios.core.redact import redact_secrets
     from dodaios.core.status_light import build_status_light
     from dodaios.orchestrator import jobs
 
@@ -303,15 +332,7 @@ async def compute(request: Request) -> dict[str, Any]:
         parent_jobs=parent_map,
         progress=progress_map,
     )
-    artifact_links = (
-        await asyncio.to_thread(_task_artifacts, request, visible_jobs) if visible_jobs else {}
-    )
-
-    for row in (*light["running"], *light["jobs"]):
-        job = visible_jobs.get(row.get("job_id", ""))
-        if job is not None:
-            row["summary"] = redact_secrets(str(job.summary or ""))[:600]
-            row["artifact_links"] = artifact_links.get(job.id, [])
+    await _enrich_task_activity(request, light, visible_jobs)
     return _name_seats(_name_coding_agents(light))
 
 
