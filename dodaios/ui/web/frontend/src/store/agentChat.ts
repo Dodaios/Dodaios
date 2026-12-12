@@ -1,7 +1,7 @@
 import { connectionFor, readCatalogSnapshot, readLeadSessionId, writeCatalogSnapshot, writeLeadSessionId } from "./agentChatCache";
 export { readLeadSessionId } from "./agentChatCache";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
-import { clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
+import { resetSpeedOnChange, clearUnsupportedCloud, cloudFieldsForCreate, draftFromSession, draftKey, readDraft, writeDraft, type ComposerDraft } from "./agentChatDraft";
 import { joinPeers, leavePeers, tellPeers, type StorePeer } from "./agentChatPeers";
 import { applySessionPatch, isTitlePatch, mergeSessionRow } from "./agentChatRows";
 import { bindComposerDraftTarget, captureComposerDraftTarget, resetBlankComposerDraftTarget, type ComposerDraftTarget } from "@/components/agentchat/composerDrafts";
@@ -951,9 +951,9 @@ export function createAgentChatStore(
         const st = get();
         const changesSelection = patch.provider !== undefined || patch.model !== undefined || patch.effort !== undefined;
         if (changesSelection) ++selectionRevision;
+        patch = resetSpeedOnChange(st.draft, patch);
         let draft: ComposerDraft = { ...st.draft, ...patch };
-        // A provider change re-seats model / effort / permission on the new
-        // provider's defaults unless the caller set them explicitly.
+        // A provider change uses its defaults unless explicitly overridden.
         if (patch.provider && patch.provider !== st.draft.provider) {
           const p = st.providerById(patch.provider);
           if (p) {

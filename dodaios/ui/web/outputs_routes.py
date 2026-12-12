@@ -21,7 +21,10 @@ import logging
 import mimetypes
 import os
 import re
+import stat as stat_flags
 import time
+from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
 from typing import Any, Final, Literal, get_args
@@ -50,7 +53,7 @@ from dodaios.ui.web.artifact_view import (
 )
 from dodaios.ui.web.mission_graph import build_mission_graph, render_mission_graph_html
 from dodaios.ui.web.outputs_cache import get_or_build_outputs, invalidate_outputs_cache
-from dodaios.ui.web.run_plan import build_run_plan
+from dodaios.ui.web.run_plan import StreamPlanCache, build_run_plan
 
 logger = logging.getLogger(__name__)
 
@@ -252,6 +255,15 @@ def _mission_id_prefix_for_dir(dir_name: str) -> str | None:
     return short
 
 
+async def _fetch_rows(conn: Any, sql: str, params: tuple[Any, ...]) -> list[Any]:
+    """Use the same cursor contract for the mission store and archive readers."""
+    cursor = await conn.execute(sql, params)
+    try:
+        return await cursor.fetchall()
+    finally:
+        await cursor.close()
+
+
 async def _mission_status_lookup(
     request: Request, prefixes: list[str]
 ) -> dict[str, dict[str, Any]]:
@@ -287,88 +299,102 @@ async def _mission_status_lookup(
     mgr = getattr(request.app.state, "mission_manager", None)
     if mgr is None:
         return {}
+    # Group by prefix width so both legacy and current directories can
+    # resolve the same mission. SQLite LIKE was ASCII case-insensitive.
+    widths: dict[int, list[str]] = {}
+    for prefix in dict.fromkeys(prefixes):
+        if len(prefix) >= 6:
+            widths.setdefault(len(prefix), []).append(prefix)
+
     out: dict[str, dict[str, Any]] = {}
-    for prefix in prefixes:
-        # 6 chars is the floor we keep — below that the prefix would match
-        # too many rows. The dir-name convention is currently 13 chars
-        # (BUG-LIVE-10 forced the bump from 8 to 13 chars) but older
-        # ``mission_<8-char>`` dirs may still be on disk.
-        if len(prefix) < 6:
-            continue
+    for width, group in widths.items():
+        for offset in range(0, len(group), 256):
+            batch = group[offset : offset + 256]
+            params = ",".join("?" for _ in batch)
+            # Rank identifiers only. Fetch large prompts just for the winners.
+            try:
+                rows = await _fetch_rows(
+                    mgr.store.conn,
+                    f"""
+                    WITH ranked AS (
+                        SELECT id, lower(substr(id, 1, ?1)) AS prefix,
+                               row_number() OVER (
+                                   PARTITION BY lower(substr(id, 1, ?1))
+                                   ORDER BY updated_ms DESC
+                               ) AS priority
+                        FROM missions
+                        WHERE lower(substr(id, 1, ?1)) IN ({params})
+                    )
+                    SELECT m.id, m.state, m.cost_usd, m.updated_ms, m.created_ms,
+                           m.prompt, m.language, ranked.prefix
+                    FROM ranked JOIN missions m ON m.id = ranked.id
+                    WHERE ranked.priority = 1
+                    """,  # noqa: S608 - only parameter placeholders are generated
+                    (width, *batch),
+                )
+            except Exception as exc:  # noqa: BLE001 - optional enrichment
+                logger.debug("outputs: mission batch lookup failed: %s", exc)
+                continue
+            for row in rows:
+                record = {
+                    "state": row[1],
+                    "cost_usd": float(row[2] or 0.0),
+                    "updated_ms": int(row[3] or 0),
+                    "created_ms": int(row[4] or 0),
+                    "prompt": row[5],
+                    "language": row[6],
+                    "full_id": row[0],
+                }
+                out[row[7]] = out.setdefault(row[0], record)
+
+    records = {record["full_id"]: record for record in out.values()}
+    ids = list(records)
+    for offset in range(0, len(ids), 64):
+        batch = ids[offset : offset + 64]
         try:
-            cur = await mgr.store.conn.execute(
-                "SELECT id, state, cost_usd, updated_ms, created_ms, prompt, language "
-                "FROM missions WHERE id LIKE ? ORDER BY updated_ms DESC LIMIT 1",
-                (f"{prefix}%",),
-            )
-            row = await cur.fetchone()
-            await cur.close()
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("outputs: mission DB lookup failed for %s: %s", prefix, exc)
-            continue
-        if row is None:
-            continue
-        record = {
-            "state": row[1],
-            "cost_usd": float(row[2] or 0.0),
-            "updated_ms": int(row[3] or 0),
-            "created_ms": int(row[4] or 0),
-            "prompt": row[5],
-            "language": row[6],
-            "full_id": row[0],
-        }
-        record.update(
-            await _terminal_outcome_details(
+            events = await _fetch_rows(
                 mgr.store.conn,
-                mission_id=str(row[0]),
-                output_language=str(row[6] or "en"),
+                " UNION ALL ".join([_RECENT_OUTCOMES] * len(batch)) + " ORDER BY seq DESC",
+                tuple(batch),
             )
-        )
-        # Index by both the short prefix the caller passed AND the full
-        # uuid — downstream code can look up either form.
-        out[prefix] = record
-        out[row[0]] = record
+        except Exception as exc:  # noqa: BLE001 - older stores may lack events
+            logger.debug("outputs: terminal event lookup failed: %s", exc)
+            continue
+        grouped: dict[str, list[tuple[str, str]]] = {}
+        for mid, event_type, payload, _seq in events:
+            grouped.setdefault(mid, []).append((event_type, payload))
+        for mid, history in grouped.items():
+            record = records[mid]
+            record.update(_terminal_outcome_details(history, str(record["language"] or "en")))
     return out
 
 
-async def _terminal_outcome_details(
-    conn: Any,
-    *,
-    mission_id: str,
-    output_language: str = "en",
+# Each arm uses the (mission_id, seq) index and retains the per-run limit.
+# A global LIMIT would let one noisy mission hide another's terminal event.
+_RECENT_OUTCOMES = """
+    SELECT * FROM (
+        SELECT mission_id, event_type, payload_json, seq FROM mission_events
+        WHERE mission_id = ?
+          AND event_type IN (
+              'MissionApproved', 'MissionFailed', 'MissionCancelled',
+              'MissionTimedOut', 'MissionStateChanged'
+          )
+        ORDER BY seq DESC LIMIT 50
+    )
+"""
+
+
+def _terminal_outcome_details(
+    rows: list[tuple[str, str]], output_language: str
 ) -> dict[str, Any]:
-    """Return the latest canonical terminal event, with transition fallback.
-
-    Older shutdown cancellation paths persisted only ``MissionStateChanged``.
-    The fallback keeps their reason visible without rewriting history; new runs
-    also emit the canonical terminal event.
-    """
-    try:
-        cur = await conn.execute(
-            """
-            SELECT event_type, payload_json
-            FROM mission_events
-            WHERE mission_id = ?
-              AND event_type IN (
-                  'MissionApproved', 'MissionFailed', 'MissionCancelled',
-                  'MissionTimedOut', 'MissionStateChanged'
-              )
-            ORDER BY seq DESC
-            LIMIT 50
-            """,
-            (mission_id,),
-        )
-        rows = await cur.fetchall()
-        await cur.close()
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("outputs: terminal event lookup failed for %s: %s", mission_id, exc)
-        return {}
-
+    """Prefer a canonical outcome to a transition, newest first in each case."""
     transition_fallback: dict[str, Any] = {}
     for event_type, payload_json in rows:
         try:
             payload = json.loads(payload_json or "{}")
         except (ValueError, TypeError):  # a corrupt event row is skipped; the run renders
+            continue
+        if not isinstance(payload, dict):
             continue
         event_type = str(event_type)
         if event_type == "MissionApproved":
@@ -482,7 +508,8 @@ async def _live_continuation_map(request: Request) -> dict[str, str]:
         if str(child_state) in _TERMINAL_STATE_VALUES:
             continue  # only a LIVE child resolves the run/not-run ambiguity
         try:
-            parent = json.loads(payload_json or "{}").get("parent_mission_id")
+            payload = json.loads(payload_json or "{}")
+            parent = payload.get("parent_mission_id") if isinstance(payload, dict) else None
         except (ValueError, TypeError):  # a corrupt payload names no parent
             parent = None
         if not parent:
@@ -490,78 +517,6 @@ async def _live_continuation_map(request: Request) -> dict[str, str]:
         # Rows are newest-first; keep the first (newest) live child per parent.
         out.setdefault(str(parent), str(child_id))
     return out
-
-
-_DELIVERABLE_CACHE: dict[Path, tuple[tuple[int, ...], int]] = {}
-_MARKER_CACHE: dict[Path, tuple[int, dict[str, Any] | None]] = {}
-
-
-def _entry_mtime_ns(path: Path) -> int:
-    try:
-        return path.stat().st_mtime_ns
-    except OSError:  # missing directory/file is treated as zero mtime
-        return 0
-
-
-def _read_marker_cached(entry: Path, dir_mtime_ns: int) -> dict[str, Any] | None:
-    hit = _MARKER_CACHE.get(entry)
-    if hit is not None and hit[0] == dir_mtime_ns:
-        return hit[1]
-    marker = read_standalone_marker(entry)
-    if len(_MARKER_CACHE) >= 1024:
-        _MARKER_CACHE.clear()
-    _MARKER_CACHE[entry] = (dir_mtime_ns, marker)
-    return marker
-
-
-def _scan_outputs_disk(
-    roots: list[Path],
-) -> tuple[
-    list[Path],
-    dict[Path, dict[str, Any] | None],
-    dict[Path, float | None],
-    dict[Path, int],
-    bool,
-    list[OSError],
-]:
-    """Scan output directories, markers, mtimes, and deliverable counts off the event loop."""
-    entries_by_name: dict[str, Path] = {}
-    read_errors: list[OSError] = []
-    readable_root_found = False
-    for root in roots:
-        if not root.is_dir():
-            continue
-        try:
-            root_entries = [path for path in root.iterdir() if path.is_dir()]
-        except OSError as exc:
-            logger.warning("outputs: listdir failed for %s: %s", root, exc)
-            read_errors.append(exc)
-            continue
-        readable_root_found = True
-        for entry in root_entries:
-            entries_by_name.setdefault(entry.name, entry)
-
-    sorted_entries = sorted(entries_by_name.values(), key=lambda path: path.name, reverse=True)
-    entries: list[Path] = []
-    markers: dict[Path, dict[str, Any] | None] = {}
-    mtimes: dict[Path, float | None] = {}
-    for entry in sorted_entries:
-        try:
-            st = entry.stat()
-            mtime_ns = st.st_mtime_ns
-            mtime_s: float | None = st.st_mtime
-        except OSError:  # folder removed mid-scan; keep empty timestamp
-            mtime_ns = 0
-            mtime_s = None
-        marker = _read_marker_cached(entry, mtime_ns)
-        if is_chat_attachment(marker or {}):
-            continue
-        entries.append(entry)
-        markers[entry] = marker
-        mtimes[entry] = mtime_s
-
-    artifact_counts = _count_all_deliverables(entries)
-    return entries, markers, mtimes, artifact_counts, readable_root_found, read_errors
 
 
 @router.get("", response_model=OutputsResponse)
@@ -577,31 +532,45 @@ async def list_outputs(request: Request) -> OutputsResponse:
     `/api/missions/{id}/cancel` for the hold-to-abort affordance.
     """
     roots = _outputs_roots(request)
+    entries = await asyncio.to_thread(_scan_outputs, roots)
+    # A nested file change leaves the output root's mtime untouched.
+    archive = tuple(
+        (
+            item.path,
+            item.mtime,
+            item.count,
+            standalone_marker_label(item.marker) if item.marker is not None else None,
+        )
+        for item in entries
+    )
     return await get_or_build_outputs(
         request,
         roots,
-        lambda: _build_outputs_response(request, roots),
+        lambda: _build_outputs_response(request, entries),
         count_fn_id=id(_count_deliverables),
+        archive=archive,
     )
 
 
 def _enrich_mission_summary(
-    summary: dict[str, Any],
-    mission_row: dict[str, Any],
-    continuation: dict[str, str],
+    summary: dict[str, Any], mission_row: dict[str, Any], continuation: dict[str, str]
 ) -> None:
-    """Populate mission DB fields onto an output summary row."""
     status = _STATE_TO_STATUS.get(str(mission_row["state"]), "unknown")
     summary["status"] = status
     summary["waiting_capacity"] = (
         str(mission_row["state"]) == MissionState.WAITING_CAPACITY.value
     )
+    summary["mission_id"] = mission_row.get("full_id")
     full_id = mission_row.get("full_id")
-    summary["mission_id"] = full_id
     child_id = continuation.get(str(full_id)) if full_id else None
     if child_id:
         summary["active_child_id"] = child_id
         summary["active_child_slug"] = f"mission_{child_id[:13]}"
+    # The stored prompt leads with the standing quality directive the
+    # dispatcher prepends ("Deliver a complete, polished, …"); every
+    # card and graph node would show that boilerplate instead of the
+    # user's actual ask. `clean_request_body` exists precisely for
+    # UI previews — see its docstring in stream_evidence.py.
     summary["utterance"] = (
         summary["utterance"]
         or clean_request_body(str(mission_row.get("prompt") or ""))
@@ -612,127 +581,204 @@ def _enrich_mission_summary(
     summary["terminal_event"] = mission_row.get("terminal_event")
     if status == "error":
         summary["error"] = mission_row.get("terminal_reason")
+    # Running missions tick wall-clock from created_ms: right after
+    # dispatch created_ms == updated_ms, so updated-minus-created
+    # rendered a frozen "RUNNING 0.0s" until the next mission event
+    # (live mission 019eae15-5a31). The frontend polls every 3 s,
+    # so now-minus-created ticks without a client-side timer. A
+    # still-running mission also has no completion timestamp —
+    # the card then falls back to started_at for its time label.
     running = status == "running"
     if mission_row["updated_ms"] and not running:
         summary["completed_at"] = mission_row["updated_ms"] / 1000.0
     if mission_row["created_ms"]:
         end_ms = time.time() * 1000.0 if running else mission_row["updated_ms"]
         if end_ms:
-            summary["duration_s"] = max(0.0, (end_ms - mission_row["created_ms"]) / 1000.0)
+            summary["duration_s"] = max(
+                0.0,
+                (end_ms - mission_row["created_ms"]) / 1000.0,
+            )
 
 
-def _build_entry_summary(
-    entry: Path,
-    standalone: dict[str, Any] | None,
-    mtime: float | None,
-    mission_row: dict[str, Any] | None,
-    continuation: dict[str, str],
-    artifact_count: int,
-) -> dict[str, Any]:
-    parsed = _parse_slug(entry.name)
-    status_override: str | None = None
-    if standalone is not None:
-        status_override = "success"
-        standalone_label = standalone_marker_label(standalone)
-        if standalone_label:
-            parsed["utterance"] = standalone_label
-    if parsed["started_at"] is None:
-        parsed["started_at"] = mtime
-    summary: dict[str, Any] = {
-        "slug": entry.name,
-        "utterance": parsed["utterance"],
-        "status": status_override or "unknown",
-        "mission_id": None,
-        "started_at": parsed["started_at"],
-        "completed_at": None,
-        "duration_s": None,
-        "github_url": None,
-        "error": None,
-        "terminal_reason": None,
-        "terminal_event": None,
-        "artifact_count": artifact_count,
-        "has_partial_output": False,
-        "needs_review": False,
-        "active_child_id": None,
-        "active_child_slug": None,
-    }
-    if mission_row is not None:
-        _enrich_mission_summary(summary, mission_row, continuation)
-    summary["has_partial_output"] = artifact_count > 0 and summary["status"] in (
-        "error",
-        "cancelled",
+async def _build_outputs_response(
+    request: Request, entries: list[_ArchiveEntry]
+) -> OutputsResponse:
+    sessions: list[dict[str, Any]] = []
+    mission_status = await _mission_status_lookup(
+        request, [item.prefix for item in entries if item.prefix is not None]
     )
-    reason_key = str(summary.get("terminal_reason") or "").split(":", 1)[0]
-    summary["needs_review"] = (
-        artifact_count > 0
-        and summary["status"] == "error"
-        and reason_key in _REVIEWABLE_FAILURE_REASONS
-    )
-    return summary
-
-
-async def _build_outputs_response(request: Request, roots: tuple[Path, ...]) -> OutputsResponse:
-    (
-        entries,
-        standalone_markers,
-        entry_mtimes,
-        artifact_counts,
-        readable_root_found,
-        read_errors,
-    ) = await asyncio.to_thread(_scan_outputs_disk, roots)
-
-    if not readable_root_found and read_errors:
-        exc = read_errors[0]
-        raise HTTPException(status_code=500, detail=f"Outputs root not readable: {exc}") from exc
-
-    dir_to_mission_prefix = {entry.name: _mission_id_prefix_for_dir(entry.name) for entry in entries}
-    all_mission_prefixes = [p for p in dir_to_mission_prefix.values() if p is not None]
-    mission_status = await _mission_status_lookup(request, all_mission_prefixes)
+    # Resolve, in one pass, which terminal missions already have a still-running
+    # re-run child — so a "Continue"/"Restart" card can be shown as live instead
+    # of lying with an idle, re-runnable affordance (forensic 2026-06-28).
     continuation = await _live_continuation_map(request)
 
-    sessions: list[dict[str, Any]] = []
-    for entry in entries:
-        standalone = standalone_markers.get(entry)
-        prefix = dir_to_mission_prefix.get(entry.name)
-        if standalone is None and prefix is None:
-            continue
-        sessions.append(
-            _build_entry_summary(
-                entry,
-                standalone,
-                entry_mtimes.get(entry),
-                mission_status.get(prefix) if prefix is not None else None,
-                continuation,
-                artifact_counts.get(entry, 0),
-            )
+    for item in entries:
+        entry = item.path
+        standalone = item.marker
+        parsed = _parse_slug(entry.name)
+        if standalone is not None:
+            # The run finished the moment the directory existed: there is no
+            # worker, no review, and nothing that can still change. Saying
+            # "unknown" would put a question mark on a file that is right there.
+            summary_status_override: str | None = "success"
+            standalone_label = standalone_marker_label(standalone)
+            if standalone_label:
+                parsed["utterance"] = standalone_label
+        else:
+            summary_status_override = None
+        # Persistent mission_* dirs have no timestamp in the slug — fall back
+        # to mtime so the sidebar still sorts newest-first sensibly.
+        if parsed["started_at"] is None:
+            parsed["started_at"] = item.mtime
+        prefix = item.prefix
+        # Look up by the mission-id prefix encoded in the dir-name. For
+        # worktree slug-style dirs this is ``None`` and the row stays
+        # unenriched — matches the legacy behaviour for those dirs.
+        mission_row: dict[str, Any] | None = (
+            mission_status.get(prefix) if prefix is not None else None
         )
+
+        summary: dict[str, Any] = {
+            "slug": entry.name,
+            "utterance": parsed["utterance"],
+            "status": summary_status_override or "unknown",
+            "mission_id": None,
+            "started_at": parsed["started_at"],
+            "completed_at": None,
+            "duration_s": None,
+            "github_url": None,
+            "error": None,
+            "terminal_reason": None,
+            "terminal_event": None,
+            "artifact_count": 0,
+            "has_partial_output": False,
+            "needs_review": False,
+            # When this (terminal) mission has already been continued/restarted
+            # and that re-run is still live, the full id + slug of the running
+            # child — so the UI shows "running", not a redundant "Continue".
+            "active_child_id": None,
+            "active_child_slug": None,
+        }
+        if mission_row is not None:
+            _enrich_mission_summary(summary, mission_row, continuation)
+        artifact_count = item.count
+        summary["artifact_count"] = artifact_count
+        summary["has_partial_output"] = artifact_count > 0 and summary["status"] in (
+            "error",
+            "cancelled",
+        )
+        terminal_reason = str(summary.get("terminal_reason") or "")
+        reason_key = terminal_reason.split(":", 1)[0]
+        summary["needs_review"] = (
+            artifact_count > 0
+            and summary["status"] == "error"
+            and reason_key in _REVIEWABLE_FAILURE_REASONS
+        )
+        sessions.append(summary)
+
     return OutputsResponse.model_validate({"sessions": sessions})
 
 
-def _count_all_deliverables(entries: list[Path]) -> dict[Path, int]:
-    """Count archived deliverables sequentially on a worker thread."""
-    return {entry: _count_deliverables(entry) for entry in entries}
+@dataclass(frozen=True)
+class _ArchiveEntry:
+    path: Path
+    prefix: str | None
+    marker: dict[str, Any] | None
+    mtime: float | None
+    count: int
+
+
+def _scan_outputs(roots: tuple[Path, ...]) -> list[_ArchiveEntry]:
+    """One disk worker per listing. Never do marker or stat I/O on the loop."""
+    entries_by_name: dict[str, os.DirEntry[str]] = {}
+    read_errors: list[OSError] = []
+    readable_root_found = False
+    for root in roots:
+        if not root.is_dir():
+            continue
+        try:
+            with os.scandir(root) as children:
+                root_entries = [item for item in children if item.is_dir()]
+        except OSError as exc:
+            logger.warning("outputs: listdir failed for %s: %s", root, exc)
+            read_errors.append(exc)
+            continue
+        readable_root_found = True
+        for entry in root_entries:
+            # Roots are ordered canonical-first. A duplicate slug therefore
+            # resolves to the current canonical copy on every detail endpoint.
+            entries_by_name.setdefault(entry.name, entry)
+
+    if not readable_root_found and read_errors:
+        error = read_errors[0]
+        raise HTTPException(500, detail=f"Outputs root not readable: {error}") from error
+
+    results = []
+    for name in sorted(entries_by_name, reverse=True):
+        entry = entries_by_name[name]
+        path = Path(entry.path)
+        prefix = _mission_id_prefix_for_dir(name)
+        marker = read_standalone_marker(path)
+        # Worktrees duplicate their persistent sibling unless marked as
+        # standalone. Chat media is served by URL only, never listed.
+        if (prefix is None and marker is None) or is_chat_attachment(marker or {}):
+            continue
+        try:
+            mtime = entry.stat().st_mtime
+        except OSError:  # an unreadable folder keeps no start time
+            mtime = None
+        results.append(_ArchiveEntry(path, prefix, marker, mtime, _count_deliverables(path)))
+    return results
+
+
+def _deliverables(root: Path) -> Iterator[tuple[os.DirEntry[str], tuple[str, ...]]]:
+    """Walk only tasks/*/artifacts/files, without following directory links.
+
+    Prune before descending and still check each file against the shared
+    allowlist. Keep a single directory open even on deeply nested projects.
+    """
+    required = ("tasks", None, "artifacts", "files")
+    pending: list[tuple[str, tuple[str, ...]]] = [(str(root), ())]
+    while pending:
+        folder, parts = pending.pop()
+        children = []
+        depth = len(parts)
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if depth < 4 and required[depth] not in (None, entry.name):
+                        continue
+                    rel = (*parts, entry.name)
+                    if entry.is_dir(follow_symlinks=False):
+                        if os.name == "nt" and (
+                            entry.stat(follow_symlinks=False).st_file_attributes
+                            & stat_flags.FILE_ATTRIBUTE_REPARSE_POINT
+                        ):
+                            continue
+                        # Append a leaf so directory-only filters apply too.
+                        if depth >= 4 and is_nondeliverable_scratch("/".join(rel[4:]) + "/file"):
+                            continue
+                        children.append((entry.path, rel))
+                    elif depth >= 4 and entry.is_file(follow_symlinks=False):
+                        if _is_deliverable_relpath(rel):
+                            yield entry, rel
+        except OSError as exc:
+            if not parts:
+                raise
+            logger.debug("outputs: cannot scan %s: %s", folder, exc)
+        pending.extend(reversed(children))
 
 
 def _count_deliverables(session_dir: Path) -> int:
-    """Count genuine archived files without reading their contents (mtime-cached)."""
-    tasks_dir = session_dir / "tasks"
-    tasks_mtime = _entry_mtime_ns(tasks_dir)
-    if tasks_mtime == 0:
-        return 0
-    sig_parts = [_entry_mtime_ns(session_dir), tasks_mtime]
     try:
-        for task_child in tasks_dir.iterdir():
-            files_dir = task_child / "artifacts" / "files"
-            fm = _entry_mtime_ns(files_dir)
-            if fm:
-                sig_parts.append(fm)
-    except OSError:  # tasks folder disappeared mid-scan; treat as zero deliverables
+        return sum(1 for _ in _deliverables(session_dir))
+    except OSError as exc:
+        logger.debug("outputs: cannot count %s: %s", session_dir, exc)
         return 0
-    sig = tuple(sig_parts)
-    cached = _DELIVERABLE_CACHE.get(session_dir)
-    if cached is not None and cached[0] == sig:
-        return cached[1]
+
+
+def _count_before_delete(session_dir: Path) -> int:
+    """Keep the original conservative deletion check, including linked files."""
     count = 0
     try:
         for child in session_dir.glob("tasks/*/artifacts/files/**/*"):
@@ -746,9 +792,6 @@ def _count_deliverables(session_dir: Path) -> int:
                 count += 1
     except OSError as exc:
         logger.debug("outputs: deliverable count failed for %s: %s", session_dir, exc)
-    if len(_DELIVERABLE_CACHE) >= 1024:
-        _DELIVERABLE_CACHE.clear()
-    _DELIVERABLE_CACHE[session_dir] = (sig, count)
     return count
 
 
@@ -797,7 +840,10 @@ async def get_output_plan(slug: str, request: Request) -> dict[str, Any]:
     """
     session_dir = _resolve_output_dir(request, slug)
     utterance = _parse_slug(session_dir.name)["utterance"]
-    return await asyncio.to_thread(build_run_plan, session_dir, utterance=utterance)
+    cache = getattr(request.app.state, "stream_plan_cache", None)
+    if cache is None:
+        cache = request.app.state.stream_plan_cache = StreamPlanCache()
+    return await asyncio.to_thread(build_run_plan, session_dir, utterance=utterance, cache=cache)
 
 
 def _collect_graph_files(session_dir: Path) -> list[dict[str, Any]]:
@@ -809,14 +855,9 @@ def _collect_graph_files(session_dir: Path) -> list[dict[str, Any]]:
     """
     files: list[dict[str, Any]] = []
     try:
-        for child in session_dir.rglob("*"):
-            if not child.is_file():
-                continue
-            rel_parts = child.relative_to(session_dir).parts
-            if not _is_deliverable_relpath(rel_parts):
-                continue
+        for item, rel_parts in _deliverables(session_dir):
             try:
-                stat = child.stat()
+                stat = item.stat(follow_symlinks=False)
             except OSError:
                 # A file can disappear mid-walk; skip it, the graph still
                 # draws the rest.
@@ -1062,24 +1103,16 @@ async def list_output_artifacts(slug: str, request: Request) -> dict[str, Any]:
     """
     target = _resolve_output_dir(request, slug)
 
+    return await asyncio.to_thread(_list_artifacts, target)
+
+
+def _list_artifacts(target: Path) -> dict[str, Any]:
     files: list[dict[str, Any]] = []
     try:
-        for child in target.rglob("*"):
-            if not child.is_file():
-                continue
-            # Surface ONLY genuine deliverables (tasks/<id>/artifacts/files/**).
-            # Everything else in the mission run_dir is internal scaffolding the
-            # user must never see as an "output": the isolated claude_config/
-            # (CLAUDE_CONFIG_DIR), .codex/ (CODEX_HOME), openclaw_state/, the
-            # forensic diff*.patch / logs/, and reflections.md. See
-            # _is_deliverable_relpath for the full rationale (live report
-            # 2026-05-30: a "make an HTML file" mission buried HelloBot.html
-            # under 10+ claude_config rows).
-            rel_parts = child.relative_to(target).parts
-            if not _is_deliverable_relpath(rel_parts):
-                continue
+        for item, rel_parts in _deliverables(target):
+            child = Path(item.path)
             try:
-                stat = child.stat()
+                stat = item.stat(follow_symlinks=False)
             except OSError:  # a file that vanished mid-listing is skipped
                 continue
             rel = "/".join(rel_parts)
@@ -1105,7 +1138,7 @@ async def list_output_artifacts(slug: str, request: Request) -> dict[str, Any]:
             if len(files) >= _ARTIFACT_MAX_LISTING:
                 break
     except OSError as exc:
-        logger.warning("outputs: rglob failed for %s: %s", target, exc)
+        logger.warning("outputs: artifact scan failed for %s: %s", target, exc)
         raise HTTPException(status_code=500, detail=f"artifact listing failed: {exc}") from exc
 
     files.sort(key=lambda f: f["mtime"], reverse=True)
@@ -1821,7 +1854,7 @@ async def delete_output_artifact(slug: str, path: str, request: Request) -> dict
     def _delete() -> str:
         target.unlink()
         _prune_empty_parents(target.parent, files_root)
-        if _count_deliverables(base) == 0:
+        if _count_before_delete(base) == 0:
             _delete_run_dirs(request, slug)
             return "run"
         return "file"

@@ -4,10 +4,12 @@ import { ArrowDown, Bot, Check, ChevronRight, FilePlus2, FileText, FolderOpen, G
 import { SkillIcon } from "@/components/icons/sectionIcons";
 import { planOps, planSpans, planViews, samePlanOps, type PlanOp, type PlanView } from "@/components/agentchat/agentPlan";
 import { ChatMarkdown, MediaPreview } from "@/components/agentchat/ChatMarkdown";
-import { isRemoteMedia, PictureLayoutContext, type GalleryImage } from "@/components/agentchat/MediaPreview";
+import { PictureLayoutContext, type GalleryImage } from "@/components/agentchat/MediaPreview";
 import { MediaImageStrip } from "@/components/agentchat/MediaImageStrip";
 import { standaloneImageOf } from "@/components/agentchat/mediaStrips";
 import { ChatFileIcon, ChatFileStat, ChatPathDrag, ChatPathOpener } from "@/components/agentchat/chatPaths";
+import { pictureUrls } from "./threadPictures";
+export { pictureUrls } from "./threadPictures";
 import { ActionLinkCards } from "@/components/agentchat/ActionLinkCards";
 import { CredentialCard } from "@/components/agentchat/CredentialCard";
 import { QuestionCard } from "@/components/agentchat/QuestionCard";
@@ -444,20 +446,6 @@ function StepView({ item, running, lone = false }: { item: StretchItem; running:
     </>}>
     <CallDetails call={call} className="" />
   </StepRow>;
-}
-
-/**
- * The address of every picture in a call's media texts ("![image](<url>)")
- * that the app holds itself. A remote address is not drawn on the line: the
- * opened call lists it as a link (`MediaPreview`).
- */
-export function pictureUrls(texts: readonly string[]): string[] {
-  const urls: string[] = [];
-  for (const text of texts) {
-    for (const match of text.matchAll(/!\[[^\]]*\]\(<?([^)>\s]+)>?\)/g)) urls.push(match[1]);
-  }
-  // Status badges and logos are pictures of nothing the agent did.
-  return urls.filter((url) => !/\.svg(?:[?#]|$)/i.test(url) && !/badge/i.test(url) && !isRemoteMedia(url));
 }
 
 /** How many pictures a line shows at its end before the rest read "+3". */
