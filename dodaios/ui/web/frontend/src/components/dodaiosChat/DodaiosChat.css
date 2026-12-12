@@ -300,6 +300,7 @@
 
 .dodaios-msg-line:hover .dodaios-msg-actions,
 .dodaios-msg-line:focus-within .dodaios-msg-actions,
+[data-message-id]:hover .dodaios-msg-actions,
 .dodaios-msg-actions-open {
   opacity: 1;
   pointer-events: auto;
@@ -312,7 +313,7 @@
   width: 1.75rem;
   height: 1.75rem;
   border-radius: 9999px;
-  color: hsl(var(--muted-foreground));
+  color: hsl(var(--foreground) / 0.72);
   background: transparent;
   transition: background-color 120ms ease, color 120ms ease;
 }
