@@ -341,6 +341,27 @@ async def _maybe_run_async_cloud_turn(
     )
 
 
+async def _preflight_cli_turn(handle: TurnHandle, runner: str) -> _Outcome | None:
+    session = handle.session
+    # The previous turn's CLI may still be shutting down after its answer.
+    if not await _await_lingering(session.session_id, getattr(handle, "cancel", None)):
+        return _Outcome("cancelled", None, {}, None, None)
+    speed = getattr(session, "speed", "")
+    if speed and (runner not in _PLANNERS or getattr(session, "computer_id", "")):
+        return _Outcome("error", "Speed unavailable here. Select standard speed.", {}, None, None)
+    return None
+
+
+async def _apply_requested_speed(plan: CliPlan, runner: str, session: Any, placement: Any) -> None:
+    speed = getattr(session, "speed", "")
+    if not speed:
+        return
+    if placement is not None:
+        raise CliUnavailable("Select standard speed for remote execution.")
+    tier = await speed_access.check_speed(plan, runner, session.model, speed)
+    apply_speed(plan.argv, runner, tier)
+
+
 async def _run_cli_once(
     handle: TurnHandle,
     user_text: str,
@@ -351,17 +372,13 @@ async def _run_cli_once(
     bridge: Any | None = None,
 ) -> _Outcome:
     session = handle.session
-    # The previous turn's CLI may still be shutting down after its answer.
-    if not await _await_lingering(session.session_id, getattr(handle, "cancel", None)):
-        return _Outcome("cancelled", None, {}, None, None)
+    if blocked := await _preflight_cli_turn(handle, runner):
+        return blocked
     cwd = _resolved_cwd(session.cwd or Path.home())
     effort = normalize_effort(session.provider, session.effort)
     # The picked model's own levels when the catalog knows them (``None`` =
     # the provider ladder applies); see ``effort_for_model``.
     model_ladder: list[str] | tuple[str, ...] | None = None
-    speed = getattr(session, "speed", "")
-    if speed and (runner not in _PLANNERS or getattr(session, "computer_id", "")):
-        return _Outcome("error", "Speed unavailable here. Select standard speed.", {}, None, None)
     cloud_mode, cloud_env, cloud_outcome = await _maybe_run_async_cloud_turn(
         handle,
         runner=runner,
@@ -465,13 +482,7 @@ async def _run_cli_once(
                     resume=resume,
                     identity=identity,
                 )
-                # The speed pick (Claude Code's fast mode, a Codex service
-                # tier) is one flag on top of any plan; see ``speed.py``.
-                if speed:
-                    if placement is not None:
-                        raise CliUnavailable("Select standard speed for remote execution.")
-                    tier = await speed_access.check_speed(plan, runner, session.model, speed)
-                    apply_speed(plan.argv, runner, tier)
+                await _apply_requested_speed(plan, runner, session, placement)
                 # A thread that plans may go on in "Bypass permissions".
                 allow_bypass_after_plan(plan.argv, runner, session)
                 if runner in _CLAUDE_CODE_RUNNERS:
