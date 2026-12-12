@@ -955,6 +955,8 @@ describe("the history, the checks and the lessons", () => {
     expect(within(check).getByTestId("folio-row-meta").textContent).toBe("passed 6, failed 1");
     expect(within(rowOf("check:c-lock")).getByTestId("folio-row-meta").textContent).toContain("passed");
     expect(within(rowOf("lesson:l-1")).getByTestId("folio-row-title").textContent).toMatch(/^Lesson: ./);
+    // An archived lesson reaches no coding agent any more, so it is not listed with them.
+    expect(rowKeys()).not.toContain("lesson:l-3");
     // A row opens its own entry, and only that one.
     const lesson = openRow("lesson:l-1");
     expect(within(lesson).getAllByTestId("folio-lesson").map((entry) => entry.dataset.lesson)).toEqual(["l-1"]);

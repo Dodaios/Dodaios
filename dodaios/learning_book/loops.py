@@ -482,7 +482,8 @@ def folio(found: Mapping[str, Any]) -> LoopRead:
                 kind="lesson",
                 what=words,
                 at_ms=as_int(row.get("ts_ms")),
-                state=IN_EFFECT,
+                # An archived lesson is never handed to a coding agent again (#2350).
+                state=ARCHIVED if row.get("state") == "archived" else IN_EFFECT,
                 # A lesson is handed to the coding agent when a later task shares its words.
                 expected={"kind": "recalled"},
                 facts={"project": project, "project_name": text(names.get(project)) or project},

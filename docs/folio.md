@@ -250,7 +250,7 @@ One SQLite file in the data directory; no embeddings, no vector index.
 | `runs` | branch, thread, checks, critic verdict, pull request |
 | `journal` | one dated line per step of a run |
 | `checks` | reusable checks |
-| `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says |
+| `lessons` | what failed, declined, closed, rejected and corrected runs taught, what such a run still established, and what a missed goal says; per lesson the kind of work it was learned in, the run it came from, how many prompts held it, and whether it is active or archived (with the counts that archived it) |
 | `rests` | a source Folio starts nothing from for a while: since when, until when, the counts behind it |
 | `goals` | the goals Folio set itself, open and ended: what each asks, why it was opened, what Folio expected, its guardrails, its result and the reason it ended |
 
@@ -263,8 +263,9 @@ check that keeps failing is archived: the failure that puts its failures 3
 above its passes archives it.
 
 **Lessons** are found by words (SQLite FTS5 where the build has it) and put in
-front of the next agent that works on something similar in that project.
-There are two kinds, and the prompt lists them under two headings:
+front of the next agent that works on something similar in that project,
+those of its own kind of work first (below, "A lesson earns its place"). There
+are two kinds, and the prompt lists them under two headings:
 
 - a **warning** says what went wrong ("What earlier runs in this project
   taught");
@@ -290,12 +291,18 @@ types in is never dropped this way. Only a declined run settles a finding: a
 check that passed on a failed or rejected change says nothing about whether
 the idea was right.
 
+An archived lesson still settles its finding: archiving takes a lesson out of
+the prompts, it does not say the finding was wrong.
+
 **Runs from earlier versions.** When the file opens, a run an earlier version
 wrote down as failed because the agent changed nothing is read as declined.
 One written down as failed because the coding CLI kept failing is read as
 stopped: its proposal is offered again and its lesson is dropped (`store.py`,
 `_adopt_declined` and `_adopt_crashed`). Lessons written before there were two
-kinds are warnings; nothing is derived for runs that ended before.
+kinds are warnings; nothing is derived for runs that ended before. A lesson
+written before lessons had a kind of work takes it from the run it came from
+(one without a run applies to the whole project), and starts active with no
+uses: what earlier prompts held was never written down.
 
 ## The level
 
@@ -481,6 +488,67 @@ it is opened and loses nothing.
 
 A goal changes nothing by itself. It is a measurement Folio commits to before
 the runs happen.
+
+### A lesson earns its place (`lesson_worth.py`)
+
+A lesson stays in front of coding agents only while its runs do not end worse
+with it than without it. Each lesson carries:
+
+- its **kind of work**: the cell (`source/kind/level`) of the proposal whose
+  run taught it. A lesson no run taught (a missed goal's) applies to the whole
+  project;
+- the **run** it came from;
+- its **uses**: how many prompts sent to a coding agent held it. The count
+  rises, and the run writes down which lessons its prompt held, only once the
+  prompt was sent; a prompt that never reached an agent counts nothing. The
+  idea step reads lessons too, but starts no run and counts no use;
+- its **state**: active, or archived with the counts that archived it.
+
+**Its own kind of work first.** A run is offered the active lessons of its own
+cell that share words with its task, best first, at most 4 of each kind.
+Lessons from the rest of the project (other cells, and those of the whole
+project) are offered only when none of its own cell matches.
+
+**Worth, in counts.** Among the settled runs of the lesson's cell (of the whole
+project for a lesson without one), leaving out the run it came from: *with it*
+are the runs whose prompt held it; *without it* are the runs that started
+before it existed and the later ones whose prompt did not hold it. A run that
+started after the lesson but before Folio wrote down what prompts held counts
+on neither side. Each side reads "x of n merged as built". With fewer than 8
+runs on either side (`MIN_RUNS`, the 8 the record needs for a verdict on
+learning progress) the answer is "too few runs to say".
+
+**Archived.** A lesson is archived when its runs merged as built less often
+with it than without it, and by more than chance: were the lesson no different
+from its absence, a split this uneven or more would come about less than once
+in 20 (`CHANCE`; Fisher's exact test, one-sided, over the two counts). "1 of 9
+against 6 of 9" archives a lesson; "3 of 8 against 5 of 8" does not. The
+chance part keeps a good lesson from being archived by an unlucky start: in
+the simulated world (`docs/folio-verification.md`, `planted_lessons`, seeds 1
+to 20) archiving on any lower share lost the note that helps in 6 worlds; with
+it, in none, and the note that misleads was archived in 18. (#2350 asked for
+any worse record at the stated count; this change to it is recorded on the
+issue.) An archived lesson is never deleted and never offered again, to a
+coding agent or to the idea step. Folio judges its lessons on every pass
+(`Folio.learn()`); only a lesson that was in at least 8 prompts can have 8
+runs with it and is counted. What a lesson is measured with (`lesson_worth.py`:
+`MIN_RUNS`, `CHANCE`, the counts and the review) is a kernel path
+(`EVIDENCE_PATHS` in `dodaios/self_change/surfaces.py`): a self-change that
+edits it is refused.
+
+**Never written.** A missed goal whose cause was judged `chance` or
+`surroundings` leaves no lesson: nothing about the work explains it. Not
+built yet: a missed goal has no cause until its autopsy (#2348) gives it one,
+and that is where the rule is kept (the autopsy writes the goal's lesson only
+for the other causes). Until then every missed goal leaves its lesson.
+
+`GET /api/folio` carries the newest 40 lessons with `cell`, `runs` (the run it
+came from), `uses`, `state`, `archived_ms` and `worth`:
+`{"verdict", "with": {"clean", "of"}, "without": {"clean", "of"}, "needed"}`,
+`verdict` being `too_few`, `worse`, `better` (the same rule the other way) or
+`unclear`. An active lesson's worth is counted when the page is read; an
+archived one keeps the counts it was archived with. The page lists only active
+lessons.
 
 ### Which run starts next (`choice.py`)
 
@@ -712,7 +780,19 @@ force for nothing.
 - No proof of improvement beyond the counts shown. "Getting better" compares
   4 runs with the 4 before, in one cell; that is too few to rule out chance,
   and nothing is controlled for (harder proposals, another coding agent, a
-  changed project).
+  changed project). A lesson's worth rules out chance but controls nothing
+  either: the other lessons in the same prompts, and a cell that got easier or
+  harder since the lesson was written, count for or against it.
+- An archived lesson stays archived. Nothing brings it back, and its counts
+  are shown only in `GET /api/folio`: the page leaves it out, and the learning
+  book marks it archived without the counts.
+- A lesson is judged again on every pass, so "less than once in 20" holds for
+  one look, not for a lesson's life: a lesson that makes no difference, judged
+  after every run of its cell for 60 to 150 runs, was archived in 198 to 334
+  of 2000 simulated lives. And when every later run of its cell is shown the
+  lesson, its *without* side stays the runs from before it: in
+  `planted_lessons` seeds 4 and 11 the misleading note is never archived for
+  that reason.
 - The choice of the next run is a fixed order, not a measured learning
   progress: it prefers what has few runs and an uncertain outcome. It does not
   yet prefer the cell where the record is improving fastest.

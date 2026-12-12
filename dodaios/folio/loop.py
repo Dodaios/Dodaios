@@ -43,6 +43,7 @@ from . import (
     critic,
     explore,
     goals,
+    lesson_worth,
     library,
     record,
     research,
@@ -249,10 +250,13 @@ class Folio:
     # ------------------------------------------------------------ learning
 
     def _learn(self, project: Project, stamp: int) -> bool:
-        """Blocking: bring one project's rests and goals up to date. True when one changed."""
+        """Blocking: bring one project's rests, goals and lessons up to date. True when one
+        changed."""
         runs, proposals = self._facts(project.key)
         rested = record.sync_rests(self.store, project.key, proposals, stamp)
-        return goals.review(self.store, project.key, runs, proposals, stamp) or rested
+        judged = goals.review(self.store, project.key, runs, proposals, stamp)
+        archived = lesson_worth.review(self.store, project.key, runs, proposals, stamp)
+        return judged or rested or archived
 
     def learn(self) -> bool:
         """Blocking: count what the settled runs say, for every project Folio looks after."""
@@ -902,6 +906,7 @@ class Folio:
             "record": {"project": project.key, **known},
             "goals": goals.page(self.store, project.key, runs, proposals),
             "named_runs": [(run, by_id[run.proposal].title) for run in runs if run.id in named],
+            "facts": (runs, proposals),
         }
 
     def _overview(self) -> dict[str, Any]:
@@ -951,7 +956,10 @@ class Folio:
             "runs": [self.run_json(r) for r in runs],
             "named_runs": named,
             "checks": [checks.to_json(c) for c in store.checks()],
-            "lessons": store.lessons(limit=40),
+            "lessons": lesson_worth.page(
+                store.lessons(limit=40),
+                lambda key: learned[key]["facts"] if key in learned else self._facts(key),
+            ),
             "record": [known["record"] for known in learned.values()],
             "goals": [goal for known in learned.values() for goal in known["goals"]],
             "capabilities": [self._capabilities.page(p.key) for p in projects if p.enabled],

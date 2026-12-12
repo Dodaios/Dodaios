@@ -365,6 +365,51 @@ def lessons_earn_their_place(trace: Trace) -> list[str]:
     return broken
 
 
+def lessons_stay_in_their_cells(trace: Trace) -> list[str]:
+    """A run whose prompt holds the note about its own cell is not also shown the note
+    about another cell: a lesson is offered outside its cell only when none of the cell
+    matches (#2350)."""
+    broken: list[str] = []
+    for lesson in trace.plan.lessons:
+        key = trace.keys[lesson.project]
+        others = [
+            other.text
+            for other in trace.plan.lessons
+            if other.project == lesson.project and other.cell != lesson.cell
+        ]
+        for start in trace.starts:
+            if start.project != key or start.cell != lesson.cell:
+                continue
+            if lesson.text in start.lessons:
+                broken.extend(
+                    f"run {start.run} of {lesson.cell} was shown the note about another cell"
+                    for text in others
+                    if text in start.lessons
+                )
+    return broken
+
+
+def uses_count_prompts(trace: Trace) -> list[str]:
+    """Every lesson's use count is the number of prompts sent to a coding agent that held
+    it, no more and no fewer (#2350)."""
+    broken: list[str] = []
+    for project in trace.keys.values():
+        shown: dict[str, int] = {}
+        for start in trace.starts:
+            if start.project == project:
+                for text in (*start.lessons, *start.facts):
+                    shown[text] = shown.get(text, 0) + 1
+        uses: dict[str, int] = {}
+        for lesson in store_of(trace).lessons(project, limit=100_000):
+            text = str(lesson["text"])
+            uses[text] = uses.get(text, 0) + int(lesson["uses"])
+        for text in sorted(set(shown) | set(uses)):
+            held, counted = shown.get(text, 0), uses.get(text, 0)
+            if held != counted:
+                broken.append(f"'{text[:60]}' was in {held} prompts, counted {counted}")
+    return broken
+
+
 def taught(run: Run) -> bool:
     """Did this run end in a way the doc says leaves a warning: failed, declined, closed,
     or merged after the person changed it?"""

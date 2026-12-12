@@ -477,12 +477,22 @@ function lessons(now: number): FolioLesson[] {
       project: "harbor-notes",
       text: "A speed claim needs the number before and after in the order itself, or the coding agent measures something else.",
       ts_ms: now - 4 * DAY,
+      state: "active",
     },
     {
       id: "l-2",
       project: "harbor-notes",
       text: "This project's tests need the sample notes folder; a clean copy without it fails for the wrong reason.",
       ts_ms: now - 8 * DAY,
+      state: "active",
+    },
+    {
+      // Runs ended worse with it than without it: no coding agent reads it any more.
+      id: "l-3",
+      project: "harbor-notes",
+      text: "Rewrite the parser from scratch before touching the export.",
+      ts_ms: now - 2 * DAY,
+      state: "archived",
     },
   ];
 }
